@@ -331,6 +331,28 @@ port it.
 
 ## Handoff
 
+### 2026-11-29 — The mouse wheel zooms a model (Windows session)
+
+- **Change (owner, 2026-11-29):** the wheel turned a model about its horizontal axis. The photo's
+  default wheel action is pan, and D1 sends what pans a photo to turning the model. The owner
+  found that wrong on first use: every 3D app zooms on the wheel. Now, in `AppCore::scroll`, a
+  line scroll (`ScrollDelta::Lines`) over a ready model zooms it about the pointer, whatever
+  `scroll_action` says and with or without Ctrl; that setting is a choice about photos.
+  Sideways scrolling (`x`, a tilt wheel) still turns it. Pixel-precise scrolls (a Mac trackpad or
+  Magic Mouse) take the old path and still turn it, since pinch zooms there. A Windows precision
+  touchpad's two-finger swipe arrives as lines, so on Windows it now zooms instead of turning;
+  drag and the arrows still turn.
+- **Verified (Windows x64, release build, DX12):**
+  - Test `the_mouse_wheel_zooms_a_model_whatever_the_photo_setting`: Pan / Zoom × Ctrl, a tilt
+    still turns, a pixel swipe still turns, a wheel zoom leaves the turntable spinning.
+  - In the app, on an STL with default settings: three notches each way zoom without turning,
+    Ctrl+wheel zooms the same way, `8` puts the still back, a drag still turns it.
+- **Not verified:** a Windows precision touchpad by hand (a two-finger swipe now zooms; the
+  owner's call if that feels wrong); the Mac.
+- **Cross-platform debt (Mac):** shared core only, no Swift changed. Check that a notched mouse
+  wheel zooms a model, and that a trackpad swipe still turns it (`scrollPixels`, untouched).
+- **Claimed:** nobody.
+
 ### 2026-11-26 — Windows at runtime (Windows session)
 
 First run of the 3D work on Windows (11 x64, RTX 5090, DX12, release build with the ship features;

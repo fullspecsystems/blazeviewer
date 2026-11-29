@@ -17,7 +17,7 @@ with any pre-release suffix carried only by the tag.
   shows its plate thumbnail instead. Blaze Viewer offers itself under Open With for
   these files but never takes them over from your slicer.
 - **Turn 3D models around.** Drag a model, or swipe with two fingers on a trackpad,
-  to spin it, and zoom with `+` and `−`, Ctrl+scroll or a pinch. The arrow keys turn
+  to spin it, and zoom with the scroll wheel, a pinch, or `+` and `−`. The arrow keys turn
   it too. Hold Shift while you drag or swipe to move the model around the window
   instead. To roll a model, say to stand an upside-down one the right way up, twist two
   fingers on the trackpad, or hold Option (Alt on Windows) and drag sideways. Press `8` (or `0`, or double-tap) to return to the original view. The model

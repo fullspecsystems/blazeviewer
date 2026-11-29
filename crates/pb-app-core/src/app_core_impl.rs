@@ -1288,6 +1288,23 @@ impl AppCore {
     /// carries which it is.
     pub fn scroll(&mut self, delta: contract::ScrollDelta) {
         use contract::ScrollDelta;
+        // A mouse wheel over a ready 3D model zooms it (task #153), whatever the setting below
+        // says and with or without Ctrl: every 3D app zooms on the wheel, and that setting is a
+        // choice about photos. Sideways scrolling still turns the model. A pixel-precise swipe
+        // (a Mac trackpad or Magic Mouse) skips this and still turns it, since pinch is the
+        // trackpad's zoom; a Windows touchpad swipe arrives as lines, so it zooms too.
+        if let ScrollDelta::Lines { x, y } = delta {
+            if y != 0.0 && self.live_model_ready() {
+                if x != 0.0 {
+                    // Quiet, so a diagonal swipe draws once. Guarded: a turn stops the turntable,
+                    // and a plain wheel zoom must leave it spinning.
+                    self.live_model_orbit_quiet(x * WHEEL_PAN_STEP * GESTURE_PAN_DIR, 0.0);
+                }
+                if self.live_model_zoom((1.0 + y * WHEEL_ZOOM_STEP).max(0.05)) {
+                    return;
+                }
+            }
+        }
         let zooms = self.settings.scroll_action == settings::ScrollAction::Zoom;
         let zoom = zooms != self.mods.ctrl;
         match delta {

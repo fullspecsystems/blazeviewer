@@ -6,7 +6,9 @@
 //! pan or zoom a photo turns or zooms the model instead. That covers drag, the two-finger swipe,
 //! pinch, the scroll-wheel zoom, the held `=`/`-` keys and the arrows; with Shift held, a drag or
 //! swipe slides the model across the window instead of turning it, and with Option (Alt) held it
-//! rolls it, as a trackpad twist does. The first such input
+//! rolls it, as a trackpad twist does. One exception to "what pans a photo turns the model": a
+//! mouse wheel zooms a model whatever the photo's wheel setting (see `AppCore::scroll`), because
+//! in every 3D app the wheel zooms; a trackpad swipe still turns it. The first such input
 //! swaps the still for the live view. Fit (`8`), 100% (`0`) and the smart-magnify double-tap
 //! put the still back. Navigation leaves, always: presenting any photo stops the renderer
 //! drawing the mesh, and the next tick frees it.
@@ -872,6 +874,60 @@ mod tests {
         assert!(core.live_model.active);
         assert_eq!(core.live_model.ready.as_ref().unwrap().view.zoom(), 1.25);
         assert_eq!(core.view.zoom, 1.0);
+    }
+
+    /// The mouse wheel zooms a model, as it does in every 3D app: even with the photo's wheel
+    /// set to pan (the default), and with or without Ctrl, because that choice is about photos.
+    /// It used to turn the model, which the owner found wrong on first use (2026-11-29).
+    /// Sideways scrolling (a tilt wheel) still turns it, and so does a trackpad's two-finger
+    /// swipe: pinch is the trackpad's zoom.
+    #[test]
+    fn the_mouse_wheel_zooms_a_model_whatever_the_photo_setting() {
+        use crate::settings::ScrollAction;
+        use contract::ScrollDelta;
+        let zoom = |core: &AppCore| core.live_model.ready.as_ref().unwrap().view.zoom();
+        for action in [ScrollAction::Pan, ScrollAction::Zoom] {
+            for ctrl in [false, true] {
+                let ctx = format!("{action:?}, Ctrl {ctrl}");
+                let (mut core, _) = core_on(0);
+                settle(&mut core);
+                core.settings.scroll_action = action;
+                core.mods.ctrl = ctrl;
+                let eye0 = eye(&core);
+                core.scroll(ScrollDelta::Lines { x: 0.0, y: 1.0 });
+                assert!(core.live_model.active, "{ctx}");
+                assert!(zoom(&core) > 1.0, "wheel away zooms in ({ctx})");
+                assert_eq!(eye(&core), eye0, "without turning it ({ctx})");
+                core.scroll(ScrollDelta::Lines { x: 0.0, y: -2.0 });
+                assert!(zoom(&core) < 1.0, "wheel back zooms out ({ctx})");
+                assert_eq!(eye(&core), eye0, "still without turning it ({ctx})");
+                assert_eq!(core.view.zoom, 1.0, "the photo view never zoomed ({ctx})");
+                assert_eq!(core.view.pan, [0.0, 0.0], "or panned ({ctx})");
+            }
+        }
+
+        let (mut core, _) = core_on(0);
+        settle(&mut core);
+        let eye0 = eye(&core);
+        core.scroll(ScrollDelta::Lines { x: 1.0, y: 0.0 });
+        assert_ne!(eye(&core), eye0, "sideways scrolling turns it");
+        assert_eq!(zoom(&core), 1.0, "without zooming");
+
+        let (mut core, _) = core_on(0);
+        settle(&mut core);
+        core.toggle_play_pause();
+        core.scroll(ScrollDelta::Lines { x: 0.0, y: 1.0 });
+        assert!(
+            core.live_model_spinning(),
+            "a wheel zoom leaves it spinning, like any zoom"
+        );
+
+        let (mut core, _) = core_on(0);
+        settle(&mut core);
+        let eye0 = eye(&core);
+        core.scroll(ScrollDelta::Pixels { x: 0.0, y: 30.0 });
+        assert_ne!(eye(&core), eye0, "a trackpad swipe turns it");
+        assert_eq!(zoom(&core), 1.0, "without zooming");
     }
 
     #[test]
