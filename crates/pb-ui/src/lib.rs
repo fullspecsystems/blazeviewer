@@ -387,6 +387,13 @@ pub fn style(dark: bool) -> egui::Style {
         // Track width; the value box is a separate, fixed-width box (see `slider`).
         slider_width: 200.0,
         combo_width: 160.0,
+        // An Area's first frame (its sizing pass) lays its content out inside this, and every
+        // later frame reuses the size it measured as the cap: so a popup can never grow past
+        // it, whatever `ComboBox::height` says. egui's 400 pt suits its own 18 pt rows; ours
+        // are CONTROL_H + a gap (40 pt), so ten rows and a separator (Export's Size list)
+        // overflowed and Custom… hid behind a scroll bar (Windows, 2026-11-26). Areas are
+        // still constrained to the screen, and each shrinks to its content after that frame.
+        default_area_size: egui::vec2(600.0, 800.0),
         ..Default::default()
     };
     egui::Style {
@@ -1158,6 +1165,22 @@ mod tests {
         let s = style(true);
         assert_eq!(s.spacing.interact_size.y, CONTROL_H);
         assert!(s.visuals.dark_mode);
+    }
+
+    /// A popup can never grow past the height its first (sizing) frame measured, and that
+    /// frame is capped at `default_area_size.y`. Pin room for a ten-row list of our
+    /// CONTROL_H rows plus a separator and the popup frame: Export's Size menu (Full size,
+    /// eight presets, Custom…), which egui's default 400 pt clipped.
+    #[test]
+    fn popups_have_room_for_a_ten_row_list() {
+        let s = style(false);
+        let row = CONTROL_H + s.spacing.item_spacing.y;
+        let ten_rows_and_a_separator = 10.0 * row + 6.0 + s.spacing.item_spacing.y + 2.0 * SPACE_3;
+        assert!(
+            s.spacing.default_area_size.y >= ten_rows_and_a_separator,
+            "default_area_size.y {} < {ten_rows_and_a_separator}",
+            s.spacing.default_area_size.y
+        );
     }
 
     /// `interact_size.y` is a **minimum**, not a cap: egui sizes a button or combo to

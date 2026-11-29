@@ -4,7 +4,7 @@
   built-in auto-update), locally. Replaces the retired WiX/MSI flow. Twin of scripts/release-macos.sh.
 
 .DESCRIPTION
-  Pipeline: cargo build --release --features libheif → `vpk pack` (Azure Trusted Signing signs the
+  Pipeline: cargo build --release (libheif,dav1d,ffprobe + export-codecs) → `vpk pack` (Azure Trusted Signing signs the
   app exe + Setup.exe + Update.exe; bundles the icon, install splash, and the VC++ redist check) →
   the flat feed lands in dist\feed (releases.win.json + .nupkg packages + BlazeViewer-win-Setup.exe).
   Pass -Upload to rsync that feed to the downloads.blazeviewer.app web root, which the app reads over
@@ -54,7 +54,13 @@ param(
     [string]$UploadTarget = "jdlien.com:/var/www/downloads.blazeviewer.app/win/",
     # Escape hatch for a deliberate throwaway build. NEVER for a real release: the artifact is
     # stamped -dirty and the About dialog shows it. See the gates at steps 1b and 2b.
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    # Leave out Export's C/C++ codecs (WebP, JPEG XL, jpegli for JPEG — `export-codecs`, task #89
+    # rung 4 / #157). The lever if a box can't build them: the ARM64 box has never tried (MSVC
+    # ARM64 for libjxl's CMake build, libwebp and jpegli). Without them a release exports PNG,
+    # JPEG (the `image` crate's encoder, ~14% bigger files), TIFF and AVIF, and the CHANGELOG
+    # line about WebP / JPEG XL on Windows must say so.
+    [switch]$NoCodecs
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -155,10 +161,37 @@ if (-not $env:INCLUDE -or -not $env:LIBCLANG_PATH) {
     & "$PSScriptRoot\vs-dev-env.ps1" -Arch $(if ($Triplet -like 'arm64*') { 'arm64' } else { 'x64' })
 }
 
+# ── 2c. Export's C/C++ codecs (task #89 rung 4, #157): WebP (libwebp, cc), JPEG XL (libjxl —
+#       CMake + bindgen, inside the Developer shell above) and jpegli for JPEG (cc, against
+#       libjxl's Highway). First built and verified on Windows x64 on 2026-11-26 (export-plan.md,
+#       Handoff). rav1e's assembly (`avif-asm`, several times faster AVIF) needs NASM >= 2.15 on
+#       x64; ARM64 stays on the pure-Rust path until that box has tried it.
+$Features = @("libheif", "dav1d", "ffprobe")
+if (-not $NoCodecs) {
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+        throw "JPEG XL export (libjxl) builds with CMake, which isn't on PATH. Install Visual Studio's 'C++ CMake tools' or ``winget install Kitware.CMake``, or pass -NoCodecs (and say so in the CHANGELOG)."
+    }
+    $Features += "export-codecs"
+    if ($Arch -eq "x64") {
+        $nasmVersion = $null
+        if (Get-Command nasm -ErrorAction SilentlyContinue) {
+            if (((& nasm -v 2>$null) -join " ") -match 'version (\d+)\.(\d+)') {
+                $nasmVersion = [version]::new([int]$Matches[1], [int]$Matches[2])
+            }
+        }
+        if ($nasmVersion -and $nasmVersion -ge [version]"2.15") {
+            $Features += "avif-asm"
+        } else {
+            Write-Warning "No NASM 2.15+ on PATH: this release's AVIF exports use rav1e's pure-Rust path (several times slower). winget install NASM.NASM"
+        }
+    }
+}
+$FeatureList = $Features -join ","
+
 # ── 3. Always build fresh — a stale exe must never be silently signed/packaged. Building for the
 #      host arch, so no --target (keeps the output in target\release and avoids a full rebuild).
-Write-Host "==> cargo build --release -p pb-app --features libheif,dav1d,ffprobe" -ForegroundColor Cyan
-cargo build --release -p pb-app --features libheif,dav1d,ffprobe
+Write-Host "==> cargo build --release -p pb-app --features $FeatureList" -ForegroundColor Cyan
+cargo build --release -p pb-app --features $FeatureList
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $Exe = "target\release\blazeviewer.exe"
 if (-not (Test-Path $Exe)) { throw "$Exe not found after build" }

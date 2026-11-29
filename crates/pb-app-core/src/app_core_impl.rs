@@ -4412,6 +4412,13 @@ impl AppCore {
             if !self.meta_cache.contains_key(&item) {
                 let m = meta_for(self.source.as_ref(), item, &self.root, img);
                 self.meta_cache.insert(item, m);
+            } else if !img.is_preview && self.item_is_video(item) {
+                // A video's preview is the flat 320×180 placeholder (poster selection, task
+                // #114 phase 1e — Windows), and it seeds the cache, so a clip kept that size
+                // after its poster landed: Export mode sized a 1280×720 frame as 320×180.
+                // Every poster cut carries the clip's display size, so take it. Videos only:
+                // a model's decode reports its render size, which differs per fit.
+                self.adopt_full_size(item, img);
             } else if img.recovered.is_some() {
                 // The cache was seeded by whichever decode landed FIRST — for the parked
                 // target that's usually the preview (often a clean embedded thumbnail),

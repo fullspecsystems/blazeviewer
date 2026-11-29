@@ -63,6 +63,24 @@ impl AppCore {
         )
     }
 
+    /// Take a full decode's original size (and codec) into `item`'s cached facts and, when
+    /// it's on screen, the live mirror. Used for a video, whose cache the flat placeholder
+    /// preview may have seeded at 320×180 before the poster landed (see `drain_results`).
+    pub(super) fn adopt_full_size(&mut self, item: usize, img: &pb_decode::DecodedImage) {
+        let (w, h) = (img.orig_width, img.orig_height);
+        if w == 0 || h == 0 {
+            return;
+        }
+        if let Some(m) = self.meta_cache.get_mut(&item) {
+            (m.w, m.h, m.codec) = (w, h, img.codec);
+        }
+        if self.displayed_item == Some(item) {
+            if let Some(cur) = self.current.as_mut() {
+                (cur.w, cur.h, cur.codec) = (w, h, img.codec);
+            }
+        }
+    }
+
     /// Whether an archive **door** is on screen right now — the cheap predicate the
     /// shells poll each frame to gate their overlay and spot a change.
     ///
@@ -172,6 +190,72 @@ mod tests {
             Some(core.epoch),
             "the poster was PRESENTED at launch (not left resident-but-unpresented)"
         );
+    }
+
+    /// Poster selection (Windows) shows a video's flat 320×180 placeholder as its preview,
+    /// and the preview's decode seeds the item's cached size. The poster that replaces it
+    /// must correct that size: Export mode read it ("Frame at 0:03 · 320 × 180" for a
+    /// 1280×720 clip) and sized its presets and limits from it.
+    #[test]
+    fn a_video_posters_size_replaces_the_placeholders() {
+        let mut core = test_core();
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from("videos/clip.mp4")]));
+        core.playlist = Playlist::new(1, 0);
+        core.ring = ResidentRing::new(4);
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        core.targets = vec![0];
+        // The display rep (an Original in this headless core): the slot a preview upgrades.
+        let rk = core.display_kind();
+        let mut placeholder = crate::engine::video_placeholder(crate::video::VideoContainer::Mp4);
+        placeholder.is_preview = true;
+        core.pending_uploads.push(Outcome::synthetic(
+            0,
+            core.epoch,
+            core.content_gen,
+            rk,
+            Ok(placeholder),
+        ));
+        core.drain_results();
+        assert_eq!(
+            core.meta_cache.get(&0).map(|m| (m.w, m.h)),
+            Some((320, 180))
+        );
+        assert!(
+            core.preview_resident.contains(&0),
+            "the placeholder is a resident preview"
+        );
+
+        let poster = pb_decode::DecodedImage {
+            width: 640,
+            height: 360,
+            orig_width: 1280,
+            orig_height: 720,
+            codec: "H.264",
+            format: pb_decode::PixelFormat::Rgba8,
+            pixels: vec![9; 640 * 360 * 4],
+            is_preview: false,
+            color: pb_decode::ColorTransform::srgb(),
+            peak: 1.0,
+            animated: None,
+            recovered: None,
+        };
+        core.pending_uploads.push(Outcome::synthetic(
+            0,
+            core.epoch,
+            core.content_gen,
+            rk,
+            Ok(poster),
+        ));
+        core.drain_results();
+        assert_eq!(
+            core.meta_cache.get(&0).map(|m| (m.w, m.h)),
+            Some((1280, 720)),
+            "the poster's own size, not the placeholder's"
+        );
+        if let Some(cur) = core.current.as_ref() {
+            assert_eq!((cur.w, cur.h), (1280, 720), "the displayed mirror follows");
+        }
     }
 
     /// A disk deck of `photo.jpg` + `album.zip` in `dir`, cursor on the door.

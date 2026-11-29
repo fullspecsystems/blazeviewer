@@ -2650,6 +2650,16 @@ const EXPORT_WIDTH: f32 = 320.0;
 /// Its label column (SwiftUI `labelWidth`).
 const EXPORT_LABEL_W: f32 = 96.0;
 
+/// The popup height that shows all `rows` (and `separators`) of an export combo at once.
+/// egui's default cap (`combo_height`, 200 pt) hid TIFF at the foot of the Format list and
+/// Custom… at the foot of the Size list behind a scroll bar you could barely see (Windows,
+/// 2026-11-26). A popup row is a `CONTROL_H` selectable plus the item gap; a separator is its
+/// own 6 pt plus the gap. ComboBox shrinks the popup to its content, so a little slack is free.
+fn export_list_height(rows: usize, separators: usize) -> f32 {
+    let gap = pb_ui::SPACE_2;
+    rows as f32 * (pb_ui::CONTROL_H + gap) + separators as f32 * (6.0 + gap) + pb_ui::SPACE_4
+}
+
 /// Export mode's panel: format, quality (Lossless for WebP / JPEG XL, compression for PNG),
 /// size and Strip metadata, then
 /// **Export…** — the egui skin of `ExportPanelView.swift`, drawn from the same core model.
@@ -2731,18 +2741,24 @@ fn export_body(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut V
     ui.add_enabled_ui(enabled, |ui| {
         export_row(ui, p, "Format", |ui| {
             let mut f = s.format;
+            // What this build writes, grouped as on the Mac: the everyday two, the modern
+            // ones, then TIFF.
+            let group = |c: FormatChoice| match c {
+                FormatChoice::Png | FormatChoice::Jpeg => 0,
+                FormatChoice::Tiff => 2,
+                _ => 1,
+            };
+            let separators = ex
+                .formats
+                .windows(2)
+                .filter(|w| group(w[0]) != group(w[1]))
+                .count();
             egui::ComboBox::from_id_salt("export_format")
                 .selected_text(f.label())
                 .width(120.0)
+                .height(export_list_height(ex.formats.len(), separators))
                 .show_ui(ui, |ui| {
                     pb_ui::apply_to_ui(ui, p.dark);
-                    // What this build writes, grouped as on the Mac: the everyday two, the
-                    // modern ones, then TIFF.
-                    let group = |c: FormatChoice| match c {
-                        FormatChoice::Png | FormatChoice::Jpeg => 0,
-                        FormatChoice::Tiff => 2,
-                        _ => 1,
-                    };
                     for (i, &c) in ex.formats.iter().enumerate() {
                         if i > 0 && group(c) != group(ex.formats[i - 1]) {
                             ui.separator();
@@ -2771,6 +2787,13 @@ fn export_body(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut V
             // and the value is still there when Lossless goes off.
             export_row(ui, p, "Quality", |ui| {
                 ui.add_enabled_ui(s.quality().is_some(), |ui| {
+                    // The pb-ui theme's slider is 200 pt long (the Settings window's); here it
+                    // shares the ~184 pt controls column with its value box. At 200 pt the row
+                    // overflowed, the panel grew ~100 pt to the left on every lossy format, and
+                    // its background stayed 320 pt wide, so the photo showed through the labels
+                    // (Windows, 2026-11-26). Fit the track to what the row has left.
+                    let value_w = pb_ui::SLIDER_VALUE_W + ui.spacing().item_spacing.x;
+                    ui.spacing_mut().slider_width = (ui.available_width() - value_w).max(48.0);
                     let mut q = stored;
                     pb_ui::slider_stepped(
                         ui,
@@ -2822,6 +2845,8 @@ fn export_body(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut V
                 egui::ComboBox::from_id_salt("export_size")
                     .selected_text(current)
                     .width(120.0)
+                    // Every preset, then a separator and Custom….
+                    .height(export_list_height(ex.sizes.len() + 1, 1))
                     .show_ui(ui, |ui| {
                         pb_ui::apply_to_ui(ui, p.dark);
                         for o in &ex.sizes {

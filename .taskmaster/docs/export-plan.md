@@ -1313,6 +1313,100 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+**Status (2026-11-26, Windows session — the Windows debt, run):** first Windows build with the
+export codecs, and the W-section driven in the real app (Windows 11 x64, RTX 5090, SDR desktop,
+DX12, `build-windows.ps1 -Release` = `libheif,dav1d,ffprobe,export-codecs,avif-asm`; CMake 4.3.3,
+NASM 3.01, VS 2022). Input was synthesized (SendInput) and read back by screen capture, so
+"verified" below means seen on screen or read from the written file.
+
+*Verified on Windows x64:*
+- **Build:** jxl-sys (CMake + bindgen), libwebp-sys and pb-jpegli all build under MSVC with no
+  warnings; one Highway. `release-windows.ps1` now builds `export-codecs` too (+ `avif-asm` on x64
+  with NASM 2.15+; new `-NoCodecs` lever) and the CHANGELOG says Windows has WebP / JPEG XL / jpegli.
+- **Suites:** `cargo test --workspace`; pb-encode with webp,jxl,jpegli,avif-asm (77); pb-decode with
+  the ship features (421); pb-app-core with ffprobe,export-codecs (1204); pb-app with the ship
+  features + codecs (incl. `viewing_a_folder_writes_nothing_to_disk` with the STL); clippy
+  `-D warnings` on all of those with every feature.
+- **W1–W3, W6, W10, W16–W20** as written: menu items and enablement; the dialog's title, button,
+  filter and extension for all six formats; the overwrite prompt; Show Last Export selects the file
+  in Explorer; right-click Export… on photo and video, not on a door; the start folder follows
+  6.2/6.6 (this box has a pinned "Open files in", so the first export started there); 2.4's `-1`.
+- **W4:** no Recent Items entry. **W5:** neither `OpenSavePidlMRU\png` nor `LastVisitedPidlMRU`
+  gained the export (blazeviewer's `LastVisitedPidlMRU` entry still points at an old Open-dialog
+  folder). `CIDSizeMRU` has a blazeviewer.exe entry — the dialog's size, no path; could be either
+  dialog.
+- **W7:** a 7360×4912 NEF → AVIF encoded in 6.8 s (avif-asm) while I blazed the folder; decodes
+  ran at normal speed. Frame pacing was not measured. **W8:** quitting 0.3 s into that export
+  exited after 4.2 s with no file and no `.tmp`.
+- **W9, W12, W14 (Copy), W15:** after the fixes below — Copy and Export of a paused MP4 / MKV frame
+  are 1280×720 and the frame at the paused time (matched against ffmpeg's frames: ~3.8 s, ±1 frame
+  at 60 fps; not the poster); the name is `<clip>-0h00m03s.png`; a paused GIF exports
+  `car-race-frame3.png`. **W13:** a paused HDR10 frame exports SDR at 1280×720 and looks like an
+  ffmpeg zscale+Hable reference of the same moment; no "(HDR as SDR)" note (MF hands back SDR).
+- **13.x / 14.x on Windows:** 13.4 (`Y` flick, toasts "Original" / "Export (2.5 MB)"; the export
+  side retained — flicking back is pixel-identical), 13.13 (every format's File size = bytes on
+  disk), 13.14, 14.3, 14.4, 14.7 (Display P3 kept in all six; JXL as its native colour encoding),
+  14.8, 14.9, 14.15, 14.19, 14.20, 14.21 (the source size and share fit the column), 14.22 (Esc
+  closes Settings), 12.4–12.7, 12.11, 12.16, 12.17. WIC (Photos' decoder) reads the AVIF, JPEG,
+  PNG, TIFF and WebP exports with their profiles; JPEG XL needs Microsoft's JXL extension (not
+  installed here). A turned 3MF exports `colored-block-view.png` at the viewport size (2982×1573)
+  with a transparent background, and Copy puts the same view on the clipboard (#153.6).
+- **W11 (#146, Windows half):** `hdr_audit -- --ignored` measured — **not on the 203-nit scale**:
+
+  | Source (Windows) | ratio to nits/203 |
+  |---|---|
+  | PQ AVIF / HEIC (WIC), display and export | 2.51–2.55× (= 203/80: WIC's scRGB white) |
+  | HLG AVIF / HEIC (WIC) | 25.2–32.6×, and not constant across patches |
+  | `pq-card.mp4` MF poster | not HDR (SDR RGB32) — answers #144.3: yes, flattened |
+  | PQ / HLG PNG (our decode) | 1.00× |
+  | JPEG XL | SDR (known gap) |
+
+  Left as measured (#146.3 normalizes; it needs eyes on an HDR display). Visible effect: the
+  HDR AVIF `WideGamut-Neon-DisplayP3-HDR.avif` exported as SDR has lifted shadows next to its SDR
+  edition — consistent with 2.5× input to the tone map, not proven.
+
+*Fixed on the way (each with a test that failed first):*
+- **pb-jpegli `/EHsc` → `/EHs`** (MSVC only): with `/EHsc` every jpegli error escaped into Rust
+  and aborted the process (`a_jpegli_error_is_an_err_not_an_exit`: 0xC0000409, "Rust cannot catch
+  foreign exceptions"). In the app that was a 66000 px JPEG export crashing Blaze.
+- **jpegli's messages drop its source location** (`vendor\libjxl\lib\jpegli\encode.cc:247: …`
+  reached the panel). `source_locations_are_dropped_from_messages`.
+- **JPEG's 65500 px limit is said up front** like WebP's (`FormatChoice::max_edge`;
+  libjpeg's `JPEG_MAX_DIMENSION`, which jpegli enforces) instead of failing after the dialog.
+  `jpegs_size_limit_is_explained_up_front`.
+- **Windows video-frame capture never worked** (Copy, Copy Text, Describe, Export of a paused
+  or playing video: "no frame at that time"). Two bugs: the MF replay with no fit returns its frame
+  in `fit_img`, not `native`; and playback stamps frames from the stream's first sample (the
+  producer's origin) while the replay assumed MF's 0, so on a B-frame H.264 MP4 the capture came
+  back two frames early. New `pb_decode::video_stream_origin`; `frame_capture` replays at
+  `origin + time`. The frame-index test now runs on Windows (it was `ffvideo`-only, so the MF
+  path had no test). ⚠ A session whose first act is a seek anchors the producer's origin at 0
+  (`anchor_origin_seek`); a capture there would land `origin` frames late. Not hit in testing.
+- **A video's size in Export mode was the placeholder's 320×180** (Windows: poster selection
+  shows the flat placeholder as the preview, which seeded `meta_cache`, and the poster never
+  corrected it). A full decode of a *video* now adopts its size. `a_video_posters_size_replaces_
+  the_placeholders`.
+- **The egui panel grew ~100 pt on every lossy format** (the theme's 200 pt slider in a ~184 pt
+  column) and its background stayed 320 pt wide, so the photo showed through the labels. The
+  Quality slider now fits its row. **Format and Size lists hid TIFF and Custom… behind a scroll**:
+  the combos ask for their full height, and pb-ui's `default_area_size` is 800 pt (egui's 400 pt
+  sizing-pass cap clipped a ten-row list of our 40 pt rows — affects every egui popup).
+
+*Noticed, not fixed:*
+- **WebP / JPEG over the limit still make a preview** that fails, adding a second note
+  ("Couldn't make a preview: …") and "File size: Unknown" beside the limit note. Shared core:
+  skip the preview while `size_limit` blocks the export.
+- `[perf] resize->on-screen: 12964 ms` was logged during the NEF AVIF run with no resize by me —
+  cause not investigated (Export mode's preview covering the photo, perhaps).
+- One `[pb-render] present_slot(0) REFUSED — wrong occupant (Original vs Fit)` around a GIF →
+  Export mode transition; nothing visible.
+- Settings ▸ AI: the Model row's description runs under its combo; Auto-describe's description
+  has an em dash. Test & list models' error doesn't show the address it used.
+
+*Not verified on Windows:* the Custom row (Windows keeps the dialog — W19's dialog passes), a
+real touch double-tap, HDR desktop rendering, ARM64 anything, the 3D `.Model` ProgId register /
+unregister, 13.12's frame pacing while blazing in the mode.
+
 **Status (2026-11-26, Custom row):** on the Mac, Size ▸ **Custom** no longer opens a sheet; it
 shows a row under the Size menu, `Long edge ▾ [2048] px`, giving the size by long edge, width,
 height or percentage (owner request: "layout shift is okay and much nicer than a modal"). The
@@ -1454,84 +1548,66 @@ test script: `.taskmaster/docs/export-rung1-manual-test.md`. Rung 0a (#81) not s
 
 **Cross-platform debt**
 
+- **Mac (2026-11-26, from the Windows session — shared code it changed, Windows-verified only):**
+  1. `FormatChoice::max_edge` gains JPEG = 65500 (pure core; `jpegs_size_limit_is_explained_up_
+     front`) — the Mac panel should show the note and grey Export… for a 66000 px panorama.
+  2. pb-jpegli strips jpegli's `file.cc:NNN: ` prefix from its messages (pure Rust).
+  3. `drain_results`: a full decode of a **video** now overwrites its cached size
+     (`adopt_full_size`). On the Mac poster selection is gated off, so the placeholder never seeds
+     the cache there and this should be a no-op — check a video's Export-mode size line.
+  4. `frame_capture`'s Windows arm and `pb_decode::video_stream_origin` are `cfg(windows)`; the
+     widened test gate (`any(windows, feature = "ffvideo")`) leaves the Mac's ffvideo run as it was.
+  Run the pb-app-core / pb-jpegli suites on the Mac and strike this.
 - **Windows (2026-11-26, Custom row):** winit still asks for a custom size with the Custom…
   dialog window; only the Mac has the inline row. Its core is shared (`ExportPanel::custom`,
   `export_size_custom` / `export_set_size_by` / `export_set_custom_size`), but the egui overlay
   gets no keyboard (ADR-023), so an inline field there means routing key presses to egui while a
   `TextEdit` has focus (`ctx.wants_keyboard_input()`), with key-ups still reaching the core and
-  Esc leaving the field instead of quitting. Owner to decide whether Windows gets the row; it
-  needs testing on Windows either way. The dialog path is untouched and still works.
-
-- **Windows (2026-11-26, source size):** the egui panel's source line gains the original's size
-  ("· 300 KB") and its File size row the share ("125 KB (42%)"); compile-checked only. The
-  strings come from the core (`PreviewReadout::size_text` / `source_size_text`), so they match
-  the Mac's; check it fits the ~184 px controls column (manual test 14.21, Windows side). On
-  Windows `size_label` counts in 1024s like Explorer, so both numbers agree with Explorer.
-
-- **Windows (2026-11-26, jpegli, task #157):** `crates/pb-jpegli` has only been compiled with
-  Apple clang. With MSVC it adds `/EHsc` (the shim's error path throws through jpegli; `cc`
-  doesn't add it), `/bigobj`, `/std:c++17`, `HWY_STATIC_DEFINE` and `_CRT_SECURE_NO_WARNINGS`;
-  jxl-sys builds the same Highway with MSVC, so the headers should compile, but jpegli's own code
-  never has here. Owed, on x64 **and** ARM64: `build-windows.ps1` builds; `cargo test -p
-  pb-jpegli` and `cargo test -p pb-encode --features jpegli jpeg` pass; a JPEG export opens in
-  Photos with its profile. **The lever if MSVC can't build it:** remove `"pb-encode/jpegli"` from
-  pb-app-core's `export-codecs`, and JPEG export falls back to the `image` crate's encoder (the
-  default quality is 85 for both, so nothing else changes). jpegli then ships Mac-only, and the
-  changelog line saying so stays true.
-
-- **Windows (2026-11-25, metadata):** the egui panel's five category switches (under Strip
-  metadata) are compile-checked only. The library half's WebP / AVIF / JPEG XL / TIFF embedding is
-  cross-platform but tested on the Mac only: export a GPS-tagged JPEG with Location on and check
-  the file with `exiftool` on Windows.
-- **Windows (2026-11-25, menus + F20):** View ▸ Export Mode (a check item), the retitled
-  `[`/`]` items (`StepKeys` via `set_text`), the egui popup's same items, and the egui panel's
-  "Show at export size" switch are compile-checked only (Windows clippy cross-check clean).
-  Check that the muda titles update when entering and leaving the mode.
-- **Windows (2026-11-25, Mac panel layout):** on the Mac, **Lossless now sits beside the Format
-  pop-up** (no row comes or goes between formats), the label column is 78 pt ("Compression" is
-  74), and **Compression is a pop-up** (the segmented control overflowed its column and shifted
-  the panel sideways on PNG). The egui panel already had Compression as a combo, but its Lossless
-  switch is still a row of its own: its 120 px Format combo + 40 px switch + label (~226 px) don't
-  fit the ~184 px controls column of the 320 px panel. Doing the same there means measuring on
-  Windows (a narrower combo, a smaller label column, or a wider panel). Owner's call whether
-  Windows needs it; nothing is broken there.
-- **Windows (session 8, rung 4):** `build-windows.ps1` now builds `export-codecs` (libwebp via cc;
-  libjxl via **CMake + bindgen**, so the Developer shell is entered for it too — and now regardless
-  of `-NoNative`) and `avif-asm` when NASM ≥ 2.15 is on PATH (x64). **Unbuilt and never run** —
-  Codex's PowerShell-grammar parse is the only check it has had — run it; if `jxl-sys` or `libwebp-sys` fails,
-  `-NoCodecs` is the lever, and report the error here. Then W20 (the egui Format combo, the Lossless
-  switch, Quality greying, the dialog filters). **`release-windows.ps1` was deliberately left
-  alone** (still `libheif,dav1d,ffprobe`): add `export-codecs` (and `avif-asm` on x64 with nasm)
-  there once the dev script has built them on that box — and change the CHANGELOG's "WebP and
-  JPEG XL are Mac-only in this release" when it does. Until then a Windows release lists PNG,
-  JPEG, AVIF and TIFF.
-  `avif-asm` on Windows ARM64 is untried (rav1e's aarch64 assembly under MSVC).
+  Esc leaving the field instead of quitting. Owner to decide whether Windows gets the row. The
+  dialog path works on Windows (W19, 2026-11-26).
+- ~~**Windows (2026-11-26, source size):** the source line's original size and the File size
+  share~~ — verified on Windows 2026-11-26 (14.21: "3024 × 4032 · 6.2 MB", "23 MB (370%)"; fits).
+- **Windows ARM64 (2026-11-26, jpegli / codecs, task #157):** x64 is done — `crates/pb-jpegli`
+  builds with MSVC, and its flags are `/EHs` (**not** `/EHsc`: jpegli's API is `extern "C"`, and
+  `/EHsc` lets MSVC assume those never throw, which dropped the shim's catch — measured on x64,
+  see the Windows-session status), `/bigobj`, `/std:c++17`, `HWY_STATIC_DEFINE`,
+  `_CRT_SECURE_NO_WARNINGS`. Still owed **on ARM64**: `build-windows.ps1` builds (libjxl's CMake,
+  libwebp, jpegli under MSVC ARM64), `cargo test -p pb-jpegli`, and a release with
+  `release-windows.ps1` (which now builds `export-codecs`; `-NoCodecs` is the lever, and then the
+  CHANGELOG's "WebP, JPEG XL and jpegli are in the Mac and Windows versions" needs an ARM64
+  caveat). `avif-asm` stays off on ARM64 (rav1e's aarch64 assembly under MSVC is untried).
+- ~~**Windows (2026-11-25, metadata):** the five category switches~~ — verified 2026-11-26
+  (14.19/14.20: Make/Model/dates kept, no GPS until Location is ticked, no MakerNote or serial).
+  The WebP / AVIF / JPEG XL / TIFF embedding on Windows is still unchecked.
+- ~~**Windows (2026-11-25, menus + F20):** View ▸ Export Mode, the retitled `[`/`]` items~~ —
+  verified 2026-11-26 (14.15). "Show at export size" enables at a smaller size; its 1:1 look
+  wasn't checked.
+- **Windows (2026-11-25, Mac panel layout):** the egui Lossless switch is still a row of its own
+  (WebP and JPEG XL push the rows below down by one). Owner's call; nothing is broken. The
+  panel's width no longer changes between formats (fixed 2026-11-26).
+- ~~**Windows (session 8, rung 4):** `build-windows.ps1` with `export-codecs`, W20,
+  `release-windows.ps1`~~ — done 2026-11-26 on x64 (Windows-session status). ARM64: the line above.
 - **Linux (session 8):** the AppImage build (`release-linux.sh`) has no `export-codecs` — it needs
   cmake in `appimage.Dockerfile` and a container run to prove it. Until then Linux exports PNG,
   JPEG, TIFF and AVIF (pure-Rust rav1e, no assembly); the CHANGELOG says WebP / JPEG XL aren't in
   the Linux build yet.
-- **Windows (session 7, rungs 2–3):** the Custom Size dialog window, the panel's File size /
-  Preview rows, and the renderer's aux preview textures on **DX12** (mipped RGBA8, covering the
-  ring / held / single-image paths) are compile-checked only. Manual test W19 — watch for shimmer
-  at fit on a big photo (mips) and an instant `Y`.
-- **Windows (session 6, rung 2):** the egui Export panel (`panels_ui::export_panel`), its
-  `PanelAction`s, Ctrl+Enter, the format-aware `IFileSaveDialog` (`save_export`: JPEG filter +
-  default extension) are compile-checked only. Manual test W18.
-- **Windows: export is compile-checked only** — `save_dialog.rs` (IFileSaveDialog), the menu item,
-  `export_worker::lower_thread_priority` (`THREAD_MODE_BACKGROUND_BEGIN`). The Windows machine
-  must run manual-test section W. Strike this line once it does.
+- ~~**Windows (session 7, rungs 2–3):** Custom Size dialog, File size / Preview rows, DX12 aux
+  textures~~ — verified 2026-11-26 (W19, 13.4, 13.13). Shimmer at fit on a big photo: none seen
+  in screenshots, not looked for at 1:1 on the glass.
+- ~~**Windows (session 6, rung 2):** the egui Export panel, Ctrl+Enter, `save_export`~~ — verified
+  2026-11-26 (W18).
+- ~~**Windows: export is compile-checked only**~~ — section W run 2026-11-26 (status above).
+  `lower_thread_priority` wasn't observed directly; browsing stayed responsive during an AVIF.
 - **Linux:** untested (rfd save dialog; `nice(10)` worker priority).
-- **Windows (session 5):** HDR photos/video on an **SDR** Windows desktop now display through the
-  new hue-keeping shader branch (Metal-verified on the Mac; compile-checked for Windows). Look at
-  a saturated HDR highlight on an SDR screen: reds should stay red.
-- **Windows (session 3, #81):** video-frame capture is compile-checked only. It goes through MF's
-  `decode_video_poster_replay(input, origin 0, t)` — verify it lands on the **paused frame** (MF's
-  origin is assumed 0; if frames come out one off, pass the producer's origin), and note its
-  limits: native-capped at 4096 px and HDR clipped to SDR. Manual test W12–W15.
-- **Windows (session 2):** the right-click "Export as PNG…" item is compile-checked only. The #146
-  WIC-stills and MF-poster audit tests are `#[ignore]`d on Windows — run
-  `cargo test -p pb-decode hdr_audit -- --ignored --nocapture`; drop the attributes if they pass,
-  else normalize per #146 subtask 3.
+- **Windows (session 5):** HDR on an **SDR** desktop through the hue-keeping shader: an HDR10
+  clip looked like an ffmpeg Hable reference (W13); a saturated HDR *still* on an SDR screen wasn't
+  judged side by side. Needs eyes, ideally on an HDR desktop too.
+- ~~**Windows (session 3, #81):** video-frame capture~~ — was broken on Windows; fixed and
+  verified 2026-11-26 (status above). Limits as designed: native-capped at 4096 px, HDR as SDR.
+- **Windows (session 2, #146):** the WIC-stills and MF-poster audit tests were run 2026-11-26 and
+  **fail** (table in the Windows-session status) — they stay `#[ignore]`d until #146.3
+  normalizes WIC's scRGB scale (PQ ×1/2.54; HLG needs its own look) and decides the MF poster.
+  ~~The right-click item~~ — verified (W10).
 
 **Claimed**
 

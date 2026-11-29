@@ -224,7 +224,7 @@ pub use mf_audio::{MfAudioDecoder, MfAudioFormat};
 pub use mf_poster::{
     decode_video_poster, decode_video_poster_input, decode_video_poster_replay,
     decode_video_poster_select, probe_video_details, probe_video_details_input, probe_video_input,
-    probe_video_stream,
+    probe_video_stream, video_stream_origin,
 };
 #[cfg(windows)]
 pub use mf_stream::mem_istream;

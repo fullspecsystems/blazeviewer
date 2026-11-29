@@ -143,8 +143,18 @@ pub fn encode(image: Image<'_>, options: Options<'_>) -> Result<Vec<u8>, Error> 
     } else {
         // SAFETY: the shim NUL-terminates within the buffer on every failure path.
         let text = unsafe { std::ffi::CStr::from_ptr(msg.as_ptr()) }.to_string_lossy();
-        Err(Error(format!("jpegli: {text}")))
+        Err(Error(format!("jpegli: {}", without_source_location(&text))))
     }
+}
+
+/// jpegli's `JPEGLI_ERROR` prefixes every message with the C++ source location
+/// (`vendor\libjxl\lib\jpegli\encode.cc:247: Input image too big.`), which reached Export
+/// mode's panel verbatim. Keep the sentence; a message without the prefix passes through.
+fn without_source_location(text: &str) -> &str {
+    text.split_once(".cc:")
+        .and_then(|(_, rest)| rest.split_once(": "))
+        .filter(|(line, _)| !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(text, |(_, message)| message)
 }
 
 #[cfg(test)]
@@ -326,9 +336,29 @@ mod tests {
         .unwrap_err();
         assert!(err.0.starts_with("jpegli: "), "{err}");
         assert!(err.0.len() > "jpegli: ".len(), "{err}");
+        // The sentence, not jpegli's C++ file and line in front of it.
+        assert!(!err.0.contains(".cc:"), "{err}");
         // And the encoder still works afterwards.
         let ok = gradient(8, 8);
         assert!(encode(rgb(8, 8, &ok), opts(80)).is_ok());
+    }
+
+    #[test]
+    fn source_locations_are_dropped_from_messages() {
+        for (raw, want) in [
+            (
+                r"vendor\libjxl\lib\jpegli\encode.cc:247: Input image too big.",
+                "Input image too big.",
+            ),
+            (
+                "vendor/libjxl/lib/jpegli/encode.cc:247: Input image too big.",
+                "Input image too big.",
+            ),
+            ("out of memory", "out of memory"),
+            ("odd.cc:text: kept", "odd.cc:text: kept"),
+        ] {
+            assert_eq!(without_source_location(raw), want, "{raw}");
+        }
     }
 
     #[test]

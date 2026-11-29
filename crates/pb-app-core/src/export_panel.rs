@@ -117,6 +117,10 @@ impl FormatChoice {
     pub fn max_edge(self) -> Option<u32> {
         match self {
             FormatChoice::Webp => Some(16_383),
+            // libjpeg's JPEG_MAX_DIMENSION, which jpegli enforces ("Input image too big"); the
+            // format itself stops at 65535. Without it a 66000 px panorama offered Export…
+            // and then failed with jpegli's error (Windows, 2026-11-26).
+            FormatChoice::Jpeg => Some(65_500),
             _ => None,
         }
     }
@@ -1537,6 +1541,32 @@ mod tests {
         assert!(p.can_export, "a smaller size fits");
         s.format = FormatChoice::Png;
         assert!(ExportPanel::build(s, src(20_000, 10_000)).can_export);
+    }
+
+    /// JPEG stops at 65500 px (libjpeg's limit, which jpegli enforces): said up front, like
+    /// WebP's, rather than as an encoder error after the save dialog.
+    #[test]
+    fn jpegs_size_limit_is_explained_up_front() {
+        let mut s = ExportSettings {
+            format: FormatChoice::Jpeg,
+            ..ExportSettings::default()
+        };
+        let p = ExportPanel::build(s, src(66_000, 40));
+        assert!(!p.can_export);
+        assert!(
+            p.notes.iter().any(|n| n.contains("65500 pixels")),
+            "{:?}",
+            p.notes
+        );
+        assert!(
+            ExportPanel::build(s, src(65_500, 40)).can_export,
+            "at the limit"
+        );
+        s.size = SizeChoice::LongEdge(3840);
+        assert!(
+            ExportPanel::build(s, src(66_000, 40)).can_export,
+            "a smaller size fits"
+        );
     }
 
     #[test]

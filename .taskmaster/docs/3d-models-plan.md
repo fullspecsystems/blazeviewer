@@ -331,6 +331,45 @@ port it.
 
 ## Handoff
 
+### 2026-11-26 — Windows at runtime (Windows session)
+
+First run of the 3D work on Windows (11 x64, RTX 5090, DX12, release build with the ship features;
+input synthesized with SendInput, results read back from screen captures and `PB_TRACE` /
+`PB_PERF`). No 3D code was changed.
+
+- **Verified on DX12:**
+  - Stills: a generated 3MF with base materials (colours right), a generated OBJ, 12 real STLs
+    and a 600k-triangle binary STL (30 MB: read 7 ms, still 143 ms, live mesh 1.8 M corners
+    uploaded). Thirteen 1-byte `.stl` fakes fail cleanly ("not an STL file"), one zip-renamed-STL
+    "has no triangles"; no crash.
+  - Live view: drag orbits; the arrows orbit; `8` restores the still's pose exactly; `P` spins
+    (frames 1.5 s apart differ, the toolbar Play lights) and `P` again coasts to a dead stop;
+    Shift+drag slides at the same angle and size; Alt+drag rolls (~70° for 600 px, the expected
+    rate); a flick keeps turning after release, then settles; Space to the next model leaves no
+    mesh behind; the "Spin · P" pill shows once the model is ready.
+  - **Alt+drag does not leave the menu bar focused** (the 2026-11-26 ⚠): the Right arrow pressed
+    right after it turned the model, not the menus.
+  - 4× MSAA: edges in the live view are smooth at 1:1. At 7680×2160 fullscreen the knot turned
+    with 193 frames presented and no failed draw or wgpu validation error.
+  - Zoom: Ctrl+wheel and held `=`/`-` zoom the model exactly as they zoom a photo (a quick `=`
+    tap does little on either; held zoom is continuous). ⚠ This box runs Logi Options+ natural
+    scrolling, which inverts every wheel event system-wide, injected ones included — wheel-away
+    zooms *out* here for photos and models alike; that's the mouse software, not Blaze.
+  - Export mode on a turned model: "The view on screen · 2982 × 1573", `colored-block-view.png`
+    at that size with a transparent background; Copy puts the same view on the clipboard (#153.6).
+  - Settings ▸ Appearance has "3D model color" and "3D model spin speed" (5.00 rpm).
+- **Not verified on Windows:** double-tap to reset (the winit shell maps only *touch* double-taps
+  and two-finger trackpad taps to it — a mouse double-click does nothing, on photos too); a
+  Windows touchpad's eased zoom; the colour picker changing a model's colour live; the `.Model`
+  ProgId registering / unregistering (left alone: it touches the installed app's registration);
+  frame time at 8K beyond "it draws".
+- **Noticed:** an unturned model's Export-mode size line shows the Fit render's size (1594 × 1628
+  here) while the unturned export renders at the nominal 2048 (`decode_named_bytes_for_export`) —
+  the two disagree until the model is turned.
+- **Cross-platform debt:** struck from Windows' side — the phase-2 line ("Windows must launch a
+  model and check drag, wheel zoom, `+`/`−`, the arrows and `8` …") and the roll entry's
+  "Windows at runtime". Still owed: the phase-1 line's ProgId check.
+
 ### 2026-11-24 — Correction: an unturned model couldn't be exported (Mac session, #89)
 
 Phase 1's "Export works unchanged" was wrong. Export (and Export mode's preview) decode through
@@ -648,8 +687,9 @@ the scene's SDR scale, so the letterbox is never lifted, matching the photo path
   - **Right-drag / Shift-drag pan**, inertia, a turntable spin on `P`.
   - **A live-view triangle cap**, `LIVE_MAX_TRIANGLES` = 6M. It's fixed; it should come from
     the machine's VRAM.
-- **Cross-platform debt:** Windows must launch a model and check drag, wheel zoom, `+`/`−`, the
-  arrows and `8`, and that navigating away shows the next photo (no stuck mesh).
+- **Cross-platform debt:** ~~Windows must launch a model and check drag, wheel zoom, `+`/`−`, the
+  arrows and `8`, and that navigating away shows the next photo (no stuck mesh).~~ Verified on
+  Windows 2026-11-26 (entry at the top of this Handoff).
 
 ### 2026-11-23 — phase-1 groundwork landed (Mac session)
 
@@ -698,7 +738,8 @@ STL; `examples/model_png` (renders a model to PNG through the real decode path);
   carry the stale ZIP64 extras (see *Dependency hygiene*). Fixed by moving `pb-mesh` to zip 9.8;
   all 8 3MFs in the owner's reporting folder (Bambu projects and plain exports) now render.
   Lesson: the bundled-app corpus is not a stand-in for files the slicer *writes*.
-- **Cross-platform debt:** **Windows must run** `pb-app`'s tests (`viewing_a_folder_writes_nothing_to_disk`
-  now seeds `sub/part.stl` and expects 7 items) and **check** that the `.Model` ProgId registers and
+- **Cross-platform debt:** ~~**Windows must run** `pb-app`'s tests (`viewing_a_folder_writes_nothing_to_disk`
+  now seeds `sub/part.stl` and expects 7 items)~~ — passed on Windows 2026-11-26. Still owed:
+  **check** that the `.Model` ProgId registers and
   unregisters cleanly. It was added to the one `progids()` list that all four call sites walk.
 - **Claimed:** nobody.

@@ -349,6 +349,63 @@ pub fn decode_video_poster_replay(
     }
 }
 
+/// The stream's first decoded video sample timestamp (hns): the origin the playback
+/// producer subtracts from every frame it stamps (`mf_video_producer`, "first frame ts"),
+/// and the one the poster walk records as `PosterChoice::origin_hns`. A time on the
+/// playback timeline is `origin + time` on Media Foundation's (task #81).
+///
+/// It is not always 0: an H.264 MP4 with B-frames whose edit list makes the presentation
+/// start at 0 (FFmpeg's view) can reach MF with its first sample two frames in, so a frame
+/// capture replayed at `0 + time` came back that many frames early.
+pub fn video_stream_origin(
+    input: &crate::VideoInput,
+    cancel: &AtomicBool,
+) -> Result<i64, DecodeError> {
+    ensure_mf();
+    let deadline = Instant::now() + REPLAY_DEADLINE;
+    unsafe {
+        let reader = open_video_reader(input)?;
+        let result = (|| {
+            // Decoded output, as the producer reads it: presentation order, so the first
+            // sample is the earliest frame (compressed samples come in decode order). A
+            // tiny output keeps the one decode cheap.
+            negotiate_rgb32(&reader, Some((64, 64)))
+                .or_else(|_| negotiate_rgb32(&reader, None))
+                .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+            let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(DecodeError::Corrupt("cancelled".into()));
+                }
+                if Instant::now() >= deadline {
+                    return Err(DecodeError::Corrupt("video decoded no frames".into()));
+                }
+                let mut flags = 0u32;
+                let mut ts_hns = 0i64;
+                let mut sample = None;
+                reader
+                    .ReadSample(
+                        video,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        Some(&mut ts_hns),
+                        Some(&mut sample),
+                    )
+                    .map_err(map_read_err)?;
+                if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
+                    return Err(DecodeError::Corrupt("video decoded no frames".into()));
+                }
+                if sample.is_some() {
+                    return Ok(ts_hns);
+                }
+            }
+        })();
+        retire_reader(reader);
+        result
+    }
+}
+
 /// The marker message for `MF_E_INVALID_POSITION` (0xC00D36E5) — MF refusing a
 /// positioned read on a raw stream (`BDMV\STREAM\*.m2ts`). Classified at the
 /// COM layer, where the HRESULT still exists (task #114 phase 4): the deep walk

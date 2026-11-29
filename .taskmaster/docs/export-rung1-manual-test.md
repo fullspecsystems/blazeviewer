@@ -305,8 +305,10 @@ Use a big, detailed photo (a 20 MP JPEG or NEF) and a PNG with transparency.
 
 ## Windows (the other machine)
 
-`pwsh scripts/build-windows.ps1 -Run`. **Everything here is behaviour-unverified** — it was
-only compile-checked from the Mac.
+`pwsh scripts/build-windows.ps1 -Run`. **Run on Windows x64 on 2026-11-26** (W1–W20 and most
+of 12–14 on the Windows side): results, the bugs it found and what's still unchecked are in
+`export-plan.md`'s Handoff ("Windows session"). Re-run after changes to the egui panel, the save
+dialog or Media Foundation capture.
 
 | # | Do | Expect |
 |---|---|---|

@@ -254,8 +254,19 @@ fn video_frame_at(
             max_height: 64,
         };
         let at_hns = (at.as_nanos() / 100) as i64;
-        return pb_decode::decode_video_poster_replay(input, 0, at_hns, None, thumb, true, cancel)?
+        // Playback stamps frames relative to the stream's first sample (the producer's
+        // origin), which isn't always MF's 0: replay on MF's own timeline, or the capture
+        // lands that many frames early (two, on a B-frame H.264 MP4).
+        let origin = pb_decode::video_stream_origin(input, cancel)?;
+        let sel = pb_decode::decode_video_poster_replay(
+            input, origin, at_hns, None, thumb, true, cancel,
+        )?;
+        // With no display fit (`None`) the replay returns its native-capped frame as
+        // `fit_img` and leaves `native` empty, so the two aren't held twice
+        // (`cut_selection`'s Fill/Original branch). Either one is the full-size frame.
+        return sel
             .native
+            .or(sel.fit_img)
             .ok_or_else(|| DecodeError::Corrupt("no frame at that time".into()));
     }
     #[cfg(all(not(windows), feature = "ffvideo"))]
@@ -386,8 +397,11 @@ mod tests {
     }
 
     /// A video frame from the frame-index fixture (frame k = grey 16 + 8k): the capture
-    /// returns the frame at the frozen time, not the poster.
-    #[cfg(feature = "ffvideo")]
+    /// returns the frame at the frozen time, not the poster. On Windows this is the Media
+    /// Foundation replay, which has no feature gate: before it ran here, every Windows
+    /// capture (Copy, Export, OCR, Describe of a paused video) failed "no frame at that
+    /// time", because the replay hands a full-size frame back in `fit_img`, not `native`.
+    #[cfg(any(windows, feature = "ffvideo"))]
     #[test]
     fn a_video_capture_returns_the_frame_at_its_time() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

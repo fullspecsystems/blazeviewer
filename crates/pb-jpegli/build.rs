@@ -61,10 +61,15 @@ fn main() {
         build.file(vendor.join("libjxl/lib/jpegli").join(f));
     }
     if msvc {
-        // The shim's error path throws through jpegli (see shim.cc); cc doesn't add /EHsc.
+        // The shim's error path throws a C++ exception out of `error_exit` and back up through
+        // jpegli's `extern "C"` API into shim.cc's catch; cc adds no /EH flag of its own.
+        // /EHs, NOT /EHsc: the `c` tells MSVC that extern "C" functions never throw, so it may
+        // drop a try/catch around them. With /EHsc the catch was elided and every jpegli error
+        // escaped into Rust and aborted the process ("Rust cannot catch foreign exceptions",
+        // 0xC0000409, measured on Windows x64: `a_jpegli_error_is_an_err_not_an_exit`).
         // /bigobj: each file compiles once per Highway target.
         build
-            .flag("/EHsc")
+            .flag("/EHs")
             .flag("/bigobj")
             .define("_CRT_SECURE_NO_WARNINGS", None);
     }

@@ -2135,7 +2135,8 @@
             "id": 3,
             "title": "Windows: check the Media Foundation poster for the same flattening",
             "description": "mf_poster decodes MP4 posters on Windows; confirm whether an HDR10 MP4's poster is SDR there too. Needs the Windows session.",
-            "status": "pending"
+            "status": "done",
+            "details": "Answered on Windows 2026-11-26 (export-plan.md Handoff, Windows-session status): yes, the MF poster of an HDR10 MP4 is SDR on Windows too - pb-decode's hdr_audit `media_foundation_hdr_posters_are_on_the_203_nit_scale` fails with 'pq-card.mp4: poster isn't HDR' (MF posters are RGB32 by design, mf_poster.rs). Making them HDR is the Windows half of this task's fix, not yet started."
           }
         ]
       },
@@ -2280,7 +2281,8 @@
             "id": 3,
             "title": "Windows: egui Settings Test-connection now uses probe_report",
             "description": "dialog.rs ConnTest carries ProbeReport. Verified by `cargo clippy -p pb-app --all-targets --target x86_64-pc-windows-msvc -D warnings` from the Mac only — NOT run. Cross-platform debt: launch Settings ▸ AI on Windows, Test with and without /v1, and describe once.",
-            "status": "pending"
+            "status": "done",
+            "details": "Verified on Windows 2026-11-26: Settings > AI > Test & list models against a closed localhost:1234 shows 'Can't reach the model server for AI descriptions. Check that the server (LM Studio / Ollama) is running and the endpoint URL is correct.' after ~4-7 s (Windows' refused-connect retries). Not checked: a live server's model list, and the error text doesn't name the address it tried."
           },
           {
             "id": 4,
