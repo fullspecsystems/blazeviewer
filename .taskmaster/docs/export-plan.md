@@ -1313,6 +1313,18 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+**Status (2026-11-29, Mac — after the Windows session):** pulled `0a830933` and ran the Mac check
+it asked for (Cross-platform debt, first line). On the Mac: pb-jpegli 9 tests (incl. the prefix
+strip), pb-app-core 1195 (1196 with `export-codecs`), pb-encode 80 with every codec, and the
+ffvideo `frame_capture` tests (10, incl. `a_video_capture_returns_the_frame_at_its_time`), so the
+widened gate leaves the Mac's run intact. **Fixed the over-limit preview** it noticed: a size the
+format can't write no longer starts a preview (`ExportSettings::over_size_limit` in
+`preview_tick_key`), so the limit's note stands alone, File size is blank, and a source past the
+preview cap isn't promised "it still exports" (`a_size_the_format_cannot_write_is_not_previewed`).
+Windows clippy cross-check clean. **Not verified in the app:** the owner's copy was running and
+`last_folder` pointed into another project, so no test copy was driven; the two GUI checks below
+are the owner's.
+
 **Status (2026-11-26, Windows session — the Windows debt, run):** first Windows build with the
 export codecs, and the W-section driven in the real app (Windows 11 x64, RTX 5090, SDR desktop,
 DX12, `build-windows.ps1 -Release` = `libheif,dav1d,ffprobe,export-codecs,avif-asm`; CMake 4.3.3,
@@ -1393,9 +1405,10 @@ NASM 3.01, VS 2022). Input was synthesized (SendInput) and read back by screen c
   sizing-pass cap clipped a ten-row list of our 40 pt rows — affects every egui popup).
 
 *Noticed, not fixed:*
-- **WebP / JPEG over the limit still make a preview** that fails, adding a second note
+- ~~**WebP / JPEG over the limit still make a preview** that fails, adding a second note
   ("Couldn't make a preview: …") and "File size: Unknown" beside the limit note. Shared core:
-  skip the preview while `size_limit` blocks the export.
+  skip the preview while `size_limit` blocks the export.~~ Fixed on the Mac 2026-11-29 (shared
+  core, so Windows has it too; Windows-unrun).
 - `[perf] resize->on-screen: 12964 ms` was logged during the NEF AVIF run with no resize by me —
   cause not investigated (Export mode's preview covering the photo, perhaps).
 - One `[pb-render] present_slot(0) REFUSED — wrong occupant (Original vs Fit)` around a GIF →
@@ -1549,15 +1562,18 @@ test script: `.taskmaster/docs/export-rung1-manual-test.md`. Rung 0a (#81) not s
 **Cross-platform debt**
 
 - **Mac (2026-11-26, from the Windows session — shared code it changed, Windows-verified only):**
+  ~~2, 4 and the suites~~ passed on the Mac 2026-11-29 (Status above); 1 and 3 are core-tested
+  there and owed only in the app:
   1. `FormatChoice::max_edge` gains JPEG = 65500 (pure core; `jpegs_size_limit_is_explained_up_
-     front`) — the Mac panel should show the note and grey Export… for a 66000 px panorama.
-  2. pb-jpegli strips jpegli's `file.cc:NNN: ` prefix from its messages (pure Rust).
+     front`, passes on the Mac) — the Mac panel should show the note and grey Export… for a
+     66000 px panorama, with File size blank (no "Couldn't make a preview": fixed 2026-11-29).
+  2. ~~pb-jpegli strips jpegli's `file.cc:NNN: ` prefix from its messages (pure Rust).~~
   3. `drain_results`: a full decode of a **video** now overwrites its cached size
      (`adopt_full_size`). On the Mac poster selection is gated off, so the placeholder never seeds
      the cache there and this should be a no-op — check a video's Export-mode size line.
-  4. `frame_capture`'s Windows arm and `pb_decode::video_stream_origin` are `cfg(windows)`; the
-     widened test gate (`any(windows, feature = "ffvideo")`) leaves the Mac's ffvideo run as it was.
-  Run the pb-app-core / pb-jpegli suites on the Mac and strike this.
+  4. ~~`frame_capture`'s Windows arm and `pb_decode::video_stream_origin` are `cfg(windows)`; the
+     widened test gate (`any(windows, feature = "ffvideo")`) leaves the Mac's ffvideo run as it
+     was.~~ (the ffvideo `frame_capture` tests pass on the Mac.)
 - **Windows (2026-11-26, Custom row):** winit still asks for a custom size with the Custom…
   dialog window; only the Mac has the inline row. Its core is shared (`ExportPanel::custom`,
   `export_size_custom` / `export_set_size_by` / `export_set_custom_size`), but the egui overlay

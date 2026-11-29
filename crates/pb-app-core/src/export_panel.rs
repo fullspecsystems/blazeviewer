@@ -829,13 +829,21 @@ impl ExportSettings {
         n
     }
 
+    /// Whether the format can't write an image of `dims` (as displayed) at the chosen size —
+    /// [`size_limit`](Self::size_limit) without its message, for the per-tick preview key.
+    pub fn over_size_limit(&self, dims: (u32, u32)) -> bool {
+        self.format.max_edge().is_some_and(|max| {
+            let (w, h) = self.size.target(dims).unwrap_or(dims);
+            w.max(h) > max
+        })
+    }
+
     /// Why the format can't write an image of `dims` (as displayed) at the chosen size, if it
     /// can't: WebP stops at 16383 px. The panel shows it and disables Export…; the commit
-    /// (⌘↩ / Ctrl+Enter) refuses with it too.
+    /// (⌘↩ / Ctrl+Enter) refuses with it too, and nothing is previewed.
     pub fn size_limit(&self, dims: (u32, u32)) -> Option<String> {
         let max = self.format.max_edge()?;
-        let (w, h) = self.size.target(dims).unwrap_or(dims);
-        (w.max(h) > max).then(|| {
+        self.over_size_limit(dims).then(|| {
             format!(
                 "{} images can be at most {max} pixels on a side. Choose a smaller size.",
                 self.format.label()

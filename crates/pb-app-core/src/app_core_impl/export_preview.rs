@@ -30,8 +30,9 @@ enum StatusRef<'a> {
 
 impl AppCore {
     /// The screen's preview key now, or `None` when nothing should be previewed: the mode
-    /// isn't showing, the frame is moving (playing, a model being turned), a door, or a
-    /// source too big to preview. Cheap and allocation-free — it runs every tick and draw.
+    /// isn't showing, the frame is moving (playing, a model being turned), a door, a source
+    /// too big to preview, or a size the format can't write (the panel says so; a preview
+    /// could only fail). Cheap and allocation-free — it runs every tick and draw.
     pub(crate) fn preview_tick_key(&self) -> Option<TickKey> {
         if !self.export_mode_active() {
             return None;
@@ -49,7 +50,7 @@ impl AppCore {
             return None;
         }
         let (w, h) = self.export_source_dims(item)?;
-        if w as u64 * h as u64 > PREVIEW_MAX_PIXELS {
+        if w as u64 * h as u64 > PREVIEW_MAX_PIXELS || self.export.draft.over_size_limit((w, h)) {
             return None;
         }
         let frame = self.frame_key(item);
@@ -427,9 +428,11 @@ impl AppCore {
             return StatusRef::Off;
         };
         let Some(cur) = self.preview_tick_key() else {
-            let too_large = self
-                .export_source_dims(item)
-                .is_some_and(|(w, h)| w as u64 * h as u64 > PREVIEW_MAX_PIXELS);
+            // "Too large to preview; it still exports" — unless the format can't write it.
+            let too_large = self.export_source_dims(item).is_some_and(|(w, h)| {
+                w as u64 * h as u64 > PREVIEW_MAX_PIXELS
+                    && !self.export.draft.over_size_limit((w, h))
+            });
             return if too_large && !self.frame_is_moving(item) {
                 StatusRef::TooLarge
             } else {
@@ -571,7 +574,7 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{test_core, AuxLog, AuxOk};
-    use crate::export_panel::FormatChoice;
+    use crate::export_panel::{FormatChoice, SizeChoice};
     use crate::export_preview::Side;
     use std::sync::Mutex;
 
@@ -1188,6 +1191,57 @@ mod tests {
         core.displayed_item = Some(0);
         tick_until(&mut core, ready);
         assert_eq!(shown(&log), Some((AUX_EXPORT, 64, 48)));
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+
+    /// Found by the Windows session (2026-11-29): a size over the format's limit (JPEG's
+    /// 65500 px) still ran a preview that could only fail, so the panel said "Couldn't make a
+    /// preview" under the limit's own note and File size read "Unknown". Nothing is previewed
+    /// until the size fits, and a source too big to preview isn't promised "it still exports".
+    #[test]
+    fn a_size_the_format_cannot_write_is_not_previewed() {
+        let (mut core, log, lib) = preview_core("limit");
+        core.export_set_format(FormatChoice::Jpeg);
+        dims(&mut core, 0, 66_000, 100); // a panorama (the file itself is small)
+        let until = Instant::now() + PREVIEW_DEBOUNCE * 3;
+        while Instant::now() < until {
+            core.now = Instant::now();
+            core.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            core.export.preview.asked.is_none(),
+            "no preview was asked for"
+        );
+        assert_eq!(core.export_preview_status(), PreviewStatus::Off);
+        assert!(shown(&log).is_none(), "the photo stays as it is");
+        let p = core.export_panel();
+        assert!(!p.can_export);
+        assert_eq!(p.preview.size_text(), "", "File size says nothing");
+        assert!(p.notes[0].contains("65500 pixels"), "{:?}", p.notes);
+        assert!(
+            !p.notes
+                .iter()
+                .any(|n| n.starts_with("Couldn't make a preview")),
+            "{:?}",
+            p.notes
+        );
+
+        // Past the preview cap as well: still no "it still exports".
+        dims(&mut core, 0, 66_000, 2_000);
+        assert_eq!(core.export_preview_status(), PreviewStatus::Off);
+        let p = core.export_panel();
+        assert!(
+            !p.notes.iter().any(|n| n.contains("too large to preview")),
+            "{:?}",
+            p.notes
+        );
+
+        // A size that fits previews as usual.
+        dims(&mut core, 0, 66_000, 100);
+        core.export_set_size(SizeChoice::LongEdge(3840));
+        tick_until(&mut core, ready);
+        assert!(core.export_panel().can_export);
         let _ = std::fs::remove_dir_all(&lib);
     }
 
