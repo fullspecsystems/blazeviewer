@@ -96,15 +96,23 @@ jobs:
       # a name — so checking lib\heif.lib would accept a pre-#77 static tree, skip setup, and
       # then fail the build. bin\*.dll exists only in the dynamic tree. Same reason avcodec is
       # checked and not just heif: a machine provisioned before #100 has heif+dav1d already.
-      - name: Ensure libheif + dav1d + ffmpeg (vcpkg, first run on a new machine only)
+      # ...and that FFmpeg is the PINNED version (task #141): the DLLs only change when setup
+      # re-runs, so after a pin bump this lane kept testing the old FFmpeg (the ARM64 lane was
+      # still on 8.1.2 while 0.5.0 shipped 8.1.3). Same check release-windows.ps1 makes; setup
+      # rebuilds the port on a mismatch.
+      - name: Ensure libheif + dav1d + ffmpeg (vcpkg; first run, or after an FFmpeg pin bump)
         shell: pwsh
         run: |
           $bin = "$env:VCPKG_ROOT\installed\x64-windows\bin"
           $haveFF = Get-ChildItem "$bin\avcodec-*.dll" -ErrorAction SilentlyContinue
-          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF)) {
+          $pin = (Import-PowerShellDataFile scripts/ffmpeg-windows.psd1).Version
+          $ffh = "$env:VCPKG_ROOT\installed\x64-windows\include\libavutil\ffversion.h"
+          $ff = if ((Test-Path $ffh) -and ((Get-Content $ffh -Raw) -match 'FFMPEG_VERSION "([^"]+)"')) { $Matches[1] } else { "none" }
+          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin)) {
+            Write-Host "native libs missing, or FFmpeg $ff is not the pinned $pin, so running setup"
             pwsh scripts/setup-libheif.ps1
           } else {
-            Write-Host "libheif + dav1d + ffmpeg already present at $env:VCPKG_ROOT"
+            Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
           }
       # FFmpeg's bindgen runs its own clang, which reads INCLUDE to find stdint.h — so
       # `ffprobe` is the first feature here that needs a *Developer shell*, not just a
@@ -165,15 +173,20 @@ jobs:
       # landed, and vcpkg's ffmpeg port has real arm64 history (assembly, cpu-detect).
       # This lane is where that gets proven; if the port fails here, that is the finding,
       # not a flake. The DLL triplet (task #77) is likewise unproven on arm64.
-      - name: Ensure libheif + dav1d + ffmpeg (vcpkg arm64, first run only)
+      # Pinned-FFmpeg check: see the x64 lane's step.
+      - name: Ensure libheif + dav1d + ffmpeg (vcpkg arm64; first run, or after an FFmpeg pin bump)
         shell: pwsh
         run: |
           $bin = "$env:VCPKG_ROOT\installed\arm64-windows\bin"
           $haveFF = Get-ChildItem "$bin\avcodec-*.dll" -ErrorAction SilentlyContinue
-          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF)) {
+          $pin = (Import-PowerShellDataFile scripts/ffmpeg-windows.psd1).Version
+          $ffh = "$env:VCPKG_ROOT\installed\arm64-windows\include\libavutil\ffversion.h"
+          $ff = if ((Test-Path $ffh) -and ((Get-Content $ffh -Raw) -match 'FFMPEG_VERSION "([^"]+)"')) { $Matches[1] } else { "none" }
+          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin)) {
+            Write-Host "native libs missing, or FFmpeg $ff is not the pinned $pin, so running setup"
             pwsh scripts/setup-libheif.ps1 -Triplet arm64-windows
           } else {
-            Write-Host "libheif + dav1d + ffmpeg already present at $env:VCPKG_ROOT"
+            Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
           }
       - name: Test with libheif + dav1d + ffprobe (native arm64)
         run: cargo test -p pb-decode --features libheif,dav1d,ffprobe --locked

@@ -216,9 +216,13 @@ is for.
    > ⚠️ **A box with two vcpkg trees builds from the first one it finds.** With `VCPKG_ROOT`
    > unset, `release-windows.ps1` takes `C:\vcpkg-pb` before `~\vcpkg`. So if you rebuilt the
    > native libs (say FFmpeg, after a pin bump) with `VCPKG_ROOT` pointing at the *other* tree,
-   > run the release with that same `VCPKG_ROOT`, or bring both trees up to date. The FFmpeg pin
-   > check refuses a stale tree before anything is built or packed, so this costs a re-run, not
-   > a bad release (hit on the ARM64 VM cutting 0.5.0: `C:\vcpkg-pb` still had 8.1.2).
+   > run the release with that same `VCPKG_ROOT`, or bring both trees up to date. **Don't delete
+   > `C:\vcpkg-pb`:** it's the self-hosted CI runners' fixed tree (`ci.yml` sets it), so update it
+   > (`setup-libheif.ps1 -Triplet <arch>-windows` with `VCPKG_ROOT=C:\vcpkg-pb`; vcpkg's binary
+   > cache makes that near-instant when the other tree already built the same port). The FFmpeg
+   > pin check refuses a stale tree before anything is built or packed, so this costs a re-run,
+   > not a bad release (hit on the ARM64 VM cutting 0.5.0: `C:\vcpkg-pb` still had 8.1.2). CI
+   > now makes the same pin check and re-runs setup on a mismatch.
 
    > ⚠️ **`dist\feed` is a *cumulative* feed, and `vpk` merges whatever it finds there — including a
    > different product.** On 0.2.1 the dir still held the PhotoBlaze packages, so `releases.win.json`
