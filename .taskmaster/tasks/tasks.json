@@ -485,12 +485,19 @@
       },
       {
         "id": 134,
-        "title": "Test flakes: serialize VideoToolbox setup in tests; make the 2 probe-deadline tests deterministic",
+        "title": "Test flakes: VideoToolbox setup, the 2 probe-deadline tests, and the watchdog test's decode-pool race",
         "description": "Documented during #133 (2026-07-23), reproduced on CLEAN main via stash — not caused by #133. (a) Full pb-decode --features ffvideo runs intermittently mass-fail all video_producer tests with 10s event timeouts: every producer thread stuck in VTDecompressionSessionCreateWithOptions -> VTCopyRenderIDArrayForIORegistryKey -> pthread_once -> _os_once_gate_wait (thread-stack sample captured; no in-process gate holder visible). Never reproduces with PB_NO_HWACCEL=1; producer group alone (20 tests) is green with VT on. Likely thundering-herd VT session creation across ~16 test threads hitting a process-wide once init that stalls (XPC to a media daemon?). Candidate fix: serialize hw-device/session creation behind a process-local lock in ffmpeg/hw.rs (would also protect the app when poster walks + playback create VT sessions concurrently). (b) pb-app-core: a_real_video_probes_off_thread_and_lands_its_catalog + copy_details_mid_probe_defers_and_copies_the_complete_set fail under full parallel load, pass in isolation — probe-deadline timing. Decide: serialize VT init, loosen deadlines, or mark the heavy tests serial. || TRIAGE 2026-11-29: Unchanged: no lock around VideoToolbox session creation (ffmpeg/hw.rs) and the two 10 s probe deadlines remain (meta.rs:729, app_core_impl.rs:6013). Not seen reported since July; confirm the flakes still happen before fixing.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
-        "subtasks": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Watchdog test races the headless decode pool",
+            "description": "Seen once 2026-11-29 in the Linux gate (amd64 under Rosetta), 0 of 5 reruns: the_fired_watchdog_holds_until_the_state_changes failed \"still lingering -> still forced\" (left None). AppCore::headless runs a real 1-worker pool whose decode always errors; the firing tick forces a full request, and if the error drains before the third tick it sets upgrade_done (and re-arms the watchdog), so sharpen_now is None. Fix in the fixture: give stuck_preview_core a pool that never returns (0 workers or a blocking decode), so the test checks the level trigger only.",
+            "status": "pending"
+          }
+        ],
         "updatedAt": "2026-11-29"
       },
       {
