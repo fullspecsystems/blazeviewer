@@ -55,32 +55,36 @@ Set-Location $RepoRoot
 $features = @()
 $withFfmpeg = $false
 if (-not ($NoNative -or $NoHeif)) {
-    # heif/dav1d link the static-md triplet in a dev build (release ships the DLL triplet for the
-    # LGPL relink); this is the tree that carries them, and the anchor VCPKG_ROOT detection uses.
+    # The vcpkg triplet pb-decode/build.rs links: the host arch's DLL triplet (what ships, task
+    # #77), or its -static-md twin under the PB_VCPKG_STATIC=1 A/B hatch. This used to be
+    # hardcoded to x64-windows-static-md, which broke an ARM64 build and checked a tree a normal
+    # build no longer links (found cutting 0.5.0 on the ARM64 VM).
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+    $triplet = if ($env:PB_VCPKG_STATIC -eq "1") { "$arch-windows-static-md" } else { "$arch-windows" }
     if (-not $env:VCPKG_ROOT) {
         $env:VCPKG_ROOT = @("C:\vcpkg-pb", "$env:USERPROFILE\vcpkg") |
-            Where-Object { (Test-Path "$_\installed\x64-windows-static-md\lib\heif.lib") -and (Test-Path "$_\installed\x64-windows-static-md\lib\dav1d.lib") } |
+            Where-Object { (Test-Path "$_\installed\$triplet\lib\heif.lib") -and (Test-Path "$_\installed\$triplet\lib\dav1d.lib") } |
             Select-Object -First 1
     }
     foreach ($lib in "heif.lib", "dav1d.lib") {
-        if (-not $env:VCPKG_ROOT -or -not (Test-Path "$env:VCPKG_ROOT\installed\x64-windows-static-md\lib\$lib")) {
-            throw "$lib not found (checked VCPKG_ROOT, C:\vcpkg-pb, ~\vcpkg). Run scripts/setup-libheif.ps1 first, or pass -NoNative to build without HEIC/animated-AVIF support."
+        if (-not $env:VCPKG_ROOT -or -not (Test-Path "$env:VCPKG_ROOT\installed\$triplet\lib\$lib")) {
+            throw "$lib ($triplet) not found (checked VCPKG_ROOT, C:\vcpkg-pb, ~\vcpkg). Run ``scripts/setup-libheif.ps1 -Triplet $triplet`` first, or pass -NoNative to build without HEIC/animated-AVIF support."
         }
     }
-    Write-Host "==> native decode libs: $env:VCPKG_ROOT"
+    Write-Host "==> native decode libs: $env:VCPKG_ROOT ($triplet)"
     $features = @("libheif", "dav1d")
 
     # FFmpeg (the `ffprobe` feature) — the film-audio decoder. Unlike heif/dav1d, ffmpeg-sys-next
     # always links the **DLL** triplet (it sets VCPKGRS_DYNAMIC=1), so its DLLs live under
-    # installed\x64-windows\bin regardless of the static-md heif/dav1d above. Their soname is in
-    # the filename (avcodec-62.dll), so match by prefix, not a version that rots at the next bump.
+    # installed\<arch>-windows\bin even under PB_VCPKG_STATIC=1. Their soname is in the filename
+    # (avcodec-62.dll), so match by prefix, not a version that rots at the next bump.
     if (-not $NoFfmpeg) {
-        $ffBin = "$env:VCPKG_ROOT\installed\x64-windows\bin"
+        $ffBin = "$env:VCPKG_ROOT\installed\$arch-windows\bin"
         $haveFfmpeg = ("avcodec", "avformat" | ForEach-Object {
                 [bool](Get-ChildItem "$ffBin\$_-*.dll" -ErrorAction SilentlyContinue)
             }) -notcontains $false
         if (-not $haveFfmpeg) {
-            throw "FFmpeg DLLs (avcodec/avformat, x64-windows) not found under $ffBin. Run ``scripts/setup-libheif.ps1 -Triplet x64-windows`` to install the FFmpeg port, or pass -NoFfmpeg to build without it (films will play silent — MF can't decode AC-3/E-AC-3/DTS)."
+            throw "FFmpeg DLLs (avcodec/avformat, $arch-windows) not found under $ffBin. Run ``scripts/setup-libheif.ps1 -Triplet $arch-windows`` to install the FFmpeg port, or pass -NoFfmpeg to build without it (films will play silent — MF can't decode AC-3/E-AC-3/DTS)."
         }
         $features += "ffprobe"
         $withFfmpeg = $true
