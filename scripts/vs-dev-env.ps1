@@ -133,4 +133,19 @@ if ($env:GITHUB_ENV) {
     # the two are unrelated mechanisms (load-a-library vs spawn-a-program).
     $env:LIBCLANG_PATH | Add-Content $env:GITHUB_PATH
     Write-Host "==> exported $env:LIBCLANG_PATH to GITHUB_PATH (clang.exe for cc-rs/ring)"
+
+    # Same trap for CMake, which jxl-sys's build script (the cmake crate) SPAWNS to build libjxl
+    # (export-codecs, task #89; pb-jpegli always pulls it in). On a box with no standalone CMake,
+    # the only cmake.exe is VS's bundled one, which Enter-VsDevShell puts on PATH for this step
+    # alone, so later steps failed "program not found" (the ARM64 runner's first run after the
+    # export codecs landed, 2026-11-29). A box with CMake on its machine PATH (GREMLIN) never
+    # noticed. Hand on whichever cmake this shell resolves.
+    $cmake = Get-Command cmake -ErrorAction SilentlyContinue
+    if ($cmake) {
+        $cmakeDir = Split-Path $cmake.Source -Parent
+        $cmakeDir | Add-Content $env:GITHUB_PATH
+        Write-Host "==> exported $cmakeDir to GITHUB_PATH (cmake for jxl-sys)"
+    } else {
+        Write-Host "==> no cmake on PATH even in the Developer shell; JPEG XL export (jxl-sys) won't build" -ForegroundColor Yellow
+    }
 }
