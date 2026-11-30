@@ -276,9 +276,14 @@ Windows session's.** As built, slightly different from the sketch below:
 - Linux: no speech; the egui toggle is hidden (`cfg!(not(target_os = "linux"))`).
 - **Verified:** 12 core tests (speech + `speakable`), pb-app-core 1209 on the Mac; the Mac app
   builds; Windows clippy cross-check from the Mac (compile only); the Linux gate passes.
-- **Not verified:** speech in the app on either platform (owner, morning of 2026-11-30): turn
-  it on with a description showing (speaks at once), move on (stops), come back (speaks
-  again), Ask (speaks the answer), with VoiceOver on (VoiceOver reads it, no second voice).
+- **Verified (owner, macOS, 2026-11-30):** it speaks in the Mac app, in the default system
+  voice. That voice is the plain one, not Siri's: AVSpeechSynthesizer can't use the Siri voices,
+  and the code sets no voice. A possible polish, not taken: choose the best voice the user has
+  installed for their language (Premium, then Enhanced, then the default).
+- **Not verified:** Windows speech in the app (the owner hasn't listened yet). On either
+  platform, the individual steps weren't reported one by one: turn it on with a description
+  showing (speaks at once), move on (stops), come back (speaks again), Ask (speaks the answer),
+  and VoiceOver on (VoiceOver reads it, with no second voice).
 
 - macOS: `AVSpeechSynthesizer` (AVFoundation already imported for Live Photo
   audio). Windows: `Windows.Media.SpeechSynthesis` via the `windows` crate (WIC
