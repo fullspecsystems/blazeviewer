@@ -82,6 +82,15 @@ jobs:
           rustc --version | grep -q '1.97.0' || { echo "::error::rustc != pinned 1.97.0 (rust-toolchain.toml)"; exit 1; }
       - name: Format check
         run: cargo fmt --all -- --check
+      # ⚠ Must precede EVERY cargo build step, not just the ffprobe ones (as on the ARM64 lane).
+      # The plain `--workspace` build includes pb-jpegli, which always builds jxl-sys (task #157
+      # links jpegli against its Highway), and jxl-sys runs bindgen: without the Developer shell's
+      # LIBCLANG_PATH, "Clippy (deny warnings)" failed with "Unable to find libclang" (found
+      # 2026-11-29). FFmpeg's bindgen (`ffprobe`, below) needs the same shell for INCLUDE. The
+      # helper exports the env to later steps.
+      - name: VS Developer environment (bindgen for jxl-sys + FFmpeg)
+        shell: pwsh
+        run: pwsh scripts/vs-dev-env.ps1 -Arch x64
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
@@ -114,12 +123,8 @@ jobs:
           } else {
             Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
           }
-      # FFmpeg's bindgen runs its own clang, which reads INCLUDE to find stdint.h — so
-      # `ffprobe` is the first feature here that needs a *Developer shell*, not just a
-      # linker (rustc finds that itself). The helper exports the env to later steps.
-      - name: VS Developer environment (FFmpeg bindgen)
-        shell: pwsh
-        run: pwsh scripts/vs-dev-env.ps1 -Arch x64
+      # (The Developer shell entered above also covers FFmpeg's bindgen, which runs its own clang
+      # and reads INCLUDE to find stdint.h.)
       - name: Clippy with libheif + dav1d + ffprobe (deny warnings)
         run: cargo clippy -p pb-decode -p pb-app --features libheif,dav1d,ffprobe --all-targets --locked -- -D warnings
       - name: Test with libheif + dav1d + ffprobe
