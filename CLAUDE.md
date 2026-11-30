@@ -337,7 +337,7 @@ pb-ui atoms** inside it. Theme is locked to the OS-resolved light/dark at open (
 
 ## Privacy guarantee (no record of viewed photos) — tasks.json #2
 
-**The line is content, not footprint** (owner, ADR-018): PhotoBlaze keeps **no
+**The line is content, not footprint** (owner, ADR-018): Blaze Viewer keeps **no
 persistent record of which photos were viewed, or any pixel/metadata derived from
 them.** The app's own *existence* on disk is fine — the installer's registry writes
 (the per-user ProgID, file associations, folder verb the Velopack install hook writes),
@@ -387,7 +387,7 @@ is persisted unless the user deliberately invokes the action.
   and the AI settings tab carries the privacy blurb (a custom endpoint means
   your images upload to that URL — keep it local/trusted).
 - **On-disk I/O is read-only on every view/cache hot path.** The only files
-  PhotoBlaze opens *while viewing* are the photos themselves, and only to *read*:
+  Blaze Viewer opens *while viewing* are the photos themselves, and only to *read*:
   directory scan (`read_dir`), decode (`fs::read`), and the panel's
   `fs::read`/`fs::metadata`.
 - **Writes happen only on an explicit user command, never on the view path.** The

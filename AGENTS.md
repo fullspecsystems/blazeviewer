@@ -234,7 +234,7 @@ gallery's Icons row.
 
 ## Privacy guarantee (no record of viewed photos) — tasks.json #2
 
-**The line is content, not footprint** (owner, ADR-018): PhotoBlaze keeps **no
+**The line is content, not footprint** (owner, ADR-018): Blaze Viewer keeps **no
 persistent record of which photos were viewed, or any pixel/metadata derived from
 them.** The app's own *existence* on disk is fine — the MSI's registry writes
 (ProgID, file associations, folder verb), a Start-menu shortcut, and read-only
@@ -255,7 +255,7 @@ is persisted unless the user deliberately invokes the action.
   `rotations`, the `failed` set, the transient `toast`, and on-demand EXIF reads
   (`Shift+I`) — all in memory, never serialized. `pb-core` is pure (no `std::fs`).
 - **On-disk I/O is read-only on every view/cache hot path.** The only files
-  PhotoBlaze opens *while viewing* are the photos themselves, and only to *read*:
+  Blaze Viewer opens *while viewing* are the photos themselves, and only to *read*:
   directory scan (`read_dir`), decode (`fs::read`), and the panel's
   `fs::read`/`fs::metadata`.
 - **Writes happen only on an explicit user command, never on the view path.** The

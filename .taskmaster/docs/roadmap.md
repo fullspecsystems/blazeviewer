@@ -1,5 +1,15 @@
 # PhotoBlaze — Roadmap
 
+> **Status 2026-11-29 (0.5.0 shipped; the rest of this file is the original 2026-06 plan, kept
+> for history).** Phases 0–5 are done. Phase 8 is mostly done: HDR output, animation, full RAW
+> decode and the macOS port all shipped; NVDEC tile decode of AVIF/HEVC stills was never needed.
+> Phase 7 (zero-copy GPU photo decode) was gated on Phase 6 data and never triggered; hardware
+> decode went to video instead. **Phase 6 is the open one:** colour, P3, property tests and
+> fuzzing landed, but the measurement layer did not: keypress→photon timing, Tracy, criterion
+> benches (`benches/` is empty), a pinned benchmark corpus, and a CI regression gate. Far beyond
+> this plan, the app also gained video, archives, Live Photos, export, 3D models, Quick Sort and
+> AI descriptions. The live backlog is `.taskmaster/tasks/tasks.json` (triaged 2026-11-29).
+
 Phased build plan, ordered so each phase produces something runnable and the
 speed-critical machinery appears as early as possible. Seeds
 `.taskmaster/tasks/tasks.json`. Each phase lists **exit criteria**.
