@@ -169,8 +169,15 @@ jobs:
       - name: VS Developer environment (clang for ring/cc-rs + FFmpeg bindgen)
         shell: pwsh
         run: pwsh scripts/vs-dev-env.ps1 -Arch arm64
-      - name: Test (native aarch64-pc-windows-msvc)
-        run: cargo test --workspace --locked
+      # pb-render's GPU tests each create their own wgpu device, and this VM's GPU (Parallels
+      # Display Adapter, 2 GiB shared) runs out with six at once: 31-32 of its 79 tests failed with
+      # "Out of Memory" in parallel, and all 79 pass one at a time (~29 s; measured on the VM,
+      # interactively and in CI, 2026-11-29). So pb-render runs serially on this lane only; x64
+      # and the Mac keep running it in parallel. Two steps, so one failing can't be masked.
+      - name: Test (native aarch64-pc-windows-msvc, all but pb-render)
+        run: cargo test --workspace --locked --exclude pb-render
+      - name: Test pb-render (native arm64, one test at a time for the VM's small GPU)
+        run: cargo test -p pb-render --locked -- --test-threads=1
       # The shipped native features must not rot on the ARM64 channel either
       # (task #76 / #100): ensure the arm64 vcpkg libs, then run the feature-on tests.
       # First run on a fresh VM pays the vcpkg C build; cached after that.
