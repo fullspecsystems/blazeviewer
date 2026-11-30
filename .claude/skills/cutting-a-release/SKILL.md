@@ -241,6 +241,10 @@ is for.
    `gh release create v<version> dist/BlazeViewer-<version>.dmg* --notes-file <(bash
    scripts/changelog-section.sh <version>)`. Write **real, curated, user-facing** CHANGELOG notes
    before tagging so `changelog-section.sh` has a body. **Never** enable `generate_release_notes`.
+   > ⚠️ **Notarization HTTP 403 "A required agreement is missing or has expired"** means Apple
+   > has new developer terms. Only the owner can clear it: sign in at developer.apple.com →
+   > Account and accept the agreement, then re-run notarization; the signed DMG can be reused.
+   > Nothing is uploaded until notarization passes, so the Mac just ships late (hit on 0.5.0).
 5. **Linux (from your Mac via OrbStack):** `./scripts/release-linux-docker.sh both --upload` builds
    both AppImages and publishes them + `latest.json` to the feed (repointing the `latest-<arch>`
    symlinks). Needs your ssh keys for the scp step (it runs host-side, after the container work). A
