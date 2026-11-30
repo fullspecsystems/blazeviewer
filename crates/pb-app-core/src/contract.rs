@@ -517,6 +517,15 @@ pub enum CoreEffect {
     /// Copy File Path command — never the view path). The shell does the platform write
     /// and surfaces the success/failure toast.
     WriteClipboard(ClipboardPayload),
+    /// Speak this text aloud (task #159, the "Speak descriptions" setting): what the Describe
+    /// tab shows for the parked photo, already cleaned for a voice (`describe::speakable`).
+    /// It replaces anything still being spoken. Shells use the OS's own on-device voice
+    /// (macOS: `AVSpeechSynthesizer`, or a VoiceOver announcement while VoiceOver runs;
+    /// Windows: SAPI). Linux has no speech: a no-op, and the setting is hidden there.
+    Speak(String),
+    /// Stop speaking at once (navigation, a held nav key, the Describe tab closing, or the
+    /// setting turned off). Harmless when nothing is playing.
+    StopSpeech,
     /// Reveal a file in the OS file manager — open its containing folder and select it
     /// (macOS `NSWorkspace`/`open -R`, Windows `explorer /select`, Linux best-effort
     /// `xdg-open <dir>`). An explicit user command on a path already being viewed: it only

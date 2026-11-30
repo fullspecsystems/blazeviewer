@@ -248,6 +248,25 @@ endpoint** (frame capture → rotation → tone-map → ≤1024 px JPEG) and is 
 
 ### TTS (subtask 7)
 
+**Status 2026-11-29 (task #159.1, Mac session): the core and the Mac are BUILT; Windows is the
+Windows session's.** As built, slightly different from the sketch below:
+- `CoreEffect::Speak(String)` / `StopSpeech`, driven **level-triggered** from the tick
+  (`AppCore::update_speech`, `app_core_impl/describe.rs`): speak what the Describe tab shows
+  for the parked photo (description, Ask answer, or the error), once per visit; stop on
+  navigation, a held nav key, the tab closing, or the setting turned off. Text goes through
+  `describe::speakable` (Markdown dropped, list lines become sentences, `▸` reads as a pause).
+- macOS: `AVSpeechSynthesizer` with `prefersAssistiveTechnologySettings`, or a VoiceOver
+  announcement (`NSAccessibility` `.announcementRequested`) while VoiceOver runs, so a
+  screen-reader user isn't talked over. No Image-menu toggle yet; Settings only.
+- Windows: SAPI `ISpVoice::Speak` with SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML,
+  StopSpeech = an empty purge-speak. pb-app has no-op arms until then.
+- Linux: no speech; the egui toggle is hidden (`cfg!(not(target_os = "linux"))`).
+- **Verified:** 12 core tests (speech + `speakable`), pb-app-core 1209 on the Mac; the Mac app
+  builds; Windows clippy cross-check from the Mac (compile only); the Linux gate passes.
+- **Not verified:** speech in the app on either platform (owner, morning of 2026-11-30): turn
+  it on with a description showing (speaks at once), move on (stops), come back (speaks
+  again), Ask (speaks the answer), with VoiceOver on (VoiceOver reads it, no second voice).
+
 - macOS: `AVSpeechSynthesizer` (AVFoundation already imported for Live Photo
   audio). Windows: `Windows.Media.SpeechSynthesis` via the `windows` crate (WIC
   precedent) or SAPI (`ISpVoice::Speak` handles playback itself — simplest).

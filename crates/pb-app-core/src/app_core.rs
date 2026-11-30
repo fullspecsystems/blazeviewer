@@ -471,6 +471,10 @@ pub struct AppCore {
     /// The in-flight off-thread describe job, or `None`. Polled by the tick
     /// (`poll_describe_scan`); superseded by replacing it (the old receiver drops).
     pub describe_scan: Option<crate::describe::DescribeScan>,
+    /// What "Speak descriptions" last asked the shell to say (task #159): the item and the
+    /// panel text it was speaking, or `None` once stopped. `update_speech` compares the
+    /// Describe tab against this each tick, so each text is spoken once per visit.
+    pub spoken: Option<(usize, String)>,
     /// Describe generation: bumped with `text_gen` on index reassignment so a late
     /// describe result can't cache under a recycled index.
     pub describe_gen: u64,

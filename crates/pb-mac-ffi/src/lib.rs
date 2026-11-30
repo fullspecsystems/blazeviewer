@@ -3835,6 +3835,10 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             E::StartLiveAudio(path.to_string_lossy().into_owned(), at_secs)
         }
         C::StopLiveAudio => E::StopLiveAudio,
+        // Speak descriptions (task #159): the host speaks with the system voice, or hands the
+        // text to VoiceOver as an announcement while VoiceOver is running.
+        C::Speak(text) => E::Speak(text),
+        C::StopSpeech => E::StopSpeech,
         C::PauseLiveAudio => E::PauseLiveAudio,
         C::ResumeLiveAudio => E::ResumeLiveAudio,
         // macOS native video (task 79.9): the shell owns AVPlayer + AVPlayerLayer.
@@ -4779,6 +4783,9 @@ mod ffi {
         // Live Photo audio (path to the companion .mov, start offset in seconds).
         StartLiveAudio(String, f64),
         StopLiveAudio,
+        // Speak descriptions (task #159): speak this text (replacing any in progress) / stop.
+        Speak(String),
+        StopSpeech,
         PauseLiveAudio,
         ResumeLiveAudio,
         // macOS native video (task 79.9): the whole media pipeline is the host's

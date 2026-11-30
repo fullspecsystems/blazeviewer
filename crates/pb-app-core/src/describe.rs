@@ -707,9 +707,99 @@ fn map_ureq_error(e: ureq::Error) -> DescribeError {
     }
 }
 
+/// The text to hand a speech synthesizer for a description, answer or error (task #159,
+/// "Speak descriptions"). Models answer in Markdown, which a voice reads literally ("star
+/// star"), so this keeps the words and drops the markup:
+/// - `#` headings, `-`/`*`/`+` bullets and `>` quotes lose their marker;
+/// - `*`, `` ` `` and `__` emphasis disappear, and a `[label](url)` link reads as its label;
+/// - each non-empty line ends as a sentence (a `.` is added if it has no closing
+///   punctuation), so a bulleted list is read with pauses instead of run together;
+/// - the menu-path arrow `▸` in the app's own messages reads as a comma pause.
+pub fn speakable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut l = line.trim();
+        l = l.trim_start_matches('#').trim_start();
+        l = l.trim_start_matches('>').trim_start();
+        for bullet in ["- ", "* ", "+ "] {
+            if let Some(rest) = l.strip_prefix(bullet) {
+                l = rest.trim_start();
+                break;
+            }
+        }
+        let mut s = String::with_capacity(l.len());
+        let mut rest = l;
+        // `[label](url)` → `label`; anything else passes through.
+        while let Some(open) = rest.find('[') {
+            let after = &rest[open + 1..];
+            let link = after.find("](").and_then(|close| {
+                let tail = &after[close + 2..];
+                tail.find(')')
+                    .map(|end| (&after[..close], &tail[end + 1..]))
+            });
+            match link {
+                Some((label, tail)) => {
+                    s.push_str(&rest[..open]);
+                    s.push_str(label);
+                    rest = tail;
+                }
+                None => {
+                    s.push_str(&rest[..=open]);
+                    rest = after;
+                }
+            }
+        }
+        s.push_str(rest);
+        let s = s
+            .replace("__", "")
+            .replace(['*', '`'], "")
+            .replace(" ▸ ", ", ")
+            .replace('▸', ",");
+        let s = s.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(s);
+        if !s.ends_with(['.', '!', '?', ':', ';', ',', ')', '"', '\u{201d}']) {
+            out.push('.');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speakable_reads_markdown_as_plain_sentences() {
+        assert_eq!(
+            speakable("## Scene\n\n**A red bicycle** leans on a `brick` wall.\n\n- a blue door\n* two windows!\n> quoted"),
+            "Scene. A red bicycle leans on a brick wall. a blue door. two windows! quoted."
+        );
+    }
+
+    #[test]
+    fn speakable_keeps_link_labels_and_plain_text() {
+        assert_eq!(
+            speakable("See [the docs](https://example.com) or [this] note."),
+            "See the docs or [this] note."
+        );
+        assert_eq!(speakable("A cat on a mat."), "A cat on a mat.");
+        assert_eq!(speakable("snake_case_name stays"), "snake_case_name stays.");
+        assert_eq!(speakable("   \n\n  "), "");
+    }
+
+    #[test]
+    fn speakable_turns_the_menu_arrow_into_a_pause() {
+        assert_eq!(
+            speakable("No description backend is set up (Settings ▸ AI Descriptions)."),
+            "No description backend is set up (Settings, AI Descriptions)."
+        );
+    }
 
     /// A canned [`Describer`] for the state-machine tests (subtask 3): returns a fixed
     /// reply, or a fixed error, and records that it was asked.

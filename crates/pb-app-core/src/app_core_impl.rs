@@ -254,6 +254,7 @@ impl AppCore {
             text_scan: None,
             text_gen: 0,
             descriptions: std::collections::HashMap::new(),
+            spoken: None,
             describe_scan: None,
             describe_gen: 0,
             host_describer: None,
@@ -1454,6 +1455,8 @@ impl AppCore {
         // 1d. Pick up a finished off-thread AI describe (task #44): cache it and refresh
         // the description panel's busy state.
         self.poll_describe_scan();
+        // ...and speak it, if "Speak descriptions" is on (task #159; level-triggered).
+        self.update_speech();
         // 1d'. A video/animation frame captured for Copy Image (task #81).
         self.poll_frame_copy();
 

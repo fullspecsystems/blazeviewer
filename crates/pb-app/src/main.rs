@@ -1038,6 +1038,7 @@ impl App {
             text_gen: 0,
             descriptions: HashMap::new(),
             describe_scan: None,
+            spoken: None,
             describe_gen: 0,
             // Windows/Linux have no OS-provided on-device model; describe uses the endpoint.
             host_describer: None,
@@ -3508,6 +3509,10 @@ impl App {
                     contract::CoreEffect::WriteClipboard(payload) => {
                         self.write_clipboard(payload);
                     }
+                    // Speak descriptions (task #159). Windows: SAPI, still to come (the
+                    // Windows session's half). Linux has no speech, and its Settings hides
+                    // the toggle, so both stay no-ops there.
+                    contract::CoreEffect::Speak(_) | contract::CoreEffect::StopSpeech => {}
                     // Reveal the current photo in the OS file manager (macOS Finder / Windows
                     // File Explorer). The core already validated a real on-disk file; the shell
                     // runs the per-OS launch behind `reveal::in_file_manager`.

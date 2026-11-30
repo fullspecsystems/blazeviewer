@@ -2811,6 +2811,10 @@ final class CoreModel {
         case .StopLiveAudio:
             liveAudio?.stop()
             liveAudio = nil
+        case .Speak(let text):
+            speakDescription(text.toString())
+        case .StopSpeech:
+            speechSynthesizer.stopSpeaking(at: .immediate)
         case .PauseLiveAudio:
             liveAudio?.pause()
         case .ResumeLiveAudio:
@@ -3286,6 +3290,34 @@ final class CoreModel {
     /// The Live Photo's audio player (its companion .mov's audio track). The core decides
     /// when/where; this is just the retained platform handle (the winit shell's ObjC twin).
     @ObservationIgnored private var liveAudio: AVAudioPlayer?
+
+    /// Speak descriptions (task #159): one synthesizer for the app, so a new description
+    /// cuts off the last one instead of talking over it. On-device voices only: nothing
+    /// leaves the Mac.
+    @ObservationIgnored private let speechSynthesizer = AVSpeechSynthesizer()
+
+    /// Speak a description, answer or error the core handed over (already plain text). With
+    /// VoiceOver running, hand it to VoiceOver as an announcement instead, so a blind user
+    /// hears it in their own screen-reader voice and rate rather than a second voice talking
+    /// over VoiceOver. Otherwise use the system voice, honoring the user's Spoken Content
+    /// settings (`prefersAssistiveTechnologySettings`).
+    private func speakDescription(_ text: String) {
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        guard !text.isEmpty else { return }
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            NSAccessibility.post(
+                element: NSApp as Any,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: text,
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ])
+            return
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.prefersAssistiveTechnologySettings = true
+        speechSynthesizer.speak(utterance)
+    }
 
     private func startLiveAudio(path: String, atSecs: Double) {
         liveAudio?.stop()

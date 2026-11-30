@@ -822,7 +822,7 @@
         "id": 159,
         "title": "AI describe follow-ups: the \"Speak descriptions\" toggle does nothing; cancel abandoned requests; CJK font fallback",
         "description": "Created by the 2026-11-29 triage from #44 and #149. The Speak toggle shipped in both Settings windows but there is no speech code anywhere, so it is a dead setting.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "details": null,
@@ -832,8 +832,8 @@
           {
             "id": 1,
             "title": "Speak descriptions: build text-to-speech, or hide the toggle until it exists",
-            "description": "Toggle at crates/pb-app/src/dialog.rs:2436 and mac/Sources/BlazeViewerMac/SettingsView.swift:412; nothing reads speak_descriptions outside settings/FFI. From #44.7.",
-            "status": "pending"
+            "description": "Toggle at crates/pb-app/src/dialog.rs:2436 and mac/Sources/BlazeViewerMac/SettingsView.swift:412; nothing reads speak_descriptions outside settings/FFI. From #44.7. || 2026-11-29: owner chose to wire it up (Mac + Windows, Linux hidden). Core + Mac BUILT: CoreEffect::Speak/StopSpeech, level-triggered AppCore::update_speech, describe::speakable; Mac uses AVSpeechSynthesizer or a VoiceOver announcement. Linux toggle hidden. Windows SAPI handed to the Windows session. Owner tests both in the morning (ai-descriptions-plan.md, TTS status).",
+            "status": "in-progress"
           },
           {
             "id": 2,

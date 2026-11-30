@@ -2429,16 +2429,19 @@ fn ai_tab(
                 pbui::toggle(ui, p, &mut d.describe_auto);
             },
         );
-        pbui::card_row(
-            ui,
-            p,
-            None,
-            "Speak descriptions",
-            Some("Read the description aloud with the system voice."),
-            |ui| {
-                pbui::toggle(ui, p, &mut d.speak_descriptions);
-            },
-        );
+        // Linux has no speech backend (task #159), so the setting isn't offered there.
+        if cfg!(not(target_os = "linux")) {
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Speak descriptions",
+                Some("Read the description aloud with the system voice."),
+                |ui| {
+                    pbui::toggle(ui, p, &mut d.speak_descriptions);
+                },
+            );
+        }
     });
     ui.add_space(pbui::SECTION_GAP);
 

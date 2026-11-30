@@ -222,6 +222,48 @@ impl AppCore {
         }
     }
 
+    /// **Speak descriptions** (task #159), level-triggered from the tick: speak what the
+    /// Describe tab shows for the parked photo (a description, an Ask answer, or the error a
+    /// listener would otherwise never hear), once; stop the moment that stops being true
+    /// (navigation, a held nav key, the tab closing, the setting turned off). Coming back to a
+    /// described photo speaks it again. Shells use the OS's own on-device voice, so nothing
+    /// leaves the machine (Second Directive); Linux has no speech and hides the setting.
+    ///
+    /// Cheap enough for every tick: one settings check while off, a few lookups and a string
+    /// compare while on. It allocates only when it actually speaks.
+    pub(super) fn update_speech(&mut self) {
+        let target = if self.settings.speak_descriptions
+            && self.held_nav().is_none()
+            && self.slot_content() == Some(SlotContent::Describe)
+        {
+            self.displayed_item.and_then(|item| {
+                self.descriptions
+                    .get(&item)
+                    .map(|r| (item, r.as_ref().unwrap_or_else(|e| e)))
+            })
+        } else {
+            None
+        };
+        let current = self.spoken.as_ref().map(|(i, t)| (*i, t));
+        if target == current {
+            return;
+        }
+        match target {
+            Some((item, text)) => {
+                let text = text.clone();
+                self.effects
+                    .push(contract::CoreEffect::Speak(crate::describe::speakable(
+                        &text,
+                    )));
+                self.spoken = Some((item, text));
+            }
+            None => {
+                self.effects.push(contract::CoreEffect::StopSpeech);
+                self.spoken = None;
+            }
+        }
+    }
+
     /// Build the describer from settings (task #44, the owner-accepted policy):
     ///
     /// - **Auto** → the host's on-device model ([`AppCore::host_describer`] — Apple's on
@@ -651,6 +693,154 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].0, "A late description.");
         assert_eq!(got[0].1.as_deref(), Some("Copied description"));
+    }
+
+    // ---- Speak descriptions (task #159) ------------------------------------------------
+
+    /// The speech effects since the last call, drained: `Some(text)` = Speak, `None` = Stop.
+    fn speech(core: &mut AppCore) -> Vec<Option<String>> {
+        core.effects
+            .drain(..)
+            .filter_map(|e| match e {
+                contract::CoreEffect::Speak(t) => Some(Some(t)),
+                contract::CoreEffect::StopSpeech => Some(None),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Parked on item 0 with the Describe tab open and Speak descriptions on.
+    fn speaking_core() -> AppCore {
+        let mut core = test_core();
+        core.settings.describe_endpoint = String::new(); // keep it thread-free
+        core.settings.speak_descriptions = true;
+        core.displayed_item = Some(0);
+        core.panels.open_inspector(InspectorTab::Describe);
+        core
+    }
+
+    #[test]
+    fn the_description_on_screen_is_spoken_once() {
+        let mut core = speaking_core();
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![Some("A red bicycle.".to_string())]);
+        core.update_speech();
+        assert!(speech(&mut core).is_empty(), "level-triggered: no repeat");
+    }
+
+    #[test]
+    fn a_result_landing_in_the_tick_is_spoken() {
+        let mut core = speaking_core();
+        feed_describe(&mut core, 0, Ok("A blue door.".to_string()));
+        core.tick();
+        assert_eq!(speech(&mut core), vec![Some("A blue door.".to_string())]);
+    }
+
+    #[test]
+    fn nothing_is_spoken_with_the_setting_off() {
+        let mut core = speaking_core();
+        core.settings.speak_descriptions = false;
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        assert!(speech(&mut core).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_spoken_unless_the_describe_tab_is_showing() {
+        let mut core = speaking_core();
+        core.panels.open_inspector(InspectorTab::Details);
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        assert!(speech(&mut core).is_empty(), "another tab");
+        core.panels.inspector = None;
+        core.update_speech();
+        assert!(speech(&mut core).is_empty(), "panel closed");
+    }
+
+    #[test]
+    fn moving_on_stops_speech_and_coming_back_speaks_again() {
+        let mut core = speaking_core();
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        speech(&mut core);
+        core.displayed_item = Some(1); // nothing described there yet
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![None], "navigation stops speech");
+        core.update_speech();
+        assert!(speech(&mut core).is_empty(), "one stop, not one per tick");
+        core.displayed_item = Some(0);
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![Some("A red bicycle.".to_string())]);
+    }
+
+    #[test]
+    fn nothing_is_spoken_while_blazing() {
+        let mut core = speaking_core();
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.held.insert(PbKey::Space, Action::Next);
+        core.update_speech();
+        assert!(speech(&mut core).is_empty(), "a held nav key never speaks");
+        core.held.clear();
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![Some("A red bicycle.".to_string())]);
+        core.held.insert(PbKey::Space, Action::Next);
+        core.update_speech();
+        assert_eq!(
+            speech(&mut core),
+            vec![None],
+            "pressing on stops it at once"
+        );
+    }
+
+    #[test]
+    fn turning_the_setting_off_stops_speech() {
+        let mut core = speaking_core();
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        speech(&mut core);
+        core.settings.speak_descriptions = false;
+        core.update_speech();
+        assert_eq!(speech(&mut core), vec![None]);
+    }
+
+    #[test]
+    fn a_new_answer_is_spoken_in_place_of_the_description() {
+        let mut core = speaking_core();
+        core.descriptions
+            .insert(0, Ok("A red bicycle.".to_string()));
+        core.update_speech();
+        speech(&mut core);
+        core.descriptions
+            .insert(0, Ok("It was taken in 1998.".to_string()));
+        core.update_speech();
+        assert_eq!(
+            speech(&mut core),
+            vec![Some("It was taken in 1998.".to_string())],
+            "Speak replaces what is playing; no separate stop"
+        );
+    }
+
+    #[test]
+    fn an_error_is_spoken_so_a_listener_is_not_left_in_silence() {
+        let mut core = speaking_core();
+        core.descriptions.insert(
+            0,
+            Err("No description backend is set up (Settings ▸ AI Descriptions).".to_string()),
+        );
+        core.update_speech();
+        assert_eq!(
+            speech(&mut core),
+            vec![Some(
+                "No description backend is set up (Settings, AI Descriptions).".to_string()
+            )]
+        );
     }
 
     #[test]

@@ -7,6 +7,14 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Speak descriptions now speaks.** The setting in Settings > AI Descriptions was there
+  but did nothing. With it on, stopping on a photo with the Describe panel open reads its
+  description (or your Ask answer) aloud in your system voice, on the device, and moving on
+  stops it. On a Mac with VoiceOver running, VoiceOver reads it in your own voice and speed.
+  Windows support is on its way; Linux doesn't offer the setting.
+
 ## [0.5.0] - 2026-11-29
 
 ### Highlights
