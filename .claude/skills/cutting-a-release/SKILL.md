@@ -83,7 +83,7 @@ bundled. **Unsigned** (no Developer-ID/GPG equivalent yet), but it **does self-u
 `dist/` is git-ignored, so the artifacts never get committed.
 
 `release-linux.sh` builds for the **host arch**, so from a Mac/Windows box (no Linux VM needed) use
-**`scripts/release-linux-docker.sh [amd64|arm64|both] [--upload]`** — it builds an **Ubuntu 26.04**
+**`scripts/release-linux-docker.sh [amd64|arm64|both] [--upload] [--skip-gate]`** — it builds an **Ubuntu 26.04**
 container (`scripts/appimage.Dockerfile`, matching the FFmpeg 8 / libheif 1.21 the code targets) and
 runs `release-linux.sh` inside it. `both` builds x86_64 then aarch64; `--upload` publishes the
 result afterwards (see below). On **Apple Silicon + OrbStack** `linux/amd64` runs under **Rosetta**,
@@ -245,10 +245,14 @@ is for.
    > has new developer terms. Only the owner can clear it: sign in at developer.apple.com →
    > Account and accept the agreement, then re-run notarization; the signed DMG can be reused.
    > Nothing is uploaded until notarization passes, so the Mac just ships late (hit on 0.5.0).
-5. **Linux (from your Mac via OrbStack):** `./scripts/release-linux-docker.sh both --upload` builds
-   both AppImages and publishes them + `latest.json` to the feed (repointing the `latest-<arch>`
-   symlinks). Needs your ssh keys for the scp step (it runs host-side, after the container work). A
-   launched older AppImage then self-updates on next quit.
+5. **Linux (from your Mac via OrbStack):** `./scripts/release-linux-docker.sh both --upload` first
+   runs the **Linux gate** (`check-linux.sh`: clippy `-D warnings`, the test suites and a release
+   build, ~5 min under Rosetta) and stops if it fails, then builds both AppImages and publishes them
+   + `latest.json` to the feed (repointing the `latest-<arch>` symlinks). The gate is there because
+   nothing else tests Linux: the AppImage build runs no tests and CI's linux-gate lane needs a Mac
+   runner that is usually offline (owner decision 2026-11-29: check Linux at release time). Never
+   pass `--skip-gate` for a release. Needs your ssh keys for the scp step (it runs host-side, after
+   the container work). A launched older AppImage then self-updates on next quit.
 6. **Verify:** the Windows feed serves the new `releases.win.json` + `.nupkg` (and a launched build
    self-updates); the macOS DMG is genuinely notarized — `xcrun stapler validate <dmg>` and
    `spctl -a -t open --context context:primary-signature -vv <dmg>` → `source=Notarized Developer

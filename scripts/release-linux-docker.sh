@@ -19,6 +19,14 @@
 # --upload runs scripts/release-linux-upload.sh AFTER the build(s) succeed — from the host (it
 # needs your ssh keys), scp'ing whatever this run produced to downloads.blazeviewer.app.
 #
+# The Linux gate runs FIRST (scripts/check-linux.sh: clippy -D warnings + tests + a release
+# build, in the same container). release-linux.sh itself runs no tests, and CI's linux-gate lane
+# needs a self-hosted Mac runner that is usually offline, so without this a Linux-only break
+# would ship unnoticed (owner decision 2026-11-29: check Linux at release time, not per push).
+# A failure stops the release before anything is built or uploaded. The gate runs once, on the
+# first arch requested (amd64 for `both`, matching CI); lints and tests are arch-independent.
+# --skip-gate exists for a deliberate rebuild of an already-gated commit; never for a release.
+#
 # Output: dist/BlazeViewer-<version>-<arch>.AppImage  (owned by you via the bind mount)
 set -euo pipefail
 
@@ -27,11 +35,13 @@ ROOT="$(pwd)"
 
 ARCH_ARG="amd64"
 UPLOAD=0
+GATE=1
 for a in "$@"; do
   case "$a" in
     --upload) UPLOAD=1 ;;
+    --skip-gate) GATE=0 ;;
     amd64|x86_64|arm64|aarch64|both) ARCH_ARG="$a" ;;
-    *) echo "usage: $0 [amd64|arm64|both] [--upload]" >&2; exit 1 ;;
+    *) echo "usage: $0 [amd64|arm64|both] [--upload] [--skip-gate]" >&2; exit 1 ;;
   esac
 done
 
@@ -69,6 +79,16 @@ build_arch() {
     -e APPIMAGE_EXTRACT_AND_RUN=1 \
     "$image" bash scripts/release-linux.sh
 }
+
+# 0. The Linux gate, before any build (see the header). check-linux.sh exits non-zero on any
+# clippy warning, test failure or build error, and `set -e` stops the release there.
+if [ "$GATE" -eq 1 ]; then
+  echo ">> Linux gate first (clippy + tests + release build, ${ARCHES[0]})"
+  bash scripts/check-linux.sh "${ARCHES[0]}"
+  echo ""
+else
+  echo ">> WARNING: --skip-gate: no Linux clippy/tests for this build. Never for a release." >&2
+fi
 
 for arch in "${ARCHES[@]}"; do
   build_arch "$arch"

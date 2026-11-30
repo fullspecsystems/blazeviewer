@@ -68,7 +68,7 @@ Needs: OrbStack running; your ssh keys (the scp step runs host-side). Unsigned, 
 self-updates via `latest.json`.
 
 - [ ] `./scripts/release-linux-docker.sh both --upload`
-      — builds both AppImages in an Ubuntu 26.04 container (`--features livephoto,pb-decode/libheif`),
+      — runs the Linux gate first (clippy + tests + release build; stops the release on failure), then builds both AppImages in an Ubuntu 26.04 container (`--features livephoto,pb-decode/libheif`),
       then publishes both + `.sha256` sidecars + shared `latest.json`, repoints
       `PhotoBlaze-latest-<arch>.AppImage` symlinks.
 - [ ] **Verify:** `curl -sSL https://downloads.fullspec.ca/photoblaze/latest/linux` (x86_64)
