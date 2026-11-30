@@ -232,8 +232,11 @@ endpoint** (frame capture → rotation → tone-map → ≤1024 px JPEG) and is 
   `.available`, `capabilities.contains(.vision)` true, `.reasoning` false, context 8192
   tokens; a 1024×646 JPEG described in 2.5 s.
 - **Settings ▸ AI (Mac):** the caption under Backend says what Auto / Apple uses on this
-  Mac, or why Apple's model is out (asked live). The egui (Windows/Linux) tab keeps Apple
-  disabled with "Mac only".
+  Mac, or why Apple's model is out (asked live). The egui (Windows/Linux) tab has **no
+  Backend picker** (owner, 2026-11-30): with no host model, Auto *is* the endpoint, so the
+  choice did nothing there and a greyed-out Apple entry only confused. A saved Apple pin
+  folds to Auto when the settings next change (`SettingsDraft::to_settings`); bring the
+  picker back only if Windows gains an on-device model behind `host_describer`.
 
 ## Handoff
 

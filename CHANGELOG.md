@@ -7,6 +7,12 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Changed
+
+- **Windows and Linux: AI settings no longer show a Backend menu.** Its only other choice
+  was Apple's on-device model, which runs only on a Mac, so descriptions simply use the
+  model server you set.
+
 ### Fixed
 
 - **Speak descriptions now speaks.** The setting in Settings > AI Descriptions was there

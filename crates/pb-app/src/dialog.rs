@@ -161,7 +161,6 @@ struct SettingsDraft {
     /// pads a short saved list, so the tab can index every row without bounds checks.
     quick_sort: Vec<pb_app_core::quick_sort::QuickSortSlot>,
     // --- AI descriptions (task #44) ---
-    describe_backend: usize, // 0 = Auto, 1 = Apple on-device, 2 = Local endpoint
     describe_endpoint: String,
     describe_model: String,
     /// Custom prompt; empty = the built-in accessibility instruction.
@@ -262,11 +261,6 @@ impl SettingsDraft {
             // Pad to the full slot count so the tab can index rows directly; a
             // settings.toml from an older build (or hand-edited) carries fewer.
             quick_sort: pb_app_core::quick_sort::normalize_slots(s.quick_sort.clone()),
-            describe_backend: match s.describe_backend {
-                settings::DescribeBackend::Auto => 0,
-                settings::DescribeBackend::AppleOnDevice => 1,
-                settings::DescribeBackend::LocalEndpoint => 2,
-            },
             describe_endpoint: s.describe_endpoint.clone(),
             describe_model: s.describe_model.clone(),
             describe_prompt: s.describe_prompt.clone().unwrap_or_default(),
@@ -357,11 +351,12 @@ impl SettingsDraft {
             None
         };
         s.quick_sort = self.quick_sort.clone();
-        s.describe_backend = match self.describe_backend {
-            1 => settings::DescribeBackend::AppleOnDevice,
-            2 => settings::DescribeBackend::LocalEndpoint,
-            _ => settings::DescribeBackend::Auto,
-        };
+        // This shell shows no Backend picker (it has only the model server), so the saved
+        // choice is kept, except a pin to Apple's on-device model: there is none here, and
+        // without a control to change it describe would be stuck saying it needs a Mac.
+        if s.describe_backend == settings::DescribeBackend::AppleOnDevice {
+            s.describe_backend = settings::DescribeBackend::Auto;
+        }
         s.describe_endpoint = self.describe_endpoint.trim().to_string();
         s.describe_model = self.describe_model.trim().to_string();
         // Empty custom prompt → None (use the built-in instruction).
@@ -2291,7 +2286,7 @@ fn elide_middle(s: &str, max: usize) -> String {
     out
 }
 
-/// The **AI** tab (task #44): the image-description backend, model, prompt, and the
+/// The **AI** tab (task #44): the model server (endpoint + model), the prompt, and the
 /// auto-describe / speak toggles, plus a Test-connection probe. Off by default and
 /// entirely local unless the user points it at a server (privacy #2 / ADR-018).
 fn ai_tab(
@@ -2301,106 +2296,78 @@ fn ai_tab(
     conn_test: &mut ConnTest,
     models: &mut Vec<String>,
 ) {
+    // No Backend picker here: the only backend this shell has is the model server. The core's
+    // Auto / Apple on-device / Local endpoint choice is about the Mac's on-device model, and
+    // with no host model Auto *is* the endpoint (`describer_from_settings`). If Windows ever
+    // gains an on-device model behind `AppCore::host_describer`, the picker comes back.
     pbui::group_card(ui, p, Some("Image Descriptions"), |ui| {
         pbui::card_row(
             ui,
             p,
             None,
-            "Backend",
-            Some("Auto uses the model server below (Apple's on-device model is Mac-only)."),
+            "Endpoint URL",
+            Some("OpenAI-compatible server: LM Studio, Ollama, or llama.cpp."),
             |ui| {
-                egui::ComboBox::from_id_salt("describe_backend")
-                    .width(160.0)
-                    .selected_text(
-                        ["Auto", "Apple on-device", "Local endpoint"][d.describe_backend.min(2)],
-                    )
-                    .show_ui(ui, |ui| {
-                        pbui::apply_to_ui(ui, p.dark);
-                        ui.selectable_value(&mut d.describe_backend, 0, "Auto");
-                        // Apple's on-device model is the Mac host's (task #44.5); this shell
-                        // runs on Windows/Linux, so it's shown but disabled — a settings file
-                        // shared with a Mac keeps its choice, and describe says why it can't.
-                        ui.add_enabled_ui(false, |ui| {
-                            ui.selectable_value(&mut d.describe_backend, 1, "Apple on-device");
-                        })
-                        .response
-                        .on_hover_text("Mac only: macOS 27 or later with Apple Intelligence");
-                        ui.selectable_value(&mut d.describe_backend, 2, "Local endpoint");
-                    });
+                ui.add(
+                    pbui::text_field(ui, &mut d.describe_endpoint, "http://localhost:1234/v1")
+                        .desired_width(230.0),
+                );
             },
         );
-        // Endpoint / model / Test are meaningful only for the endpoint backends.
-        let endpoint_used = d.describe_backend != 1;
-        ui.add_enabled_ui(endpoint_used, |ui| {
-            pbui::card_row(
-                ui,
-                p,
-                None,
-                "Endpoint URL",
-                Some("OpenAI-compatible server: LM Studio, Ollama, or llama.cpp."),
-                |ui| {
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Model",
+            Some("Blank = the server's loaded model. Pick from the list after Test."),
+            |ui| {
+                ui.horizontal(|ui| {
                     ui.add(
-                        pbui::text_field(ui, &mut d.describe_endpoint, "http://localhost:1234/v1")
-                            .desired_width(230.0),
+                        pbui::text_field(ui, &mut d.describe_model, "(loaded model)")
+                            .desired_width(150.0),
                     );
-                },
-            );
-            pbui::card_row(
-                ui,
-                p,
-                None,
-                "Model",
-                Some("Blank = the server's loaded model. Pick from the list after Test."),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            pbui::text_field(ui, &mut d.describe_model, "(loaded model)")
-                                .desired_width(150.0),
-                        );
-                        // The picker fills from the last probe; picking sets the field.
-                        let current = if d.describe_model.is_empty() {
-                            "(loaded model)".to_string()
-                        } else {
-                            d.describe_model.clone()
-                        };
-                        egui::ComboBox::from_id_salt("describe_model_pick")
-                            .selected_text(current)
-                            .width(72.0)
-                            .show_ui(ui, |ui| {
-                                pbui::apply_to_ui(ui, p.dark);
-                                ui.selectable_value(
-                                    &mut d.describe_model,
-                                    String::new(),
-                                    "(loaded model)",
+                    // The picker fills from the last probe; picking sets the field.
+                    let current = if d.describe_model.is_empty() {
+                        "(loaded model)".to_string()
+                    } else {
+                        d.describe_model.clone()
+                    };
+                    egui::ComboBox::from_id_salt("describe_model_pick")
+                        .selected_text(current)
+                        .width(72.0)
+                        .show_ui(ui, |ui| {
+                            pbui::apply_to_ui(ui, p.dark);
+                            ui.selectable_value(
+                                &mut d.describe_model,
+                                String::new(),
+                                "(loaded model)",
+                            );
+                            for m in models.iter() {
+                                // Mark the vision-capable ones — the usable choices.
+                                let label = if pb_app_core::describe::looks_like_vision_model(m) {
+                                    format!("{m}  ◆ vision")
+                                } else {
+                                    m.clone()
+                                };
+                                ui.selectable_value(&mut d.describe_model, m.clone(), label);
+                            }
+                            if models.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Run Test to list models")
+                                        .color(p.text_secondary)
+                                        .size(12.0),
                                 );
-                                for m in models.iter() {
-                                    // Mark the vision-capable ones — the usable choices.
-                                    let label = if pb_app_core::describe::looks_like_vision_model(m)
-                                    {
-                                        format!("{m}  ◆ vision")
-                                    } else {
-                                        m.clone()
-                                    };
-                                    ui.selectable_value(&mut d.describe_model, m.clone(), label);
-                                }
-                                if models.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new("Run Test to list models")
-                                            .color(p.text_secondary)
-                                            .size(12.0),
-                                    );
-                                }
-                            });
-                    });
-                },
-            );
-            pbui::card_row(ui, p, None, "Connection", None, |ui| {
-                if pbui::secondary_button(ui, "Test & list models").clicked() {
-                    start_conn_test(conn_test, &d.describe_endpoint);
-                }
-            });
-            render_conn_test(ui, p, conn_test, models);
+                            }
+                        });
+                });
+            },
+        );
+        pbui::card_row(ui, p, None, "Connection", None, |ui| {
+            if pbui::secondary_button(ui, "Test & list models").clicked() {
+                start_conn_test(conn_test, &d.describe_endpoint);
+            }
         });
+        render_conn_test(ui, p, conn_test, models);
         pbui::card_row(
             ui,
             p,
@@ -3432,6 +3399,25 @@ mod tests {
             base,
             "a real edit must differ from the baseline (emits SettingsEdited)"
         );
+    }
+
+    // This shell has no Backend picker: a saved choice rides through untouched, except a pin
+    // to Apple's on-device model, which can't work here and would have no control to undo it.
+    #[test]
+    fn the_saved_backend_is_kept_but_an_apple_pin_becomes_auto() {
+        use settings::DescribeBackend::{AppleOnDevice, Auto, LocalEndpoint};
+        for (saved, folded) in [
+            (Auto, Auto),
+            (LocalEndpoint, LocalEndpoint),
+            (AppleOnDevice, Auto),
+        ] {
+            let s = settings::Settings {
+                describe_backend: saved,
+                ..settings::Settings::default()
+            };
+            let draft = SettingsDraft::from_settings(&s, 120);
+            assert_eq!(draft.to_settings(&s).describe_backend, folded, "{saved:?}");
+        }
     }
 
     // A 1920×1080 monitor at the origin.
