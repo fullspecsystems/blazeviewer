@@ -277,9 +277,10 @@ Windows session's.** As built, slightly different from the sketch below:
 - **Verified:** 12 core tests (speech + `speakable`), pb-app-core 1209 on the Mac; the Mac app
   builds; Windows clippy cross-check from the Mac (compile only); the Linux gate passes.
 - **Verified (owner, macOS, 2026-11-30):** it speaks in the Mac app, in the default system
-  voice. That voice is the plain one, not Siri's: AVSpeechSynthesizer can't use the Siri voices,
-  and the code sets no voice. A possible polish, not taken: choose the best voice the user has
-  installed for their language (Premium, then Enhanced, then the default).
+  voice. The code sets no voice, so it follows System Settings ▸ Accessibility ▸ Spoken
+  Content ▸ System voice (owner-confirmed: switching it there gives a much better voice). Keep it
+  that way: choosing a voice in code would override the user's choice. The Siri voices aren't
+  available to AVSpeechSynthesizer.
 - **Not verified:** Windows speech in the app (the owner hasn't listened yet). On either
   platform, the individual steps weren't reported one by one: turn it on with a description
   showing (speaks at once), move on (stops), come back (speaks again), Ask (speaks the answer),
