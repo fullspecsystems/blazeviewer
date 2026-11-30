@@ -1587,11 +1587,18 @@ test script: `.taskmaster/docs/export-rung1-manual-test.md`. Rung 0a (#81) not s
   builds with MSVC, and its flags are `/EHs` (**not** `/EHsc`: jpegli's API is `extern "C"`, and
   `/EHsc` lets MSVC assume those never throw, which dropped the shim's catch — measured on x64,
   see the Windows-session status), `/bigobj`, `/std:c++17`, `HWY_STATIC_DEFINE`,
-  `_CRT_SECURE_NO_WARNINGS`. Still owed **on ARM64**: `build-windows.ps1` builds (libjxl's CMake,
-  libwebp, jpegli under MSVC ARM64), `cargo test -p pb-jpegli`, and a release with
-  `release-windows.ps1` (which now builds `export-codecs`; `-NoCodecs` is the lever, and then the
-  CHANGELOG's "WebP, JPEG XL and jpegli are in the Mac and Windows versions" needs an ARM64
-  caveat). `avif-asm` stays off on ARM64 (rav1e's aarch64 assembly under MSVC is untried).
+  `_CRT_SECURE_NO_WARNINGS`. ~~Still owed **on ARM64**: the codec build, `cargo test -p
+  pb-jpegli`, and a release~~ — **built and tested on ARM64 2026-11-29** (the "0.5 release"
+  session on the Windows 11 ARM VM, at 817307c1, cutting 0.5.0): `cargo build -p pb-app --release
+  --locked --features libheif,dav1d,ffprobe,export-codecs` in the arm64 dev shell, 0 warnings
+  (VS BuildTools' bundled CMake 3.31.6 built libjxl); pb-jpegli 9 pass with no 0xC0000409, so
+  `/EHs` holds there too; pb-encode (webp,jxl,jpegli) 77; pb-app-core (ffprobe,export-codecs) 1206
+  + 5 ignored; pb-app 100. All match x64, so 0.5.0's ARM64 package ships the codecs and the
+  CHANGELOG needs no caveat. `build-windows.ps1` itself couldn't run there (hardcoded x64
+  triplets; fixed on main in 876eb5dc, ARM64 not re-run). Still owed on ARM64: a by-hand GUI
+  check (Export to WebP / JPEG XL / JPEG / AVIF, a model's turn / zoom / spin, the Parallels
+  touchpad through Direct Manipulation). `avif-asm` stays off on ARM64 (rav1e's aarch64 assembly
+  under MSVC is untried).
 - ~~**Windows (2026-11-25, metadata):** the five category switches~~ — verified 2026-11-26
   (14.19/14.20: Make/Model/dates kept, no GPS until Location is ticked, no MakerNote or serial).
   The WebP / AVIF / JPEG XL / TIFF embedding on Windows is still unchecked.
