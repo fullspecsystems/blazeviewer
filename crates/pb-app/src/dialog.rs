@@ -2391,7 +2391,7 @@ fn ai_tab(
             p,
             None,
             "Auto-describe while open",
-            Some("With the description panel up, describe each image you move to — no extra D."),
+            Some("With the description panel up, describe each image you view."),
             |ui| {
                 pbui::toggle(ui, p, &mut d.describe_auto);
             },
