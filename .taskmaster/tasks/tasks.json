@@ -1091,8 +1091,8 @@
           },
           {
             "id": 5,
-            "title": "CI health",
-            "description": "The last fully green CI run was 2026-07-02; recent runs are mostly cancelled (no runner on Buzz) and the last completed one (45901279893) failed on Windows. Decide whether CI is maintained or retired.",
+            "title": "CI: bring the offline runners back, or switch their jobs off",
+            "description": "Windows x64 is fixed: its first clippy ran before the VS dev shell, so jxl-sys bindgen could not find libclang; the dev-shell step now comes first (541812a7), and run 46341383767 was the first green x64 job since July (all 13 steps, incl. the FFmpeg 8.1.3 pin check). What is left: mac-swift, linux-gate and windows-arm64 queue with no runner online (only GREMLIN-win is), so no run ever completes and each push cancels the last; that explains most of the \"cancelled\" history. Owner decision: bring the Buzz (Mac/Linux) and ARM64 VM runners up, or switch those jobs off (windows-arm64 has the WIN_ARM64_RUNNER variable; mac-swift and linux-gate would need a similar switch).",
             "status": "pending"
           }
         ]
