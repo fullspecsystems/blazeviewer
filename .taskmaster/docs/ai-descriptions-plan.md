@@ -259,7 +259,20 @@ Windows session's.** As built, slightly different from the sketch below:
   announcement (`NSAccessibility` `.announcementRequested`) while VoiceOver runs, so a
   screen-reader user isn't talked over. No Image-menu toggle yet; Settings only.
 - Windows: SAPI `ISpVoice::Speak` with SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML,
-  StopSpeech = an empty purge-speak. pb-app has no-op arms until then.
+  StopSpeech = a purge-speak with no text (`pb-app/src/speech.rs`, built 2026-11-29 by the
+  Windows session). The voice lives on its own `pb-speech` worker (MTA; SpVoice is "Both"),
+  started on the first speak, so loading SAPI never lands on the event loop; a burst of
+  commands collapses to the newest. If SAPI can't start it says so once and stays a no-op.
+  Levers: `PB_SPEECH_DIAG=1` logs each command (counts only, never the text),
+  `PB_SPEECH_VOLUME=0..100` sets the voice volume (silent testing).
+- **Verified (Windows, x64, 2026-11-29):** clippy -D warnings; 2 unit tests (a burst collapses
+  to the newest; a stop before any speak starts nothing) plus an `#[ignore]`d real-SAPI test,
+  run here at volume 0: a short speak plays to SPRS_DONE, and a stop cuts a long one off at
+  once. In the release app against a local stand-in OpenAI endpoint (silent, private test
+  copy): `D` describes → `speak (158 chars): Ok`, Space → `stop: Ok`, Backspace back →
+  `speak (158 chars): Ok` again with no second request to the server, holding Space to blaze
+  → `stop: Ok` and no speak. Not run here: the setting toggled on and off with a description
+  showing, Ask, and actually listening to it.
 - Linux: no speech; the egui toggle is hidden (`cfg!(not(target_os = "linux"))`).
 - **Verified:** 12 core tests (speech + `speakable`), pb-app-core 1209 on the Mac; the Mac app
   builds; Windows clippy cross-check from the Mac (compile only); the Linux gate passes.

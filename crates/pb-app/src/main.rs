@@ -76,6 +76,8 @@ mod sdf_rect;
 // (Explorer double-click / multi-select) to it via WM_COPYDATA (task #14).
 #[cfg(windows)]
 mod single_instance;
+#[cfg(windows)]
+mod speech;
 mod toolbar;
 #[cfg(windows)]
 mod touchpad;
@@ -698,6 +700,9 @@ struct App {
     /// or if it couldn't be set up (the wheel path then carries the touchpad, as before).
     #[cfg(windows)]
     touchpad: Option<touchpad::Touchpad>,
+    /// Speak descriptions (task #159): SAPI on its own thread, started on the first speak.
+    #[cfg(windows)]
+    speech: speech::Speech,
     /// When and where the last single-finger tap lifted. Lives on the shell rather than
     /// in [`TouchState`], which is reset at the end of every gesture — a double-tap is
     /// by definition two gestures.
@@ -1258,6 +1263,8 @@ impl App {
             touch: TouchState::default(),
             #[cfg(windows)]
             touchpad: None,
+            #[cfg(windows)]
+            speech: speech::Speech::default(),
             last_tap: None,
             core_cursor: contract::CursorKind::Default,
             applied_cursor: None,
@@ -3509,9 +3516,14 @@ impl App {
                     contract::CoreEffect::WriteClipboard(payload) => {
                         self.write_clipboard(payload);
                     }
-                    // Speak descriptions (task #159). Windows: SAPI, still to come (the
-                    // Windows session's half). Linux has no speech, and its Settings hides
-                    // the toggle, so both stay no-ops there.
+                    // Speak descriptions (task #159). Windows: SAPI, on its own thread
+                    // (`speech.rs`). Linux has no speech, and its Settings hides the toggle, so
+                    // both are no-ops there.
+                    #[cfg(windows)]
+                    contract::CoreEffect::Speak(text) => self.speech.speak(text),
+                    #[cfg(windows)]
+                    contract::CoreEffect::StopSpeech => self.speech.stop(),
+                    #[cfg(not(windows))]
                     contract::CoreEffect::Speak(_) | contract::CoreEffect::StopSpeech => {}
                     // Reveal the current photo in the OS file manager (macOS Finder / Windows
                     // File Explorer). The core already validated a real on-disk file; the shell

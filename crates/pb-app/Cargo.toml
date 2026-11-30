@@ -205,6 +205,8 @@ windows = { version = "0.62", features = [
     # through a comctl32 window subclass), so a swipe and a pinch arrive as gestures, not wheel.
     "Win32_Graphics_DirectManipulation",
     "Win32_UI_Input_Pointer",
+    # Speak descriptions (task #159, src/speech.rs): SAPI's ISpVoice, the on-device system voice.
+    "Win32_Media_Speech",
 ] }
 
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates
