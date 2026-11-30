@@ -109,7 +109,10 @@ Needs: the VM **running** (suspend = offline). Same `.env.release` signing creds
 - [ ] **Verify:** feed serves the new `releases.win-arm64.json` + arm64 `.nupkg`.
 
 > The `WIN_ARM64_RUNNER` gh variable only gates the **CI** lane, not the release script —
-> but the VM must be powered on either way.
+> but the VM must be powered on either way. It stays **0** between releases (owner decision
+> 2026-11-29): a suspended VM leaves every CI run queued open, and after ~2 weeks offline GitHub
+> deletes the runner's registration. For a release, see the cutting-a-release skill's step 2:
+> set it to 1 before pushing the release commit, back to 0 after.
 
 ---
 

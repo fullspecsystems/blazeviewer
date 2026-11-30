@@ -180,6 +180,14 @@ is for.
    git push origin main v<version>
    ```
 
+   > **ARM64 tests ride this push.** `release-windows.ps1` runs no tests, so the ARM64 suites come
+   > from CI's `windows-arm64` lane, which is switched off between releases (`WIN_ARM64_RUNNER=0`,
+   > owner decision 2026-11-29). Before `git push`: start the ARM64 VM, check its runner is online
+   > (`gh api repos/fullspecsystems/blazeviewer/actions/runners`; if GitHub dropped it after ~2 weeks
+   > offline, re-register per `.taskmaster/docs/self-hosted-runners.md`), then
+   > `gh variable set WIN_ARM64_RUNNER --body 1`. The release commit touches `Cargo.toml`, so the
+   > push runs CI, ARM64 included, on exactly what ships. Set it back to `0` after the release.
+
    > **Tag every release. This is not optional.** The tag is the only durable record of
    > *which commit* an artifact was built from — the repo is private and the binaries ship
    > from `downloads.blazeviewer.app`, so there is no GitHub Release doing that job for us.
