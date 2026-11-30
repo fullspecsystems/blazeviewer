@@ -7,6 +7,27 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+### Highlights
+
+**3D models.** STL, OBJ and 3MF files now show up alongside your photos. Stop on one and drag
+to turn it, scroll or pinch to zoom, or press `P` to set it spinning. Bambu Studio and
+OrcaSlicer projects open too.
+
+**Export.** Press `E` to save a photo as PNG, JPEG, WebP, AVIF, JPEG XL or TIFF (and HEIC on a
+Mac), at the size and quality you pick. The photo on screen shows exactly what the file will
+look like, with its file size, before you save.
+
+**Use the video frame you're looking at.** Copy, Describe, read the text in and export the
+paused frame of a video, animation or Live Photo, at full resolution.
+
+**Windows: touchpads feel like a Mac's.** On a precision touchpad, swiping and pinching are
+smooth, and a flick keeps gliding.
+
+**Mac: AI descriptions with Apple's on-device model** on macOS 27, with nothing leaving your
+Mac.
+
 ### Added
 
 - **3D models: STL, OBJ and 3MF.** 3D-print files now show up alongside your photos as
@@ -1687,7 +1708,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.2.1...v0.3.0
