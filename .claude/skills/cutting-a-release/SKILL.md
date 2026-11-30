@@ -213,6 +213,13 @@ is for.
    > `scp` the already-signed feed yourself (`cd dist\feed; scp * jdlien.com:/var/www/downloads.blazeviewer.app/win/`).
    > Re-running means clearing `dist\feed` first, which re-signs everything for no gain (hit on 0.2.1).
 
+   > ⚠️ **A box with two vcpkg trees builds from the first one it finds.** With `VCPKG_ROOT`
+   > unset, `release-windows.ps1` takes `C:\vcpkg-pb` before `~\vcpkg`. So if you rebuilt the
+   > native libs (say FFmpeg, after a pin bump) with `VCPKG_ROOT` pointing at the *other* tree,
+   > run the release with that same `VCPKG_ROOT`, or bring both trees up to date. The FFmpeg pin
+   > check refuses a stale tree before anything is built or packed, so this costs a re-run, not
+   > a bad release (hit on the ARM64 VM cutting 0.5.0: `C:\vcpkg-pb` still had 8.1.2).
+
    > ⚠️ **`dist\feed` is a *cumulative* feed, and `vpk` merges whatever it finds there — including a
    > different product.** On 0.2.1 the dir still held the PhotoBlaze packages, so `releases.win.json`
    > advertised PhotoBlaze 0.1.0/0.1.1/0.2.0 *beside* BlazeViewer 0.2.1 and vpk built a delta **across
