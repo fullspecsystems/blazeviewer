@@ -768,7 +768,9 @@ STL; `examples/model_png` (renders a model to PNG through the real decode path);
   all 8 3MFs in the owner's reporting folder (Bambu projects and plain exports) now render.
   Lesson: the bundled-app corpus is not a stand-in for files the slicer *writes*.
 - **Cross-platform debt:** ~~**Windows must run** `pb-app`'s tests (`viewing_a_folder_writes_nothing_to_disk`
-  now seeds `sub/part.stl` and expects 7 items)~~ — passed on Windows 2026-11-26. Still owed:
-  **check** that the `.Model` ProgId registers and
-  unregisters cleanly. It was added to the one `progids()` list that all four call sites walk.
+  now seeds `sub/part.stl` and expects 7 items)~~ — passed on Windows 2026-11-26. ~~**check**
+  that the `.Model` ProgId registers~~ — verified 2026-11-29 by the real 0.5.0 self-update on
+  Windows x64: before it, no `BlazeViewer.Model`; after `--veloapp-updated`, the ProgId exists
+  and `.stl` / `.3mf` / `.obj` list it under `OpenWithProgids`, with no default handler taken
+  (D5). Still owed: that it **unregisters** cleanly (an uninstall, not run on the owner's box).
 - **Claimed:** nobody.
