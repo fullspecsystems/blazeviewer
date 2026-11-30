@@ -205,6 +205,12 @@ pub(super) fn stuck_preview_core() -> AppCore {
     core.held.insert(PbKey::Space, Action::Next);
     core.hold_start = Some(core.now);
     core.initial_delay = Duration::from_secs(3600);
+    // Nothing decodes in this scenario. The headless pool's real worker thread fails every
+    // decode, and whether that failure reached a later tick depended on thread scheduling:
+    // a drained failure marks the item `upgrade_done`, so `sharpen_now` went `None` mid-test
+    // (seen once in the Linux gate, 2026-11-29, task #134). A results channel nobody writes
+    // to removes the race; the worker exits on its first send to the dropped receiver.
+    core.results = std::sync::mpsc::channel().1;
     core
 }
 
