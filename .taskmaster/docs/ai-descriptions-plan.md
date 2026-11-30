@@ -284,8 +284,9 @@ Windows session's.** As built, slightly different from the sketch below:
   Content ▸ System voice (owner-confirmed: switching it there gives a much better voice). Keep it
   that way: choosing a voice in code would override the user's choice. The Siri voices aren't
   available to AVSpeechSynthesizer.
-- **Not verified:** Windows speech in the app (the owner hasn't listened yet). On either
-  platform, the individual steps weren't reported one by one: turn it on with a description
+- **Verified (owner, Windows, 2026-11-30):** speech plays fine in the Windows app (reported
+  through the Windows session).
+- **Not verified:** on either platform, the individual steps weren't reported one by one: turn it on with a description
   showing (speaks at once), move on (stops), come back (speaks again), Ask (speaks the answer),
   and VoiceOver on (VoiceOver reads it, with no second voice).
 
