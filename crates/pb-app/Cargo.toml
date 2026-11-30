@@ -142,6 +142,9 @@ sha2 = "0.10"
 # velopack — and the OpenSSL its `native-tls`/`ureq` chain drags in — out of every non-Windows
 # build (see src/update.rs, which stubs these calls off Windows).
 velopack = "0.0.70"
+# `#[implement]` (the touchpad's Direct Manipulation event handler, src/touchpad.rs) expands
+# to `::windows_core` paths, so the crate must be a direct dependency, as in pb-decode.
+windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -197,6 +200,11 @@ windows = { version = "0.62", features = [
     "Win32_Media_KernelStreaming",
     "Win32_Media_Multimedia",
     "Win32_System_Threading",
+    # Precision-touchpad gestures (task #158, src/touchpad.rs): a Direct Manipulation viewport
+    # takes the touchpad's contacts (GetPointerType / PT_TOUCHPAD at DM_POINTERHITTEST, seen
+    # through a comctl32 window subclass), so a swipe and a pinch arrive as gestures, not wheel.
+    "Win32_Graphics_DirectManipulation",
+    "Win32_UI_Input_Pointer",
 ] }
 
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates

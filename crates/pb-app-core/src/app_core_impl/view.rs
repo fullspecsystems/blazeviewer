@@ -438,8 +438,8 @@ impl AppCore {
     /// Drive the eased scroll-zoom set up by `queue_zoom_ease`. Each tick closes an exponential
     /// fraction of the remaining gap between
     /// the live zoom and the target (`ZOOM_EASE_TAU`), applying the step **about the stored
-    /// anchor** so the pixel under the cursor stays pinned across the whole glide — turning the
-    /// Windows touchpad's coarse ±10% pinch notches into a smooth ramp. Snaps to the target and
+    /// anchor** so the pixel under the cursor stays pinned across the whole glide — turning a
+    /// wheel's coarse ±10% zoom notches (or an older touchpad's Ctrl+wheel pinch) into a ramp. Snaps to the target and
     /// clears the ease once within `ZOOM_EASE_EPS`. Returns whether it advanced (so the tick
     /// keeps polling + redrawing, exactly like a held zoom ramp). A held zoom key wins — it owns
     /// `view.zoom`, so any in-flight ease is dropped rather than fighting it.

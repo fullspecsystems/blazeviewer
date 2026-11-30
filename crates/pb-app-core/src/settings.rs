@@ -33,10 +33,9 @@ pub enum ScaleModePref {
 
 /// What a plain (no-modifier) scroll does — a mouse wheel or a precision-trackpad
 /// two-finger swipe. The *other* action is always reachable by holding Ctrl, so
-/// this only swaps which one is the unmodified default. (macOS trackpad swipes
-/// arrive as pixel-precise pan events and always pan; this governs wheel/line
-/// scrolling, which is all Windows surfaces.) A photo's choice only: over a ready 3D model a
-/// wheel always zooms (`AppCore::scroll`).
+/// this only swaps which one is the unmodified default. It governs both pixel-precise
+/// swipes (a Mac trackpad, a Windows precision touchpad) and wheel/line scrolling. A photo's
+/// choice only: over a ready 3D model a wheel always zooms (`AppCore::scroll`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScrollAction {

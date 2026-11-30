@@ -2589,6 +2589,18 @@
         ],
         "subtasks": [],
         "details": "Done 2026-11-26 on the Mac: crates/pb-jpegli compiles jpegli's encoder (libjxl tag v0.10.2) and a C++ shim with cc against a copy of jxl-sys's Highway 1.2.0 headers, linking no Highway of its own (jxl-sys pinned =0.1.12; build.rs checks the version; vendor/README.md + refresh.sh). pb-encode's `jpegli` feature (in export-codecs) routes JpegEncoder through it; without it export uses the image crate's encoder (encode_jpeg_baseline). Progressive level 2: -24 % size at q85, -14 % at equal SSIMULACRA2; the default stays 85 (closest median to the baseline's 83.6). Corrections to the trial in export-plan.md: it ran sequential, and jpegli does import Highway's dispatch symbols once built against 1.2. Owed: Windows MSVC build + tests on x64 and ARM64 (export-plan.md Handoff, Cross-platform debt), with the fallback lever of dropping pb-encode/jpegli from export-codecs."
+      },
+      {
+        "id": 158,
+        "title": "Windows precision-touchpad gestures through Direct Manipulation",
+        "description": "A precision touchpad's two-finger swipe reaches a plain window as WM_MOUSEWHEEL, exactly like a mouse wheel, so after the wheel started zooming 3D models (#153, 2026-11-29) a Windows touchpad swipe zoomed a model instead of turning it. Register the main window with Direct Manipulation so the swipe and the pinch arrive as gestures (a pixel scroll and a pinch, as on the Mac) while a real mouse wheel stays a wheel.",
+        "status": "review",
+        "priority": "medium",
+        "dependencies": [
+          153
+        ],
+        "subtasks": [],
+        "details": "pb-app/src/touchpad.rs (Windows-only): a stand-in MANUALUPDATE viewport (translation X/Y + inertia + scaling), a comctl32 subclass on the winit window that gives PT_TOUCHPAD contacts to it at DM_POINTERHITTEST unless the pointer is over an egui panel, and an event handler whose content transforms a pure Tracker turns into per-update gestures (pan until the scale moves, then pinch for the rest of the gesture; inertia only after a pan; viewport reset at READY). about_to_wait steps it once per frame while a gesture runs and feeds CoreEvent::Scroll(Pixels) / CoreEvent::Pinch to the core, so no core change. Levers: PB_DIRECT_MANIPULATION=0 restores the wheel path; PB_TOUCHPAD_DIAG=1 logs status changes and gestures. Chromium, Firefox and Blender use the same API for precision touchpads (Blender is GPL: read for the API sequence only, no code taken). Verified 2026-11-29: 8 Tracker tests; Direct Manipulation sets up in the release build and the mouse wheel is unchanged. Owner, hands-on with a Magic Trackpad on a third-party precision-touchpad driver: 'smooth as butter, similar to using a Mac'; the diag log shows 17 contacts taken, ~5,900 pan and 418 pinch updates, 26 flick glides (9 caught again mid-glide). Owed: a swipe that starts over the thumbnail strip / inspector still scrolls the panel (the 'left to the wheel' branch never ran); the swipe direction against Windows' Scrolling direction setting (ScrollDirection = 0 on the owner's box); ARM64. Not supported: two-finger rotate (Direct Manipulation has no rotation; it would need raw touchpad contacts)."
       }
     ],
     "metadata": {

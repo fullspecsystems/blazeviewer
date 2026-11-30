@@ -77,6 +77,8 @@ mod sdf_rect;
 #[cfg(windows)]
 mod single_instance;
 mod toolbar;
+#[cfg(windows)]
+mod touchpad;
 mod video_audio;
 // WASAPI shared-mode render engine for the Windows video-audio backend (MF Source
 // Reader → PCM → WASAPI); the video_audio.rs Windows imp is a thin front over it.
@@ -691,6 +693,11 @@ struct App {
     /// The touch gesture in progress. See [`TouchState`] — and the
     /// `WindowEvent::Touch` arm for why touch needs handling here at all.
     touch: TouchState,
+    /// The precision touchpad's Direct Manipulation viewport (task #158): a swipe and a pinch
+    /// arrive through it as gestures instead of wheel messages. `None` until the window exists,
+    /// or if it couldn't be set up (the wheel path then carries the touchpad, as before).
+    #[cfg(windows)]
+    touchpad: Option<touchpad::Touchpad>,
     /// When and where the last single-finger tap lifted. Lives on the shell rather than
     /// in [`TouchState`], which is reset at the end of every gesture — a double-tap is
     /// by definition two gestures.
@@ -1248,6 +1255,8 @@ impl App {
             pointer_over_panel: false,
             last_pointer: None,
             touch: TouchState::default(),
+            #[cfg(windows)]
+            touchpad: None,
             last_tap: None,
             core_cursor: contract::CursorKind::Default,
             applied_cursor: None,
@@ -2279,6 +2288,22 @@ impl App {
         }
         // Remember the new windowed size so it can be restored later (#1).
         self.track_windowed_geometry();
+    }
+
+    /// When a running touchpad gesture needs its next step (task #158): one frame from `now`,
+    /// or `None` when idle (and always off Windows).
+    fn touchpad_wake(&self, now: Instant) -> Option<Instant> {
+        #[cfg(windows)]
+        {
+            self.touchpad
+                .as_ref()
+                .and_then(|t| t.wake(now, self.core.frame_interval))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = now;
+            None
+        }
     }
 
     /// Break a frozen-display loop. When a frame is persistently dropped because the surface is
@@ -3954,6 +3979,18 @@ impl ApplicationHandler for App {
         self.core.target_item = self.core.playlist.current();
         self.core.last_present = Some(Instant::now());
 
+        // Precision-touchpad gestures (task #158), now the window exists. If Direct Manipulation
+        // can't be set up the touchpad keeps arriving as wheel messages, exactly as before.
+        #[cfg(windows)]
+        if touchpad::enabled() {
+            if let Some(hwnd) = hwnd_of(&window) {
+                match touchpad::Touchpad::new(hwnd) {
+                    Ok(tp) => self.touchpad = Some(tp),
+                    Err(e) => eprintln!("touchpad gestures unavailable, using the wheel: {e}"),
+                }
+            }
+        }
+
         self.window = Some(window);
         self.core.renderer = Some(Box::new(renderer));
         // Build the egui rich-panel overlay now the renderer (device/queue) exists: it
@@ -4691,8 +4728,11 @@ impl ApplicationHandler for App {
             }
 
             // Scroll. macOS sends pixel-precise `PixelDelta` (a trackpad two-finger swipe);
-            // Windows reports both a real mouse wheel and a precision-trackpad swipe as
-            // `LineDelta` (and a macOS *mouse* wheel is `LineDelta` too). Both honor the same
+            // Windows reports a real mouse wheel as `LineDelta` (and a macOS *mouse* wheel is
+            // `LineDelta` too). A Windows precision touchpad's swipe and pinch don't come
+            // through here: Direct Manipulation takes them (`touchpad.rs`, pumped in
+            // `about_to_wait`), unless the contact started over a panel or it is turned off,
+            // in which case the swipe arrives here as `LineDelta`, as it always used to. Both honor the same
             // `Scroll wheel` setting — pan by default, or zoom — with Ctrl always flipping to
             // the other action. So the setting is live on a Mac trackpad too (it used to be
             // ignored there, hard-wired to pan); the default stays Pan, and Ctrl+swipe zooms.
@@ -4900,6 +4940,27 @@ impl ApplicationHandler for App {
         }
         let dialog_wake = dialog_repaint.filter(|&at| at > now);
 
+        // Precision-touchpad gestures (task #158): step the Direct Manipulation viewport while a
+        // gesture runs and feed what it produced to the core the way the Mac's trackpad does, a
+        // swipe as a pixel scroll (pans a photo, turns a model) and a pinch as a pinch. Before the
+        // tick, so its draw shows them. A contact starting over a panel is left to the wheel.
+        #[cfg(windows)]
+        if let Some(tp) = self.touchpad.as_mut() {
+            tp.set_accepting(!self.pointer_over_panel);
+            let core = &mut self.core;
+            tp.pump(now, |g| match g {
+                touchpad::Gesture::Pan { dx, dy } => {
+                    core.handle(contract::CoreEvent::Scroll(contract::ScrollDelta::Pixels {
+                        x: dx,
+                        y: dy,
+                    }))
+                }
+                touchpad::Gesture::Pinch { factor } => core.handle(contract::CoreEvent::Pinch {
+                    delta: factor - 1.0,
+                }),
+            });
+        }
+
         // The per-tick CORE loop (hold-to-blaze / slideshow / prefetch / animation) — the SAME
         // entry the macOS Swift host drives. It pushes `SetWake(core_wake)` (stored in
         // `self.requested_wake` by the drain below).
@@ -4987,6 +5048,8 @@ impl ApplicationHandler for App {
             self.pending_toast.as_ref().map(|(at, _)| *at),
             // A resting finger's long-press deadline.
             self.touch.long_press_due(),
+            // A running touchpad gesture: step it every frame.
+            self.touchpad_wake(now),
         ]
         .into_iter()
         .flatten()

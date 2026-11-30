@@ -78,6 +78,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- **Windows: smoother touchpad panning and pinch to zoom.** On a precision touchpad, a
+  two-finger swipe pans a photo smoothly and keeps gliding after a flick, and a pinch zooms
+  in one continuous motion instead of in steps. On a 3D model the swipe turns it while the
+  mouse wheel zooms it, as on a Mac.
 - **Finer slideshow timing.** `[` and `]` now change the slideshow interval by a
   tenth of a second below 10 seconds, half a second up to 30, and a second above
   that. Hold either key to move faster: the steps grow to half a second, then one

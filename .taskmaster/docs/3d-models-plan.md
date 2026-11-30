@@ -347,8 +347,15 @@ port it.
     still turns, a pixel swipe still turns, a wheel zoom leaves the turntable spinning.
   - In the app, on an STL with default settings: three notches each way zoom without turning,
     Ctrl+wheel zooms the same way, `8` puts the still back, a drag still turns it.
-- **Not verified:** a Windows precision touchpad by hand (a two-finger swipe now zooms; the
-  owner's call if that feels wrong); the Mac.
+- **Not verified:** a Windows precision touchpad by hand; the Mac.
+- **Follow-up, same day (task #158):** the owner wants a touchpad swipe to keep turning a model
+  on Windows. Nothing in a wheel message says which device sent it, so the Windows shell now
+  takes precision-touchpad contacts through Direct Manipulation (`pb-app/src/touchpad.rs`): the
+  swipe arrives as a pixel scroll and the pinch as a pinch, exactly as from a Mac trackpad, and
+  only a real wheel stays a line scroll. No core change. The owner tried it with a Magic
+  Trackpad (precision-touchpad driver) the same day: "smooth as butter, similar to using a
+  Mac". What's still owed is in #158. Two-finger rotate isn't there on Windows: Direct
+  Manipulation has no rotation, so a twist needs the touchpad's raw contacts; Alt+drag rolls.
 - **Cross-platform debt (Mac):** shared core only, no Swift changed. Check that a notched mouse
   wheel zooms a model, and that a trackpad swipe still turns it (`scrollPixels`, untouched).
 - **Claimed:** nobody.

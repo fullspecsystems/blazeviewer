@@ -89,9 +89,11 @@ pub enum CursorKind {
 
 /// A scroll delta, carrying the same distinction winit's `MouseScrollDelta` does — the core needs
 /// it because a line-precise wheel and a pixel-precise trackpad swipe use different zoom/pan steps.
-/// **Pixels**: a macOS trackpad two-finger swipe (tens of pixels per event). **Lines**: a real
-/// mouse wheel (~1 notch) and — on Windows — a precision-trackpad swipe too (winit reports both as
-/// lines there). Both honor the `Scroll wheel` = Pan/Zoom setting (Ctrl flips it).
+/// **Pixels**: a trackpad two-finger swipe (tens of pixels per event): a Mac's, or on Windows a
+/// precision touchpad's through Direct Manipulation (pb-app's `touchpad.rs`, task #158).
+/// **Lines**: a real mouse wheel (~1 notch), and on Windows an older non-precision touchpad's
+/// swipe (winit reports both as lines). Both honor the `Scroll wheel` = Pan/Zoom setting (Ctrl
+/// flips it).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ScrollDelta {
     Lines { x: f32, y: f32 },

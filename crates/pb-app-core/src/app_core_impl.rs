@@ -1291,8 +1291,10 @@ impl AppCore {
         // A mouse wheel over a ready 3D model zooms it (task #153), whatever the setting below
         // says and with or without Ctrl: every 3D app zooms on the wheel, and that setting is a
         // choice about photos. Sideways scrolling still turns the model. A pixel-precise swipe
-        // (a Mac trackpad or Magic Mouse) skips this and still turns it, since pinch is the
-        // trackpad's zoom; a Windows touchpad swipe arrives as lines, so it zooms too.
+        // (a Mac trackpad or Magic Mouse, or a Windows precision touchpad through Direct
+        // Manipulation, task #158) skips this and still turns it, since pinch is the trackpad's
+        // zoom. Only a touchpad left on the wheel path (an older non-precision driver) arrives as
+        // lines, so its swipe zooms a model; a drag still turns it.
         if let ScrollDelta::Lines { x, y } = delta {
             if y != 0.0 && self.live_model_ready() {
                 if x != 0.0 {
@@ -1317,9 +1319,11 @@ impl AppCore {
             }
             ScrollDelta::Lines { x, y } => {
                 if zoom {
-                    // A line-precise zoom notch is coarse — on Windows a touchpad *pinch* is
-                    // delivered as ±10% Ctrl+wheel steps, so applying each instantly stairsteps.
-                    // Fold the notch into an eased target that the tick glides toward instead.
+                    // A line-precise zoom notch is coarse (a mouse wheel's ±10% step, or the
+                    // Ctrl+wheel steps an older non-precision touchpad sends for a pinch), so
+                    // applying each instantly stairsteps. Fold the notch into an eased target
+                    // that the tick glides toward instead. A precision touchpad's pinch never
+                    // comes here on Windows: it arrives as a smooth `Pinch` (task #158).
                     // `PB_EASE_ZOOM=0` restores the instant behavior.
                     if ease_scroll_zoom() {
                         self.queue_zoom_ease((1.0 + y * WHEEL_ZOOM_STEP).max(0.05));

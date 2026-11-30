@@ -186,7 +186,7 @@ pub const PINCH_GAIN: f32 = 1.0;
 /// zoom factor for a line-precise wheel/swipe (Ctrl+scroll, or the Zoom setting).
 pub const WHEEL_ZOOM_STEP: f32 = 0.1;
 
-/// Eased scroll-zoom shaping (smooths the coarse `LineDelta` pinch notches — see [`ZoomEase`]).
+/// Eased scroll-zoom shaping (smooths coarse `LineDelta` zoom notches — see [`ZoomEase`]).
 /// `ZOOM_EASE_TAU` is the exponential time constant (seconds) of the glide — each tick closes
 /// `1 - exp(-dt/TAU)` of the remaining gap to the target, so smaller = snappier, larger =
 /// floatier. `ZOOM_EASE_EPS` is the "close enough" ratio at which the ease snaps to the target

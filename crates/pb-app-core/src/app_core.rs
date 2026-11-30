@@ -244,10 +244,12 @@ pub struct FitStash {
     pub bytes: u64,
 }
 
-/// Eased scroll-zoom state. On Windows a precision-touchpad **pinch** arrives as
-/// coarse Ctrl+wheel notches (each a ~10% `LineDelta` step — the OS driver
-/// quantizes the gesture for legacy Ctrl+wheel-zoom compatibility), so an instant
-/// per-notch zoom visibly stairsteps. Instead of applying each notch immediately,
+/// Eased scroll-zoom state. A line-precise zoom arrives in coarse notches (each a ~10%
+/// `LineDelta` step): a mouse wheel's Ctrl+scroll (or any scroll with the Zoom setting) on every
+/// platform, and on Windows the Ctrl+wheel steps an older non-precision touchpad's driver sends
+/// for a pinch. (A precision touchpad's pinch used to as well; since task #158 it comes through
+/// Direct Manipulation as a smooth `Pinch` and never eases.) An instant per-notch zoom visibly
+/// stairsteps. Instead of applying each notch immediately,
 /// `queue_zoom_ease` accumulates an absolute `target` zoom + the cursor `anchor`,
 /// and `apply_zoom_ease` (per tick) glides `view.zoom` toward it — smoothing the
 /// steps into a ramp. Cleared when it reaches the target. `None` = no ease in
