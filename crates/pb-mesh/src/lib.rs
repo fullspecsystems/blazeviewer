@@ -16,11 +16,13 @@ mod camera;
 pub mod live;
 mod obj;
 pub mod raster;
+mod step;
 mod stl;
 mod threemf;
 
 pub use live::{LiveFrame, LiveView};
 pub use raster::{CpuRasterizer, MeshRasterizer, RenderOptions, Rendered};
+pub use step::looks_like_step;
 
 /// The default material colour (owner decision D3, 2026-11-23): a neutral light grey, used
 /// for every triangle a file doesn't colour itself. sRGB.
@@ -32,6 +34,8 @@ pub enum ModelFormat {
     Stl,
     Obj,
     ThreeMf,
+    /// ISO 10303-21 CAD exchange (`.step` / `.stp`), tessellated on the way in.
+    Step,
 }
 
 impl ModelFormat {
@@ -43,6 +47,8 @@ impl ModelFormat {
             Some(ModelFormat::Obj)
         } else if ext.eq_ignore_ascii_case("3mf") {
             Some(ModelFormat::ThreeMf)
+        } else if ext.eq_ignore_ascii_case("step") || ext.eq_ignore_ascii_case("stp") {
+            Some(ModelFormat::Step)
         } else {
             None
         }
@@ -54,6 +60,7 @@ impl ModelFormat {
             ModelFormat::Stl => "STL",
             ModelFormat::Obj => "OBJ",
             ModelFormat::ThreeMf => "3MF",
+            ModelFormat::Step => "STEP",
         }
     }
 }
@@ -266,6 +273,7 @@ pub fn parse(format: ModelFormat, bytes: &[u8], limits: &Limits) -> Result<Model
         ModelFormat::Stl => stl::parse(bytes, limits)?,
         ModelFormat::Obj => obj::parse(bytes, limits)?,
         ModelFormat::ThreeMf => threemf::parse(bytes, limits)?,
+        ModelFormat::Step => step::parse(bytes, limits)?,
     };
     model.sanitize();
     Ok(model)
@@ -326,6 +334,8 @@ mod tests {
             ModelFormat::from_extension("3Mf"),
             Some(ModelFormat::ThreeMf)
         );
+        assert_eq!(ModelFormat::from_extension("STEP"), Some(ModelFormat::Step));
+        assert_eq!(ModelFormat::from_extension("stp"), Some(ModelFormat::Step));
         assert_eq!(ModelFormat::from_extension("zip"), None);
         assert_eq!(ModelFormat::from_extension(""), None);
     }
@@ -380,10 +390,18 @@ mod tests {
         /// No parser may panic on arbitrary bytes (the fuzz targets go further).
         #[test]
         fn parsers_never_panic(bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..2048)) {
-            for f in [ModelFormat::Stl, ModelFormat::Obj, ModelFormat::ThreeMf] {
+            for f in [ModelFormat::Stl, ModelFormat::Obj, ModelFormat::ThreeMf, ModelFormat::Step] {
                 let _ = parse(f, &bytes, &Limits::default());
             }
             let _ = threemf_thumbnail(&bytes);
+        }
+
+        /// Past the first line, STEP goes to the kernel: junk there must be an error too.
+        #[test]
+        fn step_never_panics_past_its_magic(bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..2048)) {
+            let mut file = b"ISO-10303-21;\nHEADER;\n".to_vec();
+            file.extend(bytes);
+            let _ = parse(ModelFormat::Step, &file, &Limits::default());
         }
     }
 }

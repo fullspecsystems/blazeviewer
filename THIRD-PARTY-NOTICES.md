@@ -154,6 +154,16 @@ linked** and all permissive — the house rule is that we encode only with permi
 The macOS HEIC export uses the system's Image I/O encoder: an operating-system component (see
 below), not redistributed.
 
+## STEP CAD kernel (3D models) — Apache-2.0
+
+STEP files (`.step` / `.stp`, CAD exchange) hold exact surfaces rather than triangles, so the app
+meshes them with **monstertruck** 0.4.3, a pure-Rust B-rep kernel (the maintained fork of RICOS's
+truck), **statically linked**: its `monstertruck-io` (the STEP reader), `-meshing`,
+`-topology`, `-assembly`, `-geometry`, `-modeling`, `-mesh`, `-core`, `-traits` and `-derive`
+crates, with **step-p21** 0.1.1 (the ISO 10303-21 parser). All Apache-2.0; the license texts are
+in `licenses/` (neither project ships a NOTICE file). Only the reader and mesher are used.
+Homepage: https://github.com/virtualritz/monstertruck
+
 ## Sparkle (macOS auto-update) — MIT
 
 Embedded as `Sparkle.framework` in `Blaze Viewer.app/Contents/Frameworks` (task #65). **macOS

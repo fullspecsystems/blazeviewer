@@ -168,7 +168,8 @@
 		     default (owner decision D5, 2026-11-23): a slicer or CAD tool owns these. STL and
 		     OBJ have system UTIs. 3MF has none, so it is listed under Bambu Studio's exported
 		     UTI (what .3mf resolves to wherever Bambu Studio is installed) and under the one
-		     imported below (what it resolves to on a Mac with no slicer). -->
+		     imported below (what it resolves to on a Mac with no slicer). STEP (CAD) is the
+		     same: Bambu Studio's imported UTI where it's installed, ours elsewhere. -->
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>3D Model</string>
@@ -184,6 +185,8 @@
 				<string>public.geometry-definition-format</string>
 				<string>com.bambulab.3mf</string>
 				<string>io.3mf.3mf</string>
+				<string>com.bambulab.step</string>
+				<string>org.iso.step</string>
 			</array>
 		</dict>
 	</array>
@@ -210,6 +213,29 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>model/3mf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.iso.step</string>
+			<key>UTTypeDescription</key>
+			<string>STEP CAD Model</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.3d-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>step</string>
+					<string>stp</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>model/step</string>
 				</array>
 			</dict>
 		</dict>

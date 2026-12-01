@@ -1,8 +1,10 @@
-//! **3D models** (task #151): STL / OBJ / 3MF decode to a still through `pb-mesh` — parsed
-//! from the item's bytes, then rendered on the CPU at the display fit, like an SVG.
+//! **3D models** (task #151): STL / OBJ / 3MF / STEP decode to a still through `pb-mesh` —
+//! parsed from the item's bytes (a STEP part tessellated first), then rendered on the CPU at the
+//! display fit, like an SVG.
 //!
 //! Routed by **extension** in `decode_named_bytes_inner` (a 3MF is a ZIP and STL/OBJ are
-//! arbitrary bytes, so nothing here can be content-sniffed). The app treats the result as an
+//! arbitrary bytes, so nothing here can be content-sniffed). STEP is the exception: pb-mesh checks
+//! its first line, so a SystemTap `.stp` script is a clean decode error rather than a model. The app treats the result as an
 //! ordinary image, which is what makes prefetch, blaze, the thumbnail strip, archives (a ZIP
 //! of STLs), Copy, Export and Describe work unchanged.
 //!
@@ -178,11 +180,37 @@ mod tests {
 
     #[test]
     fn model_extensions_are_supported_and_flagged() {
-        for ext in ["stl", "STL", "obj", "3mf"] {
+        for ext in ["stl", "STL", "obj", "3mf", "step", "STP"] {
             assert!(is_supported_extension(ext), "{ext}");
             assert!(is_model_extension(ext), "{ext}");
         }
         assert!(!is_model_extension("png"));
+    }
+
+    /// A STEP part is tessellated and drawn like any other model (pb-mesh's own fixture).
+    #[test]
+    fn a_step_part_routes_by_name_and_renders_within_the_fit() {
+        let bytes = include_bytes!("../../pb-mesh/tests/fixtures/box.step");
+        let fit = FitBox {
+            max_width: 320,
+            max_height: 200,
+        };
+        for name in ["box.step", "BOX.STP"] {
+            let img = decode_named_bytes(name, bytes, Some(fit), true).unwrap();
+            assert_eq!(img.codec, "STEP");
+            assert!(img.width <= 320 && img.height <= 200);
+            assert!(img.is_well_formed());
+        }
+    }
+
+    /// `.stp` is also a SystemTap script: one is a clean decode error, not a model.
+    #[test]
+    fn a_systemtap_script_named_stp_is_a_clean_error() {
+        let script = b"#!/usr/bin/env stap\nprobe begin { exit() }\n";
+        assert!(matches!(
+            decode_named_bytes("trace.stp", script, None, false),
+            Err(crate::DecodeError::Corrupt(_))
+        ));
     }
 
     #[test]

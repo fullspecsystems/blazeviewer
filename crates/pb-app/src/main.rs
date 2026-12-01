@@ -5175,7 +5175,7 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "tif", "tiff", "webp", "tga", "qoi", "jxl",
     "svg", "svgz", "heic", "heif", "avif", "hdr", "exr", "arw", "nef", "cr2", "cr3", "dng", "raf",
     "rw2", "orf", "srw", "pef", "raw", // 3D models, rendered to a still (task #151)
-    "stl", "obj", "3mf",
+    "stl", "obj", "3mf", "step", "stp",
 ];
 
 /// Video containers the library lists (task #79) — the picker offers them alongside

@@ -800,7 +800,19 @@
           {
             "id": 7,
             "title": "Research verdicts: STEP/IGES, USDZ, Collada",
-            "description": "No build. A short verdict per format (library, licence, cost, value) recorded in the plan.",
+            "description": "No build. A short verdict per format (library, licence, cost, value) recorded in the plan. || 2026-12-01: STEP verdict recorded in the plan (monstertruck, chosen on a 35-file corpus) and built (subtask 8). USDZ and Collada verdicts stand as in the plan's Libraries table.",
+            "status": "done"
+          },
+          {
+            "id": 8,
+            "title": "STEP via monstertruck",
+            "description": "pb-mesh::step: ISO 10303-21 read and tessellated by monstertruck (0.01% chord, floored by the largest part), units and application from the file, assembly placement with an unplaced fallback. Routed in pb-decode and both shells; Mac document type org.iso.step. Plan: Handoff 2026-12-01.",
+            "status": "done"
+          },
+          {
+            "id": 9,
+            "title": "STEP follow-ups",
+            "description": "Colours (AP214 styled items); AP242 tessellated shapes (TRIANGULATED_FACE); placement for assemblies monstertruck's assembly reader misses; report the stray-surface face and the two panicking NIST files upstream; parse once (thumbnail, still and live view each tessellate).",
             "status": "pending"
           }
         ],

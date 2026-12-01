@@ -156,7 +156,7 @@ mod win {
     /// 3D models (task #151) → the `<APP_IDENT>.Model` ProgId. Open-With candidacy only,
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool
     /// owns `.stl`. Mirrors `pb_mesh::ModelFormat`.
-    const MODEL_EXTS: &[&str] = &[".stl", ".obj", ".3mf"];
+    const MODEL_EXTS: &[&str] = &[".stl", ".obj", ".3mf", ".step", ".stp"];
 
     /// An owned `HKEY` that always closes (registry handles leak silently otherwise).
     struct Key(HKEY);

@@ -7,6 +7,14 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **STEP files from CAD tools.** `.step` and `.stp` files now show up with your other 3D
+  models. Blaze Viewer draws them from their exact curves, so holes and rounded edges look
+  smooth, and you can turn, zoom and spin them like any other model. Colors set in the CAD
+  tool aren't shown yet, and in an assembly from some CAD tools a part may not be in its
+  place.
+
 ### Changed
 
 - **Windows and Linux: AI settings no longer show a Backend menu.** Its only other choice

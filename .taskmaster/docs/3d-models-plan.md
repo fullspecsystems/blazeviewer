@@ -49,7 +49,7 @@ the parked model and turn it: orbit, zoom, pan, reset, at refresh rate.
 | OS integration | **Low** | Picker filters, macOS document types (3MF needs an imported UTI), Windows `OpenWithProgids` — never claim the default handler. |
 | Live 3D (#153) | **High** | A new render pass in `pb-render` (depth buffer, MSAA, mesh buffers), a camera, a new interaction mode that has to coexist with 2D pan/zoom and nav keys, input on two shells (incl. trackpad gestures), VRAM budgeting, and seamless still → live hand-off. Roughly the size of the export arc's rungs 1–3. |
 | glTF / PLY / AMF / OFF (#154) | **Low–medium each** | Once the canonical mesh + renderer exist, each is a parser. glTF's PBR materials + textures are the expensive part if done properly. |
-| STEP / IGES | **Very high** | B-rep CAD, not meshes: needs a tessellation kernel. Out of scope; research note only. |
+| STEP / IGES | **Very high** | B-rep CAD, not meshes: needs a tessellation kernel. **STEP built 2026-12-01** on monstertruck (see the Handoff entry); IGES not yet. |
 
 **Overall:** phase 1 (#151) is a medium-sized feature, comparable to adding RAW support —
 most of the work is the 3MF parser and a good-looking, fast rasterizer. Phase 2 (#153) is a
@@ -149,7 +149,7 @@ scans run larger; MakerWorld reportedly warns at ~1M triangles (unverified). Bin
 | Collada | `dae-parser` 0.11 or `mesh-loader` | `dae-parser` is not fuzzed. |
 | FBX | `ufbx` 0.11.5 bindings (MIT OR Unlicense, C via FFI) | Heavily fuzzed upstream (AFL + structured). Viable, not just research. |
 | USD / USDZ | `openusd` 0.9.0 (MIT, pure Rust) | Very active, but no fuzzing and 14 `unsafe` sites, and `.usdc` is a big attack surface. |
-| STEP / IGES | `truck-stepio` 0.3 / `monstertruck` (Apache-2.0); OpenCascade 8.0.2 (LGPL-2.1 + exception) | B-rep: needs surface tessellation too. OCCT is acceptable only dynamically linked; `cadrum` links it statically, which breaks our licence rule. |
+| STEP / IGES | **`monstertruck` 0.4.3 (Apache-2.0), chosen 2026-12-01.** Also weighed: foxtrot (Formlabs; MIT/Apache, git only, untouched since 2021), `truck-stepio` 0.3 (monstertruck's upstream, no release since 2024), OpenCascade 8.0.2 (LGPL-2.1 + exception) | Verdict from a 35-file run (NIST's PMI test parts from several commercial CAD tools, plus two OpenCASCADE exports): monstertruck meshed 32, foxtrot 31, and foxtrot dropped faces and scattered two assemblies. OCCT would be LGPL, dynamic-only, and a C++ build on three platforms, for no visible gain. monstertruck-io also reads IGES (via cadmpeg), not wired. |
 
 ## Architecture — where the code goes
 
@@ -330,6 +330,57 @@ port it.
   platforms (Open With), never the default: a slicer owns `.3mf`.
 
 ## Handoff
+
+### 2026-12-01 — STEP files (`.step` / `.stp`) through monstertruck (Mac session)
+
+Owner asked "Can we also add support for .step files?". #154.7's research verdict, then the build.
+
+- **Kernel choice** (no owner question needed; evidence below): a throwaway harness ran foxtrot
+  and monstertruck over 35 files (33 NIST PMI test parts, AP203 and AP242, from commercial CAD
+  tools NIST doesn't name; plus the owner's two OpenCASCADE/FreeCAD exports), rendering each
+  through `model_png` for a side-by-side look. monstertruck meshed 32/35 and was the more
+  complete: foxtrot dropped faces (spheres, a raised ring, a box's sides) and scattered two
+  assemblies. Both panicked on the same two files; neither reads AP242's ready-tessellated form.
+  Dependency cost: 39 new crates (11 are monstertruck's own), all permissive; the Mac binary grew
+  by about 2.5 MB.
+- **`pb-mesh::step`**: `ModelFormat::Step` (`step`, `stp`). `looks_like_step` checks for
+  `ISO-10303-21;` (after a BOM, whitespace, comments) before the kernel sees anything:
+  SystemTap scripts use `.stp` too. 256 MB cap (the kernel holds the whole entity table). Parts
+  are read and measured, then meshed once each (two `par_map` passes over monstertruck's
+  assembly DAG) and placed per instance; when the assembly reader yields nothing, every shell is
+  meshed in place. Kernel panics are caught inside the crate and reported as `Malformed`.
+  Units come from the `GLOBAL_UNIT_ASSIGNED_CONTEXT`'s length unit (NIST files define mm and then
+  assign inches; the AP203-in-inches and AP242-in-mm exports of the same part come out the same
+  size). "Application" metadata is `FILE_NAME`'s originating system, else its preprocessor.
+- **Tessellation tolerance** (owner: "Is that faceted look actually how the file is or just how
+  we're rendering it?" — ours): 0.01% of each part's size, floored at 0.005% of the largest part
+  (`PART_CHORD`, `LARGEST_CHORD`). monstertruck's example uses 0.1%, which left visible flats on
+  the owner's 5 mm fillets and was also *slower* on the corpus (5.3 s vs 2.6 s total, worst file
+  3.2 s vs 0.29 s). At 0.01% the corpus averages 98k triangles, max 396k.
+- **Routing:** extension lists in `pb-decode` (`is_supported_extension`), the winit picker filter
+  and `default_app.rs` Open-With ProgIds, the Mac open panel, and `Info-swift-host.plist`
+  (Bambu Studio's imported `com.bambulab.step` plus our imported `org.iso.step`, MIME
+  `model/step`). Licences: `licenses/monstertruck-LICENSE.txt` (from the repo at the 0.4.3
+  release; the crates don't package one) and `licenses/step-p21-LICENSE.txt`.
+- **Verified:** pb-mesh 65 (+ the ignored corpus test: `PB_STEP_CORPUS=<dir> cargo test --release
+  -p pb-mesh the_corpus_meshes -- --ignored --nocapture`), pb-decode 307, pb-app-core 1209,
+  pb-mac-ffi 40; clippy; Windows clippy cross-check. Mutation: at the old 0.1% the rim test fails
+  (48 rim vertices). In the Mac app (separate test instance) the owner's `face.step` shows as a
+  model ("STEP" codec), matches the owner's `face.stl` of the same part, and turns in the live
+  view (77k triangles, 231k GPU corners).
+- **Known gaps (follow-ups, #154):** colours (AP214 styled items); AP242 tessellated shapes
+  (`TRIANGULATED_FACE`: easy, they are meshes already); assemblies whose product structure
+  monstertruck's assembly reader misses fall back to unplaced shells (NIST `ftc_07_rd`'s pin);
+  one NIST face meshes as a stray stretched surface (`ctc_02_ap203`), a monstertruck bug worth
+  reporting upstream with the two panicking files. And **parse once**: the thumbnail, the still
+  and the live view each tessellate the file (about 3 × 10–300 ms), the existing "parse once"
+  backlog item, which STEP makes more worth doing.
+- **Not verified:** Windows and Linux at runtime (the parser is pure Rust and passes the Windows
+  cross-check); the Windows Open-With entry for `.step`; files from Fusion, Onshape, SolidWorks
+  or Inventor by name (NIST's are from commercial tools, anonymised).
+- **Testing note:** twice the test instance's live view switched on at launch with no input
+  from me; it opens on the owner's left display, and a trackpad swipe over a background window
+  reaches it. Fit (`8`) put the still back both times.
 
 ### 2026-11-29 — The mouse wheel zooms a model (Windows session)
 

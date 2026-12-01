@@ -2997,9 +2997,9 @@ final class CoreModel {
                 "arw", "nef", "cr2", "cr3", "dng", "raf", "rw2", "orf", "srw", "pef", "raw",
                 "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg",
                 "mts", "m2ts", "3gp", "3g2",
-                // 3D models, rendered to a still (#151). `3mf` resolves to whichever app's
-                // UTI owns it on this Mac (Bambu Studio's, or our imported one).
-                "stl", "obj", "3mf",
+                // 3D models, rendered to a still (#151). `3mf` and `step` resolve to whichever
+                // app's UTI owns them on this Mac (Bambu Studio's, or our imported one).
+                "stl", "obj", "3mf", "step", "stp",
                 // Archives (#30 zip/7z, #102 tar family). The panel matches on the
                 // FINAL extension, so `.tar.gz` needs the bare `gz` entry; a picked
                 // bare `photo.jpg.gz` is refused cleanly by the classifier. UTTypes

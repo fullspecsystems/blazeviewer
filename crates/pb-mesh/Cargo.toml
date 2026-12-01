@@ -3,7 +3,7 @@ name = "pb-mesh"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Blaze Viewer's 3D models (task #151): STL / OBJ / 3MF parsed from bytes into one canonical mesh, auto-framed, and rendered to a still on the CPU. Pure: no I/O, no GPU."
+description = "Blaze Viewer's 3D models (task #151): STL / OBJ / 3MF / STEP parsed from bytes into one canonical mesh, auto-framed, and rendered to a still on the CPU. Pure: no I/O, no GPU."
 
 [dependencies]
 # 3MF is an OPC package (a ZIP). Deliberately the current major (pb-source joined it in #155):
@@ -24,6 +24,16 @@ quick-xml = "0.42"
 # OBJ: fuzzed upstream, handles the format's many dialect quirks. Default features off
 # (no ahash); materials are not loaded yet (the sibling-file seam is task #154).
 tobj = { version = "4", default-features = false }
+# STEP (ISO 10303-21): a CAD boundary representation (exact planes, cylinders, NURBS), not
+# triangles, so it needs a kernel to read the surfaces and mesh them. monstertruck is a pure-Rust
+# B-rep kernel (Apache-2.0), the maintained fork of RICOS's truck. Chosen over foxtrot (stale
+# since 2021) and OpenCASCADE (LGPL C++, dynamic-only for us) on a 35-file corpus, 2026-12-01:
+# it meshed 33 of 35 and was the most complete (see the 3D plan's STEP entry). We use only its
+# STEP reader and tessellator: no IGES, no GPU crates.
+monstertruck-io = { version = "0.4.3", default-features = false, features = ["step"] }
+monstertruck-meshing = { version = "0.4.3", default-features = false, features = ["tessellation"] }
+monstertruck-topology = "0.4.3"
+monstertruck-assembly = "0.4.3"
 
 [dev-dependencies]
 proptest = "1"

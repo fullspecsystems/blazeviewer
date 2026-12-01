@@ -856,8 +856,10 @@ pub fn is_supported_extension(ext: &str) -> bool {
         "psd", //
         // RAW (embedded-preview path)
         "arw", "nef", "cr2", "cr3", "dng", "raf", "rw2", "orf", "srw", "pef", "raw",
-        // 3D models, rendered to a still (task #151; `pb_mesh::ModelFormat`)
-        "stl", "obj", "3mf",
+        // 3D models, rendered to a still (task #151; `pb_mesh::ModelFormat`). STEP is CAD,
+        // tessellated on the way in; `.stp` is checked for STEP's first line, since SystemTap
+        // scripts share the extension.
+        "stl", "obj", "3mf", "step", "stp",
     ];
     if BASE.contains(&e.as_str()) {
         return true;
