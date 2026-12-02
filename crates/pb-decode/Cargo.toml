@@ -114,6 +114,8 @@ pb-encode = { path = "../pb-encode", features = ["png", "jpeg", "avif", "heic", 
 png = "0.18"
 # 3MF fixtures (a 3MF is a ZIP). Same version and features as pb-mesh / pb-source.
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
+# The DXF reader's never-panics property test.
+proptest = "1"
 
 # Throwaway HEIC A/B tools. `heic_compare` calls the feature-gated LibHeifDecoder
 # directly, so it only builds with `--features libheif` (keeps `--all-targets`

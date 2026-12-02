@@ -164,6 +164,15 @@ crates, with **step-p21** 0.1.1 (the ISO 10303-21 parser). All Apache-2.0; the l
 in `licenses/` (neither project ships a NOTICE file). Only the reader and mesher are used.
 Homepage: https://github.com/virtualritz/monstertruck
 
+## Hershey stroke font (DXF text) — public domain
+
+DXF drawings' text is drawn in the **Hershey "simplex" font**, the single-stroke vector face CAD's
+own `txt` and `romans` fonts imitate, embedded as data in `crates/pb-decode/src/dxf/simplex.rs`
+(task #169). The glyphs are Dr. A. V. Hershey's, made at the U.S. National Bureau of Standards
+and in the public domain, in the 95-character ASCII subset Paul Bourke compiled
+(https://paulbourke.net/dataformats/hershey/). No license text is required; this is
+acknowledgement.
+
 ## Sparkle (macOS auto-update) — MIT
 
 Embedded as `Sparkle.framework` in `Blaze Viewer.app/Contents/Frameworks` (task #65). **macOS

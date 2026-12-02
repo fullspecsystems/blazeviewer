@@ -14,6 +14,11 @@ with any pre-release suffix carried only by the tag.
   smooth, and you can turn, zoom and spin them like any other model. Colors set in the CAD
   tool aren't shown yet, and in an assembly from some CAD tools a part may not be in its
   place.
+- **DXF drawings.** `.dxf` files, the 2D drawings laser, CNC and sheet-metal shops cut from,
+  now show up alongside your photos and 3D models, drawn on a dark sheet the way a CAD app
+  shows them: layers and their colors, blocks, dimensions, dashed lines such as bend lines,
+  hatching, and text. Text is drawn in one built-in CAD-style font, so it won't match a
+  drawing's own fonts, and Chinese, Japanese and Korean text isn't shown yet.
 
 ### Changed
 

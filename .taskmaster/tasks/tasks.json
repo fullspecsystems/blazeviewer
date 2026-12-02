@@ -1212,6 +1212,46 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 169,
+        "title": "DXF drawings (2D CAD): read and draw .dxf like an SVG",
+        "description": "Owner request 2026-12-01: CNC and sheet-metal work from JLCCNC means DXFs alongside the 3D files and PNGs in project folders. Our own reader (pb-decode::dxf) rather than the dxf crate (~0.8 MB of dependencies; refused 4 of LibreDWG's 113 test DXFs outright over objects a picture never draws). DWG was weighed and deferred: acadrust reads 131/131 test DWGs but adds ~1.9 MB to the download, and the owner has no DWGs.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Reader: ASCII and binary DXF to layers, line types, blocks, entities",
+            "description": "pb-decode/src/dxf/read.rs. Tolerant: an unparsable value becomes a default, a truncated file draws what it has. LINE, CIRCLE, ARC, ELLIPSE, LWPOLYLINE, POLYLINE (2D/3D, polyface, polygon mesh, spline-fit), SPLINE/HELIX, SOLID/TRACE, 3DFACE, HATCH (all edge types, styles, pattern lines), TEXT, MTEXT, ATTRIB, ATTDEF tags outside blocks, INSERT (arrays, attributes), DIMENSION and ACAD_TABLE via their blocks, LEADER (straight and spline), POINT ($PDMODE/$PDSIZE).",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Drawing: blocks, OCS, colours, line types, hatches, stroke-font text into tiny-skia",
+            "description": "pb-decode/src/dxf/draw.rs and text.rs. Two walks through one code path (bounds, then raster with a quarter-pixel curve tolerance). Dark sheet like CAD model space; near-black reads as white. Hershey simplex stroke font with tightened bearings and a regular weight.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "App wiring: routing, picker lists, Mac UTI, Windows Open With",
+            "description": "is_supported_extension, decode/export routing, full_res_eligible excludes dxf (drawn per viewport, as SVG), pb-app picker filter, default_app.rs Drawing ProgId (Open With only), Mac open panel, Info-swift-host.plist 'CAD Drawing' (LibreOffice's UTI + imported com.autodesk.dxf).",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "DXF follow-ups (not requested)",
+            "description": "Sharp zoom (redraw the visible region on zoom; shared with SVG). CJK text (a system-font fallback). MULTILEADER, MLINE, images/underlays/wipeouts, external references, XLINE/RAY, ACIS 3D solids and regions, proxy graphics (TArch walls in gh109_1). Line weights. Windows runtime check of Open With and drawing. DWG if the owner ever has DWGs (acadrust, ~1.9 MB download).",
+            "status": "deferred"
+          },
+          {
+            "id": 5,
+            "title": "Sharp zoom for drawings (DXF, and SVG with it)",
+            "description": "Owner 2026-12-01: zooming in blows up the fit-sized picture instead of redrawing it. Both DXF and SVG are drawn once at the display fit and excluded from full-res. Fix: when zoom settles past fit, redraw the visible region at screen resolution (the DXF draw is ~1-5 ms) and show it over the enlarged picture.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {

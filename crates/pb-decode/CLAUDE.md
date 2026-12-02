@@ -74,6 +74,13 @@ pragmatic crate choices differ from the table above and are the current baseline
   abort) so this works; the GPU present hot path never panics, so unwind tables don't cost
   it. A hard *stack overflow* (some NEFs) is still uncatchable — mitigated by the demosaic
   big-stack thread, not `catch_unwind`.
+- **DXF** (`dxf/`, task #169): our own reader (ASCII + binary) and drawer, not the `dxf` crate
+  (0.8 MB of dependencies, and it refused whole files over objects a picture never draws). Routed
+  by extension, checked for a leading `0 SECTION`; drawn like an SVG at the display fit (never
+  full-res), on an opaque dark sheet. Two walks through one code path: bounds, then tiny-skia with
+  a quarter-pixel curve tolerance. Text is the Hershey stroke font (`simplex.rs`, public domain).
+  Corpus check: `PB_DXF_CORPUS=<dir> PB_DXF_OUT=<dir> cargo test --release -p pb-decode
+  the_corpus_draws -- --ignored --nocapture`, then compare the PNGs against ezdxf's renders.
 - **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
   `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.
 

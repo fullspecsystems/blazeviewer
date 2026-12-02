@@ -189,6 +189,24 @@
 				<string>org.iso.step</string>
 			</array>
 		</dict>
+		<!-- 2D CAD drawings (task #169), drawn to a still. Alternate rank, as for models: a CAD
+		     tool owns .dxf. LibreOffice's UTI is what .dxf resolves to wherever it's installed;
+		     the one imported below (the format owner's domain) covers a Mac without it. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>CAD Drawing</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.libreoffice.dxf-document</string>
+				<string>com.autodesk.dxf</string>
+			</array>
+		</dict>
 	</array>
 	<!-- Imported, not exported: if a slicer exports its own 3MF type, the system prefers
 	     that one and this declaration is only the fallback. -->
@@ -236,6 +254,28 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>model/step</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.autodesk.dxf</string>
+			<key>UTTypeDescription</key>
+			<string>DXF Drawing</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dxf</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>image/vnd.dxf</string>
 				</array>
 			</dict>
 		</dict>

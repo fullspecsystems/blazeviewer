@@ -331,6 +331,40 @@ port it.
 
 ## Handoff
 
+### 2026-12-01 (later) — DXF drawings, task #169 (Mac session)
+
+Not 3D, but CAD and asked for in the same breath ("dwg and DXF?"), so recorded here. The owner is
+having CNC and sheet-metal parts made at JLCCNC and wants the DXFs beside the models and PNGs.
+
+- **Decisions:** DXF yes, DWG no. acadrust (MPL-2.0, a port of MIT ACadSharp) read 131/131 of
+  LibreDWG's test DWGs but costs ~4.4 MB installed / ~1.9 MB on the download, and the owner said
+  they don't want the download growing for files they don't have. For DXF, our own reader rather
+  than the `dxf` crate (MIT, ~0.8 MB of dependencies, refused 4 of 113 test DXFs outright over
+  objects we'd never draw); the owner agreed "if you can manage high fidelity".
+- **Shape:** `pb-decode/src/dxf/` (`read.rs` tolerant group-code reader, ASCII + binary;
+  `draw.rs` the walk + tiny-skia; `text.rs` + `simplex.rs` the Hershey stroke font). A DXF is an
+  ordinary still (an Image item, like SVG): drawn at the display fit, excluded from full-res, on an
+  opaque dark sheet (colour 7 is white; the backdrop setting can be light).
+- **Fidelity method:** 155 files (LibreDWG's 113 test DXFs + 42 real laser/CNC/sheet-metal DXFs
+  from public GitHub repos: SolidWorks, Inventor, Fusion, Onshape, KiCad exports) drawn by
+  `the_corpus_draws` and compared side by side with ezdxf 1.4.5's matplotlib renders. All 42 real
+  files match; of the 52 test files we refuse as empty, ezdxf draws nothing for 50 (object-only
+  fixtures) and only infinite construction lines for 2. Fixes found that way: hatch pattern lines
+  and hatch styles, line types (sheet-metal bend lines are dashed), point styles, loose ATTDEF
+  tags, ACAD_TABLE blocks, spline leaders, square-ended wide polylines, and the stroke font's
+  spacing (Hershey's bearings are twice a typical font's, which wrapped MTEXT boxes).
+- **Speed** (1600 x 1200, release): p50 1.1 ms, p95 4.3 ms, max 29 ms (a 10 MB, 47k-entity file).
+  Cost: ~134 KB of code in the Mac binary, no new dependencies (proptest is dev-only).
+- **Verified:** pb-decode 344 (37 DXF, incl. a never-panics proptest), pb-app-core 1209; clippy;
+  Windows clippy cross-check; every real file cut at 30/60/90% draws or reports empty, never
+  panics. Mac app (separate test copy): a folder of DXFs lists and draws (the sheet-metal part's
+  dashed bend lines, a title block with its parts table, hatches).
+- **Owner, on trying it: "zooming in doesn't seem to re-render with a sharp view - just blows up
+  the original render".** True, and the same for SVG: both are drawn once at the display fit and
+  are excluded from full-res. Being worked as #169.5.
+- **Not verified:** Windows and Linux at runtime (Open With registers a new `<APP_IDENT>.Drawing`
+  ProgId; drawing is shared code). Known gaps are #169.4.
+
 ### 2026-12-01 — STEP files (`.step` / `.stp`) through monstertruck (Mac session)
 
 Owner asked "Can we also add support for .step files?". #154.7's research verdict, then the build.

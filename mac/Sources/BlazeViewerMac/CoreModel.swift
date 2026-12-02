@@ -3000,6 +3000,9 @@ final class CoreModel {
                 // 3D models, rendered to a still (#151). `3mf` and `step` resolve to whichever
                 // app's UTI owns them on this Mac (Bambu Studio's, or our imported one).
                 "stl", "obj", "3mf", "step", "stp",
+                // 2D CAD drawings (#169). `dxf` resolves to LibreOffice's UTI where it's
+                // installed, else to our imported one.
+                "dxf",
                 // Archives (#30 zip/7z, #102 tar family). The panel matches on the
                 // FINAL extension, so `.tar.gz` needs the bare `gz` entry; a picked
                 // bare `photo.jpg.gz` is refused cleanly by the classifier. UTTypes

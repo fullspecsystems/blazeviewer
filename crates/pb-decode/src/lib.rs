@@ -125,6 +125,8 @@ pub mod png_text;
 /// The one poster walk policy (task #115), shared by the MF / FFmpeg /
 /// AVFoundation backends. Pure: no unsafe, no cfg, no I/O.
 pub mod poster_walk;
+// 2D CAD drawings (task #169): DXF read and drawn to a still, like an SVG.
+mod dxf;
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through pb-mesh.
 mod model;
 pub use model::{decode_model_view, look_generation, model_color, set_model_color};
@@ -714,7 +716,7 @@ fn sniffed_codec(bytes: &[u8]) -> Option<&'static str> {
 /// Decode in-memory image `bytes` the way [`decode_image_file`] would, but taking
 /// `name` (a file name or path — anything carrying an extension) purely as the
 /// routing hint for the formats a content-sniff can't identify: RAW (TIFF-shaped),
-/// SVG (XML text), and TGA (no magic number). Everything else falls through to the
+/// SVG (XML text), DXF, 3D models, and TGA (no magic number). Everything else falls through to the
 /// content-sniffing [`decode_bytes`].
 ///
 /// This is the entry point for sources whose bytes don't live in a standalone file
@@ -752,6 +754,11 @@ fn decode_named_bytes_inner(
     }
     if matches!(ext.as_str(), "svg" | "svgz") {
         return SvgDecoder.decode(&req);
+    }
+    // DXF is text (or AutoCAD's binary variant) with no magic number worth sniffing on every
+    // file, so it routes by name; the decoder then checks it opens with a section.
+    if ext == "dxf" {
+        return dxf::decode(&req);
     }
     // 3D models (task #151): parsed + rendered to a still by `pb-mesh`. A 3MF is a ZIP and
     // STL/OBJ are arbitrary bytes, so these can only ever be routed by name.
@@ -860,6 +867,8 @@ pub fn is_supported_extension(ext: &str) -> bool {
         // tessellated on the way in; `.stp` is checked for STEP's first line, since SystemTap
         // scripts share the extension.
         "stl", "obj", "3mf", "step", "stp",
+        // 2D CAD drawings, drawn to a still (task #169).
+        "dxf",
     ];
     if BASE.contains(&e.as_str()) {
         return true;

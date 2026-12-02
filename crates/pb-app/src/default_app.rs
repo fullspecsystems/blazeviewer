@@ -90,7 +90,7 @@ mod win {
     /// path (like a media player) instead of one process per file — which the single-instance
     /// election then reuses. Images and videos get it; archives do not (a multi-select of
     /// `.zip`s has no meaningful playlist and would decode zip bytes as images).
-    fn progids() -> [(&'static [&'static str], String, String, bool); 4] {
+    fn progids() -> [(&'static [&'static str], String, String, bool); 5] {
         [
             (
                 IMAGE_EXTS,
@@ -114,6 +114,12 @@ mod win {
                 MODEL_EXTS,
                 format!("{APP_IDENT}.Model"),
                 format!("{APP_NAME} 3D Model"),
+                true,
+            ),
+            (
+                DRAWING_EXTS,
+                format!("{APP_IDENT}.Drawing"),
+                format!("{APP_NAME} CAD Drawing"),
                 true,
             ),
         ]
@@ -157,6 +163,9 @@ mod win {
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool
     /// owns `.stl`. Mirrors `pb_mesh::ModelFormat`.
     const MODEL_EXTS: &[&str] = &[".stl", ".obj", ".3mf", ".step", ".stp"];
+    /// 2D CAD drawings (task #169) → the `<APP_IDENT>.Drawing` ProgId. Open-With candidacy
+    /// only, never the default, as for models: a CAD tool owns `.dxf`.
+    const DRAWING_EXTS: &[&str] = &[".dxf"];
 
     /// An owned `HKEY` that always closes (registry handles leak silently otherwise).
     struct Key(HKEY);

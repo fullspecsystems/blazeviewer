@@ -4834,6 +4834,7 @@ dependencies = [
  "pb-encode",
  "pb-mesh",
  "png 0.18.1",
+ "proptest",
  "rawloader",
  "resvg",
  "windows 0.62.2",

@@ -120,7 +120,7 @@ crates/
   pb-core     pure nav: playlist, precomputed-random shuffle, prefetch window, ring
               residency, thumbs — no I/O, no GPU, deterministic, fully unit-testable
   pb-decode   the refinement ladder (preview → fit → full) behind swappable backends:
-              stills (image / zune / jxl-oxide / resvg / raw / WIC / libheif / dav1d),
+              stills (image / zune / jxl-oxide / resvg / raw / WIC / libheif / dav1d / our DXF),
               video + posters + metadata (Media Foundation + FFmpeg demux), subtitle cues
   pb-source   ItemSource seam ("encoded bytes + name for item i"): FsSource or an
               archive — ZIP / 7z / tar family / RAR4 / RAR5, lazy random-access vs

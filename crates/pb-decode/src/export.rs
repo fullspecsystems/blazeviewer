@@ -157,6 +157,10 @@ fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDe
         let img = crate::SvgDecoder.decode(&full_res(bytes))?;
         return Ok(from_decoded(img, "resvg"));
     }
+    if ext == "dxf" {
+        let img = crate::dxf::decode(&full_res(bytes))?;
+        return Ok(from_decoded(img, "dxf"));
+    }
     // A 3D model the user hasn't turned: the still at its nominal size, as Copy takes it and
     // the panel sizes it, routed by name like the display decode. (A turned one never comes
     // here: its view is captured as a frame.)
