@@ -990,6 +990,12 @@
             "title": "Windows two-finger rotate on a model (owner undecided)",
             "description": "Suggested by the Windows session 2026-11-29: Direct Manipulation has no rotation, so it needs Raw Input HID touchpad contacts -> CoreEvent::Twist with a ~10 degree start threshold so a pinch never rolls. Do only if the owner wants it.",
             "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Moving the window jostles the live model (low priority)",
+            "description": "Owner report 2026-12-01 (Mac): dragging the window with a live 3D model open makes the model roll around as if it were loose in a box, then it settles back where it was left once the window stops. Moving a window should not change the view at all. Not investigated yet. Suspects: the canvas getting a resize or backing-scale pass mid-move that re-frames the model, the Metal layer presenting stale frames that lag the window, or stray input reaching the drag/glide path. Repro first with PB_TRACE-style logging of viewport size and LiveView state per frame during a move.",
+            "status": "pending"
           }
         ]
       },
