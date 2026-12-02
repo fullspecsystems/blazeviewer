@@ -1171,6 +1171,7 @@ impl App {
             anim_frame_shown_at: None,
             anim_decode: None,
             live_model: Default::default(),
+            vector_detail: Default::default(),
             anim_stream: None,
             video: None,
             video_seq: 0,

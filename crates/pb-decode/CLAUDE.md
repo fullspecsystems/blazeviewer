@@ -81,6 +81,10 @@ pragmatic crate choices differ from the table above and are the current baseline
   a quarter-pixel curve tolerance. Text is the Hershey stroke font (`simplex.rs`, public domain).
   Corpus check: `PB_DXF_CORPUS=<dir> PB_DXF_OUT=<dir> cargo test --release -p pb-decode
   the_corpus_draws -- --ignored --nocapture`, then compare the PNGs against ezdxf's renders.
+- **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
+  any UV region of it at any size. Regions are measured against the picture as decoded at
+  `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its
+  rounded pixel size, DXF re-centres on it), so a redraw lands exactly where magnifying would.
 - **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
   `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.
 

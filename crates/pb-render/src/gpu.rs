@@ -2556,6 +2556,122 @@ struct UnderAux {
     blank: bool,
 }
 
+/// A sharp redraw of part of the presented picture (task #169.5): its texture, the image UV
+/// rect it covers, and the present it belongs to — `(ring slot, its identity, image size)`.
+struct Detail {
+    bind_group: wgpu::BindGroup,
+    _texture: wgpu::Texture,
+    uv: [f32; 4],
+    over: (usize, pb_core::SlotIdentity, u32, u32),
+}
+
+/// The four corners of a detail texture's quad in clip space — the image UV rect `uv` laid
+/// where it shows under `view`, exactly as [`quad_vertices`] lays the whole image — and its
+/// on-screen rect in pixels `[x0, y0, x1, y1]`, for the scissor.
+fn detail_vertices(
+    view: &ViewTransform,
+    img_w: u32,
+    img_h: u32,
+    screen_w: u32,
+    screen_h: u32,
+    top_inset: u32,
+    uv: [f32; 4],
+) -> ([Vertex; 4], [f32; 4]) {
+    let (sw, sh) = (screen_w as f32, screen_h as f32);
+    let content_h = screen_h.saturating_sub(top_inset).max(1);
+    let mut p = view.placement_of_uv(img_w, img_h, screen_w, content_h, uv);
+    p.y += top_inset as f32;
+    let x0 = (p.x / sw) * 2.0 - 1.0;
+    let x1 = ((p.x + p.w) / sw) * 2.0 - 1.0;
+    let y_top = 1.0 - (p.y / sh) * 2.0;
+    let y_bot = 1.0 - ((p.y + p.h) / sh) * 2.0;
+    (
+        [
+            Vertex {
+                pos: [x0, y_top],
+                uv: p.uvs[0],
+            },
+            Vertex {
+                pos: [x1, y_top],
+                uv: p.uvs[1],
+            },
+            Vertex {
+                pos: [x1, y_bot],
+                uv: p.uvs[2],
+            },
+            Vertex {
+                pos: [x0, y_bot],
+                uv: p.uvs[3],
+            },
+        ],
+        [p.x, p.y, p.x + p.w, p.y + p.h],
+    )
+}
+
+/// The scissor rects that draw the picture **around** a detail covering `inner` (pixels,
+/// already clipped and rounded inward) on a `w` x `h` target: the bands above, below, left
+/// and right of it, empty ones left out. Drawing the picture only there (rather than under
+/// the detail too) keeps a transparent SVG's blurry edges from showing through its sharp
+/// redraw.
+fn bands_around(inner: [u32; 4], w: u32, h: u32) -> Vec<[u32; 4]> {
+    let [x0, y0, x1, y1] = inner;
+    [
+        [0, 0, w, y0],
+        [0, y1, w, h],
+        [0, y0, x0, y1],
+        [x1, y0, w, y1],
+    ]
+    .into_iter()
+    .filter(|r| r[2] > r[0] && r[3] > r[1])
+    .collect()
+}
+
+/// [`draw_scene`] with a detail over part of the picture: the picture drawn around the
+/// detail's rect, the detail inside it.
+#[allow(clippy::too_many_arguments)]
+fn draw_scene_with_detail(
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    bind_group: &wgpu::BindGroup,
+    vbuf: &wgpu::Buffer,
+    ibuf: &wgpu::Buffer,
+    clear: wgpu::Color,
+    detail: (&wgpu::BindGroup, &wgpu::Buffer, [u32; 4]),
+    target: (u32, u32),
+) {
+    let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("scene+detail"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    });
+    rp.set_pipeline(pipeline);
+    rp.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint16);
+    let (detail_bg, detail_vbuf, inner) = detail;
+    rp.set_bind_group(0, bind_group, &[]);
+    rp.set_vertex_buffer(0, vbuf.slice(..));
+    for [x0, y0, x1, y1] in bands_around(inner, target.0, target.1) {
+        rp.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+        rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
+    }
+    let [x0, y0, x1, y1] = inner;
+    if x1 > x0 && y1 > y0 {
+        rp.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+        rp.set_bind_group(0, detail_bg, &[]);
+        rp.set_vertex_buffer(0, detail_vbuf.slice(..));
+        rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
+    }
+}
+
 /// The identity stamped on an aux texture: never a real item, so no `present_slot` can match it.
 const AUX_IDENTITY: pb_core::SlotIdentity = pb_core::SlotIdentity {
     item: usize::MAX,
@@ -2597,6 +2713,11 @@ pub struct WgpuRenderer {
     ibuf: wgpu::Buffer,
     img_w: u32,
     img_h: u32,
+    /// A sharp redraw of part of the presented picture (task #169.5), with the quad it draws
+    /// on. Drawn only while the ring slot and size it was made for are still the ones
+    /// presented.
+    detail: Option<Detail>,
+    detail_vbuf: wgpu::Buffer,
     /// The fp16 scRGB-linear intermediate the scene renders into, plus the bind
     /// group the tone-map pass samples it through. Both rebuilt on resize.
     intermediate: wgpu::Texture,
@@ -2931,6 +3052,12 @@ impl WgpuRenderer {
         );
         let vbuf = vertex_buffer(&device, &view, img_w, img_h, config.width, config.height);
         let ibuf = index_buffer(&device);
+        let detail_vbuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("detail-vbuf"),
+            size: std::mem::size_of::<[Vertex; 4]>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         // Present uniform (peak for SDR tone-map; HDR-surface flag) + the fp16
         // intermediate the scene renders into.
@@ -2967,6 +3094,8 @@ impl WgpuRenderer {
             ibuf,
             img_w,
             img_h,
+            detail: None,
+            detail_vbuf,
             intermediate,
             tonemap_bind_group,
             peak_buf,
@@ -3018,6 +3147,14 @@ impl WgpuRenderer {
     fn leave_aux(&mut self) {
         self.aux_shown = None;
         self.under_aux = None;
+    }
+
+    /// What is presented from the ring now — `(slot, its identity, image size)` — the present a
+    /// detail belongs to (task #169.5).
+    fn present_token(&self) -> Option<(usize, pb_core::SlotIdentity, u32, u32)> {
+        let i = self.present_idx?;
+        let slot = self.ring.get(i)?.as_ref()?;
+        Some((i, slot.identity, self.img_w, self.img_h))
     }
 
     /// Re-place the quad for the current `img_w` × `img_h`.
@@ -3314,6 +3451,51 @@ impl Renderer for WgpuRenderer {
 
     fn image_size(&self) -> (u32, u32) {
         (self.img_w, self.img_h)
+    }
+
+    fn set_detail(&mut self, rgba: &[u8], w: u32, h: u32, uv: [f32; 4], base: (u32, u32)) -> bool {
+        let Some(over) = self.present_token() else {
+            return false;
+        };
+        if (over.2, over.3) != base
+            || w == 0
+            || h == 0
+            || rgba.len() != w as usize * h as usize * 4
+            || !(uv[0] < uv[2] && uv[1] < uv[3])
+        {
+            return false;
+        }
+        let scale = self.scene_scale(false);
+        let uploaded = create_image_texture(
+            &self.device,
+            &self.queue,
+            &self.bgl,
+            self.upload.as_mut(),
+            rgba,
+            w,
+            h,
+            &ColorTransform::default(),
+            false,
+            scale,
+            None, // drawn ~1:1: no mips
+            false,
+        );
+        self.detail = Some(Detail {
+            bind_group: uploaded.bind_group,
+            _texture: uploaded.texture,
+            uv,
+            over,
+        });
+        true
+    }
+
+    fn clear_detail(&mut self) {
+        self.detail = None;
+    }
+
+    fn detail_shown(&self) -> Option<[f32; 4]> {
+        let d = self.detail.as_ref()?;
+        (self.present_token() == Some(d.over)).then_some(d.uv)
     }
 
     fn poll(&self) {
@@ -4273,6 +4455,15 @@ impl Renderer for WgpuRenderer {
         // same intermediate, same letterbox clear, so every pass after this is unchanged.
         let mesh_scale = self.scene_scale(false);
         let (iw, ih) = (self.intermediate.width(), self.intermediate.height());
+        // A detail outlives nothing: once another present replaced the one it was drawn over,
+        // free it (task #169.5).
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|d| self.present_token() != Some(d.over))
+        {
+            self.detail = None;
+        }
         let mesh_drawn = match self.mesh.as_mut() {
             Some(m) => m.draw(
                 &self.device,
@@ -4335,15 +4526,54 @@ impl Renderer for WgpuRenderer {
                 ),
                 DrawSource::Single | DrawSource::Blank => single(),
             };
-            draw_scene(
-                &mut encoder,
-                &intermediate_view,
-                pipeline,
-                bind_group,
-                &self.vbuf,
-                &self.ibuf,
-                letterbox_linear(self.letterbox),
-            );
+            let detail = self
+                .detail
+                .as_ref()
+                .filter(|_| source == DrawSource::RingSlot);
+            match detail {
+                Some(d) => {
+                    let (verts, rect) = detail_vertices(
+                        &self.view,
+                        self.img_w,
+                        self.img_h,
+                        self.config.width,
+                        self.config.height,
+                        self.content_top_inset,
+                        d.uv,
+                    );
+                    self.queue
+                        .write_buffer(&self.detail_vbuf, 0, bytemuck::cast_slice(&verts));
+                    // Rounded inward: a pixel the detail only partly covers keeps the picture.
+                    let px = |v: f32, max: u32| (v.max(0.0).ceil() as u32).min(max);
+                    let px_floor = |v: f32, max: u32| (v.max(0.0).floor() as u32).min(max);
+                    let inner = [
+                        px(rect[0], iw),
+                        px(rect[1], ih),
+                        px_floor(rect[2], iw),
+                        px_floor(rect[3], ih),
+                    ];
+                    draw_scene_with_detail(
+                        &mut encoder,
+                        &intermediate_view,
+                        pipeline,
+                        bind_group,
+                        &self.vbuf,
+                        &self.ibuf,
+                        letterbox_linear(self.letterbox),
+                        (&d.bind_group, &self.detail_vbuf, inner),
+                        (iw, ih),
+                    );
+                }
+                None => draw_scene(
+                    &mut encoder,
+                    &intermediate_view,
+                    pipeline,
+                    bind_group,
+                    &self.vbuf,
+                    &self.ibuf,
+                    letterbox_linear(self.letterbox),
+                ),
+            }
         }
         // Pass 1b: the subtitle cue block — **first** of the overlays, so every piece of
         // chrome composites above it. A subtitle belongs to the picture; a toast is the app
@@ -4604,6 +4834,8 @@ pub fn render_offscreen_color(
         screen_w,
         screen_h,
         color,
+        &ViewTransform::default(),
+        None,
     ))
 }
 
@@ -4625,6 +4857,8 @@ pub fn render_offscreen_hdr(
         screen_w,
         screen_h,
         ColorTransform::srgb(),
+        &ViewTransform::default(),
+        None,
     ))
 }
 
@@ -4657,6 +4891,8 @@ pub fn render_offscreen_nv12(
         screen_w,
         screen_h,
         ColorTransform::srgb(),
+        &ViewTransform::default(),
+        None,
     ))
 }
 
@@ -4692,6 +4928,33 @@ enum OffscreenSource<'a> {
     },
 }
 
+/// Headless render of an RGBA8 image under `view` with a sharp **detail** over part of it
+/// (task #169.5): `detail` is `(rgba, w, h, uv)`, drawn exactly as the on-screen renderer's
+/// detail layer draws it. Backs the detail-layer GPU test.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_offscreen_with_detail(
+    image: &[u8],
+    img_w: u32,
+    img_h: u32,
+    view: &ViewTransform,
+    detail: (&[u8], u32, u32, [f32; 4]),
+    screen_w: u32,
+    screen_h: u32,
+) -> Vec<u8> {
+    pollster::block_on(render_offscreen_async(
+        OffscreenSource::Rgba(image),
+        img_w,
+        img_h,
+        screen_w,
+        screen_h,
+        ColorTransform::srgb(),
+        view,
+        Some(detail),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn render_offscreen_async(
     source: OffscreenSource<'_>,
     img_w: u32,
@@ -4699,6 +4962,8 @@ async fn render_offscreen_async(
     screen_w: u32,
     screen_h: u32,
     color: ColorTransform,
+    view: &ViewTransform,
+    detail: Option<(&[u8], u32, u32, [f32; 4])>,
 ) -> Vec<u8> {
     let instance = instance();
     let adapter = instance
@@ -4774,15 +5039,37 @@ async fn render_offscreen_async(
             (&pipelines.scene_planar, bg)
         }
     };
-    let vbuf = vertex_buffer(
-        &device,
-        &ViewTransform::default(),
-        img_w,
-        img_h,
-        screen_w,
-        screen_h,
-    );
+    let vbuf = vertex_buffer(&device, view, img_w, img_h, screen_w, screen_h);
     let ibuf = index_buffer(&device);
+    // The detail layer, built as the on-screen renderer builds it.
+    let detail = detail.map(|(rgba, w, h, uv)| {
+        let bg = upload_image(
+            &device,
+            &queue,
+            &pipelines.scene_bgl,
+            &mut upload,
+            rgba,
+            w,
+            h,
+            &ColorTransform::default(),
+            false,
+            1.0,
+            None,
+        );
+        let (verts, rect) = detail_vertices(view, img_w, img_h, screen_w, screen_h, 0, uv);
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("detail-vbuf"),
+            contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let inner = [
+            (rect[0].max(0.0).ceil() as u32).min(screen_w),
+            (rect[1].max(0.0).ceil() as u32).min(screen_h),
+            (rect[2].max(0.0).floor() as u32).min(screen_w),
+            (rect[3].max(0.0).floor() as u32).min(screen_h),
+        ];
+        (bg, vb, inner)
+    });
 
     // Same scene → fp16 intermediate → present path as the on-screen renderer, so
     // the golden tests exercise the real pipeline. SDR peak = 1.0 (identity tone-map);
@@ -4815,7 +5102,7 @@ async fn render_offscreen_async(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
     // Readback buffer: bytes_per_row must be 256-aligned.
     let unpadded = screen_w * 4;
@@ -4831,16 +5118,34 @@ async fn render_offscreen_async(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("offscreen"),
     });
-    draw_scene(
+    match &detail {
+        Some((bg, vb, inner)) => draw_scene_with_detail(
+            &mut encoder,
+            &intermediate_view,
+            scene_pipeline,
+            &bind_group,
+            &vbuf,
+            &ibuf,
+            letterbox_linear([LETTERBOX[0], LETTERBOX[1], LETTERBOX[2]]),
+            (bg, vb, *inner),
+            (screen_w, screen_h),
+        ),
+        None => draw_scene(
+            &mut encoder,
+            &intermediate_view,
+            scene_pipeline,
+            &bind_group,
+            &vbuf,
+            &ibuf,
+            letterbox_linear([LETTERBOX[0], LETTERBOX[1], LETTERBOX[2]]),
+        ),
+    }
+    draw_tonemap(
         &mut encoder,
-        &intermediate_view,
-        scene_pipeline,
-        &bind_group,
-        &vbuf,
-        &ibuf,
-        letterbox_linear([LETTERBOX[0], LETTERBOX[1], LETTERBOX[2]]),
+        &target_view,
+        &pipelines.tonemap,
+        &tonemap_bind_group,
     );
-    draw_tonemap(&mut encoder, &view, &pipelines.tonemap, &tonemap_bind_group);
     encoder.copy_texture_to_buffer(
         wgpu::ImageCopyTexture {
             texture: &target,
@@ -5089,6 +5394,77 @@ pub fn test_pattern(w: u32, h: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The picture is drawn only around a detail: the bands above, below and beside it tile
+    /// the target exactly once with the detail's rect, and a detail covering everything leaves
+    /// no band (task #169.5).
+    #[test]
+    fn bands_tile_the_target_around_a_detail() {
+        let (w, h) = (100u32, 80u32);
+        let inner = [20, 10, 70, 50];
+        let mut cover = vec![0u8; (w * h) as usize];
+        for r in bands_around(inner, w, h)
+            .into_iter()
+            .chain(std::iter::once(inner))
+        {
+            for y in r[1]..r[3] {
+                for x in r[0]..r[2] {
+                    cover[(y * w + x) as usize] += 1;
+                }
+            }
+        }
+        assert!(cover.iter().all(|&c| c == 1), "every pixel exactly once");
+        assert!(bands_around([0, 0, w, h], w, h).is_empty());
+    }
+
+    /// The detail layer on the GPU: zoomed 1.5x, a green detail over the middle half of a red
+    /// picture shows green there and red around it, and where the detail is transparent the
+    /// letterbox shows, not the picture under it (task #169.5).
+    #[test]
+    fn a_detail_draws_over_its_part_of_the_picture() {
+        let (iw, ih) = (100u32, 50u32);
+        let red: Vec<u8> = [255, 0, 0, 255].repeat((iw * ih) as usize);
+        let (dw, dh) = (64u32, 64u32);
+        let mut green = Vec::with_capacity((dw * dh * 4) as usize);
+        for _y in 0..dh {
+            for x in 0..dw {
+                // The detail's left quarter is transparent.
+                green.extend_from_slice(if x < dw / 4 {
+                    &[0, 0, 0, 0]
+                } else {
+                    &[0, 255, 0, 255]
+                });
+            }
+        }
+        let view = ViewTransform {
+            zoom: 1.5,
+            ..Default::default()
+        };
+        let (sw, sh) = (200u32, 100u32);
+        let out = render_offscreen_with_detail(
+            &red,
+            iw,
+            ih,
+            &view,
+            (&green, dw, dh, [0.25, 0.25, 0.75, 0.75]),
+            sw,
+            sh,
+        );
+        let px = |x: u32, y: u32| {
+            let i = ((y * sw + x) * 4) as usize;
+            [out[i], out[i + 1], out[i + 2]]
+        };
+        // 100 x 50 fit into 200 x 100, zoomed 1.5x: 300 x 150 centred, so the detail's UV
+        // rect spans x 25..175 and y 12.5..87.5.
+        assert_eq!(px(150, 50), [0, 255, 0], "the detail");
+        assert_eq!(px(10, 50), [255, 0, 0], "the picture beside it");
+        assert_eq!(px(100, 5), [255, 0, 0], "the picture above it");
+        assert_eq!(
+            px(40, 50),
+            [LETTERBOX[0], LETTERBOX[1], LETTERBOX[2]],
+            "a transparent detail shows the letterbox, not the picture under it"
+        );
+    }
 
     fn at(buf: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * w + x) * 4) as usize;

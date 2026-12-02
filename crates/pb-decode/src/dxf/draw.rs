@@ -1308,8 +1308,7 @@ fn catmull_rom(pts: &[P3], per: usize) -> Vec<P3> {
 pub(super) struct Raster {
     pub pixmap: Pixmap,
     min: [f64; 2],
-    scale: f64,
-    pad: [f64; 2],
+    map: Map,
     /// The hairline's width in pixels.
     line: f32,
     pen: Option<([u8; 3], f32, bool)>,
@@ -1318,7 +1317,7 @@ pub(super) struct Raster {
 }
 
 impl Raster {
-    pub(super) fn new(w: u32, h: u32, min: [f64; 2], scale: f64, pad: [f64; 2]) -> Option<Self> {
+    pub(super) fn new(w: u32, h: u32, min: [f64; 2], map: Map) -> Option<Self> {
         let mut pixmap = Pixmap::new(w, h)?;
         pixmap.fill(resvg::tiny_skia::Color::from_rgba8(
             SHEET[0], SHEET[1], SHEET[2], 255,
@@ -1326,8 +1325,7 @@ impl Raster {
         Some(Raster {
             pixmap,
             min,
-            scale,
-            pad,
+            map,
             line: (w.max(h) as f32 / 2560.0).clamp(1.0, 2.0),
             pen: None,
             path: PathBuilder::new(),
@@ -1336,8 +1334,8 @@ impl Raster {
     }
 
     fn px(&self, p: [f64; 2]) -> Option<(f32, f32)> {
-        let x = (p[0] - self.min[0]) * self.scale + self.pad[0];
-        let y = self.pixmap.height() as f64 - ((p[1] - self.min[1]) * self.scale + self.pad[1]);
+        let x = (p[0] - self.min[0]) * self.map.scale + self.map.off[0];
+        let y = self.map.off[1] - (p[1] - self.min[1]) * self.map.scale;
         (x.is_finite() && y.is_finite() && x.abs() < 1e7 && y.abs() < 1e7)
             .then_some((x as f32, y as f32))
     }
@@ -1369,7 +1367,7 @@ impl Raster {
 
 impl Sink for Raster {
     fn line(&mut self, pts: &[[f64; 2]], color: [u8; 3], width: f64, square: bool) {
-        let w = ((width * self.scale) as f32).max(self.line);
+        let w = ((width * self.map.scale) as f32).max(self.line);
         let w = if w.is_finite() {
             w.min(4096.0)
         } else {
@@ -1427,51 +1425,147 @@ impl Sink for Raster {
 
 /// The picture of `d` fitted inside `box_w` x `box_h` pixels (keeping the drawing's shape):
 /// straight RGBA8 and its size. Model space, or paper space when model space draws nothing.
+/// World to pixels: `x = (wx - min.x) * scale + off.x`, `y = off.y - (wy - min.y) * scale` (a
+/// drawing's Y is up).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Map {
+    pub scale: f64,
+    pub off: [f64; 2],
+}
+
+/// A drawing laid out for display: which space draws (model space, else paper space when model
+/// space draws nothing) and the extents of what it draws. Worked out once, so every render of it
+/// (the fitted picture, a region of it redrawn sharp when zoomed) puts the same point in the
+/// same place.
+pub(crate) struct Picture {
+    d: Drawing,
+    paper: bool,
+    min: [f64; 2],
+    size: [f64; 2],
+}
+
+impl Picture {
+    pub(super) fn new(d: Drawing) -> Result<Picture, &'static str> {
+        let mut paper = false;
+        let mut bounds = Walker::new(&d, Bounds::default(), 0.0);
+        bounds.walk(&d.model);
+        if !bounds.sink.any {
+            paper = true;
+            bounds = Walker::new(&d, Bounds::default(), 0.0);
+            bounds.walk(&d.paper);
+        }
+        let b = bounds.sink;
+        if !b.any {
+            return Err("the drawing is empty");
+        }
+        let size = [b.max[0] - b.min[0], b.max[1] - b.min[1]];
+        let long = size[0].max(size[1]);
+        if long.is_nan() || long <= 0.0 || long.is_infinite() {
+            return Err("the drawing is empty");
+        }
+        Ok(Picture {
+            d,
+            paper,
+            min: b.min,
+            size,
+        })
+    }
+
+    fn entities(&self) -> &[Entity] {
+        if self.paper {
+            &self.d.paper
+        } else {
+            &self.d.model
+        }
+    }
+
+    /// The sheet: the extents with [`MARGIN`] all round.
+    fn sheet(&self) -> [f64; 2] {
+        let pad = self.size[0].max(self.size[1]) * MARGIN;
+        [self.size[0] + 2.0 * pad, self.size[1] + 2.0 * pad]
+    }
+
+    /// The picture's size fitted inside `box_w` x `box_h`, keeping the sheet's shape.
+    pub(crate) fn fit(&self, box_w: u32, box_h: u32) -> (u32, u32) {
+        let [sw, sh] = self.sheet();
+        let scale = (box_w.max(1) as f64 / sw).min(box_h.max(1) as f64 / sh);
+        (
+            (sw * scale).round().clamp(1.0, 16384.0) as u32,
+            (sh * scale).round().clamp(1.0, 16384.0) as u32,
+        )
+    }
+
+    /// The map that draws the picture at exactly `base` pixels, centred. Derived from the
+    /// pixel size alone, so a region redrawn later from the same `base` lines up exactly.
+    fn base_map(&self, base: (u32, u32)) -> Map {
+        let [sw, sh] = self.sheet();
+        let (bw, bh) = (base.0 as f64, base.1 as f64);
+        let scale = (bw / sw).min(bh / sh);
+        Map {
+            scale,
+            off: [
+                (bw - self.size[0] * scale) / 2.0,
+                (bh + self.size[1] * scale) / 2.0,
+            ],
+        }
+    }
+
+    /// The whole picture at `base` pixels: straight RGBA8.
+    pub(crate) fn render(&self, base: (u32, u32)) -> Result<Vec<u8>, &'static str> {
+        self.draw(self.base_map(base), base)
+    }
+
+    /// The part `uv` (`[u0, v0, u1, v1]` of the picture as drawn at `base` pixels) drawn at
+    /// `out` pixels: the same lines, curves and text, flattened for the new scale (task #169.5).
+    pub(crate) fn render_region(
+        &self,
+        base: (u32, u32),
+        uv: [f32; 4],
+        out: (u32, u32),
+    ) -> Result<Vec<u8>, &'static str> {
+        let m = self.base_map(base);
+        let span = (uv[2] - uv[0]) as f64 * base.0 as f64;
+        if span.is_nan() || span <= 0.0 || out.0 == 0 || out.1 == 0 {
+            return Err("an empty region");
+        }
+        let k = out.0 as f64 / span;
+        let map = Map {
+            scale: m.scale * k,
+            off: [
+                (m.off[0] - uv[0] as f64 * base.0 as f64) * k,
+                (m.off[1] - uv[1] as f64 * base.1 as f64) * k,
+            ],
+        };
+        self.draw(map, out)
+    }
+
+    fn draw(&self, map: Map, size: (u32, u32)) -> Result<Vec<u8>, &'static str> {
+        let raster =
+            Raster::new(size.0, size.1, self.min, map).ok_or("could not allocate the picture")?;
+        let mut walker = Walker::new(&self.d, raster, 0.25 / map.scale);
+        // $PDSIZE: positive is drawing units, negative a percentage of the view's height, 0 is 5%.
+        let sheet_h = self.sheet()[1];
+        walker.point_size = match self.d.pdsize {
+            s if s > 0.0 && s.is_finite() => s,
+            s if s < 0.0 && s.is_finite() => sheet_h * -s / 100.0,
+            _ => sheet_h * 0.05,
+        };
+        walker.walk(self.entities());
+        walker.sink.flush();
+        Ok(walker.sink.pixmap.take_demultiplied())
+    }
+}
+
+/// The picture of `d` fitted inside `box_w` x `box_h` pixels: straight RGBA8 and its size.
+#[cfg(test)]
 pub(super) fn render(
-    d: &Drawing,
+    d: Drawing,
     box_w: u32,
     box_h: u32,
 ) -> Result<(Vec<u8>, u32, u32), &'static str> {
-    let mut entities: &[Entity] = &d.model;
-    let mut bounds = Walker::new(d, Bounds::default(), 0.0);
-    bounds.walk(entities);
-    if !bounds.sink.any {
-        entities = &d.paper;
-        bounds = Walker::new(d, Bounds::default(), 0.0);
-        bounds.walk(entities);
-    }
-    let b = bounds.sink;
-    if !b.any {
-        return Err("the drawing is empty");
-    }
-    let (w, h) = (b.max[0] - b.min[0], b.max[1] - b.min[1]);
-    let long = w.max(h);
-    if !(long > 0.0 && long.is_finite()) {
-        return Err("the drawing is empty");
-    }
-    let pad = long * MARGIN;
-    let (sheet_w, sheet_h) = (w + 2.0 * pad, h + 2.0 * pad);
-    let scale = (box_w.max(1) as f64 / sheet_w).min(box_h.max(1) as f64 / sheet_h);
-    let px_w = (sheet_w * scale).round().clamp(1.0, 16384.0) as u32;
-    let px_h = (sheet_h * scale).round().clamp(1.0, 16384.0) as u32;
-    // Centre the drawing in the rounded pixel size.
-    let pad_px = [
-        (px_w as f64 - w * scale) / 2.0,
-        (px_h as f64 - h * scale) / 2.0,
-    ];
-    let raster =
-        Raster::new(px_w, px_h, b.min, scale, pad_px).ok_or("could not allocate the picture")?;
-    let mut walker = Walker::new(d, raster, 0.25 / scale);
-    // $PDSIZE: positive is drawing units, negative a percentage of the view's height, 0 is 5%.
-    walker.point_size = match d.pdsize {
-        s if s > 0.0 && s.is_finite() => s,
-        s if s < 0.0 && s.is_finite() => sheet_h * -s / 100.0,
-        _ => sheet_h * 0.05,
-    };
-    walker.walk(entities);
-    walker.sink.flush();
-    let rgba = walker.sink.pixmap.take_demultiplied();
-    Ok((rgba, px_w, px_h))
+    let p = Picture::new(d)?;
+    let (w, h) = p.fit(box_w, box_h);
+    Ok((p.render((w, h))?, w, h))
 }
 
 #[cfg(test)]
@@ -1777,7 +1871,7 @@ mod tests {
             width: 0.0,
             ocs: true,
         }));
-        let (rgba, w, h) = render(&d, 200, 100).unwrap();
+        let (rgba, w, h) = render(d, 200, 100).unwrap();
         assert_eq!((w, h), (100, 100), "square, fitted to the short side");
         let px = |x: u32, y: u32| {
             let i = ((y * w + x) * 4) as usize;
@@ -1796,7 +1890,7 @@ mod tests {
         // The left edge sits at the 4% margin: about 100 * 0.04 / 1.08 = 3.7 px in.
         let edge = (0..20).find(|&x| px(x, 50)[0] > 128).expect("an edge");
         assert!((3..=5).contains(&edge), "edge at {edge}");
-        assert!(render(&Drawing::default(), 100, 100).is_err());
+        assert!(render(Drawing::default(), 100, 100).is_err());
     }
 }
 

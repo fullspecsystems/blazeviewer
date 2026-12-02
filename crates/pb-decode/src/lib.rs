@@ -127,6 +127,9 @@ pub mod png_text;
 pub mod poster_walk;
 // 2D CAD drawings (task #169): DXF read and drawn to a still, like an SVG.
 mod dxf;
+// Vector pictures (SVG, DXF) kept parsed so a zoomed view redraws sharp (task #169.5).
+mod vector;
+pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through pb-mesh.
 mod model;
 pub use model::{decode_model_view, look_generation, model_color, set_model_color};

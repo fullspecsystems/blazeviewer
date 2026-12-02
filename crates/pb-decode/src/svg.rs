@@ -29,10 +29,7 @@ impl ImageDecoder for SvgDecoder {
     }
 
     fn decode(&self, req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
-        let opt = usvg::Options::default();
-        let bytes = svg_bytes(req.bytes)?;
-        let tree = usvg::Tree::from_data(bytes.as_ref(), &opt)
-            .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
+        let tree = parse(req.bytes)?;
         let size = tree.size();
         let (sw, sh) = (size.width(), size.height());
         if sw <= 0.0 || sh <= 0.0 {
@@ -49,23 +46,55 @@ impl ImageDecoder for SvgDecoder {
         let tw = (sw * scale).round().max(1.0) as u32;
         let th = (sh * scale).round().max(1.0) as u32;
 
-        let mut pixmap = tiny_skia::Pixmap::new(tw, th)
-            .ok_or_else(|| DecodeError::Corrupt("svg pixmap alloc failed".into()))?;
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixmap.as_mut(),
-        );
-
-        // tiny-skia stores premultiplied RGBA; the renderer's alpha blend expects
-        // straight RGBA, so demultiply on handoff instead of baking in black.
-        let rgba = pixmap.take_demultiplied();
+        // Stretched to exactly the rounded pixel size (a fraction of a pixel per axis), so a
+        // region redrawn sharp from `(tw, th)` alone lines up with it (task #169.5).
+        let rgba = draw(&tree, (tw, th), [0.0, 0.0, 1.0, 1.0], (tw, th))?;
         common::finalize(rgba, tw, th, None, "SVG", None, false)
     }
 
     fn name(&self) -> &'static str {
         "resvg"
     }
+}
+
+/// Parse SVG or SVGZ `bytes`.
+pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, DecodeError> {
+    let bytes = svg_bytes(bytes)?;
+    usvg::Tree::from_data(bytes.as_ref(), &usvg::Options::default())
+        .map_err(|e| DecodeError::Corrupt(e.to_string()))
+}
+
+/// The part `uv` (`[u0, v0, u1, v1]`) of the picture as drawn at `base` pixels, drawn at
+/// `out` pixels: straight RGBA8. `uv` = the whole picture and `out` = `base` is the picture
+/// itself.
+pub(crate) fn draw(
+    tree: &usvg::Tree,
+    base: (u32, u32),
+    uv: [f32; 4],
+    out: (u32, u32),
+) -> Result<Vec<u8>, DecodeError> {
+    let size = tree.size();
+    let (sw, sh) = (size.width(), size.height());
+    let (bw, bh) = (base.0 as f32, base.1 as f32);
+    let (uw, vh) = ((uv[2] - uv[0]) * bw, (uv[3] - uv[1]) * bh);
+    if sw <= 0.0 || sh <= 0.0 || uw.is_nan() || uw <= 0.0 || vh.is_nan() || vh <= 0.0 {
+        return Err(DecodeError::Corrupt("svg region is empty".into()));
+    }
+    let (kx, ky) = (out.0 as f32 / uw, out.1 as f32 / vh);
+    let mut pixmap = tiny_skia::Pixmap::new(out.0, out.1)
+        .ok_or_else(|| DecodeError::Corrupt("svg pixmap alloc failed".into()))?;
+    let transform = tiny_skia::Transform::from_row(
+        bw / sw * kx,
+        0.0,
+        0.0,
+        bh / sh * ky,
+        -uv[0] * bw * kx,
+        -uv[1] * bh * ky,
+    );
+    resvg::render(tree, transform, &mut pixmap.as_mut());
+    // tiny-skia stores premultiplied RGBA; the renderer's alpha blend expects straight RGBA,
+    // so demultiply on handoff instead of baking in black.
+    Ok(pixmap.take_demultiplied())
 }
 
 /// Cap on an SVGZ's inflated size. SVGZ is gzip, so a tiny file can claim to expand to

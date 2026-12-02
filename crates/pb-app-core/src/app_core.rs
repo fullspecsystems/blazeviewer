@@ -899,6 +899,9 @@ pub struct AppCore {
     /// The live 3D model view (task #153): the parsed-and-uploaded model on screen, its camera,
     /// and whether it's showing in place of the still. RAM/VRAM only; dropped on navigation.
     pub live_model: crate::live_model::LiveModel,
+    /// Sharp zoom for vector pictures (task #169.5): the worker redrawing a zoomed SVG/DXF's
+    /// visible part, the settle clock, and the redraw on screen. RAM/VRAM only.
+    pub vector_detail: crate::vector_detail::DetailState,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.

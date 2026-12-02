@@ -19,6 +19,8 @@ with any pre-release suffix carried only by the tag.
   shows them: layers and their colors, blocks, dimensions, dashed lines such as bend lines,
   hatching, and text. Text is drawn in one built-in CAD-style font, so it won't match a
   drawing's own fonts, and Chinese, Japanese and Korean text isn't shown yet.
+- **Zoomed SVG and DXF files stay sharp.** When you stop zooming or panning, the part on
+  screen is redrawn at full sharpness instead of staying an enlarged copy of the picture.
 
 ### Changed
 

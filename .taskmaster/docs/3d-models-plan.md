@@ -360,8 +360,36 @@ having CNC and sheet-metal parts made at JLCCNC and wants the DXFs beside the mo
   panics. Mac app (separate test copy): a folder of DXFs lists and draws (the sheet-metal part's
   dashed bend lines, a title block with its parts table, hatches).
 - **Owner, on trying it: "zooming in doesn't seem to re-render with a sharp view - just blows up
-  the original render".** True, and the same for SVG: both are drawn once at the display fit and
-  are excluded from full-res. Being worked as #169.5.
+  the original render".** True, and the same for SVG: both were drawn once at the display fit
+  and excluded from full-res. Fixed as #169.5 (below).
+
+### 2026-12-01 (later still) — sharp zoom for SVG and DXF, #169.5 (Mac session)
+
+Owner: "when the zoom settles, redraw the new view".
+
+- **Shape:** `pb_app_core::vector_detail` (+ its `app_core_impl` half) watches the screen's
+  `ViewKey`; once it has held still for 120 ms (`SETTLE`) and the picture is magnified past 1.15x,
+  it asks a latest-wins worker for the visible part plus 10% each side at screen resolution
+  (capped at 32 MP and 8192 px a side). The worker keeps the parsed `pb_decode::VectorPicture`
+  between redraws. A finished redraw goes to the renderer's new **detail layer**
+  (`Renderer::set_detail` / `clear_detail` / `detail_shown`, defaults refuse): a texture covering
+  a UV rect of the presented image, laid out by `ViewTransform::placement_of_uv`, so it pans,
+  zooms and turns with the picture. The picture is drawn only *around* the detail (scissored
+  bands), so a transparent SVG's blurry edges don't show through. The detail belongs to the ring
+  slot, identity and size it was drawn over; any other present drops it, and the core asks
+  again.
+- **Alignment:** regions are UV of the picture as decoded at `base` pixels, and both backends now
+  derive their map from that pixel size alone (SVG is stretched to its rounded size, a fraction
+  of a pixel; DXF re-centres on it), so a redraw lands exactly where magnifying would. Tested:
+  the whole picture redrawn at its own size is byte-identical, and a zoomed half puts an edge
+  within 2 px of the magnified position.
+- **Verified:** pb-render 84 (incl. an offscreen GPU test of the detail pass: detail inside,
+  picture around, letterbox through a transparent detail), pb-decode 348, pb-app-core 1217
+  (12 new: the region rule, settle, redraw lands, a dropped detail is re-asked, photos never
+  start the worker, navigating frees it), pb-mac-ffi 40; clippy; Windows clippy cross-check.
+- **Not verified:** how it looks and feels in the app — the Mac's screen was locked when the
+  build finished, so no live zoom was tried; the owner should try it (quit and reopen
+  `target/swift-host/release/Blaze Viewer.app`). Windows (DX12 scissor path) at runtime.
 - **Not verified:** Windows and Linux at runtime (Open With registers a new `<APP_IDENT>.Drawing`
   ProgId; drawing is shared code). Known gaps are #169.4.
 

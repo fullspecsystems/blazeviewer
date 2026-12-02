@@ -43,6 +43,7 @@ mod thumbs;
 mod toast;
 mod tree;
 mod undo;
+mod vector_detail;
 mod video;
 mod view;
 
@@ -364,6 +365,7 @@ impl AppCore {
             anim_frame_shown_at: None,
             anim_decode: None,
             live_model: Default::default(),
+            vector_detail: Default::default(),
             anim_stream: None,
             video: None,
             video_seq: 0,
@@ -1683,6 +1685,8 @@ impl AppCore {
         // Export mode's live preview (task #89 rung 3): ask for one once the screen settles,
         // land it on the GPU, and redraw when the side on screen changes.
         self.tick_export_preview();
+        // Sharp zoom (task #169.5): redraw a zoomed SVG/DXF's visible part once the view settles.
+        self.pump_vector_detail();
         // Export mode's panel (task #89): both shells draw it natively — re-signal when what
         // it shows changes (navigation, rotation, a video pausing), via a cheap key.
         let key = self.export_panel_key();
@@ -1961,8 +1965,11 @@ impl AppCore {
         let preview_wake = self.export_preview_wake(now);
         // The export notice's expiry (not while hovered — leaving restarts its hold).
         let notice_wake = self.export.notice_deadline();
+        // Sharp zoom's settle, or its poll while a redraw is being made.
+        let detail_wake = self.vector_detail_wake(now);
         let wake = [
             base_wake,
+            detail_wake,
             export_wake,
             preview_wake,
             notice_wake,
@@ -3738,7 +3745,7 @@ impl AppCore {
             .extension()
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase());
-        if matches!(ext.as_deref(), Some("svg" | "svgz" | "dxf"))
+        if ext.as_deref().is_some_and(pb_decode::is_vector_extension)
             || ext.as_deref().is_some_and(pb_decode::is_model_extension)
             || self.is_raw_item(item)
         {

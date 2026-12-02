@@ -30,19 +30,28 @@ const MAX_DXF_BYTES: usize = 256 * 1024 * 1024;
 /// resolution, as with a model.
 const NOMINAL_EDGE: u32 = 2048;
 
-pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
-    if req.bytes.len() > MAX_DXF_BYTES {
+pub(crate) use draw::Picture;
+
+/// Read `bytes` and lay the drawing out for display, ready to draw at any size or region.
+pub(crate) fn open(bytes: &[u8]) -> Result<Picture, DecodeError> {
+    if bytes.len() > MAX_DXF_BYTES {
         return Err(DecodeError::Corrupt("DXF too large".into()));
     }
-    if !read::looks_like_dxf(req.bytes) {
+    if !read::looks_like_dxf(bytes) {
         return Err(DecodeError::Corrupt("not a DXF drawing".into()));
     }
-    let drawing = read::read(req.bytes);
+    Picture::new(read::read(bytes)).map_err(|e| DecodeError::Corrupt(e.into()))
+}
+
+pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
+    let picture = open(req.bytes)?;
     let (w, h) = req.fit.map_or((NOMINAL_EDGE, NOMINAL_EDGE), |f| {
         (f.max_width, f.max_height)
     });
-    let (rgba, pw, ph) =
-        draw::render(&drawing, w, h).map_err(|e| DecodeError::Corrupt(e.into()))?;
+    let (pw, ph) = picture.fit(w, h);
+    let rgba = picture
+        .render((pw, ph))
+        .map_err(|e| DecodeError::Corrupt(e.into()))?;
     // Drawn at the fit already: no decode-to-fit pass, no EXIF.
     common::finalize(rgba, pw, ph, None, "DXF", None, false)
 }
@@ -186,6 +195,46 @@ mod tests {
             at(0.5),
             at(0.95),
             at(1.0)
+        );
+    }
+
+    /// A region redrawn from the fitted picture's size lines up with it exactly: the whole
+    /// of it at the same size is the same picture, and a zoomed half puts the plate's right
+    /// edge where magnifying the picture would (task #169.5).
+    #[test]
+    fn a_region_redrawn_lines_up_with_the_picture() {
+        let picture = open(&plate()).unwrap();
+        let base = picture.fit(400, 400);
+        let whole = picture.render(base).unwrap();
+        assert_eq!(
+            picture
+                .render_region(base, [0.0, 0.0, 1.0, 1.0], base)
+                .unwrap(),
+            whole,
+            "the whole picture, redrawn at its own size, is itself"
+        );
+        // The plate's right edge: the rightmost red pixel on the middle row.
+        let reddest = |rgba: &[u8], w: u32, h: u32| {
+            let row = (h / 2) as usize;
+            (0..w as usize)
+                .rev()
+                .find(|&x| {
+                    let i = (row * w as usize + x) * 4;
+                    rgba[i] as i32 - rgba[i + 1] as i32 > 60
+                })
+                .unwrap() as f64
+        };
+        let edge = reddest(&whole, base.0, base.1);
+        assert!(edge > base.0 as f64 * 0.8, "the right edge: {edge}");
+        // The right half, at the picture's size: twice as big.
+        let half = picture
+            .render_region(base, [0.5, 0.25, 1.0, 0.75], base)
+            .unwrap();
+        let zoomed = reddest(&half, base.0, base.1);
+        let want = (edge - base.0 as f64 * 0.5) * 2.0;
+        assert!(
+            (zoomed - want).abs() <= 2.0,
+            "edge at {zoomed}, magnified {want}"
         );
     }
 

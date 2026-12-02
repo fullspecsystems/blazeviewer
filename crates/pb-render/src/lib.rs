@@ -387,6 +387,27 @@ pub trait Renderer {
     /// Uncover what the shown aux slot covered. No-op when none is shown.
     fn dismiss_aux(&mut self) {}
 
+    /// A sharp redraw of part of the presented picture, for a vector image (DXF, SVG) zoomed
+    /// past the resolution it was drawn at (task #169.5). `rgba` (`w*h*4`, sRGB, straight
+    /// alpha) covers the presented image's UV rect `uv` (`[u0, v0, u1, v1]`, unrotated) and is
+    /// drawn in its place under the current view, so it pans, zooms and turns with the picture
+    /// until anything else is presented. `base` is the presented image's size it was drawn
+    /// for. `false` = refused: nothing presented from the ring, a different size presented, or
+    /// a bad buffer. Default (headless/tests): refuse.
+    fn set_detail(&mut self, rgba: &[u8], w: u32, h: u32, uv: [f32; 4], base: (u32, u32)) -> bool {
+        let _ = (rgba, w, h, uv, base);
+        false
+    }
+
+    /// Drop the detail, freeing its texture. Idempotent.
+    fn clear_detail(&mut self) {}
+
+    /// The UV rect of the detail being drawn over the presented picture, or `None` once there
+    /// is none (never set, cleared, or something else presented since).
+    fn detail_shown(&self) -> Option<[f32; 4]> {
+        None
+    }
+
     /// The aux slot on screen, or `None` once anything else has presented.
     fn aux_presented(&self) -> Option<usize> {
         None

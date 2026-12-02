@@ -43,6 +43,27 @@ impl Rotation {
         matches!(self, Rotation::R90 | Rotation::R270)
     }
 
+    /// The image UV under the point `(s, t)` of the placed quad (0..1 across its on-screen
+    /// width and height): the bilinear map of [`corner_uvs`](Self::corner_uvs).
+    fn uv_at(self, s: f32, t: f32) -> [f32; 2] {
+        match self {
+            Rotation::R0 => [s, t],
+            Rotation::R90 => [t, 1.0 - s],
+            Rotation::R180 => [1.0 - s, 1.0 - t],
+            Rotation::R270 => [1.0 - t, s],
+        }
+    }
+
+    /// The inverse of [`uv_at`](Self::uv_at): where on the placed quad image UV `(u, v)` lands.
+    fn st_at(self, u: f32, v: f32) -> [f32; 2] {
+        match self {
+            Rotation::R0 => [u, v],
+            Rotation::R90 => [1.0 - v, u],
+            Rotation::R180 => [1.0 - u, 1.0 - v],
+            Rotation::R270 => [v, 1.0 - u],
+        }
+    }
+
     /// Per-corner texture UVs in quad order (top-left, top-right, bottom-right,
     /// bottom-left) so the sampled image appears rotated by this quadrant.
     fn corner_uvs(self) -> [[f32; 2]; 4] {
@@ -198,6 +219,64 @@ impl ViewTransform {
         self.pan[1] = self.pan[1].clamp(-mp[1], mp[1]);
     }
 
+    /// The part of the image inside the screen rect `[x0, y0, x1, y1]` (the space of
+    /// [`placement`](Self::placement)), as a rect in the image's own, unrotated UV space
+    /// `[u0, v0, u1, v1]`; `None` when the rect shows none of it. What a sharp redraw of the
+    /// visible part of a vector picture covers (task #169.5).
+    pub fn uv_of_screen_rect(
+        &self,
+        img_w: u32,
+        img_h: u32,
+        screen_w: u32,
+        screen_h: u32,
+        rect: [f32; 4],
+    ) -> Option<[f32; 4]> {
+        let p = self.placement(img_w, img_h, screen_w, screen_h);
+        if p.w <= 0.0 || p.h <= 0.0 {
+            return None;
+        }
+        let s0 = ((rect[0] - p.x) / p.w).clamp(0.0, 1.0);
+        let s1 = ((rect[2] - p.x) / p.w).clamp(0.0, 1.0);
+        let t0 = ((rect[1] - p.y) / p.h).clamp(0.0, 1.0);
+        let t1 = ((rect[3] - p.y) / p.h).clamp(0.0, 1.0);
+        if s1 <= s0 || t1 <= t0 {
+            return None;
+        }
+        let a = self.rotation.uv_at(s0, t0);
+        let b = self.rotation.uv_at(s1, t1);
+        Some([
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ])
+    }
+
+    /// Where the image's UV rect `uv` (`[u0, v0, u1, v1]`, unrotated) lies on screen, with the
+    /// corner UVs that draw a texture of just that part rotated like the image: how a sharp
+    /// redraw of part of a picture is laid over it (task #169.5).
+    pub fn placement_of_uv(
+        &self,
+        img_w: u32,
+        img_h: u32,
+        screen_w: u32,
+        screen_h: u32,
+        uv: [f32; 4],
+    ) -> Placement {
+        let p = self.placement(img_w, img_h, screen_w, screen_h);
+        let a = self.rotation.st_at(uv[0], uv[1]);
+        let b = self.rotation.st_at(uv[2], uv[3]);
+        let (s0, s1) = (a[0].min(b[0]), a[0].max(b[0]));
+        let (t0, t1) = (a[1].min(b[1]), a[1].max(b[1]));
+        Placement {
+            x: p.x + s0 * p.w,
+            y: p.y + t0 * p.h,
+            w: (s1 - s0) * p.w,
+            h: (t1 - t0) * p.h,
+            uvs: self.rotation.corner_uvs(),
+        }
+    }
+
     /// Compute the on-screen placement + UVs. Pan is clamped to the image bounds.
     pub fn placement(&self, img_w: u32, img_h: u32, screen_w: u32, screen_h: u32) -> Placement {
         let (sw, sh) = (screen_w as f32, screen_h as f32);
@@ -218,6 +297,69 @@ impl ViewTransform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uv_and_quad_positions_invert_for_every_rotation() {
+        for r in [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270] {
+            for (s, t) in [(0.0, 0.0), (1.0, 0.0), (0.25, 0.75), (1.0, 1.0)] {
+                let [u, v] = r.uv_at(s, t);
+                let back = r.st_at(u, v);
+                assert!(approx(back[0], s) && approx(back[1], t), "{r:?} ({s},{t})");
+            }
+            // The corners agree with the quad's own corner UVs.
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+            for (k, (s, t)) in corners.into_iter().enumerate() {
+                assert_eq!(r.uv_at(s, t), r.corner_uvs()[k], "{r:?} corner {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_visible_part_of_a_zoomed_image_maps_back_onto_the_screen() {
+        for rotation in [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270] {
+            let mut v = ViewTransform {
+                rotation,
+                zoom: 4.0,
+                ..Default::default()
+            };
+            v.pan = [300.0, -120.0];
+            let (iw, ih, sw, sh) = (1000, 600, 800, 800);
+            let screen = [0.0, 0.0, sw as f32, sh as f32];
+            let uv = v
+                .uv_of_screen_rect(iw, ih, sw, sh, screen)
+                .expect("some of it shows");
+            assert!(
+                uv[2] - uv[0] < 0.5 && uv[3] - uv[1] < 0.5,
+                "{rotation:?}: {uv:?}"
+            );
+            // Laid back over the image, that part covers the screen exactly.
+            let p = v.placement_of_uv(iw, ih, sw, sh, uv);
+            assert!(approx(p.x, 0.0) && approx(p.y, 0.0), "{rotation:?}: {p:?}");
+            assert!(
+                approx(p.w, sw as f32) && approx(p.h, sh as f32),
+                "{rotation:?}: {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_screen_rect_off_the_image_shows_none_of_it() {
+        let v = ViewTransform::default();
+        // 1000 x 500 fit into 800 x 800: the image spans y 200..600.
+        assert_eq!(
+            v.uv_of_screen_rect(1000, 500, 800, 800, [0.0, 0.0, 800.0, 150.0]),
+            None
+        );
+        let half = v
+            .uv_of_screen_rect(1000, 500, 800, 800, [400.0, 0.0, 800.0, 800.0])
+            .unwrap();
+        assert!(
+            approx(half[0], 0.5)
+                && approx(half[2], 1.0)
+                && approx(half[1], 0.0)
+                && approx(half[3], 1.0)
+        );
+    }
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
