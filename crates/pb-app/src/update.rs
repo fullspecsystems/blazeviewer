@@ -364,8 +364,9 @@ mod win {
     //!     non-Velopack install `UpdateManager::new` fails locally (no network) and the thread exits.
     //!   * [`newly_ready`] is a main-thread poll: true exactly once, when a download has finished
     //!     staging → the shell shows a toast.
-    //!   * [`apply_on_quit`] is called from `begin_exit`: if an update is staged it installs it (the
-    //!     next launch is the new version) and exits; otherwise it returns and quit proceeds.
+    //!   * [`apply_on_quit`] is called from `begin_exit`: if an update is staged it hands it to
+    //!     Update.exe with `--norestart` (the app stays closed; the next launch is the new version)
+    //!     and exits; otherwise it returns and quit proceeds.
     //!
     //! **Update source.** The Rust binding has no `GithubSource` (only `HttpSource` / `FileSource`),
     //! so the app reads the feed over plain HTTP from a **flat directory** ([`FEED_URL`]) holding
@@ -488,13 +489,8 @@ mod win {
         let Some(update) = staged().lock().unwrap().take() else {
             return;
         };
-        // Recreate a manager (local — the package is already downloaded, so no network) and apply.
-        // On success this exits the process; the update lands and the next launch is the new version.
-        let result = match std::env::var("PB_UPDATE_FEED") {
-            Ok(dir) => apply(FileSource::new(dir), &update),
-            Err(_) => apply(HttpSource::new(FEED_URL), &update),
-        };
-        if let Err(e) = result {
+        // On success this exits the process; Update.exe installs once it's gone.
+        if let Err(e) = apply(&update) {
             eprintln!(
                 "{}: applying the downloaded update failed: {e}",
                 pb_app_core::APP_NAME
@@ -502,8 +498,79 @@ mod win {
         }
     }
 
-    fn apply<S: UpdateSource>(source: S, update: &UpdateInfo) -> Result<(), String> {
-        let um = UpdateManager::new(source, None).map_err(|e| e.to_string())?;
-        um.apply_updates_and_exit(update).map_err(|e| e.to_string())
+    /// Hand the staged package to Update.exe and exit; it installs once this process is gone,
+    /// and the app stays closed.
+    ///
+    /// Not `UpdateManager::apply_updates_and_exit`: binding 0.0.70 asks for "no relaunch" by
+    /// leaving `--restart` off, but the Update.exe that vpk 1.2 packs relaunches by default and
+    /// stays down only for `--norestart`, so quitting with an update ready brought the app straight
+    /// back (seen on the 0.5.0 → 0.6.0 update). The binding's own command line, plus that flag.
+    /// Moving to a matching 1.2 binding would also fix it, but its HTTP source adds a persistent
+    /// per-install id to every feed request.
+    fn apply(update: &UpdateInfo) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let install = velopack::locator::auto_locate().map_err(|e| e.to_string())?;
+        let package = install
+            .packages_dir
+            .join(&update.TargetFullRelease.FileName);
+        std::process::Command::new(&install.update_exe_path)
+            .args(apply_args(std::process::id(), &package))
+            .current_dir(&install.root_app_dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        std::process::exit(0);
+    }
+
+    /// Update.exe's command line: install `package` once process `pid` has exited, and don't
+    /// relaunch the app afterwards.
+    fn apply_args(pid: u32, package: &std::path::Path) -> Vec<std::ffi::OsString> {
+        vec![
+            "apply".into(),
+            "--waitPid".into(),
+            pid.to_string().into(),
+            "--package".into(),
+            package.into(),
+            "--norestart".into(),
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::Path;
+
+        /// Quitting installs the update and stays quit: Update.exe from vpk 1.2 relaunches the
+        /// app after an apply unless it is told `--norestart`.
+        #[test]
+        fn the_apply_command_installs_without_relaunching() {
+            let package = Path::new(
+                r"C:\Users\u\AppData\Local\BlazeViewer\packages\BlazeViewer-0.6.1-full.nupkg",
+            );
+            let args: Vec<String> = super::apply_args(4242, package)
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(args[0], "apply");
+            let after = |flag: &str| {
+                let i = args
+                    .iter()
+                    .position(|a| a == flag)
+                    .unwrap_or_else(|| panic!("{flag} missing"));
+                args[i + 1].clone()
+            };
+            assert_eq!(after("--waitPid"), "4242", "waits for this process to exit");
+            assert_eq!(
+                after("--package"),
+                package.to_string_lossy(),
+                "the staged package"
+            );
+            assert!(
+                args.iter().any(|a| a == "--norestart"),
+                "no relaunch: {args:?}"
+            );
+            assert!(!args.iter().any(|a| a == "--restart"), "{args:?}");
+        }
     }
 }

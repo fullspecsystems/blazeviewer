@@ -7,6 +7,11 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: quitting to install a downloaded update no longer reopens Blaze Viewer. The update
+  installs and the app stays closed until you open it again.
+
 ## [0.6.0] - 2026-12-03
 
 ### Highlights
