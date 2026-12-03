@@ -187,6 +187,10 @@ is for.
    > offline, re-register per `.taskmaster/docs/self-hosted-runners.md`), then
    > `gh variable set WIN_ARM64_RUNNER --body 1`. The release commit touches `Cargo.toml`, so the
    > push runs CI, ARM64 included, on exactly what ships. Set it back to `0` after the release.
+   > **Keep main frozen and the VM awake until that run finishes.** `ci.yml` cancels an
+   > in-progress run when the branch gets a newer push, and a suspended VM takes the runner
+   > offline. On 0.6.0 a fix pushed mid-run cut the ARM64 job off, and the VM had been suspended,
+   > so the suites had to run again on the next commit.
 
    > **Tag every release. This is not optional.** The tag is the only durable record of
    > *which commit* an artifact was built from — the repo is private and the binaries ship
