@@ -7,6 +7,24 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
+### Highlights
+
+**CAD files.** STEP files from CAD tools open as 3D models you can turn, zoom and spin, drawn
+from their exact curves. DXF drawings, the 2D files laser and CNC shops cut from, open alongside
+your photos with their layers, dimensions and text.
+
+**OpenSCAD designs.** If OpenSCAD is installed, `.scad` files open as 3D models built by your
+own copy of OpenSCAD. Save a design and it rebuilds on screen at the angle you left it, and you
+can choose the color of the surfaces a cut leaves.
+
+**Drawings stay sharp when zoomed.** SVG and DXF files redraw at full sharpness when you stop
+zooming or panning.
+
+**Speak descriptions works.** On a Mac or Windows PC, AI descriptions can be read aloud in your
+system voice.
+
 ### Added
 
 - **STEP files from CAD tools.** `.step` and `.stp` files now show up with your other 3D
@@ -1753,7 +1771,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.3.0...v0.3.1
