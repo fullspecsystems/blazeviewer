@@ -3908,8 +3908,18 @@ impl AppCore {
         self.current = None;
         let name = file_name_of(self.source.name(item));
         let total = self.source.len();
+        // A file with nothing to show (task #171) isn't a decode error, so the title says so.
+        let error = if self
+            .failed_reason
+            .get(&item)
+            .is_some_and(|r| r.nothing_to_show)
+        {
+            ""
+        } else {
+            " - decode error"
+        };
         self.effects.push(contract::CoreEffect::SetTitle(format!(
-            "{name} ({}/{total}) - decode error",
+            "{name} ({}/{total}){error}",
             item + 1
         )));
         if let Some(r) = self.renderer.as_mut() {
@@ -4203,7 +4213,7 @@ impl AppCore {
                     eprintln!("poster selection failed for item {item}: {e}");
                     self.failed.insert(item);
                     self.failed_reason
-                        .insert(item, crate::engine::clean_decode_reason(&e));
+                        .insert(item, crate::engine::fail_reason(&e));
                     if self.target_item == Some(item) {
                         self.present_failed(item);
                     }
@@ -4336,7 +4346,7 @@ impl AppCore {
                 self.retry_fail(item);
                 self.failed.insert(item);
                 self.failed_reason
-                    .insert(item, crate::engine::clean_decode_reason(e));
+                    .insert(item, crate::engine::fail_reason(e));
                 // Unstick the gated loop: a corrupt target counts as "shown".
                 // (Deferred out of the closure — `present_failed` needs &mut self.)
                 if self.target_item == Some(item) {
@@ -4780,7 +4790,7 @@ impl AppCore {
                 self.retry_fail(idx);
                 self.failed.insert(idx);
                 self.failed_reason
-                    .insert(idx, crate::engine::clean_decode_reason(&e));
+                    .insert(idx, crate::engine::fail_reason(&e));
                 // Keep the gate unstuck (count the bad file as "shown") and clear
                 // the stale frame's title/panel so they don't misreport it.
                 self.present_failed(idx);

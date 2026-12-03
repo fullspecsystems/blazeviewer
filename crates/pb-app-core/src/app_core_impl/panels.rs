@@ -655,10 +655,23 @@ impl AppCore {
     /// and a spinning pie. Empty when the current item decoded (even if only recovered),
     /// or when there is no current item.
     pub fn current_decode_error(&self) -> String {
+        self.current_fail_reason()
+            .map(|r| r.text.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the displayed item's failure is only information (task #171): a valid file
+    /// with nothing to show, such as an OpenSCAD file of values for other designs. The shells
+    /// show its placeholder as a note ("Nothing to Show"), not as an error.
+    pub fn current_nothing_to_show(&self) -> bool {
+        self.current_fail_reason()
+            .is_some_and(|r| r.nothing_to_show)
+    }
+
+    fn current_fail_reason(&self) -> Option<&crate::engine::FailReason> {
         self.displayed_item
             .filter(|i| self.failed.contains(i))
-            .and_then(|i| self.failed_reason.get(&i).cloned())
-            .unwrap_or_default()
+            .and_then(|i| self.failed_reason.get(&i))
     }
 
     /// The displayed item's bare file name (no path), or empty when nothing is shown.
@@ -1258,6 +1271,42 @@ mod tests {
         core.failed.remove(&0);
         core.failed_reason.remove(&0);
         assert_eq!(core.current_decode_error(), "");
+    }
+
+    /// A valid file with nothing to show (an OpenSCAD file of values for other designs, task
+    /// #171) is a note, not an error: in Details, in the flag the shells read, and in the title.
+    #[test]
+    fn a_file_with_nothing_to_show_is_a_note_not_an_error() {
+        let mut core = test_core();
+        core.source = photos_named(&["params.scad"]);
+        core.playlist = Playlist::new(1, 0);
+        core.failed.insert(0);
+        let why = pb_decode::DecodeError::NothingToShow("It draws nothing by itself.".into());
+        core.failed_reason
+            .insert(0, crate::engine::fail_reason(&why));
+        core.present_failed(0);
+
+        assert_eq!(core.current_decode_error(), "It draws nothing by itself.");
+        assert!(core.current_nothing_to_show());
+        let rows = core.details_panel().rows;
+        assert!(
+            rows.iter().any(|r| matches!(r,
+                DetailRow::Pair { label, value }
+                    if label == "Note" && value.contains("draws nothing"))),
+            "{rows:?}"
+        );
+        assert!(!rows
+            .iter()
+            .any(|r| matches!(r, DetailRow::Pair { label, .. } if label == "Error")));
+        let title = core.effects.iter().rev().find_map(|e| match e {
+            crate::contract::CoreEffect::SetTitle(t) => Some(t.clone()),
+            _ => None,
+        });
+        assert_eq!(title.as_deref(), Some("params.scad (1/1)"));
+
+        // A real failure is still an error.
+        core.failed_reason.insert(0, "No more bytes".into());
+        assert!(!core.current_nothing_to_show());
     }
 
     #[test]

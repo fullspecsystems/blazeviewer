@@ -93,7 +93,12 @@ pragmatic crate choices differ from the table above and are the current baseline
   (`pb_app_core::engine::decode_name`), and `load_model` is the one way any caller turns a model
   item into a mesh, so the still, live view and Export share one RAM-kept build. One build at a
   time, 60 s cap, nothing written to disk. `.scad` is a supported extension only where OpenSCAD
-  is found (`PB_OPENSCAD` overrides the search). Corpus check: `PB_SCAD_CORPUS=<dir>
+  is found (`PB_OPENSCAD` overrides the search). A file whose top level draws nothing (a parts
+  library) is **previewed**: `scad::outline` lexes just enough OpenSCAD to list its top-level
+  modules, and each that runs alone (no required argument, no `children()`, not used by another
+  of its modules) is built with `name();` appended, laid out by `pb_mesh::side_by_side`; codec
+  "OpenSCAD (module preview)". With nothing to preview it is `DecodeError::NothingToShow`, which
+  the app shows as a note ("Nothing to Show", `FailReason::nothing_to_show`), not an error. Corpus check: `PB_SCAD_CORPUS=<dir>
   PB_SCAD_OUT=<dir> cargo test --release -p pb-decode the_corpus_builds -- --ignored --nocapture`.
 - **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
   `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.

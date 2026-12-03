@@ -65,9 +65,17 @@ impl AppCore {
         // (mirrors the placeholder shown on the canvas).
         let decode_error = self.current_decode_error();
         if !decode_error.is_empty() {
-            rows.push(DetailRow::Pair {
-                label: "Error".to_string(),
-                value: format!("can't display this image ({decode_error})"),
+            // A file with nothing to show (task #171) gets a note, not an error.
+            rows.push(if self.current_nothing_to_show() {
+                DetailRow::Pair {
+                    label: "Note".to_string(),
+                    value: format!("nothing to show ({decode_error})"),
+                }
+            } else {
+                DetailRow::Pair {
+                    label: "Error".to_string(),
+                    value: format!("can't display this image ({decode_error})"),
+                }
             });
         }
         if let Some(meta) = &self.current {

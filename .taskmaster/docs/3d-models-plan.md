@@ -466,6 +466,14 @@ ahead and do it."
   GUI-subsystem: does piped stdout work with CREATE_NO_WINDOW?) and Linux (flatpak) at runtime.
 - **Known gap:** translucent `color(c, a)` draws solid (the kettle glass hides the water) —
   #171.4.
+- **Follow-up the same day (#171.7):** the owner's first try was `bloom_proxy.scad`, a parts
+  library whose `bloom();` is commented out, and it got the burnt-photo error card. Owner: "show
+  something more useful/helpful" and "we probably shouldn't call it an 'error' it's more like
+  'info'". Now such a file previews its top-level modules that run alone, and a file with nothing
+  to preview is `DecodeError::NothingToShow`: a "Nothing to Show" card with an info glyph on the
+  Mac, a Details "Note", no "- decode error" in the title. Windows has no placeholder card, so
+  only its title and Details change.
+  **Cross-platform debt:** none in code; the Windows card question predates this.
 
 ### 2026-12-01 — STEP files (`.step` / `.stp`) through monstertruck (Mac session)
 

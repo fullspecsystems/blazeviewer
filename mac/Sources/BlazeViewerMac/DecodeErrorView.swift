@@ -9,6 +9,10 @@
 // siblings rather than two unrelated stand-ins. The core blanks the canvas behind it
 // (`present_failed`) so nothing of the previous photo shows through. It never intercepts
 // input (`allowsHitTesting(false)`) — nav must still fall through to move off the file.
+//
+// A file that is valid but has nothing to show (#171: an OpenSCAD file of values or modules
+// for other designs) gets the same card as a note: "Nothing to Show" over an info glyph, no
+// burning photo, since nothing is wrong with it.
 
 import AppKit
 import SwiftUI
@@ -18,6 +22,8 @@ struct DecodeErrorView: View {
     let name: String
     /// The cleaned decoder reason (e.g. "No more bytes"); empty renders just the glyph.
     let reason: String
+    /// Not an error: a valid file with nothing to show. Titled and drawn as a note.
+    let isInfo: Bool
     /// The burning-Polaroid artwork (task #127); `nil` falls back to the SF-symbol glyph.
     let artwork: NSImage?
     let opacity: Double
@@ -31,16 +37,23 @@ struct DecodeErrorView: View {
     private static let gap: CGFloat = 12
     private static let width: CGFloat = 264
 
-    init(name: String, reason: String, artwork: NSImage? = nil, opacity: Double = 1) {
+    /// The info glyph's footprint: a symbol, not a picture, so smaller than the artwork.
+    private static let infoSize: CGFloat = 88
+
+    init(
+        name: String, reason: String, isInfo: Bool = false, artwork: NSImage? = nil,
+        opacity: Double = 1
+    ) {
         self.name = name
         self.reason = reason
+        self.isInfo = isInfo
         self.artwork = artwork
         self.opacity = opacity
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("Error Displaying Image")
+            Text(isInfo ? "Nothing to Show" : "Error Displaying Image")
                 .font(.headline)
                 .frame(height: PanelMetrics.headerHeight)
             PanelDivider()
@@ -50,7 +63,14 @@ struct DecodeErrorView: View {
                 // to the plain SF-symbol glyph, delete this `if let` branch — the `else`
                 // below is the same glyph and also the graceful fallback if the WebP ever
                 // fails to decode.
-                if let artwork {
+                if isInfo {
+                    Image(systemName: "info.circle")
+                        .resizable()
+                        .scaledToFit()
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.infoSize, height: Self.infoSize)
+                } else if let artwork {
                     Image(nsImage: artwork)
                         .resizable()
                         .interpolation(.high)
@@ -77,7 +97,7 @@ struct DecodeErrorView: View {
                         Text(reason)
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .lineLimit(isInfo ? 3 : 2)
                             .multilineTextAlignment(.center)
                     }
                 }

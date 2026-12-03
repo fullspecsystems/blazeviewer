@@ -161,6 +161,9 @@ final class CoreModel {
     /// card), never persisted.
     private(set) var decodeError = ""
     private(set) var decodeErrorName = ""
+    /// The failure is only information (#171): a valid file with nothing to show, such as an
+    /// OpenSCAD file of values for other designs. The placeholder reads as a note then.
+    private(set) var decodeIsInfo = false
     var decodeFailed: Bool { !decodeError.isEmpty }
 
     // MARK: - Native rich panels (task #54, mac-first) — the first is Help
@@ -2373,9 +2376,11 @@ final class CoreModel {
         let decodeErr = core.current_decode_error().toString()
         if decodeErr != decodeError {
             let name = decodeErr.isEmpty ? "" : core.current_file_name().toString()
+            let info = !decodeErr.isEmpty && core.current_nothing_to_show()
             withAnimation(Layout.chromeFade) {
                 decodeError = decodeErr
                 decodeErrorName = name
+                decodeIsInfo = info
             }
         }
         // Keep the toolbar's Play-Animation button in step with motion state the discrete

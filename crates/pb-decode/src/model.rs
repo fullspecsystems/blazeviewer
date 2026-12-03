@@ -155,7 +155,7 @@ pub fn load_model(name: &str, bytes: &[u8], limits: &Limits) -> Result<Model, De
 /// The codec the Info panel names for a model loaded from `name`.
 fn codec_of(name: &str, model: &Model) -> &'static str {
     if crate::ext_of(name) == "scad" {
-        crate::scad::CODEC
+        crate::scad::codec(model)
     } else {
         model.format.codec_name()
     }

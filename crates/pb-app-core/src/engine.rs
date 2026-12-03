@@ -1227,10 +1227,37 @@ pub fn file_name_of(name: &str) -> String {
 /// the bare cause (e.g. `No more bytes`), never internal formatting.
 pub fn clean_decode_reason(e: &DecodeError) -> String {
     let s = match e {
-        DecodeError::Corrupt(s) => s.clone(),
+        DecodeError::Corrupt(s) | DecodeError::NothingToShow(s) => s.clone(),
         other => other.to_string(),
     };
     s.trim().trim_matches('"').trim().to_string()
+}
+
+/// Why an item couldn't be shown (task #127), and whether that is only information: a valid
+/// file with nothing to show, such as an OpenSCAD file of values for other designs (task #171),
+/// which the shells present without calling it an error.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FailReason {
+    /// The cleaned reason, for the placeholder and the Details row.
+    pub text: String,
+    pub nothing_to_show: bool,
+}
+
+impl From<&str> for FailReason {
+    fn from(text: &str) -> Self {
+        FailReason {
+            text: text.to_string(),
+            nothing_to_show: false,
+        }
+    }
+}
+
+/// The [`FailReason`] for a decode error.
+pub fn fail_reason(e: &DecodeError) -> FailReason {
+    FailReason {
+        text: clean_decode_reason(e),
+        nothing_to_show: matches!(e, DecodeError::NothingToShow(_)),
+    }
 }
 
 /// Whether physical-px point `(x, y)` lies within `[x0, y0, x1, y1]` (inclusive) — the

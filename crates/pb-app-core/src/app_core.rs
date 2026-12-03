@@ -498,9 +498,10 @@ pub struct AppCore {
     pub failed: HashSet<usize>,
     /// Per-item human-readable decode-error reason for the [`failed`](Self::failed)
     /// items (task #127) — drives the "can't display this image" placeholder's subtitle
-    /// and a Details "Error" row. RAM-only, kept in lockstep with `failed`. `String`
-    /// is the cleaned decoder message (e.g. `"No more bytes"`).
-    pub failed_reason: HashMap<usize, String>,
+    /// and a Details "Error" row. RAM-only, kept in lockstep with `failed`. The text is
+    /// the cleaned decoder message (e.g. `"No more bytes"`); a file that only has nothing
+    /// to show (task #171) is marked so the shells don't call it an error.
+    pub failed_reason: HashMap<usize, crate::engine::FailReason>,
     /// Paths deleted this session — hidden from the playlist without a rescan.
     pub deleted: HashSet<PathBuf>,
     /// Items currently showing only their preview (a full-decode upgrade can replace it).

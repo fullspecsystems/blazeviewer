@@ -509,6 +509,10 @@ pub enum DecodeError {
     Unsupported,
     /// The bytes were recognized but malformed.
     Corrupt(String),
+    /// A valid file with nothing to show, and a note on why: an OpenSCAD file that only holds
+    /// values or modules for other designs (task #171). The app presents it as information,
+    /// not as an error.
+    NothingToShow(String),
 }
 
 impl DecodeError {
@@ -529,6 +533,7 @@ impl std::fmt::Display for DecodeError {
         match self {
             DecodeError::Unsupported => write!(f, "unsupported format"),
             DecodeError::Corrupt(why) => write!(f, "corrupt image: {why}"),
+            DecodeError::NothingToShow(why) => write!(f, "nothing to show: {why}"),
         }
     }
 }

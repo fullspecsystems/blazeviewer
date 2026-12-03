@@ -282,7 +282,8 @@ struct ContentView: View {
                     DecodeErrorView(
                         name: model.decodeErrorName,
                         reason: model.decodeError,
-                        artwork: model.fireArtwork(),
+                        isInfo: model.decodeIsInfo,
+                        artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
                         opacity: model.panelOpacity
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

@@ -328,7 +328,7 @@ fn poster_inner(
     // `poster_walk::walk_poster`): this backend supplies only the mechanics. Both
     // outcomes assemble from `best` (the fallback is the least-black frame).
     let _good = walk_poster(&mut walk, &mut best, deadline).map_err(|e| match e {
-        DecodeError::Corrupt(m) => m,
+        DecodeError::Corrupt(m) | DecodeError::NothingToShow(m) => m,
         DecodeError::Unsupported => "unsupported".to_string(),
     })?;
 

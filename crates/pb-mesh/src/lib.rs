@@ -292,6 +292,63 @@ pub fn parse_off(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
     parse(ModelFormat::Off, bytes, limits)
 }
 
+/// Several models as one, laid out on a grid with a gap between them, bottoms on one plane, in
+/// the order given: how a library of separate parts is previewed (an OpenSCAD file's modules,
+/// task #171). Colours carry over; when only some parts are coloured, the rest take
+/// [`DEFAULT_COLOR`], as within any partly coloured model. Empty parts are skipped.
+pub fn side_by_side(parts: Vec<Model>) -> Model {
+    let mut parts: Vec<(Model, Bounds)> = parts
+        .into_iter()
+        .filter_map(|m| m.bounds().map(|b| (m, b)))
+        .collect();
+    if parts.len() == 1 {
+        return parts.pop().expect("one").0;
+    }
+    let format = parts.first().map_or(ModelFormat::Off, |(m, _)| m.format);
+    let mut out = Model::new(format);
+    if parts.is_empty() {
+        return out;
+    }
+    let cols = (parts.len() as f32).sqrt().ceil() as usize;
+    let cell = parts.iter().fold([0f32; 2], |c, (_, b)| {
+        let s = b.size();
+        [c[0].max(s[0]), c[1].max(s[1])]
+    });
+    let gap = 0.15 * cell[0].max(cell[1]);
+    let colored = parts.iter().any(|(m, _)| m.triangle_colors.is_some());
+    let mut colors = Vec::new();
+    for (k, (m, b)) in parts.into_iter().enumerate() {
+        let (col, row) = (k % cols, k / cols);
+        // Each part centred in its cell, rows running toward -Y so the first is at the back-left.
+        let at = [
+            col as f32 * (cell[0] + gap) + (cell[0] - b.size()[0]) / 2.0 - b.min[0],
+            -(row as f32) * (cell[1] + gap) + (cell[1] - b.size()[1]) / 2.0 - b.min[1],
+            -b.min[2],
+        ];
+        let base = out.positions.len() as u32;
+        out.positions.extend(
+            m.positions
+                .iter()
+                .map(|p| [p[0] + at[0], p[1] + at[1], p[2] + at[2]]),
+        );
+        out.triangles
+            .extend(m.triangles.iter().map(|t| t.map(|i| i + base)));
+        if colored {
+            match &m.triangle_colors {
+                Some(c) => colors.extend_from_slice(c),
+                None => colors.extend(std::iter::repeat_n(DEFAULT_COLOR, m.triangles.len())),
+            }
+        }
+        out.facts.objects += m.facts.objects.max(1);
+        out.facts.skipped_triangles += m.facts.skipped_triangles;
+        out.facts.units = m.facts.units;
+    }
+    if colored {
+        out.triangle_colors = Some(colors);
+    }
+    out
+}
+
 /// A 3MF's embedded thumbnail without parsing its meshes: the picture to show when the mesh
 /// can't be drawn (too large, malformed, or a sliced `.gcode.3mf` with no mesh).
 pub fn threemf_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -351,6 +408,42 @@ mod tests {
         assert_eq!(ModelFormat::from_extension("stp"), Some(ModelFormat::Step));
         assert_eq!(ModelFormat::from_extension("zip"), None);
         assert_eq!(ModelFormat::from_extension(""), None);
+    }
+
+    #[test]
+    fn side_by_side_lays_parts_out_without_overlap() {
+        let cube = || {
+            parse(
+                ModelFormat::Stl,
+                &test_util::cube_stl_binary(),
+                &Limits::default(),
+            )
+            .unwrap()
+        };
+        let mut red = cube();
+        red.triangle_colors = Some(vec![[255, 0, 0]; red.triangles.len()]);
+        let parts = vec![cube(), red, cube()];
+        let n = parts[0].triangles.len();
+        let m = side_by_side(parts);
+        assert_eq!(m.triangles.len(), 3 * n);
+        assert_eq!(m.facts.objects, 3);
+        // Two columns (ceil sqrt 3): the second part beside the first, the third behind.
+        let part_bounds = |k: usize| {
+            let mut sub = Model::new(ModelFormat::Stl);
+            sub.positions = m.positions.clone();
+            sub.triangles = m.triangles[k * n..(k + 1) * n].to_vec();
+            sub.bounds().unwrap()
+        };
+        let (a, b, c) = (part_bounds(0), part_bounds(1), part_bounds(2));
+        assert!(b.min[0] > a.max[0], "side by side");
+        assert!(c.max[1] < a.min[1], "the next row");
+        assert!([a, b, c].iter().all(|x| x.min[2] == 0.0), "on one plane");
+        // Only the red part was coloured: the others take the default colour.
+        let colors = m.triangle_colors.unwrap();
+        assert_eq!(colors[0], DEFAULT_COLOR);
+        assert_eq!(colors[n], [255, 0, 0]);
+        // One part comes back as it was.
+        assert_eq!(side_by_side(vec![cube()]).positions, cube().positions);
     }
 
     #[test]

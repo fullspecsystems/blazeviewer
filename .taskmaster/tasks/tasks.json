@@ -1294,6 +1294,12 @@
             "status": "done"
           },
           {
+            "id": 7,
+            "title": "Parts libraries: preview their modules; files with nothing to show read as a note, not an error",
+            "description": "Owner 2026-12-02, on bloom_proxy.scad showing the burnt-photo error card: 'maybe we could show something more useful/helpful?' and 'we probably shouldn't call it an error, it's more like info'. A file whose top level draws nothing previews each top-level module that runs alone (no required args, no children(), not a piece of another module), side by side. With nothing to preview: DecodeError::NothingToShow, shown on the Mac as a 'Nothing to Show' card with an info glyph, as a Details 'Note' row, and with no '- decode error' in the title. The owner's bloom_proxy previews bloom(), kettle-gk2097 previews the kettle; face-params, plates-params and board-parts get the note.",
+            "status": "done"
+          },
+          {
             "id": 4,
             "title": "Draw translucent colours (OpenSCAD's color(c, alpha))",
             "description": "OFF carries alpha (e.g. 76 for 0.3); the owner's kettle designs use it for the glass. Needs alpha in pb_mesh::Model, a blended back-to-front pass in CpuRasterizer, and a second, depth-write-off blended pipeline in pb-render::mesh.",

@@ -25,7 +25,9 @@ with any pre-release suffix carried only by the tag.
   models, built by your own copy of OpenSCAD, and you can turn, zoom and spin them. Colors set
   with `color()` are kept, and files a design includes are found when they sit beside it on
   disk. Transparent colors are drawn solid for now. If a design stops on an error, the error
-  is shown in its place.
+  is shown in its place. A parts file that draws nothing by itself shows a preview of its
+  modules instead (those that run without arguments), and a file of settings for other
+  designs gets a short "Nothing to Show" note rather than an error.
 
 ### Changed
 

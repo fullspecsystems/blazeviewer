@@ -2153,6 +2153,12 @@ impl AppCoreHandle {
         self.core.current_decode_error()
     }
 
+    /// Whether that failure is only information (task #171): a valid file with nothing to
+    /// show, which the placeholder presents as a note rather than an error.
+    fn current_nothing_to_show(&self) -> bool {
+        self.core.current_nothing_to_show()
+    }
+
     /// The displayed item's bare file name — the "can't display this image" placeholder
     /// names the file (task #127).
     fn current_file_name(&self) -> String {
@@ -5439,6 +5445,7 @@ mod ffi {
         fn info_line_text(&self) -> String;
         fn info_line_codec(&self) -> String;
         fn current_decode_error(&self) -> String;
+        fn current_nothing_to_show(&self) -> bool;
         fn current_file_name(&self) -> String;
         fn info_line_is_live(&self) -> bool;
         fn info_line_is_animated(&self) -> bool;
