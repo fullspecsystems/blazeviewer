@@ -35,6 +35,8 @@ pub struct Watch {
 pub struct Rebuilt {
     pub item: usize,
     pub content_gen: u64,
+    /// The rebuild made a model: false when the change broke the design.
+    pub built: bool,
 }
 
 /// Handle to the watching thread. Dropping it ends the thread.
@@ -104,15 +106,17 @@ fn watch_loop(rx: &Receiver<Option<Watch>>, tx: &Sender<Rebuilt>, poll: Duration
         pb_decode::openscad_forget_builds_reading(&changed);
         // Rebuild here, off the event loop, so the core's refresh finds it kept. Hostile input
         // like any decode, hence the unwind guard.
-        if let Ok(bytes) = w.source.bytes(w.item) {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let built = w.source.bytes(w.item).is_ok_and(|bytes| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pb_decode::load_model(&w.name, &bytes, &pb_mesh::Limits::default())
-            }));
-        }
+            }))
+            .is_ok_and(|m| m.is_ok_and(|m| !m.is_empty()))
+        });
         *deps = pb_decode::openscad_deps(&w.name);
         let done = Rebuilt {
             item: w.item,
             content_gen: w.content_gen,
+            built,
         };
         if tx.send(done).is_err() {
             return; // the core is gone
@@ -183,7 +187,8 @@ mod tests {
             got,
             [Rebuilt {
                 item: 0,
-                content_gen: 7
+                content_gen: 7,
+                built: true
             }]
         );
         assert_eq!(width(&source), 25.0, "the rebuild is what decodes now");

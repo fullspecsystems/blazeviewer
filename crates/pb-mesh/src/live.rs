@@ -188,7 +188,18 @@ impl LiveView {
         if old.is_home() {
             return;
         }
-        self.orbit = old.orbit;
+        // The kept camera's depth range must hold the new shapes: a bigger rebuild would cross
+        // the old sphere's near plane and draw cut. Grow the sphere about the kept target to
+        // enclose the new one; nothing moves on screen, only the depth range widens.
+        let gap = self
+            .home
+            .target
+            .iter()
+            .zip(old.orbit.target)
+            .fold(0.0f32, |d, (a, b)| d + (a - b) * (a - b));
+        let mut orbit = old.orbit;
+        orbit.radius = orbit.radius.max(gap.sqrt() + self.home.radius);
+        self.orbit = orbit;
         self.centre = old.centre;
         self.span = old.span;
         self.zoom = old.zoom;
@@ -322,9 +333,11 @@ mod tests {
     #[test]
     fn a_rebuilt_model_keeps_the_turned_camera_but_its_own_home() {
         let old_model = cube();
+        // Three times the size about the same centre: from any side a corner comes closer to the
+        // kept camera than the old sphere's near plane, though all stay in front of it.
         let mut bigger = cube();
         for p in &mut bigger.positions {
-            p[0] *= 3.0;
+            *p = p.map(|c| (c - 0.5) * 3.0 + 0.5);
         }
         let mut old = LiveView::new(&old_model).unwrap();
         let vp = [800.0, 600.0];
@@ -334,7 +347,26 @@ mod tests {
         let mut new = LiveView::new(&bigger).unwrap();
         let home = new;
         new.keep_camera_of(&old);
-        assert_eq!(new.frame(vp), old.frame(vp), "the picture holds still");
+        let (f, was) = (new.frame(vp), old.frame(vp));
+        // The rows that place a point on screen (x, y and w); only the depth row may widen.
+        let screen = |f: &LiveFrame| -> Vec<f32> {
+            [0, 1, 3]
+                .iter()
+                .flat_map(|&r| (0..4).map(move |c| f.view_proj[c][r]))
+                .collect()
+        };
+        assert_eq!(screen(&f), screen(&was), "the picture holds still");
+        assert_eq!(f.eye, was.eye);
+        // Every corner of the bigger model lies within the kept camera's depth range.
+        for p in &bigger.positions {
+            let clip: Vec<f32> = (0..4)
+                .map(|r| (0..3).map(|c| f.view_proj[c][r] * p[c]).sum::<f32>() + f.view_proj[3][r])
+                .collect();
+            assert!(
+                clip[2] >= 0.0 && clip[2] <= clip[3],
+                "clipped corner: {p:?} → {clip:?}"
+            );
+        }
         new.reset();
         assert_eq!(new, home, "Reset fits the new shapes");
         // An untouched view takes the new framing.

@@ -53,15 +53,16 @@ impl AppCore {
             let current = Some((done.item, done.content_gen)) == self.scad_watch.watching
                 && self.playlist.current() == Some(done.item);
             if current {
-                self.refresh_scad_design(done.item);
+                self.refresh_scad_design(done.item, done.built);
             }
         }
     }
 
     /// Swap the rebuilt design in, as a saved rotation swaps in the rewritten photo: the pixels
     /// behind this index changed. The rebuild is already kept, so the decode here is a parse
-    /// and a draw. A live view on it stays up, camera and all, until the new model lands.
-    fn refresh_scad_design(&mut self, item: usize) {
+    /// and a draw. A live view on it stays up, camera and all, until the new model lands; one
+    /// whose rebuild (`built` false) or still failed gives way to the error.
+    pub(crate) fn refresh_scad_design(&mut self, item: usize, built: bool) {
         self.meta_cache.remove(&item);
         self.exif_cache.remove(&item);
         self.failed.remove(&item);
@@ -73,21 +74,33 @@ impl AppCore {
             .ready
             .as_ref()
             .is_some_and(|r| r.item == item);
+        if live && !built {
+            self.leave_live_model(); // the error replaces the model
+        }
         self.invalidate_content();
+        // Carried into the new generation BEFORE the new still is presented: every photo present
+        // hides the mesh, and only a draw that finds the live view ready for what's on screen
+        // puts it back. (Carried after, the still covered the turned model until the next nudge.)
+        if live && built {
+            if let Some(ready) = self.live_model.ready.as_mut() {
+                ready.content_gen = self.content_gen;
+                self.live_model.reload = true;
+            }
+        }
         self.load_current_sync();
         // Read before the prefetch: it lifts the failure to retry it off the event loop.
         let broke = self.failed.contains(&item);
         self.target_item = self.playlist.current();
         self.request_prefetch();
-        if !live {
-            return;
-        }
-        if broke {
-            // The edit broke the design: its error card replaces the model.
+        let still_up = self
+            .live_model
+            .ready
+            .as_ref()
+            .is_some_and(|r| r.item == item);
+        if broke && still_up {
+            // The file changed again between the rebuild and this read, and broke.
             self.leave_live_model();
-        } else if let Some(ready) = self.live_model.ready.as_mut() {
-            ready.content_gen = self.content_gen;
-            self.live_model.reload = true;
+            self.draw();
         }
     }
 
@@ -171,7 +184,7 @@ mod tests {
 
         // A broken edit: the error replaces the picture and the live view.
         std::fs::write(&design, "assert(false, \"too tall\"); cube(10);").unwrap();
-        core.refresh_scad_design(0);
+        core.refresh_scad_design(0, true);
         assert_ne!(core.content_gen, gen, "a content change");
         assert!(core.current.is_none(), "the old picture is gone");
         assert!(core.live_model.ready.is_none(), "and so is the live view");
@@ -183,7 +196,7 @@ mod tests {
             view: pb_mesh::LiveView::new(&model).unwrap(),
         });
         std::fs::write(&design, "cube(12);").unwrap();
-        core.refresh_scad_design(0);
+        core.refresh_scad_design(0, true);
         assert!(
             !core.failed.contains(&0) && core.current.is_some(),
             "fixed: shown again"

@@ -247,11 +247,15 @@ impl AppCore {
                 if wanted_spin {
                     self.start_spin();
                 }
+                if replacing.is_some() && self.live_model.active {
+                    self.draw(); // the rebuilt model, at once rather than at the next nudge
+                }
             }
             None => {
                 self.live_model.failed = Some((item, gen));
                 if replacing.is_some() {
                     self.leave_live_model(); // the old model no longer matches the file
+                    self.draw();
                 }
             }
         }
@@ -558,6 +562,7 @@ mod tests {
             _: bool,
             _: f32,
         ) {
+            self.0.lock().unwrap().showing = false; // every photo present hides the mesh
         }
         fn clear_image(&mut self) {}
         fn set_view(&mut self, _: pb_render::ViewTransform) {}
@@ -721,6 +726,46 @@ mod tests {
             Some(3),
             "the new mesh uploaded"
         );
+    }
+
+    /// What's on screen through a refresh of a rebuilt design (task #171.8; the Windows session
+    /// saw the still at its default framing until the next nudge): the turned live view stays up
+    /// while the new still is presented, and the reloaded model is drawn as it lands, with the
+    /// same camera.
+    #[test]
+    fn a_refresh_keeps_the_turned_live_view_on_screen() {
+        let (mut core, seen) = core_on(0);
+        core.playlist = pb_core::Playlist::new(3, 0);
+        settle(&mut core);
+        assert!(core.live_model_orbit(120.0, -40.0));
+        let before = core.live_model_frame().expect("a frame");
+        assert!(seen.lock().unwrap().showing, "turned: the model is drawn");
+
+        core.refresh_scad_design(0, true);
+        assert!(
+            seen.lock().unwrap().showing,
+            "the new still was presented under the live view, not over it"
+        );
+        let draws = seen.lock().unwrap().draws;
+        settle(&mut core);
+        let s = seen.lock().unwrap();
+        assert!(s.draws > draws, "the reloaded model was drawn as it landed");
+        assert!(s.showing);
+        drop(s);
+        assert_eq!(core.live_model_frame(), Some(before), "same camera");
+    }
+
+    /// A rebuild that no longer builds drops the live view at once, rather than leaving the old
+    /// model over its error.
+    #[test]
+    fn a_failed_rebuild_takes_the_live_view_down() {
+        let (mut core, seen) = core_on(0);
+        core.playlist = pb_core::Playlist::new(3, 0);
+        settle(&mut core);
+        assert!(core.live_model_orbit(120.0, -40.0));
+        core.refresh_scad_design(0, false);
+        assert!(core.live_model.ready.is_none() && !core.live_model.active);
+        assert!(!seen.lock().unwrap().showing);
     }
 
     #[test]

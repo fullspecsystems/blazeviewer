@@ -331,6 +331,28 @@ port it.
 
 ## Handoff
 
+### 2026-12-02 (later still) — the Windows #171.8 live-view findings, fixed (Mac session)
+
+- **Cause confirmed as the Windows session suspected.** Every photo present hides the mesh, and
+  `draw()` puts it back only when the live view is ready for the current content generation.
+  `refresh_scad_design` bumped the generation, presented the new still (`load_current_sync`),
+  and only then carried the ready model into the new generation. So the draw inside the present
+  found nothing to put back, and when the reloaded model landed (`poll_live_model`'s
+  `replacing` branch) nothing drew. **Fix:** carry the ready model before the present, and draw
+  when a replacing model lands. The watcher now reports whether the rebuild built
+  (`Rebuilt::built`); a broken one takes the live view down before the present, so the old
+  model never sits over the error.
+- **The test missed it because the test renderer did:** `MeshRecorder::set_image` didn't hide
+  the mesh as the real renderer's does (`hide_mesh` on every present). It does now, and
+  `a_refresh_keeps_the_turned_live_view_on_screen` checks what the renderer shows through a real
+  `refresh_scad_design` (it failed before the fix, as on Windows).
+  `a_failed_rebuild_takes_the_live_view_down` covers the broken case.
+- **Near-plane clip:** `keep_camera_of` kept the old model's bounding radius, which sets the depth
+  range. It now grows the radius to enclose the new model about the kept target, which changes
+  nothing on screen. The pb-mesh test checks every corner of a 3x rebuild against the depth range
+  (it failed before the fix).
+- **Not verified:** on screen in either app. **Windows:** please re-run the turned-view refresh.
+
 ### 2026-12-02 (later) — #171.7, #171.8, #171.9 on Windows (Windows session)
 
 Release build of `52b6cff5`, the official OpenSCAD 2026.11.30 snapshot via `PB_OPENSCAD`, a private
