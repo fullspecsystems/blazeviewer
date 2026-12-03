@@ -331,6 +331,53 @@ port it.
 
 ## Handoff
 
+### 2026-12-02 — STEP, DXF, sharp zoom and OpenSCAD on Windows (Windows session)
+
+The Windows runtime check the four Mac entries below asked for (STEP, DXF, #169.5, #171). No
+code changed.
+
+- **Verified (Windows 11 x64, RTX 5090, DX12; release builds of `02bcd937` and then `f150988e`
+  with the ship features):** CI's x64 steps run locally at both, all green: clippy (workspace,
+  and pb-decode + pb-app with `libheif,dav1d,ffprobe`), `cargo test --workspace` (pb-render's 84
+  on the real GPU, the detail-pass test included), pb-decode with the ship features, pb-app-core
+  with `ffprobe`.
+- **OpenSCAD on Windows works**, answering the #171 entry's question: `openscad.exe` is
+  GUI-subsystem, and with CREATE_NO_WINDOW and piped stdio it still writes the OFF to the pipe.
+  Tested with the official 2026.11.30 snapshot zip (unpacked, not installed, via `PB_OPENSCAD`):
+  pb-decode's real-build test passes (colour, `use <>`, assert, no-shapes, runaway kill); in the
+  app, 7 designs of mine (CSG, colours, `use <lib/…>`, hull + minkowski + `text()`, an assert, two
+  libraries) beside a photo: the good ones build and turn, the assert's reason and "makes no
+  shapes" show in Details (the canvas stays black: #166.1), no console window flashed (polled
+  every 50 ms through each build), no `openscad` process outlives the app. With no OpenSCAD the
+  `.scad` files don't list (the folder reads 1/1). The STEP/DXF tour was re-run on `f150988e`
+  (the shared model-loading change): unchanged.
+- **Bug, both platforms (#171):** an uncoloured `difference()` shows its cut faces **green**.
+  OpenSCAD's OFF gives cut faces its "CGAL face back" colour `157 203 81` (`#9dcb51`) beside the
+  default yellow `249 215 44`; `pb-mesh::off` reads only the yellow as uncoloured. Seen here as
+  a grey block with olive-green bores; the Mac's own designs may set colours explicitly and hide
+  it. Likely fix: treat `#9dcb51` as uncoloured too. Not fixed here (the Mac session's open code).
+- **In the app** (a private test copy: `--new-window`, scratch APPDATA), one folder of 10 DXFs
+  (7 of ezdxf's `examples_dxf` and 3 real SolidWorks exports from public repos), 6 STEP files
+  (OpenCASCADE / FreeCAD / KiCad StepUp exports from public repos), an SVG and a JPEG. All 18
+  list and show. DXF: tables, colours, dimensions, hatches, MTEXT, the stroke font, the
+  SolidWorks title text. STEP: each opens in the live view; a drag turns it, `P` spins it.
+- **Sharp zoom works on DX12:** after a zoom settles, `PB_PERF` logs one redraw per view
+  (`vector redraw: 2858x1779 in 4.5–19.9 ms`) for DXF and SVG alike; at about 3.5x the strokes
+  stay one pixel wide (a magnified fit would be 3–4 px and soft); just before the settle they
+  are visibly blotchier. A fullscreen round trip while zoomed keeps the detail crisp.
+- **Corpus tests on Windows** (`the_corpus_draws` / `the_corpus_meshes`, release): DXF 10/10,
+  p50 2.8 ms, p95 6.9 ms, max 17.3 ms at 1600 x 1200; STEP 6/6, 19–129 ms, 18k–74k triangles,
+  millimetres. The exe is 2.8 MB larger than 0.5.0's.
+- **Corrections:** the STEP entry's "the writing application becomes the Info panel's
+  Application" isn't visible anywhere yet: `facts.metadata` never leaves pb-mesh (the same gap as
+  #164.1), so neither shell's Details shows it. And the build now prints a future-incompat
+  warning for `proc-macro-error2`, reached only through monstertruck's STEP parser
+  (`step-p21-derive`); harmless today, worth a look if a toolchain bump turns it into an error.
+- **Not verified:** the Open With entries for `.step`, `.stp` and `.dxf` (the install hook writes
+  them, so check after the next release installs); Linux at runtime; STEP files from Fusion,
+  SolidWorks or Inventor by name. Testing note: injected wheel notches arrive reversed on this
+  box, so wheel *direction* was judged by the core's code, not by these runs.
+
 ### 2026-12-01 (later) — DXF drawings, task #169 (Mac session)
 
 Not 3D, but CAD and asked for in the same breath ("dwg and DXF?"), so recorded here. The owner is
