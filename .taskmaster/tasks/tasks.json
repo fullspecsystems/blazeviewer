@@ -1264,6 +1264,54 @@
         "testStrategy": "A core test that opens a single file, lets the scan land, navigates N items away and resizes A->B->A, asserting the presented item each time (the mock renderer recording held vs ring vs stash). Then the owner's by-hand check on the machine that showed it.",
         "updatedAt": "2026-12-02",
         "subtasks": []
+      },
+      {
+        "id": 171,
+        "title": "OpenSCAD designs (.scad): built by the user's OpenSCAD, shown as 3D models",
+        "description": "Owner request 2026-12-02 ('if it's reasonably easy'). A .scad is a program plus a CSG kernel, so a native reader was not the easy route; the user's installed OpenSCAD is. pb-decode::scad runs it headless (source on stdin, OFF on stdout, in the design's folder so includes resolve), pb-mesh::off reads the OFF (colours kept, concave faces ear-clipped), and the result is an ordinary model: still, live 3D view, Export. Adds nothing to the download. .scad is listed only where OpenSCAD is found. Verified on the owner's 19 kettle designs (11 built in 0.2-1.4 s, 4 parameter libraries say they make no shapes, 2 show the owner's own failing assert).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          151
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "OFF reader in pb-mesh (OpenSCAD's dialect, colours, ear clipping)",
+            "description": "pb_mesh::parse_off; ModelFormat::Off, never listed as a file type. OpenSCAD's default yellow (#f9d72c) reads as uncoloured.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Run OpenSCAD headless: find it, build in the design's folder, keep builds in RAM",
+            "description": "pb-decode::scad: PB_OPENSCAD, then the platform's install places, then PATH. One build at a time, 60 s cap, 8 builds / 256 MB kept, dropped at teardown. OpenSCAD's first ERROR line (or 'makes no shapes') becomes the failure reason.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "App wiring: decode under the path, live view and Export through load_model, picker lists",
+            "description": "engine::decode_name at every decode of an item's bytes; live_model::prepare uses pb_decode::load_model. No Mac document type or Windows Open With: OpenSCAD declares no UTI, and claiming .scad could disturb OpenSCAD's own double-click.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Draw translucent colours (OpenSCAD's color(c, alpha))",
+            "description": "OFF carries alpha (e.g. 76 for 0.3); the owner's kettle designs use it for the glass. Needs alpha in pb_mesh::Model, a blended back-to-front pass in CpuRasterizer, and a second, depth-write-off blended pipeline in pb-render::mesh.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Verify on Windows and Linux",
+            "description": "Not run: openscad.exe as a GUI-subsystem binary writing to piped stdout (CREATE_NO_WINDOW set), the Program Files search, and the flatpak/snap paths.",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Maybe: a Settings path for OpenSCAD, and noticing an install without a restart",
+            "description": "Today the search runs once per process; PB_OPENSCAD is the only override.",
+            "status": "deferred"
+          }
+        ]
       }
     ],
     "metadata": {

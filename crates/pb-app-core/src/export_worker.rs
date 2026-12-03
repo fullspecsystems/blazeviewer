@@ -212,15 +212,16 @@ fn run_stages(job: &ExportJob, t: &mut ExportTimings) -> Result<ExportOutcome, S
             t.read = s.elapsed();
 
             let s = Instant::now();
-            let src =
-                pb_decode::decode_named_bytes_for_export(&job.name, &bytes).map_err(
-                    |e| match e {
-                        pb_decode::ExportDecodeError::Refused(why) => why.to_string(),
-                        pb_decode::ExportDecodeError::Decode(e) => {
-                            format!("couldn't decode the image ({e})")
-                        }
-                    },
-                )?;
+            let src = pb_decode::decode_named_bytes_for_export(
+                &crate::engine::decode_name(&job.name, job.source_path.as_deref()),
+                &bytes,
+            )
+            .map_err(|e| match e {
+                pb_decode::ExportDecodeError::Refused(why) => why.to_string(),
+                pb_decode::ExportDecodeError::Decode(e) => {
+                    format!("couldn't decode the image ({e})")
+                }
+            })?;
             // What the file carries that the export may copy (allowlisted in `prepare`).
             let meta = pb_decode::read_export_metadata(&bytes);
             drop(bytes);

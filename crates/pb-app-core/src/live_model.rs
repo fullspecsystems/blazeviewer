@@ -18,7 +18,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pb_mesh::{LiveView, ModelFormat};
+use pb_mesh::LiveView;
 use pb_render::MeshVertex;
 use pb_source::ItemSource;
 
@@ -262,10 +262,13 @@ impl LiveModel {
     }
 }
 
-/// The model format of `name` (a file name or archive entry name), if it is one.
-pub fn model_format(name: &str) -> Option<ModelFormat> {
-    let ext = std::path::Path::new(name).extension()?.to_str()?;
-    ModelFormat::from_extension(ext)
+/// Whether `name` (a file name or archive entry name) is a 3D model, an OpenSCAD design
+/// (task #171) included.
+pub fn is_model_name(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(pb_decode::is_model_extension)
 }
 
 /// The worker's job: read `item`'s bytes, parse, frame, and build the GPU soup. Checks
@@ -275,7 +278,9 @@ pub fn prepare(
     item: usize,
     cancel: &AtomicBool,
 ) -> Result<Prepared, String> {
-    let format = model_format(source.name(item)).ok_or("not a 3D model")?;
+    if !is_model_name(source.name(item)) {
+        return Err("not a 3D model".into());
+    }
     let bytes = source.bytes(item).map_err(|e| format!("read error: {e}"))?;
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".into());
@@ -284,12 +289,14 @@ pub fn prepare(
         max_triangles: LIVE_MAX_TRIANGLES,
         ..pb_mesh::Limits::default()
     };
-    // Parse under catch_unwind like every other decode: the bytes are hostile input.
+    // Parse under catch_unwind like every other decode: the bytes are hostile input. A design
+    // is built by OpenSCAD, usually already built for its still, so this reuses that build.
+    let name = crate::engine::item_decode_name(source, item);
     let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pb_mesh::parse(format, &bytes, &limits)
+        pb_decode::load_model(&name, &bytes, &limits)
     }))
     .map_err(|_| "parser panicked".to_string())?
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| crate::engine::clean_decode_reason(&e))?;
     drop(bytes);
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".into());
@@ -311,11 +318,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_format_reads_the_name() {
-        assert_eq!(model_format("a/b/part.STL"), Some(ModelFormat::Stl));
-        assert_eq!(model_format("plate.gcode.3mf"), Some(ModelFormat::ThreeMf));
-        assert_eq!(model_format("photo.jpg"), None);
-        assert_eq!(model_format("noext"), None);
+    fn is_model_name_reads_the_extension() {
+        assert!(is_model_name("a/b/part.STL"));
+        assert!(is_model_name("plate.gcode.3mf"));
+        assert!(is_model_name("bracket.scad"));
+        assert!(!is_model_name("photo.jpg"));
+        assert!(!is_model_name("noext"));
     }
 
     #[test]
@@ -425,12 +433,47 @@ mod tests {
         assert!((vx - THROW_MAX_SPEED).abs() < 1.0);
     }
 
+    /// An OpenSCAD design on disk prepares for the live view, built in its folder so its
+    /// `use <…>` resolves (task #171). Skipped where OpenSCAD isn't installed, as on CI.
+    #[test]
+    fn a_design_on_disk_prepares_with_its_includes() {
+        if pb_decode::openscad().is_none() {
+            eprintln!("OpenSCAD not installed: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("pb-live-scad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("parts.scad"), "module peg() cube([2, 2, 8]);\n").unwrap();
+        let design = dir.join("design.scad");
+        std::fs::write(
+            &design,
+            "use <parts.scad>\ncube(10);\ntranslate([15, 0, 0]) peg();\n",
+        )
+        .unwrap();
+        let source = pb_source::FsSource::new(vec![design]);
+        let prepared = prepare(&source, 0, &AtomicBool::new(false)).expect("prepares");
+        let max_x = prepared
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::MIN, f32::max);
+        assert!(
+            (max_x - 17.0).abs() < 0.01,
+            "the included peg is built: {max_x}"
+        );
+        assert!(
+            prepared.vertices.iter().all(|v| v.color[3] == 0),
+            "uncoloured: drawn in the model colour"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn holds_other_than_tracks_item_and_generation() {
         let mut m = LiveModel::default();
         assert!(!m.holds_other_than(Some(3), 1));
         let cube = pb_mesh::parse(
-            ModelFormat::Stl,
+            pb_mesh::ModelFormat::Stl,
             b"solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n",
             &pb_mesh::Limits::default(),
         )

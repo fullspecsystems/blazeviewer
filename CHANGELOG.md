@@ -21,6 +21,11 @@ with any pre-release suffix carried only by the tag.
   drawing's own fonts, and Chinese, Japanese and Korean text isn't shown yet.
 - **Zoomed SVG and DXF files stay sharp.** When you stop zooming or panning, the part on
   screen is redrawn at full sharpness instead of staying an enlarged copy of the picture.
+- **OpenSCAD designs.** If OpenSCAD is installed, `.scad` files show up with your other 3D
+  models, built by your own copy of OpenSCAD, and you can turn, zoom and spin them. Colors set
+  with `color()` are kept, and files a design includes are found when they sit beside it on
+  disk. Transparent colors are drawn solid for now. If a design stops on an error, the error
+  is shown in its place.
 
 ### Changed
 

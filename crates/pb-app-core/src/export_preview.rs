@@ -669,8 +669,10 @@ fn decode_source(
                 .source
                 .bytes(req.item)
                 .map_err(|e| format!("couldn't read the image ({e})"))?;
-            let src = pb_decode::decode_named_bytes_for_export(&req.key.source.name, &bytes)
-                .map_err(|e| match e {
+            let name =
+                crate::engine::decode_name(&req.key.source.name, req.key.source.path.as_deref());
+            let src =
+                pb_decode::decode_named_bytes_for_export(&name, &bytes).map_err(|e| match e {
                     pb_decode::ExportDecodeError::Refused(why) => why.to_string(),
                     pb_decode::ExportDecodeError::Decode(e) => {
                         format!("couldn't decode the image ({e})")

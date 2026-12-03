@@ -161,6 +161,11 @@ fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDe
         let img = crate::dxf::decode(&full_res(bytes))?;
         return Ok(from_decoded(img, "dxf"));
     }
+    // An OpenSCAD design the user hasn't turned: its still at the nominal size, as for a model.
+    if ext == "scad" {
+        let img = crate::scad::decode(name, &full_res(bytes))?;
+        return Ok(from_decoded(img, "openscad"));
+    }
     // A 3D model the user hasn't turned: the still at its nominal size, as Copy takes it and
     // the panel sizes it, routed by name like the display decode. (A turned one never comes
     // here: its view is captured as a frame.)

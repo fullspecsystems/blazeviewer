@@ -196,7 +196,13 @@ pub fn capture(
             let bytes = source
                 .bytes(item)
                 .map_err(|e| DecodeError::Corrupt(format!("read: {e}")))?;
-            pb_decode::decode_model_view(source.name(item), &bytes, frame, *width, *height)
+            pb_decode::decode_model_view(
+                &crate::engine::item_decode_name(source, item),
+                &bytes,
+                frame,
+                *width,
+                *height,
+            )
         }
     }
 }

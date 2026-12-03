@@ -393,6 +393,33 @@ Owner: "when the zoom settles, redraw the new view".
 - **Not verified:** Windows and Linux at runtime (Open With registers a new `<APP_IDENT>.Drawing`
   ProgId; drawing is shared code). Known gaps are #169.4.
 
+### 2026-12-02 — OpenSCAD designs, #171 (Mac session)
+
+Owner: "Is it also possible to add scad file support (OpenSCAD)? If it's reasonably easy, go
+ahead and do it."
+
+- **Route chosen: the user's own OpenSCAD.** A native reader means an OpenSCAD interpreter plus
+  a robust CSG kernel (Manifold-class booleans, hull, minkowski, offset, text), and real designs
+  lean on libraries like BOSL2: not "reasonably easy". The owner has OpenSCAD 2026.10.11 (the
+  Homebrew `openscad@snapshot` cask, `/Applications/OpenSCAD.app`), whose CLI builds with
+  Manifold by default. `pb-decode::scad` runs `openscad --export-format off -o - -` with the
+  source on stdin, in the design's folder. **3MF can't be used:** written to a pipe (`-o -` or
+  `/dev/stdout`) it comes out with no central directory. OFF carries per-face colour and alpha.
+- **Privacy:** no temp files either way; a `find -newer` over OpenSCAD's support, prefs and
+  cache folders after 19 builds found nothing written. Builds are RAM-only (8 / 256 MB) and
+  dropped at the winit teardown.
+- **Verified:** pb-mesh 74 (8 OFF tests incl. ear clipping and a proptest), pb-decode 352 (incl.
+  a real build with `use <>`, colour, an assert, a library and a 0.5 s runaway kill — skipped
+  where OpenSCAD is absent), pb-app-core 1219 (decode_name; the live view prepares a design with
+  its include), pb-render 84, pb-mac-ffi 40; clippy; Windows clippy cross-check. The owner's 19
+  designs: 11 build (0.18–1.4 s at 1600×1200), 4 parameter files say they make no shapes,
+  kettle-mount / housing-concepts show the owner's own failing `assert` (line 798). Four
+  compared by eye against OpenSCAD's `--render` PNGs: same shapes and colours.
+- **Not verified:** the app itself (screen locked again); Windows (`openscad.exe` is
+  GUI-subsystem: does piped stdout work with CREATE_NO_WINDOW?) and Linux (flatpak) at runtime.
+- **Known gap:** translucent `color(c, a)` draws solid (the kettle glass hides the water) —
+  #171.4.
+
 ### 2026-12-01 — STEP files (`.step` / `.stp`) through monstertruck (Mac session)
 
 Owner asked "Can we also add support for .step files?". #154.7's research verdict, then the build.

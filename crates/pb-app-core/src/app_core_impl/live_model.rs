@@ -499,7 +499,7 @@ fn is_model_item(source: &dyn ItemSource, item: usize) -> bool {
     matches!(
         crate::video::item_kind(source, item),
         crate::video::LibraryItemKind::Image
-    ) && live_model::model_format(source.name(item)).is_some()
+    ) && live_model::is_model_name(source.name(item))
 }
 
 #[cfg(test)]

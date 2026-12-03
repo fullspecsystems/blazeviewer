@@ -3793,6 +3793,8 @@ impl App {
         // teardown. Explicit, not just `Drop`, so it's auditable here with the other RAM
         // caches — and so it holds even if the process later exits without unwinding.
         self.core.clear_archive_passwords();
+        // OpenSCAD builds (task #171) are derived from the designs viewed: dropped like the rest.
+        pb_decode::forget_openscad_renders();
         // A confirmed export gets a bounded chance to land rather than vanish (task #89, F11).
         self.core
             .finish_exports_for_exit(std::time::Duration::from_secs(4));
@@ -5175,8 +5177,9 @@ fn scan_images(dir: &Path, recursive: bool) -> Vec<PathBuf> {
 const IMAGE_FILTER_EXTS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "tif", "tiff", "webp", "tga", "qoi", "jxl",
     "svg", "svgz", "heic", "heif", "avif", "hdr", "exr", "arw", "nef", "cr2", "cr3", "dng", "raf",
-    "rw2", "orf", "srw", "pef", "raw", // 3D models, rendered to a still (task #151)
-    "stl", "obj", "3mf", "step", "stp", // 2D CAD drawings (task #169)
+    "rw2", "orf", "srw", "pef", "raw", // 3D models, rendered to a still (task #151); OpenSCAD
+    // designs, built by the user's OpenSCAD (task #171)
+    "stl", "obj", "3mf", "step", "stp", "scad", // 2D CAD drawings (task #169)
     "dxf",
 ];
 

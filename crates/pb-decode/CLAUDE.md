@@ -85,6 +85,16 @@ pragmatic crate choices differ from the table above and are the current baseline
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its
   rounded pixel size, DXF re-centres on it), so a redraw lands exactly where magnifying would.
+- **OpenSCAD** (`scad.rs`, task #171): a `.scad` design is built by the **user's installed
+  OpenSCAD**, run headless with the source on stdin and OFF on stdout (`pb_mesh::parse_off`), then
+  drawn like any model. OFF because OpenSCAD's 3MF comes out truncated through a pipe; OFF keeps
+  `color()` per face (and alpha, which we don't draw yet). It runs in the design's folder so
+  `include`/`use` resolve: callers decode a design under its **path**
+  (`pb_app_core::engine::decode_name`), and `load_model` is the one way any caller turns a model
+  item into a mesh, so the still, live view and Export share one RAM-kept build. One build at a
+  time, 60 s cap, nothing written to disk. `.scad` is a supported extension only where OpenSCAD
+  is found (`PB_OPENSCAD` overrides the search). Corpus check: `PB_SCAD_CORPUS=<dir>
+  PB_SCAD_OUT=<dir> cargo test --release -p pb-decode the_corpus_builds -- --ignored --nocapture`.
 - **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
   `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.
 

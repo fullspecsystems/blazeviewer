@@ -2999,7 +2999,9 @@ final class CoreModel {
                 "mts", "m2ts", "3gp", "3g2",
                 // 3D models, rendered to a still (#151). `3mf` and `step` resolve to whichever
                 // app's UTI owns them on this Mac (Bambu Studio's, or our imported one).
-                "stl", "obj", "3mf", "step", "stp",
+                // OpenSCAD designs (#171) are built by the user's OpenSCAD; it declares no
+                // UTI, so `scad` resolves to a dynamic one, which filters just the same.
+                "stl", "obj", "3mf", "step", "stp", "scad",
                 // 2D CAD drawings (#169). `dxf` resolves to LibreOffice's UTI where it's
                 // installed, else to our imported one.
                 "dxf",

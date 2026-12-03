@@ -132,7 +132,10 @@ mod vector;
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through pb-mesh.
 mod model;
-pub use model::{decode_model_view, look_generation, model_color, set_model_color};
+pub use model::{decode_model_view, load_model, look_generation, model_color, set_model_color};
+// OpenSCAD designs (task #171): built by the user's own OpenSCAD, then drawn as a model.
+mod scad;
+pub use scad::{forget_renders as forget_openscad_renders, openscad};
 // Video playback frame contract (task #79 phase 0): the VideoFrame/VideoColorInfo
 // types every platform video producer emits. Pure data — producers come later.
 mod psd;
@@ -763,6 +766,11 @@ fn decode_named_bytes_inner(
     if ext == "dxf" {
         return dxf::decode(&req);
     }
+    // OpenSCAD designs (task #171): a program, built by the user's OpenSCAD into a model.
+    // `name` may be the design's path, so its includes resolve in its folder.
+    if ext == "scad" {
+        return scad::decode(name, &req);
+    }
     // 3D models (task #151): parsed + rendered to a still by `pb-mesh`. A 3MF is a ZIP and
     // STL/OBJ are arbitrary bytes, so these can only ever be routed by name.
     if let Some(format) = pb_mesh::ModelFormat::from_extension(&ext) {
@@ -779,7 +787,7 @@ fn decode_named_bytes_inner(
 /// The lowercased extension (no dot) of a file name or path, or `""` if none.
 /// Uses `Path` so only the last path component's extension counts (e.g. a ZIP
 /// entry name like `trip/day1/IMG.TGA` → `tga`).
-fn ext_of(name: &str) -> String {
+pub(crate) fn ext_of(name: &str) -> String {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -876,6 +884,11 @@ pub fn is_supported_extension(ext: &str) -> bool {
     if BASE.contains(&e.as_str()) {
         return true;
     }
+    // OpenSCAD designs (task #171), only where OpenSCAD is installed to build them: otherwise a
+    // folder's designs stay out of the deck instead of showing as errors.
+    if e == "scad" {
+        return scad::available();
+    }
     // AVIF/HEIC are decoded via the OS codecs: WIC on Windows, Image I/O on macOS.
     #[cfg(any(windows, target_os = "macos"))]
     if matches!(e.as_str(), "avif" | "heic" | "heif" | "hif") {
@@ -901,7 +914,7 @@ pub fn is_supported_extension(ext: &str) -> bool {
 /// like images, but are rendered per viewport like an SVG, so there is no fixed "original"
 /// to decode at full resolution — `AppCore::full_res_eligible` asks this.
 pub fn is_model_extension(ext: &str) -> bool {
-    pb_mesh::ModelFormat::from_extension(ext).is_some()
+    pb_mesh::ModelFormat::from_extension(ext).is_some() || ext.eq_ignore_ascii_case("scad")
 }
 
 #[cfg(test)]

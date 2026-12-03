@@ -694,7 +694,12 @@ pub fn decode_item_for(
                 }
                 // No embedded thumb: decode the already-read bytes to the thumb
                 // box (preview-friendly) rather than re-reading via decode_item.
-                return decode_named_bytes(source.name(item), &bytes, fit, allow_preview);
+                return decode_named_bytes(
+                    &item_decode_name(source, item),
+                    &bytes,
+                    fit,
+                    allow_preview,
+                );
             }
         }
     }
@@ -866,7 +871,7 @@ pub fn decode_item_cancellable(
         .map_err(|e| DecodeError::Corrupt(format!("read error: {e}")))?;
     let read_ms = t_read.map(|t| t.elapsed());
     let t_dec = perf.then(Instant::now);
-    let mut img = decode_named_bytes(source.name(item), &bytes, fit, allow_preview)?;
+    let mut img = decode_named_bytes(&item_decode_name(source, item), &bytes, fit, allow_preview)?;
     if let (Some(r), Some(t)) = (read_ms, t_dec) {
         eprintln!(
             "[perf] item {item}: read {} KB in {} ms, decode in {} ms",
@@ -1189,6 +1194,24 @@ pub fn scale_alpha(rgba: &[u8], factor: f32) -> Vec<u8> {
     out
 }
 
+/// The name to decode an item under: its `name`, except an OpenSCAD design on disk (task #171),
+/// which goes under its `path` so OpenSCAD builds it in its folder and its `include`s resolve.
+/// Every decode of an item's bytes uses this, so they all agree on one build of a design.
+pub fn decode_name<'a>(name: &'a str, path: Option<&'a Path>) -> std::borrow::Cow<'a, str> {
+    let scad = Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("scad"));
+    match path {
+        Some(path) if scad => path.to_string_lossy(),
+        _ => std::borrow::Cow::Borrowed(name),
+    }
+}
+
+/// [`decode_name`] for `item` of `source`.
+pub fn item_decode_name(source: &dyn ItemSource, item: usize) -> std::borrow::Cow<'_, str> {
+    decode_name(source.name(item), source.path(item))
+}
+
 /// The file name of a path-like source name (strips any directory prefix).
 pub fn file_name_of(name: &str) -> String {
     Path::new(name)
@@ -1416,6 +1439,30 @@ mod tests {
 
     /// The hold-to-zoom/pan ease-in (#67): 0 at press, 1 at the ramp end, and a
     /// quadratic middle (a tap barely moves) — clamped past the ramp, monotonic.
+    #[test]
+    fn a_design_on_disk_decodes_under_its_path() {
+        let path = Path::new("/projects/kettle/cap.scad");
+        assert_eq!(
+            decode_name("cap.scad", Some(path)),
+            "/projects/kettle/cap.scad"
+        );
+        assert_eq!(
+            decode_name("Cap.SCAD", Some(path)),
+            "/projects/kettle/cap.scad"
+        );
+        assert_eq!(
+            decode_name("parts/cap.scad", None),
+            "parts/cap.scad",
+            "an archive entry"
+        );
+        let photo = Path::new("/photos/a.jpg");
+        assert_eq!(
+            decode_name("a.jpg", Some(photo)),
+            "a.jpg",
+            "everything else: its name"
+        );
+    }
+
     #[test]
     fn hold_ramp_eases_in_quadratically() {
         assert_eq!(hold_ramp(0.0, 0.9), 0.0);

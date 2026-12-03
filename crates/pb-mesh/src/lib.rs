@@ -15,6 +15,7 @@
 mod camera;
 pub mod live;
 mod obj;
+mod off;
 pub mod raster;
 mod step;
 mod stl;
@@ -36,6 +37,10 @@ pub enum ModelFormat {
     ThreeMf,
     /// ISO 10303-21 CAD exchange (`.step` / `.stp`), tessellated on the way in.
     Step,
+    /// Object File Format: what OpenSCAD writes for a `.scad` design (task #171). Never a file
+    /// the viewer lists, so [`ModelFormat::from_extension`] doesn't name it; read with
+    /// [`parse_off`].
+    Off,
 }
 
 impl ModelFormat {
@@ -61,6 +66,7 @@ impl ModelFormat {
             ModelFormat::Obj => "OBJ",
             ModelFormat::ThreeMf => "3MF",
             ModelFormat::Step => "STEP",
+            ModelFormat::Off => "OFF",
         }
     }
 }
@@ -274,9 +280,16 @@ pub fn parse(format: ModelFormat, bytes: &[u8], limits: &Limits) -> Result<Model
         ModelFormat::Obj => obj::parse(bytes, limits)?,
         ModelFormat::ThreeMf => threemf::parse(bytes, limits)?,
         ModelFormat::Step => step::parse(bytes, limits)?,
+        ModelFormat::Off => off::parse(bytes, limits)?,
     };
     model.sanitize();
     Ok(model)
+}
+
+/// Parse OFF text, as OpenSCAD writes it (task #171): the same as
+/// `parse(ModelFormat::Off, …)`, named for callers that have OpenSCAD's output in hand.
+pub fn parse_off(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
+    parse(ModelFormat::Off, bytes, limits)
 }
 
 /// A 3MF's embedded thumbnail without parsing its meshes: the picture to show when the mesh

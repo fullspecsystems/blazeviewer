@@ -13,7 +13,9 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use pb_mesh::{CpuRasterizer, Limits, MeshError, MeshRasterizer, ModelFormat, RenderOptions};
+use pb_mesh::{
+    CpuRasterizer, Limits, MeshError, MeshRasterizer, Model, ModelFormat, RenderOptions,
+};
 
 use crate::{common, DecodeError, DecodeRequest, DecodedImage, FitBox};
 
@@ -79,7 +81,16 @@ pub(crate) fn decode_model(
             };
         }
     };
-    let (w, h) = req.fit.map_or((NOMINAL_EDGE, NOMINAL_EDGE), |f| {
+    render_still(model, codec, req.fit)
+}
+
+/// A parsed model as a still at `fit` (or its nominal size), in the current model colour.
+pub(crate) fn render_still(
+    model: Model,
+    codec: &'static str,
+    fit: Option<FitBox>,
+) -> Result<DecodedImage, DecodeError> {
+    let (w, h) = fit.map_or((NOMINAL_EDGE, NOMINAL_EDGE), |f| {
         (f.max_width, f.max_height)
     });
     let opts = RenderOptions {
@@ -112,13 +123,7 @@ pub fn decode_model_view(
     width: u32,
     height: u32,
 ) -> Result<DecodedImage, DecodeError> {
-    let format = std::path::Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(ModelFormat::from_extension)
-        .ok_or(DecodeError::Unsupported)?;
-    let model = pb_mesh::parse(format, bytes, &Limits::default())
-        .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
+    let model = load_model(name, bytes, &Limits::default())?;
     let view = CpuRasterizer
         .render_view(&model, frame, width, height, model_color())
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
@@ -127,10 +132,33 @@ pub fn decode_model_view(
         view.width,
         view.height,
         None,
-        format.codec_name(),
+        codec_of(name, &model),
         None,
         false,
     )
+}
+
+/// The model in a model file, whatever it is: parsed by pb-mesh, or for an OpenSCAD design
+/// (task #171), built by the user's OpenSCAD first. `name` picks the format by its extension;
+/// for a design on disk it should be the file's path, so OpenSCAD builds it in its folder
+/// (see [`crate::scad`]). Everything that turns a model item into a mesh goes through here, so
+/// a design is built once and every view of it agrees.
+pub fn load_model(name: &str, bytes: &[u8], limits: &Limits) -> Result<Model, DecodeError> {
+    let ext = crate::ext_of(name);
+    if ext == "scad" {
+        return crate::scad::load(name, bytes, limits);
+    }
+    let format = ModelFormat::from_extension(&ext).ok_or(DecodeError::Unsupported)?;
+    pb_mesh::parse(format, bytes, limits).map_err(|e| DecodeError::Corrupt(e.to_string()))
+}
+
+/// The codec the Info panel names for a model loaded from `name`.
+fn codec_of(name: &str, model: &Model) -> &'static str {
+    if crate::ext_of(name) == "scad" {
+        crate::scad::CODEC
+    } else {
+        model.format.codec_name()
+    }
 }
 
 /// The embedded slicer thumbnail (PNG or JPEG), content-sniffed through the ordinary image
