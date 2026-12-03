@@ -331,6 +331,16 @@ port it.
 
 ## Handoff
 
+### 2026-12-02 (late) — 3e98103b's live-view refresh, verified on Windows (Windows session)
+
+Release build of `3e98103b`, OpenSCAD 2026.11.30 via `PB_OPENSCAD`, a private test copy. The
+turned-view refresh this session reported now holds: turned and tilted to look up at the
+underside, then the design edited, the rebuilt model appears at that same camera (not the
+still's framing), and a nudge afterwards doesn't jump. The widened block no longer clips on the
+diagonal. Workspace clippy clean; pb-app-core 1232 and pb-mesh 78 with OpenSCAD present, the
+new `a_refresh_keeps_the_turned_live_view_on_screen` and `a_failed_rebuild_takes_the_live_view_down`
+included. Strike the #171.8 camera gap from the entry below.
+
 ### 2026-12-02 (later still) — the Windows #171.8 live-view findings, fixed (Mac session)
 
 - **Cause confirmed as the Windows session suspected.** Every photo present hides the mesh, and
