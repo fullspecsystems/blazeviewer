@@ -1252,6 +1252,18 @@
             "status": "done"
           }
         ]
+      },
+      {
+        "id": 170,
+        "title": "Toggling fullscreen sometimes shows an earlier photo (maybe the one first opened)",
+        "description": "Owner report 2026-12-02 (Windows session): toggling in or out of fullscreen sometimes shows an image you hadn't looked at for a while, possibly the one first opened in that folder. Intermittent, no reliable repro yet, not investigated. Logged only; the owner asked for no work now.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Leads from a quick read only, unconfirmed:\n1. The renderer's held texture (pb-render gpu.rs `held`; the draw falls back to it through choose_draw_source when the ring has no slot for the item). A photo opened directly is shown through the single-image/held path before its folder's scan lands, which would fit 'the one first opened' if a held frame outlives navigation and a resize draws it.\n2. The #123 geometry-pair Fit stash (capture_fit_stash / try_present_fit_stash in app_core_impl.rs; present_stash in gpu.rs). The core's mirror checks item, content_gen, fit box, top inset and rotation before presenting, so a wrong picture there would need the renderer's slot to disagree with the mirror.\nLever: PB_SHARP_DIAG logs stash presents. Repro idea: open one photo from Explorer (so the folder scans after it), move well away from it, then toggle fullscreen repeatedly. The renderer is shared, so check whether the Mac shows it too.",
+        "testStrategy": "A core test that opens a single file, lets the scan land, navigates N items away and resizes A->B->A, asserting the presented item each time (the mock renderer recording held vs ring vs stash). Then the owner's by-hand check on the machine that showed it.",
+        "updatedAt": "2026-12-02",
+        "subtasks": []
       }
     ],
     "metadata": {
