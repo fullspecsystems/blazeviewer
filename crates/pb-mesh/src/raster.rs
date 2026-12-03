@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 use crate::camera::{cross, dot, sub, Camera};
 use crate::live::LiveFrame;
-use crate::{MeshError, Model, DEFAULT_COLOR};
+use crate::{MeshError, Model, Palette};
 
 /// Fraction of the picture the silhouette fills along its limiting axis (the rest is margin).
 /// Shared with the live view, which must frame the model exactly as the still did.
@@ -98,9 +98,9 @@ pub struct RenderOptions {
     /// Supersample 2×2 only while the supersampled buffer stays within this many pixels. Each
     /// sample costs 8 bytes (colour + depth), so the default bounds a render's scratch at 64 MB.
     pub max_supersampled_pixels: u64,
-    /// The colour (sRGB) of a model whose file colours nothing: the viewer's model colour
-    /// setting. A file's own colours always win.
-    pub base_color: [u8; 3],
+    /// The colours (sRGB) of faces the file leaves uncoloured, and of an OpenSCAD design's cut
+    /// faces: the viewer's settings. A file's own colours always win.
+    pub palette: Palette,
 }
 
 impl RenderOptions {
@@ -109,7 +109,7 @@ impl RenderOptions {
             max_width,
             max_height,
             max_supersampled_pixels: 8_000_000,
-            base_color: DEFAULT_COLOR,
+            palette: Palette::default(),
         }
     }
 }
@@ -177,7 +177,7 @@ impl MeshRasterizer for CpuRasterizer {
             key,
             fill,
         };
-        draw(model, &mut target, opts.base_color, lights, |i| {
+        draw(model, &mut target, opts.palette, lights, |i| {
             Some(to_screen(proj[i as usize]))
         });
 
@@ -210,9 +210,9 @@ impl CpuRasterizer {
         frame: &LiveFrame,
         width: u32,
         height: u32,
-        base_color: [u8; 3],
+        palette: impl Into<Palette>,
     ) -> Result<Rendered, MeshError> {
-        render_view_banded(model, frame, width, height, base_color, VIEW_BAND_SAMPLES)
+        render_view_banded(model, frame, width, height, palette, VIEW_BAND_SAMPLES)
     }
 }
 
@@ -222,9 +222,10 @@ pub(crate) fn render_view_banded(
     frame: &LiveFrame,
     width: u32,
     height: u32,
-    base_color: [u8; 3],
+    palette: impl Into<Palette>,
     band_samples: usize,
 ) -> Result<Rendered, MeshError> {
+    let palette = palette.into();
     if model.triangles.is_empty() {
         return Err(MeshError::Empty);
     }
@@ -258,7 +259,7 @@ pub(crate) fn render_view_banded(
         let rows = band_rows.min(rh - top);
         let mut target = Target::new(rw, rows);
         let shift = top as f32;
-        draw(model, &mut target, base_color, lights, |i| {
+        draw(model, &mut target, palette, lights, |i| {
             screen[i as usize].map(|v| Vtx {
                 y: v.y - shift,
                 ..v
@@ -287,7 +288,7 @@ struct Lights {
 fn draw(
     model: &Model,
     target: &mut Target,
-    base_color: [u8; 3],
+    palette: Palette,
     lights: Lights,
     vtx: impl Fn(u32) -> Option<Vtx>,
 ) {
@@ -305,7 +306,7 @@ fn draw(
         if dot(n, sub(lights.eye, a)) < 0.0 {
             n = [-n[0], -n[1], -n[2]];
         }
-        let base = model.triangle_colors.as_ref().map_or(base_color, |c| c[ti]);
+        let base = palette.color(model.paint(model.triangle_colors.as_ref().map(|c| c[ti])));
         let rgba = shade(base, n, lights.key, lights.fill);
         target.triangle(pa, pb, pc, rgba);
     }
@@ -565,7 +566,7 @@ mod tests {
     #[test]
     fn an_uncoloured_model_takes_the_viewers_colour_but_file_colours_win() {
         let mut opts = RenderOptions::fit(128, 128);
-        opts.base_color = [30, 30, 220];
+        opts.palette.model = [30, 30, 220];
         let mut m = cube();
         let r = CpuRasterizer.render(&m, &opts).unwrap();
         let c = px(&r, r.width / 2, r.height / 2);
@@ -574,6 +575,41 @@ mod tests {
         let r = CpuRasterizer.render(&m, &opts).unwrap();
         let c = px(&r, r.width / 2, r.height / 2);
         assert!(c[0] > c[2] * 2, "the file's red wins: {c:?}");
+    }
+
+    /// The centre pixel of `m` drawn with a blue model colour and a red cut-face colour.
+    fn centre_with_settings(m: &Model) -> [u8; 4] {
+        let mut opts = RenderOptions::fit(128, 128);
+        opts.palette = Palette {
+            model: [30, 30, 220],
+            cut: [220, 30, 30],
+        };
+        let r = CpuRasterizer.render(m, &opts).unwrap();
+        px(&r, r.width / 2, r.height / 2)
+    }
+
+    #[test]
+    fn uncoloured_faces_of_a_partly_coloured_model_take_the_viewers_colour() {
+        let mut m = cube();
+        m.triangle_colors = Some(vec![crate::DEFAULT_COLOR; m.triangles.len()]);
+        let c = centre_with_settings(&m);
+        assert!(c[2] > c[0] * 2 && c[2] > c[1] * 2, "blue dominates: {c:?}");
+    }
+
+    #[test]
+    fn an_openscad_designs_cut_faces_take_the_cut_colour_setting() {
+        let mut m = cube();
+        m.format = ModelFormat::Off;
+        m.triangle_colors = Some(vec![crate::OPENSCAD_CUT_COLOR; m.triangles.len()]);
+        let c = centre_with_settings(&m);
+        assert!(
+            c[0] > c[1] * 2 && c[0] > c[2] * 2,
+            "the cut colour's red: {c:?}"
+        );
+        // The same green in any other format is just a colour the file chose.
+        m.format = ModelFormat::Stl;
+        let c = centre_with_settings(&m);
+        assert!(c[1] > c[0] && c[1] > c[2], "the file's green: {c:?}");
     }
 
     #[test]

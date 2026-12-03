@@ -43,6 +43,7 @@ impl AppCore {
         // The 3D model colour rides along (task #153): it is appearance too, and this runs when
         // the renderer stands up on both shells, before any model is decoded.
         pb_decode::set_model_color(self.settings.model_color);
+        pb_decode::set_model_cut_color(self.settings.model_cut_color);
         if dark != self.hud_dark {
             self.hud_dark = dark;
             // Pie / scan card / info panel / tree / open hint all re-rasterize with the

@@ -13,7 +13,9 @@ use crate::{Limits, MeshError, Model, ModelFormat, DEFAULT_COLOR};
 
 /// What OpenSCAD colours the parts a coloured design leaves uncoloured: its default scheme's
 /// yellow, `#f9d72c`. Read as uncoloured, so those parts draw as any format's uncoloured parts
-/// do, and a design with no other colour takes the viewer's model colour.
+/// do, and a design with no other colour takes the viewer's model colour. Its green for cut
+/// faces ([`crate::OPENSCAD_CUT_COLOR`]) is kept as read; [`Model::paint`] turns it into the
+/// viewer's cut-face colour at draw time.
 const OPENSCAD_UNCOLORED: [u8; 3] = [0xf9, 0xd7, 0x2c];
 
 /// Past this many corners a concave face is fanned instead of ear-clipped: clipping is

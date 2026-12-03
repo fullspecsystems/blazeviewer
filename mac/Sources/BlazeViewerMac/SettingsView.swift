@@ -301,6 +301,12 @@ struct SettingsView: View {
                 ColorPicker(
                     "3D model color", selection: $draft.modelColor, supportsOpacity: false
                 )
+                // Task #171: the faces a `difference()` cuts in an OpenSCAD design. Defaults to
+                // OpenSCAD's own green.
+                ColorPicker(
+                    "OpenSCAD cut color", selection: $draft.modelCutColor, supportsOpacity: false
+                )
+                .help("The surfaces a difference() cuts into an OpenSCAD design")
                 labeledSlider(
                     "3D model spin speed", value: $draft.modelSpinRpm, in: 0.25...20, step: 0.25,
                     format: "%g rpm"
@@ -900,6 +906,7 @@ struct SettingsDraft: Equatable {
     var infoOpacity: Double = 60
     var panelOpacity: Double = 92
     var modelColor: Color = Color(red: 200 / 255, green: 204 / 255, blue: 210 / 255)
+    var modelCutColor: Color = Color(red: 157 / 255, green: 203 / 255, blue: 81 / 255)
     var modelSpinRpm: Double = 5
     var startupMode = 2
     var slideshowInterval: Double = 4
@@ -952,6 +959,11 @@ struct SettingsDraft: Equatable {
             green: Double(form.model_color_g) / 255.0,
             blue: Double(form.model_color_b) / 255.0
         )
+        modelCutColor = Color(
+            red: Double(form.model_cut_color_r) / 255.0,
+            green: Double(form.model_cut_color_g) / 255.0,
+            blue: Double(form.model_cut_color_b) / 255.0
+        )
         modelSpinRpm = Double(form.model_spin_rpm)
         startupMode = Int(form.startup_mode)
         slideshowInterval = form.slideshow_interval_secs
@@ -983,6 +995,7 @@ struct SettingsDraft: Equatable {
         let rgb = NSColor(letterbox).usingColorSpace(.sRGB) ?? .black
         let rgbLight = NSColor(letterboxLight).usingColorSpace(.sRGB) ?? .white
         let rgbModel = NSColor(modelColor).usingColorSpace(.sRGB) ?? .gray
+        let rgbCut = NSColor(modelCutColor).usingColorSpace(.sRGB) ?? .green
         return SettingsFormFfi(
             start_speed: Float(startSpeed),
             ramp_secs: Float(rampSecs),
@@ -1011,6 +1024,9 @@ struct SettingsDraft: Equatable {
             model_color_r: UInt8((rgbModel.redComponent * 255).rounded().clamped(0, 255)),
             model_color_g: UInt8((rgbModel.greenComponent * 255).rounded().clamped(0, 255)),
             model_color_b: UInt8((rgbModel.blueComponent * 255).rounded().clamped(0, 255)),
+            model_cut_color_r: UInt8((rgbCut.redComponent * 255).rounded().clamped(0, 255)),
+            model_cut_color_g: UInt8((rgbCut.greenComponent * 255).rounded().clamped(0, 255)),
+            model_cut_color_b: UInt8((rgbCut.blueComponent * 255).rounded().clamped(0, 255)),
             model_spin_rpm: Float(modelSpinRpm.clamped(0.25, 20)),
             startup_mode: UInt8(startupMode),
             slideshow_interval_secs: slideshowInterval,

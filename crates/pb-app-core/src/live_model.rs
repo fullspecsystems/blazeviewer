@@ -305,12 +305,13 @@ pub fn prepare(
         return Err("cancelled".into());
     }
     let view = LiveView::new(&model).ok_or("nothing to draw")?;
-    // Uncoloured corners carry alpha 0: the GPU draws them in the model colour setting, so a
-    // change to it never re-prepares the mesh.
+    // Uncoloured corners and an OpenSCAD design's cut faces carry a flag, not a colour: the GPU
+    // draws them in the colour settings, so a change to either never re-prepares the mesh.
     let vertices = pb_mesh::live::corners(&model)
-        .map(|(pos, c)| MeshVertex {
-            pos,
-            color: c.map_or([0; 4], |[r, g, b]| [r, g, b, 255]),
+        .map(|(pos, c)| match model.paint(c) {
+            pb_mesh::Paint::Model => MeshVertex::uncolored(pos),
+            pb_mesh::Paint::Cut => MeshVertex::cut(pos),
+            pb_mesh::Paint::Rgb(rgb) => MeshVertex::rgb(pos, rgb),
         })
         .collect();
     Ok(Prepared { view, vertices })

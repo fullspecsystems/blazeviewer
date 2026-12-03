@@ -239,6 +239,9 @@ pub struct Settings {
     /// owner decision D3: neutral grey by default, customizable). A 3MF's own filament
     /// colours always win.
     pub model_color: [u8; 3],
+    /// The colour (sRGB) of the faces an OpenSCAD design's `difference()` cuts (task #171).
+    /// Defaults to OpenSCAD's own green, so a design looks as it does in OpenSCAD's preview.
+    pub model_cut_color: [u8; 3],
     /// How fast `P` spins a 3D model, in turns per minute ([`MODEL_SPIN_RPM_MIN`]–
     /// [`MODEL_SPIN_RPM_MAX`]). The default 5 is a turn every 12 seconds.
     pub model_spin_rpm: f32,
@@ -390,6 +393,7 @@ impl Default for Settings {
             info_opacity: 60,                    // hud::BG alpha 153/255 ≈ 60%
             panel_opacity: 92,                   // conservative-high (≈ today's material look)
             model_color: pb_mesh::DEFAULT_COLOR, // neutral grey (owner D3)
+            model_cut_color: pb_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
             model_spin_rpm: MODEL_SPIN_RPM_DEFAULT, // a turn every 12 s
             slideshow_interval_secs: slideshow::DEFAULT_INTERVAL.as_secs_f64(), // 4.0
             window: None,
@@ -585,6 +589,9 @@ mod tests {
     fn model_look_defaults_round_trips_and_clamps() {
         let d = Settings::default();
         assert_eq!(d.model_color, pb_mesh::DEFAULT_COLOR);
+        assert_eq!(d.model_cut_color, pb_mesh::OPENSCAD_CUT_COLOR);
+        let s: Settings = toml::from_str("model_cut_color = [200, 0, 0]\n").unwrap();
+        assert_eq!(s.model_cut_color, [200, 0, 0]);
         assert_eq!(d.model_spin_rpm, 5.0);
         let s: Settings =
             toml::from_str("model_color = [10, 20, 30]\nmodel_spin_rpm = 0.75\n").unwrap();

@@ -29,6 +29,60 @@ pub use step::looks_like_step;
 /// for every triangle a file doesn't colour itself. sRGB.
 pub const DEFAULT_COLOR: [u8; 3] = [200, 204, 210];
 
+/// The colour OpenSCAD gives the faces a `difference()` cuts (its default scheme's "back face"
+/// green, `#9dcb51`). In a design ([`ModelFormat::Off`]) those faces take the viewer's cut-face
+/// colour setting instead (task #171), the way uncoloured faces take its model colour.
+pub const OPENSCAD_CUT_COLOR: [u8; 3] = [0x9d, 0xcb, 0x51];
+
+/// How a triangle is painted: in a colour the viewer's settings choose, or its file's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// The file leaves it uncoloured: the model colour setting.
+    Model,
+    /// A face an OpenSCAD `difference()` cut: the cut-face colour setting.
+    Cut,
+    /// The file's own colour (sRGB).
+    Rgb([u8; 3]),
+}
+
+/// The colours the viewer's settings choose (sRGB): what [`Paint::Model`] and [`Paint::Cut`]
+/// draw in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub model: [u8; 3],
+    pub cut: [u8; 3],
+}
+
+impl Default for Palette {
+    fn default() -> Palette {
+        Palette {
+            model: DEFAULT_COLOR,
+            cut: OPENSCAD_CUT_COLOR,
+        }
+    }
+}
+
+/// A model colour alone, with OpenSCAD's own cut-face colour.
+impl From<[u8; 3]> for Palette {
+    fn from(model: [u8; 3]) -> Palette {
+        Palette {
+            model,
+            ..Palette::default()
+        }
+    }
+}
+
+impl Palette {
+    /// The sRGB colour `paint` draws in.
+    pub fn color(&self, paint: Paint) -> [u8; 3] {
+        match paint {
+            Paint::Model => self.model,
+            Paint::Cut => self.cut,
+            Paint::Rgb(c) => c,
+        }
+    }
+}
+
 /// A 3D file format we parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFormat {
@@ -148,7 +202,8 @@ pub struct Model {
     pub positions: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
     /// Per-triangle sRGB colour, parallel to `triangles`, when the file colours anything.
-    /// Triangles it leaves uncoloured carry [`DEFAULT_COLOR`].
+    /// Triangles it leaves uncoloured carry [`DEFAULT_COLOR`]. Draw through [`Model::paint`],
+    /// which reads those (and an OpenSCAD design's cut faces) as the viewer's settings.
     pub triangle_colors: Option<Vec<[u8; 3]>>,
     pub facts: ModelFacts,
 }
@@ -161,6 +216,20 @@ impl Model {
             triangles: Vec::new(),
             triangle_colors: None,
             facts: ModelFacts::default(),
+        }
+    }
+
+    /// How to paint a triangle whose `triangle_colors` entry is `color` (`None` when the model
+    /// has none). Uncoloured faces, [`DEFAULT_COLOR`] within a partly coloured model, take the
+    /// model colour setting, so a design with a few coloured parts still follows it. In an
+    /// OpenSCAD design, [`OPENSCAD_CUT_COLOR`] marks a cut face. A file that colours a face
+    /// exactly one of those reads the same: OFF can't tell them apart.
+    pub fn paint(&self, color: Option<[u8; 3]>) -> Paint {
+        match color {
+            None => Paint::Model,
+            Some(DEFAULT_COLOR) => Paint::Model,
+            Some(OPENSCAD_CUT_COLOR) if self.format == ModelFormat::Off => Paint::Cut,
+            Some(c) => Paint::Rgb(c),
         }
     }
 
@@ -395,6 +464,27 @@ pub(crate) mod test_util {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paint_reads_uncoloured_and_cut_faces_as_the_viewers_settings() {
+        let mut m = Model::new(ModelFormat::Off);
+        assert_eq!(m.paint(None), Paint::Model);
+        assert_eq!(m.paint(Some(DEFAULT_COLOR)), Paint::Model);
+        assert_eq!(m.paint(Some(OPENSCAD_CUT_COLOR)), Paint::Cut);
+        assert_eq!(m.paint(Some([1, 2, 3])), Paint::Rgb([1, 2, 3]));
+        // Only an OpenSCAD design has cut faces.
+        m.format = ModelFormat::ThreeMf;
+        assert_eq!(
+            m.paint(Some(OPENSCAD_CUT_COLOR)),
+            Paint::Rgb(OPENSCAD_CUT_COLOR)
+        );
+        let p = Palette {
+            model: [1, 1, 1],
+            cut: [2, 2, 2],
+        };
+        assert_eq!(p.color(Paint::Cut), [2, 2, 2]);
+        assert_eq!(Palette::from([9, 9, 9]).cut, OPENSCAD_CUT_COLOR);
+    }
 
     #[test]
     fn extensions_classify_case_insensitively() {

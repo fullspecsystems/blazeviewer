@@ -14,7 +14,7 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use pb_mesh::{
-    CpuRasterizer, Limits, MeshError, MeshRasterizer, Model, ModelFormat, RenderOptions,
+    CpuRasterizer, Limits, MeshError, MeshRasterizer, Model, ModelFormat, Palette, RenderOptions,
 };
 
 use crate::{common, DecodeError, DecodeRequest, DecodedImage, FitBox};
@@ -24,18 +24,32 @@ use crate::{common, DecodeError, DecodeRequest, DecodedImage, FitBox};
 /// every decode worker; the app sets it from Settings ▸ Appearance.
 static MODEL_COLOR: AtomicU32 = AtomicU32::new(pack(pb_mesh::DEFAULT_COLOR));
 
+/// The viewer's colour for an OpenSCAD design's cut faces (task #171), packed like
+/// [`MODEL_COLOR`].
+static CUT_COLOR: AtomicU32 = AtomicU32::new(pack(pb_mesh::OPENSCAD_CUT_COLOR));
+
 const fn pack([r, g, b]: [u8; 3]) -> u32 {
     (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
 
-/// Moves whenever a setting that changes decoded pixels does (today only the model colour).
+/// Moves whenever a setting that changes decoded pixels does (the model and cut-face colours).
 static LOOK_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Set the colour models render in when their file doesn't colour them. Stills decoded before
 /// the change keep the old colour; the caller re-decodes what it holds. Setting the colour it
 /// already is changes nothing, the [look generation](look_generation) included.
 pub fn set_model_color(rgb: [u8; 3]) {
-    if MODEL_COLOR.swap(pack(rgb), Ordering::AcqRel) != pack(rgb) {
+    set_look(&MODEL_COLOR, rgb);
+}
+
+/// Set the colour an OpenSCAD design's cut faces render in, the way [`set_model_color`] sets
+/// the model colour.
+pub fn set_model_cut_color(rgb: [u8; 3]) {
+    set_look(&CUT_COLOR, rgb);
+}
+
+fn set_look(slot: &AtomicU32, rgb: [u8; 3]) {
+    if slot.swap(pack(rgb), Ordering::AcqRel) != pack(rgb) {
         LOOK_GEN.fetch_add(1, Ordering::Release);
     }
 }
@@ -50,8 +64,19 @@ pub fn look_generation() -> u64 {
 
 /// The current model colour (see [`set_model_color`]).
 pub fn model_color() -> [u8; 3] {
-    let v = MODEL_COLOR.load(Ordering::Relaxed);
+    unpack(MODEL_COLOR.load(Ordering::Relaxed))
+}
+
+fn unpack(v: u32) -> [u8; 3] {
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+}
+
+/// The current model and cut-face colours, as a model is drawn in them.
+fn palette() -> Palette {
+    Palette {
+        model: model_color(),
+        cut: unpack(CUT_COLOR.load(Ordering::Relaxed)),
+    }
 }
 
 /// The render's long edge when no fit box is given. A model has no native resolution, so its
@@ -94,7 +119,7 @@ pub(crate) fn render_still(
         (f.max_width, f.max_height)
     });
     let opts = RenderOptions {
-        base_color: model_color(),
+        palette: palette(),
         ..RenderOptions::fit(w, h)
     };
     let still = CpuRasterizer
@@ -125,7 +150,7 @@ pub fn decode_model_view(
 ) -> Result<DecodedImage, DecodeError> {
     let model = load_model(name, bytes, &Limits::default())?;
     let view = CpuRasterizer
-        .render_view(&model, frame, width, height, model_color())
+        .render_view(&model, frame, width, height, palette())
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
     common::finalize(
         view.rgba,
@@ -254,8 +279,12 @@ mod tests {
         assert!(!img.is_preview);
     }
 
+    /// The look is process-wide: tests that change it, and read its generation, take turns.
+    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_model_colour_setting_reaches_the_still() {
+        let _look = LOOK.lock().unwrap_or_else(|e| e.into_inner());
         let fit = FitBox {
             max_width: 64,
             max_height: 64,
@@ -273,6 +302,17 @@ mod tests {
         let at = ((img.height / 2 * img.width + img.width / 2) * 4) as usize;
         let [r, g, b] = [img.pixels[at], img.pixels[at + 1], img.pixels[at + 2]];
         assert!(g > r * 2 && g > b * 2, "green: {r} {g} {b}");
+    }
+
+    #[test]
+    fn a_new_cut_colour_is_a_new_look() {
+        let _look = LOOK.lock().unwrap_or_else(|e| e.into_inner());
+        let before = super::look_generation();
+        super::set_model_cut_color([200, 30, 30]);
+        let changed = super::look_generation();
+        assert_eq!(super::palette().cut, [200, 30, 30]);
+        super::set_model_cut_color(pb_mesh::OPENSCAD_CUT_COLOR); // process-wide: put it back
+        assert!(changed > before, "a new cut colour is a new look");
     }
 
     #[test]

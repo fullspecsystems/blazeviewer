@@ -132,7 +132,10 @@ mod vector;
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through pb-mesh.
 mod model;
-pub use model::{decode_model_view, load_model, look_generation, model_color, set_model_color};
+pub use model::{
+    decode_model_view, load_model, look_generation, model_color, set_model_color,
+    set_model_cut_color,
+};
 // OpenSCAD designs (task #171): built by the user's own OpenSCAD, then drawn as a model.
 mod scad;
 pub use scad::{

@@ -57,14 +57,38 @@ pub(crate) fn samples_within_budget(width: u32, height: u32, budget: u64) -> u32
 }
 
 /// One corner of the live view's triangle soup: a world-space position (Z-up) and the
-/// triangle's sRGB colour. Alpha is a flag, not opacity: `255` = this colour, `0` = the file
+/// triangle's sRGB colour. Alpha is a flag, not opacity: `255` = this colour; `0` = the file
 /// leaves it uncoloured, so it takes the frame's [`MeshFrame::base_color`] (the viewer's model
-/// colour, a uniform: changing it never re-uploads the mesh).
+/// colour); `128` = a cut face of an OpenSCAD design, which takes [`MeshFrame::cut_color`].
+/// Both are uniforms, so changing either never re-uploads the mesh.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct MeshVertex {
     pub pos: [f32; 3],
     pub color: [u8; 4],
+}
+
+impl MeshVertex {
+    /// A corner in this sRGB colour.
+    pub fn rgb(pos: [f32; 3], [r, g, b]: [u8; 3]) -> MeshVertex {
+        MeshVertex {
+            pos,
+            color: [r, g, b, 255],
+        }
+    }
+
+    /// A corner the file leaves uncoloured: drawn in the frame's model colour.
+    pub fn uncolored(pos: [f32; 3]) -> MeshVertex {
+        MeshVertex { pos, color: [0; 4] }
+    }
+
+    /// A corner of a cut face: drawn in the frame's cut-face colour.
+    pub fn cut(pos: [f32; 3]) -> MeshVertex {
+        MeshVertex {
+            pos,
+            color: [0, 0, 0, 128],
+        }
+    }
 }
 
 /// One frame of the live view, computed for the **content area** (the surface below the
@@ -82,6 +106,8 @@ pub struct MeshFrame {
     pub lighting: [f32; 4],
     /// The sRGB colour for corners flagged uncoloured (alpha 0).
     pub base_color: [u8; 3],
+    /// The sRGB colour for corners flagged as cut faces (alpha 128).
+    pub cut_color: [u8; 3],
 }
 
 #[repr(C)]
@@ -98,6 +124,8 @@ struct Uniforms {
     ndc: [f32; 4],
     /// The base colour, sRGB in `[0, 1]` (`.rgb`).
     base: [f32; 4],
+    /// The cut-face colour, likewise.
+    cut: [f32; 4],
 }
 
 /// Shared by both shaders (one uniform buffer feeds both passes).
@@ -111,6 +139,7 @@ struct U {
     scale: vec4<f32>,
     ndc: vec4<f32>,
     base: vec4<f32>,
+    cut: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 "#;
@@ -161,8 +190,14 @@ fn fs_mesh(i: VOut) -> @location(0) vec4<f32> {
     let light = u.light.x + u.light.y * sky
         + u.light.z * max(dot(n, u.key.xyz), 0.0)
         + u.light.w * max(dot(n, u.fill.xyz), 0.0);
-    // Alpha 0 flags an uncoloured corner: it takes the viewer's model colour.
-    let srgb = select(i.color.rgb, u.base.rgb, i.color.a < 0.5);
+    // Alpha flags the colour: 0 = uncoloured (the viewer's model colour), 128 = a cut face
+    // (its cut-face colour), 255 = the corner's own.
+    var srgb = i.color.rgb;
+    if (i.color.a < 0.25) {
+        srgb = u.base.rgb;
+    } else if (i.color.a < 0.75) {
+        srgb = u.cut.rgb;
+    }
     let albedo = vec3<f32>(srgb_to_linear(srgb.r), srgb_to_linear(srgb.g), srgb_to_linear(srgb.b));
     // Linear, clamped exactly like the still's 8-bit encode; the sRGB target encodes it, and
     // the composite applies the scene scale.
@@ -517,6 +552,10 @@ impl MeshPass {
                 let [r, g, b] = frame.base_color.map(|c| c as f32 / 255.0);
                 [r, g, b, 0.0]
             },
+            cut: {
+                let [r, g, b] = frame.cut_color.map(|c| c as f32 / 255.0);
+                [r, g, b, 0.0]
+            },
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         let t = self.targets.as_ref().expect("built above");
@@ -725,6 +764,7 @@ mod tests {
             fill_dir: [0.0, 0.0, 1.0],
             lighting: [0.13, 0.10, 0.58, 0.22],
             base_color: pb_mesh::DEFAULT_COLOR,
+            cut_color: pb_mesh::OPENSCAD_CUT_COLOR,
         }
     }
 
@@ -775,6 +815,24 @@ mod tests {
         // A coloured corner ignores it.
         let px = draw(&quad([255, 0, 0, 255], 0.5), f, 0);
         assert!(px[(H / 2 * W + W / 2) as usize][0] > 0.5);
+    }
+
+    #[test]
+    fn cut_corners_take_the_frames_cut_colour() {
+        let f = MeshFrame {
+            base_color: [40, 200, 60],
+            cut_color: [220, 30, 30],
+            ..frame()
+        };
+        let cut: Vec<MeshVertex> = quad([0; 4], 0.5)
+            .into_iter()
+            .map(|v| MeshVertex::cut(v.pos))
+            .collect();
+        let c = draw(&cut, f, 0)[(H / 2 * W + W / 2) as usize];
+        assert!(
+            c[0] > c[1] * 2.0 && c[0] > c[2] * 2.0,
+            "the cut colour's red: {c:?}"
+        );
     }
 
     #[test]
@@ -865,12 +923,10 @@ mod tests {
             fill_dir: f.fill_dir,
             lighting: f.lighting,
             base_color: pb_mesh::DEFAULT_COLOR,
+            cut_color: pb_mesh::OPENSCAD_CUT_COLOR,
         };
         let vertices: Vec<MeshVertex> = pb_mesh::live::corners(&m)
-            .map(|(pos, c)| MeshVertex {
-                pos,
-                color: c.map_or([0; 4], |[r, g, b]| [r, g, b, 255]),
-            })
+            .map(|(pos, c)| c.map_or(MeshVertex::uncolored(pos), |c| MeshVertex::rgb(pos, c)))
             .collect();
         let encode = |l: f32| {
             let l = l.clamp(0.0, 1.0);

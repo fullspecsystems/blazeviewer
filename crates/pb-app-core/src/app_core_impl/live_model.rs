@@ -60,17 +60,21 @@ impl AppCore {
     }
 
     /// Settings ▸ Appearance changed the model look; `old` is what it replaced. A spinning
-    /// model eases to the new speed. A new colour reaches the live view on its next draw (a
-    /// uniform), and the stills baked in the old one are re-rendered.
+    /// model eases to the new speed. A new colour (the model's or the cut faces') reaches the
+    /// live view on its next draw (a uniform), and the stills baked in the old one are
+    /// re-rendered.
     pub(crate) fn apply_model_look(&mut self, old: &crate::settings::Settings) {
         pb_decode::set_model_color(self.settings.model_color);
+        pb_decode::set_model_cut_color(self.settings.model_cut_color);
         if old.model_spin_rpm != self.settings.model_spin_rpm {
             let cruise = live_model::spin_speed(self.settings.model_spin_rpm);
             if let Some(s) = self.live_model.spin.as_mut() {
                 s.set_cruise(cruise);
             }
         }
-        if old.model_color != self.settings.model_color {
+        if old.model_color != self.settings.model_color
+            || old.model_cut_color != self.settings.model_cut_color
+        {
             self.recolor_models();
         }
     }
@@ -507,6 +511,7 @@ impl AppCore {
             fill_dir: f.fill_dir,
             lighting: f.lighting,
             base_color: self.settings.model_color,
+            cut_color: self.settings.model_cut_color,
         })
     }
 }
@@ -1257,6 +1262,25 @@ mod tests {
         f(&mut new);
         let old = std::mem::replace(&mut core.settings, new);
         core.apply_model_look(&old);
+    }
+
+    #[test]
+    fn a_new_cut_colour_keeps_the_live_view_and_re_renders_the_stills() {
+        let (mut core, _) = core_on(0);
+        settle(&mut core);
+        core.toggle_play_pause();
+        change_settings(&mut core, |s| s.model_cut_color = [220, 30, 30]);
+        assert!(
+            core.live_model.stills_look > 0,
+            "the baked stills are stale"
+        );
+        assert!(core.live_model_ready(), "the mesh is untouched");
+        let frame = core.live_model_frame().expect("still drawing");
+        assert_eq!(
+            frame.cut_color,
+            [220, 30, 30],
+            "the GPU draws the new colour"
+        );
     }
 
     #[test]

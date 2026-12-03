@@ -1322,6 +1322,12 @@
             "title": "Maybe: a Settings path for OpenSCAD, and noticing an install without a restart",
             "description": "Today the search runs once per process; PB_OPENSCAD is the only override.",
             "status": "deferred"
+          },
+          {
+            "id": 9,
+            "title": "Cut faces: an OpenSCAD cut color setting (default OpenSCAD's green)",
+            "description": "Windows session reported the green cut faces as a bug (2026-12-02); owner: keep them, as a setting like the model colour. Model::paint + Palette in pb-mesh, a second uniform in the live view, Settings::model_cut_color on both shells. Also: uncoloured faces of partly coloured models (every difference(), some 3MF/OBJ) now take the model colour setting instead of fixed grey. Tests + a real OpenSCAD render verified on the Mac; the Settings rows and live repaint are unverified at runtime (3d-models-plan Handoff).",
+            "status": "done"
           }
         ]
       }

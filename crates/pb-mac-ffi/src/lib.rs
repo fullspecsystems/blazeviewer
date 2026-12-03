@@ -2427,6 +2427,9 @@ impl AppCoreHandle {
             model_color_r: s.model_color[0],
             model_color_g: s.model_color[1],
             model_color_b: s.model_color[2],
+            model_cut_color_r: s.model_cut_color[0],
+            model_cut_color_g: s.model_cut_color[1],
+            model_cut_color_b: s.model_cut_color[2],
             model_spin_rpm: s.model_spin_rpm,
             startup_mode: match s.startup_mode {
                 StartupMode::Fullscreen => 0,
@@ -3654,6 +3657,11 @@ fn fold_settings_form(
     s.info_opacity = form.info_opacity;
     s.panel_opacity = form.panel_opacity;
     s.model_color = [form.model_color_r, form.model_color_g, form.model_color_b];
+    s.model_cut_color = [
+        form.model_cut_color_r,
+        form.model_cut_color_g,
+        form.model_cut_color_b,
+    ];
     s.model_spin_rpm = pb_app_core::settings::clamp_spin_rpm(form.model_spin_rpm);
     s.startup_mode = match form.startup_mode {
         0 => StartupMode::Fullscreen,
@@ -4971,6 +4979,10 @@ mod ffi {
         model_color_r: u8,
         model_color_g: u8,
         model_color_b: u8,
+        // An OpenSCAD design's cut faces (task #171).
+        model_cut_color_r: u8,
+        model_cut_color_g: u8,
+        model_cut_color_b: u8,
         model_spin_rpm: f32,
         startup_mode: u8,
         slideshow_interval_secs: f64,
@@ -6627,12 +6639,14 @@ mod tests {
         form.letterbox_r = 5;
         form.letterbox_light_r = 250;
         form.model_color_g = 99;
+        form.model_cut_color_r = 201;
         form.model_spin_rpm = 0.0; // out of range: clamped
         let folded = fold_settings_form(&h.core.settings, &form, form.refresh_hz);
         assert_eq!(folded.appearance_mode, AppearanceMode::Light);
         assert_eq!(folded.letterbox[0], 5);
         assert_eq!(folded.letterbox_light[0], 250);
         assert_eq!(folded.model_color[1], 99);
+        assert_eq!(folded.model_cut_color[0], 201);
         assert_eq!(
             folded.model_spin_rpm,
             pb_app_core::settings::MODEL_SPIN_RPM_MIN

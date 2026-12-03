@@ -149,6 +149,7 @@ struct SettingsDraft {
     letterbox: [f32; 3], // 0..1 per channel (egui color picker) — the dark fill
     letterbox_light: [f32; 3], // the light-mode fill (#46)
     model_color: [f32; 3], // 3D models the file leaves uncoloured (task #153)
+    model_cut_color: [f32; 3], // an OpenSCAD design's cut faces (task #171)
     model_spin_rpm: f32, // `P`'s turntable, turns per minute
     info_opacity: u8,    // 0..100
     startup_mode: usize, // 0 = Fullscreen, 1 = Windowed, 2 = Remember
@@ -248,6 +249,7 @@ impl SettingsDraft {
                 s.letterbox_light[2] as f32 / 255.0,
             ],
             model_color: s.model_color.map(|c| c as f32 / 255.0),
+            model_cut_color: s.model_cut_color.map(|c| c as f32 / 255.0),
             model_spin_rpm: s.model_spin_rpm,
             info_opacity: s.info_opacity,
             startup_mode: match s.startup_mode {
@@ -334,6 +336,9 @@ impl SettingsDraft {
         ];
         s.model_color = self
             .model_color
+            .map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
+        s.model_cut_color = self
+            .model_cut_color
             .map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
         s.model_spin_rpm = settings::clamp_spin_rpm(self.model_spin_rpm);
         s.info_opacity = self.info_opacity;
@@ -3192,6 +3197,16 @@ fn display_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             Some("For models whose file doesn't color them; a 3MF's own colors win"),
             |ui| {
                 ui.color_edit_button_rgb(&mut d.model_color);
+            },
+        );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "OpenSCAD cut color",
+            Some("The surfaces a difference() cuts into an OpenSCAD design"),
+            |ui| {
+                ui.color_edit_button_rgb(&mut d.model_cut_color);
             },
         );
         pbui::card_row(

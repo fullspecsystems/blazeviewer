@@ -29,7 +29,9 @@ with any pre-release suffix carried only by the tag.
   modules instead (those that run without arguments), and a file of settings for other
   designs gets a short "Nothing to Show" note rather than an error. Save a design, or a file
   it includes, while it's on screen and it rebuilds within a second or two, keeping the angle
-  you turned it to.
+  you turned it to. The surfaces a `difference()` cuts are drawn in OpenSCAD's green, or in a
+  color you choose with the new OpenSCAD cut color setting, and the rest of a design takes your
+  3D model color.
 
 ### Changed
 
@@ -39,6 +41,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **Uncolored parts of a 3MF or OBJ take your 3D model color.** When a file colors only some
+  parts, the rest were always drawn gray, whatever 3D model color you had chosen.
 - **Speak descriptions now speaks.** The setting in Settings > AI Descriptions was there
   but did nothing. With it on, stopping on a photo with the Describe panel open reads its
   description (or your Ask answer) aloud in your system voice, on the device, and moving on

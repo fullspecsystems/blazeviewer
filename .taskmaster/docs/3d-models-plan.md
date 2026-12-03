@@ -331,6 +331,34 @@ port it.
 
 ## Handoff
 
+### 2026-12-02 (later) — cut faces get their own colour setting, #171 (Mac session)
+
+The Windows entry's green-cut-faces bug. Owner: "I thought the screen cuts were on purpose…
+we could allow that to be an option like the main color is… I might choose red." So the green is
+now a setting, not a bug fix: **OpenSCAD cut color**, defaulting to OpenSCAD's own `#9dcb51`.
+
+- **How:** `pb-mesh::Model::paint` reads a triangle's colour as `Paint::Model` (none, or
+  `DEFAULT_COLOR` in a partly coloured model), `Paint::Cut` (`OPENSCAD_CUT_COLOR` in an OFF model)
+  or `Paint::Rgb`, and a `Palette { model, cut }` turns it into sRGB. The CPU still and Export
+  view go through it (`RenderOptions::palette`, pb-decode's process-wide `set_model_cut_color`,
+  same look generation as the model colour). The live view flags corners by alpha (0 model,
+  128 cut, 255 own) with a second uniform, so a new cut colour never re-uploads the mesh.
+  `Settings::model_cut_color`; a change re-renders the model stills exactly as a model colour
+  change does.
+- **Also fixed:** a partly coloured model's uncoloured faces always drew `DEFAULT_COLOR` grey,
+  ignoring the 3D model color setting. Every OpenSCAD design with a `difference()` is partly
+  coloured (the cuts), so the setting never reached them; partly coloured 3MFs and OBJs had the
+  same gap. They now take the setting. Side effect: a file that colours a face exactly
+  `#c8ccd2` reads as uncoloured.
+- **Verified (macOS):** new tests in pb-mesh (paint, raster cut/partly coloured), pb-render (cut
+  corners on the GPU, Metal), pb-decode (cut colour moves the look generation), pb-app-core (a
+  new cut colour keeps the live view, stales the stills, reaches the frame), pb-mac-ffi (form
+  round trip); clippy; Windows clippy cross-check (compile only). A real OpenSCAD build of a
+  bored block rendered with default, red, and blue-model + red-cut palettes: correct by eye. The
+  Mac app builds.
+- **Not verified:** either app at runtime: the two Settings rows (Mac `ColorPicker`, egui
+  `color_edit_button_rgb`) and a live view repainting as the colour changes.
+
 ### 2026-12-02 — STEP, DXF, sharp zoom and OpenSCAD on Windows (Windows session)
 
 The Windows runtime check the four Mac entries below asked for (STEP, DXF, #169.5, #171). No
