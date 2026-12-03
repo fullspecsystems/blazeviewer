@@ -1172,6 +1172,7 @@ impl App {
             anim_decode: None,
             live_model: Default::default(),
             vector_detail: Default::default(),
+            scad_watch: Default::default(),
             anim_stream: None,
             video: None,
             video_seq: 0,

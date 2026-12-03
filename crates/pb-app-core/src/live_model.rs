@@ -220,6 +220,9 @@ pub struct LiveModel {
     pub active: bool,
     /// The last item whose preparation failed, so it isn't retried every tick.
     pub failed: Option<(usize, u64)>,
+    /// The ready model was rebuilt on disk (an OpenSCAD design, task #171): prepare it again
+    /// while the old one stays on screen, then swap it in keeping the camera.
+    pub reload: bool,
     /// The turntable, while the model spins on its own (`P`).
     pub spin: Option<Spin>,
     /// `P` came before the model was ready: spin this item (and deck generation) as it lands.

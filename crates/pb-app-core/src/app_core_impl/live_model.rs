@@ -49,11 +49,12 @@ impl AppCore {
         };
         let settled = !blazing && self.presented_epoch == Some(self.epoch);
         let lm = &self.live_model;
-        if !settled || lm.loading.is_some() || lm.ready.is_some() || lm.failed == Some((item, gen))
-        {
+        let in_use = lm.ready.is_some() && !lm.reload;
+        if !settled || lm.loading.is_some() || in_use || lm.failed == Some((item, gen)) {
             return;
         }
         if self.item_is_model(item) {
+            self.live_model.reload = false;
             self.start_live_model(item);
         }
     }
@@ -221,8 +222,18 @@ impl AppCore {
             }
         };
         let wanted_spin = self.live_model.spin_wanted.take() == Some((item, gen));
+        // A rebuilt design (task #171) replaces the model on screen: keep its camera.
+        let replacing = self
+            .live_model
+            .ready
+            .as_ref()
+            .filter(|r| r.item == item)
+            .map(|r| r.view);
         match uploaded {
-            Some(view) => {
+            Some(mut view) => {
+                if let Some(old) = &replacing {
+                    view.keep_camera_of(old);
+                }
                 self.live_model.ready = Some(Ready {
                     item,
                     content_gen: gen,
@@ -233,7 +244,12 @@ impl AppCore {
                     self.start_spin();
                 }
             }
-            None => self.live_model.failed = Some((item, gen)),
+            None => {
+                self.live_model.failed = Some((item, gen));
+                if replacing.is_some() {
+                    self.leave_live_model(); // the old model no longer matches the file
+                }
+            }
         }
     }
 
@@ -242,6 +258,7 @@ impl AppCore {
         let had_gpu = self.live_model.ready.take().is_some();
         self.live_model.loading = None; // dropping a `Loading` cancels its worker
         self.live_model.active = false;
+        self.live_model.reload = false;
         self.live_model.spin = None;
         self.live_model.spin_wanted = None;
         if had_gpu {
@@ -661,6 +678,44 @@ mod tests {
             "the still keeps showing until the user turns it"
         );
         assert!(!seen.lock().unwrap().showing);
+    }
+
+    /// A model rebuilt on disk (an OpenSCAD design saved while on screen, task #171) is
+    /// prepared again while the old one stays up, then swapped in with the camera as it was.
+    #[test]
+    fn a_reloaded_model_keeps_the_live_view_and_its_camera() {
+        let (mut core, seen) = core_on(0);
+        settle(&mut core);
+        assert!(
+            core.live_model_orbit(120.0, -40.0),
+            "turned: the live view is up"
+        );
+        let before = core.live_model_frame().expect("a frame");
+        // What the refresh does: a new content generation the ready model is carried into.
+        core.content_gen += 1;
+        core.presented_epoch = Some(core.epoch);
+        let gen = core.content_gen;
+        core.live_model.ready.as_mut().unwrap().content_gen = gen;
+        core.live_model.reload = true;
+        core.tick_live_model(false);
+        assert!(core.live_model.loading.is_some(), "prepared again");
+        assert!(
+            core.live_model.active && core.live_model_frame().is_some(),
+            "still up"
+        );
+        settle(&mut core);
+        assert!(!core.live_model.reload);
+        assert!(core.live_model.active, "the live view stays");
+        assert_eq!(
+            core.live_model_frame(),
+            Some(before),
+            "same camera, same picture"
+        );
+        assert_eq!(
+            seen.lock().unwrap().resident,
+            Some(3),
+            "the new mesh uploaded"
+        );
     }
 
     #[test]

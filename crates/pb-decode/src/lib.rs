@@ -135,7 +135,10 @@ mod model;
 pub use model::{decode_model_view, load_model, look_generation, model_color, set_model_color};
 // OpenSCAD designs (task #171): built by the user's own OpenSCAD, then drawn as a model.
 mod scad;
-pub use scad::{forget_renders as forget_openscad_renders, openscad};
+pub use scad::{
+    deps_of as openscad_deps, forget_builds_reading as openscad_forget_builds_reading,
+    forget_renders as forget_openscad_renders, openscad, ScadDeps,
+};
 // Video playback frame contract (task #79 phase 0): the VideoFrame/VideoColorInfo
 // types every platform video producer emits. Pure data — producers come later.
 mod psd;

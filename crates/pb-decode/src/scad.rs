@@ -23,7 +23,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use pb_mesh::{Limits, Model, Units};
 
@@ -128,34 +128,138 @@ fn candidates() -> Vec<PathBuf> {
     out
 }
 
-/// The folder a design is built in: the parent of `name` when `name` is an absolute path to it
-/// (the app passes one for a file on disk), else none.
-fn folder_of(name: &str) -> Option<PathBuf> {
+/// The design's path when `name` is an absolute path to a file on disk (the app passes one for
+/// such a file), else none: an archive entry, or a bare name.
+fn design_path(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
-    if !p.is_absolute() {
-        return None;
-    }
-    p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf)
+    (p.is_absolute() && p.parent().is_some_and(Path::is_dir)).then(|| p.to_path_buf())
 }
 
-/// What a render is of: the source's bytes and the folder its includes resolve in.
+/// The folder a design is built in (see [`design_path`]).
+#[cfg(test)]
+fn folder_of(name: &str) -> Option<PathBuf> {
+    design_path(name).and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// What a render is of: the source's bytes and, for a design on disk, its path (whose folder
+/// its includes resolve in).
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
     hash: u64,
     len: usize,
-    folder: Option<PathBuf>,
+    path: Option<PathBuf>,
 }
 
 impl Key {
-    fn new(bytes: &[u8], folder: Option<PathBuf>) -> Key {
+    fn new(bytes: &[u8], path: Option<PathBuf>) -> Key {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut h);
         Key {
             hash: h.finish(),
             len: bytes.len(),
-            folder,
+            path,
         }
     }
+
+    fn folder(&self) -> Option<&Path> {
+        self.path.as_deref().and_then(Path::parent)
+    }
+}
+
+/// A file as a build found it: its modified time and length, or `None` when it wasn't there
+/// (an include not written yet, or one OpenSCAD finds in a library folder instead).
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()))
+}
+
+/// The files an OpenSCAD build read (task #171), stamped as they were when it began: the design
+/// and, followed recursively, what it includes, uses and imports. What to watch to know when the
+/// build is out of date.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScadDeps {
+    design: PathBuf,
+    files: Vec<(PathBuf, Stamp)>,
+}
+
+impl ScadDeps {
+    fn now(design: &Path, source: &[u8]) -> ScadDeps {
+        let files = dependencies(design, &String::from_utf8_lossy(source));
+        ScadDeps {
+            design: design.to_path_buf(),
+            files: files.into_iter().map(|f| (f.clone(), stamp(&f))).collect(),
+        }
+    }
+
+    /// The files that differ now from when the build began. Stats each one, so it may block
+    /// on a slow or sleeping disk: call it off the event loop.
+    pub fn changed(&self) -> Vec<PathBuf> {
+        self.files
+            .iter()
+            .filter(|(f, was)| stamp(f) != *was)
+            .map(|(f, _)| f.clone())
+            .collect()
+    }
+
+    /// Every file watched, the design first.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|(f, _)| f.as_path())
+    }
+
+    fn reads_any(&self, changed: &[PathBuf]) -> bool {
+        self.files.iter().any(|(f, _)| changed.contains(f))
+    }
+}
+
+/// The most files a design's watch list follows.
+const MAX_DEPS: usize = 64;
+
+/// What a design on disk reads: itself, then what it includes, uses and imports, recursively,
+/// each resolved beside the file that names it (OpenSCAD's first place to look). Library folders
+/// aren't followed: they rarely change under a design, and a path not found beside its file is
+/// still listed, so writing it later counts as a change.
+fn dependencies(design: &Path, source: &str) -> Vec<PathBuf> {
+    let mut out = vec![tidy(design)];
+    let mut queue = vec![(tidy(design), source.to_string(), 0)];
+    while let Some((file, src, depth)) = queue.pop() {
+        let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
+        for r in outline::references(&src) {
+            let p = tidy(&dir.join(&r));
+            if out.len() >= MAX_DEPS || out.contains(&p) {
+                continue;
+            }
+            out.push(p.clone());
+            let scad = p
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("scad"));
+            if scad && depth < 8 {
+                if let Ok(text) = std::fs::read_to_string(&p) {
+                    queue.push((p, text, depth + 1));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `a/./b/../c` as `a/c`, without touching the disk, so one file has one name in a watch list.
+fn tidy(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// What a build came to.
@@ -174,32 +278,60 @@ enum Outcome {
 
 type Built = Arc<Outcome>;
 
-/// Renders kept in RAM, newest last.
-static KEPT: Mutex<VecDeque<(Key, Built)>> = Mutex::new(VecDeque::new());
+/// A kept build, with what it read for a design on disk.
+struct Kept {
+    key: Key,
+    built: Built,
+    deps: Option<ScadDeps>,
+}
+
+/// Renders kept in RAM, least recently used first.
+static KEPT: Mutex<VecDeque<Kept>> = Mutex::new(VecDeque::new());
 /// Held while OpenSCAD runs: one build at a time, and a second ask for the same design waits
 /// for the first instead of starting its own.
 static RUNNING: Mutex<()> = Mutex::new(());
 
+/// A kept build of `key`, marked most recently used.
 fn kept(key: &Key) -> Option<Built> {
-    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    kept.iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, b)| Arc::clone(b))
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let at = kept.iter().position(|k| k.key == *key)?;
+    let hit = kept.remove(at)?;
+    let built = Arc::clone(&hit.built);
+    kept.push_back(hit);
+    Some(built)
 }
 
-fn keep(key: Key, built: Built) {
+fn keep(key: Key, built: Built, deps: Option<ScadDeps>) {
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    kept.retain(|(k, _)| *k != key);
-    kept.push_back((key, built));
+    kept.retain(|k| k.key != key);
+    kept.push_back(Kept { key, built, deps });
     let size = |b: &Built| match b.as_ref() {
         Outcome::Shapes { parts, .. } => parts.iter().map(Vec::len).sum(),
         _ => 0,
     };
     while kept.len() > KEEP
-        || (kept.len() > 1 && kept.iter().map(|(_, b)| size(b)).sum::<usize>() > KEEP_BYTES)
+        || (kept.len() > 1 && kept.iter().map(|k| size(&k.built)).sum::<usize>() > KEEP_BYTES)
     {
         kept.pop_front();
     }
+}
+
+/// What the newest kept build of the design at `path` (a design on disk, named as the app
+/// decodes it) read, stamped as it began; `None` before it is built.
+pub fn deps_of(path: &str) -> Option<ScadDeps> {
+    let design = tidy(Path::new(path));
+    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.iter()
+        .rev()
+        .filter_map(|k| k.deps.as_ref())
+        .find(|d| d.design == design)
+        .cloned()
+}
+
+/// Drop every kept build that read any of `changed`, so the next decode of each rebuilds.
+pub fn forget_builds_reading(changed: &[PathBuf]) {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| !k.deps.as_ref().is_some_and(|d| d.reads_any(changed)));
 }
 
 /// Drop every kept render: they are derived from what was viewed, so they go with the other
@@ -210,7 +342,7 @@ pub fn forget_renders() {
 
 /// Build the design `bytes` (named `name`, a path when it is a file on disk).
 fn build(name: &str, bytes: &[u8]) -> Built {
-    let key = Key::new(bytes, folder_of(name));
+    let key = Key::new(bytes, design_path(name));
     if let Some(b) = kept(&key) {
         return b;
     }
@@ -218,11 +350,13 @@ fn build(name: &str, bytes: &[u8]) -> Built {
     if let Some(b) = kept(&key) {
         return b; // built while this waited
     }
+    // Stamped before OpenSCAD reads anything, so a save during the build counts as a change.
+    let deps = key.path.as_deref().map(|p| ScadDeps::now(p, bytes));
     let built = Arc::new(match openscad() {
         None => Outcome::Failed("OpenSCAD isn't installed".to_string()),
-        Some(bin) => build_with(bin, key.folder.as_deref(), bytes),
+        Some(bin) => build_with(bin, key.folder(), bytes),
     });
-    keep(key, Arc::clone(&built));
+    keep(key, Arc::clone(&built), deps);
     built
 }
 
@@ -480,6 +614,10 @@ mod outline {
     enum Tok {
         Ident(String),
         Punct(char),
+        /// A string literal's text, escapes left as written.
+        Str(String),
+        /// The path of an `include <…>` or `use <…>`.
+        Path(String),
         Other,
     }
 
@@ -503,11 +641,13 @@ mod outline {
                 i += 2;
             } else if c == b'"' {
                 i += 1;
+                let start = i;
                 while i < b.len() && b[i] != b'"' {
                     i += if b[i] == b'\\' { 2 } else { 1 };
                 }
+                let text = src.get(start..i.min(b.len())).unwrap_or("");
+                out.push(Tok::Str(text.to_string()));
                 i += 1;
-                out.push(Tok::Other);
             } else if c.is_ascii_alphabetic() || c == b'_' || c == b'$' {
                 let start = i;
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$')
@@ -522,8 +662,12 @@ mod outline {
                         j += 1;
                     }
                     if b.get(j) == Some(&b'<') {
+                        let start = j + 1;
                         while j < b.len() && b[j] != b'>' && b[j] != b'\n' {
                             j += 1;
+                        }
+                        if let Some(path) = src.get(start..j) {
+                            out.push(Tok::Path(path.trim().to_string()));
                         }
                         i = j + 1;
                         continue;
@@ -626,6 +770,32 @@ mod outline {
             any = true;
         }
         any && !defaulted
+    }
+
+    /// The files `src` reads, as written: its `include <…>` and `use <…>` paths, and the file
+    /// of each `import(…)` and `surface(…)` given as a literal string.
+    pub(super) fn references(src: &str) -> Vec<String> {
+        let t = lex(src);
+        let mut out = Vec::new();
+        for (k, tok) in t.iter().enumerate() {
+            match tok {
+                Tok::Path(p) => out.push(p.clone()),
+                Tok::Ident(w)
+                    if (w == "import" || w == "surface")
+                        && t.get(k + 1) == Some(&Tok::Punct('(')) =>
+                {
+                    // The first string in its argument list: the file, positional or `file =`.
+                    let close = closing(&t, k + 1).unwrap_or(t.len());
+                    if let Some(Tok::Str(f)) =
+                        t[k + 1..close].iter().find(|x| matches!(x, Tok::Str(_)))
+                    {
+                        out.push(f.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     pub(super) fn modules(src: &str) -> Vec<Module> {
@@ -769,12 +939,32 @@ mod outline {
         }
 
         #[test]
+        fn the_files_a_design_reads_are_listed() {
+            let src = "include <../kettle-mount.scad>\nuse <parts/board parts.scad> // x\n\
+                       // include <commented.scad>\nimport(\"plate.stl\");\n\
+                       translate([1, 0, 0]) import(file = \"logo.svg\", center = true);\n\
+                       surface(file = \"height.dat\");\nlabel = \"not a file\";\n\
+                       import(name);\n";
+            assert_eq!(
+                references(src),
+                [
+                    "../kettle-mount.scad",
+                    "parts/board parts.scad",
+                    "plate.stl",
+                    "logo.svg",
+                    "height.dat"
+                ]
+            );
+        }
+
+        #[test]
         fn junk_never_panics() {
             use proptest::prelude::*;
             let mut runner =
                 proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(500));
             let piece = prop_oneof![
                 Just("module ".to_string()),
+                Just("import(".to_string()),
                 Just("m".to_string()),
                 Just("children()".to_string()),
                 Just(" else ".to_string()),
@@ -784,6 +974,7 @@ mod outline {
             runner
                 .run(&proptest::collection::vec(piece, 0..30), |parts| {
                     let _ = modules(&parts.concat());
+                    let _ = references(&parts.concat());
                     Ok(())
                 })
                 .unwrap();
@@ -795,6 +986,13 @@ mod outline {
 mod tests {
     use super::*;
     use crate::{decode_named_bytes, FitBox};
+
+    /// The kept builds are one store for the process: tests that fill, clear or count it take
+    /// turns.
+    fn store() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn openscads_errors_read_as_plain_reasons() {
@@ -851,7 +1049,64 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_list_follows_includes_and_notices_changes() {
+        let _turn = store();
+        let dir = std::env::temp_dir().join(format!("pb-scad-deps-{}", std::process::id()));
+        let sub = dir.join("parts");
+        std::fs::create_dir_all(&sub).unwrap();
+        let design = dir.join("design.scad");
+        std::fs::write(&design, "include <parts/a.scad>\nimport(\"plate.stl\");").unwrap();
+        // a.scad uses b.scad beside itself, and b uses a again (a cycle).
+        std::fs::write(sub.join("a.scad"), "use <b.scad>\nmodule a() cube(1);").unwrap();
+        std::fs::write(sub.join("b.scad"), "include <a.scad>\nmodule b() cube(2);").unwrap();
+        let source = std::fs::read(&design).unwrap();
+        let deps = ScadDeps::now(&design, &source);
+        let files: Vec<&Path> = deps.files().collect();
+        assert_eq!(
+            files,
+            [
+                design.as_path(),
+                &sub.join("a.scad"),
+                &dir.join("plate.stl"),
+                &sub.join("b.scad")
+            ]
+        );
+        assert!(deps.changed().is_empty());
+
+        // An include edited, and a missing import written: both are changes.
+        std::fs::write(sub.join("b.scad"), "module b() cube(3);  ").unwrap();
+        std::fs::write(dir.join("plate.stl"), "solid x\nendsolid x\n").unwrap();
+        let mut changed = deps.changed();
+        changed.sort();
+        assert_eq!(changed, [dir.join("parts/b.scad"), dir.join("plate.stl")]);
+
+        // Kept builds that read a changed file are dropped; others stay.
+        forget_renders();
+        let key = |n: u8| Key::new(&[n], Some(design.clone()));
+        keep(
+            key(1),
+            Arc::new(Outcome::Nothing(String::new())),
+            Some(deps.clone()),
+        );
+        keep(key(2), Arc::new(Outcome::Nothing(String::new())), None);
+        assert_eq!(deps_of(&design.to_string_lossy()), Some(deps.clone()));
+        forget_builds_reading(&changed);
+        assert!(kept(&key(1)).is_none() && kept(&key(2)).is_some());
+        assert_eq!(deps_of(&design.to_string_lossy()), None);
+        forget_renders();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paths_are_tidied_without_the_disk() {
+        assert_eq!(tidy(Path::new("/a/./b/../c.scad")), Path::new("/a/c.scad"));
+        assert_eq!(tidy(Path::new("/a/b/../../c")), Path::new("/c"));
+        assert_eq!(tidy(Path::new("../x")), Path::new("../x"));
+    }
+
+    #[test]
     fn renders_are_kept_newest_last_within_the_budget() {
+        let _turn = store();
         forget_renders();
         let key = |n: u8| Key::new(&[n], None);
         let shapes = |n: u8| {
@@ -861,7 +1116,7 @@ mod tests {
             })
         };
         for n in 0..(KEEP as u8 + 2) {
-            keep(key(n), shapes(n));
+            keep(key(n), shapes(n), None);
         }
         assert!(
             kept(&key(0)).is_none() && kept(&key(1)).is_none(),
@@ -869,7 +1124,7 @@ mod tests {
         );
         assert!(kept(&key(KEEP as u8 + 1)).is_some());
         // The same design kept again moves to the back, not twice.
-        keep(key(2), shapes(9));
+        keep(key(2), shapes(9), None);
         assert!(
             matches!(kept(&key(2)).unwrap().as_ref(), Outcome::Shapes { parts, .. } if parts[0] == [9])
         );
@@ -883,6 +1138,7 @@ mod tests {
     #[test]
     #[ignore = "needs PB_SCAD_CORPUS and OpenSCAD"]
     fn the_corpus_builds() {
+        let _turn = store();
         let Ok(dir) = std::env::var("PB_SCAD_CORPUS") else {
             return;
         };
@@ -935,6 +1191,7 @@ mod tests {
     /// The real thing, where OpenSCAD is installed (skipped elsewhere, as on CI).
     #[test]
     fn a_design_builds_through_openscad_with_its_colours_and_includes() {
+        let _turn = store();
         let Some(bin) = openscad() else {
             eprintln!("OpenSCAD not installed: skipped");
             return;

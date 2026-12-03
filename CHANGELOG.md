@@ -27,7 +27,9 @@ with any pre-release suffix carried only by the tag.
   disk. Transparent colors are drawn solid for now. If a design stops on an error, the error
   is shown in its place. A parts file that draws nothing by itself shows a preview of its
   modules instead (those that run without arguments), and a file of settings for other
-  designs gets a short "Nothing to Show" note rather than an error.
+  designs gets a short "Nothing to Show" note rather than an error. Save a design, or a file
+  it includes, while it's on screen and it rebuilds within a second or two, keeping the angle
+  you turned it to.
 
 ### Changed
 

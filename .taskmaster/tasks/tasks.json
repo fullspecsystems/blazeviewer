@@ -1300,6 +1300,12 @@
             "status": "done"
           },
           {
+            "id": 8,
+            "title": "Refresh a design on screen when it, or a file it reads, changes",
+            "description": "Owner 2026-12-02: 'Can we also detect if an openscad file is stale and refresh it without re-opening the app?' The app had no file watching. Each build records its dependency stamps (pb_decode::ScadDeps: include/use/import()/surface(), recursive, resolved beside the naming file; library folders not followed). pb_app_core::scad_watch polls them once a second on a thread while the design is displayed (a stat on a sleeping share can block), drops builds reading the changed file, rebuilds, and the core swaps it in like a saved rotation (invalidate_content + load_current_sync on the kept build). A live view stays up and keeps its camera (LiveView::keep_camera_of; Reset fits the new shapes); a broken edit shows its error card instead. Not watched: archive entries, files OpenSCAD finds in library folders, import() paths built from variables.",
+            "status": "done"
+          },
+          {
             "id": 4,
             "title": "Draw translucent colours (OpenSCAD's color(c, alpha))",
             "description": "OFF carries alpha (e.g. 76 for 0.3); the owner's kettle designs use it for the glass. Needs alpha in pb_mesh::Model, a blended back-to-front pass in CpuRasterizer, and a second, depth-write-off blended pipeline in pb-render::mesh.",

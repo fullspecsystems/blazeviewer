@@ -36,6 +36,7 @@ mod panels;
 mod prefs;
 mod quick_sort;
 mod save_rotation;
+mod scad_watch;
 mod secret;
 mod slideshow;
 mod subtitles;
@@ -366,6 +367,7 @@ impl AppCore {
             anim_decode: None,
             live_model: Default::default(),
             vector_detail: Default::default(),
+            scad_watch: Default::default(),
             anim_stream: None,
             video: None,
             video_seq: 0,
@@ -1687,6 +1689,8 @@ impl AppCore {
         self.tick_export_preview();
         // Sharp zoom (task #169.5): redraw a zoomed SVG/DXF's visible part once the view settles.
         self.pump_vector_detail();
+        // OpenSCAD refresh (task #171): rebuild a design on screen when its files change.
+        self.pump_scad_watch();
         // Export mode's panel (task #89): both shells draw it natively — re-signal when what
         // it shows changes (navigation, rotation, a video pausing), via a cheap key.
         let key = self.export_panel_key();
@@ -1967,9 +1971,12 @@ impl AppCore {
         let notice_wake = self.export.notice_deadline();
         // Sharp zoom's settle, or its poll while a redraw is being made.
         let detail_wake = self.vector_detail_wake(now);
+        // An OpenSCAD design's watch: a short poll for its finished rebuild.
+        let scad_wake = self.scad_watch_wake(now);
         let wake = [
             base_wake,
             detail_wake,
+            scad_wake,
             export_wake,
             preview_wake,
             notice_wake,

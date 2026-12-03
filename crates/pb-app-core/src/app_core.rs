@@ -903,6 +903,8 @@ pub struct AppCore {
     /// Sharp zoom for vector pictures (task #169.5): the worker redrawing a zoomed SVG/DXF's
     /// visible part, the settle clock, and the redraw on screen. RAM/VRAM only.
     pub vector_detail: crate::vector_detail::DetailState,
+    /// OpenSCAD refresh (task #171): the watch on the design on screen.
+    pub scad_watch: crate::scad_watch::WatchState,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.

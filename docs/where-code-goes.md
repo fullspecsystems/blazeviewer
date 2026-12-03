@@ -58,6 +58,7 @@ an `AppCore` method.
 | AI description, OCR | `describe.rs`, `image_text.rs` |
 | 3D models: parsing, framing, the still render, the live camera (pure) | the `pb-mesh` crate; its decode entry is `pb-decode/src/model.rs` |
 | the live 3D model view (prepare on park, input → camera, teardown) | `live_model.rs` + `app_core_impl/live_model.rs`; the GPU pass is `pb-render/src/mesh.rs` |
+| OpenSCAD refresh: watch the design on screen and the files it reads, rebuild and swap it in on a change | `scad_watch.rs` + `app_core_impl/scad_watch.rs`; the stamps are `pb_decode::ScadDeps` |
 | sharp zoom for vector pictures (SVG, DXF): the region to redraw, the redraw worker, the settle | `vector_detail.rs` + `app_core_impl/vector_detail.rs`; drawing is `pb_decode::VectorPicture`, the overlay is the renderer's detail layer |
 | image export (save dialog, write worker) | `export.rs`, `export_worker.rs` (pixels: the `pb-encode` crate) |
 | Export mode (the panel's settings, prefs, view model, `[`/`]` key layer) | `export_panel.rs` |

@@ -121,6 +121,7 @@ pub mod timing;
 pub mod tracks;
 pub mod undo;
 // Sharp zoom for vector pictures (task #169.5).
+pub mod scad_watch;
 pub mod vector_detail;
 pub mod video;
 pub mod video_native;

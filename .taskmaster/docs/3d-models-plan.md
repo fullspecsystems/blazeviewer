@@ -474,6 +474,19 @@ ahead and do it."
   Mac, a Details "Note", no "- decode error" in the title. Windows has no placeholder card, so
   only its title and Details change.
   **Cross-platform debt:** none in code; the Windows card question predates this.
+- **Refresh on save (#171.8, same day).** Owner: "Can we also detect if an openscad file is
+  stale and refresh it without re-opening the app?" The app had no file watching at all. Now each
+  build stamps what it read, `scad_watch` polls the stamps once a second on its own thread while
+  the design is on screen (the core polls the thread every 250 ms), and a change rebuilds the
+  design off the event loop before the core swaps it in, so the swap is a kept-build parse.
+  The live view stays up and keeps its camera. Verified: unit tests incl. a real include edit
+  rebuilt through the watcher, the refresh's error and fixed paths, and the live view carrying a
+  turned camera through a reload. **Not verified:** in the app (the owner should edit a design
+  in their editor while it's on screen, turned, and watch it update); network shares (stat cost
+  each second on the owner's SMB volume).
+  ⚠ The first frame of an opened `.scad` comes from `load_current_sync`, which builds on the
+  event loop: a 1.4 s design beachballs that long on open. Pre-existing for every slow model
+  (STEP too); worth a look if it bites.
 
 ### 2026-12-01 — STEP files (`.step` / `.stp`) through monstertruck (Mac session)
 

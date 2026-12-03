@@ -40,6 +40,8 @@ pub struct LiveView {
     home_centre: [f32; 2],
     /// The home silhouette's padded spans in tan units, which set the fit scale.
     span: [f32; 2],
+    /// The span home fits; differs from `span` only when a rebuilt model kept an old camera.
+    home_span: [f32; 2],
     zoom: f32,
     /// Radians the picture is turned about the line of sight, counterclockwise on screen, in
     /// `[0, 2π)`: a trackpad twist. It never changes which way is up for the turntable.
@@ -76,6 +78,7 @@ impl LiveView {
             centre,
             home_centre: centre,
             span: [span_x, span_y],
+            home_span: [span_x, span_y],
             zoom: 1.0,
             roll: 0.0,
         })
@@ -177,10 +180,26 @@ impl LiveView {
         }
     }
 
+    /// Take over `old`'s camera, as it was turned, zoomed and panned, when this is the same
+    /// design rebuilt (an OpenSCAD file saved while on screen, task #171): the picture holds
+    /// still while the shapes change under it. Home stays this model's own framing, so Reset
+    /// fits the new shapes; an `old` still at home just takes the new home.
+    pub fn keep_camera_of(&mut self, old: &LiveView) {
+        if old.is_home() {
+            return;
+        }
+        self.orbit = old.orbit;
+        self.centre = old.centre;
+        self.span = old.span;
+        self.zoom = old.zoom;
+        self.roll = old.roll;
+    }
+
     /// Back to the still's pose and framing.
     pub fn reset(&mut self) {
         self.orbit = self.home;
         self.centre = self.home_centre;
+        self.span = self.home_span;
         self.zoom = 1.0;
         self.roll = 0.0;
     }
@@ -189,6 +208,7 @@ impl LiveView {
     pub fn is_home(&self) -> bool {
         self.orbit == self.home
             && self.centre == self.home_centre
+            && self.span == self.home_span
             && self.zoom == 1.0
             && self.roll == 0.0
     }
@@ -297,6 +317,30 @@ mod tests {
 
     fn cube() -> Model {
         parse(ModelFormat::Stl, &cube_stl_binary(), &Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn a_rebuilt_model_keeps_the_turned_camera_but_its_own_home() {
+        let old_model = cube();
+        let mut bigger = cube();
+        for p in &mut bigger.positions {
+            p[0] *= 3.0;
+        }
+        let mut old = LiveView::new(&old_model).unwrap();
+        let vp = [800.0, 600.0];
+        old.orbit_by(120.0, -40.0, vp);
+        old.zoom_by(2.0);
+        old.roll_by(0.3);
+        let mut new = LiveView::new(&bigger).unwrap();
+        let home = new;
+        new.keep_camera_of(&old);
+        assert_eq!(new.frame(vp), old.frame(vp), "the picture holds still");
+        new.reset();
+        assert_eq!(new, home, "Reset fits the new shapes");
+        // An untouched view takes the new framing.
+        let mut fresh = LiveView::new(&bigger).unwrap();
+        fresh.keep_camera_of(&LiveView::new(&old_model).unwrap());
+        assert_eq!(fresh, home);
     }
 
     /// Clip → pixel (y down) for a world point.

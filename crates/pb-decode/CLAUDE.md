@@ -98,7 +98,13 @@ pragmatic crate choices differ from the table above and are the current baseline
   modules, and each that runs alone (no required argument, no `children()`, not used by another
   of its modules) is built with `name();` appended, laid out by `pb_mesh::side_by_side`; codec
   "OpenSCAD (module preview)". With nothing to preview it is `DecodeError::NothingToShow`, which
-  the app shows as a note ("Nothing to Show", `FailReason::nothing_to_show`), not an error. Corpus check: `PB_SCAD_CORPUS=<dir>
+  the app shows as a note ("Nothing to Show", `FailReason::nothing_to_show`), not an error.
+  Every build of a design on disk records what it read (`ScadDeps`: the design, then its
+  `include`/`use`/`import()`/`surface()` files followed recursively beside the file naming them,
+  stamped mtime + length before OpenSCAD runs). `pb_app_core::scad_watch` polls those stamps off
+  the event loop while the design is on screen, drops builds reading a changed file
+  (`openscad_forget_builds_reading`) and rebuilds; the core then refreshes it like a saved
+  rotation, the live view keeping its camera (`LiveView::keep_camera_of`). Corpus check: `PB_SCAD_CORPUS=<dir>
   PB_SCAD_OUT=<dir> cargo test --release -p pb-decode the_corpus_builds -- --ignored --nocapture`.
 - **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
   `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.

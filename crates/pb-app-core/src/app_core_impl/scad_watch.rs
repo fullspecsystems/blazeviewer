@@ -1,0 +1,196 @@
+//! **OpenSCAD refresh** (task #171) — the `AppCore` half: which design to watch, and the
+//! refresh when its watcher reports a rebuild. The subsystem is `scad_watch.rs`.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use super::AppCore;
+use crate::scad_watch::{Watch, Watcher, CORE_POLL};
+
+impl AppCore {
+    /// The design to watch: the item on screen, when it is an OpenSCAD design on disk.
+    fn scad_watch_wanted(&self) -> Option<Watch> {
+        let item = self.displayed_item?;
+        if !matches!(
+            crate::video::item_kind(self.source.as_ref(), item),
+            crate::video::LibraryItemKind::Image
+        ) {
+            return None;
+        }
+        self.source.path(item)?;
+        let name = crate::engine::item_decode_name(self.source.as_ref(), item);
+        let scad = std::path::Path::new(name.as_ref())
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("scad"));
+        scad.then(|| Watch {
+            item,
+            content_gen: self.content_gen,
+            name: name.into_owned(),
+            source: Arc::clone(&self.source),
+        })
+    }
+
+    /// Per-tick upkeep: point the watcher at the design on screen (or at nothing), and refresh
+    /// the design when its rebuild is ready.
+    pub(crate) fn pump_scad_watch(&mut self) {
+        let wanted = self.scad_watch_wanted();
+        let key = wanted.as_ref().map(|w| (w.item, w.content_gen));
+        let st = &mut self.scad_watch;
+        if key != st.watching {
+            // No thread is started just to watch nothing.
+            if wanted.is_some() || st.worker.is_some() {
+                let alive = st.worker.get_or_insert_with(Watcher::new).watch(wanted);
+                if !alive {
+                    st.worker = None;
+                }
+            }
+            st.watching = key;
+        }
+        let Some(worker) = st.worker.as_ref() else {
+            return;
+        };
+        for done in worker.drain() {
+            let current = Some((done.item, done.content_gen)) == self.scad_watch.watching
+                && self.playlist.current() == Some(done.item);
+            if current {
+                self.refresh_scad_design(done.item);
+            }
+        }
+    }
+
+    /// Swap the rebuilt design in, as a saved rotation swaps in the rewritten photo: the pixels
+    /// behind this index changed. The rebuild is already kept, so the decode here is a parse
+    /// and a draw. A live view on it stays up, camera and all, until the new model lands.
+    fn refresh_scad_design(&mut self, item: usize) {
+        self.meta_cache.remove(&item);
+        self.exif_cache.remove(&item);
+        self.failed.remove(&item);
+        self.failed_reason.remove(&item);
+        self.preview_resident.remove(&item);
+        self.upgrade_done.remove(&item);
+        let live = self
+            .live_model
+            .ready
+            .as_ref()
+            .is_some_and(|r| r.item == item);
+        self.invalidate_content();
+        self.load_current_sync();
+        // Read before the prefetch: it lifts the failure to retry it off the event loop.
+        let broke = self.failed.contains(&item);
+        self.target_item = self.playlist.current();
+        self.request_prefetch();
+        if !live {
+            return;
+        }
+        if broke {
+            // The edit broke the design: its error card replaces the model.
+            self.leave_live_model();
+        } else if let Some(ready) = self.live_model.ready.as_mut() {
+            ready.content_gen = self.content_gen;
+            self.live_model.reload = true;
+        }
+    }
+
+    /// While a design is watched, a short poll so a finished rebuild is swapped in promptly.
+    pub(crate) fn scad_watch_wake(&self, now: Instant) -> Option<Instant> {
+        self.scad_watch.watching.map(|_| now + CORE_POLL)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app_core_impl::test_support::test_core;
+
+    #[test]
+    fn only_a_design_on_disk_is_watched() {
+        let dir = std::env::temp_dir().join(format!("pb-scad-wanted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (design, photo) = (dir.join("box.scad"), dir.join("a.jpg"));
+        std::fs::write(&design, "cube(1);").unwrap();
+        std::fs::write(&photo, [0xFF, 0xD8]).unwrap();
+        let mut core = test_core();
+        core.source = std::sync::Arc::new(pb_source::FsSource::new(vec![design.clone(), photo]));
+        core.displayed_item = Some(0);
+        let w = core.scad_watch_wanted().expect("a design on disk");
+        assert_eq!(w.name, design.to_string_lossy(), "watched under its path");
+        core.displayed_item = Some(1);
+        assert!(core.scad_watch_wanted().is_none(), "a photo");
+        core.displayed_item = None;
+        core.pump_scad_watch();
+        assert!(
+            core.scad_watch.worker.is_none(),
+            "no thread to watch nothing"
+        );
+        assert!(core.scad_watch_wake(core.now).is_none());
+        core.displayed_item = Some(0);
+        core.pump_scad_watch();
+        assert_eq!(core.scad_watch.watching, Some((0, core.content_gen)));
+        assert!(
+            core.scad_watch_wake(core.now).is_some(),
+            "polls while watching"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The refresh swaps the rebuilt design in, and a broken edit shows its error, where
+    /// OpenSCAD is installed (skipped elsewhere, as on CI).
+    #[test]
+    fn a_refresh_shows_the_new_build_or_its_error() {
+        if pb_decode::openscad().is_none() {
+            eprintln!("OpenSCAD not installed: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("pb-scad-refresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let design = dir.join("box.scad");
+        std::fs::write(&design, "cube(10);").unwrap();
+        let mut core = test_core();
+        core.source = std::sync::Arc::new(pb_source::FsSource::new(vec![design.clone()]));
+        core.playlist = pb_core::Playlist::new(1, 0);
+        core.fit = Some(pb_decode::FitBox {
+            max_width: 200,
+            max_height: 200,
+        });
+        core.load_current_sync();
+        assert_eq!(core.displayed_item, Some(0));
+        assert!(core.current.is_some(), "built and shown");
+        let gen = core.content_gen;
+        // A live view up on it, as after a turn.
+        let bytes = std::fs::read(&design).unwrap();
+        let model = pb_decode::load_model(
+            &design.to_string_lossy(),
+            &bytes,
+            &pb_mesh::Limits::default(),
+        )
+        .unwrap();
+        core.live_model.ready = Some(crate::live_model::Ready {
+            item: 0,
+            content_gen: gen,
+            view: pb_mesh::LiveView::new(&model).unwrap(),
+        });
+
+        // A broken edit: the error replaces the picture and the live view.
+        std::fs::write(&design, "assert(false, \"too tall\"); cube(10);").unwrap();
+        core.refresh_scad_design(0);
+        assert_ne!(core.content_gen, gen, "a content change");
+        assert!(core.current.is_none(), "the old picture is gone");
+        assert!(core.live_model.ready.is_none(), "and so is the live view");
+
+        // Fixed: shown again, and a live view on it would be carried, not dropped.
+        core.live_model.ready = Some(crate::live_model::Ready {
+            item: 0,
+            content_gen: core.content_gen,
+            view: pb_mesh::LiveView::new(&model).unwrap(),
+        });
+        std::fs::write(&design, "cube(12);").unwrap();
+        core.refresh_scad_design(0);
+        assert!(
+            !core.failed.contains(&0) && core.current.is_some(),
+            "fixed: shown again"
+        );
+        let ready = core.live_model.ready.as_ref().expect("carried");
+        assert_eq!(ready.content_gen, core.content_gen);
+        assert!(core.live_model.reload, "and prepared again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
