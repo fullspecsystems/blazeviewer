@@ -41,6 +41,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **Windows and Linux: color choices in Settings are the colors you get.** The color buttons
+  for the letterbox and 3D models showed every color lighter than the one in use, and a color
+  you picked was saved darker than it looked.
 - **Uncolored parts of a 3MF or OBJ take your 3D model color.** When a file colors only some
   parts, the rest were always drawn gray, whatever 3D model color you had chosen.
 - **Speak descriptions now speaks.** The setting in Settings > AI Descriptions was there

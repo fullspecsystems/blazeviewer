@@ -146,14 +146,18 @@ struct SettingsDraft {
     info_show_filename: bool,
     info_show_resolution: bool,
     info_show_codec: bool,
-    letterbox: [f32; 3], // 0..1 per channel (egui color picker) — the dark fill
-    letterbox_light: [f32; 3], // the light-mode fill (#46)
-    model_color: [f32; 3], // 3D models the file leaves uncoloured (task #153)
-    model_cut_color: [f32; 3], // an OpenSCAD design's cut faces (task #171)
-    model_spin_rpm: f32, // `P`'s turntable, turns per minute
-    info_opacity: u8,    // 0..100
-    startup_mode: usize, // 0 = Fullscreen, 1 = Windowed, 2 = Remember
-    slideshow_interval: f64, // seconds (default slideshow dwell)
+    // The four colours below are sRGB bytes, as `Settings` stores them, and are edited with
+    // `color_edit_button_srgb`. They were once `[f32; 3]` handed to `color_edit_button_rgb`,
+    // which reads *linear* RGB: every swatch showed paler than the colour in use, and a picked
+    // colour saved darker than it looked. Bytes can't be passed to that widget at all.
+    letterbox: [u8; 3],       // the dark-theme fill
+    letterbox_light: [u8; 3], // the light-mode fill (#46)
+    model_color: [u8; 3],     // 3D models the file leaves uncoloured (task #153)
+    model_cut_color: [u8; 3], // an OpenSCAD design's cut faces (task #171)
+    model_spin_rpm: f32,      // `P`'s turntable, turns per minute
+    info_opacity: u8,         // 0..100
+    startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
+    slideshow_interval: f64,  // seconds (default slideshow dwell)
     /// File-picker start: `false` = the current photo's folder, `true` = a pinned folder.
     picker_fixed: bool,
     /// The pinned folder (when `picker_fixed`); `None` until the user chooses one.
@@ -238,18 +242,10 @@ impl SettingsDraft {
             info_show_filename: s.info_show_filename,
             info_show_resolution: s.info_show_resolution,
             info_show_codec: s.info_show_codec,
-            letterbox: [
-                s.letterbox[0] as f32 / 255.0,
-                s.letterbox[1] as f32 / 255.0,
-                s.letterbox[2] as f32 / 255.0,
-            ],
-            letterbox_light: [
-                s.letterbox_light[0] as f32 / 255.0,
-                s.letterbox_light[1] as f32 / 255.0,
-                s.letterbox_light[2] as f32 / 255.0,
-            ],
-            model_color: s.model_color.map(|c| c as f32 / 255.0),
-            model_cut_color: s.model_cut_color.map(|c| c as f32 / 255.0),
+            letterbox: s.letterbox,
+            letterbox_light: s.letterbox_light,
+            model_color: s.model_color,
+            model_cut_color: s.model_cut_color,
             model_spin_rpm: s.model_spin_rpm,
             info_opacity: s.info_opacity,
             startup_mode: match s.startup_mode {
@@ -324,22 +320,10 @@ impl SettingsDraft {
         s.info_show_filename = self.info_show_filename;
         s.info_show_resolution = self.info_show_resolution;
         s.info_show_codec = self.info_show_codec;
-        s.letterbox = [
-            (self.letterbox[0] * 255.0).round().clamp(0.0, 255.0) as u8,
-            (self.letterbox[1] * 255.0).round().clamp(0.0, 255.0) as u8,
-            (self.letterbox[2] * 255.0).round().clamp(0.0, 255.0) as u8,
-        ];
-        s.letterbox_light = [
-            (self.letterbox_light[0] * 255.0).round().clamp(0.0, 255.0) as u8,
-            (self.letterbox_light[1] * 255.0).round().clamp(0.0, 255.0) as u8,
-            (self.letterbox_light[2] * 255.0).round().clamp(0.0, 255.0) as u8,
-        ];
-        s.model_color = self
-            .model_color
-            .map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
-        s.model_cut_color = self
-            .model_cut_color
-            .map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
+        s.letterbox = self.letterbox;
+        s.letterbox_light = self.letterbox_light;
+        s.model_color = self.model_color;
+        s.model_cut_color = self.model_cut_color;
         s.model_spin_rpm = settings::clamp_spin_rpm(self.model_spin_rpm);
         s.info_opacity = self.info_opacity;
         s.startup_mode = match self.startup_mode {
@@ -3063,16 +3047,11 @@ fn subtitle_preview_swatch(
     );
     // The user's *real* letterbox for this theme, so the bars match what they will actually
     // see behind a film rather than an invented black.
-    let lb_f = if p.dark {
+    let lb = if p.dark {
         d.letterbox
     } else {
         d.letterbox_light
     };
-    let lb = [
-        (lb_f[0] * 255.0).round().clamp(0.0, 255.0) as u8,
-        (lb_f[1] * 255.0).round().clamp(0.0, 255.0) as u8,
-        (lb_f[2] * 255.0).round().clamp(0.0, 255.0) as u8,
-    ];
     let key = (d.subtitle_style(), w, h, lb);
     if preview.cache.as_ref().map(|c| &c.key) != Some(&key) {
         let rgba = pb_app_core::subtitle_preview::render_preview(raster, &key.0, w, h, lb);
@@ -3175,7 +3154,7 @@ fn display_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             "Letterbox color (dark)",
             Some("Fills the screen around an image in the dark theme"),
             |ui| {
-                ui.color_edit_button_rgb(&mut d.letterbox);
+                ui.color_edit_button_srgb(&mut d.letterbox);
             },
         );
         pbui::card_row(
@@ -3185,7 +3164,7 @@ fn display_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             "Letterbox color (light)",
             Some("Fills the screen around an image in the light theme"),
             |ui| {
-                ui.color_edit_button_rgb(&mut d.letterbox_light);
+                ui.color_edit_button_srgb(&mut d.letterbox_light);
             },
         );
         // The 3D model look (task #153), under the background colours like the macOS pane.
@@ -3196,7 +3175,7 @@ fn display_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             "3D model color",
             Some("For models whose file doesn't color them; a 3MF's own colors win"),
             |ui| {
-                ui.color_edit_button_rgb(&mut d.model_color);
+                ui.color_edit_button_srgb(&mut d.model_color);
             },
         );
         pbui::card_row(
@@ -3206,7 +3185,7 @@ fn display_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             "OpenSCAD cut color",
             Some("The surfaces a difference() cuts into an OpenSCAD design"),
             |ui| {
-                ui.color_edit_button_rgb(&mut d.model_cut_color);
+                ui.color_edit_button_srgb(&mut d.model_cut_color);
             },
         );
         pbui::card_row(
@@ -3433,6 +3412,40 @@ mod tests {
             let draft = SettingsDraft::from_settings(&s, 120);
             assert_eq!(draft.to_settings(&s).describe_backend, folded, "{saved:?}");
         }
+    }
+
+    // The colour rows edit the sRGB bytes Settings stores, untouched in both directions. (They
+    // once went through egui's linear-RGB widget: swatches showed paler, picks saved darker.)
+    #[test]
+    fn colours_ride_through_the_draft_as_their_srgb_bytes() {
+        let s = settings::Settings {
+            letterbox: [10, 10, 12],
+            letterbox_light: [240, 241, 245],
+            model_color: [200, 204, 210],
+            model_cut_color: [157, 203, 81],
+            ..settings::Settings::default()
+        };
+        let d = SettingsDraft::from_settings(&s, 120);
+        assert_eq!(
+            d.model_cut_color,
+            [157, 203, 81],
+            "OpenSCAD's #9dcb51, as stored"
+        );
+        let back = d.to_settings(&s);
+        assert_eq!(
+            [
+                back.letterbox,
+                back.letterbox_light,
+                back.model_color,
+                back.model_cut_color
+            ],
+            [
+                s.letterbox,
+                s.letterbox_light,
+                s.model_color,
+                s.model_cut_color
+            ]
+        );
     }
 
     // A 1920×1080 monitor at the origin.
