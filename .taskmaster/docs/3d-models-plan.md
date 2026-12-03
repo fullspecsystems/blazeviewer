@@ -331,6 +331,35 @@ port it.
 
 ## Handoff
 
+### 2026-12-02 (later) — #171.7, #171.8, #171.9 on Windows (Windows session)
+
+Release build of `52b6cff5`, the official OpenSCAD 2026.11.30 snapshot via `PB_OPENSCAD`, a private
+test copy. CI's x64 steps green at `52b6cff5`.
+
+- **#171.7 works:** a parts file (`module bracket(w = 30)` and nothing drawn) previews
+  `bracket()`, codec "OpenSCAD (module preview)"; a file whose only module needs an argument has
+  no "- decode error" in its title and Details shows the Note ("its modules need arguments, such
+  as spacer()"). The winit canvas stays black for it, as for any failure (#166.1: there is no
+  card on Windows to turn into "Nothing to Show"). A failing `assert` is still an error.
+- **#171.8 rebuilds work, the camera is the gap:** editing the design, then a file it `use`s,
+  rebuilt it within the 4 s wait each time; a syntax error showed as a decode error with
+  OpenSCAD's reason; restoring the file brought it back. **But a turned live view doesn't stay on
+  screen through the refresh:** the new still appears at the default framing, and the first
+  nudge afterwards jumps to the kept camera. The likely cause: `refresh_scad_design` presents
+  the new still (`load_current_sync`), which hides the mesh, and when the reloaded model lands
+  (`live_model.rs`, the `replacing` branch) nothing redraws the live view. The unit test checks
+  core state (`active`, a frame), not what the renderer shows. Shared code, so probably the Mac
+  too. Also, with the kept camera a bigger rebuilt model can cross the near plane: a corner of
+  the widened block drew clipped on the diagonal.
+- **#171.9 works:** the "OpenSCAD cut color" row sits under "3D model color", and a new colour
+  repaints the spinning live view at once.
+- **Fixed here (`1c4676f5`): the egui colour rows were reading sRGB as linear RGB.** Letterbox
+  (both), 3D model and OpenSCAD cut colour went through `color_edit_button_rgb` (linear), so every
+  swatch showed paler (OpenSCAD's `#9dcb51` as 206,231,153) and picks saved darker (a picked
+  250,127,60 saved 244,54,12). Pre-existing for three of the rows since #46 / #153. The draft
+  holds sRGB bytes now (`color_edit_button_srgb`, as the accent row did); verified by sampling
+  the swatches and a pick. The Mac's colour wells are native and unaffected.
+
 ### 2026-12-02 (later) — cut faces get their own colour setting, #171 (Mac session)
 
 The Windows entry's green-cut-faces bug. Owner: "I thought the screen cuts were on purpose…
