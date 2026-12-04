@@ -647,9 +647,15 @@ ahead and do it."
   turned camera through a reload. **Not verified:** in the app (the owner should edit a design
   in their editor while it's on screen, turned, and watch it update); network shares (stat cost
   each second on the owner's SMB volume).
-  ⚠ The first frame of an opened `.scad` comes from `load_current_sync`, which builds on the
-  event loop: a 1.4 s design beachballs that long on open. Pre-existing for every slow model
-  (STEP too); worth a look if it bites.
+  **Correction (2026-12-04, measured):** this note used to say an opened `.scad` builds on the
+  event loop and beachballs. It doesn't. Every open (File ▸ Open, a folder, a command-line path)
+  goes through the scan and `rebuild_playlist`, which leaves the first decode to the pool: an
+  18 s test design built on a pool worker while `sample` showed the Mac app's main thread idle
+  in its run loop. The synchronous paths left are `load_current_sync` (an archive's first frame,
+  undo of a delete, save-rotation, and this refresh) and the winit shell's `initial_image` for a
+  launch with several files; for a design they run OpenSCAD only when its build isn't kept. The
+  refresh's swap of a kept build (OFF parse + CPU still) took 77–87 ms for a 190k-triangle
+  design at 1800×900 and 3886×2492; left as it is.
 
 ### 2026-12-01 — STEP files (`.step` / `.stp`) through monstertruck (Mac session)
 
