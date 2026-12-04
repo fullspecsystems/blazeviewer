@@ -1,0 +1,17 @@
+[package]
+name = "dwg-size-base"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# The baseline half of the size pair: the same program as size-acad minus acadrust, built with
+# the app's release profile. See ../README.md.
+[dependencies]
+rayon = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

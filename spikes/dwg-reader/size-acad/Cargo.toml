@@ -1,0 +1,18 @@
+[package]
+name = "dwg-size-acad"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# size-base plus a DWG and DXF read through acadrust, so the linker keeps the readers. The
+# difference between the two binaries is what acadrust costs. See ../README.md.
+[dependencies]
+rayon = "1"
+acadrust = "=0.6.9"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

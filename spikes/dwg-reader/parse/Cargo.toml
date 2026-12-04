@@ -1,0 +1,13 @@
+[package]
+name = "dwg-parse-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Reads every DWG and DXF given on the command line with acadrust and prints the time, entity
+# and block counts per file, then an entity census. See ../README.md.
+[dependencies]
+acadrust = "=0.6.9"
+
+[profile.release]
+debug = false
