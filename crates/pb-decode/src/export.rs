@@ -157,9 +157,13 @@ fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDe
         let img = crate::SvgDecoder.decode(&full_res(bytes))?;
         return Ok(from_decoded(img, "resvg"));
     }
-    if ext == "dxf" {
-        let img = crate::dxf::decode(&full_res(bytes))?;
-        return Ok(from_decoded(img, "dxf"));
+    if let Some(format) = crate::dxf::Format::of(&ext) {
+        let img = crate::dxf::decode(&full_res(bytes), format)?;
+        let backend = match format {
+            crate::dxf::Format::Dxf => "dxf",
+            crate::dxf::Format::Dwg => "acadrust",
+        };
+        return Ok(from_decoded(img, backend));
     }
     // An OpenSCAD design the user hasn't turned: its still at the nominal size, as for a model.
     if ext == "scad" {

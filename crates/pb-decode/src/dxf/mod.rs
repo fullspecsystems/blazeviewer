@@ -11,11 +11,14 @@
 //! Drawn on a dark sheet like CAD's model space rather than a transparent background: colour 7
 //! is white, and the viewer's backdrop is a user setting that can be light.
 //!
-//! Not drawn (v1): line types (dashes draw solid), line weights, hatch patterns (a patterned
-//! hatch is a tint of its colour), 3D solids and regions (ACIS), images, external references,
-//! MLINE / MULTILEADER / tables, and fonts other than the stroke font.
+//! DWG, AutoCAD's binary format, comes through [`dwg`]: acadrust turns it into DXF in RAM, and
+//! from there it is read and drawn exactly like a DXF.
+//!
+//! Not drawn: line weights, 3D solids and regions (ACIS), images, external references,
+//! MLINE / MULTILEADER, and fonts other than the stroke font.
 
 mod draw;
+mod dwg;
 mod read;
 mod simplex;
 mod text;
@@ -32,8 +35,44 @@ const NOMINAL_EDGE: u32 = 2048;
 
 pub(crate) use draw::Picture;
 
+/// The codec a DWG shows when nothing in it could be drawn and its saved picture stands in.
+const DWG_SAVED_PREVIEW: &str = "DWG (saved preview)";
+
+/// The two drawing files: DXF, read directly, and DWG, read through acadrust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Dxf,
+    Dwg,
+}
+
+impl Format {
+    /// The drawing format a file extension (no dot, any case) names.
+    pub(crate) fn of(ext: &str) -> Option<Format> {
+        match ext.to_ascii_lowercase().as_str() {
+            "dxf" => Some(Format::Dxf),
+            "dwg" => Some(Format::Dwg),
+            _ => None,
+        }
+    }
+
+    /// The codec name the Details panel shows.
+    pub(crate) fn codec(self) -> &'static str {
+        match self {
+            Format::Dxf => "DXF",
+            Format::Dwg => "DWG",
+        }
+    }
+}
+
 /// Read `bytes` and lay the drawing out for display, ready to draw at any size or region.
-pub(crate) fn open(bytes: &[u8]) -> Result<Picture, DecodeError> {
+pub(crate) fn open(bytes: &[u8], format: Format) -> Result<Picture, DecodeError> {
+    match format {
+        Format::Dxf => open_dxf(bytes),
+        Format::Dwg => open_dxf(&dwg::to_dxf(bytes)?),
+    }
+}
+
+fn open_dxf(bytes: &[u8]) -> Result<Picture, DecodeError> {
     if bytes.len() > MAX_DXF_BYTES {
         return Err(DecodeError::Corrupt("DXF too large".into()));
     }
@@ -43,8 +82,42 @@ pub(crate) fn open(bytes: &[u8]) -> Result<Picture, DecodeError> {
     Picture::new(read::read(bytes)).map_err(|e| DecodeError::Corrupt(e.into()))
 }
 
-pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
-    let picture = open(req.bytes)?;
+/// The smallest DWG that shows the picture AutoCAD saved in it while browsing (`allow_preview`),
+/// to be drawn properly once the viewer stops on it. Smaller ones are read and drawn in a few
+/// milliseconds (p95 5 ms over LibreDWG's test drawings; 75 ms for a 2 MB one), where the saved
+/// picture, a few hundred pixels wide, would only show blurred first.
+const DWG_PREVIEW_FIRST_BYTES: usize = 1024 * 1024;
+
+pub(crate) fn decode(req: &DecodeRequest, format: Format) -> Result<DecodedImage, DecodeError> {
+    decode_with(req, format, DWG_PREVIEW_FIRST_BYTES)
+}
+
+/// [`decode`], with the DWG size from which a preview request takes the saved picture.
+fn decode_with(
+    req: &DecodeRequest,
+    format: Format,
+    preview_first_bytes: usize,
+) -> Result<DecodedImage, DecodeError> {
+    if format == Format::Dwg && req.allow_preview && req.bytes.len() >= preview_first_bytes {
+        if let Some((rgba, w, h)) = dwg::preview(req.bytes) {
+            return common::finalize(rgba, w, h, None, format.codec(), req.fit, true);
+        }
+    }
+    let picture = match open(req.bytes, format) {
+        Ok(picture) => picture,
+        // Nothing in it that we draw (only 3D solids, say), but the DWG carries the picture
+        // AutoCAD saved of it, which beats an empty sheet. It is final, not a stand-in: nothing
+        // sharper is coming.
+        Err(DecodeError::Corrupt(why)) if format == Format::Dwg && why == draw::EMPTY => {
+            return match dwg::preview(req.bytes) {
+                Some((rgba, w, h)) => {
+                    common::finalize(rgba, w, h, None, DWG_SAVED_PREVIEW, req.fit, false)
+                }
+                None => Err(DecodeError::Corrupt(why)),
+            };
+        }
+        Err(e) => return Err(e),
+    };
     let (w, h) = req.fit.map_or((NOMINAL_EDGE, NOMINAL_EDGE), |f| {
         (f.max_width, f.max_height)
     });
@@ -53,7 +126,24 @@ pub(crate) fn decode(req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
         .render((pw, ph))
         .map_err(|e| DecodeError::Corrupt(e.into()))?;
     // Drawn at the fit already: no decode-to-fit pass, no EXIF.
-    common::finalize(rgba, pw, ph, None, "DXF", None, false)
+    common::finalize(rgba, pw, ph, None, format.codec(), None, false)
+}
+
+/// The fuzz target's body (`crate::fuzz_drawing`): both readers, the layout, a small draw, and
+/// the DWG's saved picture, with no panic guard.
+#[cfg(feature = "fuzz-internals")]
+pub(crate) fn fuzz(bytes: &[u8]) {
+    for format in [Format::Dxf, Format::Dwg] {
+        if let Ok(picture) = open(bytes, format) {
+            let (w, h) = picture.fit(64, 64);
+            if let Ok(rgba) = picture.render((w, h)) {
+                assert_eq!(rgba.len(), (w * h * 4) as usize);
+            }
+        }
+    }
+    if let Some((rgba, w, h)) = dwg::preview(bytes) {
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+    }
 }
 
 #[cfg(test)]
@@ -130,8 +220,9 @@ mod tests {
         assert_eq!(sheet, &[33, 40, 48, 255], "the corner is the dark sheet");
     }
 
-    /// The DXF corpus (`PB_DXF_CORPUS`, a folder searched recursively) drawn at 1600 x 1200, with
-    /// timings; `PB_DXF_OUT` names a folder for the PNGs, to compare against a reference renderer.
+    /// The drawing corpus (`PB_DXF_CORPUS`, a folder searched recursively for DXFs and DWGs) drawn
+    /// at 1600 x 1200, with timings; `PB_DXF_OUT` names a folder for the PNGs, to compare against
+    /// a reference renderer (ezdxf, or AutoCAD's JPGs beside LibreDWG's test DWGs).
     #[test]
     #[ignore = "needs PB_DXF_CORPUS"]
     fn the_corpus_draws() {
@@ -140,13 +231,19 @@ mod tests {
         };
         let out = std::env::var("PB_DXF_OUT").ok();
         let mut files = Vec::new();
-        let mut stack = vec![std::path::PathBuf::from(dir)];
+        let root = std::path::PathBuf::from(&dir);
+        let mut stack = vec![root.clone()];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dxf")) {
+                } else if p
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .and_then(Format::of)
+                    .is_some()
+                {
                     files.push(p);
                 }
             }
@@ -162,7 +259,9 @@ mod tests {
             let t = std::time::Instant::now();
             let r = decode_named_bytes(&p.to_string_lossy(), &bytes, Some(fit), false);
             let ms = t.elapsed().as_secs_f64() * 1000.0;
-            let name = p.file_name().unwrap().to_string_lossy();
+            // The path under the corpus, flattened: test sets repeat names across folders.
+            let rel = p.strip_prefix(&root).unwrap_or(p).to_string_lossy();
+            let name = rel.replace(['/', '\\'], "__");
             match r {
                 Ok(img) => {
                     ok += 1;
@@ -203,7 +302,7 @@ mod tests {
     /// edge where magnifying the picture would (task #169.5).
     #[test]
     fn a_region_redrawn_lines_up_with_the_picture() {
-        let picture = open(&plate()).unwrap();
+        let picture = open(&plate(), Format::Dxf).unwrap();
         let base = picture.fit(400, 400);
         let whole = picture.render(base).unwrap();
         assert_eq!(
@@ -235,6 +334,102 @@ mod tests {
         assert!(
             (zoomed - want).abs() <= 2.0,
             "edge at {zoomed}, magnified {want}"
+        );
+    }
+
+    /// A DWG, written by acadrust: a red 100 x 50 line (or nothing), with a 4 x 2 green PNG as
+    /// the picture saved in it.
+    fn dwg(with_line: bool) -> Vec<u8> {
+        let mut doc = acadrust::CadDocument::new();
+        if with_line {
+            let mut line = acadrust::Line::from_coords(0.0, 0.0, 0.0, 100.0, 50.0, 0.0);
+            line.common.color = acadrust::Color::RED;
+            doc.add_entity(acadrust::EntityType::Line(line)).unwrap();
+        }
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 255, 0, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        doc.preview = Some(acadrust::document::Preview {
+            format: acadrust::document::PreviewFormat::Png,
+            data: png,
+        });
+        acadrust::DwgWriter::write_to_vec(&doc).unwrap()
+    }
+
+    fn red_pixels(img: &DecodedImage) -> usize {
+        img.pixels
+            .chunks_exact(4)
+            .filter(|p| p[0] as i32 > p[1] as i32 + 60 && p[0] as i32 > p[2] as i32 + 60)
+            .count()
+    }
+
+    #[test]
+    fn a_dwg_routes_by_name_and_draws_like_a_dxf() {
+        let bytes = dwg(true);
+        let fit = FitBox {
+            max_width: 400,
+            max_height: 400,
+        };
+        for allow_preview in [false, true] {
+            let img = decode_named_bytes("part.DWG", &bytes, Some(fit), allow_preview).unwrap();
+            assert_eq!(img.codec, "DWG");
+            assert!(
+                !img.is_preview,
+                "a small DWG is drawn even for a preview request"
+            );
+            assert_eq!(img.width, 400, "100 x 50 plus margins, fitted");
+            assert!(
+                red_pixels(&img) > 300,
+                "the red line ({} px)",
+                red_pixels(&img)
+            );
+        }
+        // Kept parsed for sharp zoom, like a DXF.
+        let picture = crate::VectorPicture::open("part.dwg", &bytes).unwrap();
+        let region = picture
+            .render_region((400, 215), [0.0, 0.0, 1.0, 1.0], (400, 215))
+            .unwrap();
+        assert_eq!(region.codec, "DWG");
+    }
+
+    #[test]
+    fn a_dwg_keeps_its_saved_picture() {
+        let (rgba, w, h) = dwg::preview(&dwg(true)).expect("the PNG saved in it");
+        assert_eq!((w, h), (4, 2));
+        assert_eq!(&rgba[..4], &[0, 255, 0, 255]);
+    }
+
+    /// A large DWG asked for a preview shows its saved picture, as a stand-in to be drawn later.
+    #[test]
+    fn a_large_dwg_shows_its_saved_picture_first() {
+        let bytes = dwg(true);
+        let req = |allow_preview| DecodeRequest {
+            bytes: &bytes,
+            fit: None,
+            allow_preview,
+        };
+        let img = decode_with(&req(true), Format::Dwg, 0).unwrap();
+        assert_eq!((img.width, img.height, img.is_preview), (4, 2, true));
+        let img = decode_with(&req(false), Format::Dwg, 0).unwrap();
+        assert!(
+            !img.is_preview && red_pixels(&img) > 0,
+            "drawn when it counts"
+        );
+    }
+
+    /// A DWG with nothing we draw shows its saved picture, for good; with none, it is empty.
+    #[test]
+    fn an_undrawable_dwg_shows_its_saved_picture() {
+        let img = decode_named_bytes("solids.dwg", &dwg(false), None, false).unwrap();
+        assert_eq!(img.codec, DWG_SAVED_PREVIEW);
+        assert_eq!((img.width, img.height, img.is_preview), (4, 2, false));
+        let mut doc = acadrust::CadDocument::new();
+        doc.preview = None;
+        let bare = acadrust::DwgWriter::write_to_vec(&doc).unwrap();
+        assert_eq!(
+            decode_named_bytes("bare.dwg", &bare, None, false).unwrap_err(),
+            DecodeError::Corrupt(draw::EMPTY.into())
         );
     }
 
@@ -285,11 +480,14 @@ mod tests {
                         max_width: 64,
                         max_height: 64,
                     };
-                    let _ = decode(&DecodeRequest {
-                        bytes: bytes.as_bytes(),
-                        fit: Some(fit),
-                        allow_preview: false,
-                    });
+                    let _ = decode(
+                        &DecodeRequest {
+                            bytes: bytes.as_bytes(),
+                            fit: Some(fit),
+                            allow_preview: false,
+                        },
+                        Format::Dxf,
+                    );
                     Ok(())
                 },
             )

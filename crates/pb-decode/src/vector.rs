@@ -1,5 +1,5 @@
-//! **Vector pictures kept parsed**, so a zoomed view can be redrawn sharp (task #169.5). SVG
-//! and DXF are drawn once at the display fit like any image; zooming past that magnifies
+//! **Vector pictures kept parsed**, so a zoomed view can be redrawn sharp (task #169.5). SVG,
+//! DXF and DWG are drawn once at the display fit like any image; zooming past that magnifies
 //! those pixels. When the zoom settles, the viewer asks for just the part on screen, drawn at
 //! screen resolution, and lays it over the picture. Parsing is the slow part, so the viewer
 //! keeps the [`VectorPicture`] between redraws.
@@ -17,15 +17,18 @@ pub const MAX_REGION_PIXELS: u64 = 32 * 1024 * 1024;
 /// Whether `ext` (no dot, any case) names a vector picture: drawn per viewport, never held at
 /// full resolution, and redrawn sharp when zoomed.
 pub fn is_vector_extension(ext: &str) -> bool {
-    matches!(ext.to_ascii_lowercase().as_str(), "svg" | "svgz" | "dxf")
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "svg" | "svgz" | "dxf" | "dwg"
+    )
 }
 
-/// A parsed SVG or DXF, ready to draw any region at any size.
+/// A parsed SVG or CAD drawing (DXF or DWG), ready to draw any region at any size.
 pub struct VectorPicture(Kind);
 
 enum Kind {
     Svg(resvg::usvg::Tree),
-    Dxf(crate::dxf::Picture),
+    Dxf(crate::dxf::Picture, crate::dxf::Format),
 }
 
 impl VectorPicture {
@@ -39,8 +42,10 @@ impl VectorPicture {
         let opened =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match ext.as_str() {
                 "svg" | "svgz" => crate::svg::parse(bytes).map(Kind::Svg),
-                "dxf" => crate::dxf::open(bytes).map(Kind::Dxf),
-                _ => Err(DecodeError::Unsupported),
+                ext => match crate::dxf::Format::of(ext) {
+                    Some(format) => crate::dxf::open(bytes, format).map(|p| Kind::Dxf(p, format)),
+                    None => Err(DecodeError::Unsupported),
+                },
             }));
         match opened {
             Ok(kind) => kind.map(VectorPicture),
@@ -70,10 +75,10 @@ impl VectorPicture {
         crate::catch_panics(|| {
             let (rgba, codec) = match &self.0 {
                 Kind::Svg(tree) => (crate::svg::draw(tree, base, uv, out)?, "SVG"),
-                Kind::Dxf(p) => (
+                Kind::Dxf(p, format) => (
                     p.render_region(base, uv, out)
                         .map_err(|e| DecodeError::Corrupt(e.into()))?,
-                    "DXF",
+                    format.codec(),
                 ),
             };
             common::finalize(rgba, out.0, out.1, None, codec, None, false)
@@ -90,7 +95,7 @@ mod tests {
 
     #[test]
     fn vector_extensions_are_svg_and_dxf() {
-        for ext in ["svg", "SVGZ", "dxf", "DXF"] {
+        for ext in ["svg", "SVGZ", "dxf", "DXF", "dwg", "DWG"] {
             assert!(is_vector_extension(ext), "{ext}");
         }
         for ext in ["png", "stl", "pdf", ""] {

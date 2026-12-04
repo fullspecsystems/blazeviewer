@@ -81,6 +81,17 @@ pragmatic crate choices differ from the table above and are the current baseline
   a quarter-pixel curve tolerance. Text is the Hershey stroke font (`simplex.rs`, public domain).
   Corpus check: `PB_DXF_CORPUS=<dir> PB_DXF_OUT=<dir> cargo test --release -p pb-decode
   the_corpus_draws -- --ignored --nocapture`, then compare the PNGs against ezdxf's renders.
+- **DWG** (`dxf/dwg.rs`, task #169): **acadrust** (MPL-2.0, pinned `=0.6.9`, no default
+  features) reads the DWG (failsafe, a 1 GiB decompression cap, no round-trip bytes) and writes it
+  back out as **binary DXF in RAM**, which the DXF reader then reads: one drawing path for both
+  formats (`dxf::Format`, codec "DWG"). Binary because it is ~40% quicker to write than text and
+  drew pixel-identical over LibreDWG's 131 test DWGs. A read with errors and no entities is
+  "the file is damaged", not empty. DWGs carry the picture AutoCAD saved (`dwg::preview`, BMP or
+  PNG, read from the header's preview seeker without parsing the drawing): a DWG of 1 MB or more
+  shows it for a preview request (`is_preview`, sharpened on landing), and a DWG with nothing we
+  draw (only 3D solids, say) shows it for good, codec "DWG (saved preview)". Re-check a bump with
+  `spikes/dwg-reader` and the corpus test above (it takes DWGs too); `the_corpus_previews` lists
+  the saved pictures. Fuzz target: `fuzz/fuzz_targets/drawing_open.rs`.
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its

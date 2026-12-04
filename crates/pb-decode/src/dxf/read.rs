@@ -703,8 +703,21 @@ fn entity<'a>(r: Record<'a>, recs: &mut Records<'a>, top: bool) -> Option<Entity
         lwpolyline(&r)
     } else if r.is("POLYLINE") {
         return polyline(r, recs);
-    } else if r.is("SPLINE") || r.is("HELIX") {
+    } else if r.is("SPLINE") {
         Kind::Spline(spline(&r))
+    } else if r.is("HELIX") {
+        // A spline, then the helix's own subclass: its axis point (10), start point (11),
+        // radius (40) and turns (41) would read as one more control point, fit point, knot and
+        // weight, which bent the curve and drew a line to the axis. Read the spline part alone.
+        let end = r
+            .pairs
+            .iter()
+            .position(|p| p.code == 100 && p.val.is("AcDbHelix"))
+            .unwrap_or(r.pairs.len());
+        Kind::Spline(spline(&Record {
+            kind: r.kind,
+            pairs: r.pairs[..end].to_vec(),
+        }))
     } else if r.is("SOLID") || r.is("TRACE") {
         let a = r.point(10)?;
         let b = r.point(11).unwrap_or(a);
@@ -1287,6 +1300,57 @@ mod tests {
                 assert_eq!(b, [10.5, 2.5, 0.0], "a decimal comma still reads");
             }
             ref k => panic!("{k:?}"),
+        }
+    }
+
+    /// A HELIX is drawn from its spline part only, not the axis, radius and turns after it.
+    #[test]
+    fn a_helix_reads_as_its_spline_alone() {
+        let d = read(&entities(&[
+            (0, "HELIX"),
+            (100, "AcDbEntity"),
+            (100, "AcDbSpline"),
+            (71, "3"),
+            (40, "0"),
+            (40, "0"),
+            (40, "0"),
+            (40, "0"),
+            (40, "1"),
+            (40, "1"),
+            (40, "1"),
+            (40, "1"),
+            (10, "5"),
+            (20, "0"),
+            (30, "0"),
+            (10, "0"),
+            (20, "5"),
+            (30, "0"),
+            (10, "-5"),
+            (20, "0"),
+            (30, "0"),
+            (10, "0"),
+            (20, "-5"),
+            (30, "0"),
+            (100, "AcDbHelix"),
+            (90, "29"),
+            (91, "63"),
+            (10, "0"),
+            (20, "0"),
+            (30, "0"),
+            (11, "5"),
+            (21, "0"),
+            (31, "0"),
+            (40, "5"),
+            (41, "3"),
+            (42, "0"),
+        ]));
+        match &d.model[0].kind {
+            Kind::Spline(s) => {
+                assert_eq!(s.ctrl.len(), 4, "no axis point among the control points");
+                assert_eq!(s.knots.len(), 8, "no radius among the knots");
+                assert!(s.weights.is_empty() && s.fit.is_empty(), "{s:?}");
+            }
+            k => panic!("{k:?}"),
         }
     }
 

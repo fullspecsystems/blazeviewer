@@ -190,8 +190,8 @@
 			</array>
 		</dict>
 		<!-- 2D CAD drawings (task #169), drawn to a still. Alternate rank, as for models: a CAD
-		     tool owns .dxf. LibreOffice's UTI is what .dxf resolves to wherever it's installed;
-		     the one imported below (the format owner's domain) covers a Mac without it. -->
+		     tool owns .dxf and .dwg. LibreOffice's UTI is what .dxf resolves to wherever it's
+		     installed; the ones imported below (the format owner's domain) cover the rest. -->
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>CAD Drawing</string>
@@ -205,6 +205,7 @@
 			<array>
 				<string>org.libreoffice.dxf-document</string>
 				<string>com.autodesk.dxf</string>
+				<string>com.autodesk.dwg</string>
 			</array>
 		</dict>
 	</array>
@@ -276,6 +277,28 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>image/vnd.dxf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.autodesk.dwg</string>
+			<key>UTTypeDescription</key>
+			<string>DWG Drawing</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dwg</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>image/vnd.dwg</string>
 				</array>
 			</dict>
 		</dict>

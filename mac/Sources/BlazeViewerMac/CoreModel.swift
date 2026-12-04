@@ -3008,8 +3008,8 @@ final class CoreModel {
                 // UTI, so `scad` resolves to a dynamic one, which filters just the same.
                 "stl", "obj", "3mf", "step", "stp", "scad",
                 // 2D CAD drawings (#169). `dxf` resolves to LibreOffice's UTI where it's
-                // installed, else to our imported one.
-                "dxf",
+                // installed, else to our imported one; `dwg` to our imported one.
+                "dxf", "dwg",
                 // Archives (#30 zip/7z, #102 tar family). The panel matches on the
                 // FINAL extension, so `.tar.gz` needs the bare `gz` entry; a picked
                 // bare `photo.jpg.gz` is refused cleanly by the classifier. UTTypes

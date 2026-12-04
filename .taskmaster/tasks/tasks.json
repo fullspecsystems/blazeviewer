@@ -1215,8 +1215,8 @@
       },
       {
         "id": 169,
-        "title": "DXF drawings (2D CAD): read and draw .dxf like an SVG",
-        "description": "Owner request 2026-12-01: CNC and sheet-metal work from JLCCNC means DXFs alongside the 3D files and PNGs in project folders. Our own reader (pb-decode::dxf) rather than the dxf crate (~0.8 MB of dependencies; refused 4 of LibreDWG's 113 test DXFs outright over objects a picture never draws). DWG was weighed and deferred: acadrust reads 131/131 test DWGs but adds ~1.9 MB to the download, and the owner has no DWGs.",
+        "title": "DXF and DWG drawings (2D CAD): read and draw .dxf and .dwg like an SVG",
+        "description": "Owner request 2026-12-01: CNC and sheet-metal work from JLCCNC means DXFs alongside the 3D files and PNGs in project folders. Our own reader (pb-decode::dxf) rather than the dxf crate (~0.8 MB of dependencies; refused 4 of LibreDWG's 113 test DXFs outright over objects a picture never draws). DWG was deferred on 2026-12-01 for download size, then added on 2026-12-03 at the owner's call (subtask 6): acadrust (MPL-2.0) turns a DWG into DXF in RAM for the same drawing path, +2.6 MB on the DMG.",
         "status": "done",
         "priority": "medium",
         "dependencies": [],
@@ -1242,13 +1242,19 @@
           {
             "id": 4,
             "title": "DXF follow-ups (not requested)",
-            "description": "Sharp zoom (redraw the visible region on zoom; shared with SVG). CJK text (a system-font fallback). MULTILEADER, MLINE, images/underlays/wipeouts, external references, XLINE/RAY, ACIS 3D solids and regions, proxy graphics (TArch walls in gh109_1). Line weights. Windows runtime check of Open With and drawing. DWG if the owner ever has DWGs (acadrust, ~1.9 MB download).",
+            "description": "Sharp zoom (done as subtask 5). CJK text (a system-font fallback). MULTILEADER, MLINE (walls in architectural DWGs), images/underlays/wipeouts, external references, XLINE/RAY, ACIS 3D solids and regions (a DWG's saved picture covers the solid-only case), proxy graphics (TArch walls in gh109_1). Paper-space layouts drawn through their viewports: a drawing saved on a sheet opens there in AutoCAD, and we show model space (gh44-error, example_2018). Line weights. Windows runtime check of Open With and drawing, DXF and DWG. DWG size levers, if wanted: acadrust at opt-level z (-0.48 MB compressed, ~30% slower reads) or an adapter that skips its DXF writer (-0.6 MB).",
             "status": "deferred"
           },
           {
             "id": 5,
             "title": "Sharp zoom for drawings (DXF, and SVG with it)",
             "description": "Owner 2026-12-01: zooming in blew up the fit-sized picture instead of redrawing it. Now: once the view holds still for 120 ms, the visible part (plus 10% each side) is redrawn at screen resolution on a worker (pb_app_core::vector_detail, the parsed picture kept between redraws) and drawn over the picture by the renderer's detail layer (scissored, so a transparent SVG's blurry edges don't show through). Covers SVG too.",
+            "status": "done"
+          },
+          {
+            "id": 6,
+            "title": "DWG through acadrust into the DXF drawing path",
+            "description": "Owner decision 2026-12-03: bundle acadrust (MPL-2.0, pinned =0.6.9, no default features). pb-decode/src/dxf/dwg.rs reads a DWG (failsafe, 1 GiB decompression cap) and writes binary DXF in RAM for dxf::open, so DWG draws, zooms sharp and exports exactly like DXF (codec DWG). The DWG's saved picture: shown first for a DWG of 1 MB or more (is_preview, sharpened on landing), and for good when nothing in it is drawable (codec 'DWG (saved preview)'). Fidelity: 103 of 131 LibreDWG test DWGs draw, the rest are fixtures that are empty as DXF too; 40 of 42 DWG/DXF pairs pixel-identical; matches AutoCAD's JPGs; fixed HELIX for both formats. No panics in 13,100 corrupted reads; fuzz target drawing_open. Size in the app: +2.6 MB on the DMG, +5.8 MB installed (the 1.9 MB estimate linked only the reader). Spike in spikes/dwg-reader. Wired: pickers, Windows Open With (Drawing ProgId), Mac open panel + com.autodesk.dwg; THIRD-PARTY-NOTICES + licenses/acadrust-*.",
             "status": "done"
           }
         ]

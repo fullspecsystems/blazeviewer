@@ -120,7 +120,8 @@ crates/
   pb-core     pure nav: playlist, precomputed-random shuffle, prefetch window, ring
               residency, thumbs — no I/O, no GPU, deterministic, fully unit-testable
   pb-decode   the refinement ladder (preview → fit → full) behind swappable backends:
-              stills (image / zune / jxl-oxide / resvg / raw / WIC / libheif / dav1d / our DXF /
+              stills (image / zune / jxl-oxide / resvg / raw / WIC / libheif / dav1d / our DXF,
+              and DWG through acadrust into it /
               the user's own OpenSCAD, run headless for `.scad`),
               video + posters + metadata (Media Foundation + FFmpeg demux), subtitle cues
   pb-source   ItemSource seam ("encoded bytes + name for item i"): FsSource or an

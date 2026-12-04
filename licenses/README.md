@@ -17,6 +17,9 @@ binary, in words that leave no room:
   also carry patent grants (their `PATENTS` files), shipped beside them.
 - **Apache-2.0 §4(a)** (monstertruck and step-p21, which read STEP files): *"You must give any
   other recipients of the Work or Derivative Works a copy of this License."*
+- **MPL-2.0 §3.2** (acadrust, which reads DWG files): distributing it in executable form means
+  telling recipients where its source is (`THIRD-PARTY-NOTICES.md` does) and keeping its notices,
+  which include the MIT notice of ACadSharp, the C# library its DWG code is ported from.
 - **IJG License** (libjpeg-turbo's libjpeg API headers, which jpegli compiles against): the
   product documentation must say the software is based in part on the work of the Independent
   JPEG Group (`THIRD-PARTY-NOTICES.md` does), and the IJG README travels with it.
@@ -44,6 +47,8 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `mutate_once-LICENSE.txt` | mutate_once 0.1.2 (kamadak-exif's dependency) | BSD-2-Clause |
 | `monstertruck-LICENSE.txt` | monstertruck 0.4.3 (STEP reading and meshing; all its crates) | Apache-2.0 |
 | `step-p21-LICENSE.txt` | step-p21 0.1.1 (monstertruck's ISO 10303-21 parser) | Apache-2.0 |
+| `acadrust-LICENSE.txt` | acadrust 0.6.9 (DWG reading) | MPL-2.0 |
+| `acadrust-THIRD_PARTY_NOTICES.txt` | ACadSharp (the source of acadrust's DWG code), as acadrust's notices file carries it | MIT |
 
 ## Provenance
 
@@ -53,7 +58,7 @@ FFmpeg tarball in `scripts/build-ffmpeg-macos.sh`, and for export's encoders the
 vendored in the crates `Cargo.lock` pins: `libwebp-sys` 0.14.4, `jxl-sys` 0.1.12+libjxl-0.12.0,
 `rav1e`, `ravif`, `avif-serialize`, `kamadak-exif` 0.6.1, `mutate_once` 0.1.2; monstertruck's
 from its repository at the 0.4.3 release (its crates don't package one) and `step-p21` 0.1.1's
-from the crate; and jpegli's
+from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md` from the crate; and jpegli's
 in `crates/pb-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`). Not fetched
 from the web, not retyped. The
 FFmpeg text was re-checked against 8.1.3's `COPYING.LGPLv2.1` when Windows moved to that pin

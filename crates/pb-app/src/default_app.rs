@@ -164,8 +164,8 @@ mod win {
     /// owns `.stl`. Mirrors `pb_mesh::ModelFormat`.
     const MODEL_EXTS: &[&str] = &[".stl", ".obj", ".3mf", ".step", ".stp"];
     /// 2D CAD drawings (task #169) → the `<APP_IDENT>.Drawing` ProgId. Open-With candidacy
-    /// only, never the default, as for models: a CAD tool owns `.dxf`.
-    const DRAWING_EXTS: &[&str] = &[".dxf"];
+    /// only, never the default, as for models: a CAD tool owns `.dxf` and `.dwg`.
+    const DRAWING_EXTS: &[&str] = &[".dxf", ".dwg"];
 
     /// An owned `HKEY` that always closes (registry handles leak silently otherwise).
     struct Key(HKEY);

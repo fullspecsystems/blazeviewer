@@ -28,6 +28,7 @@ missing rather than shipping a binary without them:
 | jpegli (JPEG export) | libjxl v0.10.2 | vendored in `crates/pb-jpegli/vendor` (with libjpeg-turbo 2.1.5.1's API headers), built against the Highway above (`vendor/README.md`) |
 | rav1e / ravif / avif-serialize (export) | 0.8.1 / 0.13.0 / 0.8.9 | `Cargo.lock` |
 | kamadak-exif / mutate_once (EXIF read + export metadata) | 0.6.1 / 0.1.2 | `Cargo.lock` |
+| acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/pb-decode/Cargo.toml` |
 
 Linux takes libheif/FFmpeg from the build distro and bundles the resulting shared objects, so
 its versions track that distro rather than the vcpkg pin.
@@ -163,6 +164,30 @@ truck), **statically linked**: its `monstertruck-io` (the STEP reader), `-meshin
 crates, with **step-p21** 0.1.1 (the ISO 10303-21 parser). All Apache-2.0; the license texts are
 in `licenses/` (neither project ships a NOTICE file). Only the reader and mesher are used.
 Homepage: https://github.com/virtualritz/monstertruck
+
+## DWG reader (2D CAD) — MPL-2.0, with MIT code from ACadSharp
+
+DWG drawings (`.dwg`, AutoCAD's own format) are read by **acadrust** 0.6.9 (© Hakan AK), a pure-Rust
+DXF/DWG library, **statically linked** (task #169). It turns a DWG into DXF in memory, which the
+app's own DXF code draws; only its DWG reader and DXF writer are used. Pinned exactly, and its
+`parallel` feature is off. Homepage and source: https://github.com/hakanaktt/acadrust (the
+published crate: https://crates.io/crates/acadrust/0.6.9).
+
+MPL-2.0 is a **file-level** copyleft: it covers acadrust's own source files, not the app that
+links them, so it sits beside the FSL and the permissive licenses above without changing either.
+What it asks of a binary distribution (§3.2) is met as follows:
+
+- **Source.** We ship acadrust **unmodified**, as published; its source code form is available
+  from the crate and the repository linked above, at the version pinned here. Were we ever to
+  modify one of its files, that file's changes would have to be published under MPL-2.0 too.
+- **Notices.** Its license text and its own `THIRD_PARTY_NOTICES.md` ship in `licenses/`
+  (`acadrust-LICENSE.txt`, `acadrust-THIRD_PARTY_NOTICES.txt`). The latter carries the MIT
+  notice of **ACadSharp** (© 2021 Albert Domenech, https://github.com/DomCR/ACadSharp), the C#
+  library acadrust's DWG reader and writer were ported from.
+
+Its dependencies new to the app are permissive and statically linked: `encoding_rs` (Apache-2.0
+or MIT, with BSD-3-Clause WHATWG index data), `oem_cp`, `phf` and `phf_shared` (MIT),
+`whichever` and `whichever-macros`, `core_detect` and `multiversion_no_op` (MIT or Apache-2.0).
 
 ## Hershey stroke font (DXF text) — public domain
 

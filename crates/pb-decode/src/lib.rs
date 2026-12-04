@@ -107,6 +107,15 @@ mod yuv;
 pub fn fuzz_probe_avis(bytes: &[u8]) {
     let _ = avis::probe_avis(bytes);
 }
+
+/// Fuzz-harness hook (hidden; `fuzz/fuzz_targets/drawing_open.rs`): reads arbitrary bytes as a
+/// DXF and as a DWG (acadrust, then our DXF reader) and draws whatever opens, small, outside the
+/// decoders' `catch_panics`, so a panic in either reader is a finding. Never part of a real build.
+#[cfg(feature = "fuzz-internals")]
+#[doc(hidden)]
+pub fn fuzz_drawing(bytes: &[u8]) {
+    dxf::fuzz(bytes);
+}
 // Shared ISOBMFF/`colr` parsing for the HEVC/AV1 container backends (WIC, Image I/O,
 // libheif). Only compiled where one of them is — keeps non-HEIC targets (e.g. a
 // libheif-less Linux bench build) dead-code-free.
@@ -733,7 +742,7 @@ fn sniffed_codec(bytes: &[u8]) -> Option<&'static str> {
 /// Decode in-memory image `bytes` the way [`decode_image_file`] would, but taking
 /// `name` (a file name or path — anything carrying an extension) purely as the
 /// routing hint for the formats a content-sniff can't identify: RAW (TIFF-shaped),
-/// SVG (XML text), DXF, 3D models, and TGA (no magic number). Everything else falls through to the
+/// SVG (XML text), DXF and DWG, 3D models, and TGA (no magic number). Everything else falls through to the
 /// content-sniffing [`decode_bytes`].
 ///
 /// This is the entry point for sources whose bytes don't live in a standalone file
@@ -773,9 +782,10 @@ fn decode_named_bytes_inner(
         return SvgDecoder.decode(&req);
     }
     // DXF is text (or AutoCAD's binary variant) with no magic number worth sniffing on every
-    // file, so it routes by name; the decoder then checks it opens with a section.
-    if ext == "dxf" {
-        return dxf::decode(&req);
+    // file, so it routes by name; the decoder then checks it opens with a section. DWG routes
+    // with it: read into DXF, then drawn by the same code.
+    if let Some(format) = dxf::Format::of(&ext) {
+        return dxf::decode(&req, format);
     }
     // OpenSCAD designs (task #171): a program, built by the user's OpenSCAD into a model.
     // `name` may be the design's path, so its includes resolve in its folder.
@@ -890,7 +900,7 @@ pub fn is_supported_extension(ext: &str) -> bool {
         // scripts share the extension.
         "stl", "obj", "3mf", "step", "stp",
         // 2D CAD drawings, drawn to a still (task #169).
-        "dxf",
+        "dxf", "dwg",
     ];
     if BASE.contains(&e.as_str()) {
         return true;

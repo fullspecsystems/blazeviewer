@@ -36,6 +36,11 @@ half = "2"
 # Reinterpret f32 pixel buffers as bytes for the f32 resize path. In-tree already.
 bytemuck = "1"
 resvg = { version = "0.47.0", default-features = false }
+# DWG drawings (task #169): AutoCAD's binary format, read by acadrust (MPL-2.0; its DWG code is
+# ported from ACadSharp, MIT) and drawn by our DXF code. Pinned exactly, as a parser of hostile
+# bytes: a bump is re-checked with spikes/dwg-reader. No default features: `parallel` adds
+# rayon threads inside a decode that already runs on a pool worker.
+acadrust = { version = "=0.6.9", default-features = false }
 flate2 = "1"
 imagepipe = "0.5.0"
 rawloader = "0.37.1"

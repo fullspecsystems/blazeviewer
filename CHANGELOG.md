@@ -7,10 +7,19 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **DWG drawings.** `.dwg` files, AutoCAD's own drawing format, open alongside your photos and
+  draw the same way DXF files do, with their layers, dimensions and text, and stay sharp when
+  zoomed. A large DWG shows the preview picture saved inside it while you flip past, and draws
+  in full when you stop on it. A drawing made only of things Blaze Viewer can't draw yet, such
+  as 3D solids, shows its saved preview instead of an empty sheet.
+
 ### Fixed
 
 - Windows: quitting to install a downloaded update no longer reopens Blaze Viewer. The update
   installs and the app stays closed until you open it again.
+- A helix in a DXF drawing now draws as a smooth spiral, without a stray line to its center.
 
 ## [0.6.0] - 2026-12-03
 

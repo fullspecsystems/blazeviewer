@@ -5181,7 +5181,7 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
     "rw2", "orf", "srw", "pef", "raw", // 3D models, rendered to a still (task #151); OpenSCAD
     // designs, built by the user's OpenSCAD (task #171)
     "stl", "obj", "3mf", "step", "stp", "scad", // 2D CAD drawings (task #169)
-    "dxf",
+    "dxf", "dwg",
 ];
 
 /// Video containers the library lists (task #79) — the picker offers them alongside

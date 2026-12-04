@@ -8,8 +8,9 @@ after all. Kept here so the numbers can be re-run when acadrust is bumped.
   `catch_unwind`, and prints the time, entity and block counts per file, then an entity census.
 - `size-base/` and `size-acad/`: the same small program without and with acadrust, built with the
   app's release profile. `measure-size.sh` builds both and prints raw, stripped and compressed
-  sizes; the difference is what acadrust adds. The app's real cost is at most this, since it
-  already links some of acadrust's dependencies (measured in the app separately; see the plan).
+  sizes; the difference is what acadrust's *reader* adds. The app costs more: it also links the
+  DXF writer (a DWG becomes DXF in RAM), 0.6 MB compressed on its own. Measured in the app on
+  2026-12-03: +2.6 MB on the DMG, +5.8 MB installed (see the 3D plan's Handoff).
 - `fetch-corpus.sh DIR`: downloads the test drawings (below) into `DIR/files`.
 
 ## The test set
@@ -33,9 +34,11 @@ cd ~/scratch/cadcorpus && find files -type f \( -iname '*.dwg' -o -iname '*.dxf'
 - **Parse:** 131 of 131 DWGs and 112 of 113 DXFs read, no panics. The one failure is
   `example_2004.dxf` ("Not implemented: DATATABLE cell type 6"). A typical file reads in about
   2 ms; the largest (`2018/Dynblocks.dwg`, 47k entities) in about 25 ms.
-- **Size (2026-12-03 re-run):** base 0.44 MB stripped / 0.19 MB gzip-9; with acadrust 4.45 MB
-  stripped / 2.06 MB gzip-9. So about +4.0 MB installed and +1.9 MB compressed, before
-  subtracting what the app already links.
+- **Size (2026-12-03 re-run):** base 0.44 MB stripped / 0.19 MB gzip-9; with acadrust's reader
+  4.45 MB stripped / 2.06 MB gzip-9, so about +4.0 MB installed and +1.9 MB compressed. Add the
+  DXF writer (`DxfWriter::new_binary(..).write_to_vec()`) and it is 5.91 MB / 2.67 MB: +5.5 MB /
+  +2.5 MB, which is what the app measured. acadrust at `opt-level = "z"` brings that to
+  5.62 MB / 2.19 MB, with reads ~30% slower.
 - **Entity census** (top level of model space, whole set): Line 100k, Arc 2.0k, LwPolyline 1.6k,
   Point 1.4k, MText 1.2k, Insert 684, Spline 630, Solid 568, Ellipse 468, Circle 366,
   Dimension 350, Face3D 301, then a long tail (Text, ATTDEF, 3D solids, raster images, hatches,

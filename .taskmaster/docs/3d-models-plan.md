@@ -331,6 +331,78 @@ port it.
 
 ## Handoff
 
+### 2026-12-03 — DWG drawings through acadrust, task #169.6 (Mac session)
+
+- **Decision (supersedes "DXF yes, DWG no" below):** the owner chose to bundle acadrust for DWG
+  ("tell the CAD agent to bundle acadrust, then. Seems like it's not as expensive after all, I
+  suppose."), weighing the measured ~1.9 MB against the DMG and a 2027 public release. No GPL,
+  no add-on system, no relicensing. cadkit-dwg / cadrender-dwg were not tried: weeks old, few
+  users. The spike that made the numbers is in `spikes/dwg-reader/` (parse harness, size pair,
+  the LibreDWG test-set fetch).
+- **Shape:** `pb-decode/src/dxf/dwg.rs`. acadrust 0.6.9 (MPL-2.0, pinned `=`, no default
+  features, so no rayon inside a pool worker) reads the DWG with failsafe on, a 1 GiB
+  decompression cap and no round-trip bytes, and writes **binary DXF in RAM**; `dxf::open`
+  reads that like any DXF (`dxf::Format { Dxf, Dwg }`, codec "DWG"). So DWG and DXF share one
+  drawing path, and sharp zoom (`VectorPicture`), Export and the corpus test take DWGs as is.
+  Binary over text: ~40% quicker to write, 2.7x the DWG's size instead of 4.7x, and all 103
+  drawn test DWGs came out pixel-identical either way. Errors with nothing read is "the file is
+  damaged: nothing in it could be read", not "empty".
+- **Saved pictures:** `dwg::preview` reads the BMP/PNG AutoCAD saves (the header's preview seeker
+  at 0x0D, acadrust's `parse_preview`, no drawing parse; <0.2 ms). 112 of the 131 test DWGs carry
+  one, mostly ~256x100. A DWG of **1 MB or more** returns it for a preview request (`is_preview`,
+  so the app sharpens on landing and the first frame never waits on the full read); smaller ones
+  are drawn straight away (p95 5 ms), where a blurred thumbnail first would only flash. A DWG with
+  nothing we draw (only 3D solids, say) shows it for good, codec "DWG (saved preview)": the test
+  set's 3D files show AutoCAD's shaded view that way. Sharp zoom skips an item while
+  `preview_resident` (a redraw wouldn't line up with a thumbnail).
+- **Fidelity:**
+  - 103 of 131 test DWGs draw (R13 to 2018, p50 2.0 ms, p95 5.3 ms, max 75 ms at 1600x1200, the
+    47k-entity `Dynblocks`). The 28 that don't are the same fixtures that are empty as DXF:
+    points, rays, XLINEs, MLINEs, 3D solids, underlays, unused blocks.
+  - **DWG vs LibreDWG's DXF of the same drawing**, both drawn by us: 42 pairs, 40 pixel-identical,
+    one off by 0.01% (2010/Leader, a leader's end), and Helix (below).
+  - **vs AutoCAD's own JPGs** (15 drawings x 5 versions): arc, circle, ellipse, line, polygon,
+    polyline, spline, donut and text match; each drawing renders the same across versions. Not
+    drawn: RAY, XLINE, MLINE, a lone POINT (known DXF limits). AutoCAD's JPG of the 3D polyline is
+    an isometric view; ours is the plan.
+  - **A real DXF bug found on the way, fixed for both formats:** HELIX read its `AcDbHelix`
+    subclass (axis point 10, start 11, radius 40, turns 41) as one more control point, fit point,
+    knot and weight, so helixes were lumpy with a line to the axis. Now only the spline part is
+    read; it matches AutoCAD's JPG (`a_helix_reads_as_its_spline_alone`).
+- **Robustness:** no panics in 131 DWGs whole and cut at 30/60/90% (strict and failsafe), nor in
+  13,100 random corruptions (byte flips, overwritten ranges, cuts, splices) run through
+  `pb_decode::fuzz_drawing` with no panic guard; slowest 77 ms. New cargo-fuzz target
+  `drawing_open` (not run: cargo-fuzz isn't installed on this Mac; run it on the Linux side, seeded
+  with `spikes/dwg-reader/fetch-corpus.sh`).
+- **Size, measured in the app** (release build with bundled FFmpeg, against 0.6.0's own build,
+  aef8a47b): the app binary 44.1 → 50.1 MB (+6.0 MB), the installed app 63.4 → 69.3 MB (+5.8 MB),
+  and a UDZO disk image of it, as the DMG is made, 28.6 → 31.2 MB (**+2.6 MB**). **Correction to
+  the 1.9 MB quoted on 2026-12-01 and in the decision:** the standalone pair linked only acadrust's
+  reader; its DXF writer adds 1.45 MB unpacked / 0.6 MB compressed on its own (reader + writer in
+  the pair: +5.5 MB / +2.5 MB, matching the app). Two levers, neither taken: acadrust at
+  `opt-level = "z"` (a `[profile.release.package.acadrust]` override) saves ~0.48 MB compressed but
+  reads ~30% slower; an adapter from acadrust's entities straight to `read::Drawing` would drop the
+  writer (~0.6 MB, and the write+re-read time, 36 ms of the 2 MB file's 75 ms) at the cost of a
+  second reader to keep faithful.
+- **Wiring:** `is_supported_extension` + vector extensions + export (backend "acadrust"), pb-app
+  picker filter, Windows Open With (`.dwg` on the Drawing ProgId, never default), Mac open panel
+  and `Info-swift-host.plist` (`com.autodesk.dwg` imported, Alternate rank).
+  THIRD-PARTY-NOTICES + `licenses/acadrust-*` (MPL-2.0 text, and its notices file with
+  ACadSharp's MIT notice).
+- **Verified:** pb-decode 371 (8 new DWG/helix tests), pb-app-core 1227; clippy (also with
+  `fuzz-internals`); Windows clippy cross-check of pb-app. Mac app (that build, a separate test
+  copy, `last_folder` restored after): a folder of six test DWGs lists all six; the 2 MB
+  `Dynblocks` opens drawn in full, dashed line types and all; the solid-only `Cone` shows its
+  saved picture (184x84, scaled up); back to `Dynblocks`, drawn again. Not exercised live: zoom
+  (the injected `=` didn't land) and the Details codec row (both covered by unit tests).
+- **Not verified:** Windows at runtime (Open With for `.dwg`, drawing, the saved-picture path);
+  Linux. A DWG from real work: the owner has none yet, and the test set is LibreDWG's fixtures
+  plus a few real drawings.
+- **Follow-ups (in #169.4):** paper-space layouts drawn through their viewports (`gh44-error` and
+  `example_2018` were saved on a sheet; AutoCAD would open there, we show model space); MLINE (walls
+  in architectural DWGs); CJK text; ACIS solids (the saved picture covers the solid-only case).
+- **Cross-platform debt:** the Windows runtime check above.
+
 ### 2026-12-02 (late) — 3e98103b's live-view refresh, verified on Windows (Windows session)
 
 Release build of `3e98103b`, OpenSCAD 2026.11.30 via `PB_OPENSCAD`, a private test copy. The
@@ -472,7 +544,8 @@ code changed.
 Not 3D, but CAD and asked for in the same breath ("dwg and DXF?"), so recorded here. The owner is
 having CNC and sheet-metal parts made at JLCCNC and wants the DXFs beside the models and PNGs.
 
-- **Decisions:** DXF yes, DWG no. acadrust (MPL-2.0, a port of MIT ACadSharp) read 131/131 of
+- **Decisions:** DXF yes, DWG no (**superseded 2026-12-03: DWG yes, through acadrust; see the
+  entry above**). acadrust (MPL-2.0, a port of MIT ACadSharp) read 131/131 of
   LibreDWG's test DWGs but costs ~4.4 MB installed / ~1.9 MB on the download, and the owner said
   they don't want the download growing for files they don't have. For DXF, our own reader rather
   than the `dxf` crate (MIT, ~0.8 MB of dependencies, refused 4 of 113 test DXFs outright over

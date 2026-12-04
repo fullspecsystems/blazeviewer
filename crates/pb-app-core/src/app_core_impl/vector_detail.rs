@@ -12,11 +12,15 @@ use crate::vector_detail::{wanted, PictureKey, Request, Shown, ViewKey, Worker, 
 
 impl AppCore {
     /// The vector picture on screen and how it is viewed, or `None` when nothing on screen
-    /// could be redrawn sharp: no item, navigating, not an image, not SVG/DXF, or no renderer.
+    /// could be redrawn sharp: no item, navigating, not an image, not SVG/DXF/DWG, a stand-in
+    /// picture (a large DWG's saved preview, until it is drawn), or no renderer.
     fn vector_view_key(&self) -> Option<ViewKey> {
         let item = self.displayed_item?;
         if self.target_item.is_some_and(|t| t != item) {
             return None; // the screen is about to change
+        }
+        if self.preview_resident.contains(&item) {
+            return None; // not drawn from the drawing yet: a redraw wouldn't line up with it
         }
         if !matches!(
             crate::video::item_kind(self.source.as_ref(), item),

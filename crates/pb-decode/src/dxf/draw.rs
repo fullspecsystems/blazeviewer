@@ -1444,6 +1444,9 @@ pub(crate) struct Picture {
     size: [f64; 2],
 }
 
+/// Why a drawing with nothing to draw is refused.
+pub(super) const EMPTY: &str = "the drawing is empty";
+
 impl Picture {
     pub(super) fn new(d: Drawing) -> Result<Picture, &'static str> {
         let mut paper = false;
@@ -1456,12 +1459,12 @@ impl Picture {
         }
         let b = bounds.sink;
         if !b.any {
-            return Err("the drawing is empty");
+            return Err(EMPTY);
         }
         let size = [b.max[0] - b.min[0], b.max[1] - b.min[1]];
         let long = size[0].max(size[1]);
         if long.is_nan() || long <= 0.0 || long.is_infinite() {
-            return Err("the drawing is empty");
+            return Err(EMPTY);
         }
         Ok(Picture {
             d,
