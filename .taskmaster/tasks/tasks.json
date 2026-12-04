@@ -1242,7 +1242,7 @@
           {
             "id": 4,
             "title": "DXF follow-ups (not requested)",
-            "description": "Sharp zoom (done as subtask 5). CJK text (a system-font fallback). MULTILEADER, MLINE (walls in architectural DWGs), images/underlays/wipeouts, external references, XLINE/RAY, ACIS 3D solids and regions (a DWG's saved picture covers the solid-only case), proxy graphics (TArch walls in gh109_1). Paper-space layouts drawn through their viewports: a drawing saved on a sheet opens there in AutoCAD, and we show model space (gh44-error, example_2018). Line weights. Windows runtime check of Open With and drawing, DXF and DWG. DWG size levers, if wanted: acadrust at opt-level z (-0.48 MB compressed, ~30% slower reads) or an adapter that skips its DXF writer (-0.6 MB).",
+            "description": "Sharp zoom (done as subtask 5). CJK text (a system-font fallback). MULTILEADER, MLINE (walls in architectural DWGs), images/underlays/wipeouts, external references, XLINE/RAY, ACIS 3D solids and regions (a DWG's saved picture covers the solid-only case), proxy graphics (TArch walls in gh109_1). Paper-space layouts drawn through their viewports: a drawing saved on a sheet opens there in AutoCAD, and we show model space (gh44-error, example_2018). Line weights. Windows runtime check of Open With and drawing, DXF and DWG. DWG size levers, declined by the owner 2026-12-03 (size accepted): acadrust at opt-level z (-0.48 MB compressed, ~30% slower reads) or an adapter that skips its DXF writer (-0.6 MB).",
             "status": "deferred"
           },
           {

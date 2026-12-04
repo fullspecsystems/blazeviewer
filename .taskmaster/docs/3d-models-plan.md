@@ -379,7 +379,8 @@ port it.
   and a UDZO disk image of it, as the DMG is made, 28.6 → 31.2 MB (**+2.6 MB**). **Correction to
   the 1.9 MB quoted on 2026-12-01 and in the decision:** the standalone pair linked only acadrust's
   reader; its DXF writer adds 1.45 MB unpacked / 0.6 MB compressed on its own (reader + writer in
-  the pair: +5.5 MB / +2.5 MB, matching the app). Two levers, neither taken: acadrust at
+  the pair: +5.5 MB / +2.5 MB, matching the app). Two levers, both declined by the owner on
+  2026-12-03 (the size is acceptable as it is), so don't re-offer them unprompted: acadrust at
   `opt-level = "z"` (a `[profile.release.package.acadrust]` override) saves ~0.48 MB compressed but
   reads ~30% slower; an adapter from acadrust's entities straight to `read::Drawing` would drop the
   writer (~0.6 MB, and the write+re-read time, 36 ms of the 2 MB file's 75 ms) at the cost of a
