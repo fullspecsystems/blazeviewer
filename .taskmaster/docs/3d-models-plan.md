@@ -354,8 +354,11 @@ port it.
   app once should hand its types back; the stub test says so, the real apps weren't tried.
   (`.step` has no other claimant here, FreeCAD included, so Blaze being its default is just the
   only candidate.) **Separately, `.3mf`
-  is a real tie:** Bambu Studio (opened) claims `.3mf` at Alternate too, and Blaze won it. Owner
-  decision D5 says a slicer owns `.3mf`; the owner should say whether that matters.
+  is a real tie:** Bambu Studio (opened) claims `.3mf` at Alternate too, and Blaze won it.
+- **Owner decision (2026-12-09):** Blaze Viewer winning the default is fine: "I'm okay for Blaze
+  to win. If I'm quickly opening a file, Blaze is way better anyways." Nothing to fix for the
+  `.3mf` tie or the never-opened cases. The ranks stay Alternate (D5's claim stands: Blaze never
+  *asks* to be the default); it is only no longer a defect when LaunchServices picks it anyway.
 - **Correction:** an imported `org.openscad.scad` was tried first and dropped. It wasn't the
   cause of Blaze becoming the default (the never-opened OpenSCAD was), but an extension claim
   keeps working if OpenSCAD ever declares its own UTI, and changes nothing for other apps.
