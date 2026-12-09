@@ -1336,6 +1336,52 @@
             "status": "done"
           }
         ]
+      },
+      {
+        "id": 172,
+        "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP, layer-only PSD)",
+        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Privacy gate (first, blocking): prove a preview extension leaves no trace",
+            "description": "Watch ThumbnailsAgent and QuickLookUIService in the unified log and the com.apple.QuickLook.thumbnailcache directory, before and after previewing a file through a stub extension: space bar, Finder's preview pane, Gallery view, Get Info. Thumbnails are known to persist (confirmed 2026-11-23); whether Finder also keeps anything a preview extension returns is not known. If it does, stop and report to the owner before building more.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Survey which of these macOS 27's own Quick Look already previews",
+            "description": "DXF, DWG, STEP, 3MF, OBJ, STL, and PSD both with and without a composite image. Claim only the gaps; Apple's previewer wins for types it handles anyway.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Packaging: same repo, own build, embedded in Blaze Viewer.app (measure first)",
+            "description": "Owner asked 2026-12-09 whether this becomes a separate program or project. Recommended: keep it in this repo so it uses the same readers as the app; build the .appex on its own (its own script or a small Xcode project, since SwiftPM can't build app extensions, so build-swift-host.sh only copies the finished bundle into Contents/PlugIns); ship it inside Blaze Viewer.app, which means one download, one notarization, one Sparkle feed, and it registers when the app runs. Measure the .appex first: it needs only the CAD, model and PSD readers (DWG alone measured +6.0 MB unpacked / +2.6 MB on the DMG), no FFmpeg, no wgpu. A separate small host app only if the size isn't acceptable to the owner. A separate repo would pin the readers by git and drift.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Rust entry point: render a file's bytes to an image of a requested size",
+            "description": "A small FFI crate over the existing still-rendering paths (pb-decode's DXF/DWG drawing, pb-decode::model into pb-mesh's rasterizer for 3MF/OBJ/STEP, PSD). Call those directly rather than the full sniff registry, so the linker drops every other decoder. Same catch_panics wrapping: hostile files become errors.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "The extension: a data-based QLPreviewProvider returning the rendered image",
+            "description": "Sandboxed, reads only the previewed file, RAM-only. Declares QLSupportedContentTypes for the gap UTIs from subtask 2 (Blaze already imports com.autodesk.dxf, com.autodesk.dwg, io.3mf.3mf, org.iso.step).",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Release plumbing: the .appex's entitlements and signing, notarization, the release skill",
+            "description": "release-macos.sh signs the extension with its own sandbox entitlements inside the app; verify the notarized DMG; update the cutting-a-release skill.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
