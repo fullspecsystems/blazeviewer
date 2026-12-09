@@ -17,6 +17,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- OpenSCAD designs (`.scad`) now list Blaze Viewer under Open With, on Mac and Windows.
+  Before, they opened only from inside the app.
 - Windows: quitting to install a downloaded update no longer reopens Blaze Viewer. The update
   installs and the app stays closed until you open it again.
 - A helix in a DXF drawing now draws as a smooth spiral, without a stray line to its center.

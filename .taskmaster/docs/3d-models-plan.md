@@ -331,6 +331,35 @@ port it.
 
 ## Handoff
 
+### 2026-12-09 — .scad in Open With; what Alternate rank really guarantees (Mac session)
+
+- **Fix:** `.scad` was in both Open panels but in neither shell's file-type registration, so no
+  Open With. Now: a `CFBundleDocumentTypes` entry claiming the `scad` extension (Viewer,
+  Alternate) in `Info-swift-host.plist`, and `.scad` in `default_app.rs` `MODEL_EXTS`.
+- **Verified (macOS 27.2):** built with `build-swift-host.sh`, registered with `lsregister -f`:
+  `NSWorkspace.urlsForApplications(toOpen:)` lists Blaze Viewer for a `.scad` file. The dev
+  build was unregistered afterwards.
+- **Not verified:** Windows. After an install (or the hook re-registering), Explorer's Open With
+  for a `.scad` should list Blaze Viewer, and must not make it the default.
+- **Finding: rank only decides among apps that have been opened.** A clean two-app test (signed
+  stubs; LaunchServices ignores apps under a temp dir, so they ran from `target/`): once both
+  apps had been opened, the Default-rank claim beat the Alternate one in every combination (by
+  extension, extension vs imported UTI, with `LSIsAppleDefaultForType`). An app that has
+  **never been opened** (still quarantined, `launch-disabled` in `lsregister -dump`) is passed
+  over for the default whatever its rank, though it stays in Open With. Opening the stub once
+  made it win immediately.
+- **What that means on the owner's Mac:** OpenSCAD and Affinity Designer 2 were never opened
+  (quarantine `0181`), so Blaze Viewer is the default for `.scad` (dev build) and `.dxf` (over
+  OpenSCAD's Default claim) and, with the unreleased claim, `.dwg` (over Affinity). Opening each
+  app once should hand its types back; the stub test says so, the real apps weren't tried.
+  (`.step` has no other claimant here, FreeCAD included, so Blaze being its default is just the
+  only candidate.) **Separately, `.3mf`
+  is a real tie:** Bambu Studio (opened) claims `.3mf` at Alternate too, and Blaze won it. Owner
+  decision D5 says a slicer owns `.3mf`; the owner should say whether that matters.
+- **Correction:** an imported `org.openscad.scad` was tried first and dropped. It wasn't the
+  cause of Blaze becoming the default (the never-opened OpenSCAD was), but an extension claim
+  keeps working if OpenSCAD ever declares its own UTI, and changes nothing for other apps.
+
 ### 2026-12-03 — DWG drawings through acadrust, task #169.6 (Mac session)
 
 - **Decision (supersedes "DXF yes, DWG no" below):** the owner chose to bundle acadrust for DWG

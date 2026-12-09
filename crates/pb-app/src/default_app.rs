@@ -161,8 +161,10 @@ mod win {
     ];
     /// 3D models (task #151) → the `<APP_IDENT>.Model` ProgId. Open-With candidacy only,
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool
-    /// owns `.stl`. Mirrors `pb_mesh::ModelFormat`.
-    const MODEL_EXTS: &[&str] = &[".stl", ".obj", ".3mf", ".step", ".stp"];
+    /// owns `.stl`. Mirrors `pb_mesh::ModelFormat`, plus OpenSCAD designs (task #171), which
+    /// OpenSCAD itself owns. Registered whether or not OpenSCAD is installed: without it, a
+    /// design opened this way says "OpenSCAD isn't installed" rather than failing silently.
+    const MODEL_EXTS: &[&str] = &[".stl", ".obj", ".3mf", ".step", ".stp", ".scad"];
     /// 2D CAD drawings (task #169) → the `<APP_IDENT>.Drawing` ProgId. Open-With candidacy
     /// only, never the default, as for models: a CAD tool owns `.dxf` and `.dwg`.
     const DRAWING_EXTS: &[&str] = &[".dxf", ".dwg"];

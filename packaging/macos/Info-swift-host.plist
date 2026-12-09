@@ -208,6 +208,27 @@
 				<string>com.autodesk.dwg</string>
 			</array>
 		</dict>
+		<!-- OpenSCAD designs (task #171), built by the user's OpenSCAD. Alternate rank: OpenSCAD
+		     owns .scad. Claimed by extension, as OpenSCAD itself does: it declares no UTI, so
+		     .scad is a dynamic type, and an imported one would retype .scad for every app.
+		     Rank only decides among apps that have been opened at least once (measured
+		     2026-12-09, 3d-models-plan Handoff): LaunchServices passes over a never-opened,
+		     still-quarantined app when choosing a default, so where OpenSCAD.app was installed
+		     but never opened, this or any Alternate claim here becomes the default. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>OpenSCAD Design</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>BlazeViewer</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>scad</string>
+			</array>
+		</dict>
 	</array>
 	<!-- Imported, not exported: if a slicer exports its own 3MF type, the system prefers
 	     that one and this declaration is only the fallback. -->
