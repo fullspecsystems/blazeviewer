@@ -141,6 +141,9 @@ mod vector;
 pub use vector::{is_vector_extension, VectorPicture, MAX_REGION_PIXELS};
 // 3D models (task #151): STL / OBJ / 3MF rendered to a still through pb-mesh.
 mod model;
+// Stills for an OS preview surface (task #172, Quick Look): an allow-list, preview-sized limits,
+// premultiplied sRGB out.
+pub mod preview;
 pub use model::{
     decode_model_view, load_model, look_generation, model_color, set_model_color,
     set_model_cut_color,
@@ -851,7 +854,7 @@ fn decode_image_file_inner(
 /// (jxl-oxide, resvg, the RAW pipeline) can panic on malformed input; a viewer
 /// pointed at a large library must never die on one bad file. Requires the
 /// release profile to use `panic = "unwind"` (see the workspace Cargo.toml).
-fn catch_panics<F>(f: F) -> Result<DecodedImage, DecodeError>
+pub(crate) fn catch_panics<F>(f: F) -> Result<DecodedImage, DecodeError>
 where
     F: FnOnce() -> Result<DecodedImage, DecodeError>,
 {

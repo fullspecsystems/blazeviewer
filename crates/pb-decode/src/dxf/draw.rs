@@ -1445,7 +1445,7 @@ pub(crate) struct Picture {
 }
 
 /// Why a drawing with nothing to draw is refused.
-pub(super) const EMPTY: &str = "the drawing is empty";
+pub(crate) const EMPTY: &str = "the drawing is empty";
 
 impl Picture {
     pub(super) fn new(d: Drawing) -> Result<Picture, &'static str> {

@@ -26,6 +26,8 @@
 #![allow(clippy::unnecessary_cast)]
 
 mod on_device;
+// The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
+pub mod preview;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

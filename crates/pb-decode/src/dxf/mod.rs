@@ -18,6 +18,8 @@
 //! MLINE / MULTILEADER, and fonts other than the stroke font.
 
 mod draw;
+/// What an open drawing with nothing drawable says (an OS preview reads it as "empty").
+pub(crate) use draw::EMPTY;
 mod dwg;
 mod read;
 mod simplex;
@@ -66,9 +68,14 @@ impl Format {
 
 /// Read `bytes` and lay the drawing out for display, ready to draw at any size or region.
 pub(crate) fn open(bytes: &[u8], format: Format) -> Result<Picture, DecodeError> {
+    open_capped(bytes, format, dwg::MAX_DECOMPRESSED_BYTES)
+}
+
+/// [`open`], a DWG decompressing at most `max_inflate` bytes.
+fn open_capped(bytes: &[u8], format: Format, max_inflate: usize) -> Result<Picture, DecodeError> {
     match format {
         Format::Dxf => open_dxf(bytes),
-        Format::Dwg => open_dxf(&dwg::to_dxf(bytes)?),
+        Format::Dwg => open_dxf(&dwg::to_dxf(bytes, max_inflate)?),
     }
 }
 
@@ -89,21 +96,37 @@ fn open_dxf(bytes: &[u8]) -> Result<Picture, DecodeError> {
 const DWG_PREVIEW_FIRST_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn decode(req: &DecodeRequest, format: Format) -> Result<DecodedImage, DecodeError> {
-    decode_with(req, format, DWG_PREVIEW_FIRST_BYTES)
+    decode_with(
+        req,
+        format,
+        DWG_PREVIEW_FIRST_BYTES,
+        dwg::MAX_DECOMPRESSED_BYTES,
+    )
 }
 
-/// [`decode`], with the DWG size from which a preview request takes the saved picture.
+/// [`decode`] for an OS preview surface (task #172): a DWG decompresses at most `max_inflate`.
+pub(crate) fn decode_capped(
+    req: &DecodeRequest,
+    format: Format,
+    max_inflate: usize,
+) -> Result<DecodedImage, DecodeError> {
+    decode_with(req, format, DWG_PREVIEW_FIRST_BYTES, max_inflate)
+}
+
+/// [`decode`], with the DWG size from which a preview request takes the saved picture and the
+/// most a DWG may decompress to.
 fn decode_with(
     req: &DecodeRequest,
     format: Format,
     preview_first_bytes: usize,
+    max_inflate: usize,
 ) -> Result<DecodedImage, DecodeError> {
     if format == Format::Dwg && req.allow_preview && req.bytes.len() >= preview_first_bytes {
         if let Some((rgba, w, h)) = dwg::preview(req.bytes) {
             return common::finalize(rgba, w, h, None, format.codec(), req.fit, true);
         }
     }
-    let picture = match open(req.bytes, format) {
+    let picture = match open_capped(req.bytes, format, max_inflate) {
         Ok(picture) => picture,
         // Nothing in it that we draw (only 3D solids, say), but the DWG carries the picture
         // AutoCAD saved of it, which beats an empty sheet. It is final, not a stand-in: nothing
@@ -409,9 +432,9 @@ mod tests {
             fit: None,
             allow_preview,
         };
-        let img = decode_with(&req(true), Format::Dwg, 0).unwrap();
+        let img = decode_with(&req(true), Format::Dwg, 0, dwg::MAX_DECOMPRESSED_BYTES).unwrap();
         assert_eq!((img.width, img.height, img.is_preview), (4, 2, true));
-        let img = decode_with(&req(false), Format::Dwg, 0).unwrap();
+        let img = decode_with(&req(false), Format::Dwg, 0, dwg::MAX_DECOMPRESSED_BYTES).unwrap();
         assert!(
             !img.is_preview && red_pixels(&img) > 0,
             "drawn when it counts"

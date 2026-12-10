@@ -33,6 +33,8 @@ avif-asm = ["pb-app-core/avif-asm"]
 
 [dependencies]
 pb-app-core = { workspace = true }
+# The Quick Look extension's C ABI (src/preview.rs, task #172) calls pb-decode's preview module.
+pb-decode = { workspace = true }
 # The concrete wgpu presenter (the CAMetalLayer surface constructor) + the launch-input
 # policy (pb-core::open, ADR-019) + the worker progress handles (pb-source) — the same
 # platform-neutral crates the winit shell composes; needed here to build the shell's Rust

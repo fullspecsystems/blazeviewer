@@ -25,7 +25,7 @@ use crate::DecodeError;
 const MAX_DWG_BYTES: usize = 128 * 1024 * 1024;
 
 /// The most one DWG may decompress to while it is read: sections and page maps together.
-const MAX_DECOMPRESSED_BYTES: usize = 1024 * 1024 * 1024;
+pub(super) const MAX_DECOMPRESSED_BYTES: usize = 1024 * 1024 * 1024;
 
 /// What a DWG says when nothing in it could be read.
 const DAMAGED: &str = "the file is damaged: nothing in it could be read";
@@ -39,8 +39,9 @@ pub(super) fn looks_like_dwg(bytes: &[u8]) -> bool {
     bytes.len() >= 6 && bytes.starts_with(b"AC") && bytes[2..6].iter().all(u8::is_ascii_digit)
 }
 
-/// The drawing in `bytes`, as the binary DXF acadrust writes for it.
-pub(super) fn to_dxf(bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
+/// The drawing in `bytes`, as the binary DXF acadrust writes for it, decompressing at most
+/// `max_inflate` bytes ([`MAX_DECOMPRESSED_BYTES`] in the app; an OS preview's is smaller, #172).
+pub(super) fn to_dxf(bytes: &[u8], max_inflate: usize) -> Result<Vec<u8>, DecodeError> {
     if bytes.len() > MAX_DWG_BYTES {
         return Err(DecodeError::Corrupt("DWG too large".into()));
     }
@@ -48,7 +49,7 @@ pub(super) fn to_dxf(bytes: &[u8]) -> Result<Vec<u8>, DecodeError> {
         return Err(DecodeError::Corrupt("not a DWG drawing".into()));
     }
     let options = DwgReadOptions::failsafe()
-        .with_max_decompressed_bytes(MAX_DECOMPRESSED_BYTES)
+        .with_max_decompressed_bytes(max_inflate)
         // Nothing is saved back, so the bytes kept for a byte-exact save are waste, and 3D
         // solids aren't drawn, so their reference points needn't be worked out.
         .without_roundtrip_data()
@@ -119,9 +120,15 @@ mod tests {
     fn a_damaged_dwg_is_a_clean_error_and_has_no_preview() {
         let mut bytes = b"AC1032".to_vec();
         bytes.extend(std::iter::repeat_n(0xA5, 4096));
-        assert_eq!(to_dxf(&bytes), Err(DecodeError::Corrupt(DAMAGED.into())));
+        assert_eq!(
+            to_dxf(&bytes, MAX_DECOMPRESSED_BYTES),
+            Err(DecodeError::Corrupt(DAMAGED.into()))
+        );
         assert!(preview(&bytes).is_none());
-        assert!(matches!(to_dxf(b"hello"), Err(DecodeError::Corrupt(_))));
+        assert!(matches!(
+            to_dxf(b"hello", MAX_DECOMPRESSED_BYTES),
+            Err(DecodeError::Corrupt(_))
+        ));
     }
 
     /// The previews in a corpus of DWGs (`PB_DXF_CORPUS`, searched recursively): size and time

@@ -87,8 +87,17 @@ pub(crate) fn decode_model(
     format: ModelFormat,
     req: &DecodeRequest,
 ) -> Result<DecodedImage, DecodeError> {
+    decode_model_with(format, req, &Limits::default())
+}
+
+/// [`decode_model`] under `limits` (an OS preview surface's smaller ones, task #172).
+pub(crate) fn decode_model_with(
+    format: ModelFormat,
+    req: &DecodeRequest,
+    limits: &Limits,
+) -> Result<DecodedImage, DecodeError> {
     let codec = format.codec_name();
-    let model = match pb_mesh::parse(format, req.bytes, &Limits::default()) {
+    let model = match pb_mesh::parse(format, req.bytes, limits) {
         Ok(model) if !model.is_empty() => model,
         Ok(model) => {
             return match model.facts.thumbnail {

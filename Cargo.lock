@@ -4952,6 +4952,7 @@ dependencies = [
  "pb-app-core",
  "pb-cli",
  "pb-core",
+ "pb-decode",
  "pb-render",
  "pb-source",
  "swift-bridge",
