@@ -331,6 +331,34 @@ port it.
 
 ## Handoff
 
+### 2026-12-09 (later) — the live view starts where the still is shown (Mac session)
+
+- **Owner report:** a 3MF "shows at one size, but when I start moving it around, it expands
+  considerably", on every 3MF and window size tried; pressing `8` cured it. Cause: the app was
+  at Original 1:1 (a scale mode is global and sticks across files; `0` and the two-finger
+  double-tap toggle it). There a model's still is its nominal 2048 px render at its own size,
+  while `LiveView` always started at home, framed to fit. Crop to Fill, a zoomed or panned
+  still, and a rotated one (`R`) jumped the same way. The hand-off rule held only in Fit.
+- **Fix:** `LiveView::frame_as_shown(rect, quarter_turns, viewport)` sets zoom, centre and roll
+  so the home silhouette lands on the still's picture as placed (the picture is the padded
+  silhouette, cropped and centred, so its scale and centre say where the model is). The core
+  calls it in `live_model_apply` when the view goes active, with the renderer's `image_size`
+  through `view.placement` in the live viewport. A Fit still (within a pixel, unturned) leaves
+  the view exactly at home, so Fit behaves as before. Reset still means home (Fit); `8`/`9`/`0`
+  over a live view still only put the still back, mode unchanged.
+- **Verified:** pb-mesh tests (pixel coverage of a lopsided cube, CPU `render_view` vs the still
+  drawn shown-and-turned, all four quarter turns; fails with the roll reversed), a pb-app-core
+  test through the renderer double (Fit stays home, Original matches the 2048 still's size, R90
+  leaves home; fails without the wiring). The framing math on the owner's coupon 3MF matched to
+  the pixel in four window shapes before the fix too, which is how Fit was ruled out.
+  Windows clippy cross-check of pb-app clean. In the Mac app (test copy, release build): `0`
+  reproduced the owner's state (the still at 1:1, clearly smaller than Fit), but the turn that
+  followed never reached the copy (a stray key opened Export mode instead; the copy was killed),
+  so the hand-off itself was not seen live.
+- **Not verified:** the turn from a 1:1 still in the running app (the owner can try it in the
+  next build: `0`, then drag); Windows and Linux at runtime (shared core code, the winit shell
+  gets it without changes).
+
 ### 2026-12-09 — .scad in Open With; what Alternate rank really guarantees (Mac session)
 
 - **Fix:** `.scad` was in both Open panels but in neither shell's file-type registration, so no

@@ -206,6 +206,44 @@ impl LiveView {
         self.roll = old.roll;
     }
 
+    /// Start from the still as it is actually shown: `shown` is the picture's rect on screen
+    /// (`[x, y, w, h]`, pixels in `viewport`, y down) and `quarter_turns` how many times it is
+    /// turned clockwise, as the viewer's scale modes, zoom, pan and Rotate show it. Home frames
+    /// the model to fit; in Original or Fill, or after a zoom or a rotate, the still sits
+    /// elsewhere, and turning the model must not make it jump there. Call it on a view at home.
+    ///
+    /// The still is the model's padded silhouette, cropped and centred, so its picture's scale
+    /// and centre say where the silhouette is on screen. A picture already at the home framing
+    /// (Fit, to within a pixel) leaves the view exactly at home.
+    pub fn frame_as_shown(&mut self, shown: [f32; 4], quarter_turns: u8, viewport: [f32; 2]) {
+        let [x, y, w, h] = shown;
+        if !(shown.iter().all(|v| v.is_finite()) && w > 0.0 && h > 0.0) {
+            return;
+        }
+        let turns = quarter_turns % 4;
+        // The picture as drawn before its turn.
+        let (pw, ph) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+        let k = FILL * (pw / self.span[0]).min(ph / self.span[1]);
+        let zoom = (k / self.pixels_per_unit_at(1.0, viewport)).clamp(MIN_ZOOM, MAX_ZOOM);
+        let k = self.pixels_per_unit_at(zoom, viewport);
+        let off = [
+            x + w * 0.5 - viewport[0] * 0.5,
+            y + h * 0.5 - viewport[1] * 0.5,
+        ];
+        if turns == 0 && (zoom - 1.0).abs() * pw.max(ph) < 1.0 && off[0].hypot(off[1]) < 1.0 {
+            return;
+        }
+        // A clockwise turn of the picture is a negative (counterclockwise-positive) roll, and the
+        // roll turns image coordinates about the line of sight, the silhouette's centre with them.
+        let roll = (-(turns as f32) * FRAC_PI_2).rem_euclid(2.0 * PI);
+        let (s, c) = roll.sin_cos();
+        let [hx, hy] = self.centre;
+        let turned = [hx * c - hy * s, hx * s + hy * c];
+        self.zoom = zoom;
+        self.roll = roll;
+        self.centre = [turned[0] - off[0] / k, turned[1] + off[1] / k];
+    }
+
     /// Back to the still's pose and framing.
     pub fn reset(&mut self) {
         self.orbit = self.home;
@@ -231,9 +269,13 @@ impl LiveView {
 
     /// Pixels per tan unit in a `viewport`: the still's fit scale times the zoom.
     fn pixels_per_unit(&self, viewport: [f32; 2]) -> f32 {
+        self.pixels_per_unit_at(self.zoom, viewport)
+    }
+
+    fn pixels_per_unit_at(&self, zoom: f32, viewport: [f32; 2]) -> f32 {
         let fit = (viewport[0].max(1.0) * FILL / self.span[0])
             .min(viewport[1].max(1.0) * FILL / self.span[1]);
-        fit * self.zoom
+        fit * zoom
     }
 
     /// The uniforms for drawing one frame into a `viewport` (pixels).
@@ -425,6 +467,105 @@ mod tests {
             assert!((min[a] - lmin[a]).abs() <= 1.5, "min {min:?} vs {lmin:?}");
             assert!((max[a] - lmax[a]).abs() <= 1.5, "max {max:?} vs {lmax:?}");
         }
+    }
+
+    /// The still's alpha at viewport pixel `(x, y)` when drawn into `shown` (`[x, y, w, h]`)
+    /// turned `turns` quarters clockwise, as the viewer draws a picture in Original or Fill,
+    /// panned, or rotated. 0 outside the picture.
+    fn alpha_as_shown(still: &Rendered, shown: [f32; 4], turns: u8, x: u32, y: u32) -> u8 {
+        let (sw, sh) = (still.width as f32, still.height as f32);
+        let d = if turns % 2 == 1 {
+            shown[2] / sh
+        } else {
+            shown[2] / sw
+        };
+        let r = [
+            (x as f32 + 0.5 - shown[0]) / d,
+            (y as f32 + 0.5 - shown[1]) / d,
+        ];
+        let [px, py] = match turns % 4 {
+            0 => r,
+            1 => [r[1], sh - r[0]],
+            2 => [sw - r[0], sh - r[1]],
+            _ => [sw - r[1], r[0]],
+        };
+        if px < 0.0 || py < 0.0 || px >= sw || py >= sh {
+            return 0;
+        }
+        alpha(still, px as u32, py as u32)
+    }
+
+    /// Owner, 2026-12-09: a model shown at Original 1:1 "expands considerably" the moment it is
+    /// turned, because the live view always started framed to fit. Started from the still as
+    /// shown (smaller and off-centre here, and turned by Rotate), the model stays put. The model
+    /// is a cube with one corner pushed in, so no quarter turn of it looks like another.
+    #[test]
+    fn a_view_framed_as_shown_starts_where_the_still_is() {
+        let mut m = cube();
+        for p in &mut m.positions {
+            if *p == [1.0, 1.0, 1.0] {
+                *p = [0.9, 0.4, 0.3];
+            }
+        }
+        let (vw, vh) = (400u32, 300u32);
+        let vp = [vw as f32, vh as f32];
+        let still = CpuRasterizer
+            .render(&m, &RenderOptions::fit(vw, vh))
+            .unwrap();
+        let (sw, sh) = (still.width as f32, still.height as f32);
+        for turns in 0..4u8 {
+            let d = 0.6;
+            let (w, h) = if turns % 2 == 1 {
+                (sh * d, sw * d)
+            } else {
+                (sw * d, sh * d)
+            };
+            let shown = [30.0, 50.0, w, h];
+            let mut v = LiveView::new(&m).unwrap();
+            v.frame_as_shown(shown, turns, vp);
+            let live = CpuRasterizer
+                .render_view(&m, &v.frame(vp), vw, vh, DEFAULT_COLOR)
+                .unwrap();
+            let (mut covered, mut differ) = (0, 0);
+            for y in 0..vh {
+                for x in 0..vw {
+                    let s = alpha_as_shown(&still, shown, turns, x, y) > 127;
+                    let l = alpha(&live, x, y) > 127;
+                    if s || l {
+                        covered += 1;
+                        differ += usize::from(s != l);
+                    }
+                }
+            }
+            assert!(covered > 5_000, "{turns}: {covered}");
+            assert!(
+                differ * 25 < covered,
+                "{turns} quarter turns: {differ} of {covered} pixels disagree"
+            );
+            // Reset is the still's own framing: Fit.
+            v.reset();
+            assert!(v.is_home());
+        }
+    }
+
+    /// In Fit the still already sits at the home framing, so the view stays exactly at home
+    /// (a rebuilt design then takes its own new home, as before).
+    #[test]
+    fn a_still_shown_at_fit_leaves_the_view_at_home() {
+        let m = cube();
+        let vp = [400.0, 300.0];
+        let still = CpuRasterizer
+            .render(&m, &RenderOptions::fit(400, 300))
+            .unwrap();
+        let (sw, sh) = (still.width as f32, still.height as f32);
+        let shown = [(vp[0] - sw) / 2.0, (vp[1] - sh) / 2.0, sw, sh];
+        let mut v = LiveView::new(&m).unwrap();
+        v.frame_as_shown(shown, 0, vp);
+        assert!(v.is_home());
+        // Nonsense in, nothing changed.
+        v.frame_as_shown([0.0, 0.0, 0.0, 10.0], 1, vp);
+        v.frame_as_shown([f32::NAN, 0.0, 10.0, 10.0], 0, vp);
+        assert!(v.is_home());
     }
 
     fn alpha(r: &Rendered, x: u32, y: u32) -> u8 {

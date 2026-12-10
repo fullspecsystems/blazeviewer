@@ -22,6 +22,9 @@ with any pre-release suffix carried only by the tag.
 - Windows: quitting to install a downloaded update no longer reopens Blaze Viewer. The update
   installs and the app stays closed until you open it again.
 - A helix in a DXF drawing now draws as a smooth spiral, without a stray line to its center.
+- Turning a 3D model no longer makes it jump to a new size. At Original 1:1 or Crop to Fill,
+  zoomed, or rotated, the model used to snap to the Fit size the moment you started to turn
+  it. Now it turns from where it is on screen.
 
 ## [0.6.0] - 2026-12-03
 

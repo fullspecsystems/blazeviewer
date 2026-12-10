@@ -285,6 +285,24 @@ impl AppCore {
         (w > 0 && h > 0).then_some([w as f32, h as f32])
     }
 
+    /// Where the still on screen is drawn in the live `viewport` (`[x, y, w, h]`) and how many
+    /// quarter turns clockwise Rotate gave it: the scale mode, zoom and pan as the renderer
+    /// places the picture. The live view starts there, so turning the model doesn't jump to Fit
+    /// (owner, 2026-12-09: in Original 1:1 it "expands considerably").
+    fn still_as_shown(&self, viewport: [f32; 2]) -> Option<([f32; 4], u8)> {
+        let (iw, ih) = self.renderer.as_ref()?.image_size();
+        let p = self
+            .view
+            .placement(iw, ih, viewport[0] as u32, viewport[1] as u32);
+        let turns = match self.view.rotation {
+            pb_render::Rotation::R0 => 0,
+            pb_render::Rotation::R90 => 1,
+            pb_render::Rotation::R180 => 2,
+            pb_render::Rotation::R270 => 3,
+        };
+        Some(([p.x, p.y, p.w, p.h], turns))
+    }
+
     /// Whether the model on screen is ready to turn (drives the open-hand cursor).
     pub fn live_model_ready(&self) -> bool {
         self.displayed_item
@@ -301,9 +319,17 @@ impl AppCore {
             return false;
         };
         let gen = self.content_gen;
+        let shown = (!self.live_model.active)
+            .then(|| self.still_as_shown(vp))
+            .flatten();
         let Some(ready) = self.live_model.ready_for_mut(item, gen) else {
             return false;
         };
+        // Taking the model in hand: start from the still where it is on screen. The view is at
+        // home here (a fresh one, or reset when the still came back).
+        if let Some((rect, turns)) = shown {
+            ready.view.frame_as_shown(rect, turns, vp);
+        }
         f(&mut ready.view, vp);
         if !self.live_model.active && pb_trace() {
             eprintln!(
@@ -546,6 +572,8 @@ mod tests {
         /// The last `show_mesh` argument was `Some`.
         showing: bool,
         draws: usize,
+        /// The displayed picture's size, as `image_size` reports it.
+        image: (u32, u32),
     }
 
     /// A renderer double that records the live-view calls; an 800×600 surface.
@@ -604,7 +632,7 @@ mod tests {
         }
         fn set_egui_overlay(&mut self, _: Option<&pb_render::wgpu::Texture>) {}
         fn image_size(&self) -> (u32, u32) {
-            (0, 0)
+            self.0.lock().unwrap().image
         }
         fn set_edr_headroom(&mut self, _: f32) {}
         fn hdr_surface_wants_edr(&self) -> Option<bool> {
@@ -969,6 +997,47 @@ mod tests {
         core.toggle_play_pause(); // the turntable
         assert!(core.frame_is_moving(0), "a spinning model is moving");
         assert!(!core.frame_is_moving(1), "only the item on screen");
+    }
+
+    /// Owner, 2026-12-09: at Original 1:1 a model "expands considerably" the moment it is
+    /// turned, because the live view started framed to fit rather than where the still was. It
+    /// starts from the still as shown now, in any scale mode and rotation; Fit stays at home.
+    #[test]
+    fn taking_a_model_in_hand_starts_from_the_still_as_shown() {
+        let model = pb_mesh::parse(
+            pb_mesh::ModelFormat::Stl,
+            TRIANGLE,
+            &pb_mesh::Limits::default(),
+        )
+        .unwrap();
+        use pb_mesh::MeshRasterizer;
+        let still = |w, h| {
+            pb_mesh::CpuRasterizer
+                .render(&model, &pb_mesh::RenderOptions::fit(w, h))
+                .unwrap()
+        };
+        let taken = |mode: ScaleMode, rotation, image: &pb_mesh::Rendered| {
+            let (mut core, seen) = core_on(0);
+            settle(&mut core);
+            core.view.mode = mode;
+            core.view.rotation = rotation;
+            seen.lock().unwrap().image = (image.width, image.height);
+            assert!(core.live_model_orbit_quiet(0.0, 0.0));
+            core.live_model.ready.take().unwrap().view
+        };
+        let fit = still(800, 600);
+        // Fit: the still for this 800×600 window, fitted, is the home framing exactly.
+        assert!(taken(ScaleMode::Fit, pb_render::Rotation::R0, &fit).is_home());
+        // Original 1:1: the model's nominal 2048-px still at its own size, larger than fit.
+        let big = still(2048, 2048);
+        let zoom = taken(ScaleMode::Original, pb_render::Rotation::R0, &big).zoom();
+        let expect = big.width as f32 / fit.width as f32;
+        assert!(
+            (zoom - expect).abs() < expect * 0.01,
+            "zoom {zoom}, the still shown at {expect}× fit"
+        );
+        // Rotated, the live view is turned to match rather than snapping upright.
+        assert!(!taken(ScaleMode::Fit, pb_render::Rotation::R90, &fit).is_home());
     }
 
     #[test]
