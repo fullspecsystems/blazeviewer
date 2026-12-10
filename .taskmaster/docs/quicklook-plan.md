@@ -460,8 +460,49 @@ SceneKit's previewer claims), **all five test files (DWG, DXF, 3MF, STEP, STP) w
 extension**, screenshot-confirmed for 3MF. Observed behaviour, not documented: recheck on 27.
 
 **Cold start of the bare extension** (no Rust): the request arrives 50–90 ms after the extension
-process starts; drawing the 1280×800 pt reply takes ~2 ms. Every preview after closing the panel
-started a new process.
+process starts; drawing the 1280×800 pt reply takes ~2 ms. Closing the panel ends the process (a
+new one per open); **while the panel stays open the process is reused** (9 previews across every
+Finder surface in the gate came from one PID), so arrowing through files is warm.
+
+**0.3 the real core in the extension: loads.** `pb-mac-ffi` built as a cdylib from the Mac
+script's way (`cargo rustc --crate-type cdylib`, release, `export-codecs,avif-asm,ffvideo`,
+pinned LGPL FFmpeg via `PKG_CONFIG_LIBDIR`, separate `CARGO_TARGET_DIR`): **40.1 MB**, links in
+2m08s with no Swift-side framework list (the crates declare Vision, AVFoundation, AppKit, Metal…
+themselves), install name `@rpath/libpb_mac_ffi.dylib`, rpath `@loader_path`, minos 14.0, 468
+exports (455 swift-bridge). `-Wl,-application_extension` accepted; the core is marked
+`APP_EXTENSION_SAFE`, the pinned FFmpeg dylibs are not (link-time only; add the flag to
+`build-ffmpeg-macos.sh` in Phase 1). Loaded from the container's `Contents/Frameworks` inside the
+sandboxed, ad-hoc-signed extension on the clean VM (no Homebrew, no Xcode): **`dlopen` 7.0 ms
+first, then 2.7–3.0 ms**, symbol resolved. Not yet done: a Developer ID + hardened-runtime build
+(library validation). Signing may raise a keychain prompt, so it waits for the owner.
+
+**0.4 limits: the OS imposes none that protect us.** No memory ceiling: the extension reached the
+spike's own cap, **17.2 GB resident** (70% of the VM's 24 GB), and still drew. No timeout: a
+request was still pending at **103 s**. Closing the panel **killed** the extension process rather
+than cancelling the task (no cancellation was observed). So every limit in §4.2 is ours to
+enforce, and a hung or huge preview is our bug, not something Quick Look cleans up while the panel
+is open.
+
+**0.1 privacy gate (`gate.sh`): pass for the placeholder on macOS 15.6.1.** Run A (extension
+disabled, token `pgA7m3x`) vs run B (enabled, token `pgB4n8q`), each: Space open/close, column
+view's preview pane, gallery view, Get Info, for a DWG and a 3MF. Finder's preview pane and
+gallery **do** show the extension's output (screenshots), so they were the real risk. Run B, with
+9 previews served by the extension:
+- **Changed files** (`find -newer`): Finder's `.DS_Store` and `com.apple.finder.plist` (both runs;
+  the plist holds the folder name in both, Finder's own recents), QuickLookUIService's Metal shader
+  cache (`com.apple.metal/…`: compiled UI shaders, content-independent), `systemstats`.
+- **Thumbnail cache:** unreadable even to root (privacy-protected), so the file scan can't see
+  inside it; the kernel trace can. `ThumbnailsAgent` only created and unlinked its `dirty` marker,
+  in both runs; **no data writes** (`write`/`pwrite`) to the cache in either.
+- **The extension wrote nothing** (its only `open` was `/dev/dtracehelper`); its container holds
+  only containermanagerd's metadata plist.
+- **Unified log:** token count 0 in both runs (paths are redacted).
+- `fs_usage`: 72,562 / 63,089 lines, no dropped-event warnings.
+
+Gaps, still owed before release: malformed files through the **real** readers (the STEP
+`eprintln!` path; needs Phase 2), macOS 27, Spotlight's preview (needs ⌘-Space). The gate needed
+one interactive consent in the VM: prltoolsd → Finder automation (answered Allow with a Return
+keystroke; System Events was denied by mistake and isn't needed).
 
 **Driving Quick Look in a VM (for whoever does this next):**
 - `prlctl exec --current-user` runs outside the user's login session: per-user XPC services

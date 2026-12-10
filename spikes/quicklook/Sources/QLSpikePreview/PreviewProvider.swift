@@ -124,7 +124,7 @@ private func loadCore(_ n: Int) {
         log.error("request \(n, privacy: .public): core dlopen FAILED after \(ms, format: .fixed(precision: 1), privacy: .public) ms: \(why, privacy: .public)")
         return
     }
-    let symbol = ProcessInfo.processInfo.environment["QLSPIKE_SYMBOL"] ?? "pb_preview_probe"
+    let symbol = ProcessInfo.processInfo.environment["QLSPIKE_SYMBOL"] ?? "__swift_bridge__$AppCoreHandle$_free"
     let found = dlsym(handle, symbol) != nil
     log.notice("request \(n, privacy: .public): core loaded in \(ms, format: .fixed(precision: 1), privacy: .public) ms; symbol \(symbol, privacy: .public) found: \(found, privacy: .public)")
 }

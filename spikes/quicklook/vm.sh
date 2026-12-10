@@ -53,7 +53,10 @@ EOF
 LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 "$LSREG" -f "/Applications/QL Spike.app"
 pluginkit -a "/Applications/QL Spike.app/Contents/PlugIns/QLSpikePreview.appex"
-sleep 2
+# Until the container app has run once, LaunchServices marks it launch-disabled and pkd
+# keeps the extension inactive (Quick Look then shows its generic card).
+open -g "/Applications/QL Spike.app"
+sleep 3
 pluginkit -m -A -D -v -i ca.fullspec.qlspike.preview
 qlmanage -r >/dev/null 2>&1
 EOF
