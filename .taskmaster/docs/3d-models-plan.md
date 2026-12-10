@@ -357,6 +357,9 @@ port it.
   Fit restores), all suites, clippy, Windows clippy cross-check.
 - **Not verified:** in the running app by me (the owner tries it); Windows at runtime, where
   Alt+drag may also leave the menu bar focused (the 2026-11-26 ⚠ still applies).
+- **Owner, after trying it:** "This seems to be a good enhancement." Lighting stays fixed to the
+  viewpoint for turns and tips alike (offered world-fixed lights; declined): "the point of
+  this isn't to provide a realistic VR experience, but to examine a model". Don't re-offer.
 
 ### 2026-12-09 (later) — the live view starts where the still is shown (Mac session)
 
