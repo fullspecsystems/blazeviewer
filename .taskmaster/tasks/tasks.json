@@ -1341,15 +1341,15 @@
         "id": 172,
         "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP)",
         "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
           {
             "id": 1,
             "title": "Phase 0: gates and spikes (privacy gate, precedence, the real core in a stub extension, Quick Look's limits)",
-            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements.",
-            "status": "pending"
+            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); owed: macOS 27, Spotlight, Developer ID library validation.",
+            "status": "in-progress"
           },
           {
             "id": 2,
@@ -1360,8 +1360,8 @@
           {
             "id": 3,
             "title": "Phase 2: pb-decode::preview (explicit dispatch, preview limits, one normalization to premultiplied sRGB) and the C ABI in pb-mac-ffi",
-            "description": "Plan §4.2 and §4.3, test-first. No file name crosses into Rust; errors are fixed codes; pb_preview_init installs a silent panic hook (extension only).",
-            "status": "pending"
+            "description": "Plan §4.2 and §4.3, test-first. No file name crosses into Rust; errors are fixed codes; pb_preview_init installs a silent panic hook (extension only). Landed f47e26fb. Follow-up owed: STEP per-part triangle enforcement in pb-mesh::step.",
+            "status": "done"
           },
           {
             "id": 4,

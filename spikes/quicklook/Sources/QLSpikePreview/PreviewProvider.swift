@@ -49,6 +49,19 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
         if tag.hasPrefix("QLSPIKE:SLEEP") { await sleepUntilCancelled(n) }
         if tag.hasPrefix("QLSPIKE:CORE") { loadCore(n) }
 
+        // A real file, and the core is bundled: draw it with Blaze's readers (Phase 2's ABI).
+        if !tag.hasPrefix("QLSPIKE:"), let core = Core.shared,
+           let format = Core.formatID(for: request.fileURL) {
+            let (image, owned) = try await core.preview(request.fileURL, format: format, maxWidth: 2560, maxHeight: 1600, n: n)
+            // Retina: the bitmap's pixels at 2 per point.
+            let points = CGSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2)
+            return QLPreviewReply(contextSize: points, isBitmap: true) { context, _ in
+                _ = owned  // the pixels live as long as this reply might draw
+                context.draw(image, in: CGRect(origin: .zero, size: points))
+                log.notice("request \(n, privacy: .public): drawn, \(secondsSinceProcessStart(), format: .fixed(precision: 3), privacy: .public) s after process start")
+            }
+        }
+
         let size = CGSize(width: 1280, height: 800)
         return QLPreviewReply(contextSize: size, isBitmap: true) { context, _ in
             drawPattern(context, size)

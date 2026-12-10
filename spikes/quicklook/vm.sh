@@ -80,7 +80,7 @@ EOF
 		;;
 	preview)
 		name="$1"
-		[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "plain file names only" >&2; exit 2; }
+		[[ "$name" =~ ^[A-Za-z0-9._/-]+$ && "$name" != *..* ]] || { echo "plain relative paths only" >&2; exit 2; }
 		# The one form that works (2026-12-09): qlmanage launched directly (no bash wrapper, no
 		# `sudo -H`) inside the console user's session. A plain `--current-user` exec can't reach
 		# the per-user Quick Look services (it falls back to a generic card), and the wrapped/-H

@@ -499,8 +499,44 @@ gallery **do** show the extension's output (screenshots), so they were the real 
 - **Unified log:** token count 0 in both runs (paths are redacted).
 - `fs_usage`: 72,562 / 63,089 lines, no dropped-event warnings.
 
-Gaps, still owed before release: malformed files through the **real** readers (the STEP
-`eprintln!` path; needs Phase 2), macOS 27, Spotlight's preview (needs ⌘-Space). The gate needed
+**Phase 2 landed (`f47e26fb`): `pb-decode::preview` + the C ABI** (`pb-mac-ffi/src/preview.rs`,
+`include/pb_preview.h`; codes 0 ok, 1 unsupported, 2 too large, 3 unreadable, 4 empty, 5 bad
+argument). Test-first in `pb-decode` (9 tests: dispatch per format, the cap before parsing, mesh
+limits reaching the reader, empty drawings, garbage per format, premultiplication); 4 ABI tests
+(ownership, `*out` null on every failure, null handles, init twice). The DWG decompression cap and
+the mesh limits are now parameters (`dxf::decode_capped`, `model::decode_model_with`); the app
+keeps its defaults. Provisional preview limits: 64 MiB input, 256 MiB DWG inflate, 3 M triangles,
+256 MiB per part, 512 parts. **Follow-up:** STEP still meshes every part before the triangle
+limit applies (`pb-mesh::step`); per-part enforcement is owed before Phase 4's numbers.
+
+**End to end in the VM: real files preview through Blaze's readers.** The spike (`Core.swift`)
+dlopens the core, sends stderr to `/dev/null`, calls `pb_preview_init`, renders on a serial queue,
+and hands Quick Look a `CGImage` over the Rust pixels (a `CGDataProvider` whose release callback
+frees them). Public samples (LibreDWG's `example_r14/2000/2018.dwg`, `example_2000/2018.dxf`, the
+3MF Consortium's `box`, `cube_gears` and the 5.3 MB `kinect_scan`, `pb-mesh`'s `box`/`cylinder`
+STEP), cold (new process each), render at a 2560×1600 box:
+
+| file | render | drawn after process start |
+|---|---|---|
+| DWG ×3 (149–583 KB) | 11.8–12.4 ms | 74–88 ms |
+| DXF ×2 (0.8–1.4 MB) | 6.7–7.0 ms | 70–71 ms |
+| 3MF box / cube_gears / kinect_scan (5.3 MB) | 32.6 / 49.1 / 363.4 ms | 99 / 116 / 426 ms |
+| STEP box / cylinder | 15.0 / 50.1 ms | 77 / 116 ms |
+
+Core `dlopen` 2.8–6.2 ms each time. Screenshots checked: the DWG on the dark sheet, the colour
+Kinect scan, the shaded cylinder on Quick Look's own translucent background, the gears.
+
+**Gate run C (`GATE_RUNS=C gate.sh`): malformed files through the real readers, pass.** A STEP
+with one refused record (`#9999=CARTESIAN_POINT('pgC5r1t-in-content',('bad'))`, the
+`monstertruck-io` `eprintln!` path), a garbage DWG and a garbage 3MF, each with the token in its
+name and its content, through every surface: 15 requests (STEP drew, code 0; DWG/3MF refused, code
+3). **The in-content marker is in no changed file and not in the unified log; the name token only
+in Finder's own `com.apple.finder.plist`** (as in run A). Changed files besides Finder's: the
+system icon cache (`iconservicesd`, one type icon for `.step`; run A cached 11 with the extension
+off), `powerlogd`, `systemstats`.
+
+Gaps, still owed before release: macOS 27, Spotlight's preview (needs ⌘-Space), a Developer ID +
+hardened-runtime build (library validation), the panic path (no reader was made to panic). The gate needed
 one interactive consent in the VM: prltoolsd → Finder automation (answered Allow with a Return
 keystroke; System Events was denied by mistake and isn't needed).
 
