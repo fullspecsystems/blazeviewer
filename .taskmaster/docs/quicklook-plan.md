@@ -443,3 +443,13 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
   `pb-decode` as the home, xcframework route tried first.
 - **Cross-platform debt:** none yet (no code).
 - **Claimed:** nobody.
+- **PSD, confirmed out:** with no Photoshop installed, Image I/O decodes all five PSD fixtures
+  (`pb-decode/tests/fixtures/*.psd`): macOS previews composited PSDs on its own. Only layer-only
+  PSDs go blank, and for those Blaze has nothing better than the embedded JPEG.
+- **Phase 0 test bed (owner, 2026-12-09):** the Parallels VM "macOS 15" (15.6.1, user `test`, no
+  Homebrew, no Xcode, no slicer, Parallels Tools installed). Driven from the host with
+  `prlctl exec "macOS 15" --current-user …` (or without `--current-user` for root, e.g.
+  `fs_usage`); nothing to install in it. Take a snapshot before the gate and revert to it after,
+  so the VM stays disposable. It covers the no-slicer precedence case and 0.3's "no Homebrew, no
+  Xcode". macOS 27 still needs its own run (a 27 VM, or a scratch user on the host), not the
+  owner's account.
