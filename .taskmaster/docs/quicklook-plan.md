@@ -433,6 +433,48 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### 2026-12-09 (night) — Phase 0 in progress (Mac session, autonomous; owner asleep)
+
+Spike: `spikes/quicklook/` (a SwiftPM placeholder extension + container app, `build.sh`, and
+`vm.sh`, which drives the VM from the host). Test bed: the VM "macOS 15" switched to the owner's
+`clean` snapshot (fresh 15.6.1, before AK820); the AK820 state is preserved in `pre-ql-gate`, to
+be switched back to at the end.
+
+**0.3 mechanics: answered (macOS 15.6.1, ad-hoc signed).**
+- A SwiftPM executable whose `main.swift` calls `NSExtensionMain` (`@_silgen_name`) works as the
+  `.appex` executable; no `-e` link games needed. `-application-extension` (Swift) and
+  `-application_extension` (ld) build cleanly. The executable is 138 KB.
+- `NSExtensionPrincipalClass` = the literal `@objc(…)` name works.
+- **Sandbox only** (`com.apple.security.app-sandbox`) is enough to read the previewed file (a
+  plain file in `~/qlspike`); `files.user-selected.read-only` was not needed.
+- **Ad-hoc signing registers and runs** the sandboxed extension: no Development certificate.
+- **Registration needs the container app launched once.** Until then LaunchServices marks it
+  `launch-disabled` and `pluginkit` hides the extension (visible only with `-A`); Quick Look
+  shows its generic card. First launch clears it, and macOS posts "Quick Look Previewer Extension
+  Added". For Blaze: fine on install (users open the app) and after a Sparkle update (Sparkle
+  relaunches it), but the Phase 5 upgrade check must confirm it.
+
+**0.2 precedence: answered for the no-slicer case.** With Blaze's imported UTIs (`.3mf` →
+`io.3mf.3mf`, `.step`/`.stp` → `org.iso.step`, both conforming to `public.3d-content`, which
+SceneKit's previewer claims), **all five test files (DWG, DXF, 3MF, STEP, STP) went to our
+extension**, screenshot-confirmed for 3MF. Observed behaviour, not documented: recheck on 27.
+
+**Cold start of the bare extension** (no Rust): the request arrives 50–90 ms after the extension
+process starts; drawing the 1280×800 pt reply takes ~2 ms. Every preview after closing the panel
+started a new process.
+
+**Driving Quick Look in a VM (for whoever does this next):**
+- `prlctl exec --current-user` runs outside the user's login session: per-user XPC services
+  (pkd, Quick Look, the pasteboard) are unreachable, so `pluginkit` says "Connection invalid" and
+  `qlmanage -p` silently falls back to a generic card. Use root + `launchctl asuser <uid> sudo -u
+  <user> /usr/bin/qlmanage -p FILE`, launched directly: with `sudo -H` or a bash wrapper it threw
+  in `-[QLPreviewView backingScaleFactor]`.
+- `~/Desktop` is invisible to `prlctl exec` (privacy protection): test files live in `~/qlspike`.
+- Never run `swift`, `python3`, `git` or `clang` in the VM: each pops the "Install Command Line
+  Developer Tools" prompt, and it downloads. (It happened once; the VM was reset to `clean`.)
+- `log show` through `prlctl` intermittently fails (`PrlJob_GetRetCode`); write it to a file in
+  the VM first, then read the file.
+
 ### 2026-12-09 — rev 2 after Codex round 1 (Mac session)
 
 - **Verified:** the facts in §2 (probes and code reads on this Mac, macOS 27.2), including each

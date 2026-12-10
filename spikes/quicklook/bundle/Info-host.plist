@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>QLSpikeHost</string>
+	<key>CFBundleIdentifier</key>
+	<string>ca.fullspec.qlspike</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>QL Spike</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<!-- build.sh copies Blaze Viewer's UTImportedTypeDeclarations in here, so the spike types
+	     .3mf/.step/.dxf/.dwg exactly as Blaze does (io.3mf.3mf and org.iso.step conform to
+	     public.3d-content, which Apple's SceneKit previewer claims). -->
+</dict>
+</plist>
