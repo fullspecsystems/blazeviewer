@@ -1339,46 +1339,46 @@
       },
       {
         "id": 172,
-        "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP, layer-only PSD)",
-        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1.",
+        "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP)",
+        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
           {
             "id": 1,
-            "title": "Privacy gate (first, blocking): prove a preview extension leaves no trace",
-            "description": "Watch ThumbnailsAgent and QuickLookUIService in the unified log and the com.apple.QuickLook.thumbnailcache directory, before and after previewing a file through a stub extension: space bar, Finder's preview pane, Gallery view, Get Info. Thumbnails are known to persist (confirmed 2026-11-23); whether Finder also keeps anything a preview extension returns is not known. If it does, stop and report to the owner before building more.",
+            "title": "Phase 0: gates and spikes (privacy gate, precedence, the real core in a stub extension, Quick Look's limits)",
+            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements.",
             "status": "pending"
           },
           {
             "id": 2,
-            "title": "Survey which of these macOS 27's own Quick Look already previews",
-            "description": "DXF, DWG, STEP, 3MF, OBJ, STL, and PSD both with and without a composite image. Claim only the gaps; Apple's previewer wins for types it handles anyway.",
+            "title": "Phase 1: the Rust core as one dylib for the app (signing, guards, FFmpeg audits, --static-core lever, A/B launch and pump measurements)",
+            "description": "Plan §4.1 and §5 Phase 1. Owner chose the shared-dylib route 2026-12-09. Built with cargo rustc --crate-type cdylib from build-swift-host.sh; Cargo.toml unchanged. The Homebrew-trap audit must move to the core dylib and the .appex or it passes vacuously.",
             "status": "pending"
           },
           {
             "id": 3,
-            "title": "Packaging: same repo, own build, inside Blaze Viewer.app, sharing ONE copy of the Rust core (owner chose 2026-12-09)",
-            "description": "Owner asked 2026-12-09 whether this becomes a separate program or project. Keep it in this repo so it uses the same readers as the app; build the .appex on its own (its own script or a small Xcode project, since SwiftPM cannot build app extensions); ship it inside Blaze Viewer.app (one download, one notarization, one Sparkle feed). SIZE, measured 2026-12-09 (arm64 release probes, compressed as the DMG is, UDZO): a standalone binary with only the DXF/DWG, model (3MF/OBJ/STEP) and PSD readers is 13.6 MB unpacked / ~5.9 MB on the DMG; with the whole pure-Rust decode stack it is 15.3 MB / ~6.6 MB, so the extra formats are nearly free and the CAD/3D readers are the weight (acadrust alone ~3.5 MB of code, fast_image_resize 1.35 MB). Against a ~31 MB DMG that is ~+19%, about what all of 3D models cost in 0.5.0. The cure is not to ship the readers twice: build the Rust core as one dylib in Contents/Frameworks that both the app and the .appex load (a standard embedded-framework pattern, same team signature), so the extension adds only its Swift glue. Decide between that refactor and the ~6 MB with the owner before building. OWNER DECISION 2026-12-09: the shared library. Shape: the Rust core (pb-mac-ffi plus the extension's small render entry point) built as one dynamic framework in Contents/Frameworks, loaded by both the app and the .appex (rpath @executable_path/../../../../Frameworks); nothing else in either process links Rust statically, so there is one copy of std and of every global. Build it from build-swift-host.sh with `cargo rustc --crate-type cdylib` rather than adding cdylib to Cargo.toml, so Windows and Linux workspace builds stay byte-for-byte unchanged (pb-mac-ffi is empty off macOS). Performance: the hot paths never cross the boundary; each Swift-to-Rust call gains one indirect branch; there is no cross-language LTO today to lose (rustc still LTOs the Rust graph); launch gains one more image for dyld. Verify with a cold-launch timing and PB_PERF open-to-first-photo, before and after. The .appex loading the core also loads the FFmpeg dylibs it depends on: measure the extension's start, weak-link only if it shows.",
+            "title": "Phase 2: pb-decode::preview (explicit dispatch, preview limits, one normalization to premultiplied sRGB) and the C ABI in pb-mac-ffi",
+            "description": "Plan §4.2 and §4.3, test-first. No file name crosses into Rust; errors are fixed codes; pb_preview_init installs a silent panic hook (extension only).",
             "status": "pending"
           },
           {
             "id": 4,
-            "title": "Rust entry point: render a file's bytes to an image of a requested size",
-            "description": "A small FFI crate over the existing still-rendering paths (pb-decode's DXF/DWG drawing, pb-decode::model into pb-mesh's rasterizer for 3MF/OBJ/STEP, PSD). Call those directly rather than the full sniff registry, so the linker drops every other decoder. Same catch_panics wrapping: hostile files become errors.",
+            "title": "Phase 3: the BlazeQuickLook .appex (SwiftPM target, link, bundle assembly, entitlements, Info.plist, serial worker, signposts, dev runbook)",
+            "description": "Plan §4.4 and §4.5. Owner smoke on the physical console.",
             "status": "pending"
           },
           {
             "id": 5,
-            "title": "The extension: a data-based QLPreviewProvider returning the rendered image",
-            "description": "Sandboxed, reads only the previewed file, RAM-only. Declares QLSupportedContentTypes for the gap UTIs from subtask 2 (Blaze already imports com.autodesk.dxf, com.autodesk.dwg, io.3mf.3mf, org.iso.step).",
+            "title": "Phase 4: measure and tune (cold/warm latency p50/p95/p99 per format over the corpora, memory, download cost; set limits and render size)",
+            "description": "Plan §5 Phase 4.",
             "status": "pending"
           },
           {
             "id": 6,
-            "title": "Release plumbing: the .appex's entitlements and signing, notarization, the release skill",
-            "description": "release-macos.sh signs the extension with its own sandbox entitlements inside the app; verify the notarized DMG; update the cutting-a-release skill.",
+            "title": "Phase 5: release and docs (signing order, stapled + spctl gate, Sparkle-upgrade check, audits, cutting-a-release skill, CLAUDE.md, CHANGELOG)",
+            "description": "Plan §4.5 and §5 Phase 5.",
             "status": "pending"
           }
         ]
