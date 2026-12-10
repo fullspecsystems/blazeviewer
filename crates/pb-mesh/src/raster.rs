@@ -176,6 +176,7 @@ impl MeshRasterizer for CpuRasterizer {
             eye: cam.eye,
             key,
             fill,
+            sky: [0.0, 0.0, 1.0],
         };
         draw(model, &mut target, opts.palette, lights, |i| {
             Some(to_screen(proj[i as usize]))
@@ -251,6 +252,7 @@ pub(crate) fn render_view_banded(
         eye: frame.eye,
         key: frame.key_dir,
         fill: frame.fill_dir,
+        sky: frame.sky_dir,
     };
     let band_rows = (band_samples / rw).max(VIEW_SS) / VIEW_SS * VIEW_SS;
     let mut rgba = Vec::with_capacity(w * h * 4);
@@ -281,6 +283,8 @@ struct Lights {
     eye: [f32; 3],
     key: [f32; 3],
     fill: [f32; 3],
+    /// Straight up in the world, in the vertices' space (the live view's tilt turns it).
+    sky: [f32; 3],
 }
 
 /// Shade and rasterize every triangle into `target`. `vtx` places vertex `i` in sample space,
@@ -307,7 +311,7 @@ fn draw(
             n = [-n[0], -n[1], -n[2]];
         }
         let base = palette.color(model.paint(model.triangle_colors.as_ref().map(|c| c[ti])));
-        let rgba = shade(base, n, lights.key, lights.fill);
+        let rgba = shade(base, n, &lights);
         target.triangle(pa, pb, pc, rgba);
     }
 }
@@ -453,10 +457,12 @@ impl Target {
 
 /// Light one triangle: the material colour times the light reaching a face with normal `n`,
 /// in linear light, packed as opaque sRGB RGBA.
-fn shade(base: [u8; 3], n: [f32; 3], key: [f32; 3], fill: [f32; 3]) -> u32 {
-    let sky = 0.5 + 0.5 * n[2];
-    let light =
-        AMBIENT + SKY * sky + KEY * dot(n, key).max(0.0) + FILL_LIGHT * dot(n, fill).max(0.0);
+fn shade(base: [u8; 3], n: [f32; 3], lights: &Lights) -> u32 {
+    let sky = 0.5 + 0.5 * dot(n, lights.sky);
+    let light = AMBIENT
+        + SKY * sky
+        + KEY * dot(n, lights.key).max(0.0)
+        + FILL_LIGHT * dot(n, lights.fill).max(0.0);
     let decode = srgb_to_linear_lut();
     let c = base.map(|v| linear_to_srgb(decode[v as usize] * light));
     u32::from_le_bytes([c[0], c[1], c[2], 255])

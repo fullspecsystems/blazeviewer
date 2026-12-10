@@ -97,11 +97,14 @@ impl MeshVertex {
 pub struct MeshFrame {
     /// World → clip, column-major; depth in `[0, 1]`.
     pub view_proj: [[f32; 4]; 4],
-    /// Camera position, world space.
+    /// Camera position, in the vertices' space (world space unless the model is tipped; see
+    /// `pb_mesh::LiveFrame`).
     pub eye: [f32; 3],
-    /// Unit directions towards the key and fill lights, world space.
+    /// Unit directions towards the key and fill lights, in the vertices' space.
     pub key_dir: [f32; 3],
     pub fill_dir: [f32; 3],
+    /// Straight up in the world (the sky light), in the vertices' space.
+    pub sky_dir: [f32; 3],
     /// `[ambient, sky, key, fill]` strengths.
     pub lighting: [f32; 4],
     /// The sRGB colour for corners flagged uncoloured (alpha 0).
@@ -126,6 +129,8 @@ struct Uniforms {
     base: [f32; 4],
     /// The cut-face colour, likewise.
     cut: [f32; 4],
+    /// The sky's direction (`.xyz`).
+    sky: [f32; 4],
 }
 
 /// Shared by both shaders (one uniform buffer feeds both passes).
@@ -140,6 +145,7 @@ struct U {
     ndc: vec4<f32>,
     base: vec4<f32>,
     cut: vec4<f32>,
+    sky: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 "#;
@@ -186,7 +192,7 @@ fn fs_mesh(i: VOut) -> @location(0) vec4<f32> {
     if (dot(n, to_eye) < 0.0) {
         n = -n;
     }
-    let sky = 0.5 + 0.5 * n.z;
+    let sky = 0.5 + 0.5 * dot(n, u.sky.xyz);
     let light = u.light.x + u.light.y * sky
         + u.light.z * max(dot(n, u.key.xyz), 0.0)
         + u.light.w * max(dot(n, u.fill.xyz), 0.0);
@@ -544,6 +550,7 @@ impl MeshPass {
             eye: [frame.eye[0], frame.eye[1], frame.eye[2], 0.0],
             key: [frame.key_dir[0], frame.key_dir[1], frame.key_dir[2], 0.0],
             fill: [frame.fill_dir[0], frame.fill_dir[1], frame.fill_dir[2], 0.0],
+            sky: [frame.sky_dir[0], frame.sky_dir[1], frame.sky_dir[2], 0.0],
             light: frame.lighting,
             scale: [scale, 0.0, 0.0, 0.0],
             // Content y ∈ [−1, 1] lands on the surface between the inset and the bottom.
@@ -762,6 +769,7 @@ mod tests {
             eye: [0.0, 0.0, 10.0],
             key_dir: [0.0, 0.0, 1.0],
             fill_dir: [0.0, 0.0, 1.0],
+            sky_dir: [0.0, 0.0, 1.0],
             lighting: [0.13, 0.10, 0.58, 0.22],
             base_color: pb_mesh::DEFAULT_COLOR,
             cut_color: pb_mesh::OPENSCAD_CUT_COLOR,
@@ -798,6 +806,28 @@ mod tests {
             [0.0, 0.0, 0.0, 1.0],
             "outside the model is the clear colour"
         );
+    }
+
+    /// The sky light comes from the frame, not the vertices' +Z: a tipped model (Option+drag)
+    /// hands its vertices' view of "up" in, and a face that was its top, now turned underneath,
+    /// gets no sky.
+    #[test]
+    fn the_sky_comes_from_the_frame() {
+        let f = MeshFrame {
+            sky_dir: [0.0, 0.0, -1.0],
+            ..frame()
+        };
+        let px = draw(&quad([200, 204, 210, 255], 0.5), f, 0);
+        let centre = px[(H / 2 * W + W / 2) as usize];
+        let light: f32 = 0.13 + 0.58 + 0.22; // sky: 0.5 + 0.5 · (n · sky) = 0
+        for (c, base) in [200u8, 204, 210].into_iter().enumerate() {
+            let want = (srgb_to_linear(base) * light).min(1.0);
+            assert!(
+                (centre[c] - want).abs() < 0.01,
+                "channel {c}: {} vs {want}",
+                centre[c]
+            );
+        }
     }
 
     #[test]
@@ -921,6 +951,7 @@ mod tests {
             eye: f.eye,
             key_dir: f.key_dir,
             fill_dir: f.fill_dir,
+            sky_dir: f.sky_dir,
             lighting: f.lighting,
             base_color: pb_mesh::DEFAULT_COLOR,
             cut_color: pb_mesh::OPENSCAD_CUT_COLOR,

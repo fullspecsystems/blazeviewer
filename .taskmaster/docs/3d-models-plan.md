@@ -331,6 +331,33 @@ port it.
 
 ## Handoff
 
+### 2026-12-09 (latest) — Option+up/down tips the model itself (Mac session)
+
+- **Owner report:** with one-finger drags (so not stray trackpad twists, which they ruled out)
+  they often "can't move the object any further in a direction", or a drag up/down "moves it
+  kinda on a weird angle"; asked to revisit the 2026-12-02 suggestion as an escape hatch. The
+  first is the turntable's pole stop (`MAX_ELEVATION`). The second wasn't diagnosed. A guess
+  for later: after zooming towards a spot, the orbit still pivots on the model's centre, which
+  can be off to the side, so the visible part swings in an arc.
+- **Built:** `LiveView.tilt`, a unit quaternion turning the model about its centre.
+  `tip_by_drag(dy)` turns it about the rolled camera's right axis at the orbit's rate (down
+  brings the screen-top towards you), with no limit; the turntable and `P` still go round world
+  Z, so whatever now points up is the spin axis. `reset`/`is_home`/`keep_camera_of` cover it.
+  Option+drag (`live_model_option_drag`, was `live_model_roll_drag`) rolls by dx and tips by dy;
+  still never thrown.
+- **How it's drawn:** the tilt goes into `view_proj` as a model matrix, and `LiveFrame`'s eye,
+  key and fill are handed over in the vertices' space (turned back by Rᵀ), plus a new
+  `sky_dir` (world up in that space). The shader's sky term became `dot(n, u.sky.xyz)` (new
+  `sky` uniform, appended), and the CPU raster's `Lights` gained `sky`; the still passes +Z, so
+  stills and untipped views are unchanged. No per-vertex transform anywhere.
+- **Verified:** pb-mesh (a quarter tip brings the screen-top straight at you, no stop, a full
+  turn returns home, reset/keep; a tipped render equals the same model with its vertices turned,
+  pixel for pixel, and fails if the sky or key light isn't turned back), pb-render on Metal (the
+  sky comes from the frame), pb-app-core (vertical Option+drag tips, keeps going, never thrown,
+  Fit restores), all suites, clippy, Windows clippy cross-check.
+- **Not verified:** in the running app by me (the owner tries it); Windows at runtime, where
+  Alt+drag may also leave the menu bar focused (the 2026-11-26 ⚠ still applies).
+
 ### 2026-12-09 (later) — the live view starts where the still is shown (Mac session)
 
 - **Owner report:** a 3MF "shows at one size, but when I start moving it around, it expands

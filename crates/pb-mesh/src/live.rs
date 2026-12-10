@@ -46,7 +46,14 @@ pub struct LiveView {
     /// Radians the picture is turned about the line of sight, counterclockwise on screen, in
     /// `[0, 2π)`: a trackpad twist. It never changes which way is up for the turntable.
     roll: f32,
+    /// How the model itself is turned about its centre, a unit quaternion `[x, y, z, w]`:
+    /// Option+up/down tips it. Unlike the orbit, this changes which way the model stands on the
+    /// turntable, so the turn and the spin go round whatever now points up.
+    tilt: [f32; 4],
 }
+
+/// The model as the file has it.
+const UPRIGHT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// Everything a GPU mesh pass needs for one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,11 +61,15 @@ pub struct LiveFrame {
     /// World → clip, **column-major** (WGSL `mat4x4<f32>` layout). Depth lands in `[0, 1]`,
     /// nearer is smaller.
     pub view_proj: [[f32; 4]; 4],
-    /// The camera position in world space (for the two-sided normal flip).
+    /// The camera position (for the two-sided normal flip). This and the directions below are
+    /// in the space of the model's vertices: world space turned back by the model's tilt, so
+    /// lighting a tipped model needs no transform per vertex.
     pub eye: [f32; 3],
-    /// Key and fill light directions in world space (unit vectors towards the light).
+    /// Key and fill light directions (unit vectors towards the light).
     pub key_dir: [f32; 3],
     pub fill_dir: [f32; 3],
+    /// Straight up in the world, where the sky light comes from.
+    pub sky_dir: [f32; 3],
     /// `[ambient, sky, key, fill]` strengths: the CPU still's lighting, verbatim.
     pub lighting: [f32; 4],
 }
@@ -81,6 +92,7 @@ impl LiveView {
             home_span: [span_x, span_y],
             zoom: 1.0,
             roll: 0.0,
+            tilt: UPRIGHT,
         })
     }
 
@@ -123,6 +135,20 @@ impl LiveView {
     pub fn roll_by_drag(&mut self, dx: f32, viewport: [f32; 2]) {
         let short = viewport[0].min(viewport[1]).max(1.0);
         self.roll_by(-dx * ORBIT_PER_SHORT_SIDE / short);
+    }
+
+    /// Tip the model itself by an Option+drag (Alt elsewhere) of `dy` pixels: down brings its top
+    /// towards you, about the screen's horizontal line through its centre, at the orbit's rate.
+    /// No stop at the top or bottom, unlike a turn: it goes all the way over, and whatever then
+    /// points up is what a sideways turn and the spin go round (owner, 2026-12-09: an escape
+    /// hatch for a model that won't turn any further).
+    pub fn tip_by_drag(&mut self, dy: f32, viewport: [f32; 2]) {
+        if !dy.is_finite() || dy == 0.0 {
+            return;
+        }
+        let short = viewport[0].min(viewport[1]).max(1.0);
+        let turn = quat_about(self.camera().right, dy * ORBIT_PER_SHORT_SIDE / short);
+        self.tilt = quat_unit(quat_mul(turn, self.tilt));
     }
 
     /// A glide's screen velocity with any push past the pole the camera rests on taken out, so
@@ -204,6 +230,7 @@ impl LiveView {
         self.span = old.span;
         self.zoom = old.zoom;
         self.roll = old.roll;
+        self.tilt = old.tilt;
     }
 
     /// Start from the still as it is actually shown: `shown` is the picture's rect on screen
@@ -251,6 +278,7 @@ impl LiveView {
         self.span = self.home_span;
         self.zoom = 1.0;
         self.roll = 0.0;
+        self.tilt = UPRIGHT;
     }
 
     /// Whether the view is exactly the still's: the moment the live view and the picture agree.
@@ -260,6 +288,7 @@ impl LiveView {
             && self.span == self.home_span
             && self.zoom == 1.0
             && self.roll == 0.0
+            && self.tilt == UPRIGHT
     }
 
     /// Current zoom as a multiple of the framed size.
@@ -306,14 +335,32 @@ impl LiveView {
             [0.0, 0.0, depth_scale, -near * depth_scale],
             [0.0, 0.0, 1.0, 0.0],
         ];
-        let m = mul(proj, view);
+        // The model's own tilt, about its centre: p → target + R·(p − target).
+        let r = quat_matrix(self.tilt);
+        let t = self.orbit.target;
+        let moved: [f32; 3] = std::array::from_fn(|i| t[i] - dot(r[i], t));
+        let model = [
+            [r[0][0], r[0][1], r[0][2], moved[0]],
+            [r[1][0], r[1][1], r[1][2], moved[1]],
+            [r[2][0], r[2][1], r[2][2], moved[2]],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let m = mul(mul(proj, view), model);
+        // The eye and the light directions, turned back into the vertices' space (R is a
+        // rotation, so its transpose undoes it).
+        let back = |v: [f32; 3]| -> [f32; 3] {
+            std::array::from_fn(|i| r[0][i] * v[0] + r[1][i] * v[1] + r[2][i] * v[2])
+        };
+        let rel: [f32; 3] = std::array::from_fn(|i| cam.eye[i] - t[i]);
+        let eye_back = back(rel);
         let (key_dir, fill_dir) = light_dirs(&cam);
         LiveFrame {
             // Transpose into column-major.
             view_proj: std::array::from_fn(|c| std::array::from_fn(|r| m[r][c])),
-            eye: cam.eye,
-            key_dir,
-            fill_dir,
+            eye: std::array::from_fn(|i| eye_back[i] + t[i]),
+            key_dir: back(key_dir),
+            fill_dir: back(fill_dir),
+            sky_dir: back([0.0, 0.0, 1.0]),
             lighting: [AMBIENT, SKY, KEY, FILL_LIGHT],
         }
     }
@@ -332,6 +379,55 @@ impl LiveView {
         cam.up = std::array::from_fn(|i| s * right[i] + c * up[i]);
         cam
     }
+}
+
+/// The rotation by `radians` about the unit `axis` (right-handed), as a quaternion.
+fn quat_about(axis: [f32; 3], radians: f32) -> [f32; 4] {
+    let (s, c) = (radians * 0.5).sin_cos();
+    [axis[0] * s, axis[1] * s, axis[2] * s, c]
+}
+
+/// `a` after `b`: the rotation that applies `b`, then `a`.
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let [ax, ay, az, aw] = a;
+    let [bx, by, bz, bw] = b;
+    [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
+}
+
+/// `q` scaled back to unit length, so many small turns don't drift.
+fn quat_unit(q: [f32; 4]) -> [f32; 4] {
+    let n = q.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if n > 0.0 && n.is_finite() {
+        q.map(|c| c / n)
+    } else {
+        UPRIGHT
+    }
+}
+
+/// The rotation matrix of the unit quaternion `q`, row-major.
+fn quat_matrix([x, y, z, w]: [f32; 4]) -> [[f32; 3]; 3] {
+    [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - z * w),
+            2.0 * (x * z + y * w),
+        ],
+        [
+            2.0 * (x * y + z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - x * w),
+        ],
+        [
+            2.0 * (x * z - y * w),
+            2.0 * (y * z + x * w),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ]
 }
 
 /// One view-matrix row: `axis · (p − eye)` as `[axis, −axis·eye]`.
@@ -546,6 +642,100 @@ mod tests {
             v.reset();
             assert!(v.is_home());
         }
+    }
+
+    /// Clip coordinates of a model-space point through `f`.
+    fn clip(f: &LiveFrame, p: [f32; 3]) -> [f32; 4] {
+        let m = f.view_proj;
+        std::array::from_fn(|r| (0..3).map(|k| m[k][r] * p[k]).sum::<f32>() + m[3][r])
+    }
+
+    /// Option+up/down tips the model itself about the screen's horizontal line, with no stop at
+    /// the top or bottom: a quarter turn down brings the part at the top of the screen straight
+    /// at you, and a full turn comes back to where it started.
+    #[test]
+    fn tipping_goes_all_the_way_over() {
+        let m = cube();
+        let vp = [400.0, 300.0]; // 300 px across the short side is half a turn
+        let mut v = LiveView::new(&m).unwrap();
+        let home = v.frame(vp);
+        let centre = [0.5, 0.5, 0.5];
+        // Straight up the screen from the centre (the camera looks down on the model).
+        let up = v.camera().up;
+        let top: [f32; 3] = std::array::from_fn(|i| centre[i] + up[i]);
+        v.tip_by_drag(150.0, vp);
+        let f = v.frame(vp);
+        assert!(!v.is_home());
+        let (c, t) = (clip(&f, centre), clip(&f, top));
+        assert!(
+            t[3] < c[3] - 0.9,
+            "the top came towards you: {t:?} vs {c:?}"
+        );
+        let (pc, pt) = (to_px(&f, centre, vp), to_px(&f, top, vp));
+        assert!(
+            (pc[0] - pt[0]).abs() < 0.5 && (pc[1] - pt[1]).abs() < 0.5,
+            "straight at you, in front of the centre: {pt:?} vs {pc:?}"
+        );
+        // No stop: it keeps going over, and a whole turn is back where it began.
+        v.tip_by_drag(150.0, vp);
+        assert_ne!(v.frame(vp).view_proj, f.view_proj, "not stuck at the top");
+        v.tip_by_drag(300.0, vp);
+        let back = v.frame(vp);
+        for (a, b) in back
+            .view_proj
+            .iter()
+            .flatten()
+            .zip(home.view_proj.iter().flatten())
+        {
+            assert!((a - b).abs() < 1e-3 * (1.0 + b.abs()), "{a} vs {b}");
+        }
+        // Reset stands it back up; a rebuilt design keeps the tip with the rest of the camera.
+        let tipped = v;
+        v.reset();
+        assert!(v.is_home());
+        let mut rebuilt = LiveView::new(&m).unwrap();
+        rebuilt.keep_camera_of(&tipped);
+        assert_eq!(rebuilt.tilt, tipped.tilt);
+    }
+
+    /// The tip goes into the frame as the model's own turn: drawn and lit exactly like the same
+    /// model with its vertices turned, so the sky stays above and the lamp stays put.
+    #[test]
+    fn a_tipped_model_looks_like_the_same_model_turned() {
+        let m = cube();
+        let (w, h) = (320u32, 240u32);
+        let vp = [w as f32, h as f32];
+        let mut v = LiveView::new(&m).unwrap();
+        v.orbit_by(40.0, -25.0, vp);
+        v.tip_by_drag(70.0, vp);
+        v.roll_by(0.4);
+        let tipped = CpuRasterizer
+            .render_view(&m, &v.frame(vp), w, h, DEFAULT_COLOR)
+            .unwrap();
+        // The same turn applied to the vertices, and a view with no tip.
+        let r = quat_matrix(v.tilt);
+        let t = v.orbit.target;
+        let mut turned = m.clone();
+        for p in &mut turned.positions {
+            let d: [f32; 3] = std::array::from_fn(|i| p[i] - t[i]);
+            *p = std::array::from_fn(|i| t[i] + dot(r[i], d));
+        }
+        let mut upright = v;
+        upright.tilt = UPRIGHT;
+        let moved = CpuRasterizer
+            .render_view(&turned, &upright.frame(vp), w, h, DEFAULT_COLOR)
+            .unwrap();
+        let (mut differ, mut worst) = (0, 0u8);
+        for (a, b) in tipped.rgba.chunks_exact(4).zip(moved.rgba.chunks_exact(4)) {
+            let d = (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap();
+            worst = worst.max(d);
+            differ += usize::from(d > 2);
+        }
+        assert!(opaque(&tipped) > 5_000);
+        assert!(
+            differ * 200 < (w * h) as usize,
+            "{differ} pixels differ (worst by {worst})"
+        );
     }
 
     /// In Fit the still already sits at the home framing, so the view stays exactly at home

@@ -382,10 +382,14 @@ impl AppCore {
         took
     }
 
-    /// Roll the model by an Option+drag (Alt elsewhere) of `dx` pixels sideways, and draw: the
-    /// twist for a mouse.
-    pub fn live_model_roll_drag(&mut self, dx: f32) -> bool {
-        let took = self.live_model_apply(|v, vp| v.roll_by_drag(dx, vp));
+    /// An Option+drag (Alt elsewhere) of `(dx, dy)` pixels, and draw: sideways rolls the model
+    /// (the twist for a mouse), up and down tips the model itself, with no stop at the top or
+    /// bottom, so whatever ends up on top is what a turn and the spin then go round.
+    pub fn live_model_option_drag(&mut self, dx: f32, dy: f32) -> bool {
+        let took = self.live_model_apply(|v, vp| {
+            v.roll_by_drag(dx, vp);
+            v.tip_by_drag(dy, vp);
+        });
         if took {
             self.draw();
         }
@@ -539,6 +543,7 @@ impl AppCore {
             eye: f.eye,
             key_dir: f.key_dir,
             fill_dir: f.fill_dir,
+            sky_dir: f.sky_dir,
             lighting: f.lighting,
             base_color: self.settings.model_color,
             cut_color: self.settings.model_cut_color,
@@ -891,6 +896,30 @@ mod tests {
         assert_eq!(eye(&core), eye0, "rolled, not turned");
         flick(&mut core, 16.0, 20, Duration::from_millis(4));
         assert!(core.pan_inertia.is_none());
+    }
+
+    /// Option+up/down tips the model itself (owner, 2026-12-09: an escape hatch when a turn
+    /// stops at the top or bottom): no stop, never thrown, and Fit stands it back up.
+    #[test]
+    fn an_option_drag_up_or_down_tips_the_model() {
+        let (mut core, _) = core_on(0);
+        settle(&mut core);
+        let frame = |core: &AppCore| {
+            let view = core.live_model.ready.as_ref().unwrap().view;
+            view.frame([800.0, 600.0]).view_proj
+        };
+        let home = frame(&core);
+        core.mods.alt = true;
+        core.pan_by_pixels(0.0, 300.0); // a half turn on this 800×600 window
+        let half = frame(&core);
+        assert_ne!(half, home, "a vertical Option+drag does something now");
+        core.pan_by_pixels(0.0, 300.0);
+        assert_ne!(frame(&core), half, "and keeps going past the bottom");
+        flick(&mut core, 16.0, 20, Duration::from_millis(4));
+        assert!(core.pan_inertia.is_none(), "never thrown");
+        core.mods.alt = false;
+        core.set_scale_mode(ScaleMode::Fit);
+        assert!(core.live_model.ready.as_ref().unwrap().view.is_home());
     }
 
     /// A flick on a rolled model glides the way it was thrown: up and down on screen is a turn

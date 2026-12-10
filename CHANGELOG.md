@@ -14,6 +14,10 @@ with any pre-release suffix carried only by the tag.
   zoomed. A large DWG shows the preview picture saved inside it while you flip past, and draws
   in full when you stop on it. A drawing made only of things Blaze Viewer can't draw yet, such
   as 3D solids, shows its saved preview instead of an empty sheet.
+- **Tip a 3D model over.** Hold Option (Alt on Windows) and drag up or down to tip the model
+  itself toward or away from you. It goes all the way over with no stop, so you can look at
+  its underside, and a normal drag or P then spins it around whatever now points up. Fit (8)
+  stands it back up. Option and a sideways drag still roll it.
 
 ### Fixed
 

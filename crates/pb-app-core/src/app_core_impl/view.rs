@@ -330,9 +330,9 @@ impl AppCore {
         }
         // A drag or two-finger swipe over a ready 3D model turns it (task #153, owner D1); with
         // Shift held it slides the model instead, as in most 3D apps, and with Option (Alt) held
-        // a sideways drag rolls it, the twist for a mouse.
+        // a sideways drag rolls it (the twist for a mouse) and up and down tips the model itself.
         let took = if self.mods.alt {
-            self.live_model_roll_drag(dx)
+            self.live_model_option_drag(dx, dy)
         } else if self.mods.shift {
             self.live_model_pan(dx, dy)
         } else {
