@@ -26,6 +26,10 @@ for what macOS already shows.
 - **No `.scad`.** A sandboxed extension can't run the user's OpenSCAD or read a design's
   includes, and builds take 0.2–1.4 s. The extension never reaches a code path that could try
   (§4.2 dispatches by an explicit format id, not by file name).
+- **No live 3D view (owner, 2026-12-10).** The preview is a still; to orbit a model, open it in
+  Blaze. A view-based extension (the still first, a GPU view started on the first drag) was
+  offered and declined. The same answer for `.scad`, including the offered source-text preview:
+  open it in Blaze. 3MF is the owner's main win; STEP's still is a bonus.
 - **No video, no archives in v1.** CBZ/CBR first pages and QOI are later candidates (§9).
 - **No Windows counterpart in this task** (§8). The Windows and Linux targets get no source or
   dependency change beyond the shared, tested `pb-decode` module.
