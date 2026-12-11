@@ -9,6 +9,14 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **Quick Look on Mac.** Select a file in Finder and press Space to see it, for the formats
+  macOS can't show on its own: DWG and DXF drawings, 3MF and STEP models, QOI, PNM, PAM and
+  farbfeld images, the first page of a CBZ or CBR comic, and MKV, WebM, AVI and WMV videos,
+  which show a frame from the video with its length, size, codec and audio and subtitle
+  tracks. OpenSCAD files show their code, with syntax highlighting. The previews also appear
+  in Finder's preview pane and Gallery view. They are drawn by Blaze Viewer itself, keep no
+  record of what you looked at, and can be turned off in System Settings > General > Login
+  Items & Extensions > Quick Look.
 - **DWG drawings.** `.dwg` files, AutoCAD's own drawing format, open alongside your photos and
   draw the same way DXF files do, with their layers, dimensions and text, and stay sharp when
   zoomed. A large DWG shows the preview picture saved inside it while you flip past, and draws

@@ -410,6 +410,14 @@ impl AppCore {
     /// [`open_plan`](Self::open_plan) (→ the `Begin*` effects) exactly like the winit shell.
     /// The winit `App::new` builds the same engine inline (its construction predates this).
     pub fn new_host(viewport: crate::Viewport) -> AppCore {
+        // Perf (PB_PERF, task #172): process start → the host's core being built, so dyld's
+        // loading and binding count. The one launch number that needs no display, and the part
+        // of launch the shared-core dylib changes (quicklook-plan Phase 1 A/B).
+        if perf_on() {
+            if let Some(age) = crate::perf::process_age() {
+                eprintln!("[perf] launch->core: {:.1} ms", age.as_secs_f64() * 1e3);
+            }
+        }
         let mut core = AppCore::headless(viewport);
         let decode: Arc<crate::decode_pool::DecodeFn> =
             Arc::new(|src, item, fit, allow_preview, purpose, cancel| {

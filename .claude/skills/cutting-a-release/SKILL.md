@@ -265,10 +265,24 @@ is for.
    runner that is usually offline (owner decision 2026-11-29: check Linux at release time). Never
    pass `--skip-gate` for a release. Needs your ssh keys for the scp step (it runs host-side, after
    the container work). A launched older AppImage then self-updates on next quit.
+   > **macOS since task #172 (the shared core + Quick Look):** the Rust core is
+   > `Contents/Frameworks/libpb_mac_ffi.dylib`, loaded by the app and by
+   > `Contents/PlugIns/BlazeQuickLook.appex`. FFmpeg is the **core's** dependency now, so the
+   > Homebrew audit is `scripts/bundle-ffmpeg-macos.sh "<app>" --audit-only` over every Mach-O
+   > (`release-macos.sh` runs it after signing, plus a check that no Mach-O loads from or
+   > searches `/opt/homebrew`), not `otool -L` of the app executable. Signing order, inside-out:
+   > Sparkle's helpers, FFmpeg, the core, the extension **with**
+   > `packaging/macos/BlazeQuickLook.entitlements` (an extension must be sandboxed), the app.
+   > **The first release that ships them** also needs: Quick Look working after a **Sparkle
+   > upgrade** from the previous release (not only a fresh install: macOS enables an app's
+   > extension once the app has run), and the privacy gate (quicklook-plan §4.6) re-run on that
+   > build. `build-swift-host.sh --static-core` rebuilds the old single-executable layout (no
+   > extension) if the dylib has to be backed out.
 6. **Verify:** the Windows feed serves the new `releases.win.json` + `.nupkg` (and a launched build
    self-updates); the macOS DMG is genuinely notarized — `xcrun stapler validate <dmg>` and
    `spctl -a -t open --context context:primary-signature -vv <dmg>` → `source=Notarized Developer
-   ID`; the macOS feed serves the new `appcast.xml` (curl it) and a launched older build detects →
-   downloads → installs-on-quit the update; the Linux feed serves the new `latest.json` +
+   ID` (`release-macos.sh` now fails on it rather than reporting it); the macOS feed serves the
+   new `appcast.xml` (curl it) and a launched older build detects → downloads → installs-on-quit
+   the update; the Linux feed serves the new `latest.json` +
    `latest-<arch>` symlinks (curl `…/latest/linux`). A `-` in a tag marks a pre-release; a
    clean `vX.Y.Z` is a full release.

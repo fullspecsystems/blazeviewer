@@ -157,9 +157,13 @@ crates/
               shell; never calls process::exit (FFI-safe)
   pb-app      the Windows/Linux winit shell binary: event loop, wgpu surface, egui
               dialogs + overlay, muda menus, WASAPI audio, clipboard, self-update
-  pb-mac-ffi  swift-bridge staticlib exposing AppCore to the SwiftUI/AppKit host in
-              mac/ (events in via AppCoreHandle, CoreEffects drained on the main
-              actor). macOS ships the mac/ host and never links pb-app
+  pb-mac-ffi  THE Rust core on macOS, built as a dylib (Contents/Frameworks/
+              libpb_mac_ffi.dylib, task #172) that both the SwiftUI/AppKit host in mac/
+              and its Quick Look extension (Contents/PlugIns/BlazeQuickLook.appex) load:
+              swift-bridge exposes AppCore to the host (events in via AppCoreHandle,
+              CoreEffects drained on the main actor), a small C ABI (pb_preview_*) the
+              extension. `build-swift-host.sh --static-core` is the old staticlib layout,
+              kept as a revert lever. macOS ships the mac/ host and never links pb-app
 ```
 
 The crate boundaries *are* the A/B seams. Anything whose "is this faster?" answer
@@ -486,16 +490,21 @@ bug.** It is the dev path working as designed. Before concluding the *product*
 has a licensing problem, check the artifact that actually ships:
 
 ```sh
-# Inspect the SHIPPED app, not the dev build:
+# Inspect the SHIPPED app, not the dev build. FFmpeg is loaded by the CORE dylib since
+# task #172, so an otool -L of the app executable alone passes vacuously: audit them all.
 hdiutil attach dist/BlazeViewer-*.dmg -nobrowse -readonly -mountpoint /tmp/pb
-otool -L "/tmp/pb/Blaze Viewer.app/Contents/MacOS/Blaze Viewer" | grep -i homebrew   # must be EMPTY
-ls  "/tmp/pb/Blaze Viewer.app/Contents/Frameworks/"                                # bundled LGPL dylibs live here
+scripts/bundle-ffmpeg-macos.sh "/tmp/pb/Blaze Viewer.app" --audit-only             # must pass
+otool -L "/tmp/pb/Blaze Viewer.app/Contents/Frameworks/libpb_mac_ffi.dylib" | grep -i homebrew  # must be EMPTY
+ls  "/tmp/pb/Blaze Viewer.app/Contents/Frameworks/"                                # the core + bundled LGPL dylibs
 hdiutil detach /tmp/pb
 ```
 
 A release .app must reference FFmpeg **only** via `@rpath/…` out of
-`Contents/Frameworks`. Zero absolute `/opt/homebrew` paths. If you see one in a
-`dist/` artifact, *that* is a real bug — the dev path leaked into a release.
+`Contents/Frameworks`. Zero absolute `/opt/homebrew` load commands or rpaths in any Mach-O
+(the app, the core, the Quick Look extension). If you see one in a `dist/` artifact, *that* is
+a real bug — the dev path leaked into a release. `release-macos.sh` checks exactly this after
+signing. (A plain string search for `/opt/homebrew` is the wrong test: the core rightly names
+`/opt/homebrew/bin/openscad`, a place it looks for the user's own OpenSCAD.)
 
 ### How each platform stays clean
 
@@ -503,7 +512,9 @@ A release .app must reference FFmpeg **only** via `@rpath/…` out of
   source: no `--enable-gpl`, no `--enable-nonfree`, `--disable-encoders
   --disable-muxers`, `--install-name-dir=@rpath`. It **asserts** LGPL at the end
   (belt-and-suspenders against a flag leaking in). `bundle-ffmpeg-macos.sh` copies
-  the dylibs into `Contents/Frameworks`; `release-macos.sh` re-signs them with our
+  the dylibs into `Contents/Frameworks`, points the core's (or, under `--static-core`, the
+  executable's) FFmpeg load commands at them, and refuses any library whose configure line
+  says `--enable-gpl`/`--enable-nonfree`; `release-macos.sh` re-signs them with our
   Developer ID. HEIC on macOS uses **Apple Image I/O** — libheif is deliberately
   *not* linked here (see `crates/pb-decode/build.rs`), so macOS has no libheif
   exposure at all.

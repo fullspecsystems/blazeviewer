@@ -46,7 +46,7 @@ relinks the application, which is exactly what the licenses require:
 | Platform | Mechanism |
 |---|---|
 | Windows | loose DLLs beside the exe, from vcpkg's **DLL** triplets (`x64-windows` / `arm64-windows`) |
-| macOS | shared dylibs in `Blaze Viewer.app/Contents/Frameworks`, loaded via `@rpath` |
+| macOS | shared dylibs in `Blaze Viewer.app/Contents/Frameworks`, loaded via `@rpath` (by Blaze Viewer's own core, `libpb_mac_ffi.dylib` in the same folder, since task #172) |
 | Linux | shared `.so` files in the AppImage's `usr/lib` |
 
 > The Windows DLL set is computed per release by a `dumpbin` transitive-import walk, not by hand:

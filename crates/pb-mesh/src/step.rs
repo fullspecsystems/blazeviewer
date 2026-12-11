@@ -121,12 +121,15 @@ fn tessellate(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
             },
         );
         let largest = f64::from_bits(largest.into_inner());
+        let budget = TriangleBudget::new(limits.max_triangles);
         let meshed = read.par_map(
             |NodeEntity { shape, .. }: &NodeEntity<Vec<Measured>, ()>| NodeEntity {
-                shape: shape
-                    .iter()
-                    .map(|(shell, size)| mesh_shell(shell, *size, largest))
-                    .collect::<Vec<MeshedShell>>(),
+                shape: mesh_within(
+                    &budget,
+                    shape,
+                    |(shell, size)| mesh_shell(shell, *size, largest),
+                    shell_triangles,
+                ),
                 attrs: (),
             },
             |EdgeEntity { matrix, .. }: &EdgeEntity<Matrix4, ()>| EdgeEntity {
@@ -134,6 +137,12 @@ fn tessellate(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
                 attrs: (),
             },
         );
+        if budget.spent() {
+            return Err(MeshError::TooLarge(format!(
+                "over {} triangles once meshed",
+                limits.max_triangles
+            )));
+        }
         for top in meshed.top_nodes() {
             for path in meshed.paths_iter(top.index()) {
                 let shells = path.terminal_node().shape();
@@ -166,6 +175,56 @@ fn tessellate(bytes: &[u8], limits: &Limits) -> Result<Model, MeshError> {
     }
     model.facts.objects = objects;
     Ok(model)
+}
+
+/// A triangle budget shared by the parallel meshing workers (task #172: a preview's limits). Once
+/// it is spent, the rest of an assembly isn't meshed at all, so an oversized STEP is refused
+/// after meshing about one part per worker past the cap, rather than after meshing every part.
+/// It counts each part's mesh once; instances are counted again as they are placed (`append`).
+struct TriangleBudget {
+    max: u64,
+    used: AtomicU64,
+}
+
+impl TriangleBudget {
+    fn new(max: usize) -> TriangleBudget {
+        TriangleBudget {
+            max: max as u64,
+            used: AtomicU64::new(0),
+        }
+    }
+
+    fn spent(&self) -> bool {
+        self.used.load(Ordering::Relaxed) > self.max
+    }
+}
+
+/// Mesh `items` in order while `budget` lasts, charging each result's triangle count.
+fn mesh_within<T, M>(
+    budget: &TriangleBudget,
+    items: &[T],
+    mesh: impl Fn(&T) -> M,
+    triangles: impl Fn(&M) -> u64,
+) -> Vec<M> {
+    let mut out = Vec::new();
+    for item in items {
+        if budget.spent() {
+            break;
+        }
+        let m = mesh(item);
+        budget.used.fetch_add(triangles(&m), Ordering::Relaxed);
+        out.push(m);
+    }
+    out
+}
+
+fn shell_triangles(shell: &MeshedShell) -> u64 {
+    shell
+        .faces
+        .iter()
+        .filter_map(|f| f.surface.as_ref())
+        .map(|m| m.faces().triangle_iter().count() as u64)
+        .sum()
 }
 
 /// The shells of one shape item: a solid's boundaries, or a surface model's shells.
@@ -626,6 +685,30 @@ mod tests {
             &Limits::default(),
         );
         assert!(matches!(err, Err(MeshError::Malformed(_))), "{err:?}");
+    }
+
+    #[test]
+    fn meshing_stops_once_the_budget_is_spent() {
+        // Four parts of 3 triangles each under a 5-triangle cap: the first two are meshed (the
+        // second spends the budget), the last two never are.
+        let budget = TriangleBudget::new(5);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let meshed = mesh_within(
+            &budget,
+            &[1u8, 2, 3, 4],
+            |_| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                3u64
+            },
+            |&n| n,
+        );
+        assert_eq!(meshed, vec![3, 3]);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert!(budget.spent());
+        // Under the cap nothing is skipped.
+        let roomy = TriangleBudget::new(100);
+        assert_eq!(mesh_within(&roomy, &[1u8, 2], |_| 3u64, |&n| n).len(), 2);
+        assert!(!roomy.spent());
     }
 
     #[test]
