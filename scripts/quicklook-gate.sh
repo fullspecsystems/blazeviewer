@@ -103,7 +103,14 @@ files() {
 	# prlctl re-splits a `bash -c` command line, so the folder is made by a script on stdin and
 	# the files arrive through a bare tar.
 	printf 'rm -rf /tmp/qlgate-in\nmkdir -p /tmp/qlgate-in\n' | root
-	tar -C "$CORPUS" -cf - $FILES | prlctl exec "$VM" /usr/bin/tar -C /tmp/qlgate-in -xf -
+	# prlctl drops a transfer now and then ("PrlJob_GetResult", then "tar: Write error"); a copy
+	# is safe to repeat.
+	local i
+	for i in 1 2 3; do
+		tar -C "$CORPUS" -cf - $FILES | prlctl exec "$VM" /usr/bin/tar -C /tmp/qlgate-in -xf - && break
+		if (( i == 3 )); then echo "error: the corpus files could not be copied into the VM" >&2; exit 1; fi
+		sleep 3
+	done
 	root <<EOF
 rm -rf /Users/test/qlgate
 mkdir -p /Users/test/qlgate/A /Users/test/qlgate/D
