@@ -479,6 +479,18 @@ stopped, re-running the gate is unattended now: switch to `clean-15.8.3`, start 
 the `test` console session, `scripts/quicklook-gate.sh push`, `run`, then switch back to
 `clean-15.8.3` to discard the run.
 
+**The privacy gate on the fixed build (the night-3 build, `44d1a1d3`): passes**, macOS 15.8.3,
+unattended from `clean-15.8.3`. Run A (extension off, baseline token): 425 files changed, none
+holding the token. Run D (extension on): 119 changed, none holding the name or content token; the
+token in the unified log 0/0; 42 renders, all code 0. The extension's own traces are unchanged
+from night 2: its container's `containermanagerd` metadata and Metal shader caches under
+`/var/folders/…/C/ca.fullspec.BlazeViewer.QuickLook/`, with no names or content in either. Safe
+Browsing refreshed again (still the owner's decision, night 2 below). The script printed
+"GATE FAILED" anyway: its verdict loop took `RUNS=AD` as one label, "AD", whose files don't
+exist. That only bites with both runs at once, the default (night 2 ran A and D separately). It
+checks each letter now, and replaying the verdict over this run's files passes. Still owed: the
+gate on macOS 27, which needs a macOS 27 VM.
+
 **Corpus finding (owner):** `ours/comic-rar5-solid.cbr` shows no page. That's by design (README
 row: "refused"), but a bad design: both RAR5 comics are pb-source test fixtures whose members
 carry picture names over made-up bytes, so nothing in them can be drawn and they read as

@@ -226,7 +226,9 @@ EOF
 log config --subsystem $EXT_ID --reset
 EOF
 		fail=0
-		for label in ${RUNS//[^AD]/}; do
+		# One label per run: "AD" is two runs, so test each letter (the word "AD" names no files).
+		for label in A D; do
+			[[ "$RUNS" == *"$label"* ]] || continue
 			for f in token contenttoken; do
 				if [[ -s "$OUT/$f-$label.txt" ]]; then
 					echo "FAIL: run $label: files holding the token ($f):" >&2
