@@ -95,7 +95,7 @@ Three layers, strongest first:
    them** — a passing run is the proof the MF backend's observable behaviour survived. ⚠ Check whether the
    FFmpeg producer has equivalent coverage; if not, that gap is itself a reason these two flaky real-video
    tests aren't enough alone, and layer 1 is why.
-3. **Real-app characterization on the corpus.** `\\beenas\Media\Movies` — play, seek forward/back across
+3. **Real-app characterization on the corpus.** `\\server\Media\Movies` — play, seek forward/back across
    keyframes, scrub, hit EOS, replay. Watch for pacing regressions, seek-landing frame correctness, and the
    AC-3/DTS audio path (unrelated to the producer but in the same play flow). This is behaviour-unverified
    until a human runs it (the two producer probe tests are already **flaky**, per the status doc's Known-red).

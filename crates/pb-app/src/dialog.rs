@@ -2007,7 +2007,7 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
                     };
                     draft.quick_sort[1] = pb_app_core::quick_sort::QuickSortSlot {
                         folder: Some(std::path::PathBuf::from(
-                            r"\\beenas\Media\Pictures\2026\Keepers\Selects",
+                            r"\\server\Media\Pictures\2026\Keepers\Selects",
                         )),
                         label: "Keepers".to_string(),
                         mode: pb_app_core::quick_sort::SortMode::Copy,

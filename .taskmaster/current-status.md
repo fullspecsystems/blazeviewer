@@ -314,7 +314,7 @@ run the delete flow + the macOS delete test. (Dead-arm cleanup is non-blocking.)
 `probe_one_file` / `ab_poster_walk` (ignored tests in pb-decode; `PB_PROBE_FILE` /
 `PB_POSTER_AB_DIR`).
 
-Corpus: `\\beenas\Media\Movies` (video — the #130 seek/play corpus),
+Corpus: the owner's film share, `\\server\Media\Movies` (video — the #130 seek/play corpus),
 `D:\Media\Pictures\…\Wedding`, `D:\Media\2002-password-is-test.7z` (encrypted, password `test`),
 `D:\Media\test-archives\`, `D:\Media\Pictures.zip`.
 

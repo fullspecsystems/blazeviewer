@@ -382,7 +382,7 @@ has one stable timebase, preserves required HDR metadata, and survives repeated 
 
 ### 0D. Network I/O characterization and packet-source spike
 
-> **Headless margin trace DONE (2026-07-14, owner's BeeNAS over gigabit WiFi 6E/7).** Measured with
+> **Headless margin trace DONE (2026-07-14, owner's NAS over gigabit WiFi 6E/7).** Measured with
 > the `net_decode_throughput` / `net_audio_throughput` harnesses (pb-decode, `PB_NET_TEST_MKV`) on the
 > Dune 4K DoVi/HDR/TrueHD corpus:
 >

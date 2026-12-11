@@ -1325,7 +1325,7 @@ mod tests {
     /// Focused one-file probe (owner bug reports): walk at the thumb fit vs the
     /// display fit (do the picks agree?), then replay the thumb walk's choice
     /// at display fit (identity + cost — the re-visit path).
-    ///   PB_PROBE_FILE='\\beenas\media\Movies\<file>.mkv' cargo test -p \
+    ///   PB_PROBE_FILE='\\server\media\Movies\<file>.mkv' cargo test -p \
     ///     pb-decode --release -- --ignored probe_one_file --nocapture
     #[test]
     #[ignore]
@@ -1389,7 +1389,7 @@ mod tests {
     /// run BOTH variants over real clips, print per-file walk latency + the
     /// chosen timestamp (the shared judge should make the pick identical).
     ///
-    ///   PB_POSTER_AB_DIR='\\beenas\media\Movies' cargo test -p pb-decode \
+    ///   PB_POSTER_AB_DIR='\\server\media\Movies' cargo test -p pb-decode \
     ///     --release -- --ignored ab_poster_walk --nocapture
     #[test]
     #[ignore]
