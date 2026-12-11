@@ -1382,6 +1382,15 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 173,
+        "title": "Show a file's source in Blaze for text-based formats (.scad first)",
+        "description": "Owner idea, 2026-12-10, after seeing .scad source highlighted in Quick Look (task #172): \"The comments in the file are hella useful. I half want to see those in Blaze Viewer proper ... perhaps it goes with the details view for some types of files and shows source for supported files.\" To explore later, not committed to. Starting points: the Quick Look spike's OpenSCAD tokenizer (spikes/quicklook/Sources/QLSpikePreview/ScadHTML.swift, Swift; edge cases listed in quicklook-plan.md §4.4). Per the cross-platform rule the tokenizer belongs in the shared core (pb-app-core or pb-decode, test-first) with each shell drawing the spans natively (AppKit text on the Mac, egui on winit). Open questions: which formats beyond .scad (SVG? DXF is text but huge), where it lives (the details/info panel vs a toggle on the item), and RAM-only like every other panel cache.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
