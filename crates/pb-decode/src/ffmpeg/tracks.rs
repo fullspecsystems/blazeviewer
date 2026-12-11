@@ -65,14 +65,13 @@ fn read_track(
 ) -> MediaTrack {
     let par = stream.parameters();
     let codec_raw = codec_name(par.id());
-    let meta = stream.metadata();
-    let language = meta.get("language").and_then(tracks::normalize_lang);
+    let language = metadata(stream, c"language")
+        .as_deref()
+        .and_then(tracks::normalize_lang);
     // The container's own per-track title — often the *only* thing marking a commentary.
-    let title = meta
-        .get("title")
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string);
+    let title = metadata(stream, c"title")
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
 
     let (codec, capability, audio) = match kind {
         TrackKind::Audio => (
@@ -101,6 +100,29 @@ fn read_track(
         flags: flags_of(stream.disposition()),
         audio,
         external: false, // a real stream in the container
+    }
+}
+
+/// One of a stream's metadata values, as the file wrote it, with any bytes that aren't UTF-8
+/// replaced. Never `stream.metadata().get(..)`: ffmpeg-next builds that `&str` with
+/// `from_utf8_unchecked` over bytes the demuxer copied from the file unvalidated, which is
+/// undefined behaviour for a file that isn't well formed (no panic guard can catch it).
+fn metadata(stream: &ff::format::stream::Stream, key: &std::ffi::CStr) -> Option<String> {
+    // SAFETY: `stream` borrows a live AVStream of an open input, so its `metadata` dictionary
+    // (possibly null, which av_dict_get accepts) outlives this call; the entry and its value
+    // are owned by that dictionary and copied out before returning.
+    unsafe {
+        let entry = ff::ffi::av_dict_get(
+            (*stream.as_ptr()).metadata,
+            key.as_ptr(),
+            std::ptr::null(),
+            0,
+        );
+        if entry.is_null() || (*entry).value.is_null() {
+            return None;
+        }
+        let value = std::ffi::CStr::from_ptr((*entry).value).to_bytes();
+        Some(String::from_utf8_lossy(value).into_owned())
     }
 }
 
@@ -216,6 +238,30 @@ mod tests {
         let mut input =
             super::super::io::FfInput::open(&VideoInput::Path(fixture(name)), None).expect("open");
         catalog_from_input(input.ctx(), 42)
+    }
+
+    #[test]
+    fn a_title_that_is_not_utf8_is_read_lossily() {
+        // A container's metadata is the file's own bytes: FFmpeg's Matroska reader copies them
+        // unvalidated. ffmpeg-next's `DictionaryRef::get` turns them into a `&str` unchecked,
+        // which is undefined behaviour on bytes like these (task #172 review).
+        let mut bytes = std::fs::read(fixture("multitrack.mkv")).expect("fixture");
+        let title = b"Director's Commentary";
+        let at = bytes
+            .windows(title.len())
+            .position(|w| w == title)
+            .expect("the fixture's title");
+        bytes[at + 8] = 0xFF; // the apostrophe: same length, so every size still holds
+        let input = VideoInput::Bytes {
+            data: std::sync::Arc::new(bytes),
+            name: "patched.mkv".into(),
+        };
+        let mut input = super::super::io::FfInput::open(&input, None).expect("open");
+        let cat = catalog_from_input(input.ctx(), 1);
+        assert_eq!(
+            cat.audio.tracks[1].title.as_deref(),
+            Some("Director\u{FFFD}s Commentary")
+        );
     }
 
     #[test]

@@ -29,6 +29,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- A video whose audio or subtitle track names aren't valid text no longer shows them garbled
+  in the track menus. The bad characters now show as a placeholder, and the rest of the name
+  reads normally.
 - OpenSCAD designs (`.scad`) now list Blaze Viewer under Open With, on Mac and Windows.
   Before, they opened only from inside the app.
 - Windows: quitting to install a downloaded update no longer reopens Blaze Viewer. The update
