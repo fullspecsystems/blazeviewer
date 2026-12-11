@@ -148,6 +148,15 @@ Windows desktop. Plan for that: the release is not a single sitting at one keybo
 | **macOS** (DMG + appcast) | the **Mac**, natively | `./scripts/release-macos.sh --release` |
 | **Linux** (both AppImages) | **OrbStack containers on the Mac** | `./scripts/release-linux-docker.sh both --upload` |
 
+> **The ARM64 VM can be driven from a Mac session**, with nobody at its keyboard (0.7.0, 2026-12-11),
+> as long as the owner is signed in to Windows in it. Send each script as `pwsh.exe -NoProfile
+> -EncodedCommand <base64 of UTF-16LE>` through `prlctl exec "Windows 11" --current-user`, which
+> avoids prlctl's quoting. Inside the VM: `git fetch --tags; git checkout v<version>`, then start
+> `release-windows.ps1 -Arch arm64 -Upload` with `Start-Process` (it outlives the exec) from a small
+> wrapper that writes the log and a done marker, and poll the marker. A long build held open in
+> one `prlctl exec` gets "PrlJob_GetRetCode: Invalid argument". That error can also mean a command
+> never ran, so look before retrying a start. Put the VM's repo back on `main` afterwards.
+
 So the Mac (host + its VM + its containers) produces **three of the four**. There is no cross
 toolchain for either Windows arch — each is built on a native Windows box, which is what the VM
 is for.

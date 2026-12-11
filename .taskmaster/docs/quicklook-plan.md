@@ -494,8 +494,13 @@ built clean, and the live `latest.json` says 0.7.0 with matching sizes and hashe
 page was already at 0.7.0 from the Mac upload (from the clone, the site repo isn't found).
 
 **#172 is done.** Left over, in #177: the privacy gate on macOS 27 (needs a macOS 27 VM) and real
-RAR5 comics in the corpus. The owner's console pass over the corpus is #168. Windows x64 and
-ARM64 packages are the owner's call (x64 on the desktop; ARM64 in its VM).
+RAR5 comics in the corpus. The owner's console pass over the corpus is #168.
+
+**Windows, the same day:** x64 from GREMLIN by the Windows session (Azure signing Valid on the exe,
+7 DLLs and Setup.exe; rsync exit 12, the scp fallback uploaded). ARM64 from this Mac, driving the
+"Windows 11" VM over prlctl (the recipe is in the cutting-a-release skill): tag checkout, clean
+build id, 10/10 files signed, a 0.6.0 → 0.7.0 delta, 18 files uploaded. Both
+`releases.win*.json` list 0.7.0 full + delta. **0.7.0 is live on all four artifacts.**
 
 ### 2026-12-11 — the VM has a new base, the owner is trying the corpus (Mac session)
 
