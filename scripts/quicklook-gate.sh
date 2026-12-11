@@ -184,14 +184,14 @@ if head -c 200 /tmp/fsu-$label.txt | grep -aq 'ktrace_start' || [ \$(wc -l < /tm
 fi
 # Every file changed since the marker, on the data-volume roots (in-place DB/WAL changes included).
 find /Users/test /private/var/folders /Library /private/var/db /private/tmp /Users/Shared -xdev -type f -newer /tmp/gate-$label.mark 2>/dev/null \
-	| grep -vE '^/private/tmp/(fsu-|gate-|qlspike|qlgate)|^/private/var/db/diagnostics|^/private/var/db/uuidtext' > /tmp/changed-$label.txt || true
+	| grep -vE '^/private/tmp/(fsu-|gate-|collect-|qlspike|qlgate)|^/private/var/db/diagnostics|^/private/var/db/uuidtext' > /tmp/changed-$label.txt || true
 wc -l < /tmp/changed-$label.txt
 # Files among those that contain this run's token.
 : > /tmp/token-$label.txt
 while IFS= read -r f; do grep -l -a -F "$tok" "\$f" >> /tmp/token-$label.txt 2>/dev/null || true; done < /tmp/changed-$label.txt
 # Write-type operations from the trace, as "process  call  path".
 grep -a -E '(WrData|WrMeta| write | pwrite|writev|rename|unlink|mkdir|ftruncate|fsync|open +F=[0-9]+ +\([^)]*[WC])' /tmp/fsu-$label.txt \
-	| grep -vE 'fs_usage|/private/tmp/(fsu-|gate-|qlspike|qlgate)' > /tmp/writes-$label.txt || true
+	| grep -vE 'fs_usage|/private/tmp/(fsu-|gate-|collect-|qlspike|qlgate)' > /tmp/writes-$label.txt || true
 # The token in the unified log for this run (redacted paths would not match).
 log show --info --debug --start "\$(cat /tmp/gate-$label.start)" --style compact 2>/dev/null > /tmp/gatelog-$label.txt
 { grep -c -F "$tok" /tmp/gatelog-$label.txt; grep -c -F "$CTOK" /tmp/gatelog-$label.txt; } | tr '\n' ' ' > /tmp/logtoken-$label.txt || true
