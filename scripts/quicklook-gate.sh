@@ -164,7 +164,8 @@ close front Finder window"
 	sleep 30
 	# The collection greps a trace that can pass 200 MB, which outlasts a prlctl exec: on the 0.7.0
 	# run the host got "PrlJob_GetResult: Invalid argument" three times while the VM finished the
-	# work. So it runs detached in the VM, started once, and the host polls with short execs.
+	# work. So it runs in the background in the VM, started once, and the host polls with short
+	# execs.
 	local i
 	for i in 1 2 3; do
 		root <<EOF && break
@@ -201,7 +202,8 @@ C=\$(sudo -u test getconf DARWIN_USER_CACHE_DIR)
 } > /tmp/cache-$label.txt 2>&1
 touch /tmp/collect-$label.done
 COLLECT
-nohup /bin/bash /tmp/collect-$label.sh > /tmp/collect-$label.out 2>&1 < /dev/null &
+# A subshell, as for fs_usage above: nohup refuses here ("can't detach from console").
+( /bin/bash /tmp/collect-$label.sh > /tmp/collect-$label.out 2>&1 < /dev/null & )
 fi
 EOF
 		if (( i == 3 )); then
