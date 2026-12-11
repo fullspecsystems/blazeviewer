@@ -485,7 +485,9 @@ holding the token. Run D (extension on): 119 changed, none holding the name or c
 token in the unified log 0/0; 42 renders, all code 0. The extension's own traces are unchanged
 from night 2: its container's `containermanagerd` metadata and Metal shader caches under
 `/var/folders/…/C/ca.fullspec.BlazeViewer.QuickLook/`, with no names or content in either. Safe
-Browsing refreshed again (still the owner's decision, night 2 below). The script printed
+Browsing refreshed again. **Owner decision (2026-12-11): ship the HTML pages as they are.** No
+file name or content leaves the machine. Drawing them as PDF, so WebKit never starts, is the
+deferred follow-up #176. The script printed
 "GATE FAILED" anyway: its verdict loop took `RUNS=AD` as one label, "AD", whose files don't
 exist. That only bites with both runs at once, the default (night 2 ran A and D separately). It
 checks each letter now, and replaying the verdict over this run's files passes. Still owed: the

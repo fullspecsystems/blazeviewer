@@ -1415,6 +1415,17 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 176,
+        "title": "Quick Look: draw the .scad and video pages as PDF, so previewing never starts WebKit",
+        "description": "Owner decision 2026-12-11: ship 0.7.0 with the HTML pages as they are. The .scad source and video poster+facts pages are HTML replies, and the first one starts WebKit, which makes Safari's Safe Browsing service refresh its blocklists from Apple and Google (privacy gate run D, both nights; none with the extension off). No file name or content leaves, but previewing does set off a network fetch. If we ever want previewing to be completely network-silent: reply with a PDF drawn in Core Text instead (PDFKit, not WebKit), which keeps scrolling and text selection for long .scad files; a plain bitmap would lose both. Re-run scripts/quicklook-gate.sh and confirm no SafeBrowsing paths in changed-D.txt.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [
+          172
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {
