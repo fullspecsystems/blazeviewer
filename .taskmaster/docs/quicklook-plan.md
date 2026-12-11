@@ -465,6 +465,38 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### 2026-12-11 — 0.7.0 released with the extension (Mac session)
+
+Tagged `v0.7.0` at `41c79c6c`; CI windows + windows-arm64 green (WIN_ARM64_RUNNER back to 0);
+the owner tested video on Windows x64 (audio tracks, subtitles, MKV: fine). Mac: `release-macos.sh
+--release` → notarized + stapled, `Notarized Developer ID`, build id `41c79c6c (clean)`, the FFmpeg
+audit before and after signing; app, appex, core and FFmpeg all hardened runtime under team
+A93Q7MKECL, the appex sandboxed. DMG 32.4 MB. Uploaded 08:22 UTC; the live DMG's sha256 matches.
+
+Verified on the notarized build, in the VM from `clean-15.8.3`:
+- **Upgrade, swapped by hand** (three times): 0.6.0 installed from its DMG and run, the 0.7.0
+  bundle moved into place over it, the app reopened. macOS registered the 0.7.0 extension with
+  nothing done by hand, and Space on a QOI in Finder ran it from `/Applications`.
+- **The real Sparkle update, after upload:** 0.6.0 with its last check backdated found 0.7.0 on the
+  live feed within 5 s, downloaded it, and installed it on quit (silent install, no relaunch).
+  **Before the app was opened again** pluginkit listed the 0.7.0 extension and Space ran it, so
+  users who update in the background get the previews without opening the app.
+- **The privacy gate**: passes (runs A and D: no token in any changed file or the log; 42 renders,
+  all code 0). Getting there took four script fixes, all to the harness, not the product: the
+  verdict loop's "AD" label, the results collection outlasting a prlctl exec (now run in the
+  background in the VM: a subshell, since nohup refuses there), a retry on the corpus copy, and the
+  collection script's own tokens (excluded now). The VM's activity traces were 200 MB to 1 GB this
+  time, on a freshly booted VM with a newly installed notarized app.
+
+Linux: built from a clone of the tag in the scratchpad (a worktree's `.git` points outside the
+container's mount), `release-linux-docker.sh both --upload`: the Linux gate passed, both AppImages
+built clean, and the live `latest.json` says 0.7.0 with matching sizes and hashes. The download
+page was already at 0.7.0 from the Mac upload (from the clone, the site repo isn't found).
+
+**#172 is done.** Left over, in #177: the privacy gate on macOS 27 (needs a macOS 27 VM) and real
+RAR5 comics in the corpus. The owner's console pass over the corpus is #168. Windows x64 and
+ARM64 packages are the owner's call (x64 on the desktop; ARM64 in its VM).
+
 ### 2026-12-11 — the VM has a new base, the owner is trying the corpus (Mac session)
 
 **The VM's snapshots changed (owner, 00:31-00:49).** Restoring `owner-state-2026-12-10` from the

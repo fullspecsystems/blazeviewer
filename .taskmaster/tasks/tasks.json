@@ -1210,6 +1210,12 @@
             "title": "macOS CLI (`blaze`) smoke items",
             "description": "From #118.",
             "status": "pending"
+          },
+          {
+            "id": 14,
+            "title": "Quick Look on the console (0.7.0)",
+            "description": "Go through target/ql-corpus (scripts/ql-corpus.sh makes it; README.md lists what to expect) with Space, column view's preview pane, Gallery view, and once with Spotlight (Cmd-Space, a corpus file name). Look hardest at the WebM and WMV pages, which no session has seen on screen. Then remove the dev copy so it can't compete with 0.7.0's extension: scripts/quicklook-dev-install.sh --remove.",
+            "status": "pending"
           }
         ]
       },
@@ -1341,7 +1347,7 @@
         "id": 172,
         "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP)",
         "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1. 2026-12-10 (night, owner: \"work through all the phases\"): Phases 1-5 implemented on main and the format list widened (QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad as highlighted source). What is verified and what is owed: quicklook-plan.md Handoff, 2026-12-10 (night 2).",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
@@ -1379,7 +1385,7 @@
             "id": 6,
             "title": "Phase 5: release and docs (signing order, stapled + spctl gate, Sparkle-upgrade check, audits, cutting-a-release skill, CLAUDE.md, CHANGELOG)",
             "description": "Plan §4.5 and §5 Phase 5. 2026-12-10: release-macos.sh signs the core and the sandboxed extension, audits every Mach-O, spctl gates; CLAUDE.md, cutting-a-release, CHANGELOG, notices updated. Owed (owner): a Developer ID trial build + notarization, Quick Look after a Sparkle upgrade, the privacy gate on macOS 27, Spotlight.",
-            "status": "in-progress"
+            "status": "done"
           },
           {
             "id": 7,
@@ -1426,6 +1432,30 @@
           172
         ],
         "subtasks": []
+      },
+      {
+        "id": 177,
+        "title": "Quick Look follow-ups after 0.7.0",
+        "description": "What #172 left when the extension shipped in 0.7.0 (2026-12-11). Handoff: .taskmaster/docs/quicklook-plan.md.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          172
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "The privacy gate on macOS 27",
+            "description": "scripts/quicklook-gate.sh has passed on macOS 15.6.1 and 15.8.3 only. Needs a macOS 27 VM, with a stopped base snapshot and auto-login like clean-15.8.3.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Corpus: real RAR5 comics",
+            "description": "ours/comic-rar5.cbr and comic-rar5-solid.cbr are pb-source fixtures with made-up bytes under picture names, so they show no page and read as failures (the owner hit this). Make solid and non-solid RAR5 comics with real pictures (needs WinRAR or RARLAB's rar; the owner's call), move the two fixture copies to malformed/, and add the RAR4 solid fixture as a comic.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
