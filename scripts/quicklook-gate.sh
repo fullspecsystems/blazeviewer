@@ -131,7 +131,7 @@ date +"%Y-%m-%d %H:%M:%S" > /tmp/gate-$label.start
 touch /tmp/gate-$label.mark; sleep 1
 # A tracer left by an aborted run holds ktrace ("Resource busy") and keeps writing: stop it.
 pkill -x fs_usage 2>/dev/null; sleep 1
-rm -f /tmp/fsu-$label.txt
+rm -f /tmp/fsu-$label.txt /tmp/collect-$label.sh /tmp/collect-$label.out /tmp/collect-$label.done
 ( fs_usage -w -f filesys > /tmp/fsu-$label.txt 2>&1 & echo \$! > /tmp/fsu-$label.pid )
 sleep 2
 EOF
@@ -162,7 +162,14 @@ set current view of front Finder window to column view"
 close front Finder window"
 	echo "    surfaces done; letting processes settle and exit"
 	sleep 30
-	root <<EOF > "$OUT/collect-$label.txt"
+	# The collection greps a trace that can pass 200 MB, which outlasts a prlctl exec: on the 0.7.0
+	# run the host got "PrlJob_GetResult: Invalid argument" three times while the VM finished the
+	# work. So it runs detached in the VM, started once, and the host polls with short execs.
+	local i
+	for i in 1 2 3; do
+		root <<EOF && break
+if [ ! -e /tmp/collect-$label.out ]; then
+cat > /tmp/collect-$label.sh <<'COLLECT'
 kill \$(cat /tmp/fsu-$label.pid) 2>/dev/null; sleep 1
 if head -c 200 /tmp/fsu-$label.txt | grep -aq 'ktrace_start' || [ \$(wc -l < /tmp/fsu-$label.txt) -lt 1000 ]; then
 	echo "FSU-FAILED"
@@ -192,7 +199,26 @@ C=\$(sudo -u test getconf DARWIN_USER_CACHE_DIR)
 		echo "\$t: \$(sqlite3 "\$db" "select count(*) from \$t;" 2>&1)"; done; done
   echo "== extension container"; find /Users/test/Library/Containers/$EXT_ID -type f 2>/dev/null -exec ls -lT {} \;
 } > /tmp/cache-$label.txt 2>&1
+touch /tmp/collect-$label.done
+COLLECT
+nohup /bin/bash /tmp/collect-$label.sh > /tmp/collect-$label.out 2>&1 < /dev/null &
+fi
 EOF
+		if (( i == 3 )); then
+			echo "error: run $label's results collection could not be started in the VM" >&2
+			exit 1
+		fi
+		sleep 3
+	done
+	for i in $(seq 1 120); do
+		sleep 5
+		[[ "$(printf 'test -f /tmp/collect-%s.done && echo done\n' "$label" | root 2>/dev/null)" == done ]] && break
+		if (( i == 120 )); then
+			echo "error: run $label's results collection didn't finish in the VM within 10 minutes" >&2
+			exit 1
+		fi
+	done
+	fetch "/tmp/collect-$label.out" "$OUT/collect-$label.txt"
 	if grep -q FSU-FAILED "$OUT/collect-$label.txt"; then
 		echo "error: run $label's fs_usage trace is missing or empty; the gate can't vouch for it" >&2
 		exit 1
