@@ -524,6 +524,24 @@ before acting; all held up. Fixed test-first unless noted:
 13. **My mistake, fixed:** tonight's bench had overwritten task #89's export `preview_bench`
     example (`6816e32f`). Restored; the Quick Look bench is `examples/quicklook_bench.rs`.
 
+**After the fixes, on the owner's Mac (macOS 27.2), the final `--bundle-ffmpeg` build installed as
+"Blaze QL Test.app":** 21 corpus files through `qlmanage -p`, results read live with
+`/usr/bin/log stream --level debug` (zsh's builtin `log` shadows it): drawings, models, the new
+rasters, comics and the MKV/WebM/WMV pages drew (code 0); the 12000 px cover, the 20000² PNM and
+the farbfeld dimension bomb were refused as too large (2), the garbage CBZ and the made-up RAR5
+pages as unreadable (3); the 70 MiB QOI was refused by the capped read before the core. **`log
+show --info --debug` over those ten minutes finds none of it: nothing persisted.** The
+`qlmanage` restore-prompt default was removed again. Windows clippy cross-check of `pb-app`
+(all targets, `-D warnings`) clean; the Mac CI lane's steps pass locally.
+
+**Owed, unchanged by the review:** the owner on the console (Space, preview pane, Gallery), the
+Developer ID build and notarization, Quick Look after a Sparkle upgrade, the privacy gate on
+macOS 27 and re-run on the fixed build (the VM run above predates the fixes; the debug-log change
+needs the new gate script), Spotlight, launch → first photo with the display awake. **The VM is
+stopped on the test branch**: restore `owner-state-2026-12-10` from Parallels (see the VM trap).
+A cold boot of the test branch stops at the login window (tried at 23:09; shut down again), so
+re-running the gate needs a running snapshot or the owner at the login screen.
+
 ### 2026-12-10 (night 2) — Phases 1-5 implemented, the format list widened (Mac session, autonomous; owner asleep)
 
 Owner, before bed: widen the list (above, §1), build a test corpus, "work through all the phases".
