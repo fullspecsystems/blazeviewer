@@ -1397,6 +1397,24 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 174,
+        "title": "Skip macOS archive litter (__MACOSX/, ._name) in Blaze's own archive views",
+        "description": "Found 2026-12-10 building #172: a ZIP made by macOS Finder carries AppleDouble entries (__MACOSX/._page.jpg) that have picture extensions but hold no picture. The Quick Look comic path skips them (pb-app-core::file_preview::is_apple_double); nothing else in the tree filters them (checked: no AppleDouble handling in pb-source, pb-core or the rest of pb-app-core), so Blaze's archive deck should list them as pictures that fail to decode (not yet seen in the app). Reuse the same predicate in the archive scan (pb-source or the archive open in pb-app-core). Test with a Finder-made ZIP.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 175,
+        "title": "Video poster: short clips that open on black get a black poster",
+        "description": "Found 2026-12-10 (#172 corpus, mkv-black-lead-in.mkv: 5 s, 2 s of black first): POSTER_DEEP_MIN skips the deeper seeks for short clips, so the poster is the black first frame, in Blaze and in Quick Look alike (both use the shared poster policy). Consider a cheap darkness check on the first candidate that triggers one deeper seek even for short clips. Measure the cost on the video corpus first (poster p95 is 18 ms today).",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

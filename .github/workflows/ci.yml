@@ -254,6 +254,10 @@ jobs:
         # PbSeek is dependency-free, so this needs neither the xcframework nor FFmpeg —
         # it would run on a plain hosted macOS runner too (plan §T1).
         run: swift test --package-path mac/PbSeek
+      - name: Quick Look page tests (pure Swift, no FFI)
+        # The extension's type table (checked against Info-quicklook.plist), the .scad and video
+        # pages' escaping and CSP (task #172). Dependency-free like PbSeek.
+        run: swift test --package-path mac/PbQuickLookPages
       - name: Demux seek-contract tests (--features ffvideo)
         # The one place CI compiles pb-decode WITH the FFmpeg video backend (the swift host
         # above is --no-ffvideo). Exercises the demux seek contract the sample-buffer
