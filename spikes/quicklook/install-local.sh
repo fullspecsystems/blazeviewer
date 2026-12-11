@@ -6,7 +6,8 @@
 #   spikes/quicklook/install-local.sh --remove  unregister and delete it
 #
 # Installs "QL Spike.app" into ~/Applications. Its extension previews DWG, DXF, 3MF and STEP in
-# Finder (Space, the column view's preview pane, gallery, Get Info) with Blaze Viewer's readers.
+# Finder (Space, the column view's preview pane, gallery, Get Info) with Blaze Viewer's readers,
+# and shows .scad files as highlighted source.
 # It writes nothing (the Phase 0 privacy gate) and has no network access (sandbox). Turn it off any
 # time in System Settings > General > Login Items & Extensions > Quick Look, or --remove it.
 set -euo pipefail

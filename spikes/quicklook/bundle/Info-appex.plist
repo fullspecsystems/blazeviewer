@@ -37,6 +37,10 @@
 				<string>com.bambulab.3mf</string>
 				<string>org.iso.step</string>
 				<string>com.bambulab.step</string>
+				<!-- .scad, shown as highlighted source. OpenSCAD declares no UTI, so this is the
+				     dynamic type for the bare extension (deterministic, the same on every Mac);
+				     claiming it retypes nothing, unlike importing one. -->
+				<string>dyn.ah62d4rv4ge81g25bqu</string>
 			</array>
 			<key>QLSupportsSearchableItems</key>
 			<false/>

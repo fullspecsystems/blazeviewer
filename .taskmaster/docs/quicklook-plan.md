@@ -23,13 +23,15 @@ for what macOS already shows.
 - **No PSD (review).** Composited and layer-only PSDs share one UTI, so claiming PSD means
   competing with Apple for every PSD, and Blaze's layer-only path only finds Photoshop's small
   embedded JPEG (`psd.rs:79`), the same picture Finder already shows.
-- **No `.scad`.** A sandboxed extension can't run the user's OpenSCAD or read a design's
-  includes, and builds take 0.2–1.4 s. The extension never reaches a code path that could try
+- **`.scad` is shown as its source, never built (owner, 2026-12-10).** A sandboxed extension
+  can't run the user's OpenSCAD or read a design's includes, builds take 0.2–1.4 s, and a design
+  is a program: building one because Finder selected it is the one resource hog this feature
+  could have. Instead the extension returns the code as highlighted HTML (§4.4), which beats
+  macOS's generic card. The model itself: open it in Blaze. The Rust core never sees a `.scad`
   (§4.2 dispatches by an explicit format id, not by file name).
 - **No live 3D view (owner, 2026-12-10).** The preview is a still; to orbit a model, open it in
   Blaze. A view-based extension (the still first, a GPU view started on the first drag) was
-  offered and declined. The same answer for `.scad`, including the offered source-text preview:
-  open it in Blaze. 3MF is the owner's main win; STEP's still is a bonus.
+  offered and declined. 3MF is the owner's main win; STEP's still is a bonus.
 - **No video, no archives in v1.** CBZ/CBR first pages and QOI are later candidates (§9).
 - **No Windows counterpart in this task** (§8). The Windows and Linux targets get no source or
   dependency change beyond the shared, tested `pb-decode` module.
@@ -214,6 +216,15 @@ void            pb_preview_free(PbPreview *p);
   `-L`/`-l`. If SwiftPM's own `_main` alias conflicts with the `-e` entry, the extension gets its
   own link step in the build script (review). `build-swift-host.sh` already hand-assembles the app
   from a SwiftPM executable; the `.appex` is the same pattern.
+- **`.scad` source (Swift only, `ScadHTML.swift` in the spike).** The extension claims
+  `dyn.ah62d4rv4ge81g25bqu`, the dynamic type for a bare `.scad` (OpenSCAD declares no UTI, so
+  nothing is imported and nothing is retyped for other apps; if OpenSCAD ever declares one, add
+  it), reads at most 512 KB, and replies with `QLPreviewReply(dataOfContentType: .html, …)`: a
+  `<pre>` with line numbers and a span per token (comment, string or `include` path, number,
+  keyword, built-in, `$` variable), light and dark by `prefers-color-scheme`, every byte escaped,
+  and a CSP of `default-src 'none'` so the page can load nothing. Phase 3 lands it test-first
+  (the spike's edge cases: empty, unterminated comment and string, `<` as an operator vs a path,
+  `</script>` in a comment, invalid UTF-8, CRLF, the cap).
 - **The core is linked at launch, never `dlopen`ed (measured 2026-12-10).** dyld maps launch-time
   libraries before the App Sandbox starts; after that, the extension may read its own `.appex` but
   not the rest of the container app. A `dlopen` of `Contents/Frameworks` worked from
@@ -442,6 +453,17 @@ verified by it (its PlugInKit query failed in the read-only sandbox): provider s
 preview persistence, notarization of the new bundle. Phase 0 is where those get answered.
 
 ## Handoff
+
+### 2026-12-10 — `.scad` shown as highlighted source (Mac session)
+
+Owner: "showing scad source code would still be a big improvement over what we get today", then
+"can we at least get syntax highlighting". The spike now does it (§4.4): on the owner's Mac a
+678-byte design became a 3 KB page in 0.2 ms, Quick Look showed it (dark mode screenshot checked:
+every token class, line numbers, the escaped `<&>` in a string), and `.scad` still types as
+`dyn.ah62d4rv4ge81g25bqu` with Blaze Viewer still its default app. Light mode not looked at.
+**Owed:** the privacy gate on this path. Quick Look renders the HTML in its own WebKit (in
+QuickLookUIService, not our process), so gate run C must include a `.scad` with a token in its
+content and confirm WebKit writes nothing that holds it.
 
 ### 2026-12-10 — the owner's first run on macOS 27.2: every preview was the checkerboard
 

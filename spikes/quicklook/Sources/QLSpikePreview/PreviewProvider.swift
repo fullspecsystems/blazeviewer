@@ -49,6 +49,21 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
         if tag.hasPrefix("QLSPIKE:SLEEP") { await sleepUntilCancelled(n) }
         if tag.hasPrefix("QLSPIKE:CORE") { loadCore(n) }
 
+        // OpenSCAD source: its code, highlighted. Never run, never sent to the core.
+        if !tag.hasPrefix("QLSPIKE:"), ScadHTML.isScad(request.fileURL) {
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            let handle = try FileHandle(forReadingFrom: request.fileURL)
+            let source = try handle.read(upToCount: ScadHTML.maxBytes + 1) ?? Data()
+            try? handle.close()
+            let (html, size) = ScadHTML.page(source)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+            log.notice("request \(n, privacy: .public): scad source, \(source.count, privacy: .public) bytes, page \(html.count, privacy: .public) bytes in \(ms, format: .fixed(precision: 1), privacy: .public) ms")
+            return QLPreviewReply(dataOfContentType: .html, contentSize: size) { reply in
+                reply.stringEncoding = .utf8
+                return html
+            }
+        }
+
         // A real file, and the core is bundled: draw it with Blaze's readers (Phase 2's ABI).
         if !tag.hasPrefix("QLSPIKE:"), let core = Core.shared,
            let format = Core.formatID(for: request.fileURL) {
