@@ -6,35 +6,41 @@
 #   1. Copy the FFmpeg dylibs (libav*, libsw*) from --libdir into Contents/Frameworks,
 #      each under its soname (the LC_ID_DYLIB basename the app binary loads).
 #   2. Rewrite install names to `@rpath`: each dylib's own id, its inter-lib
-#      dependencies, and every FFmpeg reference in the app binary's load commands.
-#   3. Ensure the binary carries an `@executable_path/../Frameworks` rpath
-#      (Package.swift already adds one for Sparkle — this is a guard).
+#      dependencies, and every FFmpeg reference in the load commands of whatever loads FFmpeg:
+#      the shared core, Contents/Frameworks/libpb_mac_ffi.dylib (task #172), or under
+#      build-swift-host.sh --static-core the app binary itself.
+#   3. Ensure each of them can find Frameworks: the binary an `@executable_path/../Frameworks`
+#      rpath (Package.swift already adds one for Sparkle — this is a guard), the core
+#      `@loader_path` (it sits in Frameworks beside FFmpeg).
 #   4. Ad-hoc re-sign the mutated Mach-O (install_name_tool invalidates the
 #      signature; arm64 won't launch unsigned). release-macos.sh re-signs with the
 #      Developer ID over top — bundling MUST run before that signing step, and the
 #      FFmpeg dylibs must be signed inside-out (before the app binary).
-#   5. AUDIT: fail if any load command in the binary or a bundled dylib resolves
-#      OUTSIDE the bundle/system (the plan's "automated failure if any dep resolves
-#      outside the bundle"). This is the real ship gate.
+#   5. AUDIT: fail if any load command in the binary, the core, the Quick Look extension's
+#      executable or a bundled dylib resolves OUTSIDE the bundle/system (the plan's "automated
+#      failure if any dep resolves outside the bundle"). This is the real ship gate.
 #
-# Source the dylibs from scripts/build-ffmpeg-macos.sh's LGPL build for a SHIPPABLE
-# bundle. Pointing --libdir at Homebrew's lib works for testing the MECHANICS but
-# yields a NON-redistributable bundle (Homebrew FFmpeg is GPL) — the audit passes
-# either way; licensing is on you.
+# Source the dylibs from scripts/build-ffmpeg-macos.sh's LGPL build for a SHIPPABLE bundle.
+# Each copied FFmpeg library is checked for its configure line: one built with --enable-gpl or
+# --enable-nonfree is refused (task #172, plan §4.1 step 6: the load-command audit alone passes
+# for Homebrew's GPL build). Pointing --libdir at Homebrew's lib to test the MECHANICS needs
+# --allow-gpl, and yields a NON-redistributable bundle.
 #
 # Usage:
-#   scripts/bundle-ffmpeg-macos.sh <"Blaze Viewer.app"> --libdir <dir> [--no-sign] [--audit-only]
+#   scripts/bundle-ffmpeg-macos.sh <"Blaze Viewer.app"> --libdir <dir> [--no-sign] [--audit-only] [--allow-gpl]
 set -euo pipefail
 
 APP=""
 LIBDIR=""
 SIGN=1
 AUDIT_ONLY=0
+ALLOW_GPL=0
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--libdir) LIBDIR="$2"; shift 2 ;;
 		--no-sign) SIGN=0; shift ;;
 		--audit-only) AUDIT_ONLY=1; shift ;;
+		--allow-gpl) ALLOW_GPL=1; shift ;;
 		-*) echo "unknown flag: $1" >&2; exit 2 ;;
 		*) APP="$1"; shift ;;
 	esac
@@ -49,6 +55,10 @@ BIN_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Content
 BIN="$APP/Contents/MacOS/$BIN_NAME"
 FRAMEWORKS="$APP/Contents/Frameworks"
 [[ -x "$BIN" ]] || { echo "error: $BIN not found" >&2; exit 1; }
+# The shared core (task #172), when the app was built with it: FFmpeg's real consumer then.
+CORE="$FRAMEWORKS/libpb_mac_ffi.dylib"
+CONSUMERS=("$BIN")
+[[ -f "$CORE" ]] && CONSUMERS+=("$CORE")
 
 # The FFmpeg libs the app links (soname majors — must match ffmpeg-sys-next 8.1).
 FF_LIBS=(libavcodec libavformat libavutil libswscale libswresample)
@@ -73,7 +83,7 @@ audit_macho() {
 		elif [[ "$dep" == @rpath/* ]]; then
 			# An @rpath dep must actually be present in Frameworks.
 			local base="${dep#@rpath/}"
-			if [[ "$base" == libav* || "$base" == libsw* ]] && [[ ! -f "$FRAMEWORKS/$base" ]]; then
+			if [[ "$base" == libav* || "$base" == libsw* || "$base" == libpb_mac_ffi.dylib ]] && [[ ! -f "$FRAMEWORKS/$base" ]]; then
 				echo "  ✗ $label -> $dep (not in Frameworks/)" >&2
 				bad=1
 			fi
@@ -84,12 +94,16 @@ audit_macho() {
 
 run_audit() {
 	echo "==> Auditing dependency closure (no external FFmpeg allowed)"
-	local fail=0
+	local fail=0 f
 	audit_macho "$BIN" "$BIN_NAME" || fail=1
-	for f in "$FRAMEWORKS"/libav*.dylib "$FRAMEWORKS"/libsw*.dylib; do
+	for f in "$FRAMEWORKS"/libpb_mac_ffi.dylib "$FRAMEWORKS"/libav*.dylib "$FRAMEWORKS"/libsw*.dylib; do
 		[[ -f "$f" ]] || continue
 		audit_macho "$f" "$(basename "$f")" || fail=1
 	done
+	# App extensions' executables (the Quick Look extension) load the core from Frameworks too.
+	while IFS= read -r f; do
+		audit_macho "$f" "$(basename "$f") (extension)" || fail=1
+	done < <(find "$APP/Contents/PlugIns" -path '*.appex/Contents/MacOS/*' -type f 2>/dev/null)
 	if [[ $fail == 1 ]]; then
 		echo "==> AUDIT FAILED: the app depends on FFmpeg (or other libs) outside the bundle." >&2
 		return 1
@@ -117,6 +131,11 @@ for name in "${FF_LIBS[@]}"; do
 	[[ -n "$soname" ]] || soname="$name.dylib"
 	cp -Lf "$src" "$FRAMEWORKS/$soname"
 	chmod u+w "$FRAMEWORKS/$soname"
+	# FFmpeg embeds its configure line in each library (av*_configuration()).
+	if [[ $ALLOW_GPL == 0 ]] && grep -aqE -- '--enable-(gpl|nonfree)' "$FRAMEWORKS/$soname"; then
+		echo "error: $soname was configured with --enable-gpl or --enable-nonfree; only the pinned LGPL build (scripts/build-ffmpeg-macos.sh) ships. (--allow-gpl to test the mechanics with Homebrew.)" >&2
+		exit 1
+	fi
 	BUNDLED+=("$soname")
 	echo "  $name -> Frameworks/$soname"
 done
@@ -138,19 +157,29 @@ for soname in "${BUNDLED[@]}"; do
 	done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
 done
 
-# 3) Point the app binary's FFmpeg load commands at @rpath, and ensure the rpath.
-echo "==> Repointing the app binary + verifying rpath"
-while IFS= read -r dep; do
-	depbase="$(basename "$dep")"
-	for soname in "${BUNDLED[@]}"; do
-		if [[ "$depbase" == "$soname" && "$dep" != "@rpath/$soname" ]]; then
-			install_name_tool -change "$dep" "@rpath/$soname" "$BIN"
-		fi
-	done
-done < <(otool -L "$BIN" | tail -n +2 | awk '{print $1}')
-if ! otool -l "$BIN" | grep -A2 LC_RPATH | grep -q "@executable_path/../Frameworks"; then
+# 3) Point every FFmpeg load command at @rpath (the core's, or the static app binary's), and
+# make sure each consumer can find Frameworks.
+echo "==> Repointing FFmpeg consumers + verifying rpaths"
+for consumer in "${CONSUMERS[@]}"; do
+	while IFS= read -r dep; do
+		depbase="$(basename "$dep")"
+		for soname in "${BUNDLED[@]}"; do
+			if [[ "$depbase" == "$soname" && "$dep" != "@rpath/$soname" ]]; then
+				install_name_tool -change "$dep" "@rpath/$soname" "$consumer"
+			fi
+		done
+	done < <(otool -L "$consumer" | tail -n +2 | awk '{print $1}')
+done
+# Captured, then matched: `otool | grep -q` under pipefail fails whenever grep matches early.
+BIN_LC="$(otool -l "$BIN")"
+if [[ "$BIN_LC" != *"path @executable_path/../Frameworks "* ]]; then
 	echo "  adding missing rpath @executable_path/../Frameworks"
 	install_name_tool -add_rpath "@executable_path/../Frameworks" "$BIN"
+fi
+CORE_LC="$([[ -f "$CORE" ]] && otool -l "$CORE" || true)"
+if [[ -f "$CORE" && "$CORE_LC" != *"path @loader_path "* ]]; then
+	echo "  adding missing rpath @loader_path to the core"
+	install_name_tool -add_rpath "@loader_path" "$CORE"
 fi
 
 # 4) Ad-hoc re-sign the mutated Mach-O (release re-signs with the Developer ID).
@@ -159,6 +188,7 @@ if [[ $SIGN == 1 ]]; then
 	for soname in "${BUNDLED[@]}"; do
 		codesign --force --sign - "$FRAMEWORKS/$soname"
 	done
+	[[ -f "$CORE" ]] && codesign --force --sign - "$CORE"
 	codesign --force --sign - "$BIN"
 fi
 

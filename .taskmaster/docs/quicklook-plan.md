@@ -15,6 +15,14 @@ seeing the measured cost of shipping the readers twice (§2).
 drawn by the same readers Blaze Viewer uses. Fill the gaps; never compete with Apple's previewers
 for what macOS already shows.
 
+**Widened 2026-12-10 (owner):** after the format survey (§ Handoff) the owner asked for every
+Blaze format macOS shows nothing for: MKV, WebM, Xvid/DivX AVI and WMV/ASF (a poster frame and the
+Details panel's facts, never playback; an AVI Apple's player can play is handed back to it), CBZ
+and CBR (the first page), and QOI, PNM/PAM and farbfeld ("if qoi pnm and shit like that are
+trivial, then wtf, let's do it"). Archive listings (ZIP, 7z, RAR, tar) stay out: "doing
+compression formats feels a little out of scope - I suspect there are good apps that already do
+quickview to show a file listing". `.scad` shows its source, highlighted (see below).
+
 **Non-goals, decided:**
 
 - **No thumbnail extension.** Quick Look thumbnails are written to a persistent system cache
@@ -32,7 +40,7 @@ for what macOS already shows.
 - **No live 3D view (owner, 2026-12-10).** The preview is a still; to orbit a model, open it in
   Blaze. A view-based extension (the still first, a GPU view started on the first drag) was
   offered and declined. 3MF is the owner's main win; STEP's still is a bonus.
-- **No video, no archives in v1.** CBZ/CBR first pages and QOI are later candidates (§9).
+- **No video playback, no archive listings.** Videos get a still and their facts (above).
 - **No Windows counterpart in this task** (§8). The Windows and Linux targets get no source or
   dependency change beyond the shared, tested `pb-decode` module.
 

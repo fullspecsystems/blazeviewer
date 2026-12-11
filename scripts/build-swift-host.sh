@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # Build the NS1 SwiftUI/AppKit host (ADR-021, macos-native-ui-plan §NS1): the Rust engine
-# as a swift-bridge staticlib inside a SwiftPM executable, assembled into a .app.
+# behind swift-bridge, a SwiftPM executable, and its Quick Look extension, assembled into a .app.
 #
-#   1. cargo build -p pb-mac-ffi        (staticlib; build.rs regenerates generated/ glue)
+#   1. the Rust core: `cargo rustc -p pb-mac-ffi --crate-type cdylib` (task #172: ONE core,
+#      Contents/Frameworks/libpb_mac_ffi.dylib, loaded by the app and by the Quick Look
+#      extension), or the staticlib under --static-core (the old layout, kept as a revert lever)
 #   2. create-package                   → crates/pb-mac-ffi/PbMacFfi (xcframework Swift pkg)
-#   3. swift build --package-path mac   (the SwiftUI executable)
-#   4. assemble "target/swift-host/<profile>/Blaze Viewer.app"
-#      (the official Mac app since the 2026-07-02 cutover; renamed to Blaze Viewer /
-#      ca.fullspec.BlazeViewer in task #101 — the only macOS build since task #70)
+#   3. swift build --package-path mac   (the SwiftUI app + the extension's executable)
+#   4. assemble "target/swift-host/<profile>/Blaze Viewer.app", with
+#      Contents/PlugIns/BlazeQuickLook.appex (the official Mac app since the 2026-07-02 cutover;
+#      renamed to Blaze Viewer / ca.fullspec.BlazeViewer in task #101 — the only macOS build
+#      since task #70)
 #
 # Usage:
 #   scripts/build-swift-host.sh [--debug|--release] [--run] [--ffvideo|--no-ffvideo|--bundle-ffmpeg]
+#                               [--static-core]
 #   (default: --release, and --ffvideo ON — override with --no-ffvideo or PB_FFVIDEO=0)
+#
+# --static-core (task #172, the revert lever; plan §4.1 step 7): link the core into the app
+# executable as a staticlib, as before the shared core, with no Quick Look extension (which
+# needs the dylib). Also the A side of the dylib-vs-static launch A/B. Delete once one release
+# has shipped on the dylib and the owner has used it (quicklook-plan Handoff).
 #
 # --ffvideo (task #84, DEV-ONLY): builds the Rust engine with the FFmpeg video backend
 # (MKV/WebM/VP8/VP9/AV1 playback + posters via the dual-backend §8 routing) and links the
@@ -39,6 +48,7 @@ set -euo pipefail
 
 PROFILE=release
 RUN=0
+STATIC_CORE=0
 # Dev builds default to the FFmpeg video backend (--ffvideo) — a local build linking
 # Homebrew FFmpeg is fine; the license/bundling concern is only about SHIPPING (the
 # release path uses --bundle-ffmpeg with the pinned LGPL build). Override with
@@ -60,14 +70,19 @@ for a in "$@"; do
 		# Ad-hoc signed here; release-macos.sh passes this for the shipping build and re-signs
 		# the FFmpeg dylibs inside-out with the Developer ID before notarizing.
 		--bundle-ffmpeg) FFVIDEO=1; FFVIDEO_EXPLICIT=1; BUNDLE_FFMPEG=1 ;;
-		*) echo "unknown arg: $a (usage: build-swift-host.sh [--debug|--release] [--run] [--ffvideo|--no-ffvideo|--bundle-ffmpeg])" >&2; exit 2 ;;
+		--static-core) STATIC_CORE=1 ;;
+		*) echo "unknown arg: $a (usage: build-swift-host.sh [--debug|--release] [--run] [--ffvideo|--no-ffvideo|--bundle-ffmpeg] [--static-core])" >&2; exit 2 ;;
 	esac
 done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-echo "==> cargo build -p pb-mac-ffi ($PROFILE, aarch64-apple-darwin)"
+if [[ "$STATIC_CORE" == "1" ]]; then
+	echo "==> cargo build -p pb-mac-ffi ($PROFILE, aarch64-apple-darwin, staticlib: --static-core)"
+else
+	echo "==> cargo rustc -p pb-mac-ffi ($PROFILE, aarch64-apple-darwin, the shared core dylib)"
+fi
 # Deployment target 14.0 (ADR-021) so the Rust objects match the Swift target's floor
 # (otherwise ld warns: object built for newer macOS than being linked). No flag array:
 # expanding an EMPTY array under `set -u` is "unbound variable" on the macOS runners'
@@ -131,14 +146,39 @@ if [[ "$FFVIDEO" == "1" ]]; then
 	fi
 fi
 
-if [[ "$PROFILE" == "release" ]]; then
-	MACOSX_DEPLOYMENT_TARGET=14.0 cargo build -p pb-mac-ffi --release --target aarch64-apple-darwin $FEATURE_ARGS
-else
-	MACOSX_DEPLOYMENT_TARGET=14.0 cargo build -p pb-mac-ffi --target aarch64-apple-darwin $FEATURE_ARGS
+# --bundle-ffmpeg must compile against the pin and nothing else: ffmpeg-sys-next honours
+# FFMPEG_DIR before pkg-config, so a stray FFMPEG_DIR would silently bypass PKG_CONFIG_LIBDIR
+# above (plan §4.1 step 3).
+if [[ "$BUNDLE_FFMPEG" == "1" ]]; then
+	unset FFMPEG_DIR
 fi
+CARGO_PROFILE_FLAG=""
+[[ "$PROFILE" == "release" ]] && CARGO_PROFILE_FLAG="--release"
+# Each kind of core is staged in its own directory and packaged from there, so the Swift link
+# can never pick up a stale library of the other kind (ld prefers a .dylib within a directory).
+if [[ "$STATIC_CORE" == "1" ]]; then
+	CORE_STAGE="target/swift-host/core-static/$PROFILE"
+	MACOSX_DEPLOYMENT_TARGET=14.0 cargo build -p pb-mac-ffi $CARGO_PROFILE_FLAG --target aarch64-apple-darwin $FEATURE_ARGS
+	CORE_BUILT="target/aarch64-apple-darwin/$PROFILE/libpb_mac_ffi.a"
+else
+	CORE_STAGE="target/swift-host/core-dylib/$PROFILE"
+	# The core declares its own link needs (frameworks via the crates' #[link]s, FFmpeg via
+	# ffmpeg-sys-next), loads its FFmpeg from beside itself (@loader_path), and uses only
+	# app-extension-safe APIs, because the Quick Look extension loads it too.
+	MACOSX_DEPLOYMENT_TARGET=14.0 cargo rustc -p pb-mac-ffi --lib $CARGO_PROFILE_FLAG --target aarch64-apple-darwin \
+		--crate-type cdylib $FEATURE_ARGS -- \
+		-C link-arg=-Wl,-install_name,@rpath/libpb_mac_ffi.dylib \
+		-C link-arg=-Wl,-rpath,@loader_path \
+		-C link-arg=-Wl,-application_extension
+	CORE_BUILT="target/aarch64-apple-darwin/$PROFILE/libpb_mac_ffi.dylib"
+fi
+rm -rf "$CORE_STAGE"
+mkdir -p "$CORE_STAGE"
+cp "$CORE_BUILT" "$CORE_STAGE/"
+CORE_LIB="$REPO_ROOT/$CORE_STAGE/$(basename "$CORE_BUILT")"
 
-echo "==> create-package (swift-bridge glue + staticlib → Swift package)"
-cargo run -q -p pb-mac-ffi --features package --bin create-package -- "--$PROFILE"
+echo "==> create-package (swift-bridge glue + the core → Swift package)"
+cargo run -q -p pb-mac-ffi --features package --bin create-package -- "--$PROFILE" --lib "$CORE_LIB"
 
 echo "==> swift build ($PROFILE)"
 # Homebrew's FFmpeg is built for a much newer macOS than our 14.0 floor (ADR-021), so the
@@ -150,11 +190,24 @@ echo "==> swift build ($PROFILE)"
 # anything else — including our own code or the bundled LGPL dylibs — still comes through.
 # `|| true` keeps grep's "matched nothing" exit code from failing the pipeline under
 # `pipefail`; swift build's own status is what PIPESTATUS checks.
-swift build --package-path mac -c "$PROFILE" $FF_LINK_ARGS 2>&1 |
+#
+# The dylib core links FFmpeg itself, so the Swift link needs no FFmpeg flags; only the
+# --static-core link (the app executable carrying the staticlib) does, and it builds the app
+# product alone: the extension needs the dylib.
+if [[ "$STATIC_CORE" == "1" ]]; then
+	SWIFT_PRODUCT_ARGS="--product BlazeViewerMac $FF_LINK_ARGS"
+else
+	SWIFT_PRODUCT_ARGS=""
+fi
+swift build --package-path mac -c "$PROFILE" $SWIFT_PRODUCT_ARGS 2>&1 |
 	{ grep -v "^ld: warning: building for macOS-.*but linking with dylib '/opt/homebrew/" || true; }
 [[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "error: swift build failed" >&2; exit 1; }
-BIN="$(swift build --package-path mac -c "$PROFILE" --show-bin-path)/BlazeViewerMac"
+BIN_DIR="$(swift build --package-path mac -c "$PROFILE" --show-bin-path)"
+BIN="$BIN_DIR/BlazeViewerMac"
 [[ -x "$BIN" ]] || { echo "error: $BIN not found" >&2; exit 1; }
+if [[ "$STATIC_CORE" != "1" ]]; then
+	[[ -x "$BIN_DIR/BlazeQuickLook" ]] || { echo "error: $BIN_DIR/BlazeQuickLook not found" >&2; exit 1; }
+fi
 
 # Version in lockstep with the app crate (crates/pb-app/Cargo.toml).
 SHORT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pb-app/Cargo.toml | head -1)"
@@ -215,6 +268,22 @@ echo "==> Embedding Sparkle.framework"
 mkdir -p "$APP_DIR/Contents/Frameworks"
 cp -R "$SPARKLE_FW" "$APP_DIR/Contents/Frameworks/"
 
+# The shared core and the Quick Look extension (task #172). The executable loads the core as
+# @rpath/libpb_mac_ffi.dylib from Contents/Frameworks (Package.swift's rpath); the extension's
+# executable reaches the same file through its own rpath, four levels up.
+APPEX_DIR="$APP_DIR/Contents/PlugIns/BlazeQuickLook.appex"
+if [[ "$STATIC_CORE" != "1" ]]; then
+	echo "==> Embedding the core (libpb_mac_ffi.dylib) and BlazeQuickLook.appex"
+	cp "$CORE_LIB" "$APP_DIR/Contents/Frameworks/"
+	mkdir -p "$APPEX_DIR/Contents/MacOS"
+	sed -e "s/__SHORT_VERSION__/$SHORT_VERSION/g" \
+		-e "s/__VERSION__/$SHORT_VERSION/g" \
+		packaging/macos/Info-quicklook.plist > "$APPEX_DIR/Contents/Info.plist"
+	printf 'XPC!????' > "$APPEX_DIR/Contents/PkgInfo"
+	cp "$BIN_DIR/BlazeQuickLook" "$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
+	chmod +x "$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
+fi
+
 # Sparkle's license text (task #77). MIT: "The above copyright notice and this permission
 # notice shall be included in all copies or substantial portions of the Software" — we ship
 # the framework binary, so that notice has to travel with it. Its LICENSE also carries the
@@ -268,6 +337,8 @@ for item in "$APP_DIR/Contents/Frameworks"/*; do
 	[ -e "$item" ] || continue
 	base="$(basename "$item")"
 	case "$base" in
+		# Our own code (task #172): the Rust core, Blaze Viewer's licence, no notice owed.
+		libpb_mac_ffi.dylib) continue ;;
 		# name-in-credits | license file that must be present
 		libav*|libsw*|libpostproc*) need_credit="FFmpeg";  need_lic="ffmpeg-COPYING.LGPLv2.1.txt" ;;
 		libheif*|libde265*)         need_credit="libheif"; need_lic="libheif-COPYING.txt" ;;
@@ -282,6 +353,57 @@ for item in "$APP_DIR/Contents/Frameworks"/*; do
 	[ -z "$need_credit" ] || grep -q "$need_credit" "$CREDITS_SRC" ||
 		{ echo "error: $base ships in Contents/Frameworks but '$need_credit' is not named in the About panel credits ($CREDITS_SRC). LGPL requires a prominent notice in the work that displays copyright." >&2; exit 1; }
 done
+
+# The shared core's guards (task #172; plan §4.1 step 5). Positive checks, so a build that
+# silently fell back to linking Rust into an executable fails here, not in a user's Finder.
+if [[ "$STATIC_CORE" != "1" ]]; then
+	echo "==> Checking the shared core"
+	# Each tool's output is captured first and grepped after: under `pipefail`, `tool | grep -q`
+	# fails whenever grep matches early, because the tool then dies writing into a closed pipe.
+	CORE_IN_APP="$APP_DIR/Contents/Frameworks/libpb_mac_ffi.dylib"
+	APPEX_BIN="$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
+	for exe in "$APP_DIR/Contents/MacOS/$APP_NAME" "$APPEX_BIN"; do
+		LOADS="$(otool -L "$exe")"
+		grep -q '@rpath/libpb_mac_ffi.dylib' <<<"$LOADS" ||
+			{ echo "error: $(basename "$exe") does not load @rpath/libpb_mac_ffi.dylib" >&2; exit 1; }
+		# One Rust runtime per process: an executable that defines Rust's own symbols carries a
+		# second copy of the core (two `std`s, two sets of statics).
+		DEFINED="$(nm -U "$exe" 2>/dev/null || true)"
+		if grep -qE 'rust_eh_personality|__rust_alloc|__ZN3std|__ZN4core' <<<"$DEFINED"; then
+			echo "error: $(basename "$exe") defines Rust symbols; the core must live only in the dylib" >&2
+			exit 1
+		fi
+	done
+	EXPORTS="$(nm -gU "$CORE_IN_APP")"
+	for sym in '_pb_preview_render' '_pb_preview_render_file' '_pb_preview_video_facts' '___swift_bridge__$AppCoreHandle$_free'; do
+		grep -qF " $sym" <<<"$EXPORTS" ||
+			{ echo "error: the core does not export $sym" >&2; exit 1; }
+	done
+	CORE_LOADS="$(otool -L "$CORE_IN_APP")"
+	CORE_LC="$(otool -l "$CORE_IN_APP")"
+	[[ "$CORE_LC" == *"minos 14.0"* ]] ||
+		{ echo "error: the core is not built for macOS 14.0 (LC_BUILD_VERSION)" >&2; exit 1; }
+	APPEX_BYTES="$(stat -f %z "$APPEX_BIN")"
+	[[ "$APPEX_BYTES" -lt 2097152 ]] ||
+		{ echo "error: BlazeQuickLook is $APPEX_BYTES bytes; the extension should be a thin shell (< 2 MB)" >&2; exit 1; }
+	# FFmpeg lives in the core exactly when the video backend is built in.
+	if [[ "$FEATURE_ARGS" == *ffvideo* ]]; then
+		grep -q libavcodec <<<"$CORE_LOADS" ||
+			{ echo "error: an ffvideo build's core does not load FFmpeg" >&2; exit 1; }
+	elif grep -q libavcodec <<<"$CORE_LOADS"; then
+		echo "error: a no-video build's core loads FFmpeg" >&2
+		exit 1
+	fi
+
+	# Ad-hoc signing, inside-out (release-macos.sh re-signs with the Developer ID): an app
+	# extension only registers sandboxed, and the sandbox is an entitlement, which needs a
+	# signature. The core first, then the extension, then the app around both.
+	echo "==> Ad-hoc signing (core, extension with its sandbox, app)"
+	codesign --force --sign - "$CORE_IN_APP"
+	codesign --force --sign - --entitlements packaging/macos/BlazeQuickLook.entitlements "$APPEX_DIR"
+	codesign --force --sign - "$APP_DIR"
+	codesign --verify --deep --strict "$APP_DIR"
+fi
 
 echo "==> Done: $APP_DIR"
 if [[ "$RUN" == 1 ]]; then

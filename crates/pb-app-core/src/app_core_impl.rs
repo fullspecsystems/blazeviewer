@@ -3965,6 +3965,12 @@ impl AppCore {
         if let Some((ep, d)) = self.perf.presented(self.now) {
             eprintln!("[perf] {}: {} ms", ep.label(), d.as_millis());
             self.metrics.record(ep.label(), d);
+            if let Some(age) = self.perf.launch_to_first_photo(ep) {
+                eprintln!(
+                    "[perf] launch->first-photo: {:.1} ms",
+                    age.as_secs_f64() * 1e3
+                );
+            }
         }
     }
 

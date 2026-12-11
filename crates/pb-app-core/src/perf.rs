@@ -9,6 +9,9 @@
 //!    (1) must not blow this up (a first-image bias that starves the rest is a regression).
 //! 3. **a Fit↔1:1 / resize switch → the re-fit photo back on screen** — the "why is this
 //!    slow, it should be instant" case that started this investigation.
+//! 4. **launch → first photo on screen** (task #172): from the moment the OS created the
+//!    process, so dyld's loading and binding count, which (1) starts too late to see. The
+//!    shared-core A/B (quicklook-plan Phase 1) is measured with it. macOS only for now.
 //!
 //! **Gated by `PB_PERF`** (live to stderr), so the numbers show up while you use the app —
 //! including on macOS, where you read them by launching the executable directly with stderr
@@ -29,6 +32,39 @@ use std::time::{Duration, Instant};
 pub fn env_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("PB_PERF").is_some())
+}
+
+/// How long ago the OS created this process (`proc_bsdinfo`'s start time), so a launch timer
+/// counts dyld's work before `main`. `None` where unsupported.
+pub fn process_age() -> Option<Duration> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: a zeroed `proc_bsdinfo` is a valid out-buffer for PROC_PIDTBSDINFO, whose size
+        // is passed alongside it.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: as above; the buffer outlives the call.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                std::process::id() as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        if got != size {
+            return None;
+        }
+        let started = std::time::UNIX_EPOCH
+            + Duration::from_secs(info.pbi_start_tvsec)
+            + Duration::from_micros(info.pbi_start_tvusec);
+        std::time::SystemTime::now().duration_since(started).ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
 /// Which episode a `presented` call completed, for the caller to label the line.
@@ -66,6 +102,8 @@ pub struct Perf {
     all_done: bool,
     /// When a resize / scale-mode change kicked off a re-decode of the current photo.
     resize_started: Option<Instant>,
+    /// Latches metric 4 so launch→first-photo is reported once per process.
+    launch_reported: bool,
 }
 
 impl Perf {
@@ -80,7 +118,18 @@ impl Perf {
             full_seen: HashSet::new(),
             all_done: false,
             resize_started: None,
+            launch_reported: false,
         }
+    }
+
+    /// The first time a first photo appears in this process, how long the process had then
+    /// been alive (metric 4); `None` after that, when timing is off, or where the OS can't say.
+    pub fn launch_to_first_photo(&mut self, episode: Episode) -> Option<Duration> {
+        if !self.enabled || self.launch_reported || episode != Episode::FirstPhoto {
+            return None;
+        }
+        self.launch_reported = true;
+        process_age()
     }
 
     /// Whether timing is on (lets the caller skip building a log line when it isn't).
@@ -178,6 +227,31 @@ mod tests {
         assert_eq!(p.full_resident(0, at(base, 100)), None);
         p.resize_begin(base);
         assert_eq!(p.presented(at(base, 100)), None);
+    }
+
+    #[test]
+    fn launch_reports_once_on_the_first_first_photo() {
+        let mut off = Perf::new(false);
+        assert_eq!(off.launch_to_first_photo(Episode::FirstPhoto), None);
+        let mut p = Perf::new(true);
+        assert_eq!(
+            p.launch_to_first_photo(Episode::Resize),
+            None,
+            "only a first photo"
+        );
+        let first = p.launch_to_first_photo(Episode::FirstPhoto);
+        if cfg!(target_os = "macos") {
+            let age = first.expect("macOS knows the process start");
+            assert!(
+                age > Duration::ZERO && age < Duration::from_secs(3600),
+                "{age:?}"
+            );
+        }
+        assert_eq!(
+            p.launch_to_first_photo(Episode::FirstPhoto),
+            None,
+            "once per process"
+        );
     }
 
     #[test]

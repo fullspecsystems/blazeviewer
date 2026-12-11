@@ -4,9 +4,14 @@
 // Xcode (`open mac/Package.swift`) with the full IDE + debugger. arm64-only, macOS 14+.
 //
 // Build order matters: the PbMacFfi path dependency is a *generated* package
-// (crates/pb-mac-ffi/PbMacFfi — the swift-bridge glue + the Rust staticlib in an
-// xcframework), produced by `scripts/build-swift-host.sh` steps 1–2. Run that script
-// (or its first two steps) before the first `swift build`.
+// (crates/pb-mac-ffi/PbMacFfi — the swift-bridge glue + the Rust core in an xcframework: a
+// dylib by default, the staticlib under `--static-core`), produced by
+// `scripts/build-swift-host.sh` steps 1–2. Run that script (or its first two steps) before the
+// first `swift build`.
+//
+// Two executables: the app (BlazeViewerMac) and its Quick Look extension (BlazeQuickLook,
+// task #172), which build-swift-host.sh assembles into Contents/PlugIns/BlazeQuickLook.appex.
+// Both link the one core dylib in Contents/Frameworks.
 import PackageDescription
 
 let package = Package(
@@ -22,6 +27,9 @@ let package = Package(
         // the boundary rule. A nested SwiftPM package so `cd mac/PbBreadcrumb && swift test` runs
         // its unit tests with zero native deps (the PbSeek pattern).
         .package(path: "PbBreadcrumb"),
+        // PbQuickLookPages: the Quick Look extension's pure half (task #172) — which files it
+        // takes and the HTML pages for OpenSCAD source and videos; `swift test`s alone.
+        .package(path: "PbQuickLookPages"),
         // Sparkle: the Mac-native auto-updater (task #65). Binary-target XCFramework — a
         // *link* dependency only; `swift build` produces a bare executable and does NOT
         // embed Sparkle.framework into the .app (no Xcode "Embed Frameworks" phase), so
@@ -71,6 +79,28 @@ let package = Package(
                 // "unknown argument" to the Swift driver).
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
             ]
-        )
+        ),
+        // The Quick Look preview extension (task #172; plan .taskmaster/docs/quicklook-plan.md
+        // §4.4). Links the core through `PbCore` (the Rust library alone, with pb_preview.h in
+        // its module), never the app's bridge glue. App-extension-safe APIs only, and the core
+        // resolves from the container app's Frameworks: an .appex's executable sits at
+        // Contents/PlugIns/X.appex/Contents/MacOS, four levels below Contents. Linked at launch,
+        // never dlopened (the sandbox blocks a later load from ~/Applications).
+        .executableTarget(
+            name: "BlazeQuickLook",
+            dependencies: [
+                .product(name: "PbCore", package: "PbMacFfi"),
+                .product(name: "PbQuickLookPages", package: "PbQuickLookPages"),
+            ],
+            swiftSettings: [.unsafeFlags(["-application-extension"])],
+            linkerSettings: [
+                .linkedFramework("QuickLookUI"),
+                .linkedFramework("AVFoundation"),
+                .unsafeFlags([
+                    "-Xlinker", "-application_extension",
+                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../../../Frameworks",
+                ]),
+            ]
+        ),
     ]
 )

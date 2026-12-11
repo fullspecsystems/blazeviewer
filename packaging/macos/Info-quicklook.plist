@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Blaze Viewer's Quick Look preview extension (task #172), assembled into
+     Contents/PlugIns/BlazeQuickLook.appex by scripts/build-swift-host.sh, with the app's version.
+     Plan: .taskmaster/docs/quicklook-plan.md. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Blaze Viewer</string>
+	<key>CFBundleExecutable</key>
+	<string>BlazeQuickLook</string>
+	<key>CFBundleIdentifier</key>
+	<string>ca.fullspec.BlazeViewer.QuickLook</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>BlazeQuickLook</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__SHORT_VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<key>QLIsDataBasedPreview</key>
+			<true/>
+			<!-- Only what macOS shows nothing for: claiming a type Apple previews (MP4, JPEG,
+			     PBM/PGM/PPM, ZIP, STL, OBJ…) would replace its preview. Kept in step with
+			     mac/PbQuickLookPages PreviewKind.table by a test. The dyn.* entries are the
+			     types macOS derives for an extension no app declares (deterministic, the same on
+			     every Mac); claiming one retypes nothing, unlike importing a UTI. -->
+			<key>QLSupportedContentTypes</key>
+			<array>
+				<string>com.autodesk.dxf</string>
+				<string>org.libreoffice.dxf-document</string>
+				<string>com.autodesk.dwg</string>
+				<string>io.3mf.3mf</string>
+				<string>com.bambulab.3mf</string>
+				<string>org.iso.step</string>
+				<string>com.bambulab.step</string>
+				<string>dyn.ah62d4rv4ge81c55m</string>
+				<string>dyn.ah62d4rv4ge81a5xr</string>
+				<string>dyn.ah62d4rv4ge81a2pr</string>
+				<string>dyn.ah62d4rv4ge80q3u</string>
+				<string>dyn.ah62d4rv4ge80g2x4</string>
+				<string>dyn.ah62d4rv4ge80g2xw</string>
+				<string>org.matroska.mkv</string>
+				<string>io.iina.mkv</string>
+				<string>dyn.ah62d4rv4ge804450</string>
+				<string>org.webmproject.webm</string>
+				<string>public.avi</string>
+				<string>com.microsoft.windows-media-wmv</string>
+				<string>com.microsoft.advanced-systems-format</string>
+				<string>dyn.ah62d4rv4ge81g25bqu</string>
+			</array>
+			<key>QLSupportsSearchableItems</key>
+			<false/>
+		</dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.quicklook.preview</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>BlazeQuickLookPreviewProvider</string>
+	</dict>
+</dict>
+</plist>

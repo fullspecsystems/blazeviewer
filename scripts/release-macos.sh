@@ -196,9 +196,26 @@ if [[ -n "$IDENTITY" ]]; then
 		codesign --force --options runtime --timestamp --sign "$IDENTITY" "$dylib"
 	done
 
-	# Sign the executable, then the bundle (inside-out; the app holds only the one binary
-	# plus non-code resources — Assets.car / .icns — Sparkle.framework, and the FFmpeg dylibs,
-	# all signed above).
+	# The shared Rust core (task #172): FFmpeg's consumer, loaded by the app and by the Quick
+	# Look extension, so it is signed after FFmpeg and before both of them.
+	CORE="$APP/Contents/Frameworks/libpb_mac_ffi.dylib"
+	if [[ -f "$CORE" ]]; then
+		echo "==> Signing the core (libpb_mac_ffi.dylib)"
+		codesign --force --options runtime --timestamp --sign "$IDENTITY" "$CORE"
+	fi
+	# The Quick Look extension (task #172), with its entitlements: an app extension must be
+	# sandboxed, and the sandbox is an entitlement. Signed as a bundle, inside the app's PlugIns.
+	APPEX="$APP/Contents/PlugIns/BlazeQuickLook.appex"
+	if [[ -d "$APPEX" ]]; then
+		echo "==> Signing BlazeQuickLook.appex (sandboxed)"
+		codesign --force --options runtime --timestamp \
+			--entitlements packaging/macos/BlazeQuickLook.entitlements \
+			--sign "$IDENTITY" "$APPEX"
+	fi
+
+	# Sign the executable, then the bundle (inside-out; the app holds the one app binary plus
+	# non-code resources — Assets.car / .icns — Sparkle.framework, the FFmpeg dylibs, the core
+	# and the Quick Look extension, all signed above).
 	# No `--entitlements`: a non-sandboxed Rust app needs no hardened-runtime exceptions, so
 	# `--options runtime` alone is correct (an empty entitlements file is a no-op and AMFI's
 	# XML parser is fussy about it).
@@ -206,6 +223,25 @@ if [[ -n "$IDENTITY" ]]; then
 	codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 	codesign --verify --deep --strict --verbose=2 "$APP"
 	SIGNED=1
+fi
+
+# The shipped closure, after signing (task #172): every load command of every Mach-O that ships
+# — the app, the core, FFmpeg, the extension — resolves inside the bundle or the system. Since
+# the core became a dylib, an `otool -L` of the app executable alone would pass vacuously: FFmpeg
+# is the core's dependency now. A Homebrew load command or rpath is the dev build leaking into a
+# release (CLAUDE.md, "The Homebrew trap"). (Not a string search: the core rightly names
+# /opt/homebrew/bin/openscad, one of the places it looks for the user's own OpenSCAD.)
+./scripts/bundle-ffmpeg-macos.sh "$APP" --audit-only
+while IFS= read -r macho; do
+	LC="$(otool -l "$macho")"
+	if [[ "$LC" == *"path /opt/homebrew"* || "$LC" == *"name /opt/homebrew"* ]]; then
+		echo "error: $macho loads from or searches /opt/homebrew (a dev build leaking into a release)" >&2
+		exit 1
+	fi
+done < <(find "$APP/Contents" -type f \( -perm -u+x -o -name '*.dylib' \) -exec sh -c 'file -b "$1" | grep -q Mach-O && echo "$1"' _ {} \;)
+
+if [[ $SIGNED == 1 ]]; then
+	:
 else
 	echo "==> Code signing SKIPPED — no Developer ID identity (set CSC_LINK / CSC_KEY_PASSWORD)"
 fi
@@ -240,8 +276,10 @@ fi
 if [[ $NOTARIZED == 1 ]]; then
 	xcrun stapler staple "$DMG"
 	xcrun stapler validate "$DMG"
-	# Gatekeeper assessment of the stapled DMG (informational).
-	spctl -a -t open --context context:primary-signature -vv "$DMG" 2>&1 || true
+	# Gatekeeper's assessment of the stapled DMG. A gate since task #172 (it was informational):
+	# the release that first ships the shared core and the extension must pass it, not just
+	# report it.
+	spctl -a -t open --context context:primary-signature -vv "$DMG" 2>&1
 	echo "==> Notarized + stapled."
 else
 	echo "==> Notarization SKIPPED (need a signed app + APPLE_* env vars, a .env.release,"

@@ -10,7 +10,14 @@
 //! cargo build -p pb-mac-ffi --release --target aarch64-apple-darwin
 //! cargo run -p pb-mac-ffi --features package --bin create-package            # release
 //! cargo run -p pb-mac-ffi --features package --bin create-package -- --debug # debug .a
+//! cargo run -p pb-mac-ffi --features package --bin create-package -- --lib <staged core>
 //! ```
+//!
+//! `--lib` packages a given library instead: `build-swift-host.sh` stages the core as a
+//! **dylib** (task #172, the shared core the app and the Quick Look extension both load) or,
+//! under `--static-core`, the `.a`, each in its own directory so the link can't pick a stale
+//! one. Either way the package also gets `pb_preview.h` in its module and a `PbCore` product (the
+//! Rust library alone, for the extension, which needs none of the app's bridge glue).
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -18,16 +25,28 @@ fn main() {
     use std::path::PathBuf;
     use swift_bridge_build::{create_package, ApplePlatform, CreatePackageConfig};
 
-    let profile = if std::env::args().any(|a| a == "--debug") {
+    let args: Vec<String> = std::env::args().collect();
+    let profile = if args.iter().any(|a| a == "--debug") {
         "debug"
     } else {
         "release"
     };
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // arm64-only (ADR-021): the one platform slice in the xcframework.
-    let lib = manifest.join(format!(
-        "../../target/aarch64-apple-darwin/{profile}/libpb_mac_ffi.a"
-    ));
+    let lib = match args.iter().position(|a| a == "--lib") {
+        Some(i) => PathBuf::from(args.get(i + 1).expect("--lib needs a path")),
+        None => manifest.join(format!(
+            "../../target/aarch64-apple-darwin/{profile}/libpb_mac_ffi.a"
+        )),
+    };
+    assert!(
+        matches!(
+            lib.extension().and_then(|e| e.to_str()),
+            Some("a" | "dylib")
+        ),
+        "{} is neither a static library nor a dylib",
+        lib.display()
+    );
     assert!(
         lib.exists(),
         "{} not found — build it first:\n  cargo build -p pb-mac-ffi {}--target aarch64-apple-darwin",
@@ -63,6 +82,45 @@ fn main() {
         if patched != src {
             let _ = std::fs::write(&core_swift, patched);
         }
+    }
+
+    // The Quick Look extension's C ABI (src/preview.rs) rides in the same module, so the
+    // extension can `import RustXcframework` and call `pb_preview_*` with nothing else.
+    let headers = out_dir.join("RustXcframework.xcframework/macos-arm64/Headers");
+    std::fs::copy(
+        manifest.join("include/pb_preview.h"),
+        headers.join("pb_preview.h"),
+    )
+    .expect("copy pb_preview.h into the xcframework");
+    let modulemap = headers.join("module.modulemap");
+    let map = std::fs::read_to_string(&modulemap).expect("read the xcframework's modulemap");
+    if !map.contains("pb_preview.h") {
+        let patched = map.replacen(
+            "    export *",
+            "    header \"pb_preview.h\"\n    export *",
+            1,
+        );
+        assert!(patched != map, "unexpected modulemap layout:\n{map}");
+        std::fs::write(&modulemap, patched).expect("write the modulemap");
+    }
+    // A second product with the Rust library alone: the extension links the core through it
+    // without the app's swift-bridge glue.
+    let package = out_dir.join("Package.swift");
+    let src = std::fs::read_to_string(&package).expect("read the generated Package.swift");
+    if !src.contains("\"PbCore\"") {
+        let anchor = "\t\t\ttargets: [\"PbMacFfi\"]),";
+        assert!(
+            src.contains(anchor),
+            "unexpected Package.swift layout:\n{src}"
+        );
+        let patched = src.replacen(
+            anchor,
+            &format!(
+                "{anchor}\n\t\t.library(\n\t\t\tname: \"PbCore\",\n\t\t\ttargets: [\"RustXcframework\"]),"
+            ),
+            1,
+        );
+        std::fs::write(&package, patched).expect("write Package.swift");
     }
 
     println!("Swift package written to {}", out_dir.display());
