@@ -465,6 +465,132 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### 2026-12-10 (night 2) — Phases 1-5 implemented, the format list widened (Mac session, autonomous; owner asleep)
+
+Owner, before bed: widen the list (above, §1), build a test corpus, "work through all the phases".
+Commits: `2db27ad0` (formats + ABI), `ae7a6ece` (the shared core + the extension), `d3a2d70e`
+(STEP budget, launch timer, docs), `6816e32f` (bench, comic fix, gate script).
+
+**Formats (Phase 2 widened).** `pb-decode::preview` ids 5-10: QOI, PNM/PAM, farbfeld from bytes
+(header-checked against a 100 MP cap), `render_page` (a comic page only by a page extension: a
+`.scad` or model in an archive never reaches OpenSCAD or a model reader), `from_decoded`.
+`pb-app-core::file_preview` (new): CBZ via `ZipSource`, CBR via `RarSource` with a 192 MiB solid
+budget, the natural first page (`p2` before `p10`), AppleDouble litter skipped, passwords and a
+too-large cover refused (page 2 never stands in); the video poster through
+`ff_decode_video_poster_within` (3 s budget, not the app's 15 s) and `video_facts`, the Details
+panel's rows. ABI: `pb_preview_render_file`, `pb_preview_video_facts`/`pb_preview_text_free`.
+
+**Phase 1, the shared core.** `build-swift-host.sh`: `cargo rustc --crate-type cdylib` (install
+name `@rpath/libpb_mac_ffi.dylib`, rpath `@loader_path`, `-application_extension`), staged per
+kind, packaged by `create-package --lib` (which also adds `pb_preview.h` to the module and a
+`PbCore` product: the Rust library alone, for the extension). Guards (positive): both
+executables load the core and define no Rust symbols; the core exports the bridge and
+`pb_preview_*`; minos 14.0; the extension < 2 MB; FFmpeg in the core exactly for video builds.
+Ad-hoc signing inside-out in dev. `--static-core` builds the old layout (no extension).
+`bundle-ffmpeg-macos.sh` rewrites and audits the core (and audits the extension), refuses a GPL
+or nonfree FFmpeg. **Trap found and fixed:** under `set -o pipefail`, `tool | grep -q` fails when
+grep matches early (the tool dies on a closed pipe); it bit the new guards and also sat in the
+older rpath check (`! otool -l | grep | grep -q`, which could add a duplicate rpath). Outputs are
+captured first now.
+
+Same-commit A/B on the owner's Mac (M5 Ultra, macOS 27.2), 20 alternating launches each,
+disposable `HOME`:
+
+| | static | dylib |
+|---|---|---|
+| launch → core built (`PB_PERF launch->core`) p50 / p95 | 108.6 / 147.6 ms | 105.5 / 130.1 ms |
+| heap (Malloc small + large) | ~62 + 17 MB | ~60 + 17 MB |
+| installed / UDZO DMG (Homebrew FFmpeg, not bundled) | 53.7 / 22.84 MB | 51.5 / 23.40 MB |
+| app executable / core / extension | 50.4 MB / – / – | 6.0 / 41.8 / 0.23 MB |
+
+The display was asleep and the screen locked during the A/B, so **launch → first photo and the
+pump (missed refreshes while blazing) could not be measured**: the display link doesn't tick.
+`launch->core` is the part the dylib changes (dyld). Graphics memory (IOSurface, GPU) varied
+280 MB-1.1 GB run to run in both variants with the display asleep: not attributable, re-measure
+awake.
+
+**Phase 3, the extension** (`mac/Sources/BlazeQuickLook`, `mac/PbQuickLookPages`): as §4.4, plus
+videos answer with an HTML page (the poster as a `cid:poster` attachment, never a file, above the
+facts; CSP admits only the attachment), and a video AVFoundation can play (an MJPEG AVI) is handed
+back to Quick Look (`QLPreviewReply(fileURL:)`). The plist claims only what macOS shows nothing
+for, checked against `PreviewKind.table` by a test; the `dyn.` identifiers were computed with the
+dynamic-UTI encoding, verified against seven known values. `scripts/quicklook-dev-install.sh`
+installs a dev build as "Blaze QL Test.app" in `~/Applications` (own bundle ids, no document
+types, no update checks), so the owner's installed Blaze is untouched.
+
+**Verified on the owner's Mac (macOS 27.2, Bambu Studio's UTIs, IINA's `io.iina.mkv`):** all 51
+claimed corpus files through the extension with the expected codes (the RAR5 comics' made-up
+pages refused), screenshots checked: drawings, models, the new rasters, comics (natural sort,
+RAR4), `.scad`, video pages with poster and facts (two-track audio, SRT, HEVC 10-bit, HDR10, AV1,
+VP9, Xvid, WMV). Not seen by eye: WebM and WMV pages (`screencapture` can't capture those
+windows; the log shows code 0). No crashes.
+
+**Phase 4.** `pb-app-core/examples/preview_bench` (the extension's calls and sizes, best of 3):
+corpus (ours + malformed + limits) worst 261 ms (the 5.3 MB colour scan), every oversize input
+refused in < 7 ms, peak 345 MB; LibreDWG's 283 drawings DWG p50/p95/p99/max 2.6/6.5/28/72 ms,
+DXF 0.0/4.2/5.4/32 ms, peak 165 MB; video posters p95 18 ms (640x360 corpus clips). Limits kept
+(64 MiB, 3 M triangles, 100 MP, 2560x1600, posters 1600 px in 3 s). STEP now stops meshing at the
+cap (a budget shared by the parallel workers), the Phase 2 follow-up.
+
+**Phase 5.** `release-macos.sh`: signs the core, then the extension with its entitlements, then
+the app; audits every Mach-O after signing (load commands and rpaths, not a string search: the
+core rightly names `/opt/homebrew/bin/openscad`); `spctl` is a gate. CLAUDE.md, the
+cutting-a-release skill, CHANGELOG ("Quick Look on Mac") and THIRD-PARTY-NOTICES updated.
+
+**Privacy gate, the real extension (`scripts/quicklook-gate.sh`): pass on macOS 15.6.1.** The
+`--bundle-ffmpeg` release build in the VM's `/Applications`, run A (extension disabled, 12 copies
+renamed with `pgQ7basel`) against run D (enabled, the corpus's 12 `pgQ7corpus` files: `.scad`,
+MKV, WebM, AVI, WMV, CBZ, CBR, QOI, PAM, PNM, farbfeld, DXF), each through Space, the column
+view's preview pane, Gallery and Get Info. Run D: 42 renders, all code 0.
+- **The name token and the content token are in no changed file and not in the unified log.**
+- **The extension's own writes:** stderr, into `/dev/null`; and a **Metal shader cache** in its own
+  sandboxed cache folder (`…/C/ca.fullspec.BlazeViewer.QuickLook/com.apple.metal/`), made while it
+  decoded the first video poster (VideoToolbox). It holds compiled GPU code, the same for any
+  file, the kind Phase 0 accepted for QuickLookUIService's own cache; it says the extension once
+  decoded a video, not which. Its container holds only containermanagerd's metadata.
+- **Thumbnail cache:** still unreadable even to root; the trace shows `ThumbnailsAgent` only made
+  and removed its `dirty` marker (31 times), no data writes, as in Phase 0.
+- **Finder's `Cache.db`** (an URL cache) was created, empty: no cached responses.
+- **Owner decision needed — WebKit's Safe Browsing refresh.** One second after the first HTML
+  reply (the `.scad` page), Safari's Safe Browsing service began refreshing its lists (Google's and
+  Apple's blocklists, about 90 s of writes; none in run A, none in Phase 0, which had no HTML).
+  WebKit does this whenever it starts, for Apple's own HTML previews too. It sends no content and
+  no file name (our pages load nothing: CSP `default-src 'none'`), but it is a network fetch that
+  viewing a file set off. Avoiding it means drawing the `.scad` and video pages without WebKit (a
+  bitmap reply, or RTF); not changed overnight, the owner liked the `.scad` page as it is.
+- Also new in run D, Apple's own: `mediaanalysisd`'s Metal cache (image analysis of the image
+  previews), the icon cache. Unchanged: Spotlight, Get Info, the system log.
+
+**VM trap:** a snapshot taken by `prlctl snapshot` while the VM runs (`owner-state-2026-12-10`,
+22:08) would not restore at 22:35, twice: Virtualization.framework `VZErrorDomain Code=12`
+"failed to restore with error permission denied" (`parallels.log`). The VM was left **stopped**,
+still on the test branch (`ql-spike-demo` + the gate); the snapshot's files are intact (9.1 GB
+`.sav`). Owner: restore it from Parallels' snapshot manager; if that fails too, the disk can be
+kept by discarding the saved memory state.
+
+**`qlmanage` traps found tonight:** `-p` on any AVFoundation-playable video crashes it in AVKit
+(macOS 27.2), and after crashes it stops on "reopen windows" until answered; set
+`defaults write com.apple.quicklook.qlmanage ApplePersistenceIgnoreState -bool YES` while testing
+(and delete it after). A background `qlmanage` window's WebKit page goes blank ~4 s after loading
+(`markLayersVolatile`): capture HTML previews within ~2 s.
+
+**Findings, not bugs of this task:** a 5 s clip with a 2 s black lead-in gets a black poster, in
+Blaze too (`POSTER_DEEP_MIN` skips the deep seeks for short clips). Blaze's own archive view
+doesn't skip `__MACOSX/._*` entries either.
+
+**Not verified / owed:**
+- The owner on the physical console: Space, column view's preview pane, Gallery on the corpus
+  (`target/ql-corpus`, made by `scripts/ql-corpus.sh`), especially WebM and WMV pages.
+- Launch → first photo and the pump A/B with the display awake; the owner using the dylib build
+  as their daily copy before a release (plan Phase 1 exit).
+- A Developer ID + hardened-runtime build and notarization (keychain prompt possible), Quick
+  Look after a Sparkle upgrade, the privacy gate on macOS 27 (the VM is 15.6.1), Spotlight's
+  preview.
+- Memory while arrowing quickly through a folder in Finder.
+- **Cross-platform debt:** none. `pb-decode`/`pb-app-core` changes pass the Windows clippy
+  cross-check (`pb-app`, `x86_64-pc-windows-msvc`); `pb-mac-ffi`'s Cargo.toml is unchanged.
+- **Claimed:** nobody.
+
 ### 2026-12-10 — which of Blaze's formats Quick Look still can't show (Mac session, macOS 27.2)
 
 Owner asked which formats are left without a preview once macOS and our extension are combined,

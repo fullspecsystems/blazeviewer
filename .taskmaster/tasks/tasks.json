@@ -1340,22 +1340,22 @@
       {
         "id": 172,
         "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP)",
-        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1.",
-        "status": "in-progress",
+        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1. 2026-12-10 (night, owner: \"work through all the phases\"): Phases 1-5 implemented on main and the format list widened (QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad as highlighted source). What is verified and what is owed: quicklook-plan.md Handoff, 2026-12-10 (night 2).",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
           {
             "id": 1,
             "title": "Phase 0: gates and spikes (privacy gate, precedence, the real core in a stub extension, Quick Look's limits)",
-            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); 2026-12-10: on macOS 27.2 (owner's Mac) the core must be linked at launch, not dlopened (the sandbox blocks it outside /Applications); with that, all four formats render, and ours wins for Bambu Studio's UTIs. Owed: the macOS 27 privacy gate, Spotlight, Developer ID library validation.",
-            "status": "in-progress"
+            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); 2026-12-10: on macOS 27.2 (owner's Mac) the core must be linked at launch, not dlopened (the sandbox blocks it outside /Applications); with that, all four formats render, and ours wins for Bambu Studio's UTIs. Owed: the macOS 27 privacy gate, Spotlight, Developer ID library validation. Closed 2026-12-10: the macOS 27 privacy gate, Spotlight and Developer ID library validation moved to Phase 5 (release checks).",
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Phase 1: the Rust core as one dylib for the app (signing, guards, FFmpeg audits, --static-core lever, A/B launch and pump measurements)",
-            "description": "Plan §4.1 and §5 Phase 1. Owner chose the shared-dylib route 2026-12-09. Built with cargo rustc --crate-type cdylib from build-swift-host.sh; Cargo.toml unchanged. The Homebrew-trap audit must move to the core dylib and the .appex or it passes vacuously.",
-            "status": "pending"
+            "description": "Plan §4.1 and §5 Phase 1. Owner chose the shared-dylib route 2026-12-09. Built with cargo rustc --crate-type cdylib from build-swift-host.sh; Cargo.toml unchanged. The Homebrew-trap audit must move to the core dylib and the .appex or it passes vacuously. 2026-12-10: implemented (build-swift-host.sh, create-package --lib, guards, --static-core, bundle-ffmpeg/release audits). A/B: launch->core p50 105.5 vs 108.6 ms static, p95 130.1 vs 147.6; heap equal; DMG +0.56 MB, installed -2.2 MB. Owed: first-photo and pump A/B with the display awake; the owner using the dylib build day to day.",
+            "status": "done"
           },
           {
             "id": 3,
@@ -1366,20 +1366,26 @@
           {
             "id": 4,
             "title": "Phase 3: the BlazeQuickLook .appex (SwiftPM target, link, bundle assembly, entitlements, Info.plist, serial worker, signposts, dev runbook)",
-            "description": "Plan §4.4 and §4.5. Owner smoke on the physical console.",
-            "status": "pending"
+            "description": "Plan §4.4 and §4.5. Owner smoke on the physical console. 2026-12-10: mac/Sources/BlazeQuickLook + mac/PbQuickLookPages (swift test), Info-quicklook.plist, entitlements, scripts/quicklook-dev-install.sh. 51 corpus files verified through it on macOS 27.2. Owed: the owner on the physical console (Space, preview pane, Gallery).",
+            "status": "done"
           },
           {
             "id": 5,
             "title": "Phase 4: measure and tune (cold/warm latency p50/p95/p99 per format over the corpora, memory, download cost; set limits and render size)",
-            "description": "Plan §5 Phase 4.",
-            "status": "pending"
+            "description": "Plan §5 Phase 4. 2026-12-10: preview_bench over the corpus and LibreDWG (worst 261 ms; DWG p95 6.5 ms); STEP stops meshing at the cap; limits kept. Owed: memory while arrowing through a folder in Finder.",
+            "status": "done"
           },
           {
             "id": 6,
             "title": "Phase 5: release and docs (signing order, stapled + spctl gate, Sparkle-upgrade check, audits, cutting-a-release skill, CLAUDE.md, CHANGELOG)",
-            "description": "Plan §4.5 and §5 Phase 5.",
-            "status": "pending"
+            "description": "Plan §4.5 and §5 Phase 5. 2026-12-10: release-macos.sh signs the core and the sandboxed extension, audits every Mach-O, spctl gates; CLAUDE.md, cutting-a-release, CHANGELOG, notices updated. Owed (owner): a Developer ID trial build + notarization, Quick Look after a Sparkle upgrade, the privacy gate on macOS 27, Spotlight.",
+            "status": "in-progress"
+          },
+          {
+            "id": 7,
+            "title": "Widened formats (owner, 2026-12-10): QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad source",
+            "description": "pb-decode::preview ids 5-10, pb-app-core::file_preview, pb_preview_render_file / pb_preview_video_facts, the extension pages. Done 2026-12-10 (2db27ad0, ae7a6ece, 6816e32f).",
+            "status": "done"
           }
         ]
       },

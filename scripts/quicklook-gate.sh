@@ -9,6 +9,7 @@
 #   scripts/quicklook-gate.sh run     copy the corpus's privacy files (scripts/ql-corpus.sh) into
 #                                     the VM and run the gate: A, the extension disabled, on copies
 #                                     renamed with a baseline token; D, enabled, on the originals
+#                                     (GATE_RUNS=A or D for one; GATE_SKIP_FILES=1 keeps the files)
 #
 # The corpus files carry a name token (pgQ7corpus) and, where the format holds text, a content
 # token (the corpus README explains it); the content token is built from two halves here too.
@@ -57,7 +58,11 @@ end tell
 AS
 EOF
 }
-fetch() { printf 'cat %q\n' "$1" | root > "$2"; }
+fetch() {
+	local i
+	for i in 1 2 3; do printf 'cat %q\n' "$1" | root > "$2" 2>/dev/null && return 0; sleep 2; done
+	echo "warning: could not fetch $1" >&2
+}
 
 push() {
 	[[ -d "$APP/Contents/PlugIns/BlazeQuickLook.appex" ]] || { echo "error: no extension in $APP" >&2; exit 1; }
@@ -121,6 +126,9 @@ launchctl asuser 501 sudo -u test pluginkit -e $election -i $EXT_ID
 pkill -9 -f BlazeQuickLook 2>/dev/null; pkill -f QuickLookUIService 2>/dev/null; sleep 2
 date +"%Y-%m-%d %H:%M:%S" > /tmp/gate-$label.start
 touch /tmp/gate-$label.mark; sleep 1
+# A tracer left by an aborted run holds ktrace ("Resource busy") and keeps writing: stop it.
+pkill -x fs_usage 2>/dev/null; sleep 1
+rm -f /tmp/fsu-$label.txt
 ( fs_usage -w -f filesys > /tmp/fsu-$label.txt 2>&1 & echo \$! > /tmp/fsu-$label.pid )
 sleep 2
 EOF
@@ -153,6 +161,7 @@ close front Finder window"
 	sleep 30
 	root <<EOF
 kill \$(cat /tmp/fsu-$label.pid) 2>/dev/null; sleep 1
+head -c 200 /tmp/fsu-$label.txt | grep -aq 'ktrace_start' && echo "warning: fs_usage did not start" >&2
 # Every file changed since the marker, on the data-volume roots (in-place DB/WAL changes included).
 find /Users/test /private/var/folders /Library /private/var/db /private/tmp /Users/Shared -xdev -type f -newer /tmp/gate-$label.mark 2>/dev/null \
 	| grep -vE '^/private/tmp/(fsu-|gate-|qlspike|qlgate)|^/private/var/db/diagnostics|^/private/var/db/uuidtext' > /tmp/changed-$label.txt || true
@@ -161,7 +170,7 @@ wc -l < /tmp/changed-$label.txt
 : > /tmp/token-$label.txt
 while IFS= read -r f; do grep -l -a -F "$tok" "\$f" >> /tmp/token-$label.txt 2>/dev/null || true; done < /tmp/changed-$label.txt
 # Write-type operations from the trace, as "process  call  path".
-grep -E '(WrData|WrMeta| write | pwrite|writev|rename|unlink|mkdir|ftruncate|fsync|open +F=[0-9]+ +\([^)]*[WC])' /tmp/fsu-$label.txt \
+grep -a -E '(WrData|WrMeta| write | pwrite|writev|rename|unlink|mkdir|ftruncate|fsync|open +F=[0-9]+ +\([^)]*[WC])' /tmp/fsu-$label.txt \
 	| grep -vE 'fs_usage|/private/tmp/(fsu-|gate-|qlspike|qlgate)' > /tmp/writes-$label.txt || true
 # The token in the unified log for this run (redacted paths would not match).
 log show --start "\$(cat /tmp/gate-$label.start)" --style compact 2>/dev/null > /tmp/gatelog-$label.txt
@@ -189,13 +198,16 @@ case "$cmd" in
 	push) push ;;
 	run)
 		mkdir -p "$OUT"
-		files
-		echo "==> letting Spotlight and Finder settle"
-		sleep 30
+		RUNS="${GATE_RUNS:-AD}"
+		if [[ "${GATE_SKIP_FILES:-0}" != 1 ]]; then
+			files
+			echo "==> letting Spotlight and Finder settle"
+			sleep 30
+		fi
 		# shellcheck disable=SC2046
-		run "$BTOK" ignore A $(for f in $FILES; do echo "${f//$NTOK/$BTOK}"; done)
+		case "$RUNS" in *A*) run "$BTOK" ignore A $(for f in $FILES; do echo "${f//$NTOK/$BTOK}"; done) ;; esac
 		# shellcheck disable=SC2086
-		run "$NTOK" use D $FILES
+		case "$RUNS" in *D*) run "$NTOK" use D $FILES ;; esac
 		echo "==> the extension's log for run D (results only: format and code)"
 		root <<EOF > "$OUT/extension-log-D.txt"
 log show --start "\$(cat /tmp/gate-D.start)" --style compact --predicate 'subsystem == "ca.fullspec.BlazeViewer.QuickLook"' 2>/dev/null | grep -v '^Timestamp' | cut -c 24-
