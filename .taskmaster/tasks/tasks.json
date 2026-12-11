@@ -1348,7 +1348,7 @@
           {
             "id": 1,
             "title": "Phase 0: gates and spikes (privacy gate, precedence, the real core in a stub extension, Quick Look's limits)",
-            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); owed: macOS 27, Spotlight, Developer ID library validation.",
+            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); 2026-12-10: on macOS 27.2 (owner's Mac) the core must be linked at launch, not dlopened (the sandbox blocks it outside /Applications); with that, all four formats render, and ours wins for Bambu Studio's UTIs. Owed: the macOS 27 privacy gate, Spotlight, Developer ID library validation.",
             "status": "in-progress"
           },
           {

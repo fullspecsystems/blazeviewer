@@ -15,12 +15,22 @@ FRAMEWORKS=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--entitlements) ENT="$2"; shift 2 ;;
-		--frameworks) FRAMEWORKS="$2"; shift 2 ;;
+		--frameworks) FRAMEWORKS="$(cd "$2" && pwd)"; shift 2 ;;
 		*) echo "unknown arg: $1" >&2; exit 2 ;;
 	esac
 done
 
-swift build --package-path "$HERE" -c release
+swift build --package-path "$HERE" -c release --product QLSpikeHost
+# With the core, the extension links it at launch (weakly, so a core-less copy still runs): dyld
+# maps launch-time libraries before the App Sandbox starts, but a later dlopen of the container
+# app's Contents/Frameworks is blocked wherever the sandbox can't read the app, e.g. ~/Applications
+# on macOS 27 (2026-12-10).
+LINK=()
+if [[ -n "$FRAMEWORKS" ]]; then
+	LINK=(-Xlinker -weak_library -Xlinker "$FRAMEWORKS/libpb_mac_ffi.dylib"
+		-Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks)
+fi
+swift build --package-path "$HERE" -c release --product QLSpikePreview ${LINK[@]+"${LINK[@]}"}
 BIN="$(swift build --package-path "$HERE" -c release --show-bin-path)"
 
 OUT="$REPO/target/qlspike"

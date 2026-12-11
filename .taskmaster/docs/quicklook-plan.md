@@ -210,6 +210,12 @@ void            pb_preview_free(PbPreview *p);
   `-L`/`-l`. If SwiftPM's own `_main` alias conflicts with the `-e` entry, the extension gets its
   own link step in the build script (review). `build-swift-host.sh` already hand-assembles the app
   from a SwiftPM executable; the `.appex` is the same pattern.
+- **The core is linked at launch, never `dlopen`ed (measured 2026-12-10).** dyld maps launch-time
+  libraries before the App Sandbox starts; after that, the extension may read its own `.appex` but
+  not the rest of the container app. A `dlopen` of `Contents/Frameworks` worked from
+  `/Applications` (macOS 15, the VM) and failed from `~/Applications` (macOS 27.2: "file system
+  sandbox blocked open()"). The same goes for anything else the extension might want from the app
+  bundle at run time: no resources outside the `.appex`.
 - **Principal class:** `@objc(BlazeQuickLookPreviewProvider) final class PreviewProvider:
   QLPreviewProvider, QLPreviewingController`, and the plist names the literal runtime name
   `BlazeQuickLookPreviewProvider` (no module-qualified guessing).
@@ -432,6 +438,42 @@ verified by it (its PlugInKit query failed in the read-only sandbox): provider s
 preview persistence, notarization of the new bundle. Phase 0 is where those get answered.
 
 ## Handoff
+
+### 2026-12-10 — the owner's first run on macOS 27.2: every preview was the checkerboard
+
+The owner ran `install-local.sh` on their own Mac (macOS 27.2, Bambu Studio installed) and got the
+placeholder checkerboard for every file. **Cause:** the spike `dlopen`ed the core after launch,
+and the app was in `~/Applications`, where the sandbox blocks the extension from opening anything
+outside its `.appex` (dyld: "file system sandbox blocked open()"). The VM run had installed to
+`/Applications`, which the sandbox lets it read, so Phase 0's "the core loads in the extension"
+was true only there. **Correction to the 2026-12-09 entry:** the `dlopen` timings stand, but
+`dlopen` is not a load path the product can use (§4.4 now says so).
+
+**Fix (spike):** `build.sh --frameworks` weakly links the core into the extension with
+`-rpath @executable_path/../../../../Frameworks`, and `Core.swift` finds the ABI with
+`dlsym(RTLD_DEFAULT, …)`; a core-less build still runs (the checkerboard). `Core.swift` now logs
+dyld's reason on a failed load, with the bundle path shortened.
+
+**Verified on the owner's Mac (macOS 27.2), from `~/Applications`:** the ten public samples
+(`qlmanage -p`, a new process each), every one code 0:
+
+| file | render | drawn after process start |
+|---|---|---|
+| DWG ×3 | 10.0–14.4 ms | 106–110 ms |
+| DXF ×2 | 7.9–9.4 ms | 117–118 ms |
+| 3MF box / cube_gears / kinect_scan | 19.0 / 38.7 / 306.8 ms | 121 / 137 / 394 ms |
+| STEP box / cylinder | 11.0 / 42.1 ms | 141 / 143 ms |
+
+The core now loads before the first request, so its load time is inside "drawn after process
+start" rather than logged separately; Phase 4 measures that properly.
+
+**0.2 precedence on 27 with a slicer:** the samples type as `com.bambulab.3mf` and
+`com.bambulab.step` (Bambu Studio's UTIs, not Blaze's) and **still came to our extension** (the
+owner's checkerboard on a `.step` showed the same before the fix). DWG and DXF type as
+`com.autodesk.dwg` / `com.autodesk.dxf`.
+
+Still owed: the owner looking at the real previews (verified here through the log, not by eye);
+Spotlight; Developer ID + hardened runtime.
 
 ### 2026-12-09 (night) — Phase 0 in progress (Mac session, autonomous; owner asleep)
 

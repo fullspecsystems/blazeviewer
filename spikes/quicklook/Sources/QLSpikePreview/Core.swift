@@ -1,7 +1,7 @@
 // The real preview path for the spike (task #172 Phase 2 → 3): the Rust core's C ABI
-// (crates/pb-mac-ffi/include/pb_preview.h), loaded at run time from the container app's
-// Contents/Frameworks. The shipping extension links the core instead of dlopen-ing it; the
-// spike dlopens so it still builds and runs without the core (the placeholder pattern).
+// (crates/pb-mac-ffi/include/pb_preview.h), from the container app's Contents/Frameworks. It is
+// weakly linked and its symbols are looked up by name, so the spike still builds and runs without
+// the core (the placeholder pattern); the shipping extension links it the ordinary way.
 import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
@@ -18,6 +18,9 @@ private typealias SizeFn = @convention(c) (OpaquePointer?) -> UInt32
 private typealias FreeFn = @convention(c) (OpaquePointer?) -> Void
 
 struct PreviewFailure: Error { let code: Int32 }
+
+/// dlfcn.h's RTLD_DEFAULT, `((void *)-2)`: a cast macro, so Swift doesn't import it.
+let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
 
 /// One rendered preview, owning the Rust allocation until CoreGraphics lets go of it.
 final class OwnedPreview {
@@ -42,21 +45,21 @@ final class Core {
     private let worker = DispatchQueue(label: "ca.fullspec.qlspike.render")
 
     private init?() {
-        let path = Bundle.main.bundleURL
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Frameworks/libpb_mac_ffi.dylib").path
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        // The core is linked at launch, weakly (build.sh --frameworks): dyld maps it before the
+        // App Sandbox starts. A dlopen from here is too late wherever the sandbox can't read the
+        // container app: in ~/Applications on macOS 27 dyld reported "file system sandbox blocked
+        // open()" (2026-12-10), while /Applications happened to be readable.
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        func sym<T>(_ name: String, _: T.Type) -> T? {
+            dlsym(rtldDefault, name).map { unsafeBitCast($0, to: T.self) }
+        }
+        guard sym("pb_preview_render", RenderFn.self) != nil else {
+            log.error("core not linked: this build has no Contents/Frameworks/libpb_mac_ffi.dylib")
+            return nil
+        }
         // Before any reader runs: stray diagnostics (a reader's eprintln!) go nowhere.
         let devnull = open("/dev/null", O_WRONLY)
         if devnull >= 0 { dup2(devnull, STDERR_FILENO); close(devnull) }
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        guard let h = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
-            log.error("core dlopen failed")
-            return nil
-        }
-        func sym<T>(_ name: String, _: T.Type) -> T? {
-            dlsym(h, name).map { unsafeBitCast($0, to: T.self) }
-        }
         guard let initFn = sym("pb_preview_init", InitFn.self),
               let render = sym("pb_preview_render", RenderFn.self),
               let pixels = sym("pb_preview_pixels", PixelsFn.self),
@@ -70,7 +73,7 @@ final class Core {
         initFn()
         (self.render, self.pixels, self.width, self.height, self.free) = (render, pixels, width, height, free)
         let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
-        log.notice("core loaded in \(ms, format: .fixed(precision: 1), privacy: .public) ms")
+        log.notice("core linked at launch; bound and initialized in \(ms, format: .fixed(precision: 1), privacy: .public) ms")
     }
 
     /// The ABI's format id for a file's type, or nil if it isn't on the list.
