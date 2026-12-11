@@ -292,9 +292,12 @@ void            pb_preview_free(PbPreview *p);
     unwanted app (`lsregister -u`) instead, and confirm which binary actually ran (its PID's path).
   - `qlmanage -r` reloads Quick Look's list; it doesn't guarantee a cold extension. For cold
     timing, kill the extension process and confirm a new PID.
-  - `qlmanage -p <file>` previews from a shell (opens a window); `qlmanage -p -o <dir>` writes
-    the preview to `<dir>` without one, for visual regression on **synthetic** fixtures. It writes
-    by design, so it stays out of every privacy run.
+  - `qlmanage -p <file>` previews from a shell (opens a window). **Not `qlmanage -p -o <dir>`**
+    (measured 2026-12-10, macOS 27.2): it never runs an app extension. For a file our extension
+    handles, `qlmanage` itself crashed in ExtensionFoundation (`key cannot be nil`) and showed the
+    owner a crash report; for files macOS handles it only writes a `Preview.url` pointing at the
+    file, whether or not the built-in viewer can show it. Visual regression = `qlmanage -p` plus a
+    capture of that one window (`screencapture -l <window id>`).
   - **Never `qlmanage -t`**: the thumbnail path writes the persistent cache.
 
 ### 4.6 Privacy
@@ -392,7 +395,7 @@ Sparkle-upgrade check, before the real release.
 | `pb-decode::preview` (all platforms) | dispatch, limits per reader, fit, normalization, corrupt input, fixed errors, no-trace |
 | C ABI | null/zero-length, null `*out` on error, free-after-error, panic containment, delayed-draw ownership |
 | Build guards | `LC_LOAD_DYLIB` of the core in both executables; expected exports; no Rust symbols in either Swift executable; `.appex` executable < 2 MB; every `Contents/Frameworks` item named; FFmpeg provenance + no-GPL configure string; FFmpeg present/absent per build kind; no `/opt/homebrew` anywhere in a release |
-| Extension | Phase 0/4 protocols; `qlmanage -p -o` visual regression on synthetic fixtures |
+| Extension | Phase 0/4 protocols; visual regression on synthetic fixtures (`qlmanage -p` + a window capture, §4.5) |
 | Privacy | the Phase 0.1 protocol, re-run as a release checklist item |
 
 ## 7. Risks
@@ -453,6 +456,34 @@ verified by it (its PlugInKit query failed in the read-only sandbox): provider s
 preview persistence, notarization of the new bundle. Phase 0 is where those get answered.
 
 ## Handoff
+
+### 2026-12-10 — which of Blaze's formats Quick Look still can't show (Mac session, macOS 27.2)
+
+Owner asked which formats are left without a preview once macOS and our extension are combined,
+and what else the extension could take. Method: a sample of every `is_supported_extension`,
+`VideoContainer` and `archive_kind` extension (synthetic, `ffmpeg`/ImageMagick/archivers; no RAW
+samples), checked three ways: a `qlmanage -p` window capture per file, Image I/O and AVFoundation
+decoding each sample directly, and `qlmanage -m` / `pluginkit` for who claims each type.
+
+| Shown by | Formats |
+|---|---|
+| macOS (Image I/O) | JPEG, PNG, GIF, BMP/DIB, TIFF, WebP, TGA, PBM/PGM/PPM, HDR, EXR, DDS, JXL, PSD, AVIF, HEIC, ICO; camera RAW by type (ARW, NEF, CR2, CR3, DNG, RAF, RW2, SRW, PEF, RAW; ORF's type isn't on Image I/O's list, untested) |
+| macOS (web previewer) | SVG (`Web.qlgenerator` claims `public.svg-image`); SVGZ has the same type, not looked at |
+| macOS (AVFoundation player) | MP4, M4V, MOV, QT, MPEG-1/2 (`.mpg`/`.mpeg`), MTS/M2TS, 3GP/3G2, MJPEG AVI |
+| macOS (3D) | STL, OBJ |
+| our extension | DWG, DXF, 3MF, STEP/STP; `.scad` as source |
+| **nobody (the generic card)** | **MKV, WebM, WMV/ASF, Xvid/DivX AVI; QOI, farbfeld, PNM, PAM** (Image I/O decodes PNM and PAM by content, but their extensions have only dynamic types, so Quick Look never asks it); **ZIP, CBZ, 7z, RAR, CBR, the tar family** |
+
+**Two more `qlmanage` traps (macOS 27.2):** every AVFoundation-playable video crashed `qlmanage
+-p` in AVKit (`-[AVPlayerItem setHighlightedTimeRanges:]`, 11 crash reports, crash notices on
+the owner's screen), and after those crashes each launch stopped on "unexpectedly quit while
+reopening windows" until answered. Finder's Quick Look is a different process and was
+unaffected. So: never `qlmanage -p` a video; decode-check videos with AVFoundation instead.
+
+**Candidates offered to the owner, none decided:** a poster frame plus Blaze's media details for
+MKV/WebM/AVI/WMV (the core already makes posters with FFmpeg); the first page of CBZ/CBR (§9);
+QOI/PNM/PAM/farbfeld through the core (trivial, rare); a contents list for archives. Not
+offered: video playback in Quick Look.
 
 ### 2026-12-10 — `.scad` shown as highlighted source (Mac session)
 
