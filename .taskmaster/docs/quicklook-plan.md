@@ -465,6 +465,36 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### 2026-12-11 — the VM has a new base, the owner is trying the corpus (Mac session)
+
+**The VM's snapshots changed (owner, 00:31-00:49).** Restoring `owner-state-2026-12-10` from the
+Parallels app worked, so only `prlctl`'s restores of a running snapshot failed (the VM trap
+below). The owner then switched to `clean` and updated it to macOS 15.8.3. That release carries
+time zone data 2026f, so the VM shows Alberta's permanent UTC-6 ("CST -0600"); 15.6.1 had 2024a
+and ran an hour slow. `test` now logs in automatically, and prltoolsd may drive Finder (the
+gate's one consent, granted). Saved **stopped** as **`clean-15.8.3`**, which is now the base for
+every VM test: no dev tools, no Homebrew, Safari only. The owner deleted `pre-ql-gate` and
+`owner-state-2026-12-10`; `clean` (15.6.1) and `ql-spike-demo` remain. Because the snapshot is
+stopped, re-running the gate is unattended now: switch to `clean-15.8.3`, start the VM, wait for
+the `test` console session, `scripts/quicklook-gate.sh push`, `run`, then switch back to
+`clean-15.8.3` to discard the run.
+
+**Corpus finding (owner):** `ours/comic-rar5-solid.cbr` shows no page. That's by design (README
+row: "refused"), but a bad design: both RAR5 comics are pb-source test fixtures whose members
+carry picture names over made-up bytes, so nothing in them can be drawn and they read as
+failures. Solid RAR works: `quicklook_bench` on the RAR4 solid fixture renamed to `.cbr` finds
+`gradient.bmp` (0.9 ms), and the RAR5 decompressor is checked byte-exact by pb-source's tests.
+Owed: real-picture RAR5 comics (solid and not) need a RAR writer (WinRAR on Windows, or RARLAB's
+`rar` here, the owner's call). Move the two fixture copies out of `ours/` and add the RAR4 solid
+comic in the same change, after the owner has finished going through the corpus.
+
+**Trap:** launching a scratch copy of the app registers it with Launch Services, and its
+`BlazeQuickLook.appex` with pluginkit, where it competes with the installed test copy. A copy
+that dies in dyld also leaves a "cannot be opened" dialog on the owner's screen (23:00, the
+re-sign test). After any scratch app test: `pluginkit -r <appex>`, `lsregister -u <app>`, delete
+it, and check `pluginkit -mAvvv -p com.apple.quicklook.preview | grep Path` shows only the test
+copy. Cleaned up on 2026-12-11.
+
 ### 2026-12-10 (night 3) — Codex review of the night's work (gpt-6.2-astra, xhigh), all but one fixed
 
 Verdict was "hold the release" on two blockers. Each finding was checked against the code
