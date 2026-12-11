@@ -331,6 +331,30 @@ port it.
 
 ## Handoff
 
+### 2026-12-11 — 0.7.0 on Windows: tipping, the 1:1 hand-off, lighting (Windows session, recorded by the Mac session)
+
+The Windows session's results for the runtime checks the two 2026-12-09 entries below asked
+for, sent across and written up here while it kept off `main` during the release.
+
+- **Verified (Windows 11 x64, RTX 5090, DX12; release build of v0.7.0 `41c79c6c` with the ship
+  features; the owner on screen):**
+  - Alt+drag up or down tips the model, "just like the mac".
+  - After an Alt+drag the next keys still reach the viewer: the menu bar doesn't take focus.
+    That answers the 2026-11-26 ⚠ (Alt pressed and released activating the menu bar) for this
+    gesture; no need for Ctrl+drag on Windows.
+  - A tipped model is lit properly, underside included, so the appended `sky` uniform lines up
+    on DX12.
+  - Turning an STL from a 1:1 still (`0`) doesn't jump, and turning from Fit is unchanged. The
+    owner first saw a jump, but in an old 0.6.0 copy without the fix; 0.7.0 doesn't.
+  - Code read (Windows session): `gpu.rs` passes `content_top_inset` to `mesh.draw`, so the
+    mesh is drawn in the same box below the top inset that the core's `live_viewport` and the
+    still's placement use.
+- **Not verified:** turning from a zoomed, panned, Crop-to-Fill or rotated still on Windows
+  (only 1:1 was tried; the same `frame_as_shown` path, covered by the core tests); a `.dwg` on
+  Windows (no sample to hand), so the 2026-12-03 entry's Windows line stays open; Linux.
+- **Cross-platform debt:** struck from Windows' side — the Windows lines of the two 2026-12-09
+  entries below. Still owed: DWG at runtime on Windows (2026-12-03 entry).
+
 ### 2026-12-09 (latest) — Option+up/down tips the model itself (Mac session)
 
 - **Owner report:** with one-finger drags (so not stray trackpad twists, which they ruled out)
@@ -355,8 +379,9 @@ port it.
   pixel for pixel, and fails if the sky or key light isn't turned back), pb-render on Metal (the
   sky comes from the frame), pb-app-core (vertical Option+drag tips, keeps going, never thrown,
   Fit restores), all suites, clippy, Windows clippy cross-check.
-- **Not verified:** in the running app by me (the owner tries it); Windows at runtime, where
-  Alt+drag may also leave the menu bar focused (the 2026-11-26 ⚠ still applies).
+- **Not verified:** in the running app by me (the owner tries it); ~~Windows at runtime, where
+  Alt+drag may also leave the menu bar focused (the 2026-11-26 ⚠ still applies)~~ — passed on
+  Windows in 0.7.0, menu bar untouched (2026-12-11 entry).
 - **Owner, after trying it:** "This seems to be a good enhancement." Lighting stays fixed to the
   viewpoint for turns and tips alike (offered world-fixed lights; declined): "the point of
   this isn't to provide a realistic VR experience, but to examine a model". Don't re-offer.
@@ -385,9 +410,11 @@ port it.
   reproduced the owner's state (the still at 1:1, clearly smaller than Fit), but the turn that
   followed never reached the copy (a stray key opened Export mode instead; the copy was killed),
   so the hand-off itself was not seen live.
-- **Not verified:** the turn from a 1:1 still in the running app (the owner can try it in the
-  next build: `0`, then drag); Windows and Linux at runtime (shared core code, the winit shell
-  gets it without changes).
+- **Not verified:** ~~the turn from a 1:1 still in the running app (the owner can try it in the
+  next build: `0`, then drag)~~ — the owner tried it on the Mac the same day ("Fantastic, it
+  works"); ~~Windows~~ (1:1 passed in 0.7.0, 2026-12-11 entry; zoomed or rotated stills not
+  tried there) and Linux at runtime (shared core code, the winit shell gets it without
+  changes).
 
 ### 2026-12-09 — .scad in Open With; what Alternate rank really guarantees (Mac session)
 
