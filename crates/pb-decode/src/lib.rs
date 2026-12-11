@@ -221,7 +221,7 @@ pub use ffmpeg::details::{ff_probe_video_details, ff_probe_video_input};
 #[cfg(feature = "ffvideo")]
 pub use ffmpeg::frame_at::ff_decode_frame_at;
 #[cfg(feature = "ffvideo")]
-pub use ffmpeg::poster::ff_decode_video_poster;
+pub use ffmpeg::poster::{ff_decode_video_poster, ff_decode_video_poster_within};
 #[cfg(feature = "ffvideo")]
 pub use ffmpeg::video_producer::run_ff_video_producer;
 // The demux-only compressed packet source (video-overhaul Phase 3): feeds the

@@ -13,7 +13,10 @@
 //! - **One output shape**: premultiplied sRGB RGBA8, whatever the reader returned.
 //! - **Fixed, content-free errors**: no reader text leaves this module.
 //!
-//! Bytes in, pixels out: no filesystem, no logging, no global state.
+//! Bytes in, pixels out: no filesystem, no logging, no global state. The formats read from a
+//! path instead (comics and videos: too big to read whole, and random access is the point) are
+//! drawn by `pb_app_core::file_preview`, which reaches the archive and video readers and hands
+//! each page or poster back here, to [`render_page`] or [`from_decoded`].
 
 use pb_mesh::{Limits, ModelFormat};
 
@@ -27,18 +30,44 @@ pub enum PreviewFormat {
     Dwg = 2,
     ThreeMf = 3,
     Step = 4,
+    /// The Quite OK Image format.
+    Qoi = 5,
+    /// Netpbm: PBM, PGM, PPM (ASCII or binary) and PAM.
+    Pnm = 6,
+    Farbfeld = 7,
+    /// A comic book ZIP (`.cbz`): its first page. Read from a path.
+    ComicZip = 8,
+    /// A comic book RAR (`.cbr`): its first page. Read from a path.
+    ComicRar = 9,
+    /// A video's poster frame (MKV, WebM, AVI, WMV…). Read from a path.
+    Video = 10,
 }
 
 impl PreviewFormat {
     /// The format an ABI id names, or `None` for anything off the list.
     pub fn from_id(id: u32) -> Option<PreviewFormat> {
-        match id {
-            1 => Some(PreviewFormat::Dxf),
-            2 => Some(PreviewFormat::Dwg),
-            3 => Some(PreviewFormat::ThreeMf),
-            4 => Some(PreviewFormat::Step),
-            _ => None,
-        }
+        Some(match id {
+            1 => PreviewFormat::Dxf,
+            2 => PreviewFormat::Dwg,
+            3 => PreviewFormat::ThreeMf,
+            4 => PreviewFormat::Step,
+            5 => PreviewFormat::Qoi,
+            6 => PreviewFormat::Pnm,
+            7 => PreviewFormat::Farbfeld,
+            8 => PreviewFormat::ComicZip,
+            9 => PreviewFormat::ComicRar,
+            10 => PreviewFormat::Video,
+            _ => return None,
+        })
+    }
+
+    /// Whether the format is drawn from a path (`pb_app_core::file_preview`) rather than from
+    /// the whole file's bytes ([`render`]).
+    pub fn reads_from_path(self) -> bool {
+        matches!(
+            self,
+            PreviewFormat::ComicZip | PreviewFormat::ComicRar | PreviewFormat::Video
+        )
     }
 }
 
@@ -54,6 +83,9 @@ pub struct PreviewLimits {
     pub mesh: Limits,
     /// The most a DWG may decompress to while it is read.
     pub dwg_max_inflate: usize,
+    /// The largest raster decoded at all, in pixels, checked from the header before decoding
+    /// (a 20000 x 20000 PBM is 2.5 KB of 1-bit data and 1.6 GB as RGBA).
+    pub max_pixels: u64,
 }
 
 impl PreviewLimits {
@@ -70,6 +102,7 @@ impl PreviewLimits {
                 max_parts: 512,
             },
             dwg_max_inflate: 256 << 20,
+            max_pixels: 100_000_000,
         }
     }
 }
@@ -94,7 +127,8 @@ pub enum PreviewError {
     Empty,
 }
 
-/// Draw `bytes`, a file of `format`, to fit inside the limits' box.
+/// Draw `bytes`, a file of `format`, to fit inside the limits' box. The path-read formats
+/// ([`PreviewFormat::reads_from_path`]) are `Unreadable` here.
 pub fn render(
     format: PreviewFormat,
     bytes: &[u8],
@@ -106,10 +140,23 @@ pub fn render(
     if bytes.is_empty() {
         return Err(PreviewError::Unreadable);
     }
-    let fit = FitBox {
-        max_width: limits.max_width.max(1),
-        max_height: limits.max_height.max(1),
+    let fit = fit_of(limits);
+    let raster = match format {
+        PreviewFormat::Qoi => Some(image::ImageFormat::Qoi),
+        PreviewFormat::Pnm => Some(image::ImageFormat::Pnm),
+        PreviewFormat::Farbfeld => Some(image::ImageFormat::Farbfeld),
+        _ => None,
     };
+    if let Some(fmt) = raster {
+        check_pixels(header_dims(bytes, Some(fmt)), limits)?;
+        let img =
+            crate::catch_panics(|| crate::image_backend::decode_format(bytes, fmt, Some(fit)))
+                .map_err(classify)?;
+        return normalize(img, fit).ok_or(PreviewError::Unreadable);
+    }
+    if format.reads_from_path() {
+        return Err(PreviewError::Unreadable);
+    }
     let req = DecodeRequest {
         bytes,
         fit: Some(fit),
@@ -124,9 +171,93 @@ pub fn render(
             model::decode_model_with(ModelFormat::ThreeMf, &req, &limits.mesh)
         }
         PreviewFormat::Step => model::decode_model_with(ModelFormat::Step, &req, &limits.mesh),
+        // Handled above.
+        PreviewFormat::Qoi
+        | PreviewFormat::Pnm
+        | PreviewFormat::Farbfeld
+        | PreviewFormat::ComicZip
+        | PreviewFormat::ComicRar
+        | PreviewFormat::Video => Err(DecodeError::Unsupported),
     })
     .map_err(classify)?;
     normalize(img, fit).ok_or(PreviewError::Unreadable)
+}
+
+/// The extensions a comic page may have. Anything else in the archive (text, `.scad`, a model,
+/// a nested archive) is never a page, so it never reaches a reader this module doesn't allow.
+const PAGE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "jxl", "avif",
+    "heic", "heif",
+];
+
+/// Whether an archive entry's extension (no dot, any case) can be a comic page.
+pub fn is_page_extension(ext: &str) -> bool {
+    PAGE_EXTENSIONS.iter().any(|p| p.eq_ignore_ascii_case(ext))
+}
+
+/// Draw one comic page: `bytes` of an archive entry called `name`, which must have a page
+/// extension ([`is_page_extension`]).
+pub fn render_page(
+    name: &str,
+    bytes: &[u8],
+    limits: &PreviewLimits,
+) -> Result<PreviewImage, PreviewError> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    if !is_page_extension(ext) {
+        return Err(PreviewError::Unreadable);
+    }
+    if bytes.len() > limits.max_input_bytes {
+        return Err(PreviewError::TooLarge);
+    }
+    if bytes.is_empty() {
+        return Err(PreviewError::Unreadable);
+    }
+    check_pixels(header_dims(bytes, None), limits)?;
+    let fit = fit_of(limits);
+    // Past the extension routes (RAW, SVG, DXF, OpenSCAD, models), none of which a page
+    // extension reaches, to the image decoders' content sniff.
+    let img = crate::decode_named_bytes(name, bytes, Some(fit), false).map_err(classify)?;
+    normalize(img, fit).ok_or(PreviewError::Unreadable)
+}
+
+/// A decoded still from another reader (a video's poster frame), normalized like the rest.
+pub fn from_decoded(
+    img: DecodedImage,
+    limits: &PreviewLimits,
+) -> Result<PreviewImage, PreviewError> {
+    normalize(img, fit_of(limits)).ok_or(PreviewError::Unreadable)
+}
+
+/// The fixed error for a reader's error, for callers outside this module.
+pub fn error_for(e: DecodeError) -> PreviewError {
+    classify(e)
+}
+
+fn fit_of(limits: &PreviewLimits) -> FitBox {
+    FitBox {
+        max_width: limits.max_width.max(1),
+        max_height: limits.max_height.max(1),
+    }
+}
+
+/// A raster's size from its header, when the `image` crate knows the format (`None` guesses).
+fn header_dims(bytes: &[u8], fmt: Option<image::ImageFormat>) -> Option<(u32, u32)> {
+    let cursor = std::io::Cursor::new(bytes);
+    let reader = match fmt {
+        Some(f) => image::ImageReader::with_format(cursor, f),
+        None => image::ImageReader::new(cursor).with_guessed_format().ok()?,
+    };
+    reader.into_dimensions().ok()
+}
+
+/// Refuse a raster over the pixel cap. An unknown size passes: the decoder's own checks apply.
+fn check_pixels(dims: Option<(u32, u32)>, limits: &PreviewLimits) -> Result<(), PreviewError> {
+    match dims {
+        Some((w, h)) if u64::from(w) * u64::from(h) > limits.max_pixels => {
+            Err(PreviewError::TooLarge)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The fixed error a reader's error becomes. The readers' own text never leaves this module.
@@ -261,13 +392,148 @@ mod tests {
             (2, PreviewFormat::Dwg),
             (3, PreviewFormat::ThreeMf),
             (4, PreviewFormat::Step),
+            (5, PreviewFormat::Qoi),
+            (6, PreviewFormat::Pnm),
+            (7, PreviewFormat::Farbfeld),
+            (8, PreviewFormat::ComicZip),
+            (9, PreviewFormat::ComicRar),
+            (10, PreviewFormat::Video),
         ] {
             assert_eq!(PreviewFormat::from_id(id), Some(f));
             assert_eq!(f as u32, id);
         }
-        for id in [0, 5, 6, u32::MAX] {
+        for id in [0, 11, 12, u32::MAX] {
             assert_eq!(PreviewFormat::from_id(id), None);
         }
+    }
+
+    /// A 4 x 3 picture, opaque red except one half-transparent green pixel, in `fmt`.
+    fn raster(fmt: image::ImageFormat) -> Vec<u8> {
+        if fmt == image::ImageFormat::Farbfeld {
+            // farbfeld is 16-bit big-endian RGBA after a 16-byte header; the encoder takes no
+            // RGBA8, so write it by hand.
+            let mut out = b"farbfeld".to_vec();
+            out.extend_from_slice(&4u32.to_be_bytes());
+            out.extend_from_slice(&3u32.to_be_bytes());
+            for i in 0..12 {
+                let px: [u16; 4] = if i == 5 {
+                    [0, 0xFFFF, 0, 0x8080]
+                } else {
+                    [0xFFFF, 0, 0, 0xFFFF]
+                };
+                px.iter()
+                    .for_each(|c| out.extend_from_slice(&c.to_be_bytes()));
+            }
+            return out;
+        }
+        let mut img = image::RgbaImage::from_pixel(4, 3, image::Rgba([255, 0, 0, 255]));
+        img.put_pixel(1, 1, image::Rgba([0, 255, 0, 128]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut out, fmt)
+            .expect("encodes");
+        out.into_inner()
+    }
+
+    #[test]
+    fn qoi_pnm_and_farbfeld_render_premultiplied() {
+        for (f, fmt) in [
+            (PreviewFormat::Qoi, image::ImageFormat::Qoi),
+            (PreviewFormat::Farbfeld, image::ImageFormat::Farbfeld),
+        ] {
+            let img = render(f, &raster(fmt), &limits(64, 64)).expect("renders");
+            assert_well_formed(&img, 64, 64);
+            assert_eq!(&img.rgba[..4], &[255, 0, 0, 255], "{f:?}: red corner");
+            assert!(
+                img.rgba.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255),
+                "{f:?}: the half-transparent pixel survives"
+            );
+        }
+        // PNM: binary PPM from the encoder, plus hand-written ASCII PBM and an RGBA PAM.
+        let ppm = {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+                3,
+                2,
+                image::Rgb([0, 0, 255]),
+            ))
+            .write_to(&mut out, image::ImageFormat::Pnm)
+            .unwrap();
+            out.into_inner()
+        };
+        let pbm = b"P1\n2 2\n1 0\n0 1\n".to_vec();
+        let mut pam =
+            b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();
+        pam.extend_from_slice(&[10, 20, 30, 255, 200, 100, 0, 0]);
+        for bytes in [ppm, pbm, pam] {
+            let img = render(PreviewFormat::Pnm, &bytes, &limits(64, 64)).expect("renders");
+            assert_well_formed(&img, 64, 64);
+        }
+    }
+
+    #[test]
+    fn a_huge_raster_is_refused_from_its_header() {
+        // 20000 x 20000 at one bit per pixel: tiny on disk, 1.6 GB decoded. No data needed.
+        let pbm = b"P4\n20000 20000\n".to_vec();
+        assert_eq!(
+            render(PreviewFormat::Pnm, &pbm, &limits(64, 64)),
+            Err(PreviewError::TooLarge)
+        );
+        let mut l = limits(64, 64);
+        l.max_pixels = 11;
+        assert_eq!(
+            render(PreviewFormat::Qoi, &raster(image::ImageFormat::Qoi), &l),
+            Err(PreviewError::TooLarge),
+            "4 x 3 is over an 11-pixel cap"
+        );
+    }
+
+    #[test]
+    fn path_formats_are_not_read_from_bytes() {
+        for f in [
+            PreviewFormat::ComicZip,
+            PreviewFormat::ComicRar,
+            PreviewFormat::Video,
+        ] {
+            assert!(f.reads_from_path());
+            assert_eq!(
+                render(f, &raster(image::ImageFormat::Png), &limits(64, 64)),
+                Err(PreviewError::Unreadable)
+            );
+        }
+        assert!(!PreviewFormat::Qoi.reads_from_path());
+    }
+
+    #[test]
+    fn a_comic_page_renders_by_its_extension_and_nothing_else_does() {
+        let png = raster(image::ImageFormat::Png);
+        let img = render_page("issue/01.PNG", &png, &limits(64, 64)).expect("a page");
+        assert_well_formed(&img, 64, 64);
+        // Never a page, whatever the bytes: the OpenSCAD runner, models and text stay out.
+        for name in ["design.scad", "part.stl", "notes.txt", "noext", "inner.cbz"] {
+            assert_eq!(
+                render_page(name, &png, &limits(64, 64)),
+                Err(PreviewError::Unreadable),
+                "{name}"
+            );
+        }
+        assert!(is_page_extension("JPG") && is_page_extension("webp"));
+        assert!(!is_page_extension("scad") && !is_page_extension(""));
+    }
+
+    #[test]
+    fn a_comic_page_obeys_the_caps() {
+        let png = raster(image::ImageFormat::Png);
+        let mut l = limits(64, 64);
+        l.max_pixels = 11;
+        assert_eq!(render_page("p.png", &png, &l), Err(PreviewError::TooLarge));
+        let mut l = limits(64, 64);
+        l.max_input_bytes = 8;
+        assert_eq!(render_page("p.png", &png, &l), Err(PreviewError::TooLarge));
+        assert_eq!(
+            render_page("p.jpg", b"not a jpeg", &limits(64, 64)),
+            Err(PreviewError::Unreadable)
+        );
     }
 
     #[test]

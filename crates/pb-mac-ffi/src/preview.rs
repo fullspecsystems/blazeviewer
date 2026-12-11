@@ -7,8 +7,12 @@
 //! body runs under `catch_unwind`, because unwinding out of an `extern "C"` function aborts.
 //! Errors are fixed codes: no reader text crosses this boundary.
 
+use std::ffi::{c_char, CStr, CString};
+use std::os::unix::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 
+use pb_app_core::file_preview::{self, FactRow};
 use pb_decode::preview::{render, PreviewError, PreviewFormat, PreviewImage, PreviewLimits};
 
 pub const PB_PREVIEW_OK: i32 = 0;
@@ -29,8 +33,9 @@ pub extern "C" fn pb_preview_init() {
     let _ = catch_unwind(|| std::panic::set_hook(Box::new(|_| {})));
 }
 
-/// Draw `len` bytes of a file of `format` (1 DXF, 2 DWG, 3 3MF, 4 STEP) to fit `max_w` x `max_h`
-/// pixels. On `PB_PREVIEW_OK`, `*out` owns the result.
+/// Draw `len` bytes of a file of `format` (1 DXF, 2 DWG, 3 3MF, 4 STEP, 5 QOI, 6 PNM, 7 farbfeld)
+/// to fit `max_w` x `max_h` pixels. On `PB_PREVIEW_OK`, `*out` owns the result. A path-read
+/// format (8 CBZ, 9 CBR, 10 video) is a bad argument here: see [`pb_preview_render_file`].
 ///
 /// # Safety
 /// `bytes` must point to `len` readable bytes, and `out` to writable storage for one pointer.
@@ -54,12 +59,73 @@ pub unsafe extern "C" fn pb_preview_render(
     let Some(format) = PreviewFormat::from_id(format) else {
         return PB_PREVIEW_UNSUPPORTED;
     };
+    if format.reads_from_path() {
+        return PB_PREVIEW_BAD_ARGUMENT;
+    }
     // SAFETY: non-null, and by contract `len` readable bytes that outlive this call.
     let input = unsafe { std::slice::from_raw_parts(bytes, len) };
     let limits = PreviewLimits::for_size(max_w, max_h);
-    match catch_unwind(AssertUnwindSafe(|| render(format, input, &limits))) {
+    // SAFETY: `out` as above.
+    unsafe {
+        finish(
+            catch_unwind(AssertUnwindSafe(|| render(format, input, &limits))),
+            out,
+        )
+    }
+}
+
+/// Draw the file at `path` (NUL-terminated, as the file system spells it) of a path-read
+/// `format` (8 CBZ, 9 CBR, 10 video poster) to fit `max_w` x `max_h` pixels. Archives are read
+/// entry by entry in RAM and a video only as far as its poster; nothing is written. On
+/// `PB_PREVIEW_OK`, `*out` owns the result.
+///
+/// # Safety
+/// `path` must be null or a NUL-terminated string, and `out` writable storage for one pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pb_preview_render_file(
+    format: u32,
+    path: *const c_char,
+    max_w: u32,
+    max_h: u32,
+    out: *mut *mut PbPreview,
+) -> i32 {
+    if out.is_null() {
+        return PB_PREVIEW_BAD_ARGUMENT;
+    }
+    // SAFETY: `out` is non-null and, by contract, writable.
+    unsafe { *out = std::ptr::null_mut() };
+    // SAFETY: by contract, null or NUL-terminated.
+    let Some(path) = (unsafe { path_arg(path) }) else {
+        return PB_PREVIEW_BAD_ARGUMENT;
+    };
+    if max_w == 0 || max_h == 0 {
+        return PB_PREVIEW_BAD_ARGUMENT;
+    }
+    let Some(format) = PreviewFormat::from_id(format) else {
+        return PB_PREVIEW_UNSUPPORTED;
+    };
+    if !format.reads_from_path() {
+        return PB_PREVIEW_BAD_ARGUMENT;
+    }
+    let limits = PreviewLimits::for_size(max_w, max_h);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        file_preview::render_file(format, path, &limits)
+    }));
+    // SAFETY: `out` as above.
+    unsafe { finish(result, out) }
+}
+
+/// A render's outcome as a code, handing a success to `*out`.
+///
+/// # Safety
+/// `out` must be non-null and writable.
+unsafe fn finish(
+    result: std::thread::Result<Result<PreviewImage, PreviewError>>,
+    out: *mut *mut PbPreview,
+) -> i32 {
+    match result {
         Ok(Ok(img)) => {
-            // SAFETY: as above.
+            // SAFETY: by this function's contract.
             unsafe { *out = Box::into_raw(Box::new(PbPreview(img))) };
             PB_PREVIEW_OK
         }
@@ -67,6 +133,67 @@ pub unsafe extern "C" fn pb_preview_render(
         Ok(Err(PreviewError::Empty)) => PB_PREVIEW_EMPTY,
         Ok(Err(PreviewError::Unreadable)) | Err(_) => PB_PREVIEW_UNREADABLE,
     }
+}
+
+/// A C path argument as a `Path`: null and empty are `None`.
+///
+/// # Safety
+/// `path` must be null or a NUL-terminated string that outlives the returned borrow.
+unsafe fn path_arg<'a>(path: *const c_char) -> Option<&'a Path> {
+    if path.is_null() {
+        return None;
+    }
+    // SAFETY: by contract, NUL-terminated and live.
+    let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
+    (!bytes.is_empty()).then(|| Path::new(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+/// The facts a video preview shows beside its poster, as text: one line per row, `H\t<heading>`
+/// or `P\t<label>\t<value>`, UTF-8. Control characters inside a row (a track title with a tab
+/// or a line break) become spaces. Free the result with [`pb_preview_text_free`]. Null for a
+/// null or empty path; an empty string when nothing could be read.
+///
+/// # Safety
+/// `path` must be null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pb_preview_video_facts(path: *const c_char) -> *mut c_char {
+    // SAFETY: by contract, null or NUL-terminated.
+    let Some(path) = (unsafe { path_arg(path) }) else {
+        return std::ptr::null_mut();
+    };
+    let rows =
+        catch_unwind(AssertUnwindSafe(|| file_preview::video_facts(path))).unwrap_or_default();
+    let text = facts_text(&rows);
+    // `facts_text` leaves no NUL, so this can't fail; an empty string if it somehow did.
+    CString::new(text).unwrap_or_default().into_raw()
+}
+
+/// Free a string from [`pb_preview_video_facts`]. Null is a no-op.
+///
+/// # Safety
+/// `s` must be null or a string from `pb_preview_video_facts` not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pb_preview_text_free(s: *mut c_char) {
+    if !s.is_null() {
+        // SAFETY: by contract, from `CString::into_raw` above and freed once.
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+fn facts_text(rows: &[FactRow]) -> String {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect()
+    };
+    let mut out = String::new();
+    for row in rows {
+        match row {
+            FactRow::Heading(h) => out.push_str(&format!("H\t{}\n", clean(h))),
+            FactRow::Pair(l, v) => out.push_str(&format!("P\t{}\t{}\n", clean(l), clean(v))),
+        }
+    }
+    out
 }
 
 /// The pixels of `p` (`width * height * 4` bytes, stored in `*len`), valid until it is freed.
@@ -194,6 +321,86 @@ mod tests {
             assert_eq!(pb_preview_width(std::ptr::null()), 0);
             assert_eq!(pb_preview_height(std::ptr::null()), 0);
             pb_preview_free(std::ptr::null_mut());
+        }
+    }
+
+    fn rar_fixture(name: &str) -> CString {
+        CString::new(format!(
+            "{}/../pb-source/tests/fixtures/rar/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_comic_renders_from_its_path() {
+        let path = rar_fixture("rar4_lz_nonsolid.rar");
+        let mut out = std::ptr::null_mut();
+        let code = unsafe { pb_preview_render_file(9, path.as_ptr(), 120, 90, &mut out) };
+        assert_eq!(code, PB_PREVIEW_OK);
+        assert!(!out.is_null());
+        unsafe {
+            assert!(pb_preview_width(out) <= 120 && pb_preview_height(out) <= 90);
+            pb_preview_free(out);
+        }
+    }
+
+    #[test]
+    fn path_and_byte_entries_refuse_each_others_formats() {
+        let path = rar_fixture("rar4_lz_nonsolid.rar");
+        let step = step_box();
+        let mut out = 0xdead as *mut PbPreview;
+        for (code, what) in [
+            (
+                unsafe { pb_preview_render_file(4, path.as_ptr(), 10, 10, &mut out) },
+                "a bytes format by path",
+            ),
+            (
+                unsafe { pb_preview_render_file(9, std::ptr::null(), 10, 10, &mut out) },
+                "a null path",
+            ),
+            (
+                unsafe { pb_preview_render_file(9, c"".as_ptr(), 10, 10, &mut out) },
+                "an empty path",
+            ),
+            (
+                unsafe { pb_preview_render_file(9, path.as_ptr(), 0, 10, &mut out) },
+                "a zero size",
+            ),
+            (
+                unsafe { pb_preview_render(10, step.as_ptr(), step.len(), 10, 10, &mut out) },
+                "a path format by bytes",
+            ),
+        ] {
+            assert_eq!(code, PB_PREVIEW_BAD_ARGUMENT, "{what}");
+            assert!(out.is_null(), "{what}: *out is null");
+        }
+        let code = unsafe { pb_preview_render_file(77, path.as_ptr(), 10, 10, &mut out) };
+        assert_eq!(code, PB_PREVIEW_UNSUPPORTED);
+        let missing = c"/nonexistent/book.cbz";
+        let code = unsafe { pb_preview_render_file(8, missing.as_ptr(), 10, 10, &mut out) };
+        assert_eq!(code, PB_PREVIEW_UNREADABLE);
+        assert!(out.is_null());
+    }
+
+    #[test]
+    fn facts_text_is_one_clean_line_per_row() {
+        let rows = vec![
+            FactRow::Pair("Duration".into(), "1:02".into()),
+            FactRow::Heading("Audio".into()),
+            FactRow::Pair("Track 1".into(), "AAC\tstereo\nEnglish\0".into()),
+        ];
+        assert_eq!(
+            facts_text(&rows),
+            "P\tDuration\t1:02\nH\tAudio\nP\tTrack 1\tAAC stereo English \n"
+        );
+        unsafe {
+            assert!(pb_preview_video_facts(std::ptr::null()).is_null());
+            let none = pb_preview_video_facts(c"/nonexistent/x.mkv".as_ptr());
+            assert!(!none.is_null());
+            assert_eq!(CStr::from_ptr(none).to_bytes(), b"");
+            pb_preview_text_free(none);
+            pb_preview_text_free(std::ptr::null_mut());
         }
     }
 

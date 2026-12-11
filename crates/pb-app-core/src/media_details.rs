@@ -310,7 +310,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 /// The Details row's value for a Dolby Vision stream — names the profile and what
 /// the base layer amounts to on a renderer without RPU reshaping.
 #[cfg(any(windows, target_os = "macos", all(unix, feature = "ffvideo")))]
-fn dovi_row_value(dovi: &pb_decode::DoviSummary) -> String {
+pub(crate) fn dovi_row_value(dovi: &pb_decode::DoviSummary) -> String {
     let base = match dovi.bl_compat_id {
         0 => "colors unsupported",
         1 => "HDR10-compatible base layer",

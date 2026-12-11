@@ -68,6 +68,7 @@ pub mod export;
 pub mod export_panel;
 pub mod export_preview;
 pub mod export_worker;
+pub mod file_preview;
 pub mod folder_tree;
 pub mod follow;
 pub mod frame_capture;
