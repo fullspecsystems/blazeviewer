@@ -7,6 +7,20 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-11
+
+### Highlights
+
+**Quick Look on Mac.** Select a file in Finder and press Space to preview the formats macOS
+can't show by itself: DWG and DXF drawings, 3MF and STEP models, comics, and MKV, WebM, AVI and
+WMV videos. OpenSCAD files show their code, with syntax highlighting.
+
+**DWG drawings.** AutoCAD's own `.dwg` files open alongside your photos, with their layers,
+dimensions and text.
+
+**Tip a 3D model over.** Hold Option (Alt on Windows) and drag up or down to see a model's
+underside.
+
 ### Added
 
 - **Quick Look on Mac.** Select a file in Finder and press Space to see it, for the formats
@@ -1805,7 +1819,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.3.1...v0.4.0
