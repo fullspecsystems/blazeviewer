@@ -1,145 +1,188 @@
-//! Export mode's live preview, timed (task #89 rung 3): how long after a setting settles
-//! until the preview — and with it the exact file size — is ready. Runs the real preview
-//! worker over every image in a folder, the way the panel drives it: the first preview of
-//! an item (decode + the original side + the export), then a setting change on the same item
-//! (the export side only — the decoded source is cached). Prints one line per file and a
-//! p50/p95 per case.
+//! Time the Quick Look extension's preview path over folders of files (task #172, Phase 4).
+//! The same calls the extension makes through `pb-mac-ffi`, at the same sizes: the formats read
+//! whole through `pb_decode::preview::render`, the path-read ones (comics, video posters, video
+//! facts) through `pb_app_core::file_preview`. Not shipped; prints durations and file names to
+//! the terminal only.
 //!
-//!     cargo run --release -p pb-app-core --example preview_bench -- <folder>
+//! ```sh
+//! cargo run --release -p pb-app-core --features ffvideo --example preview_bench -- DIR... [--runs N]
+//! ```
 //!
-//! Dev tool only — prints file names to the terminal, never writes anything.
+//! Per format: files, results by outcome, p50/p95/p99/max of each file's best-of-runs time (the
+//! render work itself; the extension's process start, ~70-140 ms cold, comes on top), the
+//! slowest files, and the process's peak resident memory.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use pb_app_core::export_panel::{ExportSettings, FormatChoice, PngCompression, SizeChoice};
-use pb_app_core::export_preview::{PreviewKey, PreviewRequest, PreviewWorker, SourceKey};
-use pb_app_core::frame_capture::FrameKey;
-use pb_source::ItemSource;
+use pb_app_core::file_preview;
+use pb_decode::preview::{render, PreviewError, PreviewFormat, PreviewLimits};
 
-fn main() {
-    let Some(dir) = std::env::args().nth(1).map(PathBuf::from) else {
-        eprintln!("usage: preview_bench <folder>");
-        std::process::exit(2);
+fn format_of(path: &Path) -> Option<PreviewFormat> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "dxf" => PreviewFormat::Dxf,
+        "dwg" => PreviewFormat::Dwg,
+        "3mf" => PreviewFormat::ThreeMf,
+        "step" | "stp" => PreviewFormat::Step,
+        "qoi" => PreviewFormat::Qoi,
+        "pnm" | "pam" => PreviewFormat::Pnm,
+        "ff" => PreviewFormat::Farbfeld,
+        "cbz" => PreviewFormat::ComicZip,
+        "cbr" => PreviewFormat::ComicRar,
+        "mkv" | "webm" | "avi" | "wmv" | "asf" => PreviewFormat::Video,
+        _ => return None,
+    })
+}
+
+/// The process's peak resident memory in MB (macOS only: pb-app-core depends on `libc` there).
+#[cfg(target_os = "macos")]
+fn peak_rss_mb() -> Option<f64> {
+    // SAFETY: a zeroed rusage is a valid out-buffer for getrusage.
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: RUSAGE_SELF with a valid buffer.
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
+    // macOS reports bytes.
+    Some(ru.ru_maxrss as f64 / 1048576.0)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn peak_rss_mb() -> Option<f64> {
+    None
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
     };
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read the folder")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(pb_decode::is_supported_extension)
-        })
-        .collect();
-    files.sort();
-    let source: Arc<dyn ItemSource> = Arc::new(pb_source::FsSource::new(files.clone()));
-
-    let cases: [(&str, ExportSettings); 4] = [
-        (
-            "PNG Balanced full",
-            settings(FormatChoice::Png, 85, SizeChoice::Full),
-        ),
-        (
-            "JPEG 85 full",
-            settings(FormatChoice::Jpeg, 85, SizeChoice::Full),
-        ),
-        (
-            "JPEG 70 full",
-            settings(FormatChoice::Jpeg, 70, SizeChoice::Full),
-        ),
-        (
-            "JPEG 85 2048",
-            settings(FormatChoice::Jpeg, 85, SizeChoice::LongEdge(2048)),
-        ),
-    ];
-    let mut times: Vec<Vec<Duration>> = vec![Vec::new(); cases.len()];
-    let worker = PreviewWorker::new();
-    let mut gen = 0;
-    for (item, path) in files.iter().enumerate() {
-        let name = source.name(item).to_string();
-        let mut line = format!(
-            "{:<48}",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        );
-        for (i, (label, s)) in cases.iter().enumerate() {
-            gen += 1;
-            let key = PreviewKey {
-                source: SourceKey {
-                    path: Some(path.clone()),
-                    container: None,
-                    name: name.clone(),
-                    frame: FrameKey::Still,
-                    content_gen: 0,
-                },
-                rotation_cw: 0,
-                settings: *s,
-            };
-            let start = Instant::now();
-            worker.submit(PreviewRequest {
-                gen,
-                key,
-                source: Arc::clone(&source),
-                item,
-                frame: None,
-                need_original: i == 0, // the first preview of an item makes both sides
-                display_turns: 0,
-                queued_at: start,
-            });
-            let r = loop {
-                if let Some(r) = worker.drain().expect("the preview worker died").pop() {
-                    break r;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            };
-            let took = start.elapsed();
-            match r.export {
-                Ok(e) => {
-                    times[i].push(took);
-                    line += &format!(
-                        " | {label} {:.0}ms {}",
-                        took.as_secs_f64() * 1e3,
-                        pb_app_core::export_preview::size_label(e.bytes.len() as u64)
-                    );
-                }
-                Err(why) => {
-                    line += &format!(" | {label} failed ({why})");
-                    break;
-                }
-            }
+    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            walk(&p, out);
+        } else if format_of(&p).is_some() {
+            out.push(p);
         }
-        println!("{line}");
-    }
-    println!();
-    for (i, (label, _)) in cases.iter().enumerate() {
-        let t = &mut times[i];
-        t.sort();
-        if t.is_empty() {
-            continue;
-        }
-        let pick = |q: f64| t[((t.len() - 1) as f64 * q).round() as usize];
-        println!(
-            "{label:<20} {} previews: p50 {:.0}ms p95 {:.0}ms max {:.0}ms{}",
-            t.len(),
-            pick(0.5).as_secs_f64() * 1e3,
-            pick(0.95).as_secs_f64() * 1e3,
-            t.last().unwrap().as_secs_f64() * 1e3,
-            if i == 0 {
-                "  (first preview of an item: decode + both sides)"
-            } else {
-                "  (a setting change: export side only)"
-            }
-        );
     }
 }
 
-fn settings(format: FormatChoice, q: u8, size: SizeChoice) -> ExportSettings {
-    ExportSettings {
-        format,
-        jpeg_quality: q,
-        png: PngCompression::Balanced,
-        size,
-        strip_metadata: true,
-        ..ExportSettings::default()
+fn label(r: &Result<(), PreviewError>) -> &'static str {
+    match r {
+        Ok(()) => "ok",
+        Err(PreviewError::TooLarge) => "too-large",
+        Err(PreviewError::Unreadable) => "unreadable",
+        Err(PreviewError::Empty) => "empty",
+    }
+}
+
+fn pct(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((p * (sorted.len() - 1) as f64).round() as usize).min(sorted.len() - 1)]
+}
+
+fn main() {
+    let mut dirs = Vec::new();
+    let mut runs = 3usize;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--runs" {
+            runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(3).max(1);
+        } else {
+            dirs.push(PathBuf::from(a));
+        }
+    }
+    let mut files = Vec::new();
+    for d in &dirs {
+        walk(d, &mut files);
+    }
+    // The extension's sizes: 2560 x 1600 for pictures, 1600 x 1600 for a video's poster.
+    let pictures = PreviewLimits::for_size(2560, 1600);
+    let posters = PreviewLimits::for_size(1600, 1600);
+
+    // (format name, file, best ms, outcome)
+    let mut rows: Vec<(String, PathBuf, f64, &'static str)> = Vec::new();
+    for path in &files {
+        let format = format_of(path).expect("filtered above");
+        let mut best = f64::MAX;
+        let mut outcome = "ok";
+        for _ in 0..runs {
+            let t0 = Instant::now();
+            let r: Result<(), PreviewError> = if format.reads_from_path() {
+                let limits = if format == PreviewFormat::Video {
+                    &posters
+                } else {
+                    &pictures
+                };
+                file_preview::render_file(format, path, limits).map(|_| ())
+            } else {
+                match std::fs::read(path) {
+                    Ok(b) if b.len() > pictures.max_input_bytes => Err(PreviewError::TooLarge),
+                    Ok(b) => render(format, &b, &pictures).map(|_| ()),
+                    Err(_) => Err(PreviewError::Unreadable),
+                }
+            };
+            best = best.min(t0.elapsed().as_secs_f64() * 1e3);
+            outcome = label(&r);
+        }
+        rows.push((format!("{format:?}"), path.clone(), best, outcome));
+        if format == PreviewFormat::Video {
+            let mut best = f64::MAX;
+            for _ in 0..runs {
+                let t0 = Instant::now();
+                let facts = file_preview::video_facts(path);
+                best = best.min(t0.elapsed().as_secs_f64() * 1e3);
+                outcome = if facts.is_empty() { "empty" } else { "ok" };
+            }
+            rows.push(("VideoFacts".into(), path.clone(), best, outcome));
+        }
+    }
+
+    let mut kinds: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    kinds.sort();
+    kinds.dedup();
+    println!(
+        "{:<11} {:>5}  {:<38} {:>8} {:>8} {:>8} {:>8}",
+        "format", "files", "outcomes", "p50 ms", "p95 ms", "p99 ms", "max ms"
+    );
+    for k in &kinds {
+        let these: Vec<_> = rows.iter().filter(|r| &r.0 == k).collect();
+        let mut ms: Vec<f64> = these.iter().map(|r| r.2).collect();
+        ms.sort_by(|a, b| a.total_cmp(b));
+        let mut outcomes: Vec<&str> = these.iter().map(|r| r.3).collect();
+        outcomes.sort();
+        let mut summary = Vec::new();
+        for o in ["ok", "too-large", "unreadable", "empty"] {
+            let n = outcomes.iter().filter(|x| **x == o).count();
+            if n > 0 {
+                summary.push(format!("{o} {n}"));
+            }
+        }
+        println!(
+            "{:<11} {:>5}  {:<38} {:>8.1} {:>8.1} {:>8.1} {:>8.1}",
+            k,
+            these.len(),
+            summary.join(", "),
+            pct(&ms, 0.5),
+            pct(&ms, 0.95),
+            pct(&ms, 0.99),
+            pct(&ms, 1.0)
+        );
+    }
+    let mut slow: Vec<_> = rows.iter().collect();
+    slow.sort_by(|a, b| b.2.total_cmp(&a.2));
+    println!("\nslowest:");
+    for r in slow.iter().take(8) {
+        println!(
+            "  {:>8.1} ms  {:<11} {:<10} {}",
+            r.2,
+            r.0,
+            r.3,
+            r.1.display()
+        );
+    }
+    if let Some(mb) = peak_rss_mb() {
+        println!("\npeak resident memory: {mb:.0} MB");
     }
 }

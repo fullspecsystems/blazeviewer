@@ -60,7 +60,8 @@ fn comic_rar(path: &Path, limits: &PreviewLimits) -> Result<PreviewImage, Previe
 
 /// The first page that draws, in natural order (`p2` before `p10`, as a reader counts pages),
 /// skipping macOS's AppleDouble litter (`__MACOSX/`, `._name.jpg`), which carries page
-/// extensions but holds no picture.
+/// extensions but holds no picture. A page that can't be read is skipped (it may not be a
+/// picture at all); one that is too large ends the search, because it is still the cover.
 fn first_page(src: &dyn ItemSource, limits: &PreviewLimits) -> Result<PreviewImage, PreviewError> {
     let mut last = PreviewError::Empty;
     let mut pages: Vec<usize> = (0..src.len())
@@ -72,8 +73,7 @@ fn first_page(src: &dyn ItemSource, limits: &PreviewLimits) -> Result<PreviewIma
             .size_hint(i)
             .is_some_and(|n| n > limits.max_input_bytes as u64)
         {
-            last = PreviewError::TooLarge;
-            continue;
+            return Err(PreviewError::TooLarge);
         }
         let bytes = match src.bytes(i) {
             Ok(b) => b,
@@ -84,6 +84,7 @@ fn first_page(src: &dyn ItemSource, limits: &PreviewLimits) -> Result<PreviewIma
         };
         match preview::render_page(src.name(i), &bytes, limits) {
             Ok(img) => return Ok(img),
+            Err(PreviewError::TooLarge) => return Err(PreviewError::TooLarge),
             Err(e) => last = e,
         }
     }
@@ -351,6 +352,19 @@ mod tests {
         assert_eq!(
             render_file(PreviewFormat::ComicZip, &garbage, &limits()),
             Err(PreviewError::Unreadable)
+        );
+    }
+
+    #[test]
+    fn a_too_large_cover_is_not_replaced_by_page_two() {
+        // Skipping on is for entries that aren't pictures; a cover that is merely too big is
+        // still the cover, and page 2 under its name would mislead.
+        let (_d, path) = zip_file(&[("001.png", png(8, 8)), ("002.png", png(2, 2))]);
+        let mut l = limits();
+        l.max_pixels = 10;
+        assert_eq!(
+            render_file(PreviewFormat::ComicZip, &path, &l),
+            Err(PreviewError::TooLarge)
         );
     }
 

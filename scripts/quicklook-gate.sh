@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Task #172: the Quick Look privacy gate for Blaze Viewer's real extension, in the disposable VM
+# (quicklook-plan.md §4.6; the Phase 0 spike's gate, spikes/quicklook/gate.sh, generalized).
+#
+#   scripts/quicklook-gate.sh push    install the built app ("target/swift-host/release/Blaze
+#                                     Viewer.app", which must be a --bundle-ffmpeg build: the VM
+#                                     has no Homebrew) into the VM's /Applications, register it,
+#                                     run it once, and remove the Phase 0 spike if it is there
+#   scripts/quicklook-gate.sh run     copy the corpus's privacy files (scripts/ql-corpus.sh) into
+#                                     the VM and run the gate: A, the extension disabled, on copies
+#                                     renamed with a baseline token; D, enabled, on the originals
+#
+# The corpus files carry a name token (pgQ7corpus) and, where the format holds text, a content
+# token (the corpus README explains it); the content token is built from two halves here too.
+# Each run drives every Finder surface (Space, column view's preview pane, Gallery, Get Info) and
+# collects, inside the VM: an all-process fs_usage write trace, every file changed since the run
+# began, which of those hold the run's tokens, the token in the unified log, the Quick Look
+# thumbnail cache and the extension's container. Results land in target/quicklook-gate/.
+# Never against the owner's own account: the VM only (snapshot before, switch back after).
+set -euo pipefail
+
+VM="${QLGATE_VM:-macOS 15}"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="$REPO/target/quicklook-gate"
+APP="$REPO/target/swift-host/release/Blaze Viewer.app"
+CORPUS="$REPO/target/ql-corpus/privacy"
+EXT_ID="ca.fullspec.BlazeViewer.QuickLook"
+NTOK="pgQ7corpus"
+BTOK="pgQ7basel"
+CTOK="pgQ7""content"
+SPACE=57
+# One file per new path through the extension: .scad source, video pages (poster + facts),
+# comics, the new rasters, and a drawing.
+FILES="scad-$NTOK.scad mkv-$NTOK.mkv webm-$NTOK.webm avi-$NTOK.avi wmv-$NTOK.wmv cbz-$NTOK.cbz cbr-$NTOK.cbr qoi-$NTOK.qoi pam-$NTOK.pam pnm-$NTOK.pnm ff-$NTOK.ff dxf-$NTOK.dxf"
+
+root() { prlctl exec "$VM" /bin/bash -s; }
+# prlctl fails now and then with "PrlJob_GetRetCode: Invalid argument"; a key press is retried.
+key() {
+	local i
+	for i in 1 2 3; do
+		prlctl send-key-event "$VM" --scancode "$1" >/dev/null 2>&1 && return 0
+		sleep 1
+	done
+	echo "warning: key $1 not sent" >&2
+}
+finder() {
+	local i
+	for i in 1 2 3; do finder_once "$1" && return 0; sleep 1; done
+	echo "warning: Finder step failed: $1" >&2
+}
+finder_once() {
+	root <<EOF
+launchctl asuser 501 sudo -u test /usr/bin/osascript <<'AS'
+tell application "Finder"
+$1
+end tell
+AS
+EOF
+}
+fetch() { printf 'cat %q\n' "$1" | root > "$2"; }
+
+push() {
+	[[ -d "$APP/Contents/PlugIns/BlazeQuickLook.appex" ]] || { echo "error: no extension in $APP" >&2; exit 1; }
+	if otool -L "$APP/Contents/Frameworks/libpb_mac_ffi.dylib" | grep -q /opt/homebrew; then
+		echo "error: $APP links Homebrew FFmpeg; build it with --bundle-ffmpeg for the VM" >&2
+		exit 1
+	fi
+	root <<'EOF'
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [ -d "/Applications/QL Spike.app" ]; then
+	launchctl asuser 501 sudo -u test pluginkit -r "/Applications/QL Spike.app/Contents/PlugIns/QLSpikePreview.appex" 2>/dev/null || true
+	launchctl asuser 501 sudo -u test "$LSREG" -u "/Applications/QL Spike.app" 2>/dev/null || true
+	rm -rf "/Applications/QL Spike.app"
+fi
+rm -rf "/Applications/Blaze Viewer.app"
+EOF
+	tar -C "$(dirname "$APP")" -cf - "Blaze Viewer.app" | prlctl exec "$VM" /usr/bin/tar -C /Applications -xf -
+	root <<EOF
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+launchctl asuser 501 sudo -u test "\$LSREG" -f "/Applications/Blaze Viewer.app"
+launchctl asuser 501 sudo -u test pluginkit -a "/Applications/Blaze Viewer.app/Contents/PlugIns/BlazeQuickLook.appex"
+# Until the app has run once, macOS keeps its extension off.
+launchctl asuser 501 sudo -u test open -g "/Applications/Blaze Viewer.app"
+sleep 6
+launchctl asuser 501 sudo -u test osascript -e 'quit app id "ca.fullspec.BlazeViewer"' 2>/dev/null || true
+launchctl asuser 501 sudo -u test pluginkit -m -A -D -v -i $EXT_ID
+launchctl asuser 501 sudo -u test qlmanage -r >/dev/null 2>&1 || true
+EOF
+}
+
+files() {
+	local f
+	for f in $FILES; do [[ -f "$CORPUS/$f" ]] || { echo "error: $CORPUS/$f missing; run scripts/ql-corpus.sh" >&2; exit 1; }; done
+	# shellcheck disable=SC2086
+	# prlctl re-splits a `bash -c` command line, so the folder is made by a script on stdin and
+	# the files arrive through a bare tar.
+	printf 'rm -rf /tmp/qlgate-in\nmkdir -p /tmp/qlgate-in\n' | root
+	tar -C "$CORPUS" -cf - $FILES | prlctl exec "$VM" /usr/bin/tar -C /tmp/qlgate-in -xf -
+	root <<EOF
+rm -rf /Users/test/qlgate
+mkdir -p /Users/test/qlgate/A /Users/test/qlgate/D
+for f in /tmp/qlgate-in/*; do
+	b=\$(basename "\$f")
+	cp "\$f" "/Users/test/qlgate/D/\$b"
+	cp "\$f" "/Users/test/qlgate/A/\${b//$NTOK/$BTOK}"
+done
+chown -R test:staff /Users/test/qlgate
+rm -rf /tmp/qlgate-in
+ls /Users/test/qlgate/A /Users/test/qlgate/D | head -30
+EOF
+}
+
+run() {
+	local tok="$1" election="$2" label="$3"
+	shift 3
+	local files=("$@")
+	local dir="/Users/test/qlgate/$label"
+	echo "==> run $label: extension $election, token $tok"
+	root <<EOF
+launchctl asuser 501 sudo -u test pluginkit -e $election -i $EXT_ID
+pkill -9 -f BlazeQuickLook 2>/dev/null; pkill -f QuickLookUIService 2>/dev/null; sleep 2
+date +"%Y-%m-%d %H:%M:%S" > /tmp/gate-$label.start
+touch /tmp/gate-$label.mark; sleep 1
+( fs_usage -w -f filesys > /tmp/fsu-$label.txt 2>&1 & echo \$! > /tmp/fsu-$label.pid )
+sleep 2
+EOF
+	ref() { printf '((POSIX file "%s/%s") as alias)' "$dir" "$1"; }
+	# 1. Space (open, then close) on each file, icon view.
+	finder "activate
+set w to make new Finder window to (POSIX file \"$dir\" as alias)
+set current view of w to icon view"
+	for f in "${files[@]}"; do
+		finder "activate
+select $(ref "$f")"
+		sleep 2; key $SPACE; sleep 4; key $SPACE; sleep 2
+	done
+	# 2. Column view's preview pane.
+	finder "activate
+set current view of front Finder window to column view"
+	for f in "${files[@]}"; do finder "select $(ref "$f")"; sleep 5; done
+	# 3. Gallery view.
+	finder "set current view of front Finder window to flow view"
+	for f in "${files[@]}"; do finder "select $(ref "$f")"; sleep 5; done
+	# 4. Get Info.
+	for f in "${files[@]}"; do
+		finder "open information window of $(ref "$f")"
+		sleep 5
+		finder "close information window of $(ref "$f")"
+	done
+	finder "set current view of front Finder window to icon view
+close front Finder window"
+	echo "    surfaces done; letting processes settle and exit"
+	sleep 30
+	root <<EOF
+kill \$(cat /tmp/fsu-$label.pid) 2>/dev/null; sleep 1
+# Every file changed since the marker, on the data-volume roots (in-place DB/WAL changes included).
+find /Users/test /private/var/folders /Library /private/var/db /private/tmp /Users/Shared -xdev -type f -newer /tmp/gate-$label.mark 2>/dev/null \
+	| grep -vE '^/private/tmp/(fsu-|gate-|qlspike|qlgate)|^/private/var/db/diagnostics|^/private/var/db/uuidtext' > /tmp/changed-$label.txt || true
+wc -l < /tmp/changed-$label.txt
+# Files among those that contain this run's token.
+: > /tmp/token-$label.txt
+while IFS= read -r f; do grep -l -a -F "$tok" "\$f" >> /tmp/token-$label.txt 2>/dev/null || true; done < /tmp/changed-$label.txt
+# Write-type operations from the trace, as "process  call  path".
+grep -E '(WrData|WrMeta| write | pwrite|writev|rename|unlink|mkdir|ftruncate|fsync|open +F=[0-9]+ +\([^)]*[WC])' /tmp/fsu-$label.txt \
+	| grep -vE 'fs_usage|/private/tmp/(fsu-|gate-|qlspike|qlgate)' > /tmp/writes-$label.txt || true
+# The token in the unified log for this run (redacted paths would not match).
+log show --start "\$(cat /tmp/gate-$label.start)" --style compact 2>/dev/null > /tmp/gatelog-$label.txt
+{ grep -c -F "$tok" /tmp/gatelog-$label.txt; grep -c -F "$CTOK" /tmp/gatelog-$label.txt; } | tr '\n' ' ' > /tmp/logtoken-$label.txt || true
+: > /tmp/contenttoken-$label.txt
+while IFS= read -r f; do grep -l -a -F "$CTOK" "\$f" >> /tmp/contenttoken-$label.txt 2>/dev/null || true; done < /tmp/changed-$label.txt
+# The thumbnail cache and the extension's container after the run.
+C=\$(sudo -u test getconf DARWIN_USER_CACHE_DIR)
+{ for d in "\$C"com.apple.QuickLook.thumbnailcache "\$C"com.apple.quicklook.ThumbnailsAgent; do
+	[ -d "\$d" ] && find "\$d" -type f -exec ls -lT {} \; ; done
+  for db in \$(find "\$C" -path '*thumbnailcache*' -name '*.sqlite' 2>/dev/null); do
+	echo "== \$db"; sqlite3 "\$db" "select name from sqlite_master where type='table';" 2>&1
+	for t in \$(sqlite3 "\$db" "select name from sqlite_master where type='table';" 2>/dev/null); do
+		echo "\$t: \$(sqlite3 "\$db" "select count(*) from \$t;" 2>&1)"; done; done
+  echo "== extension container"; find /Users/test/Library/Containers/$EXT_ID -type f 2>/dev/null -exec ls -lT {} \;
+} > /tmp/cache-$label.txt 2>&1
+EOF
+	for f in changed token contenttoken writes logtoken cache; do fetch "/tmp/$f-$label.txt" "$OUT/$f-$label.txt"; done
+	echo "    run $label: $(wc -l < "$OUT/changed-$label.txt") files changed, $(wc -l < "$OUT/token-$label.txt") contain $tok ($(wc -l < "$OUT/contenttoken-$label.txt") its in-content marker), log mentions (token, in-content): $(cat "$OUT/logtoken-$label.txt")"
+}
+
+
+cmd="${1:-}"
+case "$cmd" in
+	push) push ;;
+	run)
+		mkdir -p "$OUT"
+		files
+		echo "==> letting Spotlight and Finder settle"
+		sleep 30
+		# shellcheck disable=SC2046
+		run "$BTOK" ignore A $(for f in $FILES; do echo "${f//$NTOK/$BTOK}"; done)
+		# shellcheck disable=SC2086
+		run "$NTOK" use D $FILES
+		echo "==> the extension's log for run D (results only: format and code)"
+		root <<EOF > "$OUT/extension-log-D.txt"
+log show --start "\$(cat /tmp/gate-D.start)" --style compact --predicate 'subsystem == "ca.fullspec.BlazeViewer.QuickLook"' 2>/dev/null | grep -v '^Timestamp' | cut -c 24-
+EOF
+		echo "    renders in run D: $(grep -c 'render' "$OUT/extension-log-D.txt"), ok: $(grep -c 'code 0' "$OUT/extension-log-D.txt")"
+		echo "==> results in $OUT"
+		;;
+	*) sed -n '2,20p' "$0"; exit 2 ;;
+esac
