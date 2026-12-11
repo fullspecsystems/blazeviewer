@@ -37,19 +37,20 @@ pub fn ff_decode_video_poster(
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
-    poster_inner(input, fit, cancel, POSTER_DEADLINE).map_err(DecodeError::Corrupt)
+    poster_inner(input, fit, cancel, POSTER_DEADLINE, false).map_err(DecodeError::Corrupt)
 }
 
 /// [`ff_decode_video_poster`] with its own time budget instead of the app's
 /// [`POSTER_DEADLINE`]: a file-preview surface (task #172) has a person waiting on a single
-/// frame, so it takes the best frame found within `budget` rather than walking for 15 s.
+/// frame, so it takes the best frame found within `budget` rather than walking for 15 s. The
+/// budget counts from this call: opening and probing the file spend it too.
 pub fn ff_decode_video_poster_within(
     input: &VideoInput,
     fit: Option<FitBox>,
     cancel: &AtomicBool,
     budget: std::time::Duration,
 ) -> Result<DecodedImage, DecodeError> {
-    poster_inner(input, fit, cancel, budget).map_err(DecodeError::Corrupt)
+    poster_inner(input, fit, cancel, budget, true).map_err(DecodeError::Corrupt)
 }
 
 /// Build the video decoder for `index`, attaching hardware decode
@@ -283,13 +284,25 @@ fn poster_inner(
     fit: Option<FitBox>,
     cancel: &AtomicBool,
     budget: std::time::Duration,
+    open_counts: bool,
 ) -> Result<DecodedImage, String> {
-    let mut opened = FfInput::open(input, Some(cancel))?;
-    opened.set_op_deadline(Some(budget));
-    // The driver's between-burst deadline, armed at the same instant as the AVIO
-    // interrupt deadline above so the two never disagree about when the walk is out
-    // of time.
-    let deadline = std::time::Instant::now() + budget;
+    let start = std::time::Instant::now();
+    let mut opened = if open_counts {
+        FfInput::open_within(input, Some(cancel), budget)?
+    } else {
+        FfInput::open(input, Some(cancel))?
+    };
+    // The driver's between-burst deadline and the AVIO interrupt deadline are the same
+    // instant, so the two never disagree about when the walk is out of time: the budget from
+    // the call (`open_counts`, a preview) or from the open (the app).
+    let deadline = if open_counts {
+        start
+    } else {
+        std::time::Instant::now()
+    } + budget;
+    opened.set_op_deadline(Some(
+        deadline.saturating_duration_since(std::time::Instant::now()),
+    ));
     let facts = video_facts(opened.ctx())?;
     let (decoder, hw) = decoder_for(opened.ctx(), facts.index).map_err(|e| e.to_string())?;
 

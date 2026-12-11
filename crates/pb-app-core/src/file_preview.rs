@@ -12,17 +12,29 @@
 use std::path::Path;
 
 use pb_decode::preview::{self, PreviewError, PreviewFormat, PreviewImage, PreviewLimits};
-use pb_source::{ItemSource, OpenError, RarSource, ZipSource};
+use pb_source::{ItemSource, OpenError, RarSource, ZipDirectory, ZipSource};
 
 /// The most a CBR's solid groups may decompress into RAM before its first page can be read.
 /// Solid RAR has no random access, so a big solid comic is refused rather than unpacked whole.
 pub const COMIC_RAR_BUDGET: u64 = 192 << 20;
 
+/// The most entries a comic ZIP's directory may list: past this it isn't plausibly a comic,
+/// and the zip crate would read the whole directory into RAM before any page limit applies.
+const COMIC_MAX_ENTRIES: u64 = 10_000;
+
+/// The longest a comic ZIP's directory may be, in bytes (10,000 entries with long names).
+const COMIC_MAX_DIRECTORY: u64 = 4 << 20;
+
 /// How many pages are tried, in order, before a comic is called unreadable.
 const PAGES_TRIED: usize = 3;
 
-/// How long a video's poster walk may take before it settles for the best frame so far.
+/// How long a video's poster may take, opening the file included, before it settles for the
+/// best frame so far.
 pub const VIDEO_POSTER_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long reading a video's facts may take, opening the file included (a normal file takes a
+/// few milliseconds). With the poster, a video preview is bounded at about 4 s.
+pub const VIDEO_FACTS_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Draw `path`, a file of a path-read `format`, to fit the limits' box.
 pub fn render_file(
@@ -39,6 +51,13 @@ pub fn render_file(
 }
 
 fn comic_zip(path: &Path, limits: &PreviewLimits) -> Result<PreviewImage, PreviewError> {
+    // Measure the directory from its end record before the zip crate reads it whole.
+    let mut file = std::fs::File::open(path).map_err(|_| PreviewError::Unreadable)?;
+    let dir = pb_source::zip_directory(&mut file).ok_or(PreviewError::Unreadable)?;
+    if !directory_fits(dir) {
+        return Err(PreviewError::TooLarge);
+    }
+    drop(file);
     let src = ZipSource::open(path, None, preview::is_page_extension).map_err(open_error)?;
     if src.needs_password() {
         return Err(PreviewError::Unreadable);
@@ -46,15 +65,15 @@ fn comic_zip(path: &Path, limits: &PreviewLimits) -> Result<PreviewImage, Previe
     first_page(&src, limits)
 }
 
+fn directory_fits(dir: ZipDirectory) -> bool {
+    dir.entries <= COMIC_MAX_ENTRIES && dir.bytes <= COMIC_MAX_DIRECTORY
+}
+
 fn comic_rar(path: &Path, limits: &PreviewLimits) -> Result<PreviewImage, PreviewError> {
-    let src = RarSource::open(
-        path,
-        preview::is_page_extension,
-        None,
-        COMIC_RAR_BUDGET,
-        None,
-    )
-    .map_err(open_error)?;
+    // The preview's own limits: entries, names and solid decompression held well under the
+    // app's, so a hostile archive is refused instead of worked through.
+    let src = RarSource::open_for_preview(path, preview::is_page_extension, COMIC_RAR_BUDGET)
+        .map_err(open_error)?;
     first_page(&src, limits)
 }
 
@@ -174,7 +193,7 @@ pub enum FactRow {
 #[cfg(feature = "ffvideo")]
 pub fn video_facts(path: &Path) -> Vec<FactRow> {
     let input = pb_decode::VideoInput::Path(path.to_path_buf());
-    let Ok(probe) = pb_decode::ff_probe_video_details(&input, 0) else {
+    let Ok(probe) = pb_decode::ff_probe_video_details_within(&input, 0, VIDEO_FACTS_BUDGET) else {
         return Vec::new();
     };
     let info = &probe.video;
@@ -351,6 +370,33 @@ mod tests {
         std::fs::write(&garbage, b"PK\x03\x04 not really").unwrap();
         assert_eq!(
             render_file(PreviewFormat::ComicZip, &garbage, &limits()),
+            Err(PreviewError::Unreadable)
+        );
+    }
+
+    #[test]
+    fn a_comic_zip_is_measured_before_its_directory_is_read() {
+        // The zip crate reads the whole central directory into RAM, so a preview refuses one
+        // too big to be a comic from the end record first (task #172 review).
+        use pb_source::ZipDirectory;
+        assert!(directory_fits(ZipDirectory {
+            entries: 500,
+            bytes: 40_000
+        }));
+        assert!(!directory_fits(ZipDirectory {
+            entries: COMIC_MAX_ENTRIES + 1,
+            bytes: 1
+        }));
+        assert!(!directory_fits(ZipDirectory {
+            entries: 1,
+            bytes: COMIC_MAX_DIRECTORY + 1
+        }));
+        // No end record at all: refused before the zip crate sees it.
+        let dir = Scratch::new();
+        let path = dir.path().join("book.cbz");
+        std::fs::write(&path, b"PK\x03\x04 and nothing else").unwrap();
+        assert_eq!(
+            render_file(PreviewFormat::ComicZip, &path, &limits()),
             Err(PreviewError::Unreadable)
         );
     }

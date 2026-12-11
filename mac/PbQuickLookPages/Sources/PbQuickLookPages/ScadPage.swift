@@ -70,16 +70,7 @@ public enum ScadPage {
         var plain = String.UnicodeScalarView()
 
         func escaped(_ chars: some Sequence<Unicode.Scalar>) -> String {
-            var r = ""
-            for c in chars {
-                switch c {
-                case "&": r += "&amp;"
-                case "<": r += "&lt;"
-                case ">": r += "&gt;"
-                default: r.unicodeScalars.append(c)
-                }
-            }
-            return r
+            HTML.escape(chars)
         }
         func flush() {
             if !plain.isEmpty { out += escaped(plain); plain.removeAll() }

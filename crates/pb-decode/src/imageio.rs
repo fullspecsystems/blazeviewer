@@ -129,6 +129,8 @@ extern "C" {
 #[link(name = "ImageIO", kind = "framework")]
 extern "C" {
     static kCGImagePropertyOrientation: CFStringRef;
+    static kCGImagePropertyPixelWidth: CFStringRef;
+    static kCGImagePropertyPixelHeight: CFStringRef;
     // Per-container format dictionaries + their per-frame delay / loop-count keys.
     // Image I/O reports delays in seconds (the Unclamped variant is the true value;
     // the plain one is floored to 0.1 s) and loop counts as ints (0 = infinite).
@@ -846,6 +848,42 @@ unsafe fn cf_dict_get_double(dict: CFDictionaryRef, key: CFStringRef) -> Option<
         &mut out as *mut f64 as *mut c_void,
     )
     .then_some(out)
+}
+
+/// The first image's size from its container's properties, decoding no pixels: what a
+/// preview checks against its pixel cap before handing the bytes to Image I/O, which decodes
+/// whole (task #172). `None` if Image I/O can't open the bytes or doesn't say.
+pub(crate) fn dims(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.is_empty() {
+        return None;
+    }
+    // SAFETY: every CF object created here is released before returning; `bytes` outlives the
+    // copy CFDataCreate makes of it.
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
+        if data.is_null() {
+            return None;
+        }
+        let src = CGImageSourceCreateWithData(data, std::ptr::null());
+        if src.is_null() {
+            CFRelease(data);
+            return None;
+        }
+        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, std::ptr::null());
+        let size = (!props.is_null())
+            .then(|| {
+                let w = cf_dict_get_int(props, kCGImagePropertyPixelWidth)?;
+                let h = cf_dict_get_int(props, kCGImagePropertyPixelHeight)?;
+                Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?))
+            })
+            .flatten();
+        if !props.is_null() {
+            CFRelease(props);
+        }
+        CFRelease(src);
+        CFRelease(data);
+        size
+    }
 }
 
 /// Read a CFNumber value out of a CFDictionary as `i32`. `None` if the key is absent

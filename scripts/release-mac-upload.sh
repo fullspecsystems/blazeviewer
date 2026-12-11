@@ -15,16 +15,19 @@
 #   scripts/release-mac-upload.sh                       # newest BlazeViewer-*.dmg in dist/
 #   scripts/release-mac-upload.sh --source <dir>        # from another folder
 #   scripts/release-mac-upload.sh --dmg <path-to.dmg>   # a specific DMG
+#   scripts/release-mac-upload.sh --check               # the publish gates only; uploads nothing
 set -euo pipefail
 
 SOURCE="dist"
 DMG=""
+CHECK_ONLY=0
 UPLOAD_HOST="jdlien.com"
 REMOTE_DIR="/var/www/downloads.blazeviewer.app/mac"
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--source) SOURCE="$2"; shift 2 ;;
 		--dmg) DMG="$2"; shift 2 ;;
+		--check) CHECK_ONLY=1; shift ;;
 		--host) UPLOAD_HOST="$2"; shift 2 ;;
 		--remote-dir) REMOTE_DIR="$2"; shift 2 ;;
 		-*) echo "unknown flag: $1" >&2; exit 2 ;;
@@ -47,10 +50,35 @@ NAME="$(basename "$DMG")"
 [[ "$NAME" != "BlazeViewer-latest.dmg" ]] || { echo "error: refusing to publish the 'latest' alias; need a versioned DMG" >&2; exit 1; }
 echo "==> DMG: $DMG_DIR/$NAME"
 
-# 2) Assemble the upload set: the DMG, its .sha256 sidecar, and the Sparkle appcast (each if present).
+# 1b) Only a notarized, stapled DMG that Gatekeeper accepts is ever published. A release run
+#     without notary credentials still leaves a signed DMG in dist/ (and any older appcast
+#     beside it), so this is checked here, at the last step before the feed (task #172 review).
+if ! xcrun stapler validate "$DMG" >/dev/null 2>&1; then
+	echo "error: $NAME is not notarized and stapled (xcrun stapler validate); refusing to publish" >&2
+	exit 1
+fi
+if ! spctl -a -t open --context context:primary-signature "$DMG" >/dev/null 2>&1; then
+	echo "error: Gatekeeper rejects $NAME (spctl -a -t open); refusing to publish" >&2
+	exit 1
+fi
+
+# 2) Assemble the upload set: the DMG, its .sha256 sidecar, and the Sparkle appcast, which must
+#    describe this DMG (its name and byte length): a stale appcast from an earlier build would
+#    point Sparkle at the wrong file, or at this one with the wrong signature.
 FILES=("$NAME")
 if [[ -f "$DMG_DIR/$NAME.sha256" ]]; then FILES+=("$NAME.sha256"); else echo "    (no $NAME.sha256 sidecar; uploading the DMG only)"; fi
-if [[ -f "$DMG_DIR/appcast.xml" ]]; then FILES+=("appcast.xml"); else echo "    (no appcast.xml alongside the DMG; macOS auto-update won't see this release)"; fi
+APPCAST="$DMG_DIR/appcast.xml"
+[[ -f "$APPCAST" ]] || { echo "error: no appcast.xml beside $NAME (release-macos.sh writes it for a notarized build)" >&2; exit 1; }
+DMG_SIZE="$(stat -f %z "$DMG")"
+if ! grep -q "/$NAME\"" "$APPCAST" || ! grep -q "length=\"$DMG_SIZE\"" "$APPCAST"; then
+	echo "error: appcast.xml doesn't describe $NAME ($DMG_SIZE bytes): a stale appcast from another build?" >&2
+	exit 1
+fi
+FILES+=("appcast.xml")
+if [[ $CHECK_ONLY == 1 ]]; then
+	echo "==> Publish gates pass for $NAME (stapled, Gatekeeper, appcast); --check uploads nothing"
+	exit 0
+fi
 
 # 3) scp the file(s). cd into the source so scp uses bare names.
 echo "==> scp ${FILES[*]} -> ${UPLOAD_HOST}:${REMOTE_DIR}/"

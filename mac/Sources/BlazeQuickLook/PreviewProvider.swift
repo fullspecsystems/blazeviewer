@@ -1,7 +1,9 @@
 // Blaze Viewer's Quick Look previews (task #172; plan .taskmaster/docs/quicklook-plan.md): the
 // formats macOS shows nothing for, drawn by Blaze's own readers. Which files and how is
 // `PreviewKind` (PbQuickLookPages); this is the shell that reads the file, asks the core and
-// answers Quick Look. It writes nothing, and logs durations and result codes, never a name.
+// answers Quick Look. It writes nothing. It logs durations and result codes, never a name, and
+// only at debug level, which macOS doesn't keep unless someone turns it on. Every error it throws
+// is content-free (a result code, or cancellation).
 import AVFoundation
 import CoreGraphics
 import Foundation
@@ -16,12 +18,24 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
     static let maxPixels = (width: UInt32(2560), height: UInt32(1600))
 
     func providePreview(for request: QLFilePreviewRequest) async throws -> QLPreviewReply {
+        do {
+            return try await reply(for: request.fileURL)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let failure as PreviewFailure {
+            throw failure
+        } catch {
+            // A Foundation or Quick Look error names the file: hand back only a code.
+            throw PreviewFailure.unreadable
+        }
+    }
+
+    private func reply(for url: URL) async throws -> QLPreviewReply {
         _ = Core.setUp
-        let url = request.fileURL
         guard let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType,
               let kind = PreviewKind(type: type)
         else {
-            throw CocoaError(.fileReadUnsupportedScheme)
+            throw PreviewFailure.unsupported
         }
         switch kind {
         case .bytes(let format):
@@ -63,12 +77,16 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
         }
         async let posterTry = Core.render(
             url, format: 10, byPath: true, maxWidth: 1600, maxHeight: 1600)
-        let facts = (try? await Core.videoFacts(url)) ?? ""
-        let poster = try? await posterTry
+        // Either half may fail and the page still shows the other; a cancellation ends it.
+        let facts: String
+        do { facts = try await Core.videoFacts(url) } catch is CancellationError { throw CancellationError() } catch { facts = "" }
+        let poster: (CGImage, OwnedPreview)?
+        do { poster = try await posterTry } catch is CancellationError { throw CancellationError() } catch { poster = nil }
+        try Task.checkCancellation()
         let rows = VideoPage.rows(facts)
         let jpeg = poster.flatMap { Self.jpeg($0.0) }
         guard jpeg != nil || !rows.isEmpty else {
-            throw PreviewFailure(code: 3)
+            throw PreviewFailure.unreadable
         }
         let posterSize = poster.map { CGSize(width: $0.0.width, height: $0.0.height) } ?? .zero
         let html = VideoPage.html(rows: rows, hasPoster: jpeg != nil, posterSize: posterSize)
@@ -104,6 +122,8 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
 
     /// OpenSCAD source, highlighted. Read, never built.
     private func scad(_ url: URL) throws -> QLPreviewReply {
+        // The start of the file, one byte past the cap so the page can say it goes on. A read
+        // error leaves as `unreadable` (providePreview).
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let source = try handle.read(upToCount: ScadPage.maxBytes + 1) ?? Data()

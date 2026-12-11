@@ -226,6 +226,24 @@ impl RarSource {
         )
     }
 
+    /// [`open`](Self::open) for a file preview (task #172): no password, no progress, and the
+    /// tighter preview limits (entries, names, solid decompression), so a hostile archive is
+    /// refused early instead of holding the preview for the app's minute of work.
+    pub fn open_for_preview(
+        path: impl Into<PathBuf>,
+        is_supported: impl Fn(&str) -> bool,
+        budget: u64,
+    ) -> Result<Self, OpenError> {
+        Self::open_with_limits(
+            path,
+            is_supported,
+            None,
+            budget,
+            None,
+            &OpenLimits::preview(),
+        )
+    }
+
     pub(crate) fn open_with_limits(
         path: impl Into<PathBuf>,
         is_supported: impl Fn(&str) -> bool,
@@ -1891,6 +1909,25 @@ mod tests {
             other => panic!("expected Cancelled, got {:?}", other.err()),
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A file preview opens under tighter limits than the app (task #172 review): a person is
+    /// waiting on one page, so a hostile archive is refused early, never worked through.
+    #[test]
+    fn a_preview_open_is_held_to_tighter_limits() {
+        let (p, d) = (OpenLimits::preview(), OpenLimits::default());
+        assert!(p.max_entries < d.max_entries);
+        assert!(p.max_name_bytes < d.max_name_bytes);
+        assert!(p.max_expanded < d.max_expanded);
+        // The per-entry ceiling stays: a cover over a preview's own cap must still be seen (and
+        // refused), not skipped for page two.
+        assert_eq!(p.ceiling, d.ceiling);
+        for (tag, bytes) in [("pv-solid", LZ_SOLID), ("pv-nonsolid", LZ_NONSOLID)] {
+            let path = fixture(tag, bytes);
+            let src = RarSource::open_for_preview(&path, is_img, 1 << 26).expect("opens");
+            assert!(!src.is_empty(), "{tag}");
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     /// Entries over the per-entry ceiling are not indexed (an item that can

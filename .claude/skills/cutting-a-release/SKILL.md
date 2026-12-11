@@ -247,7 +247,10 @@ is for.
 4. **macOS (all on your Mac** — start with `git fetch --tags && git checkout v<version>`**):** `./scripts/release-macos.sh --release` builds the signed +
    notarized DMG **and** EdDSA-signs it into `dist/appcast.xml` (Sparkle auto-update, task #65),
    then `./scripts/release-mac-upload.sh` scp's the DMG **and the appcast** to jdlien.com and
-   repoints `BlazeViewer-latest.dmg` — no Windows box needed. (Optionally verify the seed's updater
+   repoints `BlazeViewer-latest.dmg` — no Windows box needed. Since task #172 it refuses a DMG
+   that isn't stapled or that Gatekeeper rejects, and an `appcast.xml` that doesn't name this DMG
+   with its exact byte length (a stale appcast from an earlier build); `--check` runs only those
+   gates and uploads nothing. (`release-mac-upload.ps1` has no such gates: prefer the `.sh`.) (Optionally verify the seed's updater
    first with `./scripts/test-sparkle-update.sh dist/BlazeViewer-<version>.dmg`.) A GitHub Release is
    **optional and manual** — nothing auto-builds from a tag:
    `gh release create v<version> dist/BlazeViewer-<version>.dmg* --notes-file <(bash

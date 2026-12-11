@@ -26,6 +26,20 @@ final class VideoPageTests: XCTestCase {
         XCTAssertTrue(html.contains("img-src cid:"), "the CSP admits only the attached poster")
     }
 
+    func testMarkupInsideACombiningClusterIsEscaped() {
+        // "<" followed by a combining mark is one Swift Character, not "<": escaping by
+        // Character let the delimiter through (task #172 review). A track title is the file's.
+        let hostile = "<\u{0338}b onmouseover=x>\"\u{0301}'\u{0301}&\u{0301}"
+        let page = String(decoding: VideoPage.html(rows: [.pair("Track 1", hostile)], hasPoster: false, posterSize: .zero), as: UTF8.self)
+        let cell = page.components(separatedBy: "<td>").last ?? ""
+        let value = cell.components(separatedBy: "</td>").first ?? ""
+        for delimiter in ["<", ">", "\"", "'"] {
+            XCTAssertFalse(value.unicodeScalars.contains { String($0) == delimiter }, "raw \(delimiter) in \(value)")
+        }
+        XCTAssertTrue(value.hasPrefix("&lt;\u{0338}b"), value)
+        XCTAssertEqual(HTML.escape(hostile), VideoPage.escape(hostile))
+    }
+
     func testWithoutAPosterThereIsNoImage() {
         let html = String(decoding: VideoPage.html(rows: VideoPage.rows(facts), hasPoster: false, posterSize: .zero), as: UTF8.self)
         XCTAssertFalse(html.contains("<img"))

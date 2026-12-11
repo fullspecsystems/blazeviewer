@@ -212,7 +212,7 @@ pub fn render_page(
     if bytes.is_empty() {
         return Err(PreviewError::Unreadable);
     }
-    check_pixels(header_dims(bytes, None), limits)?;
+    check_pixels(page_dims(ext, bytes), limits)?;
     let fit = fit_of(limits);
     // Past the extension routes (RAW, SVG, DXF, OpenSCAD, models), none of which a page
     // extension reaches, to the image decoders' content sniff.
@@ -250,13 +250,31 @@ fn header_dims(bytes: &[u8], fmt: Option<image::ImageFormat>) -> Option<(u32, u3
     reader.into_dimensions().ok()
 }
 
-/// Refuse a raster over the pixel cap. An unknown size passes: the decoder's own checks apply.
+/// A page's size from its header, by the reader that would decode it: `image` for the formats
+/// it reads, jxl-oxide for JPEG XL, Image I/O for AVIF and HEIC on macOS (the only platform
+/// that previews them; elsewhere such a page is refused).
+fn page_dims(ext: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    if let Some(dims) = header_dims(bytes, None) {
+        return Some(dims);
+    }
+    match ext.to_ascii_lowercase().as_str() {
+        "jxl" => crate::jxl::dims(bytes),
+        #[cfg(target_os = "macos")]
+        "avif" | "heic" | "heif" => crate::imageio::dims(bytes),
+        _ => None,
+    }
+}
+
+/// Refuse a raster over the pixel cap, or one whose size can't be read: the cap is checked
+/// before every decode, never skipped (a reader that can't say how big a picture is would
+/// decode it whole).
 fn check_pixels(dims: Option<(u32, u32)>, limits: &PreviewLimits) -> Result<(), PreviewError> {
     match dims {
+        None => Err(PreviewError::Unreadable),
         Some((w, h)) if u64::from(w) * u64::from(h) > limits.max_pixels => {
             Err(PreviewError::TooLarge)
         }
-        _ => Ok(()),
+        Some(_) => Ok(()),
     }
 }
 
@@ -532,6 +550,41 @@ mod tests {
         assert_eq!(render_page("p.png", &png, &l), Err(PreviewError::TooLarge));
         assert_eq!(
             render_page("p.jpg", b"not a jpeg", &limits(64, 64)),
+            Err(PreviewError::Unreadable)
+        );
+    }
+
+    #[test]
+    fn every_page_format_is_held_to_the_pixel_cap() {
+        // The cap is checked against the size the page's own reader would decode, before it
+        // decodes: `image` can't read a JXL, AVIF or HEIC header, and an unknown size must not
+        // slip past (task #172 review). The fixtures are a few hundred pixels across.
+        let fixture = |p: &str| {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(p),
+            )
+            .expect("fixture")
+        };
+        let mut pages = vec![("p.jxl", fixture("jxl/srgb-lossy.jxl"))];
+        if cfg!(target_os = "macos") {
+            pages.push(("p.avif", fixture("hdr/pq-card.avif")));
+            pages.push(("p.heic", fixture("hdr/hlg-card.heic")));
+        }
+        for (name, bytes) in &pages {
+            let mut tight = limits(64, 64);
+            tight.max_pixels = 100;
+            assert_eq!(
+                render_page(name, bytes, &tight).err(),
+                Some(PreviewError::TooLarge),
+                "{name}"
+            );
+            assert!(render_page(name, bytes, &limits(64, 64)).is_ok(), "{name}");
+        }
+        // A page whose size can't be read is never drawn.
+        assert_eq!(
+            render_page("p.jxl", &[0xFF, 0x0A, 1, 2, 3], &limits(64, 64)),
             Err(PreviewError::Unreadable)
         );
     }

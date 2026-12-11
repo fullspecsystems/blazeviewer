@@ -16,7 +16,7 @@ final class ScadPageTests: XCTestCase {
         XCTAssertTrue(h.contains("<span class=m>2</span>"))
         XCTAssertTrue(h.contains("<span class=c>// done</span>"))
         XCTAssertTrue(h.contains("<span class=v>$fn</span>"))
-        XCTAssertTrue(h.contains("<span class=s>\"x\"</span>"))
+        XCTAssertTrue(h.contains("<span class=s>&quot;x&quot;</span>"))
     }
 
     func testAnIncludePathIsAStringButALessThanIsNot() {
@@ -28,7 +28,7 @@ final class ScadPageTests: XCTestCase {
 
     func testUnterminatedCommentsAndStringsRunToTheEnd() {
         XCTAssertEqual(ScadPage.highlight("a /* open\nb"), "a <span class=c>/* open\nb</span>")
-        XCTAssertEqual(ScadPage.highlight("s = \"oops\\\" on\nx"), "s = <span class=s>\"oops\\\" on\nx</span>")
+        XCTAssertEqual(ScadPage.highlight("s = \"oops\\\" on\nx"), "s = <span class=s>&quot;oops\\&quot; on\nx</span>")
     }
 
     func testEveryByteIsEscaped() {

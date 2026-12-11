@@ -49,6 +49,23 @@ relinks the application, which is exactly what the licenses require:
 | macOS | shared dylibs in `Blaze Viewer.app/Contents/Frameworks`, loaded via `@rpath` (by Blaze Viewer's own core, `libpb_mac_ffi.dylib` in the same folder, since task #172) |
 | Linux | shared `.so` files in the AppImage's `usr/lib` |
 
+> **macOS: re-sign after replacing a library.** The released app is signed with Apple's
+> hardened runtime, whose library validation loads only libraries signed by the same developer,
+> so macOS refuses a replaced dylib until the app is re-signed by whoever replaced it. Signing it
+> *ad hoc* (no certificate needed) turns that validation off and keeps the Quick Look
+> extension's sandbox:
+>
+> ```sh
+> cd "/Applications/Blaze Viewer.app/Contents"
+> cp /path/to/your/libavcodec.62.dylib Frameworks/        # same soname as the one it replaces
+> codesign --force --sign - Frameworks/libavcodec.62.dylib
+> codesign --force --sign - --preserve-metadata=entitlements PlugIns/BlazeQuickLook.appex
+> codesign --force --sign - --preserve-metadata=entitlements ..
+> ```
+>
+> The app is then no longer notarized, so macOS may ask once before opening it (System Settings
+> › Privacy & Security), and an automatic update replaces it with the released build again.
+
 > The Windows DLL set is computed per release by a `dumpbin` transitive-import walk, not by hand:
 > `heif`, `libde265`, `dav1d`, `avcodec-62`, `avformat-62`, `avutil-60`, `swresample-6`.
 > `swscale` is deliberately absent — Windows only reads containers, so the scaler is never

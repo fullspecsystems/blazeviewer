@@ -1372,7 +1372,7 @@
           {
             "id": 5,
             "title": "Phase 4: measure and tune (cold/warm latency p50/p95/p99 per format over the corpora, memory, download cost; set limits and render size)",
-            "description": "Plan §5 Phase 4. 2026-12-10: preview_bench over the corpus and LibreDWG (worst 261 ms; DWG p95 6.5 ms); STEP stops meshing at the cap; limits kept. Owed: memory while arrowing through a folder in Finder.",
+            "description": "Plan §5 Phase 4. 2026-12-10: quicklook_bench over the corpus and LibreDWG (worst 261 ms; DWG p95 6.5 ms); STEP stops meshing at the cap; limits kept. Owed: memory while arrowing through a folder in Finder.",
             "status": "done"
           },
           {

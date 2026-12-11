@@ -487,6 +487,65 @@ struct ZipEntry {
     size: u64,
 }
 
+/// The size of a ZIP's central directory, from its end record alone: what a file preview checks
+/// before the zip crate reads the whole directory into RAM (task #172).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZipDirectory {
+    /// Entries, directories included.
+    pub entries: u64,
+    /// The directory's length in bytes.
+    pub bytes: u64,
+}
+
+/// Read a ZIP's [`ZipDirectory`] from its end record (ZIP64's when the classic one is out of
+/// range), reading at most the last 64 KiB and the ZIP64 record. `None` if there is no end
+/// record, or a ZIP64 one can't be found where the locator says: the zip crate couldn't open
+/// such a file either, so a caller refuses it.
+pub fn zip_directory(reader: &mut (impl Read + io::Seek)) -> Option<ZipDirectory> {
+    use io::SeekFrom;
+    const EOCD: &[u8] = b"PK\x05\x06";
+    const LOCATOR: &[u8] = b"PK\x06\x07";
+    const EOCD64: &[u8] = b"PK\x06\x06";
+    let len = reader.seek(SeekFrom::End(0)).ok()?;
+    let tail_len = len.min(22 + 0xFFFF);
+    let tail_start = len - tail_len;
+    reader.seek(SeekFrom::Start(tail_start)).ok()?;
+    let mut tail = vec![0u8; tail_len as usize];
+    reader.read_exact(&mut tail).ok()?;
+    // The last end record whose fixed 22 bytes fit (a comment may follow it).
+    let at = (0..tail.len().checked_sub(21)?)
+        .rev()
+        .find(|&i| tail[i..].starts_with(EOCD))?;
+    let r = &tail[at..at + 22];
+    let u16_at = |b: &[u8], p: usize| u64::from(u16::from_le_bytes([b[p], b[p + 1]]));
+    let u32_at =
+        |b: &[u8], p: usize| u64::from(u32::from_le_bytes(b[p..p + 4].try_into().unwrap()));
+    let u64_at = |b: &[u8], p: usize| u64::from_le_bytes(b[p..p + 8].try_into().unwrap());
+    let (entries, bytes) = (u16_at(r, 10), u32_at(r, 12));
+    if entries != 0xFFFF && bytes != 0xFFFF_FFFF && u32_at(r, 16) != 0xFFFF_FFFF {
+        return Some(ZipDirectory { entries, bytes });
+    }
+    // ZIP64: the locator sits just before the end record and names the ZIP64 record's offset.
+    let eocd_pos = tail_start + at as u64;
+    let loc_pos = eocd_pos.checked_sub(20)?;
+    let mut loc = [0u8; 20];
+    reader.seek(SeekFrom::Start(loc_pos)).ok()?;
+    reader.read_exact(&mut loc).ok()?;
+    if !loc.starts_with(LOCATOR) {
+        return None;
+    }
+    let mut rec = [0u8; 56];
+    reader.seek(SeekFrom::Start(u64_at(&loc, 8))).ok()?;
+    reader.read_exact(&mut rec).ok()?;
+    if !rec.starts_with(EOCD64) {
+        return None;
+    }
+    Some(ZipDirectory {
+        entries: u64_at(&rec, 32),
+        bytes: u64_at(&rec, 40),
+    })
+}
+
 /// A ZIP archive read per entry, on demand, into RAM.
 ///
 /// Concurrency: ZIP random access needs `&mut` on a `ZipArchive`, so instead of a
@@ -1728,6 +1787,72 @@ mod tests {
         assert!(wrong.bytes(0).is_err(), "wrong password -> read fails");
 
         let _ = std::fs::remove_file(&zip);
+    }
+
+    #[test]
+    fn a_zip_directory_is_measured_from_its_end_record() {
+        // A preview refuses a ZIP whose directory is too big before the zip crate reads it
+        // whole (task #172 review), so the count and size come from the end record alone.
+        let mut zw = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["a.png", "b.png", "c/d.png"] {
+            zw.start_file(name, SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"x").unwrap();
+        }
+        zw.set_comment("a comment after the end record's fixed part")
+            .unwrap();
+        let z = zw.finish().unwrap().into_inner();
+        let dir = zip_directory(&mut std::io::Cursor::new(&z)).expect("an end record");
+        assert_eq!(dir.entries, 3);
+        // Each central header is 46 bytes plus its name (no extras here).
+        assert_eq!(dir.bytes, 3 * 46 + 5 + 5 + 7);
+        // Not a ZIP, or cut short: no answer, and the caller refuses.
+        assert_eq!(zip_directory(&mut std::io::Cursor::new(b"not a zip")), None);
+        assert_eq!(
+            zip_directory(&mut std::io::Cursor::new(&z[..z.len() / 2])),
+            None
+        );
+
+        // ZIP64: the classic record says "see the ZIP64 one" and that one has the numbers.
+        // Built by hand from a classic archive (the zip crate writes ZIP64 only past 65,535
+        // entries or 4 GiB): its directory, then the ZIP64 record, the locator, and the classic
+        // record with its counts set to "in the ZIP64 record".
+        let mut zw = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["a.png", "b.png"] {
+            zw.start_file(name, SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"x").unwrap();
+        }
+        let classic = zw.finish().unwrap().into_inner();
+        let eocd = classic.len() - 22;
+        let cd_size = u32::from_le_bytes(classic[eocd + 12..eocd + 16].try_into().unwrap());
+        let cd_off = u32::from_le_bytes(classic[eocd + 16..eocd + 20].try_into().unwrap());
+        let mut z = classic[..eocd].to_vec();
+        let rec_pos = z.len() as u64;
+        z.extend_from_slice(b"PK\x06\x06");
+        z.extend_from_slice(&44u64.to_le_bytes());
+        z.extend_from_slice(&[45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        z.extend_from_slice(&2u64.to_le_bytes());
+        z.extend_from_slice(&2u64.to_le_bytes());
+        z.extend_from_slice(&u64::from(cd_size).to_le_bytes());
+        z.extend_from_slice(&u64::from(cd_off).to_le_bytes());
+        z.extend_from_slice(b"PK\x06\x07");
+        z.extend_from_slice(&0u32.to_le_bytes());
+        z.extend_from_slice(&rec_pos.to_le_bytes());
+        z.extend_from_slice(&1u32.to_le_bytes());
+        let mut end_record = classic[eocd..].to_vec();
+        end_record[8..12].copy_from_slice(&[0xFF; 4]);
+        z.extend_from_slice(&end_record);
+        assert_eq!(
+            zip_directory(&mut std::io::Cursor::new(&z)),
+            Some(ZipDirectory {
+                entries: 2,
+                bytes: u64::from(cd_size)
+            })
+        );
+        // A locator pointing at something else: refused, not guessed.
+        let mut bad = z.clone();
+        let loc = bad.len() - 22 - 20;
+        bad[loc + 8..loc + 16].copy_from_slice(&0u64.to_le_bytes());
+        assert_eq!(zip_directory(&mut std::io::Cursor::new(&bad)), None);
     }
 
     /// One WinZip-AES entry, written in memory (no data descriptor: the cursor seeks).

@@ -67,11 +67,31 @@ pub fn ff_probe_video_details(
     generation: u64,
 ) -> Result<VideoDetailsProbe, DecodeError> {
     let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
+    details_of(&mut opened, generation)
+}
+
+/// [`ff_probe_video_details`] within `budget`, counted from this call, the open included (a
+/// Quick Look preview's facts, task #172): a container that stalls gives up instead of holding
+/// the caller for the 20 s open watchdog.
+pub fn ff_probe_video_details_within(
+    input: &VideoInput,
+    generation: u64,
+    budget: std::time::Duration,
+) -> Result<VideoDetailsProbe, DecodeError> {
+    let mut opened = FfInput::open_within(input, None, budget).map_err(DecodeError::Corrupt)?;
+    // The deadline stays armed through the reads below.
+    details_of(&mut opened, generation)
+}
+
+fn details_of(
+    opened: &mut FfInput<'static>,
+    generation: u64,
+) -> Result<VideoDetailsProbe, DecodeError> {
     let facts = video_facts(opened.ctx()).map_err(DecodeError::Corrupt)?;
     // One open serves both reads: the catalog walks the same already-parsed stream
     // table `video_facts` selected from.
     let tracks = super::tracks::catalog_from_input(opened.ctx(), generation);
-    let video = stream_info(&mut opened, &facts)?;
+    let video = stream_info(opened, &facts)?;
     Ok(VideoDetailsProbe { video, tracks })
 }
 

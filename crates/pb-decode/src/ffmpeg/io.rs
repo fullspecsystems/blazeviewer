@@ -60,7 +60,7 @@ struct InterruptState {
     owned_cancel: Option<Arc<AtomicBool>>,
     /// Watchdog epoch.
     t0: Instant,
-    /// Abort once `t0.elapsed()` exceeds this many milliseconds. `u64::MAX` = no
+    /// Abort once `t0.elapsed()` reaches this many milliseconds. `u64::MAX` = no
     /// deadline armed.
     deadline_ms: AtomicU64,
 }
@@ -81,7 +81,7 @@ extern "C" fn interrupt_cb(opaque: *mut c_void) -> c_int {
         return 1;
     }
     let deadline = st.deadline_ms.load(Ordering::Relaxed);
-    if deadline != u64::MAX && st.t0.elapsed().as_millis() as u64 > deadline {
+    if deadline != u64::MAX && st.t0.elapsed().as_millis() as u64 >= deadline {
         return 1;
     }
     0
@@ -210,7 +210,19 @@ impl<'a> FfInput<'a> {
     /// (when given) aborts any blocking libav work, and the open itself runs
     /// under a watchdog deadline. Bytes inputs are served entirely from RAM.
     pub fn open(input: &VideoInput, cancel: Option<&'a AtomicBool>) -> Result<Self, String> {
-        Self::open_with(input, cancel, false)
+        Self::open_with(input, cancel, false, None)
+    }
+
+    /// [`open`](Self::open) for a caller with a time limit of its own (a Quick Look preview,
+    /// task #172): the open and the stream probe both count against `budget`, from now, in
+    /// place of the 20 s watchdog. The deadline stays armed on return; re-arm it (with what is
+    /// left) before reading.
+    pub fn open_within(
+        input: &VideoInput,
+        cancel: Option<&'a AtomicBool>,
+        budget: Duration,
+    ) -> Result<Self, String> {
+        Self::open_with(input, cancel, false, Some(budget))
     }
 
     /// [`open`](Self::open) for the **playback** inputs (the video producer, the
@@ -225,29 +237,38 @@ impl<'a> FfInput<'a> {
         input: &VideoInput,
         cancel: Option<&'a AtomicBool>,
     ) -> Result<Self, String> {
-        Self::open_with(input, cancel, true)
+        Self::open_with(input, cancel, true, None)
     }
 
+    /// `within`: a deadline counted from before the open (see [`open_within`](Self::open_within));
+    /// `None` opens and probes under the [`OPEN_DEADLINE`] watchdog.
     fn open_with(
         input: &VideoInput,
         cancel: Option<&'a AtomicBool>,
         playback: bool,
+        within: Option<Duration>,
     ) -> Result<Self, String> {
         super::init::ff_init();
         let intr = Box::into_raw(Box::new(InterruptState {
             cancel: cancel.map_or(std::ptr::null(), |c| c as *const AtomicBool),
             owned_cancel: None,
             t0: Instant::now(),
-            deadline_ms: AtomicU64::new(u64::MAX),
+            deadline_ms: AtomicU64::new(within.map_or(u64::MAX, |d| {
+                u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+            })),
         }));
         let result = unsafe { Self::open_raw(input, intr, playback) };
         match result {
             Ok(mut me) => {
-                me.set_op_deadline(Some(OPEN_DEADLINE));
+                if within.is_none() {
+                    me.set_op_deadline(Some(OPEN_DEADLINE));
+                }
                 let ok = unsafe {
                     ffi::avformat_find_stream_info(me.ctx_ptr(), std::ptr::null_mut()) >= 0
                 };
-                me.set_op_deadline(None);
+                if within.is_none() {
+                    me.set_op_deadline(None);
+                }
                 if ok {
                     Ok(me)
                 } else {
@@ -281,8 +302,9 @@ impl<'a> FfInput<'a> {
             callback: Some(interrupt_cb),
             opaque: intr as *mut c_void,
         };
-        // Arm the open watchdog by hand (the FfInput doesn't exist yet).
-        (*intr).deadline_ms.store(
+        // Arm the open watchdog by hand (the FfInput doesn't exist yet), unless the caller's
+        // own deadline (`open_within`) comes sooner.
+        (*intr).deadline_ms.fetch_min(
             (*intr).t0.elapsed().as_millis() as u64 + OPEN_DEADLINE.as_millis() as u64,
             Ordering::Relaxed,
         );
@@ -509,6 +531,17 @@ mod tests {
     /// drop cleanly. Repeated open/drop exercises the teardown-order contract
     /// (buffer/context/cursor frees) — a double-free or leak crashes under the
     /// allocator long before miri would.
+    #[test]
+    fn open_within_counts_the_open_and_the_probe() {
+        // A Quick Look preview's budget starts before the file is opened (task #172): with
+        // none left, the open itself gives up, instead of running under the 20 s watchdog.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/black_then_color.mp4");
+        let input = VideoInput::Path(path);
+        assert!(FfInput::open_within(&input, None, Duration::ZERO).is_err());
+        assert!(FfInput::open_within(&input, None, Duration::from_secs(5)).is_ok());
+    }
+
     #[test]
     fn bytes_open_probes_streams_and_drops_cleanly_repeatedly() {
         let data = fixture_bytes();

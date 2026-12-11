@@ -21,6 +21,13 @@ const JXL_BOX_SIG: [u8; 12] = [
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JxlDecoder;
 
+/// The image's size from its headers, decoding no pixels: what a preview checks against its
+/// pixel cap before rendering, which jxl-oxide does at full size (task #172). `None` if the
+/// headers don't parse.
+pub(crate) fn dims(bytes: &[u8]) -> Option<(u32, u32)> {
+    let image = JxlImage::read_with_defaults(Cursor::new(bytes)).ok()?;
+    Some((image.width(), image.height()))
+}
 impl ImageDecoder for JxlDecoder {
     fn can_decode(&self, bytes: &[u8]) -> bool {
         // Bare codestream (FF 0A) or the ISOBMFF container signature box.

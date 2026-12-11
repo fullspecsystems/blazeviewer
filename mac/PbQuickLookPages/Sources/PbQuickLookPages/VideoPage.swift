@@ -73,17 +73,6 @@ public enum VideoPage {
     }
 
     static func escape(_ s: String) -> String {
-        var r = ""
-        r.reserveCapacity(s.count)
-        for c in s {
-            switch c {
-            case "&": r += "&amp;"
-            case "<": r += "&lt;"
-            case ">": r += "&gt;"
-            case "\"": r += "&quot;"
-            default: r.append(c)
-            }
-        }
-        return r
+        HTML.escape(s)
     }
 }

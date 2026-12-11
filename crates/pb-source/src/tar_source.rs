@@ -89,6 +89,21 @@ pub(crate) struct OpenLimits {
     pub max_expanded: u64,
 }
 
+impl OpenLimits {
+    /// A file preview's limits (task #172): a person is waiting on one page, so an archive
+    /// that isn't plausibly a comic (10,000 entries, 1 MiB of names, 512 MiB of solid
+    /// decompression, about 2 s) is refused rather than worked through. The per-entry ceiling
+    /// stays, so an oversized cover is seen and refused, not skipped.
+    pub(crate) fn preview() -> Self {
+        OpenLimits {
+            max_entries: 10_000,
+            max_name_bytes: 1 << 20,
+            max_expanded: 512 << 20,
+            ..OpenLimits::default()
+        }
+    }
+}
+
 impl Default for OpenLimits {
     fn default() -> Self {
         OpenLimits {

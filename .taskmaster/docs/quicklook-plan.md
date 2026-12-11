@@ -465,6 +465,65 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### 2026-12-10 (night 3) — Codex review of the night's work (gpt-6.2-astra, xhigh), all but one fixed
+
+Verdict was "hold the release" on two blockers. Each finding was checked against the code
+before acting; all held up. Fixed test-first unless noted:
+
+1. **Blocker, real, and older than #172: undefined behaviour reading track metadata.**
+   ffmpeg-next 9.1's `DictionaryRef::get` (and its iterator) builds `&str` with
+   `from_utf8_unchecked` over bytes FFmpeg copied from the file. The app's track list (#99) has
+   read titles and languages that way since it shipped; the preview facts did too. Now
+   `tracks::metadata` calls `av_dict_get` and converts lossily. The red test showed the UB
+   itself: a 0xFF in a title decoded as U+1F3803, swallowing the next two characters. That was
+   the only such read: subtitles already used a lossy helper, and every other unchecked string
+   in ffmpeg-next is one of FFmpeg's own static names.
+2. **Blocker: a dated log line per preview.** `log.notice` is persisted, so every preview left
+   "format 10 at 21:28". Now `.debug` (kept nowhere unless turned on for the subsystem); the gate
+   turns it on in the VM (`log config … persist:debug`) and resets it after.
+3. **Release could publish an unnotarized DMG / stale appcast.** `release-mac-upload.sh` now
+   refuses a DMG that fails `stapler validate` or `spctl`, and an appcast that doesn't name this
+   DMG with its byte length; `--check` runs only the gates. Checked: the shipped 0.6.0 DMG
+   passes, an unnotarized DMG and an old DMG against the new appcast are refused. The `.ps1`
+   twin has no gates (noted in the skill).
+4. **The FFmpeg audit could pass a bundle dyld can't load.** Rewritten as a load-chain resolver
+   (`@rpath` against each image's and its loaders' rpaths, `@loader_path`, `@executable_path`,
+   per executable incl. the extension), otool failures fatal, names with spaces kept, bash 3.2.
+   Sabotage tests on copies of the bundled build: the extension without its rpath, the core
+   pointed at Homebrew, a missing `libswresample`: each fails, the real bundle passes.
+5. **Markup through a combining mark.** `"<\u{338}"` is one Swift Character, unequal to `"<"`.
+   One scalar-wise `HTML.escape` now serves both pages (also escapes `'`).
+6. **The comic page pixel cap failed open** for JXL/AVIF/HEIC (no `image` header reader; JXL and
+   ImageIO decode full size). Sizes now come from jxl-oxide's header and ImageIO's properties,
+   and a page whose size can't be read is never drawn (also the QOI/PNM/ff path).
+7. **Archive limits too late.** CBZ: the directory is measured from the end record
+   (`pb_source::zip_directory`, ZIP64 included) and refused past 10,000 entries or 4 MiB before
+   the zip crate reads it whole. CBR: `RarSource::open_for_preview` with `OpenLimits::preview()`
+   (10,000 entries, 1 MiB of names, 512 MiB of solid work instead of 64 GiB); the per-entry
+   ceiling is unchanged so a big cover is still seen. RAR4's packed buffer was already bounded
+   by the file length (checked).
+8. **Cancellation and the video deadline.** The worker re-checks after reading the file and
+   before returning; the provider no longer swallows `CancellationError` with `try?`.
+   `FfInput::open_within` arms the deadline before the open (the old watchdog store now
+   `fetch_min`s, and the callback compares with `>=`); the preview poster's 3 s and the facts'
+   new 1 s now include opening and probing, so a video preview is bounded at ~4 s instead of
+   ~43 s (20 s probe watchdog twice + the walk). The app's posters keep their old timing.
+9. **Swift input cap and errors.** One open file handle, at most 64 MiB + 1 read (no size-check
+   race); every error leaving the extension is a code (`PreviewFailure`) or cancellation, never
+   a Foundation error carrying the path.
+10. **The gate could pass on warnings.** Failed keys/Finder steps/fetches, a missing trace, a
+    token hit or too few renders now fail it (`GATE FAILED`, nonzero exit).
+11. **The LGPL relink text ignored library validation.** THIRD-PARTY-NOTICES now gives the
+    macOS re-sign procedure (ad hoc, `--preserve-metadata=entitlements`). Tested on a copy signed
+    with the hardened runtime: dyld refused a library from another team (Sparkle, as it
+    happened: "different Team IDs"); after the procedure the app launched and the extension kept
+    its sandbox entitlement. **Not verified:** the extension running after re-signing, a real
+    Developer ID build.
+12. **Not fixed (minor):** a cover over 1 GiB isn't indexed by `ZipSource`, so page two would
+    stand in for it. Not a real comic; left.
+13. **My mistake, fixed:** tonight's bench had overwritten task #89's export `preview_bench`
+    example (`6816e32f`). Restored; the Quick Look bench is `examples/quicklook_bench.rs`.
+
 ### 2026-12-10 (night 2) — Phases 1-5 implemented, the format list widened (Mac session, autonomous; owner asleep)
 
 Owner, before bed: widen the list (above, §1), build a test corpus, "work through all the phases".
@@ -525,7 +584,7 @@ RAR4), `.scad`, video pages with poster and facts (two-track audio, SRT, HEVC 10
 VP9, Xvid, WMV). Not seen by eye: WebM and WMV pages (`screencapture` can't capture those
 windows; the log shows code 0). No crashes.
 
-**Phase 4.** `pb-app-core/examples/preview_bench` (the extension's calls and sizes, best of 3):
+**Phase 4.** `pb-app-core/examples/quicklook_bench` (the extension's calls and sizes, best of 3):
 corpus (ours + malformed + limits) worst 261 ms (the 5.3 MB colour scan), every oversize input
 refused in < 7 ms, peak 345 MB; LibreDWG's 283 drawings DWG p50/p95/p99/max 2.6/6.5/28/72 ms,
 DXF 0.0/4.2/5.4/32 ms, peak 165 MB; video posters p95 18 ms (640x360 corpus clips). Limits kept

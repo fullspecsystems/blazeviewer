@@ -63,52 +63,87 @@ CONSUMERS=("$BIN")
 # The FFmpeg libs the app links (soname majors — must match ffmpeg-sys-next 8.1).
 FF_LIBS=(libavcodec libavformat libavutil libswscale libswresample)
 
-# ---- allowed load-command prefixes for the audit -------------------------------
-is_allowed() {
-	case "$1" in
-		@rpath/*|@executable_path/*|@loader_path/*) return 0 ;;
-		/usr/lib/*|/System/Library/*) return 0 ;;
-		*) return 1 ;;
-	esac
+# A Mach-O's dependencies, one install name per line (names may contain spaces). Fails if
+# otool does, so an unreadable file can never audit as "no dependencies".
+deps_of() {
+	local out
+	out="$(otool -L "$1")" || return 1
+	# Header lines end in ':' (one per architecture slice of a universal binary); no install
+	# name does.
+	printf '%s\n' "$out" | grep -v ':$' | sed -E 's/^[[:space:]]+//; s/ \(compatibility version.*$//'
 }
 
-audit_macho() {
-	# $1 = Mach-O path, $2 = human label. Prints offenders, returns 1 if any.
-	local file="$1" label="$2" bad=0 dep
+# A Mach-O's LC_RPATH entries, expanded: @loader_path is the file's own folder,
+# @executable_path the folder of the executable whose load chain this is ($2).
+rpaths_of() {
+	local out dir
+	out="$(otool -l "$1")" || return 1
+	dir="$(dirname "$1")"
+	printf '%s\n' "$out" | awk '/cmd LC_RPATH/ { want = 1; next }
+		want && $1 == "path" { sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print; want = 0 }' |
+		sed -e "s#^@loader_path#$dir#" -e "s#^@executable_path#$2#"
+}
+
+# Walk one executable's load chain the way dyld resolves it: every @rpath, @loader_path and
+# @executable_path dependency must resolve to a file, searching the rpaths of the image and
+# of every image that loaded it; anything else must be a system path. Recurses into what it
+# resolves inside the bundle. $1 file, $2 the executable's folder, $3 the chain's rpaths
+# (newline-separated), $4 a label. Bash 3.2: no associative arrays, so the visited set is a
+# newline-delimited string in VISITED.
+audit_chain() {
+	local file="$1" exe_dir="$2" chain="$3" label="$4" bad=0 deps own rpaths dep base r found
+	deps="$(deps_of "$file")" || { echo "  ✗ $label: otool can't read $file" >&2; return 1; }
+	own="$(rpaths_of "$file" "$exe_dir")" || { echo "  ✗ $label: otool can't read $file" >&2; return 1; }
+	rpaths="$(printf '%s\n%s\n' "$own" "$chain" | sed '/^$/d')"
 	while IFS= read -r dep; do
 		[[ -z "$dep" ]] && continue
-		if ! is_allowed "$dep"; then
-			echo "  ✗ $label -> $dep" >&2
+		found=""
+		case "$dep" in
+			/usr/lib/*|/System/Library/*) continue ;;
+			@rpath/*)
+				base="${dep#@rpath/}"
+				while IFS= read -r r; do
+					[[ -n "$r" && -e "$r/$base" ]] && { found="$r/$base"; break; }
+				done <<< "$rpaths"
+				;;
+			@loader_path/*) [[ -e "$(dirname "$file")/${dep#@loader_path/}" ]] && found="$(dirname "$file")/${dep#@loader_path/}" ;;
+			@executable_path/*) [[ -e "$exe_dir/${dep#@executable_path/}" ]] && found="$exe_dir/${dep#@executable_path/}" ;;
+			*) echo "  ✗ $label -> $dep (outside the bundle and the system)" >&2; bad=1; continue ;;
+		esac
+		if [[ -z "$found" ]]; then
+			echo "  ✗ $label -> $dep (resolves to nothing from this load chain)" >&2
 			bad=1
-		elif [[ "$dep" == @rpath/* ]]; then
-			# An @rpath dep must actually be present in Frameworks.
-			local base="${dep#@rpath/}"
-			if [[ "$base" == libav* || "$base" == libsw* || "$base" == libpb_mac_ffi.dylib ]] && [[ ! -f "$FRAMEWORKS/$base" ]]; then
-				echo "  ✗ $label -> $dep (not in Frameworks/)" >&2
-				bad=1
-			fi
+			continue
 		fi
-	done < <(otool -L "$file" | tail -n +2 | awk '{print $1}')
+		# The image's own self-reference (a dylib lists its install name first).
+		[[ "$found" -ef "$file" ]] && continue
+		case $'\n'"$VISITED"$'\n' in *$'\n'"$found"$'\n'*) continue ;; esac
+		VISITED="$VISITED"$'\n'"$found"
+		# Recurse into Mach-O files only (a framework's binary, a dylib).
+		if file -b "$found" | grep -q 'Mach-O'; then
+			audit_chain "$found" "$exe_dir" "$rpaths" "$(basename "$found")" || bad=1
+		fi
+	done <<< "$deps"
 	return $bad
 }
 
 run_audit() {
 	echo "==> Auditing dependency closure (no external FFmpeg allowed)"
 	local fail=0 f
-	audit_macho "$BIN" "$BIN_NAME" || fail=1
-	for f in "$FRAMEWORKS"/libpb_mac_ffi.dylib "$FRAMEWORKS"/libav*.dylib "$FRAMEWORKS"/libsw*.dylib; do
-		[[ -f "$f" ]] || continue
-		audit_macho "$f" "$(basename "$f")" || fail=1
-	done
-	# App extensions' executables (the Quick Look extension) load the core from Frameworks too.
+	VISITED=""
+	audit_chain "$BIN" "$(dirname "$BIN")" "" "$BIN_NAME" || fail=1
+	# App extensions' executables (the Quick Look extension) load the core from the app's
+	# Frameworks through their own rpath: each is its own load chain.
 	while IFS= read -r f; do
-		audit_macho "$f" "$(basename "$f") (extension)" || fail=1
-	done < <(find "$APP/Contents/PlugIns" -path '*.appex/Contents/MacOS/*' -type f 2>/dev/null)
+		[[ -z "$f" ]] && continue
+		VISITED=""
+		audit_chain "$f" "$(dirname "$f")" "" "$(basename "$f") (extension)" || fail=1
+	done <<< "$(find "$APP/Contents/PlugIns" -path '*.appex/Contents/MacOS/*' -type f 2>/dev/null)"
 	if [[ $fail == 1 ]]; then
-		echo "==> AUDIT FAILED: the app depends on FFmpeg (or other libs) outside the bundle." >&2
+		echo "==> AUDIT FAILED: a dependency resolves outside the bundle and the system, or not at all." >&2
 		return 1
 	fi
-	echo "==> Audit OK: every FFmpeg dependency resolves inside the bundle or the system."
+	echo "==> Audit OK: every dependency resolves inside the bundle or the system."
 }
 
 if [[ $AUDIT_ONLY == 1 ]]; then

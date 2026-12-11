@@ -42,12 +42,14 @@ key() {
 		prlctl send-key-event "$VM" --scancode "$1" >/dev/null 2>&1 && return 0
 		sleep 1
 	done
-	echo "warning: key $1 not sent" >&2
+	echo "error: key $1 not sent; the gate can't vouch for this run" >&2
+	exit 1
 }
 finder() {
 	local i
 	for i in 1 2 3; do finder_once "$1" && return 0; sleep 1; done
-	echo "warning: Finder step failed: $1" >&2
+	echo "error: Finder step failed: $1" >&2
+	exit 1
 }
 finder_once() {
 	root <<EOF
@@ -61,7 +63,8 @@ EOF
 fetch() {
 	local i
 	for i in 1 2 3; do printf 'cat %q\n' "$1" | root > "$2" 2>/dev/null && return 0; sleep 2; done
-	echo "warning: could not fetch $1" >&2
+	echo "error: could not fetch $1 from the VM" >&2
+	exit 1
 }
 
 push() {
@@ -159,9 +162,11 @@ set current view of front Finder window to column view"
 close front Finder window"
 	echo "    surfaces done; letting processes settle and exit"
 	sleep 30
-	root <<EOF
+	root <<EOF > "$OUT/collect-$label.txt"
 kill \$(cat /tmp/fsu-$label.pid) 2>/dev/null; sleep 1
-head -c 200 /tmp/fsu-$label.txt | grep -aq 'ktrace_start' && echo "warning: fs_usage did not start" >&2
+if head -c 200 /tmp/fsu-$label.txt | grep -aq 'ktrace_start' || [ \$(wc -l < /tmp/fsu-$label.txt) -lt 1000 ]; then
+	echo "FSU-FAILED"
+fi
 # Every file changed since the marker, on the data-volume roots (in-place DB/WAL changes included).
 find /Users/test /private/var/folders /Library /private/var/db /private/tmp /Users/Shared -xdev -type f -newer /tmp/gate-$label.mark 2>/dev/null \
 	| grep -vE '^/private/tmp/(fsu-|gate-|qlspike|qlgate)|^/private/var/db/diagnostics|^/private/var/db/uuidtext' > /tmp/changed-$label.txt || true
@@ -173,7 +178,7 @@ while IFS= read -r f; do grep -l -a -F "$tok" "\$f" >> /tmp/token-$label.txt 2>/
 grep -a -E '(WrData|WrMeta| write | pwrite|writev|rename|unlink|mkdir|ftruncate|fsync|open +F=[0-9]+ +\([^)]*[WC])' /tmp/fsu-$label.txt \
 	| grep -vE 'fs_usage|/private/tmp/(fsu-|gate-|qlspike|qlgate)' > /tmp/writes-$label.txt || true
 # The token in the unified log for this run (redacted paths would not match).
-log show --start "\$(cat /tmp/gate-$label.start)" --style compact 2>/dev/null > /tmp/gatelog-$label.txt
+log show --info --debug --start "\$(cat /tmp/gate-$label.start)" --style compact 2>/dev/null > /tmp/gatelog-$label.txt
 { grep -c -F "$tok" /tmp/gatelog-$label.txt; grep -c -F "$CTOK" /tmp/gatelog-$label.txt; } | tr '\n' ' ' > /tmp/logtoken-$label.txt || true
 : > /tmp/contenttoken-$label.txt
 while IFS= read -r f; do grep -l -a -F "$CTOK" "\$f" >> /tmp/contenttoken-$label.txt 2>/dev/null || true; done < /tmp/changed-$label.txt
@@ -188,6 +193,10 @@ C=\$(sudo -u test getconf DARWIN_USER_CACHE_DIR)
   echo "== extension container"; find /Users/test/Library/Containers/$EXT_ID -type f 2>/dev/null -exec ls -lT {} \;
 } > /tmp/cache-$label.txt 2>&1
 EOF
+	if grep -q FSU-FAILED "$OUT/collect-$label.txt"; then
+		echo "error: run $label's fs_usage trace is missing or empty; the gate can't vouch for it" >&2
+		exit 1
+	fi
 	for f in changed token contenttoken writes logtoken cache; do fetch "/tmp/$f-$label.txt" "$OUT/$f-$label.txt"; done
 	echo "    run $label: $(wc -l < "$OUT/changed-$label.txt") files changed, $(wc -l < "$OUT/token-$label.txt") contain $tok ($(wc -l < "$OUT/contenttoken-$label.txt") its in-content marker), log mentions (token, in-content): $(cat "$OUT/logtoken-$label.txt")"
 }
@@ -206,14 +215,50 @@ case "$cmd" in
 		fi
 		# shellcheck disable=SC2046
 		case "$RUNS" in *A*) run "$BTOK" ignore A $(for f in $FILES; do echo "${f//$NTOK/$BTOK}"; done) ;; esac
+		# The extension logs at debug level only, which macOS keeps nowhere by default: turn it
+		# on for this subsystem, in the VM, for the run, so the gate can count what it served.
+		root <<EOF
+log config --subsystem $EXT_ID --mode "level:debug,persist:debug"
+EOF
 		# shellcheck disable=SC2086
 		case "$RUNS" in *D*) run "$NTOK" use D $FILES ;; esac
-		echo "==> the extension's log for run D (results only: format and code)"
-		root <<EOF > "$OUT/extension-log-D.txt"
-log show --start "\$(cat /tmp/gate-D.start)" --style compact --predicate 'subsystem == "ca.fullspec.BlazeViewer.QuickLook"' 2>/dev/null | grep -v '^Timestamp' | cut -c 24-
+		root <<EOF
+log config --subsystem $EXT_ID --reset
 EOF
-		echo "    renders in run D: $(grep -c 'render' "$OUT/extension-log-D.txt"), ok: $(grep -c 'code 0' "$OUT/extension-log-D.txt")"
+		fail=0
+		for label in ${RUNS//[^AD]/}; do
+			for f in token contenttoken; do
+				if [[ -s "$OUT/$f-$label.txt" ]]; then
+					echo "FAIL: run $label: files holding the token ($f):" >&2
+					cat "$OUT/$f-$label.txt" >&2
+					fail=1
+				fi
+			done
+			if [[ "$(tr -d ' \n' < "$OUT/logtoken-$label.txt")" != "00" ]]; then
+				echo "FAIL: run $label: the token is in the unified log ($(cat "$OUT/logtoken-$label.txt"))" >&2
+				fail=1
+			fi
+		done
+		case "$RUNS" in *D*)
+			echo "==> the extension's log for run D (results only: format and code)"
+			root <<EOF > "$OUT/extension-log-D.txt"
+log show --info --debug --start "\$(cat /tmp/gate-D.start)" --style compact --predicate 'subsystem == "$EXT_ID"' 2>/dev/null | grep -v '^Timestamp' | cut -c 24-
+EOF
+			renders=$(grep -c 'render' "$OUT/extension-log-D.txt" || true)
+			ok=$(grep -c 'code 0' "$OUT/extension-log-D.txt" || true)
+			echo "    renders in run D: $renders, ok: $ok"
+			# Every file must have gone through the extension at least once (the .scad page is
+			# drawn in Swift and logs nothing, so one fewer than the files).
+			nfiles=$(echo $FILES | wc -w)
+			if (( renders < nfiles - 1 || ok != renders )); then
+				echo "FAIL: run D didn't exercise the extension on every file (renders $renders, ok $ok, files $nfiles)" >&2
+				fail=1
+			fi
+			;;
+		esac
 		echo "==> results in $OUT"
+		if (( fail )); then echo "==> GATE FAILED" >&2; exit 1; fi
+		echo "==> gate passed"
 		;;
 	*) sed -n '2,20p' "$0"; exit 2 ;;
 esac
