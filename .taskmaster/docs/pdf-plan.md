@@ -1,17 +1,26 @@
 # PDF pages — plan (task #180)
 
-Owner request, 2026-12-16: *"at least the bare minimum PDF support so that a folder of images
-mixed with PDF doesn't just skip over PDF."* Mac first, with the Windows port kept a small,
-separate job; Linux pending.
+Owner requests, 2026-12-16:
+
+- *"at least the bare minimum PDF support so that a folder of images mixed with PDF doesn't just
+  skip over PDF."* Mac first, with the Windows port kept a small, separate job; Linux pending.
+- *"a PDF should show the first page, and let you hit P to open it, kinda like an archive. When
+  you do, the Thumbnails can open and show the pages inside. Probably worth showing the page count
+  on the info bar front and center as well."* Plus: say what the Details panel can and should show.
 
 ## What "PDF support" means here
 
 Blaze shows a PDF's pages as **pictures**. It is not a PDF reader.
 
-- **In:** page 1 as the PDF's face in the deck, drawn sharp at any zoom; later every page,
-  blazed through like any deck; then password-protected PDFs.
-- **Out:** text selection, search, links, form filling, annotation editing, outlines, printing,
-  PDF JavaScript. Preview, Acrobat and the browser do those.
+- **In:**
+  - In the folder, a PDF shows its first page, drawn sharp at any zoom, with its page count on
+    the info line.
+  - `P` opens it like an archive: its pages become the deck, the Thumbnails pane opens on them,
+    and `Alt+Up` goes back to the folder.
+  - The Details panel describes the document.
+  - Password-protected PDFs.
+- **Out:** text selection, search, links, form filling, annotation editing, outlines as
+  navigation, printing, PDF JavaScript. Preview, Acrobat and the browser do those.
 
 Today PDFs are invisible. `pb_decode::is_supported_extension` doesn't list `pdf`, so the scanner
 skips them, and two tests say so on purpose: `the_archive_predicate_unions_images_and_video_containers`
@@ -41,14 +50,22 @@ images… a project in itself), and embedding Chromium, whose PDF viewer *is* PD
 crashes Core Graphics crashes Blaze, and `catch_panics` can't catch a crash in C. It is the
 parser Preview, Safari and Quick Look use, so it is well hardened, but it is not ours to fuzz.
 
-### D2. A PDF is an image item, not a new item kind
+### D2. In the folder, a PDF is an image item; `P` opens it like an archive
 
 `pdf` is routed by extension in `decode_named_bytes`, beside SVG and DXF, and the item stays
-`LibraryItemKind::Image`. So everything that already works for an SVG works for a PDF without new
-code: prefetch, thumbnails (a byproduct of the decode), the Info panel, Export, and PDFs inside
-archives (a PDF in a `.cbz` shows page 1). It also means the trap in `pb-app-core/CLAUDE.md`
-("a new `LibraryItemKind` must opt *out* of byte reads") never comes up. A many-page PDF stays an
-image item in phase 2 as well: only what `P` does changes.
+`LibraryItemKind::Image`. Its face is page 1. Everything that already works for an SVG works for
+a PDF without new code: prefetch, thumbnails, Export, and PDFs inside archives (a PDF in a `.cbz`
+shows page 1).
+
+It is deliberately **not** an archive door, even though `P` behaves like one:
+
+- A door's face is folder artwork, because the whole point of a door is that browsing past it
+  never reads its bytes (`pb-app-core/CLAUDE.md`). A PDF's face *is* its first page, which
+  takes reading the file. That's the image path, not the door path.
+- Staying `Image` means the trap in `pb-app-core/CLAUDE.md` ("a new `LibraryItemKind` must opt
+  *out* of byte reads") never comes up.
+
+So only what `P` does is new (phase 2). Page count rides the decode (D9).
 
 ### D3. A PDF is a vector picture
 
@@ -69,9 +86,9 @@ This has to be in phase 1, not later: if `pdf` were left out of `is_vector_exten
   transform, exactly like `imageio.rs`'s SDR path (reuse its helpers). Windows renders sRGB BGRA.
   SDR only.
 - **Geometry.** Show the **CropBox** (what Preview shows) with the page's `/Rotate` applied. The
-  page's natural size is in points (72 per inch: US Letter is 612 × 792), which is what the Info
-  panel reports and what a decode with no fit box draws. Showing inches or millimetres instead is
-  polish for later. Don't use `CGPDFPageGetDrawingTransform`: it never scales a page *up*.
+  page's natural size is in points (72 per inch: US Letter is 612 × 792). That is what a decode
+  with no fit box draws, and what 1:1 shows, by SVG's rule. If 1:1 on a PDF feels wrong on screen,
+  revisit it then. Don't use `CGPDFPageGetDrawingTransform`: it never scales a page *up*.
   Compute the transform ourselves (pure, tested).
 
 ### D5. A shared core, and a thin backend per operating system
@@ -79,9 +96,10 @@ This has to be in phase 1, not later: if `pdf` were left out of `is_vector_exten
 This is what keeps the Windows port small. `pb-decode/src/pdf/`:
 
 - **`mod.rs`, shared by every platform:** the decode entry, fit sizing, the page geometry (crop
-  box and rotation → upright size; a UV region → a rectangle in page space), how errors read, and
-  the `VectorPicture` hook. All pure, unit-tested on every platform, Linux CI included, against a
-  fake backend.
+  box and rotation → upright size; a UV region → a rectangle in page space), how errors read, the
+  `VectorPicture` hook, and all the formatting the panels need (D9, D10): page counts, named paper
+  sizes, PDF dates, page labels. All pure, unit-tested on every platform, Linux CI included,
+  against a fake backend.
 - **`cg.rs`** (`cfg(target_os = "macos")`) now, **`winrt.rs`** (`cfg(windows)`) later, each
   implementing one small contract:
 
@@ -95,22 +113,36 @@ This is what keeps the Windows port small. `pb-decode/src/pdf/`:
       /// Draw `src` (upright page space, in points) of page `index` onto white at `out` pixels:
       /// RGBA8 plus the colour transform it was drawn in.
       fn draw(&self, index: u32, src: PageRect, out: (u32, u32)) -> Result<Drawn, PdfError>;
+      /// The document's raw facts for the Details panel (D10). Every field is optional, so a
+      /// platform that can't read one leaves it out and the panel skips the row.
+      fn info(&self) -> RawInfo {
+          RawInfo::default()
+      }
   }
   ```
+
+  `RawInfo` is deliberately *raw*: text strings already decoded, but dates as the PDF's own
+  `D:YYYYMMDDHHmmSS±HH'mm'` strings and page labels as the PDF's ranges (style, prefix, first
+  number). The shared core parses and formats them, so the two platforms can't drift in how a
+  date or a page label reads.
 
 - **A stub** on platforms with no backend, which answers `Unsupported`, so the shared code builds
   everywhere and `is_supported_extension("pdf")` stays false there.
 
-Everything above the trait (which page, what size, which region, what the Info panel says, how
-errors read) is shared. The Windows port is "implement four methods, flip the cfg".
+Everything above the trait is shared: which page, what size, which region, what the info line and
+the Details panel say, how errors read. The Windows port is "implement four methods (five, for
+the Details), flip the cfg".
 
 ### D6. Bytes in RAM, nothing on disk
 
 The document is opened from the bytes the decode path already holds (a `CFData` on macOS, an
 `InMemoryRandomAccessStream` on Windows), never from a temp file. Drawing a page runs no PDF
-JavaScript and follows no links. The no-trace test gets a PDF case, and phase 1 watches file
-activity (`fs_usage`) while drawing the corpus, the way the Quick Look gate does, to see whether
-Core Graphics writes anything (font caches are the thing to look for).
+JavaScript and follows no links. Document facts (titles, authors) live where EXIF does: in the
+RAM-only Details cache, read when the panel asks, never written anywhere.
+
+The no-trace test gets a PDF case. Phase 1 also watches file activity (`fs_usage`) while drawing
+the corpus, the way the Quick Look gate does, to see whether Core Graphics writes anything (font
+caches are the thing to look for).
 
 ### D7. Quick Look stays Apple's
 
@@ -124,6 +156,99 @@ searches. `pdf` stays out of `packaging/macos/Info-quicklook.plist` and `Preview
   Blaze shows up in Open With and accepts drops while Preview stays the default.
 - **Windows:** "Open with" only, like `DRAWING_EXTS` in `pb-app/src/default_app.rs`.
 
+### D9. The info line: the page count, front and centre
+
+The info line today reads `name · W×H · CODEC` (`AppCore::info_line_parts` and
+`info_line_content`; the Mac shows the codec as a pill). A PDF's pixel size is only how big we
+happened to draw it, so for a PDF the **page count takes the dimensions' place**, right after the
+name, the way an archive door's file size already does:
+
+| Where | Info line |
+|---|---|
+| A PDF in the folder | `report.pdf · 12 pages · PDF` (and `1 page` for one) |
+| Inside it (phase 2) | `report.pdf · Page 3 of 12 · PDF` |
+| Inside, with page labels | `report.pdf · Page iii (3 of 12) · PDF` |
+| A PDF that needs a password | `report.pdf · Locked · PDF` |
+
+- The count rides the decode: `DecodedImage` gains `pages: Option<u32>`, mirrored on `PhotoMeta`
+  like `animated` and `size`. The info line is built on the frame path and may never read the
+  file, so it has to arrive this way.
+- It sits in the slot the "resolution" setting governs, the same as an archive's size, so turning
+  that setting off hides it too. If the owner wants the count to show even then, that's a
+  one-line change.
+- Same text on both shells (house style: the same string wherever the same thing shows).
+
+### D10. The Details panel
+
+What a PDF can tell us, and what's worth a row. Labels follow the panel's style (sentence case;
+the words Preview's own Info window uses where they're plain). Rows with no value are left out,
+as EXIF rows are.
+
+**For a PDF in the folder:**
+
+| Row | Example | Source (macOS) | Notes |
+|---|---|---|---|
+| Codec | `PDF` | — | existing row |
+| Pages | `12` | page count | replaces the Dimensions row, which means nothing for a PDF |
+| Page size | `Letter, 8.5 × 11 in` | page 1's crop box | see *Page sizes* below |
+| *Document* (section heading) | | | `DetailRow::Section` |
+| Title | `Q3 Board Report` | Info `/Title` | XMP `dc:title` as the fallback (below) |
+| Author | `J. Smith` | Info `/Author` | |
+| Subject | | Info `/Subject` | |
+| Keywords | | Info `/Keywords` | |
+| Created | formatted like the panel's other dates | Info `/CreationDate` | shown in local time; PDF dates carry a UTC offset |
+| Modified | | Info `/ModDate` | |
+| Created with | `Microsoft Word for Microsoft 365` | Info `/Creator` | the app the document was made in |
+| PDF producer | `macOS Quartz PDFContext` | Info `/Producer` | the library that wrote the PDF |
+| PDF version | `1.7` | `CGPDFDocumentGetVersion` | |
+| Security | `None`, `Password to open`, `Printing and copying restricted` | `IsEncrypted` / `IsUnlocked` / `AllowsPrinting` / `AllowsCopying` | |
+| Contains | `Bookmarks, form fields, 2 attachments, JavaScript (Blaze doesn't run it)` | catalog lookups (below) | only what's present; the row is absent when nothing is |
+
+**Inside it (phase 2), for one page:** `Page: iii (3 of 12)` and that page's own `Page size`
+come first, then the same *Document* section. That way a page's details describe both the page
+and the document it belongs to.
+
+**Page sizes.** Name the standard sizes in their own units: `Letter, 8.5 × 11 in`,
+`Legal, 8.5 × 14 in`, `Tabloid, 11 × 17 in`, `A4, 210 × 297 mm`, A3, A5, B5, with `landscape`
+added when the page is wider than tall (a match within a couple of points, since producers round).
+Any other size shows both units: `5.5 × 8.5 in (140 × 216 mm)`. That avoids needing the user's
+locale in the core. If pages differ, add `(pages vary)` to the face's size. The check reads every
+page's box, so it runs on the Details worker, never the frame path.
+
+**`Contains`** comes from the document catalogue and costs little:
+
+- **Bookmarks:** `/Outlines` has entries.
+- **Form fields:** `/AcroForm` has `/Fields`.
+- **Attachments:** the count of `/Names` → `/EmbeddedFiles`.
+- **JavaScript:** `/Names` → `/JavaScript`, or a JavaScript `/OpenAction`. Saying "Blaze doesn't
+  run it" is the honest answer to the worry someone who checks for it has.
+- **Comments:** annotations other than links and form widgets. This means walking every page's
+  `/Annots`, so it's on the worker and capped (stop counting at the first 1,000 pages).
+
+**Where it's read.** The Details read for stills today is synchronous (`source.bytes(item)` on the
+event loop, then EXIF). A PDF can be hundreds of MB of scans, so PDFs go through the off-thread
+Details probe videos already use (`media_details.rs`, `ProbeState::Loading`): the panel says it's
+loading, and the rows land when the worker has them. Nothing about the document is kept on
+`PhotoMeta` beyond the page count (the `genmeta` lesson: no big strings in per-deck maps).
+
+**Hostile text.** A PDF's strings are attacker-controlled. Cap each value (1,000 characters),
+drop control characters, and clean it up the way EXIF text is cleaned (`mojibake.rs`), before it
+reaches a row.
+
+**XMP.** PDF 2.0 deprecates the Info dictionary in favour of an XMP packet (`/Metadata` in the
+catalogue). Most PDFs still carry both. If the corpus turns up files with XMP only, read just
+`dc:title`, `dc:creator`, `dc:description`, `xmp:CreatorTool`, `pdf:Producer`, the dates and
+`pdf:Keywords`, in shared pure code. There is no XMP reader in the tree to reuse.
+
+**Left out, on purpose:** the font list, tagged/accessibility structure, "fast web view"
+(linearization), document IDs, custom Info keys, and anything else that needs reading every
+page's content. Preview doesn't show most of these either, and they say nothing about the
+pictures.
+
+**Later, maybe — scanned pages.** When a page is one image filling the page, we could say so
+(`Scanned, 2550 × 3300 at 300 dpi`), and 1:1 could then mean the scan's own pixels. It needs the
+page's content stream walked (`CGPDFScanner`), so it's an idea for after phase 3, not a promise.
+
 ## Phases
 
 ### Phase 1 — Mac: PDFs show up (the bare minimum)
@@ -132,19 +257,20 @@ searches. `pdf` stays out of `packaging/macos/Info-quicklook.plist` and `Preview
    `is_supported_extension` under `cfg(target_os = "macos")` (Windows joins in phase W) and to
    `is_vector_extension`.
 2. `VectorPicture` gains a `Pdf` kind (the open document and its page 1), so zoom redraws sharp.
-3. Codec "PDF". The Info panel shows the page size from D4.
+3. Codec "PDF". The page count on the info line (D9). The Details panel's `Pages` and
+   `Page size` rows. The *Document* section is phase 3.
 4. **Locked PDFs:** one that needs a password to open shows a note rather than an error
    (`DecodeError::NothingToShow`, the way an OpenSCAD parts library does), something like "This
-   PDF is password-protected." A PDF with only an owner password (print or copy restrictions)
-   opens normally, since an empty password unlocks it for viewing.
+   PDF needs a password." The info line reads `Locked`. A PDF with only an owner password (print
+   or copy restrictions) opens normally, since an empty password unlocks it for viewing.
 5. **Mac host:** add `pdf` to the Open panel's list (`CoreModel.swift`, beside `dxf`/`dwg`) and the
    document type from D8.
 6. **Tests:**
-   - Geometry unit tests on every platform.
+   - Geometry, page-count and info-line unit tests on every platform.
    - macOS decode tests over fixtures written by a tiny PDF writer in the tests (a PDF is text plus
      byte offsets; no fixture tool needed): one page; `/Rotate 90`; a CropBox inside the MediaBox;
-     a page with no background (must come out white); two pages (the face is page 1); truncated
-     and garbage bytes (an error, no crash).
+     a page with no background (must come out white); two pages (the face is page 1, the count
+     is 2); truncated and garbage bytes (an error, no crash).
    - The user-password fixture is harder to write by hand (RC4/AES). Make it once with Core
      Graphics' own `CGPDFContext` (`kCGPDFContextUserPassword`) and commit it.
    - Flip the two "pdf is not supported" assertions. Add a PDF case to the no-trace test.
@@ -159,48 +285,67 @@ searches. `pdf` stays out of `packaging/macos/Info-quicklook.plist` and `Preview
 8. **Check on the corpus:** annotations and filled-in forms. If Core Graphics' page draw leaves
    out annotation appearances (form field values, stamps, comments), write it down; drawing
    through PDFKit's `PDFPage` instead, which can include them, is the escalation.
-9. **Cross-check** the winit shell from the Mac before pushing (`pb-decode` is shared), and add a
-   CHANGELOG line under Unreleased, such as "PDFs now show in the folder as their first page (Mac)."
+9. **Cross-check** the winit shell from the Mac before pushing (`pb-decode` and `pb-app-core` are
+   shared). Add a CHANGELOG line under Unreleased, such as "PDFs now show in the folder as their
+   first page, with their page count (Mac)."
 
-### Phase 2 — Mac: every page
+### Phase 2 — Mac: `P` opens a PDF
 
-`P` on a PDF with more than one page shows its pages as a deck, the way `P` enters an archive:
-Space and Backspace turn pages, holding a key blazes through them, the thumbnail strip shows pages,
-and `Alt+Up` goes back to the folder. A one-page PDF has nothing to enter.
+What the owner described, made concrete:
+
+- **In the folder,** a PDF of more than one page shows a cue that `P` opens it. Which cue — the
+  play-hint pill (kind `3`, unused since archives moved to the door card) reading *Open*, or a
+  door-card treatment over the page — is decided with the owner on screen. A one-page PDF has
+  nothing to open, so it shows no cue and `P` does nothing.
+- **`P`** goes through `open_plan`, as entering an archive does, so progress and errors behave
+  the same. The PDF's pages become the deck: Space and Backspace turn pages, holding a key blazes
+  through them, `Enter` jumps randomly, and the "N of M" counter counts pages. `Alt+Up` returns to
+  the folder, on the PDF.
+- **The Thumbnails pane opens** on entering (the left pane, on its Thumbnails tab), showing the
+  pages. The strip's warm-window fill draws page thumbnails at its 512-pixel edge, which is cheap
+  for a page. On `Alt+Up` the pane goes back to how it was before entering, unless the user
+  changed it while inside, in which case their choice stands. This is session state in RAM, like
+  the pane itself; nothing is saved.
+- **The info line and Details** for a page follow D9 and D10.
+- **Only a PDF on disk can be opened.** A PDF inside an archive shows page 1 only, just as a ZIP
+  inside a ZIP can't be entered.
 
 What this phase has to design:
 
-- **The affordance.** The face needs to know the page count, so the decode carries it
-  (`DecodedImage` or the item's cached facts). Then: the play-hint pill (kind `3` is free since
-  archives moved to the door card) or a door-card treatment. Decide with the owner on screen.
-- **The source.** A page source (`ItemSource`) whose items are the pages. The gap in the seam:
+- **The page source.** An `ItemSource` whose items are the pages. The gap in the seam: an
   `ItemSource` hands the decoder bytes plus a name, but a page is a document plus an index.
   Recommended: an `ItemSource::page(i) -> Option<u32>` method (default `None`) carried through to
   the decode as the page to draw, with `bytes(i)` returning the whole document. That's a copy per
   decode, but a 20 MB PDF copies in a few milliseconds: measure before optimizing (the
   optimization is a document kept open per worker). Don't put the page number in the name: the
   name has to end in the real extension, and parsing names is fragile.
-- **Entering** goes through `open_plan`, as for archives, so progress and errors behave the same.
-  Only a PDF on disk can be entered. A PDF inside an archive shows page 1 only, just as a ZIP
-  inside a ZIP can't be entered.
 - **Bonus:** the same page seam is how multipage TIFF (a known v1 limit) could show its other
   pages later.
 
-### Phase 3 — Mac: password-protected PDFs
+### Phase 3 — Mac: the Details panel's *Document* section
+
+Everything in D10 beyond `Pages` and `Page size`: `cg.rs` fills `RawInfo` from the Info
+dictionary, the version, the security calls and the catalogue lookups. The shared core formats
+dates, sizes and page labels, and caps and cleans the text. PDFs move onto the off-thread Details
+probe. Tests use fixtures from the phase 1 writer, extended with an Info dictionary, page labels,
+an outline, a form, an attachment and a JavaScript action. Also run the corpus through it to see
+what real producers write.
+
+### Phase 4 — Mac: password-protected PDFs
 
 Reuse the archive password flow: the Password dialog, and the session password cache
 (`AppCore::archive_passwords`: `SecretString`s, zeroized at teardown, never written to disk), tried
 automatically so a folder of statements with the same password asks once. Ask only on an explicit
 action (`P`, or a click on the note), never while blazing. Prefetch may use a cached password but
-never prompts.
+never prompts. Once unlocked, the face, count and Details fill in as for any PDF.
 
 ### Phase W — Windows
 
-Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 3 is shared.
+Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 4 is shared.
 
 - `Windows.Data.Pdf` through the `windows` crate (add the `Data_Pdf` and `Storage_Streams`
   features): bytes → `InMemoryRandomAccessStream` → `PdfDocument::LoadFromStreamAsync` (the
-  overload with a password for phase 3); `PageCount`; the crop box from `PdfPage.Dimensions` and
+  overload with a password for phase 4); `PageCount`; the crop box from `PdfPage.Dimensions` and
   `PdfPage.Rotation` (check the units: some of these are DIPs, not points); then
   `RenderToStreamAsync` with `PdfPageRenderOptions` (`SourceRect`, `DestinationWidth`/`Height`,
   a white `BackgroundColor`, and `BitmapEncoderId` set to BMP so it doesn't spend time on PNG
@@ -208,9 +353,18 @@ Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 3 is shared.
   decode worker, never the event loop, with the COM/WinRT setup `wic.rs` already does per worker.
 - If the encode-and-decode round trip shows up in the timings, the escalation is
   `IPdfRendererNative` (`windows.data.pdf.interop.h`), which draws straight into a Direct2D context.
+- **The Details gap.** `Windows.Data.Pdf` exposes pages, sizes and whether there's a password,
+  and nothing else: no Info dictionary, no catalogue. So on Windows, `info()` returns nothing at
+  first and the panel shows `Pages` and `Page size` only. To match the Mac, read the
+  metadata with a pure-Rust PDF object reader, used only by the Details probe and never to draw.
+  `lopdf` (MIT) is the obvious candidate. Measure what it adds to the shipped build (the owner
+  weighs download size), fuzz it like our other parsers, and keep it behind the same `info()`
+  method so nothing else changes. The same reader would serve Linux's Details later.
 - Add `pdf` to `is_supported_extension` under `cfg(windows)`, to `IMAGE_FILTER_EXTS`
-  (`pb-app/src/main.rs`), and as "Open with" only in `default_app.rs`.
-- Built and checked on the Windows box: the corpus timings, the no-trace test, Open With.
+  (`pb-app/src/main.rs`), and as "Open with" only in `default_app.rs`. The winit shell's
+  Thumbnails pane is the egui one; check the phase 2 auto-open on it.
+- Built and checked on the Windows box: the corpus timings, the no-trace test, Open With, `P` and
+  the Thumbnails pane.
 
 ### Linux — pending
 
@@ -220,19 +374,33 @@ chosen (D1).
 ## Handoff
 
 **Verified:** nothing has been built; this is a plan. The code facts it rests on were checked on
-2026-12-16 against `main` at `cd1358d8`: where `pdf` is excluded (the two tests above), the routing
-in `decode_named_bytes`, `is_supported_extension`, `VectorPicture` and its one consumer
-(`pb-app-core/src/vector_detail.rs`), `full_res_eligible`'s vector rule, the scan predicates, the
-Mac document types and Open panel list, the Windows picker list and `DRAWING_EXTS`, and that the
-Quick Look types list has no PDF.
+2026-12-16 against `main`:
+
+- Where `pdf` is excluded (the two tests above), and the routing in `decode_named_bytes`.
+- `is_supported_extension`, `VectorPicture` and its one consumer
+  (`pb-app-core/src/vector_detail.rs`), and `full_res_eligible`'s vector rule.
+- The scan predicates.
+- The info line (`info_line_parts` / `info_line_content`; an archive door's size already takes the
+  dimensions' slot).
+- The Details builder (`app_core_impl/meta.rs`, synchronous for stills) and the video probe
+  (`media_details.rs`).
+- The Thumbnails pane (the left pane's tab: `thumbs_visible`, `toggle_thumbnails`; not saved in
+  settings) and the warm-window thumb fill.
+- The Mac document types and Open panel list, the Windows picker list and `DRAWING_EXTS`, and that
+  the Quick Look types list has no PDF.
+- That there is no XMP reader in the tree.
 
 **Not verified:**
 - Whether `CGContextDrawPDFPage` draws annotation appearances (phase 1, item 8).
 - The units of `Windows.Data.Pdf`'s page boxes (phase W).
 - Whether Core Graphics writes anything to disk while drawing (D6).
+- Whether `CGPDFDocumentGetNumberOfPages` answers for a locked document before it's unlocked. If
+  it doesn't, the info line's `Locked` covers it.
+- What `lopdf` would add to the Windows download.
 
-**Decisions / corrections:** D1–D8 above. Owner, 2026-12-16: Mac first; keep the Windows backend
-simple to add later; Linux pending.
+**Decisions / corrections:** D1–D10 above. Owner, 2026-12-16: Mac first; keep the Windows backend
+simple to add later; Linux pending; first page in the folder and `P` opens it like an archive,
+with the Thumbnails pane showing the pages; page count on the info line, front and centre.
 
 **Cross-platform debt:** none yet. Phase 1 is Mac-only on purpose (`pdf` gated to macOS); when it
 lands, record here that Windows still skips PDFs until phase W.
