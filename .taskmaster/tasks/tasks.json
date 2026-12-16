@@ -1456,13 +1456,62 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 178,
+        "title": "Explore small-size variants of the Blaze Viewer icon",
+        "description": "Deferred design exploration. The current icon works in daily use and stays in place for the website launch. Compare the existing Windows ICO and browser icon with two or three simplified versions of the same flame and picture mark. Review actual-size 16, 20, 24 and 32 px examples on light and dark backgrounds in a Windows title bar, Explorer list and browser tab. Keep the current artwork if there is no clear improvement in recognition. Scope is concepts only. No splash screen, rebrand or asset replacement.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 179,
+        "title": "Audio files: play them, show a waveform or spectrogram, and show embedded album art",
+        "description": "Owner idea 2026-12-16, for a future big Blaze sprint. Open audio files the way videos open now, reusing the existing playback path. Formats: MP3, AAC/M4A, Ogg Vorbis, Opus, FLAC, WAV/AIFF, plus whatever the decoder already covers for free, up to obscure ones like Musepack (.mpc) if cheap. Visuals: embedded cover art (ID3 APIC, MP4 covr, FLAC/Vorbis METADATA_BLOCK_PICTURE) as the main image, falling back to a folder.jpg/cover.jpg beside the file, then to a waveform or spectrogram view. Show tags (title, artist, album, duration, codec, bitrate, sample rate) in the info panel. Scope check first: which formats each platform's current video audio path already decodes, and whether the waveform/spectrogram can be computed in the background without delaying first sound.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Inventory what the existing video audio path already decodes on macOS, Windows and Linux",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Register audio extensions in the file walker and open them in the video/playback view",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Embedded album art and folder-art fallback",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Waveform and/or spectrogram visualization, computed off the UI thread",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Tag and stream facts in the info panel",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Corpus: one sample per format, including an obscure one (Musepack) and a file with no art",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-11-29T00:00:00.000Z",
-      "taskCount": 37,
-      "completedCount": 0,
+      "lastModified": "2026-12-16T09:10:53.000Z",
+      "taskCount": 48,
+      "completedCount": 3,
       "tags": [
         "master"
       ]
