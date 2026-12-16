@@ -104,7 +104,9 @@ fi
 #    the page must not announce a version before its binaries are downloadable.
 #    Never fatal — this release is already published, and a stale marketing string is
 #    not worth a non-zero exit that reads as "the upload failed".
-if ! "$REPO_ROOT/scripts/update-site-version.sh"; then
+[[ "$UPLOAD_HOST" == "jdlien.com" && "$REMOTE_DIR" == "/var/www/downloads.blazeviewer.app/mac" ]] || exit 0
+VERSION="${NAME#BlazeViewer-}"
+if ! "$REPO_ROOT/scripts/update-site-version.sh" --version "${VERSION%.dmg}"; then
 	echo "warning: download page version NOT updated — bump it by hand:" >&2
-	echo "         scripts/update-site-version.sh" >&2
+	echo "         scripts/update-site-version.sh --version ${VERSION%.dmg}" >&2
 fi

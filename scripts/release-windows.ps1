@@ -356,7 +356,10 @@ if ($Upload) {
         }
     } finally { Pop-Location }
     if (-not $uploaded) { throw "upload failed — no working rsync/scp (scp ships with Windows OpenSSH)." }
-    Write-Host "==> Live at https://downloads.blazeviewer.app/win/" -ForegroundColor Green
+    Write-Host "==> Uploaded $($ArchCfg.Channel) to $UploadTarget" -ForegroundColor Green
+    if ($UploadTarget -eq "jdlien.com:/var/www/downloads.blazeviewer.app/win/") {
+        & "$PSScriptRoot/update-site-version.ps1" -Version $Version
+    }
 } else {
     Write-Host "==> Not uploaded (pass -Upload). Feed: $Feed" -ForegroundColor Yellow
 }

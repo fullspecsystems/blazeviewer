@@ -1,0 +1,2 @@
+# The Windows upload invokes this hook through Git Bash.
+scripts/update-site-version.sh text eol=lf

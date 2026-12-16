@@ -110,7 +110,8 @@ echo "    $BASE_URL/latest.json   (HTTP 200, manifest)"
 # 7) Sync the version printed on blazeviewer.app/download. Idempotent, so if the mac
 #    upload already ran this is a no-op; it is here so a Linux-only release still
 #    updates the page. Never fatal — see the same call in release-mac-upload.sh.
-if ! "$REPO_ROOT/scripts/update-site-version.sh"; then
+[[ "$UPLOAD_HOST" == "jdlien.com" && "$REMOTE_DIR" == "/var/www/downloads.blazeviewer.app/linux" ]] || exit 0
+if ! "$REPO_ROOT/scripts/update-site-version.sh" --version "$VERSION"; then
 	echo "warning: download page version NOT updated — bump it by hand:" >&2
 	echo "         scripts/update-site-version.sh" >&2
 fi

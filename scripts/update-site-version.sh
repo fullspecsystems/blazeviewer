@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Sync the version shown on https://blazeviewer.app/download with this repo's version.
 #
-# The download page names a version in prose ("Downloads · version 0.3.0"). Nothing
-# structural ties that string to a release, so it drifts: on 2026-07-20 the page still
-# read 0.2.1 a full day after 0.3.0 shipped, with every download link already serving
-# 0.3.0. This script closes that gap by making the bump part of publishing.
+# The chooser has one data-release marker. Current links always use stable URLs.
+# Keep older Mac/Linux builds in the archive only when their original files exist.
 #
 # The page itself lives in a DIFFERENT repo (blazeviewer.app, deployed to Cloudflare
 # Workers on push to main). Pushing here therefore deploys the marketing page.
@@ -15,9 +13,7 @@
 #     it safe to call from every platform's upload script; whichever runs first does the
 #     work and the rest are free no-ops. Do not add "only run on macOS" logic.
 #
-#   • Stages ONE file. `public/index.html` in the site repo is a long-lived Tailwind
-#     Play-CDN draft that must not ship. `git commit -a` there would deploy it. This
-#     script only ever adds public/download/index.html, by explicit path.
+#   • Commit ONE file. Never include other work staged in the site checkout.
 #
 #   • Runs AFTER the upload in each caller, never before. The page should not announce a
 #     version until its binaries are actually downloadable.
@@ -58,10 +54,12 @@ if [[ -z "$VERSION" ]]; then
 fi
 # Guard against a tag-shaped value ("v0.3.0") reaching the page, which reads "version v0.3.0".
 VERSION="${VERSION#v}"
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$'
+[[ "$VERSION" =~ $version_pattern ]] || { echo "error: invalid version '$VERSION'" >&2; exit 1; }
 
 # 2) Locate the site repo. Absent is a skip: the release itself is fine.
 SITE_DIR="${BLAZEVIEWER_SITE_DIR:-$REPO_ROOT/../blazeviewer-site}"
-if [[ ! -d "$SITE_DIR/.git" ]]; then
+if [[ ! -e "$SITE_DIR/.git" ]]; then
 	echo "==> site repo not found at $SITE_DIR — skipping the version bump on the download page."
 	echo "    Set BLAZEVIEWER_SITE_DIR, or update it by hand:"
 	echo "    https://github.com/fullspecsystems/blazeviewer.app -> public/download/index.html"
@@ -72,17 +70,15 @@ PAGE="$SITE_DIR/public/download/index.html"
 PAGE_REL="public/download/index.html"
 [[ -f "$PAGE" ]] || { echo "error: $PAGE not found — has the page moved?" >&2; exit 1; }
 
-# 3) Read what the page currently claims. No match is a hard error, not a silent skip.
-CURRENT="$(sed -n 's/.*Downloads &middot; version \([^<]*\)<.*/\1/p' "$PAGE" | head -1)"
-if [[ -z "$CURRENT" ]]; then
-	{
-		echo "error: could not find the version string in $PAGE_REL."
-		echo "       Expected a line matching: Downloads &middot; version <x.y.z>"
-		echo
-		echo "       The page was probably redesigned. Fix the pattern in this script —"
-		echo "       do NOT leave it unmatched, or the page silently stops tracking releases,"
-		echo "       which is the failure this script exists to prevent."
-	} >&2
+# 3) Check both hooks before touching the page, including on a repeated upload.
+page_version() {
+	sed -n 's/.*<b data-release>\([^<]*\)<\/b>.*/\1/p' "$1"
+}
+CURRENT="$(page_version "$PAGE")"
+if [[ ! "$CURRENT" =~ $version_pattern ]] ||
+	[[ "$(grep -o '<b data-release>' "$PAGE" | wc -l)" -ne 1 ]] ||
+	[[ "$(grep -c '^[[:space:]]*<!-- older-builds -->[[:space:]]*$' "$PAGE")" -ne 1 ]]; then
+	echo "error: expected one <b data-release>x.y.z</b> and one <!-- older-builds --> line in $PAGE_REL" >&2
 	exit 1
 fi
 
@@ -97,29 +93,48 @@ if [[ "$DRY_RUN" == "1" ]]; then
 	exit 0
 fi
 
-# 4) Rewrite. Via a temp file rather than `sed -i`, whose syntax differs between BSD
-#    (the Mac this usually runs on) and GNU.
-TMP="$(mktemp)"
-trap 'rm -f "$TMP"' EXIT
-sed "s/\(Downloads &middot; version \)[^<]*</\1$VERSION</" "$PAGE" >"$TMP"
-cat "$TMP" >"$PAGE"
-
-# Confirm the write actually took, rather than trusting sed's exit status.
-WROTE="$(sed -n 's/.*Downloads &middot; version \([^<]*\)<.*/\1/p' "$PAGE" | head -1)"
-[[ "$WROTE" == "$VERSION" ]] || { echo "error: page still reads '$WROTE' after rewrite" >&2; exit 1; }
-
-# 5) Commit — this file and nothing else. See the header: the site repo carries an
-#    undeployable draft index.html, so a broad `git add` would ship it.
 cd "$SITE_DIR"
-git add -- "$PAGE_REL"
-if git diff --cached --quiet -- "$PAGE_REL"; then
-	echo "==> no staged change (already committed?) — nothing to do."
-	exit 0
+if ! git diff --quiet HEAD -- "$PAGE_REL"; then
+	echo "error: $PAGE_REL has local edits. Commit or set them aside before syncing." >&2
+	exit 1
 fi
-git commit -q -m "Download page: version $VERSION
+
+# 4) Only the DMG and AppImages retain their filenames across releases. Windows
+# overwrites Setup.exe and the portable ZIP. Never offer updater packages instead.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+archive_link() {
+	local url="https://downloads.blazeviewer.app/$1" status
+	status="$(curl -sSI --max-time 10 -o /dev/null -w '%{http_code}' "$url" || true)"
+	case "$status" in
+		200) printf '            <a class="link" href="%s" aria-label="%s %s">%s</a>\n' "$url" "$2" "$CURRENT" "$2" ;;
+		404) ;; # This platform didn't ship this version.
+		*) echo "warning: skipping unverified archive link $url (HTTP $status)" >&2 ;;
+	esac
+}
+{
+	archive_link "mac/BlazeViewer-$CURRENT.dmg" macOS
+	archive_link "linux/BlazeViewer-$CURRENT-x86_64.AppImage" "Linux x86_64"
+	archive_link "linux/BlazeViewer-$CURRENT-aarch64.AppImage" "Linux ARM64"
+} > "$TMP/links"
+: > "$TMP/row"
+if [[ -s "$TMP/links" ]] && ! grep -Fq "<b>$CURRENT</b>" "$PAGE"; then
+	{
+		printf '          <li>\n            <b>%s</b>\n' "$CURRENT"
+		cat "$TMP/links"
+		printf '          </li>\n'
+	} > "$TMP/row"
+fi
+sed -e "s|<b data-release>[^<]*</b>|<b data-release>$VERSION</b>|" \
+	-e "/<!-- older-builds -->/r $TMP/row" "$PAGE" > "$TMP/page"
+[[ "$(page_version "$TMP/page")" == "$VERSION" ]] || { echo "error: rewrite failed" >&2; exit 1; }
+cat "$TMP/page" > "$PAGE"
+
+# 5) Commit only the download page, even if another file is already staged.
+git commit --only -q -m "Download page: version $VERSION
 
 Released $VERSION. Bumped by scripts/update-site-version.sh in the blazeviewer
-repo, so the page tracks the release instead of being hand-edited after it."
+repo, so the page tracks the release instead of being hand-edited after it." -- "$PAGE_REL"
 echo "==> committed in $SITE_DIR"
 
 # 6) Push = deploy (Workers Builds on main). Never fatal: the binaries are already live,

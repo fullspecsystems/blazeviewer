@@ -77,3 +77,7 @@ if ($r.StatusCode -ne 200) { throw "latest/mac returned HTTP $($r.StatusCode)" }
 Write-Host "==> Live:" -ForegroundColor Green
 Write-Host "    https://downloads.blazeviewer.app/latest/mac  (HTTP 200)"
 Write-Host "    https://downloads.blazeviewer.app/mac/$name"
+if ($UploadHost -eq "jdlien.com" -and $RemoteDir -eq "/var/www/downloads.blazeviewer.app/mac" -and
+    $name -match '^BlazeViewer-(.+)\.dmg$') {
+    & "$PSScriptRoot/update-site-version.ps1" -Version $Matches[1]
+}
