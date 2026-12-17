@@ -65,11 +65,13 @@ impl AppCore {
         // (mirrors the placeholder shown on the canvas).
         let decode_error = self.current_decode_error();
         if !decode_error.is_empty() {
-            // A file with nothing to show (task #171) gets a note, not an error.
+            // A file with nothing to show (task #171) gets a note, not an error. Its reason is
+            // already a sentence ("This PDF needs a password."), the same one the card shows, so
+            // it stands alone: a "nothing to show (…)" wrapper only made it harder to read.
             rows.push(if self.current_nothing_to_show() {
                 DetailRow::Pair {
                     label: "Note".to_string(),
-                    value: format!("nothing to show ({decode_error})"),
+                    value: decode_error,
                 }
             } else {
                 DetailRow::Pair {

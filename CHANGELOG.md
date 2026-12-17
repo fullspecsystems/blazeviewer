@@ -7,6 +7,11 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Plainer Details for a locked PDF.** Details now just says "This PDF needs a password."
+  The same goes for an OpenSCAD file that draws nothing: Details shows the reason alone.
+
 ## [0.8.0] - 2026-12-17
 
 ### Highlights

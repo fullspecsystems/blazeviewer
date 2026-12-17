@@ -496,6 +496,20 @@ mod tests {
         c
     }
 
+    /// Details says what the lock card says, in the same words.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn locked_pdf_details_say_it_needs_a_password() {
+        let c = locked_face();
+        let rows = c.details_panel().rows;
+        assert!(
+            rows.iter().any(|r| matches!(r,
+                crate::panels::DetailRow::Pair { label, value }
+                    if label == "Note" && value == "This PDF needs a password.")),
+            "{rows:?}"
+        );
+    }
+
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn locked_pdf_explains_why_the_text_and_describe_tabs_are_idle() {

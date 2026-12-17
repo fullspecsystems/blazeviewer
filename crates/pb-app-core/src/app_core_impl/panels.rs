@@ -1363,7 +1363,7 @@ mod tests {
         assert!(
             rows.iter().any(|r| matches!(r,
                 DetailRow::Pair { label, value }
-                    if label == "Note" && value.contains("draws nothing"))),
+                    if label == "Note" && value == "It draws nothing by itself.")),
             "{rows:?}"
         );
         assert!(!rows
