@@ -1590,15 +1590,15 @@ mod tests {
     fn thumb_occupancy_cap_leaves_workers_for_display() {
         // 3 workers → thumb cap = 1. Gate every decode; queue 3 thumbs first,
         // then displays. Only ONE thumb may start; the displays must all start
-        // even while the thumb is stuck.
-        let started = Arc::new(StdMutex::new(Vec::<(usize, Purpose)>::new()));
+        // even while the thumb is stuck. Each start is reported on a channel and
+        // awaited: a fixed sleep failed about one run in five when a worker was
+        // scheduled late. A late worker now only slows the test down.
+        let (started_tx, started_rx) = channel::<(usize, Purpose)>();
         let (release_tx, release_rx) = channel::<()>();
-        let release_rx = Arc::new(StdMutex::new(release_rx));
-        let s = started.clone();
-        let rr = release_rx.clone();
+        let release_rx = StdMutex::new(release_rx);
         let decode: Arc<DecodeFn> = Arc::new(move |_s, item, _, _, purpose, _| {
-            s.lock().unwrap().push((item, purpose));
-            rr.lock().unwrap().recv().unwrap();
+            started_tx.send((item, purpose)).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
             Ok(image(item, 16))
         });
         let (pool, rx) = DecodePool::new(3, 1 << 20, decode);
@@ -1609,25 +1609,25 @@ mod tests {
             Want::thumb(12, thumb_box()),
         ];
         pool.set_targets(1, CG, &src, &wants);
-        std::thread::sleep(Duration::from_millis(150));
-        {
-            let s = started.lock().unwrap();
-            assert_eq!(s.len(), 1, "occupancy cap: one thumb in flight, got {s:?}");
-            assert_eq!(s[0].1, Purpose::Thumb);
-        }
+        let first = started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("one thumb starts");
+        assert_eq!(first.1, Purpose::Thumb);
+        // Two workers are still idle. Under the cap they must stay idle.
+        assert!(
+            started_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "occupancy cap: one thumb in flight"
+        );
         // Now displays arrive (still keeping the thumbs wanted, ahead of them
         // in real composition — order here puts displays first as AppCore does).
         let mut wants2 = targets(&[0, 1]);
         wants2.extend(wants);
         pool.set_targets(1, CG, &src, &wants2);
-        std::thread::sleep(Duration::from_millis(150));
-        {
-            let s = started.lock().unwrap();
-            let displays = s.iter().filter(|(_, p)| *p == Purpose::Display).count();
-            assert_eq!(
-                displays, 2,
-                "both display jobs started despite queued thumbs: {s:?}"
-            );
+        for _ in 0..2 {
+            let (item, purpose) = started_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("both display jobs start despite queued thumbs");
+            assert_eq!(purpose, Purpose::Display, "item {item} jumped the cap");
         }
         // Release everyone (5 decodes total: 1 thumb + 2 displays running, then
         // 2 remaining thumbs as slots free).
