@@ -7,6 +7,8 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
 ### Highlights
 
 **PDFs on Mac and Windows.** See the first page of each PDF as you browse a folder of photos.
@@ -1879,7 +1881,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.4.0...v0.5.0
