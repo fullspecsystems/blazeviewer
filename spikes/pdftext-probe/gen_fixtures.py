@@ -47,6 +47,9 @@ rows = b"".join(text(60, 700 - 30 * i, l) + text(330, 700 - 30 * i, r) for i, (l
 pdf([(rows, b"")], out / "two-columns-rowwise.pdf")
 # 5. Cropped and rotated page, like the Mac round-trip test: crop origin (30,20), /Rotate 90.
 pdf([(text(60, 300, b"Hello world"), b"/CropBox [30 20 280 370] /Rotate 90")], out / "crop-rotate.pdf")
+# 5b. The crop alone and the rotation alone, to tell which one a reader trips on.
+pdf([(text(60, 300, b"Hello world"), b"/CropBox [30 20 280 370]")], out / "crop-only.pdf")
+pdf([(text(60, 300, b"Hello world"), b"/Rotate 90")], out / "rotate-only.pdf")
 # 6. A blank first page and text on the second, like the Mac fixture.
 pdf([(b"", b""), (text(60, 700, b"Hello world"), b"")], out / "blank-then-text.pdf")
 print("ok")

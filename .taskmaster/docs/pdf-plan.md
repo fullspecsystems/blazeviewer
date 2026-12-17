@@ -943,6 +943,36 @@ Setup.exe +263,875 bytes each, 0.95% of the 27.8 MB portable ZIP. Cargo added ol
 redistribute with their copyright notices) and the Adobe Glyph List (BSD-3: reproduce the notice
 with binaries) into the binary. Both go in THIRD-PARTY-NOTICES when it ships.
 
-**Not done.** PDFium (its quality on the decoding gaps, its size, and a DLL). The archive
-stale-result check (handoff item 2) needs the integration in 182.2. Re-run the probe on ARM64 to
-compare text quality there.
+**Not done here.** The archive stale-result check (handoff item 2) needs the integration in
+182.2. Re-run the probe on ARM64 to compare text quality there.
+
+### PDFium compared, 2026-12-17 (182.1)
+
+`bblanchon/pdfium-binaries` chromium/8206, x64 without V8, through `pdfium-render` 0.9.7, on the
+same fixtures, the same 896 corpus pages against the same Poppler text, and the same hostile files.
+
+| | pdftext + adapter | PDFium |
+|---|---|---|
+| Pages matching Poppler both ways (≥ 98% of words) | 79.8% | 79.7% |
+| Pages under 90% word recall | 47 | 81 |
+| Pages losing characters (< 90% char recall) | 38 | 33 |
+| Open and one page, p50 / p95 / p99 / max | 2.4 / 18.4 / 36.2 / 209 ms | 3.4 / 11.4 / 37.4 / 220 ms |
+| Form fan-out, 6 levels × 10 | 2.8 s, 264 MB | 5.9 s, 1.86 GB |
+| Form fan-out, 7 levels × 10 | 26 s, 4.2 GB | killed after 60 s |
+| Size | +258 KiB compressed | 8.07 MB DLL, 4.07 MB zipped |
+
+- PDFium reads 28 of pdftext's 38 font-decoding pages, its one real advantage. It loses text on 23
+  others: 15 pages rotated 90° (13–44% of their characters) and 6 cropped pages, where it drops
+  text outside the crop box. That last part is right, and pdftext keeps such text, so the adapter
+  drops letters wholly outside the crop box.
+- On the fixtures it expands ligatures and orders Hebrew natively, but reverses each Arabic word,
+  and a page both cropped and rotated gives no text at all (each alone is fine).
+- No budget or cancellation either. It is C++ in our process, where a hostile file can corrupt
+  memory that `catch_unwind` can't contain (Chrome sandboxes it); every Chromium security fix
+  would mean a new signed DLL; and it brings 15 bundled components' licences.
+- It loads from our buffer without a copy (`FPDF_LoadMemDocument64`); pdftext gets the same by
+  Blaze holding `Arc<[u8]>`.
+
+**Decision (owner, 2026-12-17).** No obvious advantage, so build Windows selection on pdftext.
+Extract when the pointer moves over a settled page or the Text tab opens, never while blazing by
+keyboard. Guard hostile pages proactively, against attacks not yet seen as well as these.

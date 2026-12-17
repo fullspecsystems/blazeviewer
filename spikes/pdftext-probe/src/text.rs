@@ -223,6 +223,12 @@ mod tests {
     }
 
     #[test]
+    fn crop_alone_and_rotation_alone_keep_the_text() {
+        assert_eq!(layer("crop-only.pdf", 0).unwrap().text, "Hello world");
+        assert_eq!(layer("rotate-only.pdf", 0).unwrap().text, "Hello world");
+    }
+
+    #[test]
     fn only_the_displayed_page() {
         assert!(layer("blank-then-text.pdf", 0).is_none());
         assert_eq!(layer("blank-then-text.pdf", 1).unwrap().text, "Hello world");

@@ -127,6 +127,16 @@ fn main() {
             let (n, t) = extract(pdf.clone());
             println!("stream {mb} MB inflated: {} bytes of PDF -> {n} letters in {:.1} ms, peak {:.0} MB", pdf.len(), t.as_secs_f64() * 1e3, peak_mb());
         }
+        "write" => {
+            // The same hostile files, for other readers (spikes/pdfium-probe).
+            let dir = std::path::Path::new(&a[2]);
+            for d in [5, 6, 7] {
+                std::fs::write(dir.join(format!("fanout-{d}x10.pdf")), fanout_pdf(d, 10)).unwrap();
+            }
+            for mb in [1, 4] {
+                std::fs::write(dir.join(format!("stream-{mb}mb.pdf")), big_stream_pdf(mb)).unwrap();
+            }
+        }
         "fuzz" => {
             let iters: u64 = a[2].parse().unwrap();
             let seeds: Vec<Vec<u8>> = a[3..].iter().map(|p| std::fs::read(p).unwrap()).collect();
