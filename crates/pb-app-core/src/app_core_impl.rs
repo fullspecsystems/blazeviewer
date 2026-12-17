@@ -315,6 +315,7 @@ impl AppCore {
             password_archive: None,
             archive_passwords: Default::default(),
             pdf_pane_restore: None,
+            archive_pdf: None,
             pending_delete: None,
             pending_confirm_delete: None,
             info_line: false,

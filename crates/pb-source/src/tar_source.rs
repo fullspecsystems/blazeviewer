@@ -155,6 +155,8 @@ pub struct TarSource {
     /// Item index → `files` index for the supported, within-ceiling entries.
     items: Vec<usize>,
     store: Store,
+    /// Session passwords for locked PDFs among the entries, attached when the deck installs.
+    passwords: std::sync::OnceLock<std::sync::Arc<dyn crate::DocumentPasswords>>,
 }
 
 impl TarSource {
@@ -194,6 +196,7 @@ impl TarSource {
             files,
             items,
             store: Store::Lazy,
+            passwords: Default::default(),
         })
     }
     /// Open a compressed tarball (`kind` must be one of the eager tar kinds) by
@@ -253,6 +256,7 @@ impl TarSource {
             files,
             items,
             store,
+            passwords: Default::default(),
         })
     }
 
@@ -550,6 +554,12 @@ pub mod fuzz {
 }
 
 impl ItemSource for TarSource {
+    fn document_passwords(
+        &self,
+    ) -> Option<&std::sync::OnceLock<std::sync::Arc<dyn crate::DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
+
     fn len(&self) -> usize {
         self.items.len()
     }

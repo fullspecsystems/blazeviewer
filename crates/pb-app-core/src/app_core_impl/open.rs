@@ -126,6 +126,9 @@ impl AppCore {
     /// folder on disk containing the archive file. Silent no-op with nothing
     /// open or at a filesystem root.
     pub fn open_parent_cmd(&mut self) {
+        if self.return_to_archive() {
+            return;
+        }
         if let Some(scope) = &self.archive_scope {
             if !scope.prefix.is_empty() {
                 let parent = crate::folder_tree::folder_of(&scope.prefix).to_string();

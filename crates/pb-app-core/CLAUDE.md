@@ -41,3 +41,7 @@ before it hit the keep-deck rule and reported no images.
 - Doors are typed off the item's **path**, not its name (unlike video, deliberately): an archive
   entry has no path, so a `.zip` inside a `.zip` is unrepresentable rather than merely refused,
   and `archive_kind` gets `.tar.gz` right where a name-based split sees `gz`.
+- **A PDF inside an archive *does* open** (2026-12-17), unlike a nested archive: its page deck
+  reads the entry from the archive deck in RAM (`AppCore::archive_pdf`, keyed by the virtual
+  path `<archive>/<entry>`, which the shells only display), and `Alt+Up` puts that kept deck
+  back. Never extract one to a temp file: that would leave the decrypted document on disk.

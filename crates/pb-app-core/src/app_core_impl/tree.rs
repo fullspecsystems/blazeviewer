@@ -303,9 +303,22 @@ impl AppCore {
             .as_ref()
             .and_then(|p| p.targets.get(index).cloned().flatten());
         match target {
-            Some(crate::folder_tree::TreeTarget::Dir(dir)) => self.open_dir(dir),
+            Some(crate::folder_tree::TreeTarget::Dir(dir)) => self.open_folder_row(dir),
             Some(crate::folder_tree::TreeTarget::Scope(prefix)) => self.rescope_archive(prefix),
             None => {}
+        }
+    }
+
+    /// A Folders-pane row naming a folder on disk. In a PDF's pages, the up row names the folder
+    /// the PDF came from, so it goes back the way `Alt+Up` does: onto the PDF in its folder, or
+    /// to the archive deck for a PDF from an archive, whose "folder" doesn't exist on disk.
+    pub fn open_folder_row(&mut self, dir: PathBuf) {
+        let up = self.source.page(0).is_some()
+            && self.source.container().and_then(Path::parent) == Some(dir.as_path());
+        if up {
+            self.open_parent_cmd();
+        } else {
+            self.open_dir(dir);
         }
     }
 
@@ -323,6 +336,10 @@ impl AppCore {
             return None;
         }
         if self.source.page(0).is_some() {
+            // A PDF from inside an archive is in no folder on disk, like the archive's entries.
+            if self.archive_pdf.is_some() {
+                return None;
+            }
             return self.source.container().map(Path::to_path_buf);
         }
         self.current_folder_abs()
@@ -609,7 +626,7 @@ impl AppCore {
                     .as_ref()
                     .and_then(|p| p.targets.get(i).cloned().flatten());
                 match target {
-                    Some(crate::folder_tree::TreeTarget::Dir(dir)) => self.open_dir(dir),
+                    Some(crate::folder_tree::TreeTarget::Dir(dir)) => self.open_folder_row(dir),
                     Some(crate::folder_tree::TreeTarget::Scope(prefix)) => {
                         self.rescope_archive(prefix)
                     }

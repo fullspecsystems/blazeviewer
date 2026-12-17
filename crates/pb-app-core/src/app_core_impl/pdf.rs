@@ -46,20 +46,68 @@ impl AppCore {
             Some(meta) => meta.pages.is_some_and(|n| n > 1),
             None => self.current_nothing_to_show(),
         };
-        actionable && self.source.path(item).is_some_and(crate::pdf::is_path)
+        actionable && crate::pdf::is_document(self.source.as_ref(), item)
+    }
+
+    /// `P` on a PDF inside an archive. Its pages open from the bytes the archive deck reads into
+    /// RAM, and the deck is kept so `Alt+Up` can return to it ([`crate::ArchivePdf`]).
+    pub(super) fn open_archive_pdf(&mut self, item: usize) {
+        let Some(archive) = self.source.container() else {
+            return;
+        };
+        // Only the name's plain parts: a hostile `../` or drive prefix can't point the
+        // document's identity outside its archive.
+        let path = Path::new(self.source.name(item))
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(part) => Some(part),
+                _ => None,
+            })
+            .fold(archive.to_path_buf(), |path, part| path.join(part));
+        if path == archive {
+            return;
+        }
+        self.archive_pdf = Some(crate::ArchivePdf {
+            path: path.clone(),
+            deck: Arc::clone(&self.source),
+            item,
+            root: self.root.clone(),
+            scope: self.archive_scope.clone(),
+            entered: false,
+        });
+        self.open_plan(
+            pb_core::open::Source::Archive(path),
+            pb_core::open::Cursor::First,
+        );
+    }
+
+    /// Leave the pages of a PDF opened inside an archive: put the archive deck back as it was,
+    /// from RAM, on the PDF. `false` when the deck isn't such a PDF.
+    pub(super) fn return_to_archive(&mut self) -> bool {
+        if self.source.page(0).is_none() || !self.archive_pdf.as_ref().is_some_and(|a| a.entered) {
+            return false;
+        }
+        let a = self.archive_pdf.take().expect("checked above");
+        self.climb_anchor = None;
+        self.rebuild_playlist(a.deck, a.root, None, false, a.item);
+        self.archive_scope = a.scope;
+        true
     }
 
     pub(super) fn install_pdf(&mut self, r: crate::scan::Resolved) {
-        // A one-page PDF only needed unlocking. Keep the original folder, cursor and pane.
-        if r.source.len() == 1
-            && self.displayed_item.and_then(|i| self.source.path(i)) == Some(&r.root)
-        {
+        let from_archive = self.archive_pdf.take().filter(|a| a.path == r.root);
+        let in_place = match &from_archive {
+            Some(a) => Arc::ptr_eq(&self.source, &a.deck) && self.displayed_item == Some(a.item),
+            None => self.displayed_item.and_then(|i| self.source.path(i)) == Some(&r.root),
+        };
+        // A one-page PDF only needed unlocking. Keep the original deck, cursor and pane.
+        if r.source.len() == 1 && in_place {
             self.archive_passwords.attach(self.source.as_ref());
             let item = self.displayed_item.unwrap();
             // Prefetch may already have discovered other locked documents.
             // A newly proven password makes all those misses worth retrying.
             let source = &self.source;
-            let pdf = |i: usize| source.path(i).is_some_and(crate::pdf::is_path);
+            let pdf = |i: usize| crate::pdf::is_document(source.as_ref(), i);
             self.failed_reason.retain(|i, r| {
                 if r.nothing_to_show && pdf(*i) {
                     self.failed.remove(i);
@@ -80,6 +128,7 @@ impl AppCore {
             return;
         }
         self.rebuild_playlist(r.source, r.root, None, false, 0);
+        self.archive_pdf = from_archive.map(|a| crate::ArchivePdf { entered: true, ..a });
         if self.native_thumbs && !self.thumbs_visible() {
             let saved = (self.folder_tree_open, self.left_tab, self.panels.hidden);
             self.toggle_thumbnails();
@@ -359,9 +408,11 @@ mod tests {
         assert!(c.thumbs_visible(), "user's explicit pane choice wins");
     }
 
+    /// A PDF inside an archive opens from the bytes the archive deck reads into RAM: here the
+    /// archive doesn't even exist on disk, so a read from its path would fail.
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    fn pdf_in_archive_only_shows_the_face() {
+    fn a_pdf_entry_opens_from_ram() {
         struct Entry;
         impl ItemSource for Entry {
             fn len(&self) -> usize {
@@ -383,12 +434,254 @@ mod tests {
         let img = decode_item(c.source.as_ref(), 0, None, false).unwrap();
         assert_eq!(img.pages, Some(3));
         c.current = Some(meta_for(c.source.as_ref(), 0, Path::new("book.cbz"), &img));
-        assert_eq!(c.play_hint_kind(), 0);
+        assert_eq!(c.play_hint_kind(), 3);
         c.toggle_play_pause();
-        assert!(!c
-            .effects
-            .iter()
-            .any(|e| matches!(e, contract::CoreEffect::BeginArchiveOpen { .. })));
+        let inside = Path::new("book.cbz").join("inside").join("report.PDF");
+        assert!(c.effects.iter().any(|e| matches!(e,
+            contract::CoreEffect::BeginArchiveOpen { path, password: None } if path == &inside)));
+        assert!(matches!(
+            open(&mut c, &inside, None),
+            ArchiveOutcome::Opened
+        ));
+        assert_eq!(c.source.len(), 3);
+        assert_eq!(c.source.container(), Some(inside.as_path()));
+        assert_eq!(c.current_file_name(), "report.PDF");
+    }
+
+    /// A temp ZIP of the PDF fixtures, AES-256 encrypted when `password` is given.
+    #[cfg(any(target_os = "macos", windows))]
+    fn pdf_zip(tag: &str, password: Option<&str>) -> PathBuf {
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, AesMode, ZipWriter};
+        let path = std::env::temp_dir().join(format!("pb_pdfs_{tag}_{}.zip", std::process::id()));
+        let mut zw = ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for (entry, file) in [
+            ("docs/locked-pages.pdf", "locked-pages.pdf"),
+            ("docs/pages.pdf", "pages.pdf"),
+            ("locked.pdf", "locked.pdf"),
+        ] {
+            let mut options = SimpleFileOptions::default();
+            if let Some(pw) = password {
+                options = options.with_aes_encryption(AesMode::Aes256, pw);
+            }
+            zw.start_file(entry, options).unwrap();
+            zw.write_all(&std::fs::read(fixture(file)).unwrap())
+                .unwrap();
+        }
+        zw.finish().unwrap();
+        path
+    }
+
+    /// Open `zip` as the deck, the way the picker or a door does.
+    #[cfg(any(target_os = "macos", windows))]
+    fn open_zip(c: &mut AppCore, zip: &Path, password: Option<&str>) {
+        let done = c.begin_archive_open(zip.to_owned(), password.map(Into::into));
+        assert!(matches!(done, ArchiveOutcome::Opened), "{done:?}");
+    }
+
+    /// Put deck entry `name` on screen as a decode would land it: its first page, or its lock
+    /// card when the PDF is locked.
+    #[cfg(any(target_os = "macos", windows))]
+    fn show_entry(c: &mut AppCore, name: &str) -> usize {
+        let item = (0..c.source.len())
+            .find(|&i| c.source.name(i) == name)
+            .unwrap();
+        c.playlist.jump_to(item);
+        c.displayed_item = Some(item);
+        c.failed.remove(&item);
+        match decode_item(c.source.as_ref(), item, None, false) {
+            Ok(img) => {
+                let root = c.root.clone();
+                c.current = Some(meta_for(c.source.as_ref(), item, &root, &img));
+            }
+            Err(e) => {
+                c.current = None;
+                c.failed.insert(item);
+                c.failed_reason.insert(item, crate::engine::fail_reason(&e));
+                c.present_failed(item);
+            }
+        }
+        item
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn effect_opens(c: &AppCore, inside: &Path) -> bool {
+        c.effects.iter().any(|e| {
+            matches!(e, contract::CoreEffect::BeginArchiveOpen { path, password: None } if path == inside)
+        })
+    }
+
+    /// The owner's case: a PDF inside an encrypted archive. `P` opens its pages, and `Alt+Up`
+    /// puts the archive deck back from RAM on the PDF, with no reopening and no second prompt.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_pdf_inside_an_encrypted_zip_opens_and_returns_to_the_archive() {
+        let zip = pdf_zip("encrypted", Some("blaze"));
+        let mut c = test_core();
+        c.native_tree = true;
+        open_zip(&mut c, &zip, Some("blaze"));
+        let archive = Arc::clone(&c.source);
+        let item = show_entry(&mut c, "docs/pages.pdf");
+        assert_eq!(c.play_hint_kind(), 3, "the Open cue");
+        c.effects.clear();
+        c.toggle_play_pause();
+        let inside = zip.join("docs").join("pages.pdf");
+        assert!(effect_opens(&c, &inside));
+        assert!(matches!(
+            open(&mut c, &inside, None),
+            ArchiveOutcome::Opened
+        ));
+        assert_eq!(c.source.len(), 3);
+        assert_eq!(c.source.page(2), Some(2));
+        assert_eq!(c.source.container(), Some(inside.as_path()));
+        assert!(c.breadcrumb_path().is_none(), "no folder on disk to show");
+        // A page is part of an open document, not one to open again.
+        show_entry(&mut c, "pages.pdf");
+        assert_eq!(c.play_hint_kind(), 0);
+
+        c.effects.clear();
+        c.open_parent_cmd();
+        assert!(
+            !c.effects.iter().any(|e| matches!(
+                e,
+                contract::CoreEffect::BeginDirScan { .. }
+                    | contract::CoreEffect::BeginArchiveOpen { .. }
+            )),
+            "back from RAM, not a reopen: {:?}",
+            c.effects
+        );
+        assert!(Arc::ptr_eq(&c.source, &archive));
+        assert_eq!(c.playlist.current(), Some(item));
+        let scope = c.archive_scope.as_ref().unwrap();
+        assert!(scope.prefix.is_empty() && Arc::ptr_eq(&scope.full, &archive));
+        assert!(c.archive_pdf.is_none());
+        let _ = std::fs::remove_file(zip);
+    }
+
+    /// A locked PDF in an archive asks for its password like one in a folder. The password it
+    /// proves then unlocks the archive's other locked PDFs in the background.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_locked_pdf_in_an_archive_asks_for_its_password() {
+        let zip = pdf_zip("locked", None);
+        let mut c = test_core();
+        open_zip(&mut c, &zip, None);
+        let item = show_entry(&mut c, "docs/locked-pages.pdf");
+        assert!(c.locked_pdf_presented());
+        assert_eq!(c.play_hint_kind(), 3, "the lock card's Unlock");
+        c.effects.clear();
+        c.toggle_play_pause();
+        let inside = zip.join("docs").join("locked-pages.pdf");
+        assert!(effect_opens(&c, &inside));
+        assert!(matches!(
+            open(&mut c, &inside, None),
+            ArchiveOutcome::NeedPassword { wrong: false, ref path } if path == &inside
+        ));
+        assert_eq!(c.password_archive.as_ref(), Some(&inside));
+        assert!(matches!(
+            open(&mut c, &inside, Some("bad")),
+            ArchiveOutcome::NeedPassword { wrong: true, .. }
+        ));
+        assert!(matches!(
+            open(&mut c, &inside, Some("blaze")),
+            ArchiveOutcome::Opened
+        ));
+        assert_eq!(c.source.len(), 3);
+        assert_eq!(
+            c.archive_passwords_snapshot()[0],
+            crate::SecretString::new("blaze")
+        );
+
+        c.open_parent_cmd();
+        assert_eq!(c.playlist.current(), Some(item));
+        assert_eq!(
+            show_entry(&mut c, "locked.pdf"),
+            2,
+            "a proven password reaches the archive's locked PDFs"
+        );
+        assert!(!c.locked_pdf_presented());
+        let _ = std::fs::remove_file(zip);
+    }
+
+    /// A one-page PDF only needed unlocking, so it unlocks where it is, as it does in a folder.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_locked_one_page_pdf_in_an_archive_unlocks_in_place() {
+        let zip = pdf_zip("one_page", None);
+        let mut c = test_core();
+        open_zip(&mut c, &zip, None);
+        let archive = Arc::clone(&c.source);
+        let neighbour = show_entry(&mut c, "docs/locked-pages.pdf");
+        assert!(c.failed.contains(&neighbour));
+        let item = show_entry(&mut c, "locked.pdf");
+        assert!(c.failed.contains(&item) && c.locked_pdf_presented());
+        c.toggle_play_pause();
+        let inside = zip.join("locked.pdf");
+        assert!(matches!(
+            open(&mut c, &inside, Some("blaze")),
+            ArchiveOutcome::Opened
+        ));
+        assert!(Arc::ptr_eq(&c.source, &archive), "still the archive deck");
+        assert!(!c.failed.contains(&item));
+        assert!(
+            !c.failed.contains(&neighbour),
+            "retry its locked neighbours too"
+        );
+        assert!(c.archive_pdf.is_none());
+        assert_eq!(
+            decode_item(c.source.as_ref(), item, None, false)
+                .unwrap()
+                .pages,
+            Some(1)
+        );
+        let _ = std::fs::remove_file(zip);
+    }
+
+    /// Opened from a scoped archive deck, the PDF returns to that scope, and the scope ladder
+    /// carries on from there.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_pdf_returns_to_the_archive_folder_it_was_opened_from() {
+        let zip = pdf_zip("scoped", None);
+        let mut c = test_core();
+        open_zip(&mut c, &zip, None);
+        c.rescope_archive("docs".into());
+        let scoped = Arc::clone(&c.source);
+        let item = show_entry(&mut c, "docs/pages.pdf");
+        c.toggle_play_pause();
+        let inside = zip.join("docs").join("pages.pdf");
+        assert!(matches!(
+            open(&mut c, &inside, None),
+            ArchiveOutcome::Opened
+        ));
+        // The Folders pane's up row is the folder inside the archive: it returns, too.
+        c.open_folder_row(zip.join("docs"));
+        assert!(Arc::ptr_eq(&c.source, &scoped));
+        assert_eq!(c.playlist.current(), Some(item));
+        assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "docs");
+        c.open_parent_cmd();
+        assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "");
+        let _ = std::fs::remove_file(zip);
+    }
+
+    /// Opening anything else forgets the archive a PDF came from, and its RAM.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn another_open_forgets_the_archive_a_pdf_came_from() {
+        let zip = pdf_zip("forget", None);
+        let mut c = test_core();
+        open_zip(&mut c, &zip, None);
+        show_entry(&mut c, "docs/pages.pdf");
+        c.toggle_play_pause();
+        let inside = zip.join("docs").join("pages.pdf");
+        assert!(matches!(
+            open(&mut c, &inside, None),
+            ArchiveOutcome::Opened
+        ));
+        assert!(c.archive_pdf.as_ref().is_some_and(|a| a.entered));
+        c.rebuild_playlist(photos_named(&["a.jpg"]), "p".into(), None, false, 0);
+        assert!(c.archive_pdf.is_none());
+        let _ = std::fs::remove_file(zip);
     }
 
     #[cfg(any(target_os = "macos", windows))]

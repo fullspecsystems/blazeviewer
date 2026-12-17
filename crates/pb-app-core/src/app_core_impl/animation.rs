@@ -100,11 +100,13 @@ impl AppCore {
         // prompt all come along unchanged. `Alt+Up` climbs back out to the folder
         // of doors (`open_parent_cmd` anchors on the source's container).
         if self.item_archive_kind(item).is_some() || self.pdf_openable(item) {
-            if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
-                self.open_plan(
+            match self.source.path(item).map(Path::to_path_buf) {
+                Some(path) => self.open_plan(
                     pb_core::open::Source::Archive(path),
                     pb_core::open::Cursor::First,
-                );
+                ),
+                // A PDF inside an archive has no file of its own.
+                None => self.open_archive_pdf(item),
             }
             return;
         }

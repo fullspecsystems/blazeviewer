@@ -20,6 +20,19 @@ pub(crate) fn is_path(path: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
+/// Whether `item` is a PDF document to open: a file in a folder or an entry in an archive, not
+/// a page of a document that is already open.
+pub(crate) fn is_document(source: &dyn ItemSource, item: usize) -> bool {
+    match source.path(item) {
+        Some(path) => is_path(path),
+        None => {
+            source.page(item).is_none()
+                && source.container().is_some()
+                && pb_decode::pdf::is_pdf(source.name(item))
+        }
+    }
+}
+
 fn read(path: &Path, progress: Option<&OpenProgress>) -> io::Result<Arc<Vec<u8>>> {
     use io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -152,7 +165,46 @@ impl ItemSource for Pages {
     }
 }
 
+/// Open the PDF file at `path` as a page deck.
 pub(crate) fn open(
+    path: &Path,
+    attempt: Option<&SecretString>,
+    cached: &[SecretString],
+    progress: &OpenProgress,
+) -> crate::archive_open::ArchiveResult {
+    match read(path, Some(progress)) {
+        Ok(bytes) => open_bytes(bytes, path, attempt, cached, progress),
+        Err(_) if progress.is_cancelled() => (Err(Error::Cancelled), None),
+        Err(e) => (Err(unreadable(e)), None),
+    }
+}
+
+/// Open archive entry `item` of `source` as a page deck. The archive deck reads the entry into
+/// RAM, as it does to draw the first page, so nothing is extracted to disk. `path` is the
+/// entry's place in the archive ([`crate::ArchivePdf::path`]), and nothing is read there.
+pub(crate) fn open_entry(
+    source: &dyn ItemSource,
+    item: usize,
+    path: &Path,
+    attempt: Option<&SecretString>,
+    cached: &[SecretString],
+    progress: &OpenProgress,
+) -> crate::archive_open::ArchiveResult {
+    match source.shared_bytes(item) {
+        _ if progress.is_cancelled() => (Err(Error::Cancelled), None),
+        Ok(bytes) => open_bytes(bytes, path, attempt, cached, progress),
+        Err(e) => (Err(unreadable(e)), None),
+    }
+}
+
+fn unreadable(e: io::Error) -> Error {
+    Error::Unsupported(format!("Couldn’t read this PDF ({e})"))
+}
+
+/// Unlock and index a document already in RAM. `path` names it: its title and the deck's
+/// container.
+fn open_bytes(
+    bytes: Arc<Vec<u8>>,
     path: &Path,
     attempt: Option<&SecretString>,
     cached: &[SecretString],
@@ -160,13 +212,6 @@ pub(crate) fn open(
 ) -> crate::archive_open::ArchiveResult {
     let mut winner = None;
     let result = (|| {
-        let bytes = read(path, Some(progress)).map_err(|e| {
-            if progress.is_cancelled() {
-                Error::Cancelled
-            } else {
-                Error::Unsupported(format!("Couldn’t read this PDF ({e})"))
-            }
-        })?;
         let mut doc = Document::open(bytes.clone(), None);
         if matches!(doc, Err(PdfError::Locked)) {
             for pw in attempt.into_iter().chain(cached) {

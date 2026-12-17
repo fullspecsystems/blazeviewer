@@ -22,6 +22,7 @@ impl AppCore {
         self.restore_pdf_pane();
         self.source = Arc::new(FsSource::new(Vec::new()));
         self.archive_scope = None; // the empty deck is not an archive
+        self.archive_pdf = None;
         self.playlist = Playlist::new(0, 0);
         self.rotations.clear();
         self.video_resume.clear();
@@ -121,6 +122,7 @@ impl AppCore {
                               // A rebuild is a new deck: drop any archive scoping. The archive paths
                               // (`apply_archive`, `rescope_archive`) re-stamp it right after this call.
         self.archive_scope = None;
+        self.archive_pdf = None; // `install_pdf` re-stamps it for a PDF from an archive
         self.restore_pdf_pane();
         self.archive_passwords.attach(source.as_ref());
         self.source = source;

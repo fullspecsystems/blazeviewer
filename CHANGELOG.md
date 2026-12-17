@@ -7,6 +7,12 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **Open PDFs inside archives.** Press `P` on a PDF in a ZIP, 7z, RAR or tar archive to page
+  through it. Return to the archive with `⌘↑` on Mac or `Alt+↑` on Windows. A locked PDF asks
+  for its password, and one you've already used before you quit unlocks it for you.
+
 ### Fixed
 
 - **Plainer Details for a locked PDF.** Details now just says "This PDF needs a password."

@@ -62,6 +62,23 @@ pub struct ArchiveScope {
     pub prefix: String,
 }
 
+/// A PDF opened from inside an archive, and the archive deck it came from, so `Alt+Up` can
+/// put that deck back from RAM: no reopening, no second password prompt. Set when `P` asks to
+/// open the entry, kept while its pages are the deck, and dropped by any other deck install.
+pub struct ArchivePdf {
+    /// `<archive>/<entry path>`: the open's identity through the shell's password round trip,
+    /// and the page deck's container. Never a real file, because its parent is the archive.
+    pub path: PathBuf,
+    /// The archive deck (whole or scoped) and the entry's index in it. The open reads the
+    /// entry's bytes from here, in RAM: a PDF inside an archive is never written to disk.
+    pub deck: Arc<dyn ItemSource>,
+    pub item: usize,
+    pub root: PathBuf,
+    pub scope: Option<ArchiveScope>,
+    /// The PDF's pages are the deck now, so `Alt+Up` returns to `deck`.
+    pub entered: bool,
+}
+
 /// A navigation move: forward (`space`/`→`), backward (`backspace`/`←`), a
 /// precomputed-random jump (`enter`), or a step back through the random walk
 /// (`shift+enter`). All are gated + self-paced + prefetchable the same way (random
@@ -712,6 +729,8 @@ pub struct AppCore {
     pub archive_passwords: Arc<crate::secret::SessionPasswords>,
     /// Previous pane visibility, tab and Tab-hide state, until the user changes the pane.
     pub pdf_pane_restore: Option<(bool, crate::overlay::LeftTab, bool)>,
+    /// A PDF being opened, or open, from inside an archive ([`ArchivePdf`]).
+    pub archive_pdf: Option<ArchivePdf>,
 
     // --- HUD / overlay state (NS0 5.3e; the Hud rasterizer stays shell-side for 5.4) ---
     /// The basic `i` info line (filename · resolution · format): the **ephemeral**

@@ -177,6 +177,8 @@ pub struct RarSource {
     entries: Vec<RarEntry>,
     /// Item index → `entries` index for the supported, within-ceiling entries.
     items: Vec<usize>,
+    /// Session passwords for locked PDFs among the entries, attached when the deck installs.
+    passwords: std::sync::OnceLock<std::sync::Arc<dyn crate::DocumentPasswords>>,
 }
 
 /// One file member as collected during the block-chain scan.
@@ -269,6 +271,7 @@ impl RarSource {
             path,
             entries,
             items,
+            passwords: Default::default(),
         })
     }
 
@@ -366,6 +369,12 @@ impl RarSource {
 }
 
 impl ItemSource for RarSource {
+    fn document_passwords(
+        &self,
+    ) -> Option<&std::sync::OnceLock<std::sync::Arc<dyn crate::DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
+
     fn len(&self) -> usize {
         self.items.len()
     }

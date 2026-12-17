@@ -329,7 +329,9 @@ What the owner described, made concrete:
   the pane itself; nothing is saved.
 - **The info line and Details** for a page follow D9 and D10.
 - **Only a PDF on disk can be opened.** A PDF inside an archive shows page 1 only, just as a ZIP
-  inside a ZIP can't be entered.
+  inside a ZIP can't be entered. *Superseded 2026-12-17:* a PDF inside an archive opens too, from
+  RAM (see Handoff, "PDFs inside archives"). Unlike a nested ZIP, a page deck already holds its
+  whole document in one buffer, so nothing new had to be designed to read it.
 
 What this phase has to design:
 
@@ -474,7 +476,7 @@ and Mac construct `AppCore` differently, so check both initialisers if adding fi
 - A page deck shares its encoded buffer in RAM. The worker opens a native document
   for each decode and the zoom worker retains one for the current page. A page has
   no editable filesystem path. Export, Copy, Compare and thumbnails use the page
-  index. A PDF inside an archive only shows its first page.
+  index. A PDF inside an archive opens the same way (2026-12-17, below).
 - File reads are capped at the source's 1 GiB entry limit, decks at 1,000,000 pages,
   and fit rasters at 32 Mi pixels and 16,384 per side. The Details worker looks for
   varied paper sizes and comments in the first 1,000 pages. Later differences may
@@ -657,6 +659,47 @@ scratch config) and in tests. Nothing here needs the Mac.
   0.0/0.7/7.5 ms per file. Unencrypted files only: AES-256 saves more.
 - Full workspace clippy and tests pass. `aarch64-apple-darwin` clippy is clean for `pb-decode`,
   `pb-app-core` and `pb-mac-ffi` (compiled only).
+
+### PDFs inside archives, 2026-12-17 (Windows)
+
+The owner found that a PDF inside an archive showed page 1 and nothing else: no Open cue, `P`
+did nothing, and a locked one was a dead end titled "Nothing to Show". It now opens like a PDF
+in a folder. Encryption of the archive was never the cause: the open required a file path.
+
+- **Decisions.**
+  - The PDF is read from the archive deck into RAM, as its first page already was. A temp file
+    would put the decrypted document on disk, which the privacy rules forbid.
+  - Its identity is a virtual path, `<archive>/<entry path>`, built from the entry name's plain
+    components only. The shells already carry the open and the password retry by path and only
+    show its file name, so neither shell changed. Nothing can exist on disk at that path,
+    because its parent is the archive file. The core holds the open as `AppCore::archive_pdf`
+    (`ArchivePdf`) and the worker reads the entry from that deck, never from the path.
+  - `Alt+Up`, Previous Folder and the Folders pane's up row put the archive deck back from RAM,
+    with its scope, on the PDF. Nothing reopens and nothing asks again. Any other deck install
+    drops the kept deck. The Mac path bar shows nothing for these pages, as for the archive's
+    own entries.
+  - Every archive source (ZIP, 7z, RAR, tar, and the scoped view, which shares its archive's)
+    now has the session password slot folders had. So a proven password unlocks locked PDFs
+    inside archives during prefetch, and a one-page PDF unlocks in place.
+  - In the pages of a PDF from a folder, the Folders pane's up row now lands on the PDF,
+    the same as `Alt+Up`. It used to open the folder at its first item.
+- **Verified on Windows x64.** Six core tests, including a real AES-256 ZIP built in the test:
+  open and return without a reopen, a locked PDF's prompt (wrong then right password), a
+  one-page unlock in place with its locked neighbour retried, the return to a scoped deck, and
+  the kept deck dropped by another open. Plus a pb-source test of the shared slot. Full
+  workspace clippy and tests pass, and `aarch64-apple-darwin` clippy is clean (compiled only).
+  In the app (debug build, ship features, scratch config): a plain ZIP, an AES-256 ZIP and a 7z
+  with encrypted headers, each holding a 3-page PDF and a locked one. `P` opens the pages with
+  thumbnails, Parent Folder returns to the archive on the PDF with the first page drawn, the
+  lock card reads "Locked PDF" with Unlock, the prompt names the PDF, and the right password
+  opens it. In the encrypted ZIP the locked PDF, sharing the archive's password, unlocked by
+  itself. Not tried in the app: the Folders pane's up row (covered by a test).
+- **Not verified: the Mac.** Run it with a ZIP holding a multipage PDF and a locked one. `P`
+  should open the pages with the Thumbnails pane, the lock card should read "Locked PDF" with
+  Unlock, `Alt+Up` and the path bar should return to the archive on the PDF, and text
+  selection should work on those pages. The Mac reads the PDF's bytes from the core, so it
+  should.
+- **Cross-platform debt.** Mac: behaviour above, unverified.
 
 ### Reproducing the measurements
 

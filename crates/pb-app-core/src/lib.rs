@@ -133,8 +133,8 @@ pub mod video_session;
 
 pub use action::{Action, ActionKind};
 pub use app_core::{
-    AppCore, ArchiveScope, FitStash, Nav, PanInertia, PreviewWatchdog, Viewport, ZoomEase,
-    ZoomInertia,
+    AppCore, ArchivePdf, ArchiveScope, FitStash, Nav, PanInertia, PreviewWatchdog, Viewport,
+    ZoomEase, ZoomInertia,
 };
 pub use config::config_dir;
 pub use contract::{CoreEffect, CoreEvent, KeyResolution, MenuState, Modifiers};

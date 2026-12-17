@@ -329,8 +329,7 @@ pub struct FailureCard {
     pub reason: String,
     /// Not an error: a valid file with nothing to show. Drawn as a note.
     pub note: bool,
-    /// A locked PDF that can be unlocked: the Unlock button, with this shortcut hint. `None`
-    /// for one inside an archive, which can't be entered.
+    /// A locked PDF, in a folder or an archive: the Unlock button, with this shortcut hint.
     pub unlock: Option<String>,
 }
 

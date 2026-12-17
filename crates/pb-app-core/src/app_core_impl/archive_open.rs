@@ -30,6 +30,12 @@ impl AppCore {
         use crate::archive_open::ArchiveOutcome;
 
         let pdf = crate::pdf::is_path(&path);
+        // A PDF inside an archive is read from the archive deck, never from `path`.
+        let entry = self
+            .archive_pdf
+            .as_ref()
+            .filter(|a| a.path == path)
+            .map(|a| (Arc::clone(&a.deck), a.item));
         let kind = pb_source::archive_kind(&path).unwrap_or(pb_source::ArchiveKind::Zip);
         // Auto-try cached session passwords (MRU-first) only on an INITIAL open, so a
         // same-password folder asks once (session-archive-password-cache).
@@ -66,7 +72,16 @@ impl AppCore {
         let worker_path = path.clone();
         let worker_progress = progress.clone();
         std::thread::spawn(move || {
-            let out = if pdf {
+            let out = if let Some((deck, item)) = entry {
+                crate::pdf::open_entry(
+                    deck.as_ref(),
+                    item,
+                    &worker_path,
+                    password.as_ref(),
+                    &cached,
+                    &worker_progress,
+                )
+            } else if pdf {
                 crate::pdf::open(&worker_path, password.as_ref(), &cached, &worker_progress)
             } else {
                 match password {

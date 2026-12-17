@@ -109,7 +109,7 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
-    /// Session-only document unlocks, attached when a disk deck is installed.
+    /// Session-only document unlocks, attached when a folder or archive deck is installed.
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
         None
     }
@@ -601,6 +601,8 @@ pub struct ZipSource {
     password: Option<Vec<u8>>,
     entries: Vec<ZipEntry>,
     pool: Mutex<Vec<ZipArchive<BufReader<File>>>>,
+    /// Session passwords for locked PDFs among the entries, attached when the deck installs.
+    passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
 }
 
 impl ZipSource {
@@ -667,6 +669,7 @@ impl ZipSource {
             entries,
             // Reuse the handle we already built for the central-directory scan.
             pool: Mutex::new(vec![archive]),
+            passwords: Default::default(),
         })
     }
 
@@ -712,6 +715,10 @@ impl ZipSource {
 }
 
 impl ItemSource for ZipSource {
+    fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
+
     fn len(&self) -> usize {
         self.entries.len()
     }
@@ -914,6 +921,8 @@ struct SevenZEntry {
 pub struct SevenZSource {
     path: PathBuf,
     entries: Vec<SevenZEntry>,
+    /// Session passwords for locked PDFs among the entries, attached when the deck installs.
+    passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
 }
 
 /// Sum the **uncompressed** sizes of the supported-image entries in the 7z at
@@ -1199,11 +1208,19 @@ impl SevenZSource {
         }
         let mut entries: Vec<SevenZEntry> = collected.into_iter().flatten().collect();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(Self { path, entries })
+        Ok(Self {
+            path,
+            entries,
+            passwords: Default::default(),
+        })
     }
 }
 
 impl ItemSource for SevenZSource {
+    fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
+
     fn len(&self) -> usize {
         self.entries.len()
     }
@@ -1267,6 +1284,11 @@ impl ScopedSource {
 }
 
 impl ItemSource for ScopedSource {
+    /// The archive's own slot: a scope is a view of it, never a second deck to unlock.
+    fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
+        self.inner.document_passwords()
+    }
+
     fn len(&self) -> usize {
         self.index.len()
     }
@@ -1643,6 +1665,34 @@ mod tests {
         let names: Vec<&str> = (0..src.len()).map(|i| src.name(i)).collect();
         assert_eq!(names, vec!["dir/photo.jpg", "top.png"]);
         assert_eq!(src.bytes(0).unwrap(), b"A", "reads still go by index");
+    }
+
+    /// A locked PDF inside an archive can try the session's passwords, like one in a folder:
+    /// each archive kind has a slot, and a scoped view shares its archive's rather than
+    /// holding a second one that the deck install would never fill.
+    #[test]
+    fn archives_carry_one_document_password_slot() {
+        struct NoPasswords;
+        impl DocumentPasswords for NoPasswords {
+            fn try_each(&self, _: &mut dyn FnMut(&str) -> bool) {}
+        }
+        let zip = write_zip("pw_slot", &[("a/one.jpg", b"1".as_slice())], None);
+        let full: Arc<dyn ItemSource> = Arc::new(ZipSource::open(&zip, None, is_img).unwrap());
+        let scoped = ScopedSource::new(Arc::clone(&full), "a");
+        let cache: Arc<dyn DocumentPasswords> = Arc::new(NoPasswords);
+        let slot = scoped
+            .document_passwords()
+            .expect("a scoped archive has a slot");
+        assert!(slot.set(Arc::clone(&cache)).is_ok());
+        let shared = full.document_passwords().and_then(std::sync::OnceLock::get);
+        assert!(
+            shared.is_some_and(|c| Arc::ptr_eq(c, &cache)),
+            "one slot, the archive's"
+        );
+
+        let seven = write_7z("pw_slot", &[("one.jpg", b"1")]);
+        let seven = SevenZSource::open(&seven, None, is_img).unwrap();
+        assert!(seven.document_passwords().is_some());
     }
 
     #[test]
