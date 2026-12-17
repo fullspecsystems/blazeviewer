@@ -396,6 +396,43 @@ chosen (D1).
 
 ## Handoff
 
+### Rowan and Ember · 2026-12-17 · #182
+
+**Claimed.** Ember owns the Windows PDF fixes and pdftext. Next on Windows is
+[#185, Thumbnails breadcrumbs](../plans/129-thumbnails-folder-breadcrumb.md#handoff).
+Rowan covers Mac parity and Windows ARM64 checks. The earlier evaluation and
+handoff below describe previous builds.
+
+**Verified on Mac.** Rowan tested the changes in `1901a4d6` on top of `66b36cac`.
+The Mac now uses the same eight logical pixels as Windows for the I-beam and
+the start of a drag. Exact hits take priority. Six PbPDFText tests passed,
+including 1× and 2× displays, both zoom levels and four rotations. The shared
+core and Mac bridge passed 1,338 tests with four ignored. The release build
+with bundled FFmpeg passed the dependency and local signature checks.
+
+An isolated AppKit test using the release core opened a two-page PDF both
+directly and inside a ZIP. Before P, after P and after returning via the parent
+breadcrumb, dragging from five points before the first letter highlighted and
+selected `Left one`. The gutter and Option-drag allowed panning. The second
+page supplied its own text. This checked the value for Copy Text without
+writing the system clipboard.
+
+**Verified on Windows ARM64.** Rowan ran the Windows app, core and decoder
+tests at `66b36cac` in Windows 11. All 109 app, 1,299 core and 440 decoder
+unit tests passed, plus the picker privacy integration test. The privacy test
+also reports its child process separately. The selection checks included hover,
+near misses, Alt-drag and updating the highlight on zoom and clear. The Windows
+text budget accepted all 60 pages in the synthetic text, scan and vector samples.
+Both platforms rendered the same 60 pages at 1024 × 1024, 3840 × 2160 and
+7680 × 3840 with no skipped documents. These checks validate the image buffers,
+leaving visual comparison to the UI checks.
+
+**Still to check in the Windows UI.** On the row-wise two-column fixture at
+`66b36cac`, the adapter gave the inferred space between columns a box from
+x=125 to 330 on a 612-point page. Check that the middle of a wide gutter pans
+and ordinary spaces within a line still select. Recheck on the Windows canvas
+with panels hidden and with a PDF inside a ZIP.
+
 ### Gremlin next — Windows text selection, 2026-12-17
 
 **Claimed work.** *Update, Gremlin 2026-12-17:* PDFs inside archives are done, reviewed by

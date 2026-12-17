@@ -241,6 +241,23 @@ invalid UTF-8 can't round-trip through this string action (rare on macOS, but re
 
 ## Handoff
 
+### Windows parity · task #185 · 2026-12-17
+
+**Next for Ember** after the Windows PDF work. Task #185 tracks the Windows
+implementation. Keep broad roots and the current item inert. Include deep paths,
+overflow, drive and UNC roots, and live folder changes with only Thumbnails open.
+
+**Mac reference checked by Rowan** with the changes in `1901a4d6`. The six
+PbBreadcrumb tests pass. An isolated AppKit test exercised the model and
+the same action as clicking a crumb. A PDF on disk ended the path at the
+file, and its parent restored the folder with that PDF selected. A PDF in a
+ZIP ended at `set.zip/docs/preview.pdf`. Opening `docs` returned to that
+archive folder with the PDF selected and cleared the document path. The
+test exercised navigation and selection, leaving visual layout and overflow
+for a separate check on the Windows shell.
+
+### Original Mac implementation
+
 **Implemented end-to-end on macOS (2026-07-20 session), all six steps:**
 - **Step 1 — above-root rebuild fix** (`ensure_fs_tree`, `app_core_impl/tree.rs`): rebuild also
   fires when the *deck root* leaves the tree root. Regression test
