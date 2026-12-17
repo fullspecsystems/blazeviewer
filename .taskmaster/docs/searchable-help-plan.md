@@ -20,6 +20,13 @@ The shared list lives in [documentation.rs](../../crates/pb-app-core/src/documen
 | Inspector → Text or Describe | `panels/#text-and-describe` |
 | Settings → Subtitles | `subtitles/#automatic-subtitles` (expandable note) |
 
+**Windows check, 2026-12-17** (`main` at 3137e4fd, not a release candidate). The Help menu
+item exists with no default key and opened the default browser on the docs index. The links in
+Keyboard Shortcuts, the Text and Describe tabs, Export and both Settings tabs render with their
+arrow. `check-doc-links.py --live` passed for all five. Picker history: a 0.7.0-style config
+with an offline pin lost only its `last_folder` line at launch, comments and unknown keys kept,
+and an unpinned launch on a folder recorded it again.
+
 ### Before shipping 0.8.0
 
 - [ ] Compare the candidate against `v0.7.0`. Read the changelog and the site’s generated review list. Include differences between platforms, changes without bindings and screenshots of affected controls.

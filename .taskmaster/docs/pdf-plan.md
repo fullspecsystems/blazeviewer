@@ -600,6 +600,22 @@ Cost, x64 release build with the ship features: +0.79 MB for the exe (55.15 to 5
   the Text tab open respects the delay while paging. Closing Export preview restores
   the text layer even when the Inspector is closed.
 
+### Windows check of the integration review, 2026-12-17
+
+Windows x64, `main` at 3137e4fd plus the test fix, ship features, in the app (debug build,
+scratch config) and in tests. Nothing here needs the Mac.
+
+- **Lock card.** Copy and Copy Text from Image toast "This PDF needs a password.", the Text
+  tab and Export say the same and Export is greyed out. After the password, recognition runs
+  on every page instead of sticking, on both the AES-128 and the AES-256 fixture.
+- **Details reused at open.** On the unlocked AES-256 deck, pages 2 and 3 show the page size,
+  the document rows and "Password to open" from the original. Over 102 real PDFs (402 pages)
+  the page rows equal the old per-page read on every page. Details per page turn went from
+  8.6/29.4/181 ms to 2.1/6.6/35 ms (p50/p95/max). Reading the fields at open adds
+  0.0/0.7/7.5 ms per file. Unencrypted files only: AES-256 saves more.
+- Full workspace clippy and tests pass. `aarch64-apple-darwin` clippy is clean for `pb-decode`,
+  `pb-app-core` and `pb-mac-ffi` (compiled only).
+
 ### Reproducing the measurements
 
 Run the generator on a Mac with a new destination, then point the ignored test
