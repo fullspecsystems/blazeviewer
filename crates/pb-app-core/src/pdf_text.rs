@@ -75,12 +75,25 @@ impl Placement {
 /// How many horizontal bands index the boxes for hit testing, as on the Mac.
 const BANDS: usize = 64;
 
-/// One page's layer, indexed for the pointer.
+/// A box reaching across more bands than this is kept apart and checked on every hit, so a page of
+/// boxes as tall as the page can't index each in every band (4 million entries at the size limit).
+const MAX_BAND_SPAN: usize = 8;
+
+/// One page's layer, indexed for the pointer. Built on the reading worker, never on the event
+/// loop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextLayer {
-    page: PageText,
+    /// Shared with the Text panel, which shows it whole.
+    text: std::sync::Arc<str>,
+    chars: Vec<char>,
+    boxes: Vec<Option<[f32; 4]>>,
+    joins: Vec<bool>,
+    /// The page's width over its height, for distances: 1 when unknown.
+    aspect: f32,
     /// The chars whose boxes reach into each band of the page's height.
     bands: Vec<Vec<u32>>,
+    /// Chars whose boxes span more than [`MAX_BAND_SPAN`] bands.
+    tall: Vec<u32>,
 }
 
 fn band(y: f32) -> usize {
@@ -90,23 +103,56 @@ fn band(y: f32) -> usize {
 impl TextLayer {
     pub fn new(page: PageText) -> Self {
         let mut bands = vec![Vec::new(); BANDS];
+        let mut tall = Vec::new();
         for (i, b) in page.boxes.iter().enumerate() {
             if let Some(b) = b {
-                for slot in &mut bands[band(b[1])..=band(b[3])] {
-                    slot.push(i as u32);
+                let (from, to) = (band(b[1]), band(b[3]));
+                if to - from >= MAX_BAND_SPAN {
+                    tall.push(i as u32);
+                } else {
+                    for slot in &mut bands[from..=to] {
+                        slot.push(i as u32);
+                    }
                 }
             }
         }
-        Self { page, bands }
+        let chars: Vec<char> = page.text.chars().collect();
+        let aspect = if page.aspect.is_finite() && page.aspect > 0.0 {
+            page.aspect
+        } else {
+            1.0
+        };
+        Self {
+            text: page.text.into(),
+            chars,
+            boxes: page.boxes,
+            joins: page.joins,
+            aspect,
+            bands,
+            tall,
+        }
     }
 
     pub fn text(&self) -> &str {
-        &self.page.text
+        &self.text
+    }
+
+    /// The whole text, shared rather than copied.
+    pub fn shared_text(&self) -> std::sync::Arc<str> {
+        self.text.clone()
     }
 
     /// Char `i`'s box on the page, if it has one.
     pub fn char_box(&self, i: usize) -> Option<[f32; 4]> {
-        self.page.boxes.get(i).copied().flatten()
+        self.boxes.get(i).copied().flatten()
+    }
+
+    /// The chars whose boxes may hold a point at `v`: its band's and the tall ones.
+    fn near_band(&self, v: f32) -> impl Iterator<Item = usize> + '_ {
+        self.bands[band(v)]
+            .iter()
+            .chain(&self.tall)
+            .map(|&i| i as usize)
     }
 
     /// The char under a page point: a strict hit, so blank paper and pictures stay for panning.
@@ -114,14 +160,17 @@ impl TextLayer {
         if !(0.0..=1.0).contains(&v) {
             return None;
         }
-        self.bands[band(v)].iter().map(|&i| i as usize).find(|&i| {
-            self.char_box(i)
-                .is_some_and(|b| u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3])
-        })
+        self.near_band(v)
+            .filter(|&i| {
+                self.char_box(i)
+                    .is_some_and(|b| u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3])
+            })
+            .min()
     }
 
-    /// The char nearest a page point, for the end of a drag that strays between lines or off
-    /// the page. `None` only for a layer with no boxes.
+    /// The char a press at a page point starts on: one under it, else the nearest within `reach`
+    /// (page units across, down), as a phone takes a tap near a small link. Blank paper beyond
+    /// the reach stays for panning.
     pub fn hit_near(&self, u: f32, v: f32, reach: (f32, f32)) -> Option<usize> {
         if let Some(i) = self.hit(u, v) {
             return Some(i);
@@ -131,89 +180,136 @@ impl TextLayer {
             return None;
         }
         let mut best: Option<(f32, usize)> = None;
-        for row in &self.bands[band(v - rv)..=band(v + rv)] {
-            for &i in row {
-                let i = i as usize;
-                let Some(b) = self.char_box(i) else { continue };
-                let dx = (b[0] - u).max(u - b[2]).max(0.0) / ru;
-                let dy = (b[1] - v).max(v - b[3]).max(0.0) / rv;
-                let d = dx * dx + dy * dy;
-                if d <= 1.0 && best.is_none_or(|(bd, _)| d < bd) {
-                    best = Some((d, i));
-                }
-            }
-        }
-        best.map(|(_, i)| i)
-    }
-
-    pub fn nearest(&self, u: f32, v: f32) -> Option<usize> {
-        if let Some(i) = self.hit(u, v) {
-            return Some(i);
-        }
-        let mut best: Option<(f32, usize)> = None;
-        for (i, b) in self.page.boxes.iter().enumerate() {
-            let Some(b) = b else { continue };
-            let dx = (b[0] - u).max(u - b[2]).max(0.0);
-            let dy = (b[1] - v).max(v - b[3]).max(0.0);
+        let rows = self.bands[band(v - rv)..=band(v + rv)].iter().flatten();
+        for &i in rows.chain(&self.tall) {
+            let i = i as usize;
+            let Some(b) = self.char_box(i) else { continue };
+            let dx = (b[0] - u).max(u - b[2]).max(0.0) / ru;
+            let dy = (b[1] - v).max(v - b[3]).max(0.0) / rv;
             let d = dx * dx + dy * dy;
-            if best.is_none_or(|(bd, _)| d < bd) {
+            if d <= 1.0 && best.is_none_or(|(bd, bi)| d < bd || (d == bd && i < bi)) {
                 best = Some((d, i));
             }
         }
         best.map(|(_, i)| i)
     }
 
-    /// The selected text, chars `a` to `b` in either order. Combining marks stay with their
-    /// letter: an end on a base letter takes its marks too.
-    pub fn selection(&self, a: usize, b: usize) -> String {
-        let chars: Vec<char> = self.page.text.chars().collect();
-        if chars.is_empty() {
-            return String::new();
+    /// The char nearest a page point, for the end of a drag that strays between lines or off the
+    /// page, by distance on the page as drawn (across counts by the page's width, down by its
+    /// height). Searches outward from the point's band. `None` only for a layer with no boxes.
+    pub fn nearest(&self, u: f32, v: f32) -> Option<usize> {
+        if let Some(i) = self.hit(u, v) {
+            return Some(i);
         }
-        let (mut lo, mut hi) = (a.min(b).min(chars.len() - 1), a.max(b).min(chars.len() - 1));
-        while lo > 0 && combining(chars[lo]) {
-            lo -= 1;
+        let a = self.aspect;
+        let mut best: Option<(f32, usize)> = None;
+        let consider = |i: usize, best: &mut Option<(f32, usize)>| {
+            let Some(b) = self.char_box(i) else { return };
+            let dx = (b[0] - u).max(u - b[2]).max(0.0) * a;
+            let dy = (b[1] - v).max(v - b[3]).max(0.0);
+            let d = dx * dx + dy * dy;
+            if best.is_none_or(|(bd, bi)| d < bd || (d == bd && i < bi)) {
+                *best = Some((d, i));
+            }
+        };
+        for &i in &self.tall {
+            consider(i as usize, &mut best);
         }
-        while hi + 1 < chars.len() && combining(chars[hi + 1]) {
-            hi += 1;
+        let home = band(v) as isize;
+        for k in 0..BANDS as isize {
+            // No unvisited band is nearer than its edge.
+            if k > 0 {
+                let edge = (k - 1) as f32 / BANDS as f32;
+                let gap = ((v - (home as f32 + 0.5) / BANDS as f32).abs() - 0.5 / BANDS as f32)
+                    .max(0.0)
+                    .max(edge);
+                if best.is_some_and(|(bd, _)| gap * gap > bd) {
+                    break;
+                }
+            }
+            let rows = if k == 0 {
+                [home, -1]
+            } else {
+                [home - k, home + k]
+            };
+            for row in rows {
+                if (0..BANDS as isize).contains(&row) {
+                    for &i in &self.bands[row as usize] {
+                        consider(i as usize, &mut best);
+                    }
+                }
+            }
         }
-        chars[lo..=hi].iter().collect()
+        best.map(|(_, i)| i)
     }
 
-    /// The selection's boxes, merged into one rectangle per run on a line, in page coordinates.
+    /// Chars `a` to `b`, in either order, widened so neither end splits a glyph or a grapheme.
+    fn span(&self, a: usize, b: usize) -> Option<(usize, usize)> {
+        let last = self.chars.len().checked_sub(1)?;
+        let (mut lo, mut hi) = (a.min(b).min(last), a.max(b).min(last));
+        let joins = |i: usize| self.joins.get(i).copied().unwrap_or(false);
+        while lo > 0 && joins(lo) {
+            lo -= 1;
+        }
+        while hi < last && joins(hi + 1) {
+            hi += 1;
+        }
+        Some((lo, hi))
+    }
+
+    /// The selected text, chars `a` to `b` in either order, whole glyphs and graphemes.
+    pub fn selection(&self, a: usize, b: usize) -> String {
+        self.span(a, b)
+            .map(|(lo, hi)| self.chars[lo..=hi].iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether chars `a` to `b` hold anything but whitespace, without copying them.
+    pub fn has_text(&self, a: usize, b: usize) -> bool {
+        self.span(a, b)
+            .is_some_and(|(lo, hi)| self.chars[lo..=hi].iter().any(|c| !c.is_whitespace()))
+    }
+
+    /// The selection's boxes, merged into one rectangle per run on a line (or down a column, for
+    /// text set vertically), in page coordinates.
     pub fn highlights(&self, a: usize, b: usize) -> Vec<[f32; 4]> {
-        let (lo, hi) = (a.min(b), a.max(b));
+        let Some((lo, hi)) = self.span(a, b) else {
+            return Vec::new();
+        };
         let mut out: Vec<[f32; 4]> = Vec::new();
-        for i in lo..=hi.min(self.page.boxes.len().saturating_sub(1)) {
-            let Some(r) = self.char_box(i) else { continue };
-            if let Some(last) = out.last_mut() {
-                let (lh, rh) = (last[3] - last[1], r[3] - r[1]);
-                let same_line =
-                    ((last[1] + last[3]) - (r[1] + r[3])).abs() / 2.0 < lh.max(rh) * 0.3;
-                let near = (r[0] - last[2]).max(last[0] - r[2]) < (r[2] - r[0]).max(rh);
-                if same_line && near {
+        // The char before, while the run continues: a break or a gutter (no box) ends it, and each
+        // char is compared with its neighbour, never with the run grown so far.
+        let mut prev: Option<[f32; 4]> = None;
+        for i in lo..=hi {
+            let Some(r) = self.char_box(i) else {
+                prev = None;
+                continue;
+            };
+            if let (Some(p), Some(last)) = (prev, out.last_mut()) {
+                let (pw, rw) = (p[2] - p[0], r[2] - r[0]);
+                let (ph, rh) = (p[3] - p[1], r[3] - r[1]);
+                // Across: centres level, and the boxes touch or nearly.
+                let level = ((p[1] + p[3]) - (r[1] + r[3])).abs() / 2.0 < ph.max(rh) * 0.3;
+                let beside = (r[0] - p[2]).max(p[0] - r[2]) < rw.max(rh);
+                // Down (text set vertically): centres in line, the boxes touch or nearly.
+                let aligned = ((p[0] + p[2]) - (r[0] + r[2])).abs() / 2.0 < pw.max(rw) * 0.3;
+                let below = (r[1] - p[3]).max(p[1] - r[3]) < rh.max(rw);
+                if (level && beside) || (aligned && below && !level) {
                     *last = [
                         last[0].min(r[0]),
                         last[1].min(r[1]),
                         last[2].max(r[2]),
                         last[3].max(r[3]),
                     ];
+                    prev = Some(r);
                     continue;
                 }
             }
             out.push(r);
+            prev = Some(r);
         }
         out
     }
-}
-
-/// A combining mark that belongs with the char before it.
-fn combining(c: char) -> bool {
-    matches!(c as u32,
-        0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2
-        | 0x05C4..=0x05C5 | 0x05C7 | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670
-        | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x200D | 0x20D0..=0x20FF | 0xFE00..=0xFE0F
-        | 0xFE20..=0xFE2F)
 }
 
 /// What a selection's highlight shows, compared rather than drawn: a shell that keeps its
@@ -234,12 +330,71 @@ pub struct PageKey {
     pub page: u32,
 }
 
+/// Which reader reads a page's text: an A/B seam, measured (`PB_PERF`, `--metrics`,
+/// `pb-decode`'s `pdf_text_bench`). In-process is the default; `PB_PDF_TEXT=helper` reads in a
+/// helper process, where nothing a file does can end the viewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    InProcess,
+    Helper,
+}
+
+impl Reader {
+    /// The reader `PB_PDF_TEXT` picks, read once.
+    pub fn chosen() -> Self {
+        static CHOSEN: std::sync::OnceLock<Reader> = std::sync::OnceLock::new();
+        *CHOSEN.get_or_init(|| match std::env::var("PB_PDF_TEXT").as_deref() {
+            Ok("helper") => Reader::Helper,
+            _ => Reader::InProcess,
+        })
+    }
+
+    /// The `--metrics` stage this reader's reads are timed under.
+    pub fn stage(self) -> &'static str {
+        match self {
+            Reader::InProcess => "pdf-text (in-process)",
+            Reader::Helper => "pdf-text (helper)",
+        }
+    }
+}
+
+/// What one read cost, for the A/B between readers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadTiming {
+    pub reader: Reader,
+    /// Reading the file, or taking the page deck's buffer.
+    pub bytes: Duration,
+    /// The read itself (in the helper, as the helper measured it).
+    pub read: Duration,
+    /// Starting the helper, when this read had to.
+    pub spawn: Option<Duration>,
+    /// Sending the helper its request, and the document when it was new to it.
+    pub send: Duration,
+    /// Bytes of document sent to the helper.
+    pub sent: usize,
+}
+
+/// What a read sends back: the page it was for, its layer (built on the worker), and its cost.
+pub type JobResult = (PageKey, Result<TextLayer, TextError>, ReadTiming);
+
+/// The helper process, shared by reads one at a time (Windows). Kept for the session: a page turn
+/// doesn't end it, and teardown does.
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+pub struct SharedHelper(pub std::sync::Arc<std::sync::Mutex<pb_decode::pdf::text_helper::Helper>>);
+
+/// How long a stopped read may take to finish before it is abandoned: well past the reader's own
+/// five-second budget.
+pub const ABANDON: Duration = Duration::from_secs(10);
+
 /// A read in flight.
 #[derive(Debug)]
 pub struct Job {
     pub key: PageKey,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub rx: std::sync::mpsc::Receiver<(PageKey, Result<PageText, TextError>)>,
+    pub rx: std::sync::mpsc::Receiver<JobResult>,
+    /// When it started, for [`ABANDON`].
+    pub started: Instant,
 }
 
 /// The displayed page's text layer and its selection. RAM only: dropped with the page, never
@@ -250,9 +405,13 @@ pub struct TextState {
     pub key: Option<PageKey>,
     /// When `key` last changed.
     pub since: Option<Instant>,
-    /// The pointer has moved since `key` changed: someone may be reaching for the text.
+    /// The pointer has moved over the page since `key` changed: someone may be reaching for its
+    /// text.
     pub pointer: bool,
     pub job: Option<Job>,
+    /// A read that was cancelled and hasn't finished yet. No other starts until it has: there is
+    /// never more than one reading thread, however fast pages turn.
+    pub draining: Option<Job>,
     pub layer: Option<std::sync::Arc<TextLayer>>,
     /// Why the page has no layer, once read.
     pub failed: Option<TextError>,
@@ -261,12 +420,45 @@ pub struct TextState {
     pub selection: Option<(usize, usize)>,
     /// A drag over text is extending the selection (instead of panning).
     pub selecting: bool,
+    /// The Text tab was open last tick: opening it reads the page at once, while paging with it
+    /// open waits for the settle like the pointer does.
+    pub text_tab: bool,
+    /// Where the page was drawn when the cursor was last decided, so a zoom or turn under a still
+    /// pointer updates it.
+    pub cursor_place: Option<Placement>,
+    /// The helper process, once one has been used (`PB_PDF_TEXT=helper`).
+    #[cfg(windows)]
+    pub helper: Option<SharedHelper>,
 }
 
 impl TextState {
-    /// Forget everything about the page, stopping its read.
+    /// Forget the page, stopping its read. A read still running is kept until it finishes, so a
+    /// new one waits for it.
     pub fn reset(&mut self) {
         if let Some(job) = self.job.take() {
+            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.draining = Some(job);
+        }
+        let draining = self.draining.take();
+        let text_tab = self.text_tab;
+        #[cfg(windows)]
+        let helper = self.helper.take();
+        *self = Self {
+            draining,
+            text_tab,
+            #[cfg(windows)]
+            helper,
+            ..Self::default()
+        };
+    }
+
+    /// Forget everything, a read in flight included (it is told to stop): the app is closing or
+    /// the session is being cleared.
+    pub fn clear(&mut self) {
+        for job in [self.job.take(), self.draining.take()]
+            .into_iter()
+            .flatten()
+        {
             job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         *self = Self::default();
@@ -274,7 +466,8 @@ impl TextState {
 
     pub fn selected_text(&self) -> Option<String> {
         let (a, b) = self.selection?;
-        Some(self.layer.as_ref()?.selection(a, b)).filter(|s| !s.trim().is_empty())
+        let layer = self.layer.as_ref()?;
+        layer.has_text(a, b).then(|| layer.selection(a, b))
     }
 }
 
@@ -297,6 +490,7 @@ mod tests {
         TextLayer::new(PageText {
             text: "Hello world\ntwo".into(),
             boxes,
+            ..Default::default()
         })
     }
 
@@ -389,15 +583,106 @@ mod tests {
         );
     }
 
+    /// The adapter marks which chars can't be parted from the one before: a letter's marks, a
+    /// ligature's letters. A selection takes them whole from either end, and so does its tint.
     #[test]
-    fn combining_marks_stay_with_their_letter() {
+    fn a_selection_never_splits_a_glyph_or_grapheme() {
+        let b = |x: f32| Some([x, 0.1, x + 0.1, 0.2]);
+        // "Cafe" + combining acute, then the "fi" of one ligature glyph, then "!".
+        let l = TextLayer::new(PageText {
+            text: "Cafe\u{301}fi!".into(),
+            boxes: vec![
+                b(0.0),
+                b(0.1),
+                b(0.2),
+                b(0.3),
+                b(0.3),
+                b(0.4),
+                b(0.4),
+                b(0.5),
+            ],
+            joins: vec![false, false, false, false, true, false, true, false],
+            ..Default::default()
+        });
+        assert_eq!(
+            l.selection(0, 3),
+            "Cafe\u{301}",
+            "ending on the e takes its accent"
+        );
+        assert_eq!(
+            l.selection(4, 7),
+            "e\u{301}fi!",
+            "starting on the accent takes its e"
+        );
+        assert_eq!(
+            l.selection(0, 5),
+            "Cafe\u{301}fi",
+            "half a ligature is all of it"
+        );
+        assert_eq!(l.highlights(5, 5).len(), 1);
+        assert!(l.has_text(5, 5));
+    }
+
+    #[test]
+    fn nothing_but_spaces_is_no_selection() {
         let b = Some([0.1, 0.1, 0.2, 0.2]);
         let l = TextLayer::new(PageText {
-            text: "Cafe\u{301}!".into(),
-            boxes: vec![b; 6],
+            text: "a  b".into(),
+            boxes: vec![b; 4],
+            ..Default::default()
         });
-        assert_eq!(l.selection(0, 3), "Cafe\u{301}");
-        assert_eq!(l.selection(4, 5), "e\u{301}!");
+        assert!(!l.has_text(1, 2));
+        assert!(l.has_text(0, 2));
+    }
+
+    /// On a page twice as tall as wide, a fifth of the width across is nearer than three twentieths
+    /// of the height down.
+    #[test]
+    fn nearest_measures_the_page_as_drawn() {
+        let boxes = vec![Some([0.5, 0.28, 0.55, 0.32]), Some([0.28, 0.45, 0.32, 0.5])];
+        let page = |aspect| PageText {
+            text: "ab".into(),
+            boxes: boxes.clone(),
+            aspect,
+            ..Default::default()
+        };
+        assert_eq!(
+            TextLayer::new(page(0.5)).nearest(0.3, 0.3),
+            Some(0),
+            "0.1 of the height across"
+        );
+        assert_eq!(
+            TextLayer::new(page(1.0)).nearest(0.3, 0.3),
+            Some(1),
+            "on a square page, down is nearer"
+        );
+    }
+
+    /// Boxes as tall as the page are checked on every hit rather than indexed in every band.
+    #[test]
+    fn tall_boxes_are_found_without_filling_the_index() {
+        let l = TextLayer::new(PageText {
+            text: "|".into(),
+            boxes: vec![Some([0.4, 0.0, 0.6, 1.0])],
+            ..Default::default()
+        });
+        assert!(l.bands.iter().all(Vec::is_empty));
+        assert_eq!(l.hit(0.5, 0.9), Some(0));
+        assert_eq!(l.nearest(0.9, 0.1), Some(0));
+    }
+
+    /// Vertical text tints as one column, not a box per letter.
+    #[test]
+    fn highlights_follow_a_column_of_vertical_text() {
+        let boxes = (0..4)
+            .map(|i| Some([0.5, 0.1 + i as f32 * 0.05, 0.53, 0.15 + i as f32 * 0.05]))
+            .collect();
+        let l = TextLayer::new(PageText {
+            text: "abcd".into(),
+            boxes,
+            ..Default::default()
+        });
+        assert_eq!(l.highlights(0, 3).len(), 1);
     }
 
     #[test]
@@ -461,6 +746,7 @@ mod tests {
                 key,
                 cancel: cancel.clone(),
                 rx,
+                started: Instant::now(),
             }),
             layer: Some(std::sync::Arc::new(layer())),
             selection: Some((0, 4)),
@@ -470,5 +756,11 @@ mod tests {
         s.reset();
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
         assert!(s.layer.is_none() && s.selection.is_none() && s.key.is_none());
+        assert!(
+            s.draining.is_some(),
+            "the stopped read is waited for, not orphaned"
+        );
+        s.clear();
+        assert!(s.draining.is_none());
     }
 }

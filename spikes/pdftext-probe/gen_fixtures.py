@@ -15,7 +15,7 @@ def rc4(key, data):
         out.append(b ^ s[(s[i] + s[j]) % 256])
     return bytes(out)
 
-def pdf(pages, path, font_extra=b"", extra_objs=(), permissions=None):
+def pdf(pages, path, font_extra=b"", extra_objs=(), permissions=None, owner_password=b""):
     """pages: list of (content_bytes, extra_page_dict_entries). extra_objs: bodies appended after
     the font, numbered from 2. permissions: a /P value to RC4-encrypt with an empty user password."""
     objs = []
@@ -37,7 +37,7 @@ def pdf(pages, path, font_extra=b"", extra_objs=(), permissions=None):
     file_id = hashlib.md5(path.name.encode()).digest()
     key = None
     if permissions is not None:
-        owner = hashlib.md5(PAD).digest()[:5]
+        owner = hashlib.md5((owner_password + PAD)[:32]).digest()[:5]
         o_entry = rc4(owner, PAD)
         key = hashlib.md5(PAD + o_entry + (permissions & 0xFFFFFFFF).to_bytes(4, "little") + file_id).digest()[:5]
         u = rc4(key, PAD)
@@ -100,4 +100,31 @@ pdf([(text(60, 700, b"acbe abcd"), b"")], out / "hebrew-visual.pdf", font_extra=
 # 9. RC4-encrypted with an empty user password: copying allowed (P -4), and not (P -20, bit 5 clear).
 pdf([(text(60, 700, b"Secret but copyable"), b"")], out / "encrypted-copyable.pdf", permissions=-4)
 pdf([(text(60, 700, b"Secret and not copyable"), b"")], out / "encrypted-no-copy.pdf", permissions=-20)
+# 10. The same Hebrew, drawn glyph by glyph right to left in logical order (as many writers do).
+#     Helvetica's widths: a b d e 556, c 500 (thousandths of an em), at 18 pt.
+WIDTH = {b"a": 556, b"b": 556, b"c": 500, b"d": 556, b"e": 556, b"f": 0}
+def leftwards(words, right=400, y=700, size=18):
+    content = b"BT /F1 %d Tf\n" % size
+    x = right
+    for n, word in enumerate(words):
+        if n:
+            x -= 10
+        for g in word:
+            g = bytes([g])
+            x -= WIDTH[g] * size / 1000
+            content += b"1 0 0 1 %.3f %d Tm (%s) Tj\n" % (x, y, g)
+    return content + b"ET\n"
+pdf([(leftwards([b"dcba", b"ebca"]), b"")], out / "hebrew-logical.pdf", font_extra=b"/ToUnicode 2 0 R", extra_objs=[(cmap,)])
+# 11. Hebrew with a number, drawn visually: logical "\u05e9\u05dc\u05d5\u05dd 123" shows as "123 \u05dd\u05d5\u05dc\u05e9".
+pdf([(text(60, 700, b"123 abcd"), b"")], out / "hebrew-number.pdf", font_extra=b"/ToUnicode 2 0 R", extra_objs=[(cmap,)])
+# 12. An English line with a Hebrew word, drawn visually: logical "HELLO \u05e9\u05dc\u05d5\u05dd". (Capitals: the
+#     map gives a to e Hebrew.)
+pdf([(text(60, 700, b"HELLO abcd"), b"")], out / "hebrew-in-english.pdf", font_extra=b"/ToUnicode 2 0 R", extra_objs=[(cmap,)])
+# 13. Hebrew with a vowel mark: logical "\u05e9\u05b8\u05dc\u05d5\u05dd", drawn visually, the mark (f, no advance)
+#     drawn after the letter it sits on.
+cmap_marks = cmap.replace(b"6 beginbfchar", b"7 beginbfchar <66> <05B8>")
+pdf([(text(60, 700, b"abcdf"), b"")], out / "hebrew-mark.pdf",
+    font_extra=b"/ToUnicode 2 0 R /FirstChar 97 /LastChar 102 /Widths [556 556 500 556 556 0]", extra_objs=[(cmap_marks,)])
+# 14. Copying not allowed (P -20), with an owner password "own" that lifts it.
+pdf([(text(60, 700, b"Owner may copy"), b"")], out / "encrypted-owner.pdf", permissions=-20, owner_password=b"own")
 print("ok")

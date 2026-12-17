@@ -79,6 +79,11 @@ impl Dictionary {
     pub fn iter(&self) -> impl Iterator<Item = (&Name, &Object)> {
         self.0.iter().map(|(k, v)| (k, v))
     }
+
+    /// What copying it allocates (see [`Object::weight`]).
+    pub(crate) fn weight(&self) -> u64 {
+        self.0.iter().map(|(k, v)| crate::lexer::ELEMENT + k.0.len() as u64 + v.weight()).sum()
+    }
 }
 
 impl fmt::Debug for Dictionary {
@@ -129,6 +134,33 @@ pub enum Object {
 }
 
 impl Object {
+    /// Roughly what copying the object allocates: a slot per value and its bytes (Blaze patch: a
+    /// copy is charged this before it is made).
+    pub(crate) fn weight(&self) -> u64 {
+        const SLOT: u64 = crate::lexer::ELEMENT;
+        match self {
+            Self::String(s) => SLOT + s.len() as u64,
+            Self::Name(n) => SLOT + n.0.len() as u64,
+            Self::Array(a) => SLOT + a.iter().map(Object::weight).sum::<u64>(),
+            Self::Dictionary(d) => SLOT + d.weight(),
+            Self::Stream(s) => SLOT + s.dict.weight() + s.raw.len() as u64,
+            _ => SLOT,
+        }
+    }
+
+    /// A copy, charged first to this thread's meter (Blaze patch): a step per slot it copies. A
+    /// copy is freed again, so it costs time, not memory held; what a reader keeps is charged where
+    /// it keeps it. `Null` once the meter refuses.
+    #[track_caller]
+    pub(crate) fn charged_clone(&self) -> Object {
+        match self {
+            // Small values: not worth weighing.
+            Self::Null | Self::Boolean(_) | Self::Integer(_) | Self::Real(_) | Self::Reference(_) => self.clone(),
+            _ if crate::guard::charge(0, self.weight() / crate::lexer::ELEMENT + 1) => self.clone(),
+            _ => Self::Null,
+        }
+    }
+
     /// The number as a float, for integers and reals.
     pub fn as_f64(&self) -> Option<f64> {
         match self {

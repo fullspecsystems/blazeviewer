@@ -30,6 +30,7 @@ missing rather than shipping a binary without them:
 | kamadak-exif / mutate_once (EXIF read + export metadata) | 0.6.1 / 0.1.2 | `Cargo.lock` |
 | acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/pb-decode/Cargo.toml` |
 | lopdf (PDF details and decryption, Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/pb-decode/Cargo.toml` |
+| pdftext (PDF text selection, Windows) | 0.3.0, modified | `crates/pb-decode/vendor/pdftext` |
 
 Linux takes libheif/FFmpeg from the build distro and bundles the resulting shared objects, so
 its versions track that distro rather than the vcpkg pin.
@@ -218,6 +219,31 @@ memory. Unmodified, pinned exactly, default features off. Its license text ships
 Its dependencies new to the app are permissive and statically linked: `ecb`, `md-5` and
 `stringprep` (MIT or Apache-2.0), and `unicode-normalization` and `unicode-properties` (MIT or
 Apache-2.0, with Unicode-3.0 data).
+
+## PDF text reader (Windows) — MIT, with Adobe and Apache data
+
+On **Windows**, a PDF page's own text, for selecting and copying it, is read by **pdftext** 0.3.0
+(© Ryan Sayer, MIT or Apache-2.0; we use it under MIT), **statically linked** and **modified**
+(task #182): Blaze maintains it as a fork in `crates/pb-decode/vendor/pdftext`, whose
+`VENDORED.md` lists every change. Its license text ships in `licenses/` (`pdftext-LICENSE-MIT.txt`).
+Original source: https://github.com/Ryan-Sayer/pdftext (https://crates.io/crates/pdftext/0.3.0).
+
+It compiles three sets of data into the app, each with its own terms:
+
+- **The Adobe Glyph List** and its **ITC Zapf Dingbats** list (© 1997–2010 Adobe Systems
+  Incorporated), BSD-3-Clause. Their copyright, conditions and disclaimer ship in `licenses/`
+  (`adobe-glyph-list-LICENSE.txt`).
+- **Glyph metrics from Adobe's Core 14 AFM files** (© 1985–1997 Adobe Systems Incorporated),
+  distributed with their copyright notices retained and Adobe's ReadMe, both in `licenses/`
+  (`adobe-core14-afm-ReadMe.txt`). Helvetica and Times are trademarks of Linotype-Hell AG; ITC
+  Zapf Dingbats is a trademark of International Typeface Corporation.
+- **An additional glyph list from Apache PDFBox** (© The Apache Software Foundation), Apache-2.0.
+  This product includes software developed at The Apache Software Foundation
+  (https://www.apache.org/). The license text ships in `licenses/` (`apache-2.0.txt`).
+
+Its dependencies new to the app are permissive and statically linked: `aes`, `md-5`, `sha2` and
+`miniz_oxide` were already in the app; `thiserror` (MIT or Apache-2.0); and, for its reading order
+and grapheme boundaries, `unicode-segmentation` (MIT or Apache-2.0).
 
 ## Hershey stroke font (DXF text) — public domain
 

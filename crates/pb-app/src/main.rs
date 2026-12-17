@@ -3831,7 +3831,7 @@ impl App {
         self.core.recognized_text.clear();
         self.core.text_scan = None;
         // A PDF page's own text and selection (#182): RAM only, gone with the rest.
-        self.core.pdf_text.reset();
+        self.core.pdf_text.clear();
         // AI descriptions (task #44) are likewise pixel-derived — drop them + any
         // in-flight describe (privacy #2: nothing viewing-derived survives teardown).
         self.core.descriptions.clear();
@@ -4234,6 +4234,19 @@ impl ApplicationHandler for App {
         // kills touch entirely" bug. Ownership is decided once, at `Started`, and
         // remembered per contact id in `TouchState::overlay_ids` instead.
         if overlay_consumed && !matches!(&event, WindowEvent::Touch(..)) {
+            // A drag that began on the picture ends wherever its button comes up, a panel
+            // included: a swallowed release left a text selection (or a pan) following the
+            // pointer with no button held.
+            if let WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } = &event
+            {
+                if self.core.dragging || self.core.pdf_text.selecting {
+                    self.core.set_dragging(false);
+                }
+            }
             self.drain_effects(event_loop);
             return;
         }
@@ -5472,12 +5485,41 @@ fn show_startup_message_dialog(text: &str) {
 }
 
 fn main() {
+    // The PDF text helper (#182): this executable, started by the app itself to read a page's
+    // text in a process of its own (`PB_PDF_TEXT=helper`). It serves its pipes and exits; nothing
+    // else of the app starts, not even the updater.
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--pdf-text-helper")
+    {
+        pb_decode::pdf::text_helper::serve_stdio();
+        return;
+    }
+
     // Velopack: installer lifecycle hooks + background auto-update. `velopack_startup` MUST run
     // before anything else — on an install/update/uninstall invocation it does its work and
     // exits. `start_background_check` kicks off a self-gating background update check (a no-op
     // for a dev run / not-yet-installed build); a downloaded update installs on quit.
     update::velopack_startup();
     update::start_background_check();
+
+    // A panic in the PDF text reader (#182) is a hostile file's doing and is caught there, but the
+    // hook still prints its message, which can quote the file. That thread's never reach stderr:
+    // no record of what was viewed. Every other panic prints as before.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().name() == Some("pdf-text") {
+            // Best effort: a failed write here must not panic inside the hook.
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "pdf-text: a read failed and was contained"
+            );
+            return;
+        }
+        default_hook(info);
+    }));
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 

@@ -101,9 +101,17 @@ pragmatic crate choices differ from the table above and are the current baseline
   file, never the copy. Fuzz target: `fuzz/fuzz_targets/pdf_objects.rs`. Corpus check:
   `PB_PDF_CORPUS=<dir> cargo test --release -p pb-decode --lib pdf_corpus -- --ignored --nocapture`.
   A page's own text, for selection on Windows (task #182), comes from `pdf/text.rs` over **our fork
-  of pdftext** in `vendor/pdftext` (VENDORED.md): budgeted per page, cancellable, sharing our
-  buffer. It is ours to change; there is no upstream to track. Corpus check:
+  of pdftext** in `vendor/pdftext` (VENDORED.md): every read metered (memory, steps, time, cancel)
+  from opening to the last glyph, recursion bounded, sharing our buffer. It is ours to change; there
+  is no upstream to track. A crash there ends the app (a stack overflow or failed allocation gets
+  past `catch_unwind`), so every change runs the hostile suite (`cargo test -p pb-decode --lib
+  pdf::text`), the fuzzer (`scripts/pdf-text-fuzz.ps1`) and the corpus check:
   `PB_PDF_TEXT_LIST=<file of paths> cargo test --release -p pb-decode --lib pdf_text_corpus -- --ignored --nocapture`.
+  The reader runs in-process by default; `pdf/text_helper.rs` runs the same `page_text` in a
+  **helper process** (`blazeviewer.exe --pdf-text-helper`, in a Job Object capping its memory),
+  where a crash ends only the helper. It is an A/B seam: `PB_PDF_TEXT=helper` picks it in the app,
+  `PB_PERF` prints each read's parts and `--metrics` summarizes each reader, and the
+  `pdf_text_bench` example compares the two over a list of PDFs.
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its

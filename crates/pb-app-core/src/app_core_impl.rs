@@ -870,6 +870,8 @@ impl AppCore {
                 self.pan_last = None;
                 self.pie_glow_started = None;
                 self.dragging = false;
+                // A text selection's drag too: its button-up may never come.
+                self.pdf_text_release();
                 // A glide is a gesture still in flight; losing focus ends it like a drag.
                 self.cancel_pan_inertia();
                 self.cancel_zoom_inertia();

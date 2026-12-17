@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::cmap::CMap;
 use crate::document::Document;
 use crate::encoding::{self, BaseEncoding, StandardFont};
+use crate::guard;
 use crate::object::{Dictionary, Object};
 use crate::truetype::TrueType;
 
@@ -34,7 +35,8 @@ enum Kind {
         boxes: Box<[Option<[f64; 4]>; 256]>,
     },
     Composite {
-        cmap: CMap,
+        /// Boxed: with its indexes a `CMap` is larger than the simple font's tables (Blaze patch).
+        cmap: Box<CMap>,
         widths: HashMap<u32, f64>,
         default_width: f64,
         /// An embedded TrueType program and its CID-to-glyph map (`None` is the identity).
@@ -45,7 +47,9 @@ enum Kind {
 /// A loaded font.
 #[derive(Debug)]
 pub(crate) struct Font {
-    pub name: String,
+    /// Shared with every letter drawn in it (Blaze patch: a copy per letter made a long name a
+    /// memory bomb).
+    pub name: std::sync::Arc<str>,
     /// The standard font whose glyph heights stand in for this font's.
     shapes: &'static StandardFont,
     kind: Kind,
@@ -208,7 +212,7 @@ impl Font {
 
         Self {
             shapes: encoding::substitute(&base),
-            name: base,
+            name: base.into(),
             kind: Kind::Simple { text: Box::new(text), widths: Box::new(widths), boxes: Box::new(boxes) },
             to_unicode,
             scale_x,
@@ -239,9 +243,13 @@ impl Font {
                 };
                 match items.get(i + 1) {
                     Some(Object::Array(list)) => {
+                        // Each width is a map entry (Blaze patch: charged, as ranges add up).
+                        if !guard::charge_items(list.len(), 32) {
+                            break;
+                        }
                         for (k, w) in list.iter().enumerate() {
                             if let Some(w) = doc.resolve(w).as_f64() {
-                                widths.insert(first as u32 + k as u32, w);
+                                widths.insert((first as u32).wrapping_add(k as u32), w);
                             }
                         }
                         i += 2;
@@ -249,7 +257,10 @@ impl Font {
                     Some(last) if last.as_i64().is_some() => {
                         let last = last.as_i64().unwrap_or(first);
                         let w = items.get(i + 2).and_then(Object::as_f64).unwrap_or(default_width);
-                        if last - first <= 65_536 {
+                        if (0..=65_536).contains(&last.saturating_sub(first)) {
+                            if !guard::charge_items((last - first + 1) as usize, 32) {
+                                break;
+                            }
                             for cid in first..=last {
                                 widths.insert(cid as u32, w);
                             }
@@ -266,15 +277,19 @@ impl Font {
         let (ascent, descent) = vertical_metrics(metric(b"Ascent"), metric(b"Descent"), None, descriptor.and_then(|d| bbox_of(doc, d)));
         let glyphs = descriptor.and_then(|d| embedded_truetype(doc, d)).map(|font| {
             let map = match doc.dict_get(&cid_font, b"CIDToGIDMap") {
-                Object::Stream(s) => Some(doc.decode_stream(&s).as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b)).collect()),
+                Object::Stream(s) => {
+                    let data = doc.decode_stream(&s);
+                    // Its glyph ids are a second copy (Blaze patch).
+                    guard::charge(data.len() as u64, 1).then(|| data.as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b)).collect())
+                }
                 _ => None,
             };
             Box::new((font, map))
         });
         Self {
             shapes: encoding::substitute(&base),
-            name: base,
-            kind: Kind::Composite { cmap, widths, default_width, glyphs },
+            name: base.into(),
+            kind: Kind::Composite { cmap: Box::new(cmap), widths, default_width, glyphs },
             to_unicode,
             scale_x: 0.001,
             scale_y: 0.001,
@@ -311,12 +326,18 @@ impl Font {
                     (widths.get(&cid).copied().unwrap_or(*default_width), None, bbox)
                 }
             };
-            let text = self
+            let mut text = self
                 .to_unicode
                 .as_ref()
                 .and_then(|m| m.to_unicode(code, length))
                 .or(text)
                 .unwrap_or_else(|| char::from_u32(code).filter(|c| !c.is_control()).map(String::from).unwrap_or_default());
+            // Every source of a glyph's text is bounded already; this keeps the rule in one place.
+            text = encoding::bounded(text);
+            // Each glyph is charged as it is made (Blaze patch).
+            if !guard::charge(64 + text.len() as u64, 1) {
+                return;
+            }
 
             let advance = width * self.scale_x;
             let is_type3 = (self.scale_y - 0.001).abs() > 1e-12;

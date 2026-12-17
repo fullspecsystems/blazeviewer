@@ -20,7 +20,13 @@ pub(crate) struct TrueType {
     post: Option<(usize, usize)>,
     /// `hmtx` offset and how many full metrics it holds (from `hhea`).
     hmtx: Option<(usize, u16)>,
+    /// The `post` table's glyph names, read once (Blaze patch: they were read again, to the end of
+    /// the font, for each of a font's 256 codes).
+    names: std::sync::OnceLock<std::collections::HashMap<Box<[u8]>, u16>>,
 }
+
+/// Subtables of `cmap` kept: real fonts have a handful (Blaze patch).
+const MAX_SUBTABLES: usize = 32;
 
 impl TrueType {
     /// Reads the table directory. `None` for anything that is not a TrueType program with glyphs.
@@ -50,7 +56,7 @@ impl TrueType {
 
         let mut cmaps = Vec::new();
         if let Some((at, _)) = cmap {
-            let count = usize::from(u16_at(&data, at + 2).unwrap_or(0));
+            let count = usize::from(u16_at(&data, at + 2).unwrap_or(0)).min(MAX_SUBTABLES);
             for i in 0..count {
                 let record = at + 4 + i * 8;
                 if let (Some(platform), Some(encoding), Some(offset)) =
@@ -60,7 +66,18 @@ impl TrueType {
                 }
             }
         }
-        Some(Self { units_per_em: f64::from(units), long_offsets, glyph_count, loca, glyf, cmaps, post, hmtx, data })
+        Some(Self {
+            units_per_em: f64::from(units),
+            long_offsets,
+            glyph_count,
+            loca,
+            glyf,
+            cmaps,
+            post,
+            hmtx,
+            data,
+            names: std::sync::OnceLock::new(),
+        })
     }
 
     /// The glyph's box in text space per unit of font size (font units over units per em). An empty
@@ -121,22 +138,36 @@ impl TrueType {
                 .then(|| MAC_GLYPHS.iter().position(|g| *g == name).map(|i| i as u16))
                 .flatten();
         }
-        let count = usize::from(u16_at(&self.data, at + 32)?);
+        self.names.get_or_init(|| self.post_names(at)).get(name.as_bytes()).copied()
+    }
+
+    /// Each glyph's `post` format 2 name, the first glyph winning a name used twice.
+    fn post_names(&self, at: usize) -> std::collections::HashMap<Box<[u8]>, u16> {
+        let mut names = std::collections::HashMap::new();
+        let Some(count) = u16_at(&self.data, at + 32).map(usize::from) else { return names };
         let indices = at + 34;
-        // The Pascal strings after the index array, for indices of 258 and up.
+        // The Pascal strings after the index array, for indices of 258 and up: no more than the
+        // glyphs could name.
         let mut extra: Vec<&[u8]> = Vec::new();
         let mut p = indices + count * 2;
-        while let Some(&length) = self.data.get(p) {
+        while extra.len() < count
+            && let Some(&length) = self.data.get(p)
+        {
             let Some(s) = self.data.get(p + 1..p + 1 + usize::from(length)) else { break };
             extra.push(s);
             p += 1 + usize::from(length);
         }
-        (0..count).find_map(|glyph| {
-            let index = usize::from(u16_at(&self.data, indices + glyph * 2)?);
-            let matches =
-                if index < 258 { MAC_GLYPHS[index] == name } else { extra.get(index - 258).is_some_and(|s| *s == name.as_bytes()) };
-            matches.then_some(glyph as u16)
-        })
+        if !crate::guard::charge_items(count, 48) {
+            return names;
+        }
+        for glyph in 0..count {
+            let Some(index) = u16_at(&self.data, indices + glyph * 2).map(usize::from) else { break };
+            let name: &[u8] = if index < 258 { MAC_GLYPHS[index].as_bytes() } else { extra.get(index - 258).copied().unwrap_or_default() };
+            if !name.is_empty() {
+                names.entry(name.into()).or_insert(glyph as u16);
+            }
+        }
+        names
     }
 }
 
@@ -150,7 +181,22 @@ fn subtable_lookup(data: &[u8], at: usize, code: u32) -> Option<u16> {
             let starts = ends + segments * 2 + 2;
             let deltas = starts + segments * 2;
             let ranges = deltas + segments * 2;
-            let segment = (0..segments).find(|i| u16_at(data, ends + i * 2).is_some_and(|end| end >= code))?;
+            // The first segment ending at or after the code. The ends are sorted, so search
+            // (Blaze patch: a scan of up to 32,767 per lookup).
+            let end_of = |i: usize| u16_at(data, ends + i * 2);
+            end_of(segments.checked_sub(1)?)?;
+            let (mut segment, mut hi) = (0, segments);
+            while segment < hi {
+                let mid = (segment + hi) / 2;
+                if end_of(mid).is_some_and(|end| end < code) {
+                    segment = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            if segment >= segments {
+                return None;
+            }
             let start = u16_at(data, starts + segment * 2)?;
             if start > code {
                 return None;
@@ -170,11 +216,16 @@ fn subtable_lookup(data: &[u8], at: usize, code: u32) -> Option<u16> {
             (code >= first && code < first + count).then(|| u16_at(data, at + 10 + (code - first) as usize * 2))?
         }
         12 => {
-            let groups = u32_at(data, at + 12)? as usize;
+            // No more groups than the table holds: the declared count was trusted, and a lookup that
+            // missed walked up to four billion of them (Blaze patch).
+            let groups = (u32_at(data, at + 12)? as usize).min(data.len().saturating_sub(at + 16) / 12);
+            if !crate::guard::charge(0, groups as u64 / 64 + 1) {
+                return None;
+            }
             (0..groups).find_map(|i| {
                 let g = at + 16 + i * 12;
                 let (start, end, glyph) = (u32_at(data, g)?, u32_at(data, g + 4)?, u32_at(data, g + 8)?);
-                (start..=end).contains(&code).then(|| u16::try_from(glyph + (code - start)).ok())?
+                (start..=end).contains(&code).then(|| u16::try_from(glyph.checked_add(code - start)?).ok())?
             })
         }
         _ => None,

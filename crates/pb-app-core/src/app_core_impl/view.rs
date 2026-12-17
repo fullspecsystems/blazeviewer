@@ -92,6 +92,7 @@ impl AppCore {
         if !enabled
             || self.displayed_item.is_none()
             || self.dragging
+            || self.pdf_text.selecting
             || self.dialog_open
             || self.help_panel_visible()
             || self.export_mode_active()
@@ -565,7 +566,7 @@ impl AppCore {
             return;
         }
         if !pressed && self.pdf_text.selecting {
-            self.pdf_text.selecting = false;
+            self.pdf_text_release();
             self.refresh_cursor();
             return;
         }

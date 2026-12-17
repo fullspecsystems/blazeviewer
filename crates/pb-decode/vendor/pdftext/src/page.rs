@@ -14,6 +14,15 @@ use crate::object::{Dictionary, Object};
 
 /// Form XObjects nested deeper than this are a loop.
 const MAX_FORM_DEPTH: usize = 12;
+/// What a letter costs the meter beyond its text (Blaze patch).
+const LETTER_COST: u64 = 160;
+/// Saved graphics states kept: ISO 32000-1 Annex C's limit is 28; more is hostile (Blaze patch).
+const MAX_SAVED_STATES: usize = 256;
+/// Operands kept for one operator: a real one takes at most a few, and an array counts as one
+/// (Blaze patch).
+const MAX_OPERANDS: usize = 1024;
+/// What loading a font costs the meter: its tables for 256 codes (Blaze patch).
+const FONT_COST: u64 = 16 << 10;
 /// A page with more marks than this is a picture traced in vectors, not a table.
 const MAX_RULES: usize = 4000;
 
@@ -159,12 +168,19 @@ impl<'d> Page<'d> {
 
     /// The media box: the page's full extent.
     pub fn media_box(&self) -> Rect {
-        rect_of(self.inherited.media_box.as_ref()).unwrap_or(Rect::new(0.0, 0.0, 612.0, 792.0))
+        let media = self.inherited.media_box.as_ref().map(|o| self.doc.resolve(o));
+        rect_of(media.as_ref()).unwrap_or(Rect::new(0.0, 0.0, 612.0, 792.0))
     }
 
     /// The crop box, else the media box.
     pub fn crop_box(&self) -> Rect {
-        rect_of(self.inherited.crop_box.as_ref()).unwrap_or_else(|| self.media_box())
+        // A crop box reaches no further than the media box (ISO 32000-1 §14.11.2) (Blaze patch).
+        let media = self.media_box();
+        let crop = self.inherited.crop_box.as_ref().map(|o| self.doc.resolve(o));
+        rect_of(crop.as_ref())
+            .map(|c| Rect::new(c.left.max(media.left), c.bottom.max(media.bottom), c.right.min(media.right), c.top.min(media.top)))
+            .filter(|c| c.right > c.left && c.top > c.bottom)
+            .unwrap_or(media)
     }
 
     /// The page's rotation in degrees, a multiple of 90.
@@ -180,7 +196,12 @@ impl<'d> Page<'d> {
             Object::Array(parts) => {
                 for part in parts {
                     if let Object::Stream(s) = self.doc.resolve(&part) {
-                        out.extend_from_slice(&self.doc.decode_stream(&s));
+                        let decoded = self.doc.decode_stream(&s);
+                        // Joining copies it again (Blaze patch).
+                        if !crate::guard::charge(decoded.len() as u64 + 1, 1) {
+                            return Vec::new();
+                        }
+                        out.extend_from_slice(&decoded);
                         out.push(b'\n');
                     }
                 }
@@ -202,6 +223,9 @@ impl<'d> Page<'d> {
             marks: None,
             budget: None,
             stopped: None,
+            text_only: false,
+            fonts_by_name: HashMap::new(),
+            runs: 0,
         };
         let bytes = self.content_bytes();
         interpreter.run(&bytes, &resources, Matrix::IDENTITY, 0);
@@ -221,6 +245,9 @@ impl<'d> Page<'d> {
             marks: None,
             budget: Some(limits.clone()),
             stopped: None,
+            text_only: true,
+            fonts_by_name: HashMap::new(),
+            runs: 0,
         };
         let bytes = self.content_bytes();
         if interpreter.spend(0, 0, bytes.len() as u64) {
@@ -249,6 +276,9 @@ impl<'d> Page<'d> {
             marks: Some(Vec::new()),
             budget: None,
             stopped: None,
+            text_only: false,
+            fonts_by_name: HashMap::new(),
+            runs: 0,
         };
         let bytes = self.content_bytes();
         interpreter.run(&bytes, &resources, Matrix::IDENTITY, 0);
@@ -256,8 +286,17 @@ impl<'d> Page<'d> {
     }
 }
 
+/// An operand for the next operator. Past [`MAX_OPERANDS`] the oldest go: an operator uses the
+/// operands just before it (Blaze patch).
+fn push_operand(operands: &mut Vec<Object>, o: Object) {
+    if operands.len() >= MAX_OPERANDS {
+        operands.drain(..MAX_OPERANDS / 2);
+    }
+    operands.push(o);
+}
+
 fn rect_of(object: Option<&Object>) -> Option<Rect> {
-    let v: Vec<f64> = object?.as_array()?.iter().filter_map(Object::as_f64).collect();
+    let v: Vec<f64> = object?.as_array()?.iter().filter_map(Object::as_f64).filter(|v| v.is_finite()).collect();
     (v.len() == 4).then(|| Rect::new(v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])))
 }
 
@@ -282,6 +321,15 @@ struct State {
 }
 
 struct Interpreter<'d> {
+    /// Reading text only ([`Page::content_limited`]): paths, which only rules and marks use, aren't
+    /// built (Blaze patch: an unfinished path's points grew without limit).
+    text_only: bool,
+    /// Fonts by the content stream they were named in and that name, looked up before the Font
+    /// dictionary is resolved, which copies it (Blaze patch). Keyed by stream, not by the
+    /// resources' address: a form's resources are a copy, and another's can reuse its address.
+    fonts_by_name: HashMap<(usize, Vec<u8>), Arc<Font>>,
+    /// Content streams run so far: the page's, and each form each time it is drawn.
+    runs: usize,
     doc: &'d Document,
     out: PageContent,
     /// Fonts by their dictionary's identity, shared by every form on the page.
@@ -297,13 +345,34 @@ struct Interpreter<'d> {
 #[derive(Hash, PartialEq, Eq)]
 enum FontKey {
     Ref(crate::object::ObjectId),
+    /// An inline font: its name and the content stream run that named it (Blaze patch: keyed by
+    /// the resources' address before, which a later form's copy could reuse).
     Inline(Vec<u8>, usize),
+}
+
+/// The resource dictionaries one content stream names things from, resolved once for it (Blaze
+/// patch: they were resolved, and so copied whole, for every `Do` and every new font name).
+#[derive(Default)]
+struct Named {
+    xobjects: Option<Dictionary>,
+    fonts: Option<Dictionary>,
+}
+
+impl Named {
+    fn get<'a>(slot: &'a mut Option<Dictionary>, doc: &Document, resources: &Dictionary, key: &[u8]) -> &'a Dictionary {
+        slot.get_or_insert_with(|| doc.dict_get(resources, key).as_dict().cloned().unwrap_or_default())
+    }
 }
 
 impl Interpreter<'_> {
     /// Charge the budget, if any; `false` once it has run out or been cancelled (Blaze patch).
     fn spend(&mut self, operators: u64, letters: u64, bytes: u64) -> bool {
         if self.stopped.is_some() {
+            return false;
+        }
+        // The thread's meter, when there is one, bounds everything the page does (Blaze patch).
+        if crate::guard::stopped() {
+            self.stopped = Some(Stop::Budget);
             return false;
         }
         let Some(b) = self.budget.as_mut() else { return true };
@@ -321,15 +390,30 @@ impl Interpreter<'_> {
         true
     }
 
-    fn font(&mut self, resources: &Dictionary, name: &[u8]) -> Option<Arc<Font>> {
-        let fonts = self.doc.dict_get(resources, b"Font");
-        let entry = fonts.as_dict()?.get(name)?.clone();
+    fn font(&mut self, resources: &Dictionary, name: &[u8], run: usize, named: &mut Named) -> Option<Arc<Font>> {
+        let by_name = (run, name.to_vec());
+        if let Some(f) = self.fonts_by_name.get(&by_name) {
+            return Some(f.clone());
+        }
+        let fonts = Named::get(&mut named.fonts, self.doc, resources, b"Font");
+        let font = self.load_font(fonts, name, run)?;
+        if crate::guard::charge(64 + name.len() as u64, 0) {
+            self.fonts_by_name.insert(by_name, font.clone());
+        }
+        Some(font)
+    }
+
+    fn load_font(&mut self, fonts: &Dictionary, name: &[u8], run: usize) -> Option<Arc<Font>> {
+        let entry = fonts.get(name)?.clone();
         let key = match &entry {
             Object::Reference(id) => FontKey::Ref(*id),
-            _ => FontKey::Inline(name.to_vec(), resources as *const Dictionary as usize),
+            _ => FontKey::Inline(name.to_vec(), run),
         };
         if let Some(f) = self.fonts.get(&key) {
             return Some(f.clone());
+        }
+        if !crate::guard::charge(FONT_COST, 1) {
+            return None;
         }
         let dict = self.doc.resolve(&entry);
         let font = Arc::new(Font::load(self.doc, dict.as_dict()?));
@@ -338,6 +422,9 @@ impl Interpreter<'_> {
     }
 
     fn run(&mut self, content: &[u8], resources: &Dictionary, base: Matrix, depth: usize) {
+        self.runs += 1;
+        let run = self.runs;
+        let mut named = Named::default();
         let mut state = State {
             ctm: base,
             text: TextState { char_spacing: 0.0, word_spacing: 0.0, horizontal_scale: 1.0, leading: 0.0, font: None, size: 0.0, rise: 0.0 },
@@ -363,19 +450,19 @@ impl Interpreter<'_> {
                 Token::ArrayStart => {
                     lexer.pos -= 1;
                     if let Some(o) = lexer.parse_object() {
-                        operands.push(o);
+                        push_operand(&mut operands, o);
                     }
                     continue;
                 }
                 Token::DictStart => {
                     lexer.pos -= 2;
                     if let Some(o) = lexer.parse_object() {
-                        operands.push(o);
+                        push_operand(&mut operands, o);
                     }
                     continue;
                 }
                 Token::Object(o) => {
-                    operands.push(o);
+                    push_operand(&mut operands, o);
                     continue;
                 }
                 Token::ArrayEnd | Token::DictEnd => continue,
@@ -383,12 +470,44 @@ impl Interpreter<'_> {
             if !self.spend(1, 0, 0) {
                 return;
             }
+            if self.text_only
+                && matches!(
+                    op,
+                    b"m" | b"l"
+                        | b"c"
+                        | b"v"
+                        | b"y"
+                        | b"h"
+                        | b"re"
+                        | b"S"
+                        | b"s"
+                        | b"f"
+                        | b"F"
+                        | b"f*"
+                        | b"B"
+                        | b"B*"
+                        | b"b"
+                        | b"b*"
+                        | b"n"
+                )
+            {
+                operands.clear();
+                continue;
+            }
             let num = |i: usize| operands.get(i).and_then(Object::as_f64).unwrap_or(0.0);
             let n = operands.len();
             let last = |k: usize| if n >= k { n - k } else { usize::MAX };
 
             match op {
-                b"q" => stack.push(state.clone()),
+                b"q" => {
+                    // Deeper than any real page saves: refuse it, rather than lose a save and have
+                    // its `Q` restore the wrong state (Blaze patch).
+                    if stack.len() >= MAX_SAVED_STATES {
+                        self.stopped = Some(Stop::Budget);
+                        return;
+                    }
+                    stack.push(state.clone());
+                }
                 b"Q" => {
                     if let Some(s) = stack.pop() {
                         state = s;
@@ -412,7 +531,7 @@ impl Interpreter<'_> {
                 b"Tf" if n >= 2 => {
                     let i = last(2);
                     if let Some(name) = operands[i].as_name() {
-                        state.text.font = self.font(resources, name);
+                        state.text.font = self.font(resources, name, run, &mut named);
                     }
                     state.text.size = num(i + 1);
                 }
@@ -437,7 +556,9 @@ impl Interpreter<'_> {
                     tm = tlm;
                 }
                 b"Tj" if n >= 1 => {
-                    if let Some(s) = operands[last(1)].as_string() {
+                    if let Some(s) = operands[last(1)].as_string()
+                        && crate::guard::charge(s.len() as u64, 1)
+                    {
                         let s = s.to_vec();
                         self.show(&s, &state, &mut tm, &mut glyphs);
                     }
@@ -445,7 +566,9 @@ impl Interpreter<'_> {
                 b"'" if n >= 1 => {
                     tlm = Matrix::translate(0.0, -state.text.leading).multiply(&tlm);
                     tm = tlm;
-                    if let Some(s) = operands[last(1)].as_string() {
+                    if let Some(s) = operands[last(1)].as_string()
+                        && crate::guard::charge(s.len() as u64, 1)
+                    {
                         let s = s.to_vec();
                         self.show(&s, &state, &mut tm, &mut glyphs);
                     }
@@ -456,13 +579,17 @@ impl Interpreter<'_> {
                     state.text.char_spacing = num(i + 1);
                     tlm = Matrix::translate(0.0, -state.text.leading).multiply(&tlm);
                     tm = tlm;
-                    if let Some(s) = operands[i + 2].as_string() {
+                    if let Some(s) = operands[i + 2].as_string()
+                        && crate::guard::charge(s.len() as u64, 1)
+                    {
                         let s = s.to_vec();
                         self.show(&s, &state, &mut tm, &mut glyphs);
                     }
                 }
                 b"TJ" if n >= 1 => {
-                    if let Some(items) = operands[last(1)].as_array() {
+                    if let Some(items) = operands[last(1)].as_array()
+                        && crate::guard::charge(items.iter().map(Object::weight).sum(), 1)
+                    {
                         let items = items.to_vec();
                         for item in items {
                             match item {
@@ -593,7 +720,8 @@ impl Interpreter<'_> {
                 b"Do" if n >= 1 => {
                     if let Some(name) = operands[last(1)].as_name() {
                         let name = name.to_vec();
-                        self.draw_xobject(resources, &name, &state, depth);
+                        let xobjects = Named::get(&mut named.xobjects, self.doc, resources, b"XObject");
+                        self.draw_xobject(xobjects, resources, &name, &state, depth);
                     }
                 }
                 b"BI" => {
@@ -614,7 +742,10 @@ impl Interpreter<'_> {
                             }
                             _ => None,
                         };
-                        if let (Some(k), Some(v)) = (key.take(), value) {
+                        if let (Some(k), Some(v)) = (key.take(), value)
+                            && dict.0.len() < 64
+                            && crate::guard::charge(64 + v.weight(), 1)
+                        {
                             dict.set(inline_key(&k), v);
                         }
                     }
@@ -623,7 +754,9 @@ impl Interpreter<'_> {
                     let end = lexer.pos.saturating_sub(3).max(start);
                     let width = dict.get(b"Width").and_then(Object::as_i64).unwrap_or(0).max(0) as u32;
                     let height = dict.get(b"Height").and_then(Object::as_i64).unwrap_or(0).max(0) as u32;
-                    self.out.images.push((width, height));
+                    if crate::guard::charge(16, 1) {
+                        self.out.images.push((width, height));
+                    }
                     if recording {
                         let raw = lexer.data[start..end].to_vec();
                         let data = crate::filters::decode(&raw, &dict, &|o| self.doc.resolve(o));
@@ -643,6 +776,10 @@ impl Interpreter<'_> {
         let Some(font) = state.text.font.clone() else { return };
         let text = &state.text;
         glyphs.clear();
+        // Every code is at least a byte, so a string longer than the letters left can't all be
+        // shown: decode only what could be, rather than glyphs for all of it first (Blaze patch).
+        let room = self.budget.as_ref().map_or(usize::MAX, |b| usize::try_from(b.letters).unwrap_or(usize::MAX));
+        let bytes = &bytes[..bytes.len().min(room.saturating_add(1).saturating_mul(4))];
         font.decode(bytes, glyphs);
         for glyph in glyphs.iter() {
             let trm = Matrix([text.size * text.horizontal_scale, 0.0, 0.0, text.size, 0.0, text.rise]).multiply(tm).multiply(&state.ctm);
@@ -659,7 +796,8 @@ impl Interpreter<'_> {
             let point_size = (text.size * scale.vertical_scale() * 100.0).round() / 100.0;
             let orientation = orientation(start, end, &trm);
 
-            if !self.spend(0, 1, 0) {
+            if !self.spend(0, 1, 0) || !crate::guard::charge(LETTER_COST + glyph.text.len() as u64, 1) {
+                self.stopped.get_or_insert(Stop::Budget);
                 return;
             }
             self.out.letters.push(Letter {
@@ -671,7 +809,7 @@ impl Interpreter<'_> {
                 font_size: text.size,
                 point_size,
                 orientation,
-                font_name: Arc::from(font.name.as_str()),
+                font_name: font.name.clone(),
                 sequence: self.sequence,
             });
             self.sequence += 1;
@@ -682,9 +820,8 @@ impl Interpreter<'_> {
         }
     }
 
-    fn draw_xobject(&mut self, resources: &Dictionary, name: &[u8], state: &State, depth: usize) {
-        let xobjects = self.doc.dict_get(resources, b"XObject");
-        let Some(entry) = xobjects.as_dict().and_then(|d| d.get(name)).cloned() else { return };
+    fn draw_xobject(&mut self, xobjects: &Dictionary, resources: &Dictionary, name: &[u8], state: &State, depth: usize) {
+        let Some(entry) = xobjects.get(name).cloned() else { return };
         let Object::Stream(stream) = self.doc.resolve(&entry) else { return };
         match stream.dict.name(b"Subtype") {
             Some(b"Image") => {

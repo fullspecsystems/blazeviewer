@@ -106,22 +106,45 @@ pub(crate) fn substitute(base: &str) -> &'static StandardFont {
     standard_font(full).expect("standard font")
 }
 
+/// The most text one glyph gives, in chars: the 512 bytes of UTF-16 ISO 32000-1 §9.10.3 allows a
+/// mapping. A glyph's text is bounded wherever it is made, so the copy each letter takes is small
+/// (Blaze patch: a hostile name or mapping was copied whole into every letter).
+pub(crate) const MAX_GLYPH_TEXT: usize = 256;
+
+/// `text` cut to [`MAX_GLYPH_TEXT`] chars, holding no more than it keeps.
+pub(crate) fn bounded(mut text: String) -> String {
+    if let Some((cut, _)) = text.char_indices().nth(MAX_GLYPH_TEXT) {
+        text.truncate(cut);
+        text.shrink_to_fit();
+    }
+    text
+}
+
 /// A glyph name's Unicode text: the Adobe Glyph List, `uniXXXX…`, `uXXXX[XX]`, ligatures joined by
-/// `_`, suffixes after `.` dropped.
+/// `_`, suffixes after `.` dropped. At most [`MAX_GLYPH_TEXT`] chars, from at most 32 parts.
 pub(crate) fn glyph_to_unicode(name: &str) -> Option<String> {
     let base = name.split('.').next().unwrap_or(name);
     if base.is_empty() {
         return None;
     }
     if base.contains('_') {
-        let joined: String = base.split('_').filter_map(glyph_to_unicode).collect();
-        return (!joined.is_empty()).then_some(joined);
+        let mut joined = String::new();
+        for part in base.split('_').take(32).filter_map(glyph_to_unicode) {
+            joined.push_str(&part);
+            if joined.len() > MAX_GLYPH_TEXT * 4 {
+                break;
+            }
+        }
+        return (!joined.is_empty()).then(|| bounded(joined));
     }
     if let Ok(i) = GLYPH_NAMES.binary_search_by(|(n, _)| (*n).cmp(base)) {
         return Some(GLYPH_NAMES[i].1.to_owned());
     }
+    // Byte offsets below index ASCII only: a name with other characters panicked when sliced
+    // mid-character. Past 32 units it is no glyph's name (Blaze patch).
     if let Some(hex) = base.strip_prefix("uni")
-        && hex.len() >= 4
+        && hex.is_ascii()
+        && (4..=128).contains(&hex.len())
         && hex.len() % 4 == 0
     {
         let units: Option<Vec<u16>> = (0..hex.len()).step_by(4).map(|i| u16::from_str_radix(&hex[i..i + 4], 16).ok()).collect();
@@ -130,6 +153,7 @@ pub(crate) fn glyph_to_unicode(name: &str) -> Option<String> {
         }
     }
     if let Some(hex) = base.strip_prefix('u')
+        && hex.is_ascii()
         && (4..=6).contains(&hex.len())
         && let Ok(v) = u32::from_str_radix(hex, 16)
     {

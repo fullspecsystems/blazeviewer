@@ -17,6 +17,8 @@ libfuzzer-sys = "0.4"
 pb-decode = { path = "../crates/pb-decode", features = ["fuzz-internals"] }
 pb-source = { path = "../crates/pb-source", features = ["fuzz-internals"] }
 pb-mesh = { path = "../crates/pb-mesh" }
+# Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
+pdftext = { path = "../crates/pb-decode/vendor/pdftext" }
 
 [[bin]]
 name = "probe_avis"
@@ -72,6 +74,13 @@ bench = false
 [[bin]]
 name = "pdf_objects"
 path = "fuzz_targets/pdf_objects.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf_text"
+path = "fuzz_targets/pdf_text.rs"
 test = false
 doc = false
 bench = false

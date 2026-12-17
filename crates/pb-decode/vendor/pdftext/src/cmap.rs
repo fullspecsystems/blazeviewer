@@ -2,8 +2,16 @@
 
 use std::collections::HashMap;
 
+use crate::guard;
 use crate::lexer::{Lexer, Token};
 use crate::object::Object;
+
+/// The longest mapped text kept, in bytes of UTF-16: the most ISO 32000-1 §9.10.3 allows. A longer
+/// one is hostile (Blaze patch).
+const MAX_DESTINATION: usize = 512;
+
+/// Codespace ranges kept (Blaze patch).
+const MAX_CODESPACE: usize = 256;
 
 #[derive(Debug, Clone)]
 enum Destination {
@@ -28,8 +36,15 @@ pub(crate) struct CMap {
     /// (byte length, low bytes, high bytes) per codespace range.
     codespace: Vec<(u8, [u8; 4], [u8; 4])>,
     unicode: HashMap<(u8, u32), String>,
+    /// The first text mapped to each code at any length, for writers that key a map with codes of
+    /// the wrong length (Blaze patch: found by scanning `unicode` per glyph before).
+    by_code: HashMap<u32, String>,
     cids: HashMap<(u8, u32), u32>,
     ranges: Vec<Range>,
+    /// `ranges`' indices ordered by (length, low), and the highest `high` up to each, for finding a
+    /// code's range without scanning them all (Blaze patch).
+    order: Vec<usize>,
+    reach: Vec<u32>,
     /// Identity-H and Identity-V: two-byte codes that are their own CID.
     pub identity: bool,
 }
@@ -42,6 +57,59 @@ impl CMap {
     }
 
     pub fn parse(data: &[u8]) -> Self {
+        let mut cmap = Self::parse_unindexed(data);
+        cmap.index();
+        cmap
+    }
+
+    /// Orders the ranges for [`Self::find_range`] (Blaze patch).
+    fn index(&mut self) {
+        if !guard::charge_items(self.ranges.len(), 24) {
+            self.ranges.clear();
+        }
+        let mut order: Vec<usize> = (0..self.ranges.len()).collect();
+        order.sort_by_key(|&i| (self.ranges[i].length, self.ranges[i].low, i));
+        let mut reach = Vec::with_capacity(order.len());
+        let mut high = 0u32;
+        let mut length = None;
+        for &i in &order {
+            let r = &self.ranges[i];
+            if length != Some(r.length) {
+                (length, high) = (Some(r.length), 0);
+            }
+            high = high.max(r.high);
+            reach.push(high);
+        }
+        self.order = order;
+        self.reach = reach;
+    }
+
+    /// The first range, in the order the CMap gave them, of `length` that holds `code` and
+    /// `wanted` accepts: the scan [`Self::to_unicode`] and [`Self::to_cid`] did, found by search
+    /// (Blaze patch).
+    fn find_range(&self, code: u32, length: u8, wanted: impl Fn(&Range) -> bool) -> Option<&Range> {
+        // The last range starting at or below `code`, then back while one could still reach it.
+        let end = self.order.partition_point(|&i| (self.ranges[i].length, self.ranges[i].low) <= (length, code));
+        let mut best: Option<usize> = None;
+        let mut k = end;
+        while k > 0 {
+            k -= 1;
+            let i = self.order[k];
+            let r = &self.ranges[i];
+            if r.length != length || self.reach[k] < code {
+                break;
+            }
+            if !guard::charge(0, 1) {
+                return None;
+            }
+            if code <= r.high && wanted(r) && best.is_none_or(|b| i < b) {
+                best = Some(i);
+            }
+        }
+        best.map(|i| &self.ranges[i])
+    }
+
+    fn parse_unindexed(data: &[u8]) -> Self {
         let mut cmap = Self::default();
         let mut l = Lexer::new(data);
         let mut operands: Vec<Object> = Vec::new();
@@ -52,11 +120,17 @@ impl CMap {
                     while let Some(t) = l.next_token() {
                         match t {
                             Token::Keyword(b"endcodespacerange") => break,
-                            Token::Object(o) => operands.push(o),
+                            // Kept only as many as can be used (Blaze patch).
+                            Token::Object(o) if operands.len() < 2 * MAX_CODESPACE => operands.push(o),
                             _ => {}
                         }
                     }
                     for pair in operands.chunks(2) {
+                        // Real CMaps have a handful of these, and each code is matched against all
+                        // of them (Blaze patch).
+                        if cmap.codespace.len() >= MAX_CODESPACE {
+                            break;
+                        }
                         if let [Object::String(lo), Object::String(hi)] = pair
                             && !lo.is_empty()
                             && lo.len() <= 4
@@ -76,13 +150,16 @@ impl CMap {
                     for pair in items.chunks(2) {
                         let [Object::String(src), dst] = pair else { continue };
                         let key = (src.len() as u8, code_of(src));
+                        if !guard::charge(64, 1) {
+                            break;
+                        }
                         match dst {
-                            Object::String(s) => {
-                                cmap.unicode.insert(key, utf16(s));
+                            Object::String(s) if s.len() <= MAX_DESTINATION => {
+                                cmap.map(key, utf16(s));
                             }
                             Object::Name(n) => {
                                 if let Some(text) = crate::encoding::glyph_to_unicode(&n.as_str()) {
-                                    cmap.unicode.insert(key, text);
+                                    cmap.map(key, text);
                                 }
                             }
                             Object::Integer(cid) => {
@@ -97,11 +174,18 @@ impl CMap {
                     let items = collect_until(&mut l, end);
                     for triple in items.chunks(3) {
                         let [Object::String(lo), Object::String(hi), dst] = triple else { continue };
+                        if !guard::charge(64, 1) {
+                            break;
+                        }
                         let destination = match dst {
-                            Object::String(s) => {
+                            Object::String(s) if s.len() <= MAX_DESTINATION => {
                                 Destination::Start(s.chunks(2).map(|c| u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)])).collect())
                             }
-                            Object::Array(a) => Destination::List(a.iter().map(|o| o.as_string().map(utf16).unwrap_or_default()).collect()),
+                            Object::Array(a) => Destination::List(
+                                a.iter()
+                                    .map(|o| o.as_string().filter(|s| s.len() <= MAX_DESTINATION).map(utf16).unwrap_or_default())
+                                    .collect(),
+                            ),
                             Object::Integer(cid) => Destination::Cid(*cid as u32),
                             _ => continue,
                         };
@@ -151,14 +235,22 @@ impl CMap {
         (code_of(&bytes[..n]), n as u8)
     }
 
+    /// Maps `key` to `text`, remembering the first text for its code at any length (Blaze patch).
+    /// Both copies are charged.
+    fn map(&mut self, key: (u8, u32), text: String) {
+        let text = crate::encoding::bounded(text);
+        if !guard::charge(2 * (64 + text.len() as u64), 1) {
+            return;
+        }
+        self.by_code.entry(key.1).or_insert_with(|| text.clone());
+        self.unicode.insert(key, text);
+    }
+
     pub fn to_unicode(&self, code: u32, length: u8) -> Option<String> {
         if let Some(s) = self.unicode.get(&(length, code)) {
             return Some(s.clone());
         }
-        for range in &self.ranges {
-            if range.length != length || code < range.low || code > range.high {
-                continue;
-            }
+        if let Some(range) = self.find_range(code, length, |_| true) {
             let offset = code - range.low;
             return match &range.destination {
                 Destination::Start(units) => {
@@ -173,7 +265,7 @@ impl CMap {
             };
         }
         // Some writers key a two-byte font's map with one-byte codes, or the other way round.
-        self.unicode.iter().find(|((_, c), _)| *c == code).map(|(_, s)| s.clone())
+        self.by_code.get(&code).cloned()
     }
 
     pub fn to_cid(&self, code: u32, length: u8) -> u32 {
@@ -183,15 +275,10 @@ impl CMap {
         if let Some(cid) = self.cids.get(&(length, code)) {
             return *cid;
         }
-        for range in &self.ranges {
-            if let Destination::Cid(start) = range.destination
-                && range.length == length
-                && (range.low..=range.high).contains(&code)
-            {
-                return start + (code - range.low);
-            }
+        match self.find_range(code, length, |r| matches!(r.destination, Destination::Cid(_))) {
+            Some(Range { destination: Destination::Cid(start), low, .. }) => start.wrapping_add(code - low),
+            _ => code,
         }
-        code
     }
 }
 
@@ -211,6 +298,9 @@ fn collect_until(l: &mut Lexer, end: &[u8]) -> Vec<Object> {
         match l.parse_object() {
             Some(o) => items.push(o),
             None => {
+                if guard::stopped() {
+                    break;
+                }
                 if l.pos == before {
                     l.pos += 1;
                 }

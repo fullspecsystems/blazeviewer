@@ -7,7 +7,8 @@ use std::sync::{Arc, RwLock};
 use crate::crypt::Decryptor;
 use crate::error::{Error, Result};
 use crate::filters;
-use crate::lexer::{self, Lexer, Token};
+use crate::guard::{self, Deeper};
+use crate::lexer::{self, ELEMENT, Lexer, Token};
 use crate::object::{Dictionary, Object, ObjectId};
 use crate::page::Page;
 
@@ -42,6 +43,9 @@ pub struct Document {
     data: Bytes,
     entries: HashMap<u32, Entry>,
     trailer: Dictionary,
+    /// A trailer read on the way to this one named an encryption dictionary (Blaze patch: a
+    /// recovery that lost it must not read as unencrypted).
+    claimed_encryption: bool,
     decryptor: Option<Decryptor>,
     encrypt_id: Option<ObjectId>,
     object_streams: RwLock<HashMap<u32, Arc<ObjectStream>>>,
@@ -61,6 +65,29 @@ const MAX_OBJECT_NUMBER: u32 = 8_000_000;
 
 /// How deep references may chain before a file is treated as cyclic.
 const MAX_RESOLVE: usize = 32;
+
+/// How deep [`Document::get`] may call itself: an object whose `/Length` is another object, an
+/// object stream inside another. A cycle of either overflowed the stack (Blaze patch).
+const MAX_GET_DEPTH: u32 = 16;
+
+/// Cross-reference sections followed back through `/Prev` (Blaze patch).
+const MAX_SECTIONS: usize = 4096;
+
+/// Page-tree nodes visited looking for a page (Blaze patch).
+const MAX_PAGE_NODES: usize = 1 << 20;
+
+/// The trailer entries a reader uses. Merging trailers keeps only these: merging every key
+/// checked each against all kept so far, quadratic in a hostile trailer's size (Blaze patch).
+const TRAILER_KEYS: [&[u8]; 7] = [b"Root", b"Info", b"ID", b"Encrypt", b"Size", b"Prev", b"XRefStm"];
+
+/// Adds `from`'s trailer entries that `into` lacks.
+fn merge_trailer(into: &mut Dictionary, from: Dictionary) {
+    for (k, v) in from.0 {
+        if TRAILER_KEYS.contains(&k.as_bytes()) && !into.contains(k.as_bytes()) {
+            into.0.push((k, v));
+        }
+    }
+}
 
 impl Document {
     /// Opens a document that needs no password (or only the empty one).
@@ -89,7 +116,20 @@ impl Document {
             _ => rebuild(&data).ok_or(Error::Damaged("no objects could be found"))?,
         };
 
-        let mut doc = Self { data, entries, trailer, decryptor: None, encrypt_id: None, object_streams: RwLock::new(HashMap::new()) };
+        let claimed_encryption = trailer.contains(b"Encrypt");
+        let mut doc = Self {
+            data,
+            entries,
+            trailer,
+            claimed_encryption,
+            decryptor: None,
+            encrypt_id: None,
+            object_streams: RwLock::new(HashMap::new()),
+        };
+
+        // Decryption first: a catalog inside an encrypted object stream can't be read without it,
+        // and reading it before cached the stream undecrypted (Blaze patch).
+        doc.install_decryptor(passwords)?;
 
         // An index that points at the wrong places is common after a bad edit; check the root loads.
         if doc.catalog().is_none()
@@ -97,29 +137,59 @@ impl Document {
         {
             doc.entries = entries;
             if trailer.contains(b"Root") {
+                doc.claimed_encryption |= trailer.contains(b"Encrypt");
                 doc.trailer = trailer;
+                // The decryptor must be the recovered trailer's, not the one it replaced.
+                doc.decryptor = None;
+                doc.encrypt_id = None;
+                doc.install_decryptor(passwords)?;
             }
+            doc.forget_object_streams();
         }
 
-        if let Some(encrypt) = doc.trailer.get(b"Encrypt").cloned() {
-            doc.encrypt_id = encrypt.as_reference();
-            let dict = doc.resolve(&encrypt);
-            let dict = dict.as_dict().ok_or(Error::Damaged("the encryption dictionary is missing"))?;
-            let id0 = doc
-                .trailer
-                .get(b"ID")
-                .map(|o| doc.resolve(o))
-                .and_then(|o| o.as_array().and_then(|a| a.first().cloned()))
-                .and_then(|o| o.as_string().map(<[u8]>::to_vec))
-                .unwrap_or_default();
-            let bytes: Vec<&[u8]> = passwords.iter().map(|p| p.as_bytes()).collect();
-            doc.decryptor = Some(Decryptor::open(dict, &id0, &bytes).ok_or(Error::Password)?);
+        if guard::stopped() {
+            return Err(Error::Damaged("too costly to open"));
         }
-
         if doc.catalog().is_none() {
             return Err(Error::Damaged("the document catalog is missing"));
         }
         Ok(doc)
+    }
+
+    /// The decryptor the trailer's `/Encrypt` calls for, if it has one. Clears the object streams
+    /// read so far, which were read without it.
+    fn install_decryptor(&mut self, passwords: &[&str]) -> Result<()> {
+        let Some(encrypt) = self.trailer.get(b"Encrypt").cloned() else { return Ok(()) };
+        self.encrypt_id = encrypt.as_reference();
+        let dict = self.resolve(&encrypt);
+        let dict = dict.as_dict().ok_or(Error::Damaged("the encryption dictionary is missing"))?;
+        let id0 = self
+            .trailer
+            .get(b"ID")
+            .map(|o| self.resolve(o))
+            .and_then(|o| o.as_array().and_then(|a| a.first().cloned()))
+            .and_then(|o| o.as_string().map(<[u8]>::to_vec))
+            .unwrap_or_default();
+        let bytes: Vec<&[u8]> = passwords.iter().map(|p| p.as_bytes()).collect();
+        self.decryptor = Some(Decryptor::open(dict, &id0, &bytes).ok_or(Error::Password)?);
+        self.forget_object_streams();
+        Ok(())
+    }
+
+    fn forget_object_streams(&mut self) {
+        if let Ok(map) = self.object_streams.get_mut() {
+            map.clear();
+        }
+    }
+
+    /// Whether the document lets its text be copied: when it isn't encrypted, what its permissions,
+    /// vouched for by its encryption, say when it is. One whose trailer named an encryption that
+    /// recovery lost isn't (Blaze patch).
+    pub fn copy_allowed(&self) -> bool {
+        match &self.decryptor {
+            Some(d) => d.copy_allowed(),
+            None => !self.claimed_encryption,
+        }
     }
 
     /// The file rewritten without its encryption: every string and stream decrypted, no `/Encrypt`,
@@ -172,6 +242,8 @@ impl Document {
     /// An indirect object, decrypted. `Null` when it does not exist.
     pub fn get(&self, id: ObjectId) -> Object {
         let Some(entry) = self.entries.get(&id.number).copied() else { return Object::Null };
+        // A cycle through `/Length` or object streams ends here, not in a stack overflow.
+        let Some(_deeper) = Deeper::enter(MAX_GET_DEPTH) else { return Object::Null };
         match entry {
             Entry::Free => Object::Null,
             Entry::InFile(offset) => {
@@ -208,8 +280,15 @@ impl Document {
             }
         };
         match objects.get(index) {
-            Some((n, o)) if *n == number => o.clone(),
-            _ => objects.iter().find(|(n, _)| *n == number).map(|(_, o)| o.clone()).unwrap_or_default(),
+            Some((n, o)) if *n == number => o.charged_clone(),
+            _ => {
+                // A wrong index means a scan; charge it, or a stream of a million objects all
+                // indexed wrong makes every lookup a million steps (Blaze patch).
+                if !guard::charge(0, objects.len() as u64) {
+                    return Object::Null;
+                }
+                objects.iter().find(|(n, _)| *n == number).map(|(_, o)| o.charged_clone()).unwrap_or_default()
+            }
         }
     }
 
@@ -219,27 +298,39 @@ impl Document {
         let n = stream.dict.get(b"N").and_then(Object::as_i64).unwrap_or(0).max(0) as usize;
         let first = stream.dict.get(b"First").and_then(Object::as_i64).unwrap_or(0).max(0) as usize;
         let mut header = Lexer::new(&data[..first.min(data.len())]);
-        let mut pairs = Vec::with_capacity(n);
+        // `/N` is the file's claim. Each pair takes at least four bytes of the header, so that
+        // bounds it, where reserving `/N` slots up front aborted on an absurd one (Blaze patch).
+        let n = n.min(first.min(data.len()) / 4 + 1);
+        let mut pairs = Vec::new();
         for _ in 0..n {
             let (Some(Token::Object(Object::Integer(num))), Some(Token::Object(Object::Integer(off)))) =
                 (header.next_token(), header.next_token())
             else {
                 break;
             };
-            pairs.push((num as u32, off as usize));
+            let (Ok(num), Ok(off)) = (u32::try_from(num), usize::try_from(off)) else { continue };
+            if !guard::charge(16, 0) {
+                break;
+            }
+            pairs.push((num, off));
         }
-        pairs
-            .into_iter()
-            .map(|(num, off)| {
-                let mut l = Lexer::at(&data, (first + off).min(data.len()));
-                (num, l.parse_object().unwrap_or_default())
-            })
-            .collect()
+        let mut out = Vec::with_capacity(pairs.len());
+        for (num, off) in pairs {
+            if !guard::charge(ELEMENT, 1) {
+                break;
+            }
+            let mut l = Lexer::at(&data, first.saturating_add(off).min(data.len()));
+            out.push((num, l.parse_object().unwrap_or_default()));
+        }
+        out
     }
 
     /// Follows references to the object they name.
+    #[track_caller]
     pub fn resolve(&self, object: &Object) -> Object {
-        let mut current = object.clone();
+        // The copy is charged by its size (Blaze patch): a large object resolved again and again
+        // spends the budget rather than memory.
+        let mut current = object.charged_clone();
         for _ in 0..MAX_RESOLVE {
             match current {
                 Object::Reference(id) => current = self.get(id),
@@ -250,11 +341,13 @@ impl Document {
     }
 
     /// A dictionary value, resolved.
+    #[track_caller]
     pub fn dict_get(&self, dict: &Dictionary, key: &[u8]) -> Object {
         dict.get(key).map(|o| self.resolve(o)).unwrap_or_default()
     }
 
-    /// A stream's bytes with every filter applied.
+    /// A stream's bytes with every filter applied. Under a meter, never more than it has left
+    /// (Blaze patch).
     pub fn decode_stream(&self, stream: &crate::object::Stream) -> Vec<u8> {
         filters::decode(&stream.raw, &stream.dict, &|o| self.resolve(o))
     }
@@ -273,54 +366,111 @@ impl Document {
     /// Every page, in order, with inherited attributes applied.
     pub fn pages(&self) -> Vec<Page<'_>> {
         let mut out = Vec::new();
-        let Some(catalog) = self.catalog() else { return out };
-        let Some(root) = catalog.get(b"Pages") else { return out };
-        let mut seen = HashSet::new();
-        self.collect_pages(root, Inherited::default(), &mut seen, &mut out);
+        self.walk_pages(|index, dict, inherited| {
+            out.push(Page::new(self, index + 1, dict.clone(), inherited.clone()));
+            true
+        });
         out
     }
 
-    fn collect_pages<'d>(&'d self, node: &Object, inherited: Inherited, seen: &mut HashSet<ObjectId>, out: &mut Vec<Page<'d>>) {
-        if let Some(id) = node.as_reference()
-            && !seen.insert(id)
-        {
-            return;
-        }
-        let resolved = self.resolve(node);
-        let Some(dict) = resolved.as_dict() else { return };
-        let mut here = inherited;
-        if let Some(r) = dict.get(b"Resources") {
-            here.resources = Some(self.resolve(r));
-        }
-        if let Some(b) = dict.get(b"MediaBox") {
-            here.media_box = Some(self.resolve(b));
-        }
-        if let Some(b) = dict.get(b"CropBox") {
-            here.crop_box = Some(self.resolve(b));
-        }
-        if let Some(r) = dict.get(b"Rotate").map(|o| self.resolve(o)).and_then(|o| o.as_i64()) {
-            here.rotate = r;
-        }
+    /// Page `index` (from zero), or `None` past the last. Walks the page tree only as far as that
+    /// page and builds no other (Blaze patch: building every page copied the inherited resources
+    /// into each, and recursing down a deep tree overflowed the stack).
+    pub fn page(&self, index: usize) -> Option<Page<'_>> {
+        let mut found = None;
+        self.walk_pages(|i, dict, inherited| {
+            if i == index {
+                found = Some(Page::new(self, i + 1, dict.clone(), inherited.clone()));
+                return false;
+            }
+            true
+        });
+        found
+    }
 
-        let kids = dict.get(b"Kids").map(|k| self.resolve(k));
-        let is_page = dict.name(b"Type") == Some(b"Page") || (kids.is_none() && dict.contains(b"Contents"));
-        if is_page {
-            out.push(Page::new(self, out.len() + 1, dict.clone(), here));
-        } else if let Some(Object::Array(kids)) = kids {
-            for kid in &kids {
-                self.collect_pages(kid, here.clone(), seen, out);
+    /// Visits the page tree in order, iteratively, calling `visit` with each page's index, its
+    /// dictionary and what it inherits until it returns `false`. A node reached twice is skipped.
+    fn walk_pages(&self, mut visit: impl FnMut(usize, &Dictionary, &Inherited) -> bool) {
+        let Some(catalog) = self.catalog() else { return };
+        let Some(root) = catalog.get(b"Pages").cloned() else { return };
+        let mut seen = HashSet::new();
+        // Kids left to visit, last first; inherited attributes are shared down a branch, never
+        // copied into each kid.
+        let mut todo: Vec<(Object, Arc<Inherited>)> = vec![(root, Arc::new(Inherited::default()))];
+        let mut index = 0;
+        let mut visited = 0;
+        while let Some((node, inherited)) = todo.pop() {
+            visited += 1;
+            if visited > MAX_PAGE_NODES {
+                // Past any real tree: refuse the read rather than report no page.
+                guard::charge(u64::MAX, 0);
+                return;
+            }
+            if !guard::charge(ELEMENT, 1) {
+                return;
+            }
+            if let Some(id) = node.as_reference()
+                && !seen.insert(id)
+            {
+                continue;
+            }
+            let resolved = self.resolve(&node);
+            let Some(dict) = resolved.as_dict() else { continue };
+            let kids = dict.get(b"Kids").map(|k| self.resolve(k));
+            let is_page = dict.name(b"Type") == Some(b"Page") || (kids.is_none() && dict.contains(b"Contents"));
+            let keys: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
+            let changes = keys.iter().any(|k| dict.contains(k));
+            let here = if changes {
+                if !guard::charge(inherited.weight(), 1) {
+                    return;
+                }
+                let mut here = (*inherited).clone();
+                if let Some(r) = dict.get(b"Resources") {
+                    here.resources = Some(r.clone());
+                }
+                if let Some(b) = dict.get(b"MediaBox") {
+                    here.media_box = Some(b.clone());
+                }
+                if let Some(b) = dict.get(b"CropBox") {
+                    here.crop_box = Some(b.clone());
+                }
+                if let Some(r) = dict.get(b"Rotate").map(|o| self.resolve(o)).and_then(|o| o.as_i64()) {
+                    here.rotate = r;
+                }
+                Arc::new(here)
+            } else {
+                inherited
+            };
+            if is_page {
+                if !visit(index, dict, &here) {
+                    return;
+                }
+                index += 1;
+            } else if let Some(Object::Array(kids)) = kids {
+                if !guard::charge_items(kids.len(), ELEMENT) {
+                    return;
+                }
+                todo.extend(kids.into_iter().rev().map(|kid| (kid, here.clone())));
             }
         }
     }
 }
 
-/// Page attributes inherited down the page tree.
+/// Page attributes inherited down the page tree, as the tree states them: a reference is resolved
+/// when the page is read (Blaze patch: resolving at each node copied a shared resource dictionary
+/// once per node).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Inherited {
     pub resources: Option<Object>,
     pub media_box: Option<Object>,
     pub crop_box: Option<Object>,
     pub rotate: i64,
+}
+
+impl Inherited {
+    fn weight(&self) -> u64 {
+        [&self.resources, &self.media_box, &self.crop_box].iter().filter_map(|o| o.as_ref()).map(Object::weight).sum::<u64>() + 64
+    }
 }
 
 fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
@@ -332,7 +482,7 @@ fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
     let mut entries: HashMap<u32, Entry> = HashMap::new();
     let mut trailer: Option<Dictionary> = None;
     let mut visited = HashSet::new();
-    while offset >= 0 && (offset as usize) < data.len() && visited.insert(offset) {
+    while offset >= 0 && (offset as usize) < data.len() && visited.len() < MAX_SECTIONS && visited.insert(offset) {
         let section = read_xref_section(data, offset as usize).or_else(|| {
             // Offsets off by a few bytes are common: look for the keyword nearby.
             let from = (offset as usize).saturating_sub(64);
@@ -353,13 +503,11 @@ fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
         }
         let prev = dict.get(b"Prev").and_then(Object::as_i64);
         if trailer.is_none() {
-            trailer = Some(dict);
+            let mut first = Dictionary::default();
+            merge_trailer(&mut first, dict);
+            trailer = Some(first);
         } else if let Some(t) = trailer.as_mut() {
-            for (k, v) in dict.0 {
-                if !t.contains(k.as_bytes()) {
-                    t.0.push((k, v));
-                }
-            }
+            merge_trailer(t, dict);
         }
         match prev {
             Some(p) => offset = p,
@@ -394,6 +542,7 @@ fn read_xref_table(l: &mut Lexer) -> Option<Section> {
         else {
             return None;
         };
+        let Ok(first) = u32::try_from(first) else { return None };
         for i in 0..count.max(0) {
             let (Some(Token::Object(off)), Some(Token::Object(_gen)), Some(Token::Keyword(kind))) =
                 (l.next_token(), l.next_token(), l.next_token())
@@ -406,7 +555,10 @@ fn read_xref_table(l: &mut Lexer) -> Option<Section> {
             };
             // An in-use entry pointing at offset zero is a broken writer's free entry.
             let entry = if entry == Entry::InFile(0) { Entry::Free } else { entry };
-            entries.push(((first + i) as u32, entry));
+            if !guard::charge(24, 0) {
+                return None;
+            }
+            entries.push((first.wrapping_add(i as u32), entry));
         }
     }
 }
@@ -418,7 +570,9 @@ fn read_xref_stream(data: &[u8], offset: usize) -> Option<Section> {
         return None;
     }
     let decoded = filters::decode(&stream.raw, &stream.dict, &|o| o.clone());
-    let w: Vec<usize> = stream.dict.get(b"W")?.as_array()?.iter().map(|o| o.as_i64().unwrap_or(0).max(0) as usize).collect();
+    // A field wider than eight bytes can't be read into a u64 anyway; a wider one made the row
+    // size overflow (Blaze patch).
+    let w: Vec<usize> = stream.dict.get(b"W")?.as_array()?.iter().map(|o| o.as_i64().unwrap_or(0).clamp(0, 8) as usize).collect();
     if w.len() < 3 {
         return None;
     }
@@ -438,6 +592,9 @@ fn read_xref_stream(data: &[u8], offset: usize) -> Option<Section> {
         let [first, count] = pair else { break };
         for i in 0..*count {
             let Some(r) = rows.next() else { break };
+            if !guard::charge(24, 1) {
+                return None;
+            }
             let kind = if w[0] == 0 { 1 } else { field(&r[..w[0]]) };
             let a = field(&r[w[0]..w[0] + w[1]]);
             let b = field(&r[w[0] + w[1]..]);
@@ -446,7 +603,7 @@ fn read_xref_stream(data: &[u8], offset: usize) -> Option<Section> {
                 2 => Entry::InStream { stream: a as u32, index: b as usize },
                 _ => Entry::Free,
             };
-            entries.push(((first + i) as u32, entry));
+            entries.push((first.wrapping_add(i) as u32, entry));
         }
     }
     Some((entries, stream.dict.clone()))
@@ -486,10 +643,16 @@ fn rebuild(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
             continue;
         }
         let Ok(number) = std::str::from_utf8(&data[start..num_end]).unwrap_or("").parse::<u32>() else { continue };
+        if !guard::charge(24, 1) {
+            return None;
+        }
         entries.insert(number, Entry::InFile(start));
     }
 
     // Object streams' contents, so compressed objects are found too.
+    if !guard::charge_items(entries.len(), 24) {
+        return None;
+    }
     let doc_entries = entries.clone();
     for (&number, entry) in &doc_entries {
         let Entry::InFile(offset) = *entry else { continue };
@@ -505,7 +668,11 @@ fn rebuild(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
                     else {
                         break;
                     };
-                    entries.entry(num as u32).or_insert(Entry::InStream { stream: number, index });
+                    let Ok(num) = u32::try_from(num) else { continue };
+                    if !guard::charge(24, 0) {
+                        return None;
+                    }
+                    entries.entry(num).or_insert(Entry::InStream { stream: number, index });
                 }
             }
             Some(b"XRef") => {
@@ -522,13 +689,12 @@ fn rebuild(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
     // Trailers, last one first.
     let mut search = data.len();
     while let Some(found) = lexer::rfind(&data[..search], b"trailer") {
+        if guard::stopped() {
+            return None;
+        }
         let mut l = Lexer::at(data, found + b"trailer".len());
         if let Some(Object::Dictionary(d)) = l.parse_object() {
-            for (k, v) in d.0 {
-                if !trailer.contains(k.as_bytes()) {
-                    trailer.0.push((k, v));
-                }
-            }
+            merge_trailer(&mut trailer, d);
         }
         search = found;
     }

@@ -28,6 +28,11 @@ pub struct Decryptor {
     strings: Method,
     streams: Method,
     encrypt_metadata: bool,
+    /// The document's `/P`, when it is a true integer and, from revision 5 on, the encrypted
+    /// `/Perms` repeats it (Blaze patch).
+    permissions: Option<i32>,
+    /// Opened with the owner password, which lifts every restriction (Blaze patch).
+    owner: bool,
 }
 
 struct Params<'a> {
@@ -53,6 +58,7 @@ impl Decryptor {
         let o = encrypt.get(b"O").and_then(Object::as_string).unwrap_or_default();
         let u = encrypt.get(b"U").and_then(Object::as_string).unwrap_or_default();
         let p = encrypt.get(b"P").and_then(Object::as_i64).unwrap_or(0) as i32;
+        let p_is_integer = matches!(encrypt.get(b"P"), Some(Object::Integer(i)) if i32::try_from(*i).is_ok() || u32::try_from(*i).is_ok());
         let encrypt_metadata = encrypt.get(b"EncryptMetadata").and_then(Object::as_bool).unwrap_or(true);
 
         let (strings, streams) = match version {
@@ -101,15 +107,35 @@ impl Decryptor {
         let mut candidates: Vec<&[u8]> = vec![b""];
         candidates.extend_from_slice(passwords);
 
-        let key = if revision >= 5 {
+        // A password given is tried as the owner's first: a file whose user password is empty
+        // would otherwise always open as the user, and its owner never lift its restrictions
+        // (Blaze patch). The empty password is never taken as the owner's.
+        let given = || passwords.iter().filter(|pw| !pw.is_empty());
+        let (key, owner) = if revision >= 5 {
             let oe = encrypt.get(b"OE").and_then(Object::as_string).unwrap_or_default();
             let ue = encrypt.get(b"UE").and_then(Object::as_string).unwrap_or_default();
-            candidates.iter().find_map(|pw| open_aes256(&params, oe, ue, pw))?
+            given()
+                .find_map(|pw| open_aes256(&params, oe, ue, pw).filter(|(_, owner)| *owner))
+                .or_else(|| candidates.iter().find_map(|pw| open_aes256(&params, oe, ue, pw)))?
         } else {
-            candidates.iter().find_map(|pw| user_key(&params, pw).or_else(|| owner_key(&params, pw)))?
+            given().find_map(|pw| owner_key(&params, pw).map(|k| (k, true))).or_else(|| {
+                candidates
+                    .iter()
+                    .find_map(|pw| user_key(&params, pw).map(|k| (k, false)).or_else(|| owner_key(&params, pw).map(|k| (k, true))))
+            })?
         };
+        // Before revision 5, `/P` goes into the key, so a changed one doesn't open. From 5 on it
+        // doesn't, and only `/Perms`, encrypted with the key, vouches for it (Blaze patch).
+        let vouched = revision < 5 || perms_repeat(&key, encrypt.get(b"Perms").and_then(Object::as_string), p);
+        let permissions = (p_is_integer && vouched).then_some(p);
 
-        Some(Self { key, strings, streams, encrypt_metadata })
+        Some(Self { key, strings, streams, encrypt_metadata, permissions, owner })
+    }
+
+    /// Whether the document lets its text be copied: opened by its owner, or a `/P` that can be
+    /// trusted grants it (bit 5). An unreadable or unvouched `/P` doesn't (Blaze patch).
+    pub fn copy_allowed(&self) -> bool {
+        self.owner || self.permissions.is_some_and(|p| p & 0b1_0000 != 0)
     }
 
     /// Decrypts every string inside an object, and a stream's bytes, in place.
@@ -131,6 +157,10 @@ impl Decryptor {
     }
 
     fn apply(&self, method: Method, id: ObjectId, data: &[u8]) -> Vec<u8> {
+        // The plain text is a second copy (Blaze patch).
+        if !crate::guard::charge(data.len() as u64, 1) {
+            return Vec::new();
+        }
         match method {
             Method::None => data.to_vec(),
             Method::Rc4 => rc4(&self.object_key(id, false), data),
@@ -223,8 +253,9 @@ fn owner_key(params: &Params, password: &[u8]) -> Option<Vec<u8>> {
     user_key(params, &user)
 }
 
-/// Revisions 5 and 6: AES-256 with the key wrapped in /UE or /OE.
-fn open_aes256(params: &Params, oe: &[u8], ue: &[u8], password: &[u8]) -> Option<Vec<u8>> {
+/// Revisions 5 and 6: AES-256 with the key wrapped in /UE or /OE. The key, and whether the owner
+/// password opened it.
+fn open_aes256(params: &Params, oe: &[u8], ue: &[u8], password: &[u8]) -> Option<(Vec<u8>, bool)> {
     let password = &password[..password.len().min(127)];
     if params.u.len() < 48 {
         return None;
@@ -232,16 +263,26 @@ fn open_aes256(params: &Params, oe: &[u8], ue: &[u8], password: &[u8]) -> Option
     let u = &params.u[..48];
     if hash_v5(params.revision, password, &u[32..40], &[]) == u[..32] {
         let wrap = hash_v5(params.revision, password, &u[40..48], &[]);
-        return Some(aes256_unwrap(&wrap, ue));
+        return Some((aes256_unwrap(&wrap, ue), false));
     }
     if params.o.len() >= 48 {
         let o = &params.o[..48];
         if hash_v5(params.revision, password, &o[32..40], u) == o[..32] {
             let wrap = hash_v5(params.revision, password, &o[40..48], u);
-            return Some(aes256_unwrap(&wrap, oe));
+            return Some((aes256_unwrap(&wrap, oe), true));
         }
     }
     None
+}
+
+/// Whether `/Perms`, decrypted with the file key, repeats `p` and carries its `adb` mark (ISO
+/// 32000-2 §7.6.4.4.12, Algorithm 13) (Blaze patch).
+fn perms_repeat(key: &[u8], perms: Option<&[u8]>, p: i32) -> bool {
+    let (Some(perms), Ok(cipher)) = (perms, Aes256::new_from_slice(key)) else { return false };
+    let Some(block) = perms.get(..16) else { return false };
+    let mut block = GenericArray::clone_from_slice(block);
+    cipher.decrypt_block(&mut block);
+    &block[9..12] == b"adb" && block[..4] == p.to_le_bytes()
 }
 
 /// Revision 5: one SHA-256. Revision 6: Algorithm 2.B's rounds of SHA-2 and AES.

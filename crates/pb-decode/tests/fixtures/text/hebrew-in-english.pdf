@@ -1,0 +1,44 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 2 0 R >>
+endobj
+2 0 obj
+<< /Length 306 >>
+stream
+/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Hebrew def /CMapType 2 def
+1 begincodespacerange <00> <FF> endcodespacerange
+6 beginbfchar <61> <05DD> <62> <05D5> <63> <05DC> <64> <05E9> <65> <05E2> <20> <0020> endbfchar
+endcmap CMapName currentdict /CMap defineresource pop end end
+endstream
+endobj
+3 0 obj
+<< /Length 42 >>
+stream
+BT /F1 18 Tf 60 700 Td (HELLO abcd) Tj ET
+
+endstream
+endobj
+4 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792]  /Resources << /Font << /F1 1 0 R >> >> /Contents 3 0 R >>
+endobj
+5 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+6 0 obj
+<< /Type /Catalog /Pages 5 0 R >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000015 00000 n 
+0000000102 00000 n 
+0000000459 00000 n 
+0000000551 00000 n 
+0000000678 00000 n 
+0000000735 00000 n 
+trailer
+<< /Size 7 /Root 6 0 R /ID [<d59aadabc2d137e1afd22f1cd61046e5> <d59aadabc2d137e1afd22f1cd61046e5>] >>
+startxref
+784
+%%EOF

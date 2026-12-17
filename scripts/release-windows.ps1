@@ -304,6 +304,11 @@ Copy-Item (Join-Path $LicSrc "*") $LicDst -Recurse -Force
 foreach ($lic in "libheif-COPYING.txt", "libde265-COPYING.txt", "ffmpeg-COPYING.LGPLv2.1.txt", "dav1d-COPYING.txt") {
     if (-not (Test-Path (Join-Path $LicDst $lic))) { throw "licenses\$lic missing from the package — LGPL requires the license text to ship with the binary." }
 }
+# The PDF text reader's data (task #182): Adobe's BSD-3 and AFM terms require their notices to travel
+# with a binary, and Apache-2.0 its license text.
+foreach ($lic in "pdftext-LICENSE-MIT.txt", "adobe-glyph-list-LICENSE.txt", "adobe-core14-afm-ReadMe.txt", "apache-2.0.txt") {
+    if (-not (Test-Path (Join-Path $LicDst $lic))) { throw "licenses\$lic missing from the package — the PDF text reader's data requires it." }
+}
 
 $packArgs = @(
     "pack",

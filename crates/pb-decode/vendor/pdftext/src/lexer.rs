@@ -6,6 +6,27 @@ use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 /// Nesting deeper than this is a hostile or broken file, not a statement.
 const MAX_DEPTH: usize = 64;
 
+/// What one parsed object costs the meter beyond its payload: about the size of an `Object` and a
+/// slot for it (Blaze patch).
+pub(crate) const ELEMENT: u64 = 64;
+
+/// Keys a dictionary keeps: every lookup scans them all (Blaze patch).
+const MAX_DICT_ENTRIES: usize = 65_536;
+
+/// Makes room for at least one more byte in a token being built, charging the meter for the
+/// growth before it is allocated (Blaze patch: strings and names were charged only once built).
+fn room(out: &mut Vec<u8>) -> bool {
+    if out.len() < out.capacity() {
+        return true;
+    }
+    let grow = out.capacity().max(64);
+    if !crate::guard::charge(grow as u64, 0) {
+        return false;
+    }
+    out.reserve(grow);
+    true
+}
+
 pub(crate) fn is_whitespace(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0')
 }
@@ -73,12 +94,35 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// The next token, or `None` at the end.
+    /// The next token, or `None` at the end. Also `None` once this thread's meter refuses (Blaze
+    /// patch): every loop over tokens ends there.
     pub fn next_token(&mut self) -> Option<Token<'a>> {
         self.pos = self.pos.min(self.data.len()); // see `rest` (Blaze patch)
-        self.skip_whitespace();
-        let b = self.peek_byte()?;
-        Some(match b {
+        // Stray delimiters are skipped here, in a loop: skipping them by recursion overflowed the
+        // stack on a long run of `)` (Blaze patch).
+        let b = loop {
+            self.skip_whitespace();
+            let b = self.peek_byte()?;
+            if !matches!(b, b')' | b'>' | b'{' | b'}') || (b == b'>' && self.data.get(self.pos + 1) == Some(&b'>')) {
+                break b;
+            }
+            self.pos += 1;
+        };
+        let start = self.pos;
+        if crate::guard::stopped() {
+            return None;
+        }
+        let token = self.token(b);
+        // A token costs a step; strings and names charged their bytes as they grew (Blaze patch).
+        if !crate::guard::charge(0, 1) {
+            self.pos = start;
+            return None;
+        }
+        Some(token)
+    }
+
+    fn token(&mut self, b: u8) -> Token<'a> {
+        match b {
             b'[' => {
                 self.pos += 1;
                 Token::ArrayStart
@@ -99,11 +143,6 @@ impl<'a> Lexer<'a> {
             b'(' => Token::Object(Object::String(self.literal_string())),
             b'/' => Token::Object(Object::Name(self.name())),
             b'+' | b'-' | b'.' | b'0'..=b'9' => self.number(),
-            b')' | b'>' | b'{' | b'}' => {
-                // Stray delimiters; skip them rather than stop.
-                self.pos += 1;
-                return self.next_token();
-            }
             _ => {
                 let start = self.pos;
                 while self.peek_byte().is_some_and(is_regular) {
@@ -117,7 +156,7 @@ impl<'a> Lexer<'a> {
                     _ => Token::Keyword(word),
                 }
             }
-        })
+        }
     }
 
     fn number(&mut self) -> Token<'a> {
@@ -164,7 +203,7 @@ impl<'a> Lexer<'a> {
         self.pos += 1;
         let mut out = Vec::new();
         while let Some(b) = self.peek_byte() {
-            if !is_regular(b) {
+            if !is_regular(b) || !room(&mut out) {
                 break;
             }
             if b == b'#'
@@ -186,6 +225,9 @@ impl<'a> Lexer<'a> {
         let mut out = Vec::new();
         let mut high: Option<u8> = None;
         while let Some(b) = self.peek_byte() {
+            if !room(&mut out) {
+                break;
+            }
             self.pos += 1;
             if b == b'>' {
                 break;
@@ -207,6 +249,9 @@ impl<'a> Lexer<'a> {
         let mut out = Vec::new();
         let mut depth = 1;
         while let Some(b) = self.peek_byte() {
+            if !room(&mut out) {
+                break;
+            }
             self.pos += 1;
             match b {
                 b'(' => {
@@ -267,7 +312,9 @@ impl<'a> Lexer<'a> {
     /// One complete object: arrays and dictionaries recursively, `n g R` folded into a reference.
     /// Streams are not handled here; the caller that knows the file does that.
     pub fn parse_object(&mut self) -> Option<Object> {
-        self.parse_object_depth(0)
+        let object = self.parse_object_depth(0)?;
+        // Callers keep what they parse, in lists of their own (Blaze patch).
+        crate::guard::charge(ELEMENT, 0).then_some(object)
     }
 
     fn parse_object_depth(&mut self, depth: usize) -> Option<Object> {
@@ -304,11 +351,24 @@ impl<'a> Lexer<'a> {
                         }
                         _ => {}
                     }
+                    if crate::guard::stopped() {
+                        break;
+                    }
                     let before = self.pos;
                     match self.parse_object_depth(depth + 1) {
-                        Some(o) => items.push(o),
+                        Some(o) => {
+                            if !crate::guard::charge(ELEMENT, 0) {
+                                break;
+                            }
+                            items.push(o);
+                        }
                         None => {
                             if self.pos == before {
+                                // Skipping byte by byte (at the nesting limit) still polls the
+                                // meter (Blaze patch).
+                                if !crate::guard::charge(0, 1) {
+                                    break;
+                                }
                                 self.pos += 1;
                             }
                         }
@@ -335,19 +395,35 @@ impl<'a> Lexer<'a> {
                 Some(_) => {
                     // A value with no key, or junk: skip a token and carry on.
                     let before = self.pos;
-                    if self.next_token().is_none() || self.pos == before {
+                    if self.next_token().is_none() {
+                        if crate::guard::stopped() {
+                            break;
+                        }
+                        self.pos += 1;
+                    } else if self.pos == before {
                         self.pos += 1;
                     }
                     continue;
                 }
             }
-            let Some(Token::Object(Object::Name(key))) = self.next_token() else { continue };
+            let Some(Token::Object(Object::Name(key))) = self.next_token() else {
+                if crate::guard::stopped() {
+                    break;
+                }
+                continue;
+            };
             self.skip_whitespace();
             if self.peek_byte() == Some(b'>') {
                 dict.0.push((key, Object::Null));
                 continue;
             }
             let value = self.parse_object_depth(depth + 1).unwrap_or(Object::Null);
+            if dict.0.len() >= MAX_DICT_ENTRIES {
+                continue;
+            }
+            if !crate::guard::charge(ELEMENT, 0) {
+                break;
+            }
             dict.0.push((key, value));
         }
         dict
@@ -390,9 +466,10 @@ pub(crate) fn parse_indirect(data: &[u8], pos: usize, length: &dyn Fn(&Object) -
         start += 1;
     }
 
+    let start = start.min(data.len());
     let declared = dict.get(b"Length").and_then(length).filter(|l| *l >= 0).map(|l| l as usize);
-    let raw = match declared {
-        Some(len) if start + len <= data.len() && ends_cleanly(data, start + len) => data[start..start + len].to_vec(),
+    let (from, to) = match declared {
+        Some(len) if len <= data.len() - start && ends_cleanly(data, start + len) => (start, start + len),
         _ => {
             let end = find(data, start, b"endstream").unwrap_or(data.len());
             let mut end_trim = end;
@@ -402,9 +479,14 @@ pub(crate) fn parse_indirect(data: &[u8], pos: usize, length: &dyn Fn(&Object) -
             if end_trim > start && data[end_trim - 1] == b'\r' {
                 end_trim -= 1;
             }
-            data[start..end_trim].to_vec()
+            (start, end_trim)
         }
     };
+    // The stream's data is copied: charge it first (Blaze patch).
+    if !crate::guard::charge((to - from) as u64, 1) {
+        return None;
+    }
+    let raw = data[from..to].to_vec();
     Some((id, Object::Stream(Stream { dict, raw })))
 }
 

@@ -34,6 +34,15 @@ pub(crate) fn is_document(source: &dyn ItemSource, item: usize) -> bool {
 }
 
 fn read(path: &Path, progress: Option<&OpenProgress>) -> io::Result<Arc<Vec<u8>>> {
+    read_until(path, progress, None)
+}
+
+/// [`read`], stopping between chunks once `cancel` is set too.
+fn read_until(
+    path: &Path,
+    progress: Option<&OpenProgress>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> io::Result<Arc<Vec<u8>>> {
     use io::Read;
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
@@ -49,7 +58,9 @@ fn read(path: &Path, progress: Option<&OpenProgress>) -> io::Result<Arc<Vec<u8>>
     }
     let mut chunk = [0; 65536];
     while bytes.len() < len as usize {
-        if progress.is_some_and(OpenProgress::is_cancelled) {
+        if progress.is_some_and(OpenProgress::is_cancelled)
+            || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+        {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let n = chunk.len().min(len as usize - bytes.len());
@@ -66,6 +77,19 @@ fn read(path: &Path, progress: Option<&OpenProgress>) -> io::Result<Arc<Vec<u8>>
 pub fn pdf_bytes(source: &dyn ItemSource, item: usize) -> io::Result<Arc<Vec<u8>>> {
     match source.path(item) {
         Some(path) => read(path, None),
+        None => source.shared_bytes(item),
+    }
+}
+
+/// [`pdf_bytes`] for the text worker: a file read stops once `cancel` is set, so a page turned
+/// away from mid-read (a large file on a slow share) doesn't hold up the next page's read.
+pub fn pdf_bytes_until(
+    source: &dyn ItemSource,
+    item: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> io::Result<Arc<Vec<u8>>> {
+    match source.path(item) {
+        Some(path) => read_until(path, None, Some(cancel)),
         None => source.shared_bytes(item),
     }
 }

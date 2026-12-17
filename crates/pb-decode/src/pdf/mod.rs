@@ -20,6 +20,8 @@ pub use info::{Labels, PageIndex};
 #[cfg(test)]
 mod tests;
 pub mod text;
+#[cfg(windows)]
+pub mod text_helper;
 
 /// Everything the object reader does with one file (`fuzz/fuzz_targets/pdf_objects.rs`).
 #[cfg(feature = "fuzz-internals")]

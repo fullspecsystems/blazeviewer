@@ -50,6 +50,10 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `acadrust-LICENSE.txt` | acadrust 0.6.9 (DWG reading) | MPL-2.0 |
 | `lopdf-LICENSE.txt` | lopdf 0.48.0 (PDF document details and decryption, Windows) | MIT |
 | `acadrust-THIRD_PARTY_NOTICES.txt` | ACadSharp (the source of acadrust's DWG code), as acadrust's notices file carries it | MIT |
+| `pdftext-LICENSE-MIT.txt` | pdftext 0.3.0, Blaze's fork (PDF text selection, Windows) | MIT (dual Apache-2.0; MIT chosen) |
+| `adobe-glyph-list-LICENSE.txt` | The Adobe Glyph List and ITC Zapf Dingbats list, compiled into pdftext | BSD-3-Clause, as each file states it |
+| `adobe-core14-afm-ReadMe.txt` | Glyph metrics from Adobe's Core 14 AFM files, compiled into pdftext: their copyright notices and Adobe's ReadMe | Adobe's AFM terms |
+| `apache-2.0.txt` | Apache PDFBox's additional glyph list, compiled into pdftext | Apache-2.0 |
 
 ## Provenance
 
@@ -60,7 +64,8 @@ vendored in the crates `Cargo.lock` pins: `libwebp-sys` 0.14.4, `jxl-sys` 0.1.12
 `rav1e`, `ravif`, `avif-serialize`, `kamadak-exif` 0.6.1, `mutate_once` 0.1.2; monstertruck's
 from its repository at the 0.4.3 release (its crates don't package one) and `step-p21` 0.1.1's
 from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md`, and lopdf 0.48.0's `LICENSE`, from the
-crates; and jpegli's
+crates; pdftext 0.3.0's `LICENSE-MIT` and `LICENSE-APACHE`, and the terms and notices its data
+files carry (`crates/pb-decode/vendor/pdftext/data`), from the crate; and jpegli's
 in `crates/pb-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`). Not fetched
 from the web, not retyped. The
 FFmpeg text was re-checked against 8.1.3's `COPYING.LGPLv2.1` when Windows moved to that pin

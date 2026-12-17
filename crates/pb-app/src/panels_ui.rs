@@ -2778,7 +2778,11 @@ fn inspector_panel(
             // The tab bar is the header (no redundant title); it rides the shared header
             // scaffold so its height/centering/close match the tree + Help.
             let tab = insp.tab;
-            let (rect, cy, controls_left, copy, close) = header_bar(ui, p, Some(copy_label(tab)));
+            // With the page's own text in its own section, the header's Copy is the rest.
+            let pdf_text =
+                matches!(&insp.snapshot, InspectorSnapshot::Text(t) if t.page_text.is_some());
+            let (rect, cy, controls_left, copy, close) =
+                header_bar(ui, p, Some(copy_label(tab, pdf_text)));
             inspector_tabs(ui, p, rect, cy, controls_left, tab, actions);
             if close {
                 actions.push(PanelAction::CloseInspector);
@@ -3316,9 +3320,11 @@ fn inspector_tabs(
     }
 }
 
-fn copy_label(tab: InspectorTab) -> &'static str {
+/// The header Copy's tooltip, as on the Mac.
+fn copy_label(tab: InspectorTab, pdf_text: bool) -> &'static str {
     match tab {
         InspectorTab::Details => "Copy details",
+        InspectorTab::Text if pdf_text => "Copy recognized text and QR codes",
         InspectorTab::Text => "Copy all text",
         InspectorTab::Describe => "Copy description",
     }
@@ -3535,10 +3541,12 @@ fn pdf_text_section(
             });
             header.body(|ui| {
                 ui.set_max_width(content_w);
+                // Not selectable: Ctrl+C never reaches a selection in the overlay, and this
+                // section's own Copy takes it all.
                 ui.add(
-                    egui::Label::new(RichText::new(text).color(p.text))
+                    egui::Label::new(RichText::new(text.as_ref()).color(p.text))
                         .wrap()
-                        .selectable(true),
+                        .selectable(false),
                 );
             });
         }
