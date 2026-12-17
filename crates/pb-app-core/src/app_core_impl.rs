@@ -1739,10 +1739,7 @@ impl AppCore {
         // *target*. Gated on the strip being visible so a parked, panel-closed session pays
         // nothing; cleared when hidden/non-fs so re-showing re-signals a fresh pull.
         if self.native_tree && self.thumbs_visible() {
-            let snap = self
-                .tree_is_fs()
-                .then(|| self.current_folder_abs())
-                .flatten();
+            let snap = self.breadcrumb_path();
             if snap != self.last_breadcrumb_snap {
                 self.last_breadcrumb_snap = snap;
                 self.emit_panels_changed();

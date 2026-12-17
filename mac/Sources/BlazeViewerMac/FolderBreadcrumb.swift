@@ -9,8 +9,8 @@
 // emulate, not the control to embed.
 //
 // The click routes through `CoreModel.openFolderPath` → the `open_tree_folder` FFI →
-// `AppCore::fs_tree_open` — the SAME folder-open the Folders tree performs, so the two surfaces
-// can't drift. It ASYNC-queues a recursive scan; broad ancestors (`/`, `/Volumes`, a volume/share
+// `AppCore::open_breadcrumb`. Clicking the PDF’s parent reselects the file.
+// Other folders open as they do in the tree. Broad ancestors (`/`, `/Volumes`, a volume/share
 // root) are shown as context but are NOT one-click scan targets (a whole-volume/SMB rescan is the
 // expensive case — see `isInteractive`).
 
@@ -60,7 +60,9 @@ struct FolderBreadcrumbView: View {
         .padding(.horizontal, sidePad)
         .frame(height: rowHeight)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Current folder: \(crumbs.last?.name ?? "")")
+        .accessibilityLabel(model.breadcrumbIsDocument
+            ? "Document: \(crumbs.last?.name ?? "")"
+            : "Current folder: \(crumbs.last?.name ?? "")")
     }
 
     // The macOS path-bar separator: a light `›` chevron between crumbs.
@@ -93,7 +95,7 @@ struct FolderBreadcrumbView: View {
     // current folder) the folder tree uses (`FolderTreePanel.icon`), for internal consistency.
     private func crumbContent(_ crumb: Crumb, isCurrent: Bool) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: isCurrent ? "folder.fill" : "folder")
+            Image(systemName: isCurrent ? (model.breadcrumbIsDocument ? "doc.fill" : "folder.fill") : "folder")
                 .font(.system(size: 11))
                 .foregroundStyle(isCurrent ? Color.accentColor : Color.panelSecondary)
             Text(crumb.name)
@@ -103,7 +105,8 @@ struct FolderBreadcrumbView: View {
                 .truncationMode(.middle)
                 .foregroundStyle(isCurrent ? Color.primary : Color.panelSecondary)
         }
-        .fixedSize()
+        .fixedSize(horizontal: !model.breadcrumbIsDocument, vertical: true)
+        .help(crumb.name)
     }
 
     // The leading overflow: nearest ancestor first, down toward the root — each with its folder
@@ -144,7 +147,9 @@ struct FolderBreadcrumbView: View {
             let w = measure(crumb.name) + (visible.isEmpty ? 0 : sepWidth)
             let hiddenRemain = i // crumbs strictly before this one
             let reserve: CGFloat = hiddenRemain > 0 ? overflowWidth + sepWidth : 0
-            if visible.isEmpty || used + w + reserve <= available {
+            // Keep the return target visible even with a long PDF filename.
+            let keepParent = model.breadcrumbIsDocument && visible.count == 1
+            if visible.isEmpty || keepParent || used + w + reserve <= available {
                 used += w
                 visible.insert(crumb, at: 0)
             } else {

@@ -17,7 +17,15 @@ with any pre-release suffix carried only by the tag.
   On Mac, annotations and filled form values may be missing from the picture.
   On Windows, PDFs with AES-256 encryption can't be opened yet.
 
+- **Select PDF text on Mac.** Drag across a line, then press `⌘C` or right-click and
+  choose Copy Text. Option-drag pans even over text. The Text tab offers the page’s
+  original text separately while it recognizes text in images and reads QR codes.
+
 ### Fixed
+
+- **Getting back from a PDF.** Previous Folder returns to the PDF in its folder.
+  On Mac, you can also click the parent folder above the page thumbnails.
+  Copy File Path now copies the full document path from any page.
 
 - **A clear message for files that can't be shown (Windows).** A damaged or unsupported file
   used to leave a blank window. A card now names the file and says why.

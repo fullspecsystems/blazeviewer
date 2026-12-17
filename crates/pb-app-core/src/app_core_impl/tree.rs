@@ -316,6 +316,34 @@ impl AppCore {
         self.source.path(item)?.parent().map(Path::to_path_buf)
     }
 
+    /// End the thumbnail path bar at the PDF itself, leaving its parent clickable.
+    /// This is separate from the Folders pane, which retains its container up row.
+    pub fn breadcrumb_path(&self) -> Option<PathBuf> {
+        if !self.native_tree {
+            return None;
+        }
+        if self.source.page(0).is_some() {
+            return self.source.container().map(Path::to_path_buf);
+        }
+        self.current_folder_abs()
+    }
+
+    pub fn open_breadcrumb(&mut self, path: PathBuf) {
+        if self.tree_is_fs() {
+            self.fs_tree_open(path);
+        } else if let Some(pdf) = self
+            .source
+            .container()
+            .filter(|_| self.source.page(0).is_some())
+        {
+            if pdf.parent() == Some(&path) {
+                self.open_parent_cmd();
+            } else if pdf != path && pdf.starts_with(&path) {
+                self.open_dir(path);
+            }
+        }
+    }
+
     /// Whether the native **Finder** tree (the resident [`FsTree`]) applies right now:
     /// the host presents the tree natively and the deck is a disk deck with a current
     /// folder. Archive/empty decks fall back to the v1 `folder_tree_panel`.

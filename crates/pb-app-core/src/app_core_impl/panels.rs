@@ -154,6 +154,12 @@ impl AppCore {
                     row("Toggle 1:1 and fit", sc(Action::ToggleOriginal)),
                     row("Zoom out / in", two(Action::ZoomOut, Action::ZoomIn)),
                     row("Pan", "\u{2190} \u{2191} \u{2193} \u{2192}".to_string()),
+                    #[cfg(target_os = "macos")]
+                    row("Select PDF text", "Drag".to_owned()),
+                    #[cfg(target_os = "macos")]
+                    row("Pan over PDF text", "⌥ Drag".to_owned()),
+                    #[cfg(target_os = "macos")]
+                    row("Copy selected PDF text", sc(Action::Copy)),
                     row(
                         "Rotate right / left",
                         two(Action::RotateCw, Action::RotateCcw),
@@ -993,6 +999,18 @@ mod tests {
         core.dispatch_action(Action::TogglePanels); // Tab again reveals
         assert!(!core.panels.hidden);
         assert!(core.info_line_visible());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn help_explains_how_to_pan_over_pdf_text() {
+        let core = test_core();
+        let help = core.help_panel();
+        assert!(help
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .any(|(label, gesture)| label.contains("Pan over PDF text") && gesture == "⌥ Drag"));
     }
 
     #[test]

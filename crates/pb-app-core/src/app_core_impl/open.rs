@@ -178,6 +178,11 @@ impl AppCore {
     /// by construction (archive folders derive from image entry names); the
     /// row's ends toast the same way. Silent no-op with nothing open.
     pub fn open_sibling_cmd(&mut self, dir: i32) {
+        // A PDF has no internal folders. Back returns to the file in its containing folder.
+        if dir < 0 && self.source.page(0).is_some() {
+            self.open_parent_cmd();
+            return;
+        }
         // Stepping to a sibling folder ends an Open-Parent (⌘↑) climb — the next ⌘↑ restarts
         // from the folder you land on, not the stale climb rung.
         self.climb_anchor = None;

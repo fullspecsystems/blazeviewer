@@ -24,6 +24,7 @@ enum SheetKind: String, Identifiable {
 final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
+    let pdfText = PDFTextInteraction()
 
     // MARK: - Dialog state (NS2) — the SwiftUI-observable model the drain mutates
 
@@ -218,11 +219,8 @@ final class CoreModel {
     private(set) var thumbScrollItem = -1
     private(set) var thumbScrollGen: UInt64 = 0
     private(set) var thumbScrollSeq: UInt64 = 0
-    /// The current photo's folder (absolute), driving the Thumbnails breadcrumb (task #129).
-    /// Empty on a non-fs/empty deck (the bar hides). Pulled in `refreshThumbs` from the core's
-    /// `tree_current_path()` — which is unconditional, so it stays fresh even while the Folders
-    /// tab is hidden (the core re-signals a `PanelsChanged` on a folder change via its per-tick
-    /// breadcrumb snapshot). See `FolderBreadcrumbView`.
+    /// Folder ancestry ends with the document itself while browsing PDF pages.
+    private(set) var breadcrumbIsDocument = false
     private(set) var breadcrumbPath = ""
     /// Per-cell NSImage cache keyed by playlist index; entries carry the store
     /// generation they were built from (pull-once, plan §8). Bounded: pruned
@@ -544,6 +542,7 @@ final class CoreModel {
 
     private func forwardFocusLost(_ why: String) {
         log("focusLost ← \(why)")
+        pdfText.end()
         core.focus_lost()
         drainEffects()
     }
@@ -726,7 +725,21 @@ final class CoreModel {
         drainEffects()
     }
 
+    func copyPDFText(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        toast(pb.setString(text, forType: .string) ? "Copied PDF text" : "Copy failed")
+    }
+
     func menuAction(_ id: String) {
+        if id == "copy", let text = pdfText.selectedText {
+            copyPDFText(text)
+            return
+        }
+        dispatchMenuAction(id)
+    }
+
+    private func dispatchMenuAction(_ id: String) {
         flushExportSizeEdit()
         if id == "fullscreen" { fullscreenHintFromMouse = true }
         core.menu_action(id)
@@ -939,6 +952,7 @@ final class CoreModel {
             return
         }
         inspectorTab = Int(core.inspector_tab())
+        if inspectorTab == 1 { pdfText.update(core, immediate: true) }
         core.inspector_refresh()
         let n = Int(core.inspector_row_count())
         var rows: [InspectorRow] = []
@@ -1151,7 +1165,7 @@ final class CoreModel {
     /// The active tab's copy tooltip / accessibility label.
     var inspectorCopyLabel: String {
         switch inspectorTab {
-        case 1: return "Copy all text"
+        case 1: return pdfText.documentText == nil ? "Copy all text" : "Copy recognized text and QR codes"
         case 2: return "Copy description"
         default: return "Copy details"
         }
@@ -1202,9 +1216,7 @@ final class CoreModel {
         kick()
     }
 
-    /// Open a folder by absolute path from the Thumbnails breadcrumb (task #129) — the SAME
-    /// folder-open the tree performs (`open_tree_folder` → `fs_tree_open`), so the surfaces
-    /// can't drift. Async: it queues a recursive scan; `kick()` pumps the drain like a nav.
+    /// Open an ancestor from Thumbnails. The parent of a PDF reselects that file.
     func openFolderPath(_ path: String) {
         core.open_tree_folder(path)
         kick()
@@ -1238,9 +1250,8 @@ final class CoreModel {
         thumbCount = Int(core.thumb_count())
         thumbCurrent = Int(core.thumb_current())
         thumbDirty = core.thumb_dirty()
-        // The breadcrumb (task #129): the current folder, only on a filesystem deck. Empty
-        // otherwise so `ThumbnailsPanelView` hides the bar (archive/empty decks have no ancestry).
-        breadcrumbPath = core.tree_uses_fs() ? core.tree_current_path().toString() : ""
+        breadcrumbPath = core.breadcrumb_path().toString()
+        breadcrumbIsDocument = !breadcrumbPath.isEmpty && !core.tree_uses_fs()
         let item = Int(core.thumb_scroll_item())
         if item >= 0 {
             thumbScrollItem = item
@@ -1486,6 +1497,11 @@ final class CoreModel {
             item.representedObject = id
             menu.addItem(item)
         }
+        if pdfText.hasSelection {
+            add("copy_pdf_text", "Copy Text")
+            menu.items.last?.keyEquivalent = "c"
+            menu.addItem(.separator())
+        }
         add("next", "Next")
         add("prev", "Previous")
         add("random", "Random")
@@ -1506,7 +1522,7 @@ final class CoreModel {
         menu.addItem(.separator())
         add("slideshow", "Start/Stop Slideshow")
         menu.addItem(.separator())
-        add("copy", "Copy Image")
+        add("copy", core.pdf_page_key().valid ? "Copy Page as Image" : "Copy Image")
         add("copy_path", "Copy File Path")
         add("copy_image_details", "Copy Image Details")
         add("copy_text", "Copy Text from Image")
@@ -1561,7 +1577,12 @@ final class CoreModel {
 
     @objc private func contextItemFired(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        menuAction(id)
+        if id == "copy_pdf_text" {
+            if let text = pdfText.selectedText { copyPDFText(text) }
+            return
+        }
+        // The explicit Copy Image menu item always copies pixels.
+        dispatchMenuAction(id)
     }
 
     /// `CoreEffect::ShowDialog` — the NS2 dialog router. About = the standard NSApplication
@@ -2229,6 +2250,8 @@ final class CoreModel {
         // Track the view transform: zoom/pan/rotation/scale-mode changes reach the video
         // layer here (they only touch the core's `view`, never a menu/effect). Cheap —
         // `relayout()` re-applies only when the placement actually changed.
+        if exportVisible { pdfText.update(core) }
+        pdfText.relayout(self)
         nativeVideo?.relayout()
         sampleBufferVideo?.relayout()
         // Keep the video container's background on the current letterbox color (theme
@@ -2763,6 +2786,7 @@ final class CoreModel {
             // Split `name (idx/n)` into a filename title + an "N of M" subtitle for the
             // unified toolbar (the empty-state "PhotoBlaze" just sets the title).
             applyWindowTitle(t)
+            pdfText.update(core)
             // SetTitle fires exactly when the displayed item changes — the right cadence
             // for the title-bar proxy icon too (hover the title bar to reveal/drag it;
             // hover-to-reveal is standard since macOS 11).

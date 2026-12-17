@@ -1,0 +1,103 @@
+import PDFKit
+
+/// One page's text and glyph positions. PDFKit stays on the worker. The view
+/// receives only values in unit coordinates, origin at the rendered top left.
+public struct PageText: Sendable {
+    public let text: String
+    private let boxes: [CGRect]
+    private let rows: [[Int]]
+    private static let bands = 64
+
+    public init?(document: PDFDocument, page index: Int) {
+        guard !document.isLocked, document.allowsCopying, index >= 0, index < document.pageCount,
+              let page = document.page(at: index) else { return nil }
+        let count = page.numberOfCharacters
+        // Pathological text layers mustn't monopolize the worker or fill the UI.
+        guard (1...65536).contains(count), let text = page.string,
+              text.utf16.count == count else { return nil }
+        let transform = page.transform(for: .cropBox)
+        let crop = page.bounds(for: .cropBox).applying(transform)
+        guard !crop.isEmpty, !crop.isInfinite else { return nil }
+        var boxes = [CGRect](repeating: .null, count: count)
+        var rows = [[Int]](repeating: [], count: Self.bands)
+        for i in 0..<count {
+            let r = page.characterBounds(at: i).applying(transform).intersection(crop)
+            guard !r.isEmpty, r.width.isFinite, r.height.isFinite else { continue }
+            let box = CGRect(x: (r.minX - crop.minX) / crop.width, y: (crop.maxY - r.maxY) / crop.height,
+                             width: r.width / crop.width, height: r.height / crop.height)
+            guard box.minX.isFinite, box.minY.isFinite else { continue }
+            boxes[i] = box
+            for band in Self.band(box.minY)...Self.band(box.maxY) { rows[band].append(i) }
+        }
+        guard rows.contains(where: { !$0.isEmpty }) else { return nil }
+        self.text = text
+        self.boxes = boxes
+        self.rows = rows
+    }
+
+    private static func band(_ y: CGFloat) -> Int {
+        Int(min(CGFloat(bands - 1), max(0, y * CGFloat(bands))))
+    }
+
+    /// Strict press hit test keeps blank paper and images available for panning.
+    public func hit(_ point: CGPoint) -> Int? {
+        rows[Self.band(point.y)].first { boxes[$0].contains(point) }
+    }
+
+    /// During a drag, allow the end to fall between lines or beyond the page.
+    public func nearest(_ point: CGPoint) -> Int {
+        if let i = hit(point) { return i }
+        var best = CGFloat.infinity
+        var index = 0
+        for (i, r) in boxes.enumerated() where !r.isNull {
+            let dx = max(0, r.minX - point.x, point.x - r.maxX)
+            let dy = max(0, r.minY - point.y, point.y - r.maxY)
+            let distance = dx * dx + dy * dy
+            if distance < best {
+                best = distance
+                index = i
+            }
+        }
+        return index
+    }
+
+    public func selection(_ a: Int, _ b: Int) -> String {
+        let string = text as NSString
+        let range = NSRange(location: min(a, b), length: abs(b - a) + 1)
+        return string.substring(with: string.rangeOfComposedCharacterSequences(for: range))
+    }
+
+    public func highlights(_ a: Int, _ b: Int) -> [CGRect] {
+        var result: [CGRect] = []
+        for box in boxes[min(a, b)...max(a, b)] where !box.isNull {
+            if let last = result.last,
+               abs(last.midY - box.midY) < max(last.height, box.height) * 0.3,
+               max(box.minX - last.maxX, last.minX - box.maxX) < max(box.width, box.height) {
+                result[result.count - 1] = last.union(box)
+            } else {
+                result.append(box)
+            }
+        }
+        return result
+    }
+}
+
+/// The viewer's additional clockwise rotation, zoom and pan. Both the cursor
+/// and highlight use this transform so they agree even when the page overflows.
+public struct PagePlacement: Equatable, Sendable {
+    public let transform: CGAffineTransform
+
+    public init(rect: CGRect, turns: Int) {
+        let rotation: CGAffineTransform
+        switch turns {
+        case 1: rotation = .init(a: 0, b: 1, c: -1, d: 0, tx: 1, ty: 0)
+        case 2: rotation = .init(a: -1, b: 0, c: 0, d: -1, tx: 1, ty: 1)
+        case 3: rotation = .init(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 1)
+        default: rotation = .identity
+        }
+        transform = rotation.concatenating(.init(a: rect.width, b: 0, c: 0, d: rect.height,
+                                                tx: rect.minX, ty: rect.minY))
+    }
+
+    public func pagePoint(_ point: CGPoint) -> CGPoint { point.applying(transform.inverted()) }
+}

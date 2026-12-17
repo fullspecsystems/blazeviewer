@@ -192,6 +192,21 @@ mod native {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn core_graphics_opens_aes256_revision_six() {
+        let locked = Arc::new(include_bytes!("../../tests/fixtures/aes256-locked.pdf").to_vec());
+        let owner = Arc::new(include_bytes!("../../tests/fixtures/aes256-owner.pdf").to_vec());
+        assert_eq!(
+            Document::open(locked.clone(), None).err(),
+            Some(PdfError::Locked)
+        );
+        for (bytes, password) in [(locked, Some("blaze")), (owner, None)] {
+            let doc = Document::open(bytes, password).unwrap();
+            assert!(doc.decode(0, None).is_ok());
+        }
+    }
+
     /// Windows can't open AES-256 revision 6, not even a document that needs no password. It
     /// must not read as damage, nor as a locked note whose password prompt could never succeed.
     #[cfg(windows)]

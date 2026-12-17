@@ -129,6 +129,28 @@ struct InspectorPanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if model.inspectorTab == 1, let text = model.pdfText.documentText {
+                        HStack(alignment: .firstTextBaseline) {
+                            DisclosureGroup("PDF text") {
+                                Text(verbatim: text)
+                                    .font(.callout).fontWeight(.regular)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .font(.headline)
+                            Spacer(minLength: 4)
+                            Button { model.copyPDFText(text) } label: {
+                                Image(systemName: "doc.on.doc")
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copy PDF page text")
+                            .accessibilityLabel("Copy PDF page text")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Drag over text on the page to select it. Option-drag to pan.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("Image text and QR codes").font(.headline).padding(.top, 4)
+                    }
                     if model.inspectorRows.isEmpty {
                         Text("Nothing to show")
                             .font(.callout)

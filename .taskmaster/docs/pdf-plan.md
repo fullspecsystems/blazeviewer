@@ -19,7 +19,8 @@ Blaze shows a PDF's pages as **pictures**. It is not a PDF reader.
     and `Alt+Up` goes back to the folder.
   - The Details panel describes the document.
   - Password-protected PDFs.
-- **Out:** text selection, search, links, form filling, annotation editing, outlines as
+  - On macOS, selection and copying within the current page (added during testing).
+- **Out:** search, links, form filling, annotation editing, outlines as
   navigation, printing, PDF JavaScript. Preview, Acrobat and the browser do those.
 
 The implementation and verification record is in [Handoff](#handoff). The phases below
@@ -387,6 +388,32 @@ Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 4 is shared.
 chosen (D1).
 
 ## Handoff
+
+### Follow-up from Mac testing
+
+- **Navigation.** Previous Folder and Parent Folder land on the PDF in the containing
+  folder. The Mac Thumbnails path bar ends with the file, keeping the parent clickable.
+  Copy File Path uses the containing document. Page items still have no editable file path.
+- **Selection on Mac.** Drag over embedded text to select it. Use `⌘C` or right-click
+  and choose Copy Text. Option-drag pans even over text. Copy Page as Image still
+  captures the entire page. The Text tab offers the original page text independently
+  of full-page OCR and QR recognition, which can include some of the same words.
+- **Implementation.** PDFKit receives in-memory bytes on one serial worker after the page
+  settles or when the Text tab opens. Only the current page's string and character boxes
+  survive. Respect copy restrictions and skip missing or oversized text layers (over
+  65,536 UTF-16 units). The core's placement drives hit testing and the selection
+  highlight. Page changes clear the selection. No changes to the renderer or OCR engine.
+- **Measurements.** On a four-page mixed text and image PDF, Vision took 26.7 seconds
+  on the first request and 109–115 ms on the same page thereafter. Two new processes
+  took 223 and 255 ms for their first recognition. Fast recognition recovered only
+  22 of 144 distinct words on the first page at 72 dpi, versus 141 with accurate
+  recognition. The separate PDFKit path took 77 ms at first use. Across 20 warm
+  reads of the four pages it took 2.62/3.11/3.19 ms at p50/p95/p99, including text
+  geometry, excluding disk access and UI. This does not eliminate Vision startup.
+- **Verification.** `swift test --package-path mac/PbPDFText` covers rotation, crop,
+  hit testing, text ranges and blank pages. Core Graphics passed both AES-256
+  revision 6 fixtures from Windows. The Mac app was exercised with a synthetic
+  multipage document, including the contextual Copy Text command and both return routes.
 
 ### Implemented on 2026-12-16
 

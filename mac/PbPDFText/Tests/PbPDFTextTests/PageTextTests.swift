@@ -1,0 +1,55 @@
+import AppKit
+import PDFKit
+import XCTest
+@testable import PbPDFText
+
+final class PageTextTests: XCTestCase {
+    // Draw an actual two-page PDF with a nonzero crop origin. All test bytes stay in RAM.
+    private func document() throws -> PDFDocument {
+        let bytes = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let ctx = try XCTUnwrap(CGContext(consumer: CGDataConsumer(data: bytes)!, mediaBox: &box, nil))
+        for words in ["", "Hello world"] {
+            ctx.beginPDFPage(nil)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(
+                string: words, attributes: [.font: NSFont.systemFont(ofSize: 18)]))
+            ctx.textPosition = CGPoint(x: 60, y: 300)
+            CTLineDraw(line, ctx)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return try XCTUnwrap(PDFDocument(data: bytes as Data))
+    }
+
+    func testSelectOnlyTextOnTheDisplayedPageInEitherDirection() throws {
+        let doc = try document()
+        XCTAssertNil(PageText(document: doc, page: 0))
+        XCTAssertNil(PageText(document: doc, page: 2))
+        let layout = try XCTUnwrap(PageText(document: doc, page: 1))
+        XCTAssertEqual(layout.text, "Hello world")
+        let start = try XCTUnwrap(layout.hit(CGPoint(x: 65.0 / 300, y: 94.0 / 400)))
+        XCTAssertNil(layout.hit(CGPoint(x: 0.05, y: 0.05)))
+        XCTAssertEqual(layout.selection(start, 4), "Hello")
+        XCTAssertEqual(layout.selection(4, start), "Hello")
+        XCTAssertEqual(layout.selection(0, 10), "Hello world")
+        XCTAssertEqual(layout.highlights(0, 4).count, 1)
+        XCTAssertEqual(layout.nearest(CGPoint(x: 1, y: 0.25)), 10)
+    }
+
+    func testCroppedRotatedPageAndViewerRotationRoundTrip() throws {
+        let doc = try document()
+        let page = try XCTUnwrap(doc.page(at: 1))
+        page.setBounds(CGRect(x: 30, y: 20, width: 250, height: 350), for: .cropBox)
+        page.rotation = 90
+        let layout = try XCTUnwrap(PageText(document: doc, page: 1))
+        let first = CGPoint(x: 286.0 / 350, y: 35.0 / 250)
+        XCTAssertEqual(layout.hit(first), 0)
+        for turn in 0..<4 {
+            let view = PagePlacement(rect: CGRect(x: -85, y: 42, width: 600, height: 500), turns: turn)
+            let hit = view.pagePoint(first.applying(view.transform))
+            XCTAssertEqual(hit.x, first.x, accuracy: 0.00001)
+            XCTAssertEqual(hit.y, first.y, accuracy: 0.00001)
+            XCTAssertEqual(layout.hit(hit), 0)
+        }
+    }
+}

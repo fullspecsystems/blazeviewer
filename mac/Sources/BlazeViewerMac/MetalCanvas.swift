@@ -131,7 +131,7 @@ final class MetalCanvasNSView: NSView {
     /// pointer crossed (a window-resize edge, a SwiftUI divider) leaks over the photo until
     /// the core happens to emit a SetCursor transition.
     override func cursorUpdate(with event: NSEvent) {
-        (model?.desiredCursor ?? .arrow).set()
+        updateCanvasCursor(event)
     }
 
     /// AppKit's view coords are bottom-left-origin points; the core speaks top-left-origin
@@ -142,26 +142,57 @@ final class MetalCanvasNSView: NSView {
         return (Float(p.x * scale), Float((bounds.height - p.y) * scale))
     }
 
+    private func updateCanvasCursor(_ event: NSEvent) {
+        guard let model else { return }
+        let (x, y) = corePoint(for: event)
+        if !event.modifierFlags.contains(.option), model.desiredCursor != .pointingHand,
+           model.pdfText.hit(CGPoint(x: CGFloat(x), y: CGFloat(y)), model: model) != nil {
+            NSCursor.iBeam.set()
+        } else {
+            model.desiredCursor.set()
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let (x, y) = corePoint(for: event)
         model?.pointerMoved(x: x, y: y)
+        updateCanvasCursor(event)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let (x, y) = corePoint(for: event)
+        if let model, model.pdfText.dragging {
+            model.pdfText.drag(to: CGPoint(x: CGFloat(x), y: CGFloat(y)), model: model)
+            NSCursor.iBeam.set()
+            return
+        }
         model?.modifiersChanged(event.modifierFlags) // Shift slides a 3D model
         model?.pointerMoved(x: x, y: y)
     }
 
     override func mouseDown(with event: NSEvent) {
+        // Control-click is a secondary click on a one-button mouse or trackpad.
+        if event.modifierFlags.contains(.control), model?.pdfText.hasSelection == true {
+            rightMouseDown(with: event)
+            return
+        }
         // Track the press position first so control hit-tests see the click point.
         let (x, y) = corePoint(for: event)
         model?.modifiersChanged(event.modifierFlags)
         model?.pointerMoved(x: x, y: y)
+        if let model, model.pdfText.begin(
+            at: CGPoint(x: CGFloat(x), y: CGFloat(y)), model: model,
+            pan: event.modifierFlags.contains(.option) || model.desiredCursor == .pointingHand
+        ) { return }
         model?.mouseLeft(pressed: true)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let model, model.pdfText.dragging {
+            model.pdfText.end()
+            updateCanvasCursor(event)
+            return
+        }
         model?.mouseLeft(pressed: false)
     }
 

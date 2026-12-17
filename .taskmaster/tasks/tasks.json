@@ -1509,7 +1509,7 @@
       {
         "id": 180,
         "title": "PDF: show PDF pages as pictures (Mac first, then Windows)",
-        "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The operating system draws the page (Core Graphics on macOS, Windows.Data.Pdf on Windows) behind a small per-OS backend under a shared pb-decode/src/pdf core. Not a PDF reader: no text selection, search, forms or annotations. Plan: .taskmaster/docs/pdf-plan.md. Linux is pending a renderer choice.",
+        "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The operating system draws the page (Core Graphics on macOS, Windows.Data.Pdf on Windows) behind a small per-OS backend under a shared pb-decode/src/pdf core. Mac supports selecting text within a page. Search, forms and annotation editing remain outside scope. Plan: .taskmaster/docs/pdf-plan.md. Linux is pending a renderer choice.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -1557,12 +1557,21 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 181,
+        "title": "Keep the Blaze Viewer user guide in sync with each release",
+        "description": "Coordinate with ../blazeviewer-site. Derive a versioned reference from the action list, default shortcuts and platform support. Include gestures, modifiers, capabilities and interaction modes that have no shortcut, such as Option-drag over PDF text. Pair the reference with short task-based examples and review the prose for accuracy and readability. Check for undocumented changes in CI and publish the guide for the matching release.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-16T09:10:53.000Z",
-      "taskCount": 48,
+      "lastModified": "2026-12-17T03:13:36.821Z",
+      "taskCount": 50,
       "completedCount": 3,
       "tags": [
         "master"

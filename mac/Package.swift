@@ -27,6 +27,7 @@ let package = Package(
         // the boundary rule. A nested SwiftPM package so `cd mac/PbBreadcrumb && swift test` runs
         // its unit tests with zero native deps (the PbSeek pattern).
         .package(path: "PbBreadcrumb"),
+        .package(path: "PbPDFText"),
         // PbQuickLookPages: the Quick Look extension's pure half (task #172) — which files it
         // takes and the HTML pages for OpenSCAD source and videos; `swift test`s alone.
         .package(path: "PbQuickLookPages"),
@@ -49,6 +50,7 @@ let package = Package(
                 .product(name: "PbMacFfi", package: "PbMacFfi"),
                 .product(name: "PbSeek", package: "PbSeek"),
                 .product(name: "PbBreadcrumb", package: "PbBreadcrumb"),
+                .product(name: "PbPDFText", package: "PbPDFText"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             // A staticlib carries no framework references, so the frameworks the Rust

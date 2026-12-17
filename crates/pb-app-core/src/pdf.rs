@@ -49,12 +49,17 @@ fn read(path: &Path, progress: Option<&OpenProgress>) -> io::Result<Arc<Vec<u8>>
     Ok(Arc::new(bytes))
 }
 
-pub(crate) fn document(source: &dyn ItemSource, item: usize) -> Result<Document, DecodeError> {
-    let bytes = match source.path(item) {
+/// Read a bounded folder PDF or share the page deck's original buffer. Worker only.
+pub fn pdf_bytes(source: &dyn ItemSource, item: usize) -> io::Result<Arc<Vec<u8>>> {
+    match source.path(item) {
         Some(path) => read(path, None),
         None => source.shared_bytes(item),
     }
-    .map_err(|e| DecodeError::Corrupt(format!("Couldn’t read PDF ({e})")))?;
+}
+
+pub(crate) fn document(source: &dyn ItemSource, item: usize) -> Result<Document, DecodeError> {
+    let bytes = pdf_bytes(source, item)
+        .map_err(|e| DecodeError::Corrupt(format!("Couldn’t read PDF ({e})")))?;
     let mut doc = Document::open(bytes.clone(), None);
     if matches!(doc, Err(PdfError::Locked)) {
         if let Some(cache) = source.document_passwords().and_then(OnceLock::get) {

@@ -26,6 +26,8 @@
 #![allow(clippy::unnecessary_cast)]
 
 mod on_device;
+mod pdf_text;
+use pdf_text::PdfTextInput;
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
 
@@ -921,16 +923,17 @@ impl AppCoreHandle {
         }
     }
 
-    /// Open a folder by absolute path — the **Thumbnails breadcrumb** path bar (task #129).
-    /// This is the SAME folder-open the Folders tree performs (`fs_tree_open` → `open_dir`), so
-    /// the two surfaces can't drift. ASYNC: it only *queues* a recursive dir scan; the deck and
-    /// root change when scan batches return. Ignored on a non-fs deck (archive/empty) — the bar
-    /// isn't shown there anyway, so a stale click is a safe no-op.
+    /// Folder path, or a PDF with its containing folder still accessible.
+    fn breadcrumb_path(&self) -> String {
+        self.core
+            .breadcrumb_path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
     fn open_tree_folder(&mut self, path: &str) {
         self.core.now = Instant::now();
-        if self.core.tree_is_fs() {
-            self.core.fs_tree_open(std::path::PathBuf::from(path));
-        }
+        self.core.open_breadcrumb(path.into());
     }
 
     /// Toggle a row's expansion (the chevron) — Finder tree only; browsing, no load.
@@ -5120,8 +5123,24 @@ mod ffi {
         step_keys: u8,
     }
 
+    #[swift_bridge(swift_repr = "struct")]
+    struct PdfPageKey {
+        valid: bool,
+        generation: u64,
+        item: usize,
+        page: u32,
+    }
+
     extern "Rust" {
+        type PdfTextInput;
+        fn pdf_bytes(&mut self) -> &[u8];
+        fn pdf_password(&self) -> String;
+    }
+    extern "Rust" {
+
         type AppCoreHandle;
+        fn pdf_page_key(&self) -> PdfPageKey;
+        fn pdf_text_input(&self) -> Option<PdfTextInput>;
 
         #[swift_bridge(init)]
         fn new(width: u32, height: u32, scale: f32) -> AppCoreHandle;
@@ -5366,6 +5385,7 @@ mod ffi {
         fn tree_row_count_badge(&self, i: usize) -> i64;
         fn tree_row_has_target(&self, i: usize) -> bool;
         fn tree_current_path(&self) -> String;
+        fn breadcrumb_path(&self) -> String;
         fn tree_activate(&mut self, i: usize);
         // Open a folder by absolute path — the Thumbnails breadcrumb (task #129). Same
         // folder-open as the tree; async (queues a scan). No-op on a non-fs deck.
@@ -5834,6 +5854,30 @@ mod tests {
         let card = h.door_card();
         assert!(!card.visible);
         assert!(card.name.is_empty() && card.format.is_empty());
+    }
+
+    #[test]
+    fn pdf_text_input_is_a_snapshot_and_only_for_rendered_documents() {
+        let mut h = test_handle(800, 600, 1.0);
+        assert!(h.pdf_text_input().is_none());
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../pb-decode/tests/fixtures/pages.pdf");
+        h.core.source = std::sync::Arc::new(pb_source::FsSource::new(vec![path.clone()]));
+        h.core.displayed_item = Some(0);
+        assert!(h.pdf_text_input().is_none());
+        let source = h.core.source.as_ref();
+        let img = engine::decode_item(source, 0, None, false).unwrap();
+        h.core.current = Some(engine::meta_for(source, 0, path.parent().unwrap(), &img));
+        let mut snapshot = h.pdf_text_input().unwrap();
+        assert!(h.pdf_page_key().valid);
+        assert_eq!(h.pdf_page_key().page, 0);
+        h.core.current = None;
+        h.core.source = std::sync::Arc::new(pb_source::FsSource::new(vec![]));
+        assert!(!h.pdf_page_key().valid);
+        assert_eq!(
+            snapshot.pdf_bytes(),
+            include_bytes!("../../pb-decode/tests/fixtures/pages.pdf")
+        );
     }
 
     /// The breadcrumb FFI (task #129) queues the SAME recursive folder-scan the Folders tree

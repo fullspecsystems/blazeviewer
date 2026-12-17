@@ -55,14 +55,20 @@ impl AppCore {
 
     /// Copy the current photo's **file path** to the clipboard as text (Shift+Ctrl+C /
     /// Edit ▸ Copy File Path; ⇧⌘C on macOS). The full path for a filesystem source, or
-    /// the entry name for an archive (which has no path on disk). An explicit user
+    /// the document path for a PDF page, or the entry name for an archive. An explicit user
     /// command — never the view path. Uses the cross-platform text clipboard (arboard),
     /// separate from the image clipboard (`clipboard.rs`).
     pub fn copy_path(&mut self) {
         let Some(item) = self.displayed_item else {
             return; // empty state — nothing to copy
         };
-        let text = match self.source.path(item) {
+        // A page has no editable path. Copy the PDF's path without making pages
+        // targets for the file commands that share the reveal/delete predicate.
+        let path = self.source.path(item).or_else(|| {
+            self.source.page(item)?;
+            self.source.container()
+        });
+        let text = match path {
             Some(p) => p.to_string_lossy().into_owned(),
             None => self.source.name(item).to_string(),
         };

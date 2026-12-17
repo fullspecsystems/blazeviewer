@@ -194,6 +194,73 @@ mod tests {
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
+    fn a_pdf_page_copies_the_document_path_without_becoming_editable() {
+        let mut c = test_core();
+        let path = fixture("pages.pdf");
+        assert!(matches!(open(&mut c, &path, None), ArchiveOutcome::Opened));
+        c.displayed_item = Some(1);
+        c.dispatch_action(Action::CopyPath);
+        let copied = c.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
+                text, ..
+            }) => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(copied, path.to_str());
+        assert!(c.source.path(1).is_none());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn previous_folder_returns_to_the_document_from_any_page() {
+        let mut c = test_core();
+        let path = fixture("pages.pdf");
+        assert!(matches!(open(&mut c, &path, None), ArchiveOutcome::Opened));
+        c.settings.show_archives = false;
+        c.displayed_item = Some(2);
+        c.effects.clear();
+        c.dispatch_action(Action::PrevFolder);
+        let (roots, cursor) = queued_folder_scan(&c);
+        assert_eq!(roots, &[path.parent().unwrap()]);
+        assert!(matches!(cursor, pb_core::open::Cursor::At(p) if p == &path));
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn queued_folder_scan(c: &AppCore) -> (&[PathBuf], &pb_core::open::Cursor) {
+        c.effects
+            .iter()
+            .find_map(|e| match e {
+                contract::CoreEffect::BeginDirScan {
+                    source: pb_core::open::Source::Scan { roots, .. },
+                    cursor,
+                } => Some((roots.as_slice(), cursor)),
+                _ => None,
+            })
+            .expect("a folder scan was queued")
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn pdf_breadcrumb_includes_the_file_and_opens_its_ancestors() {
+        let mut c = test_core();
+        c.native_tree = true;
+        let path = fixture("pages.pdf");
+        assert!(matches!(open(&mut c, &path, None), ArchiveOutcome::Opened));
+        c.displayed_item = Some(1);
+        assert!(!c.tree_is_fs(), "the Folders pane keeps its up row");
+        assert_eq!(c.breadcrumb_path().as_ref(), Some(&path));
+        c.effects.clear();
+        c.open_breadcrumb(path.parent().unwrap().to_owned());
+        let (_, cursor) = queued_folder_scan(&c);
+        assert!(matches!(cursor, pb_core::open::Cursor::At(p) if p == &path));
+        c.effects.clear();
+        let ancestor = path.parent().unwrap().parent().unwrap().to_owned();
+        c.open_breadcrumb(ancestor.clone());
+        assert_eq!(queued_folder_scan(&c).0, &[ancestor]);
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
     fn pdf_pages_share_bytes_but_not_ink_or_identity() {
         let mut c = test_core();
         c.native_thumbs = true;
