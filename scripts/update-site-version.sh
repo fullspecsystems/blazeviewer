@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sync the version shown on https://blazeviewer.app/download with this repo's version.
 #
-# The chooser has one data-release marker. Current links always use stable URLs.
+# The chooser has one data-release marker and a block of Sparkle release notes.
 # Keep older Mac/Linux builds in the archive only when their original files exist.
 #
 # The page itself lives in a DIFFERENT repo (blazeviewer.app, deployed to Cloudflare
@@ -70,7 +70,7 @@ PAGE="$SITE_DIR/public/download/index.html"
 PAGE_REL="public/download/index.html"
 [[ -f "$PAGE" ]] || { echo "error: $PAGE not found — has the page moved?" >&2; exit 1; }
 
-# 3) Check both hooks before touching the page, including on a repeated upload.
+# 3) Check the markers before touching the page, including on a repeated upload.
 page_version() {
 	sed -n 's/.*<b data-release>\([^<]*\)<\/b>.*/\1/p' "$1"
 }
@@ -79,6 +79,14 @@ if [[ ! "$CURRENT" =~ $version_pattern ]] ||
 	[[ "$(grep -o '<b data-release>' "$PAGE" | wc -l)" -ne 1 ]] ||
 	[[ "$(grep -c '^[[:space:]]*<!-- older-builds -->[[:space:]]*$' "$PAGE")" -ne 1 ]]; then
 	echo "error: expected one <b data-release>x.y.z</b> and one <!-- older-builds --> line in $PAGE_REL" >&2
+	exit 1
+fi
+
+# Older checkouts just link to GitHub. Never rewrite a partial or duplicated block.
+notes_markers="$(sed -nE 's@^[[:space:]]*<!-- (/?release-notes) -->[[:space:]]*$@\1@p' "$PAGE")"
+if [[ "$notes_markers" != $'release-notes\n/release-notes' ]] &&
+    { [[ -n "$notes_markers" ]] || grep -Fq 'id="changelog"' "$PAGE"; }; then
+	echo "error: expected a single release-notes block in $PAGE_REL" >&2
 	exit 1
 fi
 
@@ -127,6 +135,23 @@ if [[ -s "$TMP/links" ]] && ! grep -Fq "<b>$CURRENT</b>" "$PAGE"; then
 fi
 sed -e "s|<b data-release>[^<]*</b>|<b data-release>$VERSION</b>|" \
 	-e "/<!-- older-builds -->/r $TMP/row" "$PAGE" > "$TMP/page"
+if [[ -n "$notes_markers" ]]; then
+	# Use the requested release, never [Unreleased] or whichever platform shipped last.
+	# If this host lacks Perl or the release entry is missing, keep the full changelog
+	# link and drop the old highlights rather than mislabel them with the new version.
+	if ! notes="$(bash "$REPO_ROOT/scripts/changelog-section.sh" "$VERSION" --highlights-html)"; then
+		echo "warning: no highlights for $VERSION, leaving the full changelog link" >&2
+		notes=""
+	fi
+	{
+		printf '        <h2 id="changes-title">What’s New in %s</h2>\n' "$VERSION"
+		if [[ -n "$notes" ]]; then printf '        %s\n' "$notes"; fi
+	} > "$TMP/notes"
+	sed -e "/<!-- release-notes -->/r $TMP/notes" \
+		-e '/<!-- release-notes -->/,/<!-- \/release-notes -->/{ /<!-- .*release-notes -->/!d; }' \
+		"$TMP/page" > "$TMP/with-notes"
+	mv "$TMP/with-notes" "$TMP/page"
+fi
 [[ "$(page_version "$TMP/page")" == "$VERSION" ]] || { echo "error: rewrite failed" >&2; exit 1; }
 cat "$TMP/page" > "$PAGE"
 

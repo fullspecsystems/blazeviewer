@@ -7,6 +7,17 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Highlights
+
+**PDFs on Mac and Windows.** See the first page of each PDF as you browse a folder of photos.
+Press `P` to browse the pages and `E` to save one as an image. On Mac, you can also
+drag across a passage to copy the text.
+
+**Blaze Viewer Documentation.** Open the new guides from Help or the `?` shortcuts panel.
+
+**File picker privacy.** Pin a folder and Blaze forgets the last folder you opened.
+It won’t remember another one until you unpin it.
+
 ### Added
 
 - **PDFs on Mac and Windows.** Browse first pages alongside photos, see the page count
