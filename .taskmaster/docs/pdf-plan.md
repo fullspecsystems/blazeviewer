@@ -679,8 +679,11 @@ in a folder. Encryption of the archive was never the cause: the open required a 
     (`ArchivePdf`) and the worker reads the entry from that deck, never from the path.
   - `Alt+Up`, Previous Folder and the Folders pane's up row put the archive deck back from RAM,
     with its scope, on the PDF. Nothing reopens and nothing asks again. Any other deck install
-    drops the kept deck. The Mac path bar shows nothing for these pages, as for the archive's
-    own entries.
+    drops the kept deck.
+  - The Mac path bar runs through the archive (`…/set.zip/docs/report.pdf`, owner request).
+    The PDF's own folder goes back the way it came, the archive and its other folders go back
+    to the archive deck at that folder on the PDF, and a folder on disk opens on the archive.
+    Windows has no path bar in the strip for any deck; its way up is the Folders up row.
   - Every archive source (ZIP, 7z, RAR, tar, and the scoped view, which shares its archive's)
     now has the session password slot folders had. So a proven password unlocks locked PDFs
     inside archives during prefetch, and a one-page PDF unlocks in place.
@@ -700,7 +703,8 @@ in a folder. Encryption of the archive was never the cause: the open required a 
 - **Not verified: the Mac.** Run it with a ZIP holding a multipage PDF and a locked one. `P`
   should open the pages with the Thumbnails pane, the lock card should read "Locked PDF" with
   Unlock, `⌘↑` and the Folders up row should return to the archive on the PDF, the path bar
-  should be hidden on those pages, and text selection should work on them. The Mac reads the
+  should show the archive and its folders and each crumb should go there on the PDF, and text
+  selection should work on those pages. The Mac reads the
   PDF's bytes from the core, so it should.
 - **Cross-platform debt.** Mac: behaviour above, unverified. Also check Cancel while a
   password is being checked (it now stops the open) and where Export's save panel starts

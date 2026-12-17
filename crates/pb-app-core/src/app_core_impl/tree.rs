@@ -336,10 +336,7 @@ impl AppCore {
             return None;
         }
         if self.source.page(0).is_some() {
-            // A PDF from inside an archive is in no folder on disk, like the archive's entries.
-            if self.archive_pdf_entry().is_some() {
-                return None;
-            }
+            // For a PDF from an archive this runs through it: `…/set.zip/docs/report.pdf`.
             return self.source.container().map(Path::to_path_buf);
         }
         self.current_folder_abs()
@@ -348,7 +345,13 @@ impl AppCore {
     pub fn open_breadcrumb(&mut self, path: PathBuf) {
         if self.tree_is_fs() {
             self.fs_tree_open(path);
-        } else if let Some(pdf) = self
+            return;
+        }
+        // The pages of a PDF from an archive: crumbs inside it go back to the archive deck.
+        if self.open_archive_crumb(&path) {
+            return;
+        }
+        if let Some(pdf) = self
             .source
             .container()
             .filter(|_| self.source.page(0).is_some())

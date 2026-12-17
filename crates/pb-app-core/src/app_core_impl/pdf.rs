@@ -112,6 +112,40 @@ impl AppCore {
         }
     }
 
+    /// A Mac path bar crumb in the pages of a PDF from an archive. The archive and its folders
+    /// aren't on disk, so they go back to the archive deck at that folder, on the PDF. A folder
+    /// on disk above the archive opens, landing on the archive when it's shown there. `false`
+    /// when this isn't such a deck.
+    pub(super) fn open_archive_crumb(&mut self, crumb: &Path) -> bool {
+        let Some((archive, entry)) = self.archive_pdf_entry() else {
+            return false;
+        };
+        let (archive, entry) = (archive.to_path_buf(), entry.to_owned());
+        if let Ok(inner) = crumb.strip_prefix(&archive) {
+            let prefix: Vec<_> = inner
+                .components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(part) => Some(part.to_string_lossy()),
+                    _ => None,
+                })
+                .collect();
+            let prefix = prefix.join("/");
+            self.return_to_archive();
+            if self
+                .archive_scope
+                .as_ref()
+                .is_some_and(|s| s.prefix != prefix)
+            {
+                self.rescope_archive_on(prefix, Some(&entry));
+            }
+        } else if archive.starts_with(crumb) {
+            let door =
+                (self.settings.show_archives && archive.parent() == Some(crumb)).then_some(archive);
+            self.open_dir_at(crumb.to_path_buf(), door);
+        }
+        true
+    }
+
     /// Leave the pages of a PDF opened inside an archive: put the archive deck back as it was,
     /// from RAM, on the PDF. `false` when the deck isn't such a PDF.
     pub(super) fn return_to_archive(&mut self) -> bool {
@@ -589,7 +623,11 @@ mod tests {
         assert_eq!(c.source.len(), 3);
         assert_eq!(c.source.page(2), Some(2));
         assert_eq!(c.source.container(), Some(inside.as_path()));
-        assert!(c.breadcrumb_path().is_none(), "no folder on disk to show");
+        assert_eq!(
+            c.breadcrumb_path(),
+            Some(inside.clone()),
+            "the path bar runs through it"
+        );
         // A page is part of an open document, not one to open again.
         show_entry(&mut c, "pages.pdf");
         assert_eq!(c.play_hint_kind(), 0);
@@ -845,6 +883,42 @@ mod tests {
             ArchiveOutcome::Failed(_)
         ));
         assert!(c.archive_pdf.is_none());
+    }
+
+    /// The Mac path bar runs through the archive: its folders and the archive itself go back to
+    /// the archive deck at that folder, on the PDF, and a folder on disk lands on the archive.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn the_path_bar_climbs_through_the_archive() {
+        let zip = pdf_zip("crumbs", None);
+        let mut c = test_core();
+        c.native_tree = true;
+        c.settings.show_archives = true;
+        open_zip(&mut c, &zip, None);
+        let inside = zip.join("docs").join("pages.pdf");
+        let enter = |c: &mut AppCore| {
+            show_entry(c, "docs/pages.pdf");
+            c.toggle_play_pause();
+            assert!(matches!(open(c, &inside, None), ArchiveOutcome::Opened));
+        };
+        let on_pdf = |c: &AppCore| c.playlist.current().map(|i| c.source.name(i).to_owned());
+        enter(&mut c);
+        c.open_breadcrumb(zip.join("docs"));
+        assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "docs");
+        assert_eq!(on_pdf(&c).as_deref(), Some("docs/pages.pdf"));
+
+        enter(&mut c);
+        c.open_breadcrumb(zip.clone());
+        assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "");
+        assert_eq!(on_pdf(&c).as_deref(), Some("docs/pages.pdf"));
+
+        enter(&mut c);
+        c.effects.clear();
+        c.open_breadcrumb(zip.parent().unwrap().to_owned());
+        assert!(c.effects.iter().any(|e| matches!(e,
+            contract::CoreEffect::BeginDirScan { cursor: pb_core::open::Cursor::At(p), .. }
+                if p == &zip)));
+        let _ = std::fs::remove_file(zip);
     }
 
     /// Opening anything else forgets the archive a PDF came from, and its RAM.

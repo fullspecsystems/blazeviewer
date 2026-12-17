@@ -95,6 +95,12 @@ impl AppCore {
     /// re-opened — a solid 7z's eager decode is paid once, and an unlocked
     /// encrypted archive stays unlocked. Silent no-op on a disk deck.
     pub fn rescope_archive(&mut self, prefix: String) {
+        self.rescope_archive_on(prefix, None);
+    }
+
+    /// [`rescope_archive`](Self::rescope_archive), with the cursor on entry `on` when the new
+    /// scope holds it.
+    pub(super) fn rescope_archive_on(&mut self, prefix: String, on: Option<&str>) {
         let Some(scope) = self.archive_scope.clone() else {
             return;
         };
@@ -112,7 +118,10 @@ impl AppCore {
         if source.is_empty() {
             return;
         }
-        self.rebuild_playlist(source, self.root.clone(), None, false, 0);
+        let start = on
+            .and_then(|name| (0..source.len()).find(|&i| source.name(i) == name))
+            .unwrap_or(0);
+        self.rebuild_playlist(source, self.root.clone(), None, false, start);
         self.archive_scope = Some(crate::ArchiveScope {
             full: scope.full,
             prefix,
