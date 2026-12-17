@@ -39,9 +39,40 @@ public struct PageText: Sendable {
         Int(min(CGFloat(bands - 1), max(0, y * CGFloat(bands))))
     }
 
-    /// Strict press hit test keeps blank paper and images available for panning.
+    /// Exact hit in normalized page coordinates.
     public func hit(_ point: CGPoint) -> Int? {
         rows[Self.band(point.y)].first { boxes[$0].contains(point) }
+    }
+
+    /// Both hover and mouse-down use physical canvas coordinates.
+    public func hit(_ point: CGPoint, in placement: PagePlacement, backingScale: CGFloat) -> Int? {
+        let p = placement.pagePoint(point)
+        if let exact = hit(p) { return exact }
+
+        // Match pb_app_core::pdf_text::PRESS_REACH. Keep the radius in screen
+        // points as the page zooms, and only visit bands within that radius.
+        let radius = 8 * max(1, backingScale)
+        let t = placement.transform
+        let width = hypot(t.a, t.b)
+        let height = hypot(t.c, t.d)
+        let dy = radius / height
+        guard p.y >= -dy, p.y <= 1 + dy, p.x >= -radius / width, p.x <= 1 + radius / width
+        else { return nil }
+        var best = CGFloat.infinity
+        var nearest: Int?
+        for band in Self.band(p.y - dy)...Self.band(p.y + dy) {
+            for i in rows[band] {
+                let r = boxes[i]
+                let x = max(0, r.minX - p.x, p.x - r.maxX) * width
+                let y = max(0, r.minY - p.y, p.y - r.maxY) * height
+                let distance = x * x + y * y
+                if distance <= radius * radius && distance < best {
+                    best = distance
+                    nearest = i
+                }
+            }
+        }
+        return nearest
     }
 
     /// During a drag, allow the end to fall between lines or beyond the page.

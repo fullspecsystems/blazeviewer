@@ -119,7 +119,7 @@ final class PDFTextInteraction {
 
     func hit(_ point: CGPoint, model: CoreModel) -> Int? {
         guard let layout, let place = placement(model) else { return nil }
-        return layout.hit(place.pagePoint(point))
+        return layout.hit(point, in: place, backingScale: model.canvasView?.window?.backingScaleFactor ?? 2)
     }
 
     func begin(at point: CGPoint, model: CoreModel, pan: Bool) -> Bool {

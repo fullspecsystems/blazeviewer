@@ -55,6 +55,46 @@ final class PageTextTests: XCTestCase {
         XCTAssertEqual(layout.nearest(CGPoint(x: 1, y: 0.25)), 10)
     }
 
+    func testPressNearTextFollowsScreenPointsAtEveryRotationAndScale() throws {
+        let layout = try XCTUnwrap(PageText(document: document(), page: 1))
+        let first = try XCTUnwrap(layout.highlights(0, 0).first)
+        for turn in 0..<4 {
+            for scale: CGFloat in [1, 2] {
+                for zoom: CGFloat in [0.5, 2] {
+                    let size = scale * zoom
+                    let width = 300 * size, height = 400 * size
+                    let rect = CGRect(x: -43, y: 29, width: turn % 2 == 0 ? width : height,
+                                      height: turn % 2 == 0 ? height : width)
+                    let view = PagePlacement(rect: rect, turns: turn)
+                    func press(_ dx: CGFloat, _ dy: CGFloat) -> Int? {
+                        let p = CGPoint(x: first.minX - dx * scale / width,
+                                        y: first.minY - dy * scale / height)
+                        return layout.hit(p.applying(view.transform), in: view, backingScale: scale)
+                    }
+                    XCTAssertEqual(press(7, 0), 0)
+                    XCTAssertEqual(press(0, 7), 0)
+                    XCTAssertNil(press(9, 0), "blank paper should pan")
+                    XCTAssertNil(press(0, 9))
+                    XCTAssertNil(press(6, 6), "use radial distance around the corner")
+                }
+            }
+        }
+    }
+
+    func testPressPrefersExactHitsThenNearestLetterAcrossBandBoundaries() throws {
+        let layout = try XCTUnwrap(PageText(document: document(), page: 1))
+        let view = PagePlacement(rect: CGRect(x: 0, y: 0, width: 300, height: 400), turns: 0)
+        let last = try XCTUnwrap(layout.highlights(10, 10).first).applying(view.transform)
+        let exact = CGPoint(x: last.midX, y: last.midY)
+        XCTAssertEqual(layout.hit(exact, in: view, backingScale: 1), 10)
+        let above = CGPoint(x: last.midX, y: last.minY - 7)
+        XCTAssertNil(layout.hit(view.pagePoint(above)))
+        XCTAssertEqual(layout.hit(above, in: view, backingScale: 1), 10)
+        let past = CGPoint(x: last.maxX + 20, y: last.midY)
+        XCTAssertNil(layout.hit(past, in: view, backingScale: 1))
+        XCTAssertEqual(layout.nearest(view.pagePoint(past)), 10, "drag ends can stray farther")
+    }
+
     func testCroppedRotatedPageAndViewerRotationRoundTrip() throws {
         let doc = try document()
         let page = try XCTUnwrap(doc.page(at: 1))

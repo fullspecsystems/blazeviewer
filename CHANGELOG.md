@@ -19,6 +19,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter
+  to select text. Option-drag still pans, even over text.
 - **Canceling a password check.** Cancel while an archive's password is being checked now
   stops opening it. On Windows, Esc in the main window does the same.
 - **Unlocking a large ZIP no longer freezes the window** while its password is checked.
