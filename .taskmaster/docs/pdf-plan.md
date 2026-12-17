@@ -401,8 +401,9 @@ chosen (D1).
 **Claimed work.** *Update, Gremlin 2026-12-17:* PDFs inside archives are done, reviewed by
 Codex and fixed (see "PDFs inside archives" below). The owner says Windows selection isn't
 urgent, so 182.1 hasn't started. 182.1, the Windows x64 evaluation of pdftext, is done
-(see [the results](#windows-x64-pdftext-evaluation-2026-12-17-1821)); nothing is claimed. The
-next step is the owner's choice between pdftext with the conditions there and trying PDFium.
+(see [the results](#windows-x64-pdftext-evaluation-2026-12-17-1821)). PDFium was compared and
+the owner chose pdftext. *Claimed, Gremlin 2026-12-17:* 182.2–182.4, Windows selection on a
+vendored, budgeted pdftext, with the shared selection logic in `pb-app-core`.
 *Original:* Gremlin is finishing
 PDFs inside archives. The Mac agent has
 finished the ARM64 experiment and has no outstanding edits. Once the archive work
