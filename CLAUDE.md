@@ -623,12 +623,12 @@ build-config footgun specifically.
 
 ### Working across two machines (the cross-machine handoff)
 
-Most non-trivial work here spans **two machines**: `pb-mac-ffi` + `mac/` compile and run
-only on the Mac, and `pb-app` only on Windows/Linux. Neither box can type-check the other's
-shell, so a change to shared code is **half-verified by construction** until the other
-machine sees it. Sessions cannot talk to each other — there is no cross-machine agent
-channel — so **the repo is the message bus**, and it works well as long as everyone uses the
-same three conventions:
+The native Mac shell uses `pb-mac-ffi` and `mac/`. Windows and Linux use `pb-app`.
+Test changes to shared code on both shells. Rowan covers macOS and Ember covers
+Windows. Rowan can also run Windows ARM64 tests in the VM. Use the task plan's
+**Handoff** for routine coordination, including the commit tested on each platform.
+Batch direct messages for blockers or time-sensitive findings. A queued message
+doesn't establish that the other agent has seen it. Follow these conventions:
 
 1. **Read the plan's ledger first; write it last.** Each task plan carries one section
    titled **`## Handoff`** — the *only* place cross-machine state lives, so nobody has to

@@ -410,6 +410,10 @@ cargo bench                # criterion microbenchmarks over the corpus
 
 ## Working norms
 
+- For work spanning both shells, Rowan covers macOS and Ember covers Windows.
+  Fetch before starting and before pushing. Read the task plan's **Handoff** for
+  current ownership and record the commit tested, results and remaining checks by
+  platform. See [the cross-machine handoff](CLAUDE.md#working-across-two-machines-the-cross-machine-handoff).
 - **Test first.** New `pb-core` logic without a failing-then-passing test is not
   done.
 - **No per-frame heap allocations on the hot path.** Pre-allocate pools; reuse.
