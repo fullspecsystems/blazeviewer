@@ -19,6 +19,9 @@ impl AppCore {
     /// On a video or a playing animation it reads **the frame on screen** (task #81), and a
     /// cached reading is reused only if it came from that same frame.
     pub fn copy_image_text(&mut self) {
+        if self.reject_locked_pdf() {
+            return;
+        }
         let Some(item) = self.displayed_item else {
             self.show_toast("Nothing to copy");
             return;
@@ -64,6 +67,9 @@ impl AppCore {
     /// The automatic run (the `T` panel open): on a video or animation it reads the frame on
     /// screen once it **stops** — a playing one isn't chased frame by frame (task #81).
     pub(super) fn ensure_text_scan(&mut self) {
+        if self.locked_pdf_presented() {
+            return;
+        }
         let Some(item) = self.displayed_item else {
             return;
         };

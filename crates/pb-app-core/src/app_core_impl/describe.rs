@@ -77,6 +77,9 @@ impl AppCore {
     /// it as [`contract::DialogResult::AskSubmitted`], which drives [`Self::ask_describe`].
     /// Nothing to ask about on the empty deck.
     pub fn ask_image(&mut self) {
+        if self.reject_locked_pdf() {
+            return;
+        }
         if self.displayed_item.is_none() {
             self.show_toast("Nothing to ask about");
             return;
@@ -118,6 +121,9 @@ impl AppCore {
     /// opt-in auto-describe with the panel open — waits for playback to stop: the tick
     /// checks [`frame_is_moving`](Self::frame_is_moving) before calling this.)
     pub(super) fn ensure_describe_scan(&mut self, prompt_override: Option<String>) {
+        if self.locked_pdf_presented() {
+            return;
+        }
         let Some(item) = self.displayed_item else {
             return;
         };
@@ -343,6 +349,9 @@ impl AppCore {
     /// Copy-Text-from-Image shape). A cached *error* is cleared and retried (conditions may
     /// have changed). An explicit user command; the result is RAM-only (privacy #2).
     pub fn copy_description(&mut self) {
+        if self.reject_locked_pdf() {
+            return;
+        }
         let Some(item) = self.displayed_item else {
             self.show_toast("Nothing to copy");
             return;

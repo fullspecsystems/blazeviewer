@@ -313,6 +313,11 @@ impl AppCore {
     pub fn text_panel(&self) -> TextPanel {
         let body = match self.displayed_item {
             None => TextBody::NoPhoto,
+            Some(_) if self.locked_pdf_presented() => TextBody::Ready {
+                qr: Vec::new(),
+                paragraphs: Vec::new(),
+                ocr_error: Some(self.current_decode_error()),
+            },
             Some(item) => match self.recognized_text.get(&item) {
                 Some(r) => TextBody::Ready {
                     qr: r.qr.clone(),
@@ -330,6 +335,9 @@ impl AppCore {
     pub fn describe_panel(&self) -> DescribePanel {
         let body = match self.displayed_item {
             None => DescribeBody::NoPhoto,
+            Some(_) if self.locked_pdf_presented() => {
+                DescribeBody::Error(self.current_decode_error())
+            }
             Some(item) => match self.descriptions.get(&item) {
                 Some(Ok(text)) => DescribeBody::Ready(text.clone()),
                 Some(Err(msg)) => DescribeBody::Error(msg.clone()),

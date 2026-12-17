@@ -23,6 +23,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **Locked PDFs.** Copy, Export, Text and Describe explain when a page needs
+  unlocking. Trying Copy Text from Image before unlocking no longer leaves
+  text recognition stuck after you enter the password.
+
 - **Getting back from a PDF.** Previous Folder returns to the PDF in its folder.
   On Mac, you can also click the parent folder above the page thumbnails.
   Copy File Path now copies the full document path from any page.

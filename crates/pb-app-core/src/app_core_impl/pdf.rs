@@ -23,6 +23,16 @@ impl AppCore {
                 .is_some_and(|i| pb_decode::pdf::is_pdf(self.source.name(i)))
     }
 
+    /// Commands that need pixels cannot act on a lock card. Only Open asks
+    /// for a password. In particular, don't cache a pre-unlock OCR error.
+    pub(super) fn reject_locked_pdf(&mut self) -> bool {
+        if !self.locked_pdf_presented() {
+            return false;
+        }
+        self.show_toast(&self.current_decode_error());
+        true
+    }
+
     pub(super) fn pdf_openable(&self, item: usize) -> bool {
         let actionable = match &self.current {
             Some(meta) => meta.pages.is_some_and(|n| n > 1),
@@ -455,6 +465,67 @@ mod tests {
         assert!(decode_item(deck.as_ref(), 2, None, false).is_ok());
         assert!(crate::pdf::details(deck.as_ref(), 1).is_err());
         assert!(decode_item(&folder, 0, None, false).is_err());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn locked_face() -> AppCore {
+        let mut c = test_core();
+        c.source = Arc::new(FsSource::new(vec![fixture("locked.pdf")]));
+        c.playlist = Playlist::new(1, 0);
+        let error = decode_item(c.source.as_ref(), 0, None, false).unwrap_err();
+        c.failed.insert(0);
+        c.failed_reason
+            .insert(0, crate::engine::fail_reason(&error));
+        c.present_failed(0);
+        assert!(c.locked_pdf_presented());
+        c
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn locked_pdf_explains_why_the_text_and_describe_tabs_are_idle() {
+        let mut c = locked_face();
+        c.ensure_text_scan();
+        assert!(c.text_scan.is_none());
+        assert!(matches!(c.text_panel().body, TextBody::Ready {
+            ocr_error: Some(reason), ..
+        } if reason == c.current_decode_error()));
+        c.ensure_describe_scan(None);
+        assert!(c.describe_scan.is_none() && c.descriptions.is_empty());
+        assert!(matches!(c.describe_panel().body,
+            DescribeBody::Error(reason) if reason == c.current_decode_error()));
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn locked_pdf_copy_does_not_cache_a_failed_scan_or_start_a_frame_copy() {
+        let mut c = locked_face();
+        c.copy_image_text();
+        assert!(c.text_scan.is_none());
+        c.copy_image();
+        assert!(c.frame_capture.copy.is_none());
+        assert!(c.password_archive.is_none());
+        assert!(matches!(
+            open(&mut c, &fixture("locked.pdf"), Some("blaze")),
+            ArchiveOutcome::Opened
+        ));
+        assert!(matches!(c.text_panel().body, TextBody::Scanning));
+        assert!(c.can_export());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn locked_pdf_export_explains_the_block_before_showing_a_save_dialog() {
+        let mut c = locked_face();
+        assert!(!c.can_export());
+        c.toggle_export_mode();
+        assert_eq!(
+            c.export_panel().source.unwrap().blocked,
+            Some(c.current_decode_error())
+        );
+        let locked = c.export_panel_key();
+        c.retry_recover(0);
+        assert_ne!(locked, c.export_panel_key());
     }
 
     #[cfg(any(target_os = "macos", windows))]

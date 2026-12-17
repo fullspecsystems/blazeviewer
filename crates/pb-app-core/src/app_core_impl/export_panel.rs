@@ -94,6 +94,9 @@ impl AppCore {
 
     /// Why `item` can't be exported, if it can't — the panel says it, Export… refuses.
     pub(crate) fn export_blocked(&self, item: usize) -> Option<String> {
+        if self.displayed_item == Some(item) && self.locked_pdf_presented() {
+            return Some(self.current_decode_error());
+        }
         match crate::video::item_kind(self.source.as_ref(), item) {
             crate::video::LibraryItemKind::Image => None,
             crate::video::LibraryItemKind::Video(_) => (!crate::frame_capture::CAN_CAPTURE_VIDEO)
@@ -187,7 +190,11 @@ impl AppCore {
         Some(PanelKey {
             item,
             settings: self.export.draft,
-            frame: item.filter(|_| !moving).map(|i| self.frame_key(i)),
+            // A lock card has no frame. Refresh when the same item unlocks,
+            // even before its dimensions arrive.
+            frame: item
+                .filter(|_| !moving && !self.locked_pdf_presented())
+                .map(|i| self.frame_key(i)),
             moving,
             rotation: item
                 .and_then(|i| self.rotations.get(&i).copied())

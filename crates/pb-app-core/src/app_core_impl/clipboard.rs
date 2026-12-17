@@ -21,6 +21,9 @@ impl AppCore {
     /// video's poster, whose walk can take seconds. Any in-RAM rotation override is baked
     /// into the copied pixels so the clipboard is WYSIWYG.
     pub fn copy_image(&mut self) {
+        if self.reject_locked_pdf() {
+            return;
+        }
         let Some(item) = self.displayed_item else {
             return; // empty state — nothing to copy
         };
