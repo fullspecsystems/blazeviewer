@@ -1,4 +1,4 @@
-//! Document facts are read on demand. Page labels live once per deck as ranges.
+//! Document facts and printed page labels. Only paper size varies from page to page.
 use super::{paper_size, Document, PdfDoc, PdfError};
 use chrono::{FixedOffset, Local, NaiveDate, TimeZone};
 
@@ -107,6 +107,14 @@ pub(super) fn date(raw: &str) -> Option<String> {
     Some(time.with_timezone(&Local).format(format).to_string())
 }
 
+/// Data shared by all pages of an open deck. When the label parser has
+/// already loaded the original document's object tree, keep its facts too.
+#[derive(Default)]
+pub struct PageIndex {
+    pub labels: Labels,
+    pub fields: Option<Vec<(String, String)>>,
+}
+
 #[derive(Default)]
 pub struct Labels(pub(super) Vec<Label>);
 pub(super) struct Label {
@@ -165,9 +173,23 @@ impl Labels {
 }
 
 impl Document {
-    /// The printed page labels. `password` is the one the document was opened with.
-    pub fn labels(&self, password: Option<&str>) -> Labels {
-        self.0.labels(password)
+    /// Read once on the open worker with the password used to open the file.
+    pub fn page_index(&self, password: Option<&str>) -> PageIndex {
+        self.0.page_index(password)
+    }
+
+    /// A page's geometry comes from the same bytes used for drawing. The
+    /// document fields always describe the original, even after decryption.
+    pub fn page_details(
+        &self,
+        index: u32,
+        fields: &[(String, String)],
+    ) -> Result<Vec<(String, String)>, PdfError> {
+        let (w, h) = self.0.page(index)?.size();
+        let mut rows = Vec::with_capacity(1 + fields.len());
+        rows.push(("Page size".into(), paper_size(w, h)));
+        rows.extend_from_slice(fields);
+        Ok(rows)
     }
 
     /// What the Details panel says about page `index`, or about the whole document when it is
@@ -192,8 +214,15 @@ impl Document {
             paper.push_str(" (pages vary)");
         }
         let mut rows = vec![("Page size".into(), paper)];
-        let info = self.0.info(password);
-        for (name, value) in info.fields {
+        rows.extend(self.0.info(password).rows());
+        Ok(rows)
+    }
+}
+
+impl RawInfo {
+    pub(super) fn rows(self) -> Vec<(String, String)> {
+        let mut rows = Vec::new();
+        for (name, value) in self.fields {
             let value = clean(&value);
             if value.is_empty() {
                 continue;
@@ -209,28 +238,28 @@ impl Document {
             rows.push((name.into(), value));
         }
         let mut facts = Vec::new();
-        if info.bookmarks {
+        if self.bookmarks {
             facts.push("Bookmarks".into());
         }
-        if info.forms {
+        if self.forms {
             facts.push("form fields".into());
         }
-        if info.attachments > 0 {
+        if self.attachments > 0 {
             facts.push(format!(
                 "{} attachment{}",
-                info.attachments,
-                if info.attachments == 1 { "" } else { "s" }
+                self.attachments,
+                if self.attachments == 1 { "" } else { "s" }
             ));
         }
-        if info.script {
+        if self.script {
             facts.push("JavaScript (Blaze doesn’t run it)".into());
         }
-        if info.comments {
+        if self.comments {
             facts.push("comments".into());
         }
         if !facts.is_empty() {
             rows.push(("Contains".into(), facts.join(", ")));
         }
-        Ok(rows)
+        rows
     }
 }

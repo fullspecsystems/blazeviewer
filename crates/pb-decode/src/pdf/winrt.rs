@@ -94,8 +94,8 @@ impl PdfDoc for Native {
     fn decrypted(&self) -> Option<Arc<Vec<u8>>> {
         self.decrypted.clone()
     }
-    fn labels(&self, password: Option<&str>) -> Labels {
-        objects::labels(&self.original, password)
+    fn page_index(&self, password: Option<&str>) -> PageIndex {
+        objects::page_index(&self.original, password)
     }
     fn info(&self, password: Option<&str>) -> RawInfo {
         objects::info(&self.original, password)

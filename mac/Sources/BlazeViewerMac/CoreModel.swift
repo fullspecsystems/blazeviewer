@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Observation
 import PbMacFfi
+import PbPDFText
 import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -25,6 +26,7 @@ final class CoreModel {
     /// The Rust engine. All calls happen on the main actor.
     private let core: AppCoreHandle
     let pdfText = PDFTextInteraction()
+    @ObservationIgnored private var pdfVisibility = PageTextVisibility()
 
     // MARK: - Dialog state (NS2) — the SwiftUI-observable model the drain mutates
 
@@ -952,7 +954,6 @@ final class CoreModel {
             return
         }
         inspectorTab = Int(core.inspector_tab())
-        if inspectorTab == 1 { pdfText.update(core, immediate: true) }
         core.inspector_refresh()
         let n = Int(core.inspector_row_count())
         var rows: [InspectorRow] = []
@@ -2247,10 +2248,18 @@ final class CoreModel {
             sbv.stop()
             sampleBufferVideo = nil
         }
+        // Export's rendered preview can appear or disappear without a page change.
+        // The panel may already be closed when the original becomes visible again.
+        let previewCoversPage = core.export_preview_covering()
+        let textTab = inspectorVisible && inspectorTab == 1
+        switch pdfVisibility.update(covered: previewCoversPage, textTab: textTab) {
+        case .none: break
+        case .refresh: pdfText.update(core)
+        case .immediate: pdfText.update(core, immediate: true)
+        }
         // Track the view transform: zoom/pan/rotation/scale-mode changes reach the video
         // layer here (they only touch the core's `view`, never a menu/effect). Cheap —
         // `relayout()` re-applies only when the placement actually changed.
-        if exportVisible { pdfText.update(core) }
         pdfText.relayout(self)
         nativeVideo?.relayout()
         sampleBufferVideo?.relayout()
@@ -2303,7 +2312,7 @@ final class CoreModel {
             exportNoticeVisible = noticeVis
         }
         // Export mode's preview covers a paused native video, which sits above Metal.
-        canvasView?.setVideoCovered(core.export_preview_covering())
+        canvasView?.setVideoCovered(previewCoversPage)
         // The native one-line info readout.
         let infoVis = core.info_line_visible()
         if infoVis {

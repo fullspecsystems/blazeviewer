@@ -101,8 +101,11 @@ impl PdfDoc for Native {
         }
     }
     // The document stays unlocked, so neither needs the password again.
-    fn labels(&self, _: Option<&str>) -> Labels {
-        self.read_labels()
+    fn page_index(&self, _: Option<&str>) -> PageIndex {
+        PageIndex {
+            labels: self.read_labels(),
+            fields: None, // Core Graphics reads these on demand.
+        }
     }
     fn info(&self, _: Option<&str>) -> RawInfo {
         self.read_info()

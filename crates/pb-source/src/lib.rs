@@ -93,6 +93,11 @@ pub trait ItemSource: Send + Sync {
         None
     }
 
+    /// Document-wide Details rows, if available from the page index.
+    fn document_fields(&self) -> Option<&[(String, String)]> {
+        None
+    }
+
     /// A book can share one encoded buffer across the entire decode pool.
     fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
         self.bytes(i).map(Arc::new)

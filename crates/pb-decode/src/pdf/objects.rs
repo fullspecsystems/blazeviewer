@@ -7,7 +7,7 @@
 //! decrypted at a time.
 use super::{
     info::{self, RawInfo},
-    Labels, PdfError,
+    Labels, PageIndex, PdfError,
 };
 use lopdf::{
     encryption::DecryptionError, Dictionary, Document, Error, LoadOptions, Object, ObjectId,
@@ -51,8 +51,17 @@ pub(super) fn info(bytes: &[u8], password: Option<&str>) -> RawInfo {
     .unwrap_or_default()
 }
 
-pub(super) fn labels(bytes: &[u8], password: Option<&str>) -> Labels {
-    guard(|| Ok(read_labels(&load(bytes, password, Some(skip_streams))?))).unwrap_or_default()
+/// The label pass has already parsed the original. Keep its bounded facts
+/// so changing pages with Details open never repeats that work.
+pub(super) fn page_index(bytes: &[u8], password: Option<&str>) -> PageIndex {
+    guard(|| {
+        let doc = load(bytes, password, Some(skip_streams))?;
+        Ok(PageIndex {
+            labels: read_labels(&doc),
+            fields: Some(read_info(&doc, password.is_some()).rows()),
+        })
+    })
+    .unwrap_or_default()
 }
 
 /// lopdf reports what it can't read as errors. A panic would be its bug, not the caller's.

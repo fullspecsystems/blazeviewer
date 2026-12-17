@@ -27,6 +27,13 @@ with any pre-release suffix carried only by the tag.
   unlocking. Trying Copy Text from Image before unlocking no longer leaves
   text recognition stuck after you enter the password.
 
+- **PDF details on Windows.** Turning pages with Details open now reuses the
+  document information read at open, including the original security restrictions.
+
+- **PDF text selection on Mac.** You can select text again as soon as the page
+  returns from an Export preview. Leaving the Text tab open no longer starts
+  reading the text layer of every page you skip through.
+
 - **Getting back from a PDF.** Previous Folder returns to the PDF in its folder.
   On Mac, you can also click the parent folder above the page thumbnails.
   Copy File Path now copies the full document path from any page.

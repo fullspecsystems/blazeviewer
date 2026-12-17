@@ -101,3 +101,23 @@ public struct PagePlacement: Equatable, Sendable {
 
     public func pagePoint(_ point: CGPoint) -> CGPoint { point.applying(transform.inverted()) }
 }
+
+/// Page changes normally wait for navigation to settle. Only opening the Text
+/// tab or revealing it after a preview should bypass that delay.
+public struct PageTextVisibility {
+    public enum Update { case none, refresh, immediate }
+
+    private var covered = false
+    private var textTab = false
+
+    public init() {}
+
+    public mutating func update(covered: Bool, textTab: Bool) -> Update {
+        let changed = self.covered != covered
+        let opened = !self.textTab && textTab
+        self.covered = covered
+        self.textTab = textTab
+        if !covered && textTab && (opened || changed) { return .immediate }
+        return changed ? .refresh : .none
+    }
+}

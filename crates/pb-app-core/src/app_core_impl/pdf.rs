@@ -310,6 +310,8 @@ mod tests {
             let mid = (img.height / 2 * img.width + img.width / 2) as usize * 4;
             assert!(img.pixels[mid + 1] > 200 && img.pixels[mid] < 150);
             c.displayed_item = Some(1);
+            // The 1:1 size stays the same even when the fit is only 512px.
+            assert_eq!((img.orig_width, img.orig_height), (1275, 1650));
             c.current = Some(meta_for(c.source.as_ref(), 1, &path, &img));
             assert!(c.info_line_main().unwrap().contains("Page 2 of 3"));
             assert_eq!(c.play_hint_kind(), 0);
@@ -325,6 +327,7 @@ mod tests {
             &std::sync::atomic::AtomicBool::new(false),
         )
         .unwrap();
+        assert_eq!((image.width, image.height), (1275, 1650));
         let mid = (image.height / 2 * image.width + image.width / 2) as usize * 4;
         assert!(image.pixels[mid + 1] > 200 && image.pixels[mid] < 150);
 
@@ -463,7 +466,10 @@ mod tests {
         // Pages draw from the copy, so they need no password. The file itself still does.
         c.clear_archive_passwords();
         assert!(decode_item(deck.as_ref(), 2, None, false).is_ok());
-        assert!(crate::pdf::details(deck.as_ref(), 1).is_err());
+        // A new page’s size comes from the readable copy. Its security row
+        // comes from the original at open, just like printed page labels.
+        assert!(security(deck.as_ref(), 2).starts_with("Password to open"));
+        assert!(crate::pdf::details(&folder, 0).is_err());
         assert!(decode_item(&folder, 0, None, false).is_err());
     }
 

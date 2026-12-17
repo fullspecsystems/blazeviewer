@@ -210,9 +210,7 @@ mod native {
         }
     }
 
-    #[cfg(windows)]
     const AES_LOCKED: &[u8] = include_bytes!("../../tests/fixtures/aes256-locked.pdf");
-    #[cfg(windows)]
     const AES_OWNER: &[u8] = include_bytes!("../../tests/fixtures/aes256-owner.pdf");
 
     /// Windows refuses AES-256 revision 6, even when no password is needed, so those documents
@@ -280,7 +278,7 @@ mod native {
             // The offsets no longer match, so this also covers rebuilding a damaged table.
             let bytes = plain.replace(from, to).into_bytes();
             std::thread::spawn(move || {
-                let _ = objects::labels(&bytes, None);
+                let _ = objects::page_index(&bytes, None);
                 let _ = objects::info(&bytes, None);
                 let _ = objects::decrypt(&bytes, None);
             })
@@ -296,7 +294,6 @@ mod native {
     }
 
     /// The facts come from the file as it is on disk, not from its decrypted copy.
-    #[cfg(windows)]
     #[test]
     fn security_is_the_original_documents() {
         let security = |bytes: &[u8], password| {
@@ -305,11 +302,18 @@ mod native {
             let row = rows.into_iter().find(|(k, _)| k == "Security");
             row.unwrap().1
         };
-        assert!(security(AES_LOCKED, Some("blaze")).starts_with("Password to open"));
-        assert!(!security(AES_OWNER, None).contains("Password"));
-        // Windows opens AES-128 itself. Its facts need the password all the same.
+        assert_eq!(security(AES_LOCKED, Some("blaze")), "Password to open");
+        assert_eq!(security(AES_OWNER, None), "None");
+        // AES-128 fixtures restrict copying, with and without an opening password.
         let aes128 = include_bytes!("../../tests/fixtures/locked.pdf");
-        assert!(security(aes128, Some("blaze")).starts_with("Password to open"));
+        assert_eq!(
+            security(aes128, Some("blaze")),
+            "Password to open, Copying restricted"
+        );
+        assert_eq!(
+            security(include_bytes!("../../tests/fixtures/owner.pdf"), None),
+            "Copying restricted"
+        );
     }
 }
 
@@ -368,7 +372,13 @@ fn document_metadata_and_annotation_appearances() {
     ] {
         assert!(field("Contains").contains(word), "{fields:?}");
     }
-    assert_eq!(doc.labels(None).get(0).as_deref(), Some("i"));
+    let index = doc.page_index(None);
+    assert_eq!(index.labels.get(0).as_deref(), Some("i"));
+    #[cfg(windows)]
+    assert_eq!(
+        doc.page_details(0, index.fields.as_ref().unwrap()).unwrap(),
+        fields
+    );
     let points = FitBox {
         max_width: 100,
         max_height: 60,

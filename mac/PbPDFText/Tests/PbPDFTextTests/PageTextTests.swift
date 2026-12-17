@@ -4,6 +4,25 @@ import XCTest
 @testable import PbPDFText
 
 final class PageTextTests: XCTestCase {
+    func testClosingExportRestoresSelectionEvenWhenInspectorIsClosed() {
+        var state = PageTextVisibility()
+        XCTAssertEqual(state.update(covered: false, textTab: false), .none)
+        XCTAssertEqual(state.update(covered: true, textTab: false), .refresh)
+        XCTAssertEqual(state.update(covered: true, textTab: false), .none)
+        XCTAssertEqual(state.update(covered: false, textTab: false), .refresh)
+        XCTAssertEqual(state.update(covered: false, textTab: false), .none)
+    }
+
+    func testOnlyOpeningTextSkipsTheDelayWhilePaging() {
+        var state = PageTextVisibility()
+        XCTAssertEqual(state.update(covered: false, textTab: true), .immediate)
+        XCTAssertEqual(state.update(covered: false, textTab: true), .none)
+        XCTAssertEqual(state.update(covered: true, textTab: true), .refresh)
+        XCTAssertEqual(state.update(covered: false, textTab: true), .immediate)
+        XCTAssertEqual(state.update(covered: false, textTab: false), .none)
+        XCTAssertEqual(state.update(covered: false, textTab: true), .immediate)
+    }
+
     // Draw an actual two-page PDF with a nonzero crop origin. All test bytes stay in RAM.
     private func document() throws -> PDFDocument {
         let bytes = NSMutableData()

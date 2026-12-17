@@ -71,6 +71,9 @@ pub(crate) fn details(
     item: usize,
 ) -> Result<Vec<(String, String)>, DecodeError> {
     let page = source.page(item);
+    if let (Some(index), Some(fields)) = (page, source.document_fields()) {
+        return Ok(document(source, item)?.page_details(index, fields)?);
+    }
     unlock(source, item, |bytes, password| {
         Document::open(bytes, password)?.details(page.unwrap_or(0), page.is_none(), password)
     })
@@ -102,7 +105,7 @@ struct Pages {
     bytes: Arc<Vec<u8>>,
     decrypted: Option<Arc<Vec<u8>>>,
     count: usize,
-    labels: pb_decode::pdf::Labels,
+    index: pb_decode::pdf::PageIndex,
     passwords: OnceLock<Arc<dyn DocumentPasswords>>,
 }
 impl ItemSource for Pages {
@@ -120,7 +123,10 @@ impl ItemSource for Pages {
         Some(&self.path)
     }
     fn page_label(&self, i: usize) -> Option<String> {
-        self.labels.get(self.page(i)?)
+        self.index.labels.get(self.page(i)?)
+    }
+    fn document_fields(&self) -> Option<&[(String, String)]> {
+        self.index.fields.as_deref()
     }
     fn page(&self, i: usize) -> Option<u32> {
         (i < self.count).then_some(i as u32)
@@ -195,7 +201,7 @@ pub(crate) fn open(
             bytes,
             decrypted: doc.decrypted(),
             count,
-            labels: doc.labels(winner.as_ref().map(SecretString::expose)),
+            index: doc.page_index(winner.as_ref().map(SecretString::expose)),
             passwords: Default::default(),
         };
         Ok(Resolved {

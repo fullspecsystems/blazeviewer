@@ -573,19 +573,32 @@ A 240 MB AES-256 file opens in 173 ms and peaks at 730 MB of memory, also with e
 Cost, x64 release build with the ship features: +0.79 MB for the exe (55.15 to 55.94 MB),
 +0.37 MB compressed (21.79 to 22.16 MB).
 
-**The Mac must check** (shared code changed on Windows)
+### Integration review, 2026-12-16
 
-- Everything below passes `cargo clippy` for `aarch64-apple-darwin` on the Windows machine, tests
-  included for `pb-decode` and `pb-app-core`, and `pb-mac-ffi` too. Nothing has **run** there.
-- `cg.rs` takes its Info entries and its Security wording from `info.rs`. Compare one document's
-  Details with before: a restricted one, and one with a password.
-- `PdfError` gained `Encryption` and `Display`; a damaged file's reason now reads "This PDF
-  couldn't be read." `AppCore::failure_presented` is new and unused on the Mac.
-- ~~Core Graphics opens both AES-256 fixtures.~~ Done on the Mac, with its own test.
-- `PAGE_DPI`: Copy, Export and 1:1 of a page are now 150 dpi. Look at 1:1 and an export once.
-  Text recognition gets 150 dpi too, so the Vision figures above, taken at 72 dpi, are out of
-  date: fast recognition may now be good enough.
-  `document_metadata_and_annotation_appearances` now asks for its 100 × 60 picture by fit box.
+- On Windows, the worker that reads printed labels now keeps the original's bounded
+  document fields in the same in-memory page index. Changing pages only needs the
+  current page size from the rendering copy. An open AES-256 deck can still display
+  the original security row after the password cache is cleared. Accessing the
+  original file again still requires its password. Mac document fields remain on demand.
+- In the Windows 11 ARM64 VM, the three-page `aes256-locked.pdf` fixture took
+  74.87/77.52/77.97 ms at p50/p95/p99 for a Details lookup after open, then
+  0.56/1.26/1.69 ms with the page index. Two isolated repeats measured
+  0.37/0.63/0.79 and 0.39/0.58/1.19 ms. Optimized tests timed `pdf::details`
+  directly, cycling through pages after each open, with five warmups and 40 samples.
+  This excludes display, the panel's per-page cache and the initial password check.
+- Mac and Windows tests cover AES-128 copy restrictions with and without a password,
+  AES-256 revision 6, the original Security row, and 150 dpi page capture. A Letter
+  page keeps its 1275 × 1650 original size even at a 512-pixel display fit.
+- On the Mac, the first page of the same four-page document was tested at 150 dpi.
+  Splitting the PDFKit string and Vision output into distinct lowercase alphanumeric
+  words gave 131 of 132 matches in accurate mode, 124 in fast mode. At 72 dpi the
+  same comparison gave 131 and 26. This tokenizer differs from the earlier check.
+  Ten warm Vision requests at 150 dpi took 177/188 ms at p50/p95 in accurate mode
+  and 65/75 ms in fast mode. The first accurate request took 27.2 seconds. Keep
+  accurate OCR for image text and present the PDFKit text independently.
+- A locked page no longer starts a capture or caches an OCR failure. On Mac, leaving
+  the Text tab open respects the delay while paging. Closing Export preview restores
+  the text layer even when the Inspector is closed.
 
 ### Reproducing the measurements
 

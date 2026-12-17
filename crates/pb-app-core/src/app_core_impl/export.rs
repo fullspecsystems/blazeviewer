@@ -362,6 +362,41 @@ mod tests {
         crate::export_panel::ExportSettings::default()
     }
 
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn export_an_unlocked_pdf_page_at_full_size_after_navigation() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pb-decode/tests/fixtures/aes256-locked.pdf");
+        let password = crate::SecretString::from("blaze");
+        let (deck, _) =
+            crate::pdf::open(&path, Some(&password), &[], &pb_source::OpenProgress::new());
+        let mut core = test_core();
+        core.persist_prefs = false;
+        core.remember_archive_password(&password);
+        core.install_pdf(deck.unwrap());
+        core.displayed_item = Some(1);
+        core.export_cmd(png());
+        core.displayed_item = Some(2);
+        pump_until(&mut core, |c| {
+            c.effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::ShowSavePanel { .. }))
+        });
+        let (id, _, name) = take_save_panel(&mut core).unwrap();
+        assert_eq!(name, "aes256-locked-page2.png");
+        let out = sandbox("pdf");
+        let file = out.join(name);
+        core.save_panel_resolved(id, Some(file.clone()));
+        pump_until(&mut core, |c| !c.export.busy());
+        let bytes = std::fs::read(file).unwrap();
+        std::fs::remove_dir_all(out).unwrap();
+        let image = pb_decode::decode_named_bytes("page.png", &bytes, None, false).unwrap();
+        assert_eq!((image.width, image.height), (1275, 1650));
+        // Page two is green. The cover and the page we moved to are not.
+        let mid = (image.height / 2 * image.width + image.width / 2) as usize * 4;
+        assert!(image.pixels[mid + 1] > 200 && image.pixels[mid] < 150);
+    }
+
     fn sandbox(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pb-export-core-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

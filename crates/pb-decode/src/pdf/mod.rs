@@ -15,8 +15,8 @@ mod winrt;
 use winrt::Native;
 
 mod info;
-pub use info::Labels;
 use info::RawInfo;
+pub use info::{Labels, PageIndex};
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +25,7 @@ mod tests;
 pub fn fuzz_objects(data: &[u8]) {
     for password in [None, Some("blaze")] {
         objects::info(data, password);
-        objects::labels(data, password);
+        objects::page_index(data, password);
         let _ = objects::decrypt(data, password);
     }
 }
@@ -85,8 +85,8 @@ trait PdfDoc: Sized {
     }
     /// Labels and facts are read from the original. `password` is the one it was opened with:
     /// a document doesn't keep it.
-    fn labels(&self, _password: Option<&str>) -> Labels {
-        Labels::default()
+    fn page_index(&self, _password: Option<&str>) -> PageIndex {
+        PageIndex::default()
     }
     fn info(&self, _password: Option<&str>) -> RawInfo {
         RawInfo::default()
