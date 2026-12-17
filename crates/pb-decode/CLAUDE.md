@@ -100,6 +100,10 @@ pragmatic crate choices differ from the table above and are the current baseline
   refuses, so they are decrypted in RAM and Windows opens the copy. Facts come from the original
   file, never the copy. Fuzz target: `fuzz/fuzz_targets/pdf_objects.rs`. Corpus check:
   `PB_PDF_CORPUS=<dir> cargo test --release -p pb-decode --lib pdf_corpus -- --ignored --nocapture`.
+  A page's own text, for selection on Windows (task #182), comes from `pdf/text.rs` over **our fork
+  of pdftext** in `vendor/pdftext` (VENDORED.md): budgeted per page, cancellable, sharing our
+  buffer. It is ours to change; there is no upstream to track. Corpus check:
+  `PB_PDF_TEXT_LIST=<file of paths> cargo test --release -p pb-decode --lib pdf_text_corpus -- --ignored --nocapture`.
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its

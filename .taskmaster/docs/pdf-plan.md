@@ -975,6 +975,10 @@ same fixtures, the same 896 corpus pages against the same Poppler text, and the 
   Blaze holding `Arc<[u8]>`.
 
 **Decision (owner, 2026-12-17).** No obvious advantage, so build Windows selection on pdftext.
+Later the same day: the vendored copy is Blaze's own fork from now on, with no upstream
+contributions or tracking (its author is one person with a four-day project). A rewrite was
+weighed and declined: the defects found were fixable, and the remaining gaps (embedded font
+encodings, CJK tables) cost the same in any implementation.
 Extract when the pointer moves over a settled page or the Text tab opens, never while blazing by
 keyboard. Guard hostile pages proactively, against attacks not yet seen as well as these.
 

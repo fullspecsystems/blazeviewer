@@ -1,9 +1,9 @@
 # pdftext 0.3.0, vendored with Blaze's patch
 
-Upstream: <https://crates.io/crates/pdftext/0.3.0> (<https://github.com/Ryan-Sayer/pdftext>),
-MIT or Apache-2.0. pb-decode uses it on Windows for a PDF page's own text and glyph boxes
-(task #182; the evaluation is in `.taskmaster/docs/pdf-plan.md`). The published crate is copied
-as is, apart from the changes below. Each is marked `Blaze patch` in the source.
+Forked from <https://crates.io/crates/pdftext/0.3.0> (<https://github.com/Ryan-Sayer/pdftext>),
+MIT or Apache-2.0, and now maintained here (see the end). pb-decode uses it on Windows for a PDF
+page's own text and glyph boxes (task #182; the evaluation is in `.taskmaster/docs/pdf-plan.md`).
+The changes from the published crate are below, each marked `Blaze patch` in the source.
 
 1. **A budget and a cancel flag per page** (`page.rs`: `Limits`, `Stop`,
    `Page::content_limited`). Upstream has no limit on how much work a page can take: a 2.3 KB
@@ -21,13 +21,17 @@ as is, apart from the changes below. Each is marked `Blaze patch` in the source.
 `Cargo.toml` also drops the example and test targets, whose files aren't copied, and the
 profile section, which a dependency's manifest can't set.
 
-## Upstream, and dropping this copy
+## Ours now (owner, 2026-12-17)
 
-Offer all three upstream (a pull request needs the owner's go-ahead: it posts to someone else's
-repository). Once a release has them, depend on it from crates.io and delete this directory, as
-was done for sevenz-rust2.
+This is Blaze's fork, maintained here. Upstream is one author's project, four days of commits and
+no users, so we don't track it or offer these changes back. Change this code like any other in the
+tree, and mark new changes `Blaze patch` so they stay findable. Blaze feeds it hostile files, so
+every change keeps the fuzz loop (`spikes/pdftext-probe`, and the fuzz target task #182 plans)
+clean and the `pdf_text_corpus` check unrefused.
 
-To update: copy the new release's `src/` over this one, run `python blaze_patch.py` here (it
-applies all three and fails loudly where upstream moved), and rerun pb-decode's `pdf::text`
-tests and the fuzz loop in `spikes/pdftext-probe`. `rustfmt.toml` is upstream's, kept so
-`cargo fmt --all`, which also formats local path dependencies, leaves upstream's code as it is.
+`rustfmt.toml` is upstream's, kept so `cargo fmt --all`, which also formats local path
+dependencies, leaves the code in its own style. `blaze_patch.py` reapplies the patches to a fresh
+upstream copy, should anything there ever be worth taking.
+
+If a second PDF parser on Windows (this and lopdf) ever stops being worth its attack surface, the
+replacement is a text interpreter over lopdf, not a new parser.

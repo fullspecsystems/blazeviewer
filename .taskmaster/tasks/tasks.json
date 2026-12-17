@@ -1640,6 +1640,13 @@
             "title": "Verify the release builds and update the guide",
             "description": "Run the corpus and privacy checks on Windows x64 and ARM64, including PDFs inside archives. Compare navigation and memory with extraction disabled. Record the results and update shortcuts, the website PDF guide and the changelog when the feature lands.",
             "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Own the pdftext fork: a fuzz target and a corpus regression check",
+            "description": "crates/pb-decode/vendor/pdftext is Blaze's fork now (owner, 2026-12-17). Add a cargo-fuzz target for pb_decode::pdf::text::page_text beside fuzz/fuzz_targets/pdf_objects.rs, seeded with tests/fixtures/text, so every change to the fork meets hostile bytes in the same harness as lopdf. Turn pdf_text_corpus into a regression check that records each page's agreement with Poppler and the budget's headroom, so a change that loses text or nears the budget shows up. Corpus lists stay local; record only aggregates.",
+            "status": "pending",
+            "dependencies": []
           }
         ]
       },
@@ -1745,7 +1752,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T19:21:10.000Z",
+      "lastModified": "2026-12-17T19:45:13.000Z",
       "taskCount": 55,
       "completedCount": 5,
       "tags": [
