@@ -160,6 +160,12 @@ impl AppCore {
                     row("Pan over PDF text", "⌥ Drag".to_owned()),
                     #[cfg(target_os = "macos")]
                     row("Copy selected PDF text", sc(Action::Copy)),
+                    #[cfg(windows)]
+                    row("Select PDF text", "Drag".to_owned()),
+                    #[cfg(windows)]
+                    row("Pan over PDF text", "Alt+Drag".to_owned()),
+                    #[cfg(windows)]
+                    row("Copy selected PDF text", sc(Action::Copy)),
                     row(
                         "Rotate right / left",
                         two(Action::RotateCw, Action::RotateCcw),
@@ -330,7 +336,12 @@ impl AppCore {
                 None => TextBody::Scanning,
             },
         };
-        TextPanel { body }
+        let (page_text, page_text_note) = self.pdf_page_text();
+        TextPanel {
+            body,
+            page_text,
+            page_text_note,
+        }
     }
 
     /// The Inspector ▸ Describe tab model (task #54): the semantic describe state

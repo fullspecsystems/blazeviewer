@@ -132,6 +132,8 @@ pub enum PanelAction {
     ThumbScrollDone(u64),
     CopyDetails,
     CopyText,
+    /// The Text tab's PDF section: copy the page's own text (task #182).
+    CopyPageText,
     CopyDescribe,
     Ask,
     /// A button on a [`DetailRow::Section`] heading was clicked (task #137) — run
@@ -2805,7 +2807,7 @@ fn inspector_panel(
                             InspectorSnapshot::Details(d) => {
                                 details_body(ui, p, d, content_w, actions)
                             }
-                            InspectorSnapshot::Text(t) => text_body(ui, p, t),
+                            InspectorSnapshot::Text(t) => text_body(ui, p, t, content_w, actions),
                             InspectorSnapshot::Describe(d) => {
                                 describe_body(ui, p, d, content_w, actions)
                             }
@@ -3470,7 +3472,110 @@ fn details_body(
     }
 }
 
-fn text_body(ui: &mut egui::Ui, p: &Palette, t: &TextPanel) {
+/// Tint the selected PDF text (task #182): the core's rectangles, in physical pixels, on the
+/// overlay's bottom layer, so every panel draws over them. The Mac's accent at 32%.
+pub fn pdf_text_highlights(ctx: &egui::Context, dark: bool, rects: &[[f32; 4]]) {
+    if rects.is_empty() {
+        return;
+    }
+    let ppp = ctx.pixels_per_point();
+    let a = Palette::new(dark).accent;
+    let fill = egui::Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 82);
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    for r in rects {
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(r[0] / ppp, r[1] / ppp),
+            egui::pos2(r[2] / ppp, r[3] / ppp),
+        );
+        painter.rect_filled(rect, 0.0, fill);
+    }
+}
+
+/// The Text tab's PDF section (task #182, the Mac's layout): the page's own text, folded, with
+/// Copy on its heading, then how to select it. Image text follows under its own heading.
+fn pdf_text_section(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    t: &TextPanel,
+    content_w: f32,
+    actions: &mut Vec<PanelAction>,
+) {
+    if t.page_text.is_none() && t.page_text_note.is_none() {
+        return;
+    }
+    let heading = FontId::new(14.0, FontFamily::Name(pb_ui::SEMIBOLD.into()));
+    match (&t.page_text, t.page_text_note) {
+        (Some(text), _) => {
+            let id = ui.make_persistent_id("pdf_text_section");
+            let state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                false,
+            );
+            let header = state.show_header(ui, |ui| {
+                ui.label(
+                    RichText::new("PDF text")
+                        .font(heading.clone())
+                        .color(p.text),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let copy = ui
+                        .add(
+                            egui::Label::new(RichText::new("Copy").color(p.accent))
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text("Copy PDF page text");
+                    if copy.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if copy.clicked() {
+                        actions.push(PanelAction::CopyPageText);
+                    }
+                });
+            });
+            header.body(|ui| {
+                ui.set_max_width(content_w);
+                ui.add(
+                    egui::Label::new(RichText::new(text).color(p.text))
+                        .wrap()
+                        .selectable(true),
+                );
+            });
+        }
+        // Nothing to fold away: say why under the heading.
+        (None, Some(note)) => {
+            ui.label(
+                RichText::new("PDF text")
+                    .font(heading.clone())
+                    .color(p.text),
+            );
+            ui.label(RichText::new(note).color(panel_secondary(p)));
+        }
+        (None, None) => {}
+    }
+    if t.page_text.is_some() {
+        ui.label(
+            RichText::new("Drag over text on the page to select it. Alt-drag to pan.")
+                .size(12.0)
+                .color(panel_secondary(p)),
+        );
+    }
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("Image text and QR codes")
+            .font(heading)
+            .color(p.text),
+    );
+}
+
+fn text_body(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    t: &TextPanel,
+    content_w: f32,
+    actions: &mut Vec<PanelAction>,
+) {
+    pdf_text_section(ui, p, t, content_w, actions);
     match &t.body {
         TextBody::NoPhoto => {}
         TextBody::Scanning => {

@@ -127,6 +127,8 @@ impl AppCore {
             contract::CursorKind::Pointer
         } else if self.cursor_hidden {
             contract::CursorKind::Hidden
+        } else if self.pdf_text_cursor() {
+            contract::CursorKind::Text
         } else if self.pannable() || self.live_model_ready() {
             contract::CursorKind::Grab
         } else {
@@ -557,6 +559,16 @@ impl AppCore {
     }
 
     pub fn set_dragging_at(&mut self, pressed: bool, now: Instant) {
+        // A press on a PDF page's text selects it instead of panning (#182).
+        if pressed && self.pdf_text_press() {
+            self.refresh_cursor();
+            return;
+        }
+        if !pressed && self.pdf_text.selecting {
+            self.pdf_text.selecting = false;
+            self.refresh_cursor();
+            return;
+        }
         let released = self.dragging && !pressed;
         self.dragging = pressed;
         if pressed {

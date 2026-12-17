@@ -3867,6 +3867,9 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     K::Grab => "grab",
                     K::Grabbing => "grabbing",
                     K::Pointer => "pointer",
+                    // Never produced on the Mac (it selects PDF text with PDFKit in the host);
+                    // Swift's default arm shows the arrow for it.
+                    K::Text => "text",
                 }
                 .to_string(),
             )

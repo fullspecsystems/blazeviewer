@@ -132,6 +132,10 @@ pub enum TextBody {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TextPanel {
     pub body: TextBody,
+    /// The PDF page's own text, once read (task #182, Windows): shown apart from OCR.
+    pub page_text: Option<String>,
+    /// Why a read PDF page shows none, when that's worth saying.
+    pub page_text_note: Option<&'static str>,
 }
 
 impl TextPanel {
@@ -263,6 +267,8 @@ mod tests {
                 paragraphs: vec!["First block".into(), "Second block".into()],
                 ocr_error: None,
             },
+            page_text: None,
+            page_text_note: None,
         };
         let lines = panel.lines();
         assert_eq!(lines[0], (TextPanel::TITLE.to_string(), true));
@@ -281,6 +287,8 @@ mod tests {
                 paragraphs: paras,
                 ocr_error: err.map(String::from),
             },
+            page_text: None,
+            page_text_note: None,
         };
         assert_eq!(ready(vec![], vec![], None).lines()[1].0, "No text found");
         assert_eq!(
@@ -292,10 +300,14 @@ mod tests {
         assert_eq!(qr_only.lines().len(), 2);
         let busy = TextPanel {
             body: TextBody::Scanning,
+            page_text: None,
+            page_text_note: None,
         };
         assert_eq!(busy.lines()[1].0, "Reading text…");
         let none = TextPanel {
             body: TextBody::NoPhoto,
+            page_text: None,
+            page_text_note: None,
         };
         assert_eq!(none.lines().len(), 1, "headline only on the empty deck");
     }

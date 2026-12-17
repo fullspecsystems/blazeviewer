@@ -113,6 +113,9 @@ impl AppCore {
             compare_pinned: self.compare_pin.is_some(),
             compare_pinned_here: self.compare_pin == Some(item),
             can_export: self.can_export(),
+            pdf_page: self.source.page(item).is_some()
+                || self.current.as_ref().is_some_and(|m| m.pages.is_some()),
+            has_text_selection: self.has_pdf_text_selection(),
         };
         self.effects
             .push(contract::CoreEffect::ShowContextMenu(state));

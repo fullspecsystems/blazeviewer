@@ -43,6 +43,10 @@ pub mod ids {
     pub const COPY_IMAGE_DETAILS: &str = "copy_image_details";
     /// Matches `Action::CopyImageText.id()` so the Mac host's raw-id path agrees.
     pub const COPY_IMAGE_TEXT: &str = "copy_text";
+    /// Context menu only (task #182): copy the selected PDF text.
+    pub const COPY_PDF_TEXT: &str = "copy_pdf_text";
+    /// Context menu only (task #182): copy the picture even when text is selected.
+    pub const COPY_PAGE_IMAGE: &str = "copy_page_image";
     // AI generation metadata (task #137) — ids match the corresponding `Action::*.id()`.
     pub const COPY_GEN_PROMPT: &str = "copy_gen_prompt";
     pub const COPY_GEN_DATA: &str = "copy_gen_data";
@@ -244,6 +248,10 @@ pub fn audio_track_rows(
 /// the id→action step a pure function (no `App`, no muda) makes it unit-testable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
+    /// The context menu's Copy Text: the selected PDF text (task #182).
+    CopyPdfText,
+    /// The context menu's image copy, which never copies a text selection instead.
+    CopyPageImage,
     OpenFile,
     OpenFolder,
     CancelScan,
@@ -330,6 +338,8 @@ impl MenuAction {
             MenuAction::CopyPath => Action::CopyPath,
             MenuAction::CopyImageDetails => Action::CopyImageDetails,
             MenuAction::CopyImageText => Action::CopyImageText,
+            // `App::dispatch_menu` runs these two itself; Copy is the nearest action.
+            MenuAction::CopyPdfText | MenuAction::CopyPageImage => Action::Copy,
             MenuAction::CopyGenerationPrompt => Action::CopyGenerationPrompt,
             MenuAction::CopyGenerationData => Action::CopyGenerationData,
             MenuAction::QuickSort(i) => Action::QuickSort(i),
@@ -399,6 +409,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         COPY_PATH => MenuAction::CopyPath,
         COPY_IMAGE_DETAILS => MenuAction::CopyImageDetails,
         COPY_IMAGE_TEXT => MenuAction::CopyImageText,
+        COPY_PDF_TEXT => MenuAction::CopyPdfText,
+        COPY_PAGE_IMAGE => MenuAction::CopyPageImage,
         COPY_GEN_PROMPT => MenuAction::CopyGenerationPrompt,
         COPY_GEN_DATA => MenuAction::CopyGenerationData,
         DESCRIBE => MenuAction::DescribeImage,
@@ -1561,6 +1573,10 @@ pub fn build_context_menu(
     let menu = Menu::new();
     let sep = || PredefinedMenuItem::separator();
 
+    // A PDF text selection leads (task #182, Mac parity).
+    if state.has_text_selection {
+        let _ = menu.append_items(&[&item(ids::COPY_PDF_TEXT, "Copy Text\tCtrl+C"), &sep()]);
+    }
     // Navigation.
     let _ = menu.append_items(&[
         &item(ids::NEXT, "Next"),
@@ -1592,7 +1608,15 @@ pub fn build_context_menu(
     // Clipboard group.
     let _ = menu.append_items(&[
         &sep(),
-        &item(ids::COPY, "Copy Image"),
+        // Always pixels, even with text selected (Ctrl+C prefers the selection).
+        &item(
+            ids::COPY_PAGE_IMAGE,
+            if state.pdf_page {
+                "Copy Page as Image"
+            } else {
+                "Copy Image"
+            },
+        ),
         &item(ids::COPY_PATH, "Copy File Path"),
         &item(ids::COPY_IMAGE_DETAILS, "Copy Image Details"),
         &item(ids::COPY_IMAGE_TEXT, "Copy Text from Image"),

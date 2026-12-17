@@ -97,6 +97,7 @@ pub mod mojibake;
 pub mod overlay;
 pub mod panels;
 pub mod pb_key;
+pub mod pdf_text;
 pub mod poster_select;
 pub mod prompt;
 pub mod quick_sort;

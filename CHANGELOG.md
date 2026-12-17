@@ -9,6 +9,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **Select PDF text on Windows.** Drag over a page's text to select it, then press Ctrl+C or
+  right-click and choose Copy Text. Alt-drag pans over text. The Text tab shows the page's own
+  text above the text found in the image. A page's text is read only once you move the pointer
+  over it, so flipping through documents stays as fast as before.
 - **Open PDFs inside archives.** Press `P` on a PDF in a ZIP, 7z, RAR or tar archive to page
   through it. Return to the archive with `⌘↑` on Mac or `Alt+↑` on Windows. A locked PDF asks
   for its password, and one you've already used before you quit unlocks it for you.

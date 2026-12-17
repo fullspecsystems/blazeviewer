@@ -643,6 +643,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 ],
                 ocr_error: None,
             },
+            page_text: None,
+            page_text_note: None,
         }),
         InspectorTab::Describe => InspectorSnapshot::Describe(DescribePanel {
             body: DescribeBody::Ready(

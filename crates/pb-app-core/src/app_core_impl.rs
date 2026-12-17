@@ -34,6 +34,7 @@ mod nav;
 mod open;
 mod panels;
 mod pdf;
+mod pdf_text;
 mod prefs;
 mod quick_sort;
 mod save_rotation;
@@ -316,6 +317,7 @@ impl AppCore {
             archive_passwords: Default::default(),
             pdf_pane_restore: None,
             archive_pdf: None,
+            pdf_text: Default::default(),
             pending_delete: None,
             pending_confirm_delete: None,
             info_line: false,
@@ -594,7 +596,12 @@ impl AppCore {
             Action::CompareToggle if self.export_mode_active() => self.export_flick_toggle(),
             Action::ComparePin => self.compare_pin_cmd(),
             Action::CompareToggle => self.compare_toggle_cmd(),
-            Action::Copy => self.copy_image(),
+            // A PDF text selection first (#182), else the picture.
+            Action::Copy => {
+                if !self.copy_pdf_text() {
+                    self.copy_image();
+                }
+            }
             Action::Export => self.export_enter_or_commit(),
             Action::ExportMode => self.toggle_export_mode(),
             Action::RevealLastExport => self.reveal_last_export(),
@@ -883,6 +890,7 @@ impl AppCore {
                     }
                 }
                 self.last_cursor = Some(p);
+                self.pdf_text_pointer_moved(x, y);
                 self.update_tree_hover();
                 self.refresh_cursor();
                 self.video_hover_reveal(y);
@@ -1437,6 +1445,8 @@ impl AppCore {
         self.tick_export_prefs();
         // 1. Absorb finished decodes (uploads; presents the target if it arrived).
         self.drain_results();
+        // 1''. The displayed PDF page's own text: read once someone may reach for it (#182).
+        self.tick_pdf_text(now);
         // 1'. macOS archive video (off the event loop): land a finished playback byte read
         // (→ PlayVideoBytes), then keep Swift-generated posters flowing for the displayed
         // clip + the prefetch window ahead. See .taskmaster/plans/macos-archive-video-posters.md.
@@ -1992,7 +2002,10 @@ impl AppCore {
         let detail_wake = self.vector_detail_wake(now);
         // An OpenSCAD design's watch: a short poll for its finished rebuild.
         let scad_wake = self.scad_watch_wake(now);
+        // A PDF page's text: the end of its settle, or a poll while it's read.
+        let text_wake = self.pdf_text_wake(now);
         let wake = [
+            text_wake,
             base_wake,
             self.tick_cursor(slideshow_running),
             detail_wake,

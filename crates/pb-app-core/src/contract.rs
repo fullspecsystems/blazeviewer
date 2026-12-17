@@ -84,6 +84,8 @@ pub enum CursorKind {
     Grabbing,
     /// Over a clickable affordance (e.g. the Cancel-scan chip).
     Pointer,
+    /// Over a PDF page's selectable text, or selecting it (an I-beam; task #182).
+    Text,
 }
 
 /// A scroll delta, carrying the same distinction winit's `MouseScrollDelta` does — the core needs
@@ -278,6 +280,10 @@ pub struct ContextMenuState {
     /// The displayed item can be exported (task #89, `AppCore::can_export`: a still, an
     /// archive entry, an animation — not a video or a door) → include "Export as PNG…".
     pub can_export: bool,
+    /// A PDF page is displayed: the image copy reads "Copy Page as Image" (task #182).
+    pub pdf_page: bool,
+    /// Some of the page's text is selected → "Copy Text" leads the menu (task #182).
+    pub has_text_selection: bool,
 }
 
 /// What to write to the system clipboard — the shell-neutral payload of

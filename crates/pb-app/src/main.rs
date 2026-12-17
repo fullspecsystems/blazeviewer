@@ -1109,6 +1109,7 @@ impl App {
             archive_passwords: Default::default(),
             pdf_pane_restore: None,
             archive_pdf: None,
+            pdf_text: Default::default(),
             pending_delete: None,
             pending_confirm_delete: None,
             info_line: false,
@@ -2033,8 +2034,11 @@ impl App {
                 Some(r) => (r.device(), r.queue()),
                 None => return,
             };
+            // A PDF text selection (#182), in physical pixels: tinted under every panel.
+            let text_highlights = self.core.pdf_text_highlights();
             if let Some(ov) = self.egui_overlay.as_mut() {
                 ov.run(&window, device, queue, |ctx| {
+                    panels_ui::pdf_text_highlights(ctx, frame.dark, &text_highlights);
                     panels_ui::build(ctx, &frame, &mut actions);
                     if thumbs_visible {
                         panels_ui::thumbs_panel(
@@ -2205,6 +2209,7 @@ impl App {
             A::ThumbScrollDone(gen) => self.core.thumbs.follow.programmatic_done(gen),
             A::CopyDetails => self.core.dispatch_action(Action::CopyImageDetails),
             A::CopyText => self.core.dispatch_action(Action::CopyImageText),
+            A::CopyPageText => self.core.copy_pdf_page_text(),
             A::CopyDescribe => self.core.dispatch_action(Action::CopyDescription),
             // The Describe tab's "Ask" button opens the ask-a-question dialog
             // (`DialogKind::AskImage`) — fully wired on winit (multi-line question field).
@@ -3028,7 +3033,15 @@ impl App {
     /// the menu and the keyboard share one dispatcher, so they can never drift. The
     /// id→`MenuAction` mapping is the pure, unit-tested `menu::action_for`.
     fn dispatch_menu(&mut self, action: MenuAction) {
-        self.core.dispatch_action(action.to_action());
+        match action {
+            // The context menu's PDF items (task #182): Copy Text copies the selection, and
+            // Copy Page as Image always copies pixels, selection or not (Mac parity).
+            MenuAction::CopyPdfText => {
+                self.core.copy_pdf_text();
+            }
+            MenuAction::CopyPageImage => self.core.copy_image(),
+            other => self.core.dispatch_action(other.to_action()),
+        }
     }
 
     /// Run a host command from `drain_effects`.
@@ -3804,6 +3817,8 @@ impl App {
         // other RAM caches, along with any scan still in flight.
         self.core.recognized_text.clear();
         self.core.text_scan = None;
+        // A PDF page's own text and selection (#182): RAM only, gone with the rest.
+        self.core.pdf_text.reset();
         // AI descriptions (task #44) are likewise pixel-derived — drop them + any
         // in-flight describe (privacy #2: nothing viewing-derived survives teardown).
         self.core.descriptions.clear();
@@ -4414,6 +4429,8 @@ impl ApplicationHandler for App {
                     // `super_key()` is Cmd (⌘) on macOS, the Windows key elsewhere.
                     logo: s.super_key(),
                 };
+                // Alt over PDF text pans instead of selecting: show it now (#182).
+                self.core.refresh_cursor();
                 // Holding Alt reveals the menu-bar mnemonic underlines (GTK style).
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if self.menu_nav.alt_hint != s.alt_key() {
@@ -5164,6 +5181,7 @@ fn cursor_icon(kind: contract::CursorKind) -> CursorIcon {
         contract::CursorKind::Grab => CursorIcon::Grab,
         contract::CursorKind::Grabbing => CursorIcon::Grabbing,
         contract::CursorKind::Pointer => CursorIcon::Pointer,
+        contract::CursorKind::Text => CursorIcon::Text,
     }
 }
 
