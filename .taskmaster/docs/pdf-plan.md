@@ -394,6 +394,47 @@ chosen (D1).
 
 ## Handoff
 
+### Gremlin next — Windows text selection, 2026-12-17
+
+**Claimed work.** Gremlin is finishing PDFs inside archives. The Mac agent has
+finished the ARM64 experiment and has no outstanding edits. Once the archive work
+is safe, fetch `origin/main`, integrate the [task #182 plan](#windows-pdf-text-selection-task-182)
+from `b5a0f2b5` and start with subtask **182.1** on Windows x64. Keep the archive
+fix and the selection experiment in separate commits. The page-one-only archive
+behaviour described below records the 0.8.0 baseline.
+
+**Verified.** The [ARM64 measurements](#initial-pdftext-measurements-2026-12-17)
+cover a temporary release build and synthetic extraction tests. The compressed
+increase was about 238 KiB. The main concerns are duplicating the PDF buffer and
+copying the wrong text. The repository contains the plan and results only. The
+extractor remains a candidate for evaluation in 0.8.2, with selection aimed at 0.9.x.
+
+**First checks on Gremlin.** Write failing tests for the clipboard text before
+building the overlay. Use a temporary Rust project with `pdftext = "=0.3.0"` or
+an isolated build of Blaze. Compare `page.content().letters` with the output of
+`lines()` and the text visible in the Windows rendering.
+
+1. Draw `Test document` with one space. Copying it must preserve that one space.
+   Draw three lines in each of two columns on matching baselines. Drag down the
+   left column in both directions. The clipboard must contain only its three lines.
+   Use `mac/PbPDFText/Tests/PbPDFTextTests/PageTextTests.swift` for crop, rotation
+   and drag expectations.
+2. Repeat on a later page of a PDF inside an archive. Return to the archive and
+   immediately open a different PDF at the same page number. A delayed result
+   from the first document must never supply the second one's highlights or text.
+   Test with different archive and PDF passwords. Check the original document's
+   `Permissions::COPYABLE` in `crates/pb-decode/src/pdf/objects.rs` before using decrypted
+   bytes. The formatted Security row is for display only.
+3. Measure real x64 documents with and without extraction, including a large scan.
+   Include the cost of converting `Arc<Vec<u8>>` to `Arc<[u8]>` in the memory test.
+   Record whether the buffer can be shared, how copied text compares with the
+   original, and the x64 size delta in this handoff before choosing an extractor.
+
+**Cross-platform checks still owed.** No Windows selection UI has been built or
+tested. Gremlin owns x64 verification. After shared changes land, flag them here
+for Mac and ARM64 testing, including selection after leaving an archive. Windows
+and Mac construct `AppCore` differently, so check both initialisers if adding fields.
+
 ### Follow-up from Mac testing
 
 - **Navigation.** Previous Folder and Parent Folder land on the PDF in the containing
