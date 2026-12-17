@@ -12,7 +12,8 @@ with any pre-release suffix carried only by the tag.
 - **PDFs on Mac and Windows.** Browse first pages alongside photos, see the page count
   and zoom in for a sharper view. Press `P` to open a document with page thumbnails or
   unlock it with a password. PDFs and archives can reuse a password until you quit.
-  Return to the folder with `⌘↑` on Mac or `Alt+↑` on Windows.
+  Return to the folder with `⌘↑` on Mac or `Alt+↑` on Windows. Copy File Path copies
+  the document's path from any page.
   Copy and Export turn a page into an easily readable picture, 1275 × 1650 for a Letter page.
   Details shows the page size and document information such as title and author.
   On Mac, annotations and filled form values may be missing from the picture.
@@ -30,21 +31,6 @@ with any pre-release suffix carried only by the tag.
 - **File picker privacy.** Pinning a folder clears the last folder Blaze remembered
   and stops saving folder history. If you already have a pin, Blaze clears the old
   entry on the next launch. After unpinning, Blaze remembers the next folder you open.
-
-- **Locked PDFs.** Copy, Export, Text and Describe explain when a page needs
-  unlocking. Trying Copy Text from Image before unlocking no longer leaves
-  text recognition stuck after you enter the password.
-
-- **PDF details on Windows.** Turning pages with Details open now reuses the
-  document information read at open, including the original security restrictions.
-
-- **PDF text selection on Mac.** You can select text again as soon as the page
-  returns from an Export preview. Leaving the Text tab open no longer starts
-  reading the text layer of every page you skip through.
-
-- **Getting back from a PDF.** Previous Folder returns to the PDF in its folder.
-  On Mac, you can also click the parent folder above the page thumbnails.
-  Copy File Path now copies the full document path from any page.
 
 - **A clear message for files that can't be shown (Windows).** A damaged or unsupported file
   used to leave a blank window. A card now names the file and says why.
