@@ -102,6 +102,7 @@ pub mod ids {
     /// bars answer "which track" with the flyout instead).
     pub const AUDIO_CYCLE: &str = "audio_next";
 
+    pub const DOCUMENTATION: &str = "documentation";
     pub const HELP: &str = "help";
     pub const ABOUT: &str = "about";
 }
@@ -302,6 +303,7 @@ pub enum MenuAction {
     ToggleSubtitles,
     SubtitleCycle,
     AudioCycle,
+    Documentation,
     Help,
     About,
 }
@@ -369,6 +371,7 @@ impl MenuAction {
             MenuAction::ToggleSubtitles => Action::ToggleSubtitles,
             MenuAction::SubtitleCycle => Action::SubtitleCycle,
             MenuAction::AudioCycle => Action::AudioNext,
+            MenuAction::Documentation => Action::Documentation,
             MenuAction::Help => Action::Help,
             MenuAction::About => Action::About,
         }
@@ -436,6 +439,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         TOGGLE_SUBTITLES => MenuAction::ToggleSubtitles,
         SUBTITLE_CYCLE => MenuAction::SubtitleCycle,
         AUDIO_CYCLE => MenuAction::AudioCycle,
+        DOCUMENTATION => MenuAction::Documentation,
         HELP => MenuAction::Help,
         ABOUT => MenuAction::About,
         // Quick Sort slots (task #136) are sixteen ids that would be sixteen near-identical
@@ -932,6 +936,14 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
 
     let help = Submenu::new("&Help", true);
     let _ = help.append_items(&[
+        &item(
+            ids::DOCUMENTATION,
+            &labeled(
+                keymap,
+                "Blaze Viewer Documentation ↗",
+                Action::Documentation,
+            ),
+        ),
         &item(ids::HELP, "Keyboard Shortcuts\t?"),
         &item(ids::ABOUT, &format!("About {}", pb_app_core::APP_NAME)),
     ]);
@@ -1327,6 +1339,11 @@ pub fn menu_bar_spec(keymap: &Keymap, s: &crate::contract::MenuState) -> Vec<Men
         MenuGroup {
             title: "Help",
             items: vec![
+                item(
+                    MenuAction::Documentation,
+                    &l("Blaze Viewer Documentation ↗", Action::Documentation),
+                    true,
+                ),
                 item(MenuAction::Help, "Keyboard Shortcuts\t?", true),
                 item(
                     MenuAction::About,
@@ -1893,6 +1910,10 @@ mod tests {
         assert_eq!(action_for(ids::FRAME_NEXT), Some(MenuAction::FrameNext));
         assert_eq!(action_for(ids::FRAME_PREV), Some(MenuAction::FramePrev));
         assert_eq!(action_for(ids::HELP), Some(MenuAction::Help));
+        assert_eq!(
+            action_for("documentation").unwrap().to_action().id(),
+            "documentation"
+        );
         assert_eq!(action_for(ids::ABOUT), Some(MenuAction::About));
     }
 

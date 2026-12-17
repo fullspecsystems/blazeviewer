@@ -552,14 +552,10 @@ impl AppCore {
                 .any(|&t| self.display_slot(t).is_none() && !self.failed.contains(&t))
     }
 
-    /// Dispatch a one-shot [`Action`] — the single entry point shared by the keyboard
-    /// (one-shot keys, via the keymap) and the menu (`MenuAction::to_action`). Nearly every arm
-    /// now runs here in the core (view/nav/HUD/animation, plus the scan toggles, cancel, and the
-    /// delete-confirm request — #131); the only arms still routed to the shell/host via
-    /// [`CoreEffect::ShellFlowAction`] are **Quit** (window teardown) and **ToggleToolbar** (a
-    /// winit-shell-only concept). Navigation here is a single step (what the menu wants); the
-    /// keyboard's held-to-blaze nav and continuous pan/zoom are driven by the hold loop, not this
-    /// path.
+    /// Dispatch a one-shot [`Action`] shared by the keyboard and menu. Platform
+    /// commands go through [`contract::CoreEffect::ShellFlowAction`]. Navigation
+    /// moves a single step here. The hold loop drives continuous navigation,
+    /// panning and zooming.
     pub fn dispatch_action(&mut self, action: Action) {
         // Any command moves past an export notice (task #89) — except the one that acts on it.
         if action != Action::RevealLastExport {
@@ -792,13 +788,7 @@ impl AppCore {
             // Quick Sort (task #136): file the photo into slot `i`'s folder. The press itself
             // does no I/O — see `quick_sort_to_slot`.
             Action::QuickSort(i) => self.quick_sort_to_slot(i),
-            // Host-side commands — the residue whose execution *is* a platform operation: Quit's
-            // window teardown. Routed through the one `ShellFlowAction` seam so the whole action
-            // vocabulary still dispatches here; the host runs the native op (see the effect's doc).
-            // `ToggleToolbar` (#61) also routes here: the docked toolbar is a Windows/Linux-shell
-            // concept (macOS has its native toolbar), so the shell owns flipping `show_toolbar`,
-            // persisting it, and re-reserving the photo's top inset — the core stays agnostic.
-            Action::Quit | Action::ToggleToolbar => self
+            Action::Quit | Action::Documentation | Action::ToggleToolbar => self
                 .effects
                 .push(contract::CoreEffect::ShellFlowAction(action)),
         }

@@ -20,7 +20,7 @@ use pb_app_core::panels::{
     TextPanel,
 };
 use pb_app_core::settings::InfoLineAlign;
-use pb_app_core::{fs_tree, Action, AppCore, InspectorTab, LeftTab};
+use pb_app_core::{documentation, fs_tree, Action, AppCore, InspectorTab, LeftTab};
 use pb_ui::icon::{Icon, Tone};
 use pb_ui::Palette;
 use std::collections::HashMap;
@@ -2533,6 +2533,7 @@ fn help_panel(
                     .inner_margin(egui::Margin::symmetric(18.0, 10.0))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
+                        ui.hyperlink_to("Full Documentation ↗", documentation::INDEX);
                         for section in &help.sections {
                             help_section(ui, p, section);
                         }
@@ -2791,6 +2792,9 @@ fn inspector_panel(
                     .inner_margin(egui::Margin::symmetric(16.0, 14.0))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
+                        if matches!(tab, InspectorTab::Text | InspectorTab::Describe) {
+                            ui.hyperlink_to("Text and Describe guide ↗", documentation::TEXT);
+                        }
                         match &insp.snapshot {
                             InspectorSnapshot::Details(d) => {
                                 details_body(ui, p, d, content_w, actions)
@@ -3061,6 +3065,7 @@ fn export_body(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut V
                 "Leave out camera details, dates and location. The color profile is kept.",
             );
             ui.label(RichText::new("Strip metadata").color(p.text));
+            ui.hyperlink_to("Help ↗", documentation::EXPORT_METADATA);
             if r.changed() {
                 actions.push(PanelAction::ExportStripMetadata(strip));
             }

@@ -311,7 +311,12 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
     ),
     (
         "Application",
-        &[Action::Settings, Action::About, Action::Quit],
+        &[
+            Action::Settings,
+            Action::Documentation,
+            Action::About,
+            Action::Quit,
+        ],
     ),
 ];
 
@@ -771,7 +776,8 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // Show/hide the docked windowed toolbar (#61) — View-menu only, no default key.
         (Action::ToggleToolbar, vec![]),
         one(Action::Settings, "Ctrl+,"),
-        // About is menu-only (no default key).
+        // Documentation and About have no default keys.
+        (Action::Documentation, vec![]),
         (Action::About, vec![]),
         one(Action::Quit, "Esc"),
     ];

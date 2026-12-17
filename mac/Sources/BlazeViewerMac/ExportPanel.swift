@@ -328,13 +328,16 @@ struct ExportPanelView: View {
                     }
                 }
             }
-            Toggle(
-                "Strip metadata",
-                isOn: Binding(get: { p.stripMetadata }, set: { model.exportSetStripMetadata($0) })
-            )
-            .toggleStyle(.checkbox)
-            .focused($focus, equals: .strip)
-            .help("Leave out camera details, dates and location. The color profile is kept.")
+            HStack {
+                Toggle(
+                    "Strip metadata",
+                    isOn: Binding(get: { p.stripMetadata }, set: { model.exportSetStripMetadata($0) })
+                )
+                .toggleStyle(.checkbox)
+                .focused($focus, equals: .strip)
+                .help("Leave out camera details, dates and location. The color profile is kept.")
+                GuideLink(title: "Choose which metadata to keep", destination: Documentation.exportMetadata)
+            }
             // Unchecking reveals what to keep (plan § 3.7); a category the photo lacks is
             // greyed. Location starts off every time.
             if !p.stripMetadata {

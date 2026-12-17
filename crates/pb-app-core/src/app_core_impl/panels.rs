@@ -1022,6 +1022,28 @@ mod tests {
     }
 
     #[test]
+    fn documentation_is_an_explicit_host_command_separate_from_local_help() {
+        let mut core = test_core();
+        core.native_help = true;
+        let docs = Action::from_id("documentation").expect("documentation menu command");
+        assert!(crate::keymap::Keymap::defaults()
+            .bindings_for(docs)
+            .is_empty());
+        core.dispatch_action(Action::Help);
+        assert!(core.help_panel_visible());
+        assert!(!core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::ShellFlowAction(_))));
+        core.effects.clear();
+        core.dispatch_action(docs);
+        assert!(
+            matches!(core.effects.as_slice(), [contract::CoreEffect::ShellFlowAction(a)] if *a == docs)
+        );
+        assert!(core.help_panel_visible());
+    }
+
+    #[test]
     fn native_help_suppresses_the_hud_and_signals_visibility() {
         let mut core = test_core();
         core.native_help = true;

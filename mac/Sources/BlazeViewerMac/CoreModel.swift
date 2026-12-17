@@ -2815,6 +2815,8 @@ final class CoreModel {
             log("ShellFlowAction(\"\(action)\")")
             if action == "quit" {
                 terminateNow()
+            } else if action == "documentation", !NSWorkspace.shared.open(Documentation.index) {
+                presentMessageAlert("Couldn’t open the browser.")
             }
         case .ReportError(let msg):
             // A user-facing error (bad open, refused archive, …) — a native alert.

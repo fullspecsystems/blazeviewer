@@ -691,19 +691,9 @@ pub enum CoreEffect {
     StopVideo {
         session_id: crate::video::VideoSessionId,
     },
-    /// Perform a genuinely **host-side command** — one whose execution *is* a platform
-    /// operation, not core orchestration. After the #131 inversions the residue is just two:
-    /// **Quit** (hide-window teardown, also reached from the window-close / Esc paths) and
-    /// **ToggleToolbar** (the docked toolbar is a Windows/Linux-shell concept; macOS has its
-    /// native toolbar, so the shell owns flipping/persisting `show_toolbar` + re-reserving the
-    /// photo's top inset). `AppCore::dispatch_action` routes these here so the *whole* action
-    /// vocabulary still dispatches through one core entry point; the host matches on the `Action`
-    /// and runs the native operation. Everything else has been lifted OUT into its own core arm /
-    /// effect: nav / zoom / scale / rotate / copy / info / slideshow / play / **mute** /
-    /// **save-rotation** / **undo** / **delete-to-trash** / **fullscreen** run in the core; the
-    /// **Recursive** / **ShowArchives** toggles and **CancelScan** run in the core (#131 A.1/A.2);
-    /// **DeletePermanent** emits the dedicated `ShowDeleteConfirm { name }` effect (#131 A.3); and
-    /// the dialog opens (**About** / **Settings**) go through `ShowDialog`.
+    /// Run a platform command in the host. Quit tears down the window,
+    /// Documentation opens the system browser, and ToggleToolbar changes the
+    /// docked Windows/Linux toolbar and reserves its space in the viewport.
     ShellFlowAction(Action),
     // NS-later (payload types still in the shell or other crates):
     //   UpdateDialog(DialogUpdate)        — progress ticks into an open dialog

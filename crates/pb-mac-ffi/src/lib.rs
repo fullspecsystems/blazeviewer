@@ -4767,10 +4767,30 @@ fn demux_free(ptr: usize) {
     }
 }
 
+fn documentation_links() -> ffi::DocumentationLinks {
+    use pb_app_core::documentation as docs;
+    ffi::DocumentationLinks {
+        index: docs::INDEX.into(),
+        export_metadata: docs::EXPORT_METADATA.into(),
+        file_picker: docs::FILE_PICKER.into(),
+        text: docs::TEXT.into(),
+        subtitles: docs::SUBTITLES.into(),
+    }
+}
+
 // NOTE: inside `#[swift_bridge::bridge]`, use `//` comments only — a `///` doc comment
 // becomes a `#[doc]` attribute that swift-bridge-ir's parser rejects (panics in codegen).
 #[swift_bridge::bridge]
 mod ffi {
+    #[swift_bridge(swift_repr = "struct")]
+    struct DocumentationLinks {
+        index: String,
+        export_metadata: String,
+        file_picker: String,
+        text: String,
+        subtitles: String,
+    }
+
     // The subset of `CoreEffect` bridged so far (NS1 slice 1). It grows as each effect is
     // wired to a native handler; anything not yet mapped arrives as `Other`.
     enum CoreEffectFfi {
@@ -4781,9 +4801,7 @@ mod ffi {
         SetWake(f64),
         ClearWake,
         Quit,
-        // A host-side flow command, by stable Action id — in practice only "quit"
-        // reaches Swift (recursive / cancel_scan / delete_permanent are intercepted
-        // Rust-side; delete opens the confirm via ShowDialog).
+        // A host-side command, by stable Action id ("quit" or "documentation").
         ShellFlowAction(String),
         // A user-facing error message — the host presents it natively (NSAlert).
         ReportError(String),
@@ -5141,6 +5159,8 @@ mod ffi {
         fn pdf_password(&self) -> String;
     }
     extern "Rust" {
+
+        fn documentation_links() -> DocumentationLinks;
 
         type AppCoreHandle;
         fn pdf_page_key(&self) -> PdfPageKey;
@@ -5761,6 +5781,15 @@ mod tests {
         assert!(
             progress.is_cancelled(),
             "and told to stop — a forgotten worker keeps reading the archive"
+        );
+    }
+
+    #[test]
+    fn documentation_menu_command_reaches_the_mac_host_with_no_file_open() {
+        let mut h = test_handle(1920, 1080, 2.0);
+        h.menu_action("documentation");
+        assert!(
+            matches!(drain(&mut h).as_slice(), [ffi::CoreEffectFfi::ShellFlowAction(id)] if id == "documentation")
         );
     }
 

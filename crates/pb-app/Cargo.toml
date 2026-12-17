@@ -75,6 +75,8 @@ egui-wgpu = "0.29"
 # Default features give clipboard + `links` (so the About hyperlink opens a browser);
 # the Linux wayland/x11 backends are cfg-gated out on Windows.
 egui-winit = "0.29"
+# Use the same browser launcher as egui-winit for the native Help menu.
+webbrowser = "1"
 # Block on wgpu adapter/device init for the dialog window's own GPU surface.
 pollster = "0.3"
 # Pack/unpack the f16 (Rgba16Float) HDR decode buffer when converting to 8-bit for

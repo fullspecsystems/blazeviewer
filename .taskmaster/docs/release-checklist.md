@@ -20,9 +20,8 @@ Companion docs: signing setup → `release-signing.md`; runner/box provisioning 
 
 ## 0. Pre-flight — once, on the Mac (the hub)
 
-- [ ] **Decide the version.** Current `crates/pb-app/Cargo.toml` = `0.1.1`. Bump the crate
-      version if this ships a new number. The crate version is the numeric core; a
-      `-beta.N` suffix lives **only on the git tag**, never in `Cargo.toml`.
+- [ ] **Decide the version.** Set the version in `crates/pb-app/Cargo.toml` to the
+      numeric part of the release tag. Keep any `-beta.N` suffix **only on the git tag**.
 - [ ] **Roll `CHANGELOG.md`.** Move `## [Unreleased]` → `## [<version>] - YYYY-MM-DD`,
       leave a fresh empty `[Unreleased]`, update the compare links at the bottom. Write
       **real, curated, user-facing** notes — `changelog-section.sh` reads this for release
@@ -31,6 +30,11 @@ Companion docs: signing setup → `release-signing.md`; runner/box provisioning 
       a ~7-line plain-English "what's new" for regular users. **macOS Sparkle shows *only* this**
       in the update dialog (`generate-mac-appcast.sh` extracts it; falls back to the full section
       if absent). Keep the full `Added/Changed/Fixed` detail for the curious + the GitHub release.
+- [ ] **Check the [guide and Help links](searchable-help-plan.md#1-links-and-the-08-release).**
+      Compare the guide to the candidate on each platform. Run
+      `python3 scripts/check-doc-links.py --public-dir ../blazeviewer-site/public`
+      on the generated site, then `python3 scripts/check-doc-links.py --live`
+      after deployment and before distributing the app.
 - [ ] **Commit + push to `main`.** (Fetch/merge `origin/main` first — a parallel Windows
       agent may push there too.)
 - [ ] `git status` is **clean** — `build.rs` stamps `-dirty` on *any* porcelain output,

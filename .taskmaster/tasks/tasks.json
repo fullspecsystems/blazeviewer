@@ -1561,16 +1561,47 @@
       {
         "id": 181,
         "title": "Keep the Blaze Viewer user guide in sync with each release",
-        "description": "Coordinate with ../blazeviewer-site. Derive a versioned reference from the action list, default shortcuts and platform support. Include gestures, modifiers, capabilities and interaction modes that have no shortcut, such as Option-drag over PDF text. Pair the reference with short task-based examples and review the prose for accuracy and readability. Check for undocumented changes in CI and publish the guide for the matching release.",
-        "status": "pending",
+        "description": "Coordinate with ../blazeviewer-site. Derive a versioned reference from the action list, default shortcuts and platform support. Include gestures, modifiers, capabilities and interaction modes that have no shortcut, such as Option-drag over PDF text. Pair the reference with short task-based examples and review the prose for accuracy and readability. Check for undocumented changes in CI and publish the guide for the matching release. Follow .taskmaster/docs/searchable-help-plan.md for the 0.8 links, the shared guide index and native macOS Help search.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Add Help and contextual links for 0.8",
+            "description": "Share fixed destinations across both hosts and add checks for generated and published pages.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Review and publish the 0.8 guide with the site project",
+            "description": "Compare with 0.7, verify PDF and picker changes on the release builds, and check the live URLs before distribution.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Generate the release reference and shared topic index",
+            "description": "Review coverage and aliases, validate links and action IDs, then import a versioned snapshot for offline lookup.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Add native macOS Help search",
+            "description": "Register one AppKit search handler and test ranking, privacy, cancellation, menu rebuilds and the fallback without an index.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Evaluate offline answers across platforms",
+            "description": "Reuse the topic index and live shortcut bindings in a searchable view once ranking is proven.",
+            "status": "deferred"
+          }
+        ]
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T03:13:36.821Z",
+      "lastModified": "2026-12-17T05:14:19.861Z",
       "taskCount": 50,
       "completedCount": 3,
       "tags": [

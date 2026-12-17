@@ -234,6 +234,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("Choose…") { choosePinnedFolder() }
                         .disabled(!draft.pickerFixed)
+                    GuideLink(title: "Where the file picker starts", destination: Documentation.filePicker)
                 }
                 // Sparkle auto-update (task #65) — a launch-time behavior, so it lives at the
                 // foot of Startup rather than in its own section. Written straight to Sparkle

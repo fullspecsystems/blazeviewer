@@ -552,6 +552,7 @@ final class MenuBar: NSObject {
         NSApp.windowsMenu = window.submenu
 
         let help = submenu("Help", [
+            item("documentation", "Blaze Viewer Documentation ↗"),
             item("help", "Keyboard Shortcuts"),
         ])
         main.addItem(help)

@@ -4856,6 +4856,7 @@ dependencies = [
  "ureq 3.3.0",
  "velopack",
  "walkdir",
+ "webbrowser",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "winit",

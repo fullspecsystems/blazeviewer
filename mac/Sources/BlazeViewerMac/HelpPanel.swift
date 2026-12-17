@@ -61,6 +61,8 @@ struct HelpPanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    Link("Full Documentation ↗", destination: Documentation.index)
+                        .font(.callout)
                     ForEach(sections) { section in
                         sectionView(section)
                     }

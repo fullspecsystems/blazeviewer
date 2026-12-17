@@ -3010,16 +3010,14 @@ impl App {
         self.core.dispatch_action(action.to_action());
     }
 
-    /// Execute a [`contract::CoreEffect::ShellFlowAction`] — after the #131 inversions the core
-    /// routes only **Quit** (window teardown) and **ToggleToolbar** (a winit-shell-only concept)
-    /// here; every other flow now runs in the core or arrives as a specific effect. `_ =>` is
-    /// unreachable (the core only routes that pair here) but keeps the match total. Runs from
-    /// `drain_effects`.
+    /// Run a host command from `drain_effects`.
     fn perform_flow_action(&mut self, action: Action) {
         match action {
-            // `DeletePermanent` / `Recursive` / `ShowArchives` / `CancelScan` are no longer routed
-            // here — the core runs them directly during dispatch (#131 A.1/A.2/A.3). DeletePermanent
-            // now arrives as the `ShowDeleteConfirm { name }` effect (see `drain_effects`).
+            Action::Documentation => {
+                if webbrowser::open(pb_app_core::documentation::INDEX).is_err() {
+                    self.core.show_toast("Couldn’t open the browser");
+                }
+            }
             Action::Quit => self.begin_exit(),
             // Toggle the docked windowed toolbar (#61): flip + persist the setting, then
             // re-reserve/free the photo's top inset and re-render so it appears/disappears

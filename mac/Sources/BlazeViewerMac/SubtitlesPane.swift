@@ -57,12 +57,15 @@ struct SubtitlesPane: View {
             // they show without being asked for — the way every other player does it (owner,
             // 2026-07-16). This is the escape hatch for a guaranteed-clean picture.
             Section("Behavior") {
-                Toggle(isOn: Binding(
-                    get: { forcedSubtitles },
-                    set: { forcedSubtitles = $0; model.setForcedSubtitles($0) }
-                )) {
-                    Text("Always show forced subtitles")
-                    Text("Show signs and foreign dialogue even when subtitles are off")
+                HStack {
+                    Toggle(isOn: Binding(
+                        get: { forcedSubtitles },
+                        set: { forcedSubtitles = $0; model.setForcedSubtitles($0) }
+                    )) {
+                        Text("Always show forced subtitles")
+                        Text("Show signs and foreign dialogue even when subtitles are off")
+                    }
+                    GuideLink(title: "How automatic subtitles work", destination: Documentation.subtitles)
                 }
             }
 

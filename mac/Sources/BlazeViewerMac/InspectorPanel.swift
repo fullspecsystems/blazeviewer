@@ -129,6 +129,10 @@ struct InspectorPanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if model.inspectorTab == 1 || model.inspectorTab == 2 {
+                        Link("Text and Describe guide ↗", destination: Documentation.text)
+                            .font(.callout)
+                    }
                     if model.inspectorTab == 1, let text = model.pdfText.documentText {
                         HStack(alignment: .firstTextBaseline) {
                             DisclosureGroup("PDF text") {

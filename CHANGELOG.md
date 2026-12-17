@@ -21,6 +21,10 @@ with any pre-release suffix carried only by the tag.
   choose Copy Text. Option-drag pans even over text. The Text tab offers the page’s
   original text separately while it recognizes text in images and reads QR codes.
 
+- **Blaze Viewer Documentation.** Open the online guide from Help or the `?`
+  shortcuts panel. Jump straight to the relevant section from Export, Text and
+  Describe, or the file picker and subtitle settings.
+
 ### Fixed
 
 - **File picker privacy.** Pinning a folder clears the last folder Blaze remembered

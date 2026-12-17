@@ -2664,6 +2664,10 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
                 }
             });
         }
+        ui.hyperlink_to(
+            "Where the file picker starts ↗",
+            pb_app_core::documentation::FILE_PICKER,
+        );
     });
     ui.add_space(pbui::SECTION_GAP);
 
@@ -2765,6 +2769,10 @@ fn subtitles_tab(
             // what a "forced track" is.
             Some("Show signs and foreign dialogue even when subtitles are off"),
             |ui| pbui::toggle(ui, p, &mut d.forced_subtitles),
+        );
+        ui.hyperlink_to(
+            "How automatic subtitles work ↗",
+            pb_app_core::documentation::SUBTITLES,
         );
     });
     ui.add_space(pbui::SECTION_GAP);

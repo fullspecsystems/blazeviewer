@@ -198,6 +198,7 @@ pub enum Action {
     QuickSort(u8),
     // Application.
     Settings,
+    Documentation,
     About,
     Quit,
 }
@@ -271,6 +272,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::AudioPrev,
     Action::ToggleToolbar,
     Action::Settings,
+    Action::Documentation,
     Action::About,
     Action::Quit,
 ];
@@ -425,6 +427,7 @@ impl Action {
             Action::AudioPrev => "audio_prev",
             Action::ToggleToolbar => "toggle_toolbar",
             Action::Settings => "settings",
+            Action::Documentation => "documentation",
             Action::About => "about",
             Action::Quit => "quit",
         }
@@ -534,6 +537,7 @@ impl Action {
             Action::AudioPrev => "Previous Audio Track",
             Action::ToggleToolbar => "Show toolbar",
             Action::Settings => "Settings",
+            Action::Documentation => "Open online documentation",
             Action::About => "About",
             Action::Quit => "Quit",
         }

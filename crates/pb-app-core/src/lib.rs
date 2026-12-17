@@ -63,6 +63,7 @@ pub mod decode_pool;
 pub mod delete;
 pub mod describe;
 pub mod dir_scan;
+pub mod documentation;
 pub mod engine;
 pub mod export;
 pub mod export_panel;
