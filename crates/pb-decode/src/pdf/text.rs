@@ -160,6 +160,47 @@ fn page_box(r: pdftext::Rect, crop: pdftext::Rect, rotate: i64) -> Option<[f32; 
         .then_some([x0, y0, x1, y1])
 }
 
+/// How far a letter's box reaches below and above its baseline, in ems.
+#[cfg(windows)]
+const DESCENT: f64 = 0.2;
+#[cfg(windows)]
+const ASCENT: f64 = 0.8;
+
+/// The box a pointer hits and a highlight tints, between baseline points `from` and `to` of a
+/// line drawn at `size`: one em across the baseline, as PDF viewers draw a line, instead of the
+/// glyph's ink, which leaves an "e" half the height of a "P" and gaps between letters. `None`
+/// with no length along the baseline.
+#[cfg(windows)]
+fn band(from: pdftext::Point, to: pdftext::Point, size: f64) -> Option<pdftext::Rect> {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let len = (dx * dx + dy * dy).sqrt();
+    if !(len > 1e-9 && size > 0.0 && size.is_finite()) {
+        return None;
+    }
+    // Up from the baseline: the run's direction turned a quarter counterclockwise.
+    let (nx, ny) = (-dy / len * size, dx / len * size);
+    let at = |p: pdftext::Point, k: f64| pdftext::Point {
+        x: p.x + nx * k,
+        y: p.y + ny * k,
+    };
+    pdftext::Rect::bounding(&[
+        at(from, -DESCENT),
+        at(from, ASCENT),
+        at(to, -DESCENT),
+        at(to, ASCENT),
+    ])
+}
+
+/// A letter's box: its advance at line height, or its ink when it has no advance (a combining
+/// mark).
+#[cfg(windows)]
+fn letter_box(l: &pdftext::Letter, crop: pdftext::Rect, rotate: i64) -> Option<[f32; 4]> {
+    match band(l.start, l.end, l.point_size) {
+        Some(r) => page_box(r, crop, rotate),
+        None => page_box(l.bbox, crop, rotate),
+    }
+}
+
 /// Whether a letter shows within the crop box: its box overlaps it, or, for a glyph with no
 /// area (a space), its baseline start lies in it.
 #[cfg(windows)]
@@ -225,11 +266,13 @@ fn layer(letters: &[pdftext::Letter], crop: pdftext::Rect, rotate: i64) -> PageT
                     boxes.push(None);
                 }
             } else if along > f64::from(WORD_GAP) * size && !space && last != Some(' ') {
+                // The gap between words is part of the line: hittable, and tinted when
+                // selected, so a selection reads as one band.
                 text.push(' ');
-                boxes.push(None);
+                boxes.push(band(p.end, l.start, size).and_then(|r| page_box(r, crop, rotate)));
             }
         }
-        let b = page_box(l.bbox, crop, rotate);
+        let b = letter_box(l, crop, rotate);
         if space {
             if !matches!(text.chars().last(), Some(' ') | Some('\n') | None) {
                 text.push(' ');
@@ -377,6 +420,24 @@ mod tests {
         );
         assert_eq!(text("crop-only.pdf"), "Hello world");
         assert_eq!(text("rotate-only.pdf"), "Hello world");
+    }
+
+    /// A line's letters share one band and meet, word gap included: a press between letters
+    /// or words finds text, and a highlight is even.
+    #[test]
+    fn a_line_is_one_even_band() {
+        let t = read("text/blank-then-text.pdf", 1).unwrap();
+        assert_eq!(t.text, "Hello world");
+        let b: Vec<[f32; 4]> = t
+            .boxes
+            .iter()
+            .map(|b| b.expect("every char has a box"))
+            .collect();
+        for w in b.windows(2) {
+            assert!((w[0][1] - w[1][1]).abs() < 1e-4, "same top: {w:?}");
+            assert!((w[0][3] - w[1][3]).abs() < 1e-4, "same bottom: {w:?}");
+            assert!((w[1][0] - w[0][2]).abs() < 1e-4, "letters meet: {w:?}");
+        }
     }
 
     #[test]

@@ -655,6 +655,9 @@ struct App {
     /// or a nav button is held; an unthrottled render→request_redraw loop would spin the event
     /// loop far above vsync (audible GPU coil-whine). See `update_overlay`.
     last_overlay_render: Option<Instant>,
+    /// What the PDF text highlight (#182) last rendered showed: the overlay is re-rendered when
+    /// the core's changes, since a selection change only redraws the photo.
+    last_highlight_sig: Option<pb_app_core::pdf_text::HighlightSig>,
     /// The single toolbar nav/random button currently pressed-and-held (hold-to-blaze). The core
     /// tracks one `pointer_nav`; this mirrors which button owns it so press/release edges are
     /// detected across frames. Cleared on release; the core also has a focus-loss safety net.
@@ -1255,6 +1258,7 @@ impl App {
             egui_overlay: None,
             last_toolbar_state: None,
             last_overlay_render: None,
+            last_highlight_sig: None,
             toolbar_nav_held: None,
             pending_toast: None,
             last_info_line: None,
@@ -1648,6 +1652,8 @@ impl App {
                 .is_some_and(|at| at.elapsed() < INFO_FADE_OUT)
             || self.tree_fade.fading_out()
             || self.inspector_fade.fading_out()
+            // A PDF text selection is tinted in the overlay, so it stays up with no chrome.
+            || self.last_highlight_sig.is_some()
     }
 
     /// Whether the info line currently carries the interactive video playback bar
@@ -1820,6 +1826,13 @@ impl App {
                     self.info_vanished_at = Some(now);
                 }
             }
+            self.overlay_dirty = true;
+        }
+        // A PDF text selection (#182) is drawn in this overlay: re-render whenever what it shows
+        // moves (a drag, zoom, pan, rotation or resize), and on its clearing.
+        let highlight = self.core.pdf_text_highlight_sig();
+        if highlight != self.last_highlight_sig {
+            self.last_highlight_sig = highlight;
             self.overlay_dirty = true;
         }
         // Same edge tracking for the faded panels (tree / Inspector).

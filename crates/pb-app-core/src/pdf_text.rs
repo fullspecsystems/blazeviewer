@@ -15,6 +15,11 @@ pub use pb_decode::pdf::text::{PageText, TextError};
 /// is read: the Mac's settle. Blazing by keyboard never reads any.
 pub const SETTLE: Duration = Duration::from_millis(180);
 
+/// How near a letter, in logical pixels, a press still lands on it: the fudge a phone gives a
+/// tap near a small link. Text set small on a big page is only a few pixels tall, and a press
+/// must not have to find it exactly. Blank paper beyond this still pans.
+pub const PRESS_REACH: f32 = 8.0;
+
 /// Where the displayed page is drawn: its rectangle in physical pixels and the viewer's own
 /// clockwise quarter turns. The quadrants match `pb_render::view::Rotation`'s texture mapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +51,16 @@ impl Placement {
             2 => (1.0 - s, 1.0 - t),
             3 => (1.0 - t, s),
             _ => (s, t),
+        }
+    }
+
+    /// `px` screen pixels as page distances, across and down the page.
+    pub fn reach(&self, px: f32) -> (f32, f32) {
+        let (across, down) = (px / self.w.max(1.0), px / self.h.max(1.0));
+        if self.turns % 2 == 1 {
+            (down, across)
+        } else {
+            (across, down)
         }
     }
 
@@ -107,6 +122,30 @@ impl TextLayer {
 
     /// The char nearest a page point, for the end of a drag that strays between lines or off
     /// the page. `None` only for a layer with no boxes.
+    pub fn hit_near(&self, u: f32, v: f32, reach: (f32, f32)) -> Option<usize> {
+        if let Some(i) = self.hit(u, v) {
+            return Some(i);
+        }
+        let (ru, rv) = reach;
+        if !(ru > 0.0 && rv > 0.0) || !(-rv..=1.0 + rv).contains(&v) {
+            return None;
+        }
+        let mut best: Option<(f32, usize)> = None;
+        for row in &self.bands[band(v - rv)..=band(v + rv)] {
+            for &i in row {
+                let i = i as usize;
+                let Some(b) = self.char_box(i) else { continue };
+                let dx = (b[0] - u).max(u - b[2]).max(0.0) / ru;
+                let dy = (b[1] - v).max(v - b[3]).max(0.0) / rv;
+                let d = dx * dx + dy * dy;
+                if d <= 1.0 && best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, i));
+                }
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+
     pub fn nearest(&self, u: f32, v: f32) -> Option<usize> {
         if let Some(i) = self.hit(u, v) {
             return Some(i);
@@ -175,6 +214,15 @@ fn combining(c: char) -> bool {
         | 0x05C4..=0x05C5 | 0x05C7 | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670
         | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x200D | 0x20D0..=0x20FF | 0xFE00..=0xFE0F
         | 0xFE20..=0xFE2F)
+}
+
+/// What a selection's highlight shows, compared rather than drawn: a shell that keeps its
+/// highlight in a retained layer redraws it when this changes (a drag, a zoom, a resize).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HighlightSig {
+    pub key: PageKey,
+    pub ends: (usize, usize),
+    pub place: Placement,
 }
 
 /// The displayed page a layer belongs to. A result for any other key is stale and dropped.
@@ -258,6 +306,58 @@ mod tests {
         assert_eq!(l.hit(0.12, 0.12), Some(0));
         assert_eq!(l.hit(0.12, 0.5), None, "below the text");
         assert_eq!(l.hit(0.9, 0.12), None, "beyond the line's end");
+    }
+
+    #[test]
+    fn a_press_near_text_lands_on_the_nearest_letter() {
+        let l = layer();
+        let reach = (0.02, 0.02);
+        assert_eq!(l.hit_near(0.12, 0.12, reach), Some(0), "on a letter");
+        assert_eq!(l.hit_near(0.12, 0.085, reach), Some(0), "just above it");
+        assert_eq!(
+            l.hit_near(0.09, 0.12, reach),
+            Some(0),
+            "just left of the line"
+        );
+        assert_eq!(
+            l.hit_near(0.12, 0.155, reach),
+            Some(0),
+            "below the first line"
+        );
+        assert_eq!(l.hit_near(0.12, 0.185, reach), Some(12), "above the second");
+        assert_eq!(
+            l.hit_near(0.12, 0.05, reach),
+            None,
+            "well above: blank paper pans"
+        );
+        assert_eq!(
+            l.hit_near(0.9, 0.12, reach),
+            None,
+            "well past the line's end"
+        );
+        assert_eq!(
+            l.hit_near(0.12, 0.085, (0.0, 0.0)),
+            None,
+            "no reach is strict"
+        );
+    }
+
+    #[test]
+    fn reach_follows_the_view_turned_or_not() {
+        let place = Placement {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 800.0,
+            turns: 0,
+        };
+        assert_eq!(place.reach(8.0), (0.02, 0.01));
+        let turned = Placement { turns: 1, ..place };
+        assert_eq!(
+            turned.reach(8.0),
+            (0.01, 0.02),
+            "page across runs down the screen"
+        );
     }
 
     #[test]

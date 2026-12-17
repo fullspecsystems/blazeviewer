@@ -170,13 +170,15 @@ impl AppCore {
         let _ = key;
     }
 
-    /// The char under the pointer, when the displayed page has text there.
+    /// The char a press at the pointer would start on: under it, or within
+    /// [`PRESS_REACH`](crate::pdf_text::PRESS_REACH) of it.
     pub(super) fn pdf_text_hit(&self) -> Option<usize> {
         let layer = self.pdf_text.layer.as_ref()?;
         let place = self.pdf_placement()?;
         let [x, y] = self.last_cursor?;
         let (u, v) = place.to_page(x, y);
-        layer.hit(u, v)
+        let px = crate::pdf_text::PRESS_REACH * self.viewport.scale_factor.max(1.0);
+        layer.hit_near(u, v, place.reach(px))
     }
 
     /// The pointer moved: someone may reach for the text, and a drag over it extends the
@@ -248,6 +250,19 @@ impl AppCore {
             .into_iter()
             .map(|r| place.rect_to_screen(r))
             .collect()
+    }
+
+    /// What the selection's highlight shows now, without building it: `None` with nothing
+    /// selected. The Windows shell redraws its overlay when this changes and keeps it up while
+    /// there is one, chrome or not.
+    pub fn pdf_text_highlight_sig(&self) -> Option<crate::pdf_text::HighlightSig> {
+        let ends = self.pdf_text.selection?;
+        self.pdf_text.layer.as_ref()?;
+        Some(crate::pdf_text::HighlightSig {
+            key: self.pdf_text.key?,
+            ends,
+            place: self.pdf_placement()?,
+        })
     }
 
     pub fn has_pdf_text_selection(&self) -> bool {
@@ -440,6 +455,54 @@ mod tests {
             );
             assert!(!c.pdf_text_highlights().is_empty());
         }
+    }
+
+    /// A press a few pixels above a line still starts on it; well clear of the text it pans.
+    #[test]
+    fn a_press_just_off_the_text_still_selects() {
+        let mut c = showing("text/two-columns.pdf");
+        point(&mut c, (1.0, 1.0));
+        settle(&mut c);
+        let b = c.pdf_text.layer.as_ref().unwrap().char_box(0).unwrap();
+        let place = c.pdf_placement().unwrap();
+        let (x, top) = place.to_screen((b[0] + b[2]) / 2.0, b[1]);
+        point(&mut c, (x, top - 5.0));
+        assert!(c.pdf_text_cursor(), "an I-beam just above the line");
+        assert!(c.pdf_text_press(), "and a press there selects");
+        c.set_dragging_at(false, Instant::now());
+        point(&mut c, (x, top - 40.0));
+        assert!(!c.pdf_text_press(), "blank paper well above pans");
+    }
+
+    /// The shell redraws its retained highlight when this moves: on selecting, on zooming, and
+    /// on clearing.
+    #[test]
+    fn the_highlight_signature_follows_the_selection_and_the_view() {
+        let mut c = showing("text/two-columns.pdf");
+        point(&mut c, (1.0, 1.0));
+        settle(&mut c);
+        assert_eq!(c.pdf_text_highlight_sig(), None, "nothing selected");
+        let at = over(&c, 0);
+        point(&mut c, at);
+        assert!(c.pdf_text_press());
+        let at = over(&c, 3);
+        point(&mut c, at);
+        c.set_dragging_at(false, Instant::now());
+        let selected = c.pdf_text_highlight_sig().expect("a highlight");
+        assert_eq!(selected.ends, (0, 3));
+        c.view.zoom = 2.0;
+        assert_ne!(
+            c.pdf_text_highlight_sig(),
+            Some(selected),
+            "zooming moves it"
+        );
+        point(&mut c, (1.0, 1.0));
+        c.set_dragging_at(true, Instant::now());
+        assert_eq!(
+            c.pdf_text_highlight_sig(),
+            None,
+            "a press elsewhere clears it"
+        );
     }
 
     #[test]
