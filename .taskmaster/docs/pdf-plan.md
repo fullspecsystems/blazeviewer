@@ -398,7 +398,10 @@ chosen (D1).
 
 ### Gremlin next — Windows text selection, 2026-12-17
 
-**Claimed work.** Gremlin is finishing PDFs inside archives. The Mac agent has
+**Claimed work.** *Update, Gremlin 2026-12-17:* PDFs inside archives are done, reviewed by
+Codex and fixed (see "PDFs inside archives" below). The owner says Windows selection isn't
+urgent, so 182.1 hasn't started; nothing is claimed now. *Original:* Gremlin is finishing
+PDFs inside archives. The Mac agent has
 finished the ARM64 experiment and has no outstanding edits. Once the archive work
 is safe, fetch `origin/main`, integrate the [task #182 plan](#windows-pdf-text-selection-task-182)
 from `b5a0f2b5` and start with subtask **182.1** on Windows x64. Keep the archive
