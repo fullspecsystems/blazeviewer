@@ -70,7 +70,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::{
-    ext_of, normalize_entry_name, out_of_range, read_cancellable, zip_dir_of, ArchiveKind,
+    archive_item, normalize_entry_name, out_of_range, read_cancellable, zip_dir_of, ArchiveKind,
     ItemSource, OpenError, OpenProgress, MAX_ENTRY_BYTES,
 };
 
@@ -368,7 +368,7 @@ fn index_tar<R: Read + Seek>(
     let items = files
         .iter()
         .enumerate()
-        .filter(|(_, f)| is_supported(&ext_of(&f.name)) && f.size <= limits.ceiling)
+        .filter(|(_, f)| archive_item(&f.name, is_supported) && f.size <= limits.ceiling)
         .map(|(i, _)| i)
         .collect();
     Ok((files, items))
@@ -425,7 +425,7 @@ fn stream_tarball<R: Read + 'static>(
             let name = normalize_entry_name(&String::from_utf8_lossy(&entry.path_bytes()));
             let keep = entry.header().entry_type().is_file()
                 && sane_name(&name)
-                && is_supported(&ext_of(&name))
+                && archive_item(&name, is_supported)
                 && size <= limits.ceiling;
             if !keep {
                 // Skip (never index) an unsupported or oversized entry — but

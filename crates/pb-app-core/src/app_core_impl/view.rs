@@ -72,6 +72,44 @@ impl AppCore {
         self.effects.push(contract::CoreEffect::RequestRender);
     }
 
+    /// A shell can also consume input itself, e.g. over the playback bar.
+    pub fn pointer_activity(&mut self) {
+        self.cursor_hide_at = None;
+        if self.cursor_hidden {
+            self.cursor_hidden = false;
+            self.refresh_cursor();
+        }
+    }
+
+    /// One scheduled wake, even for native playback or a long slide. Panels
+    /// and the window boundary are hit-tested by the native cursor writer.
+    pub(super) fn tick_cursor(&mut self, slideshow_running: bool) -> Option<Instant> {
+        if !self.settings.hide_playback_cursor
+            || self.displayed_item.is_none()
+            || self.dragging
+            || self.dialog_open
+            || self.help_panel_visible()
+            || self.export_mode_active()
+            || !(slideshow_running || self.video_playing())
+        {
+            self.pointer_activity();
+            return None;
+        }
+        if self.cursor_hidden {
+            return None;
+        }
+        let at = *self
+            .cursor_hide_at
+            .get_or_insert(self.now + Duration::from_secs(3));
+        if self.now < at {
+            return Some(at);
+        }
+        self.cursor_hide_at = None;
+        self.cursor_hidden = true;
+        self.refresh_cursor();
+        None
+    }
+
     /// Reflect the pan affordance in the pointer: a pointing hand over the folder-tree,
     /// a closed hand while dragging, an open hand when the image is pannable, the default arrow
     /// otherwise.
@@ -83,6 +121,8 @@ impl AppCore {
             contract::CursorKind::Grabbing
         } else if over_button {
             contract::CursorKind::Pointer
+        } else if self.cursor_hidden {
+            contract::CursorKind::Hidden
         } else if self.pannable() || self.live_model_ready() {
             contract::CursorKind::Grab
         } else {
@@ -683,6 +723,63 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{make_resident, photos_named, test_core, StashOk};
+    use crate::contract::{CoreEffect, CoreEvent};
+
+    #[test]
+    fn playback_cursor_waits_for_idle_and_survives_slide_changes() {
+        let mut core = test_core();
+        core.source = crate::app_core_impl::test_support::five_photos();
+        core.displayed_item = Some(0);
+        assert!(core.settings.hide_playback_cursor);
+        assert_eq!(core.tick_cursor(false), None);
+        let start = core.now;
+        assert_eq!(core.tick_cursor(true), Some(start + Duration::from_secs(3)));
+        core.now += Duration::from_secs(2);
+        core.handle(CoreEvent::PointerMoved { x: 50., y: 50. });
+        let due = core.now + Duration::from_secs(3);
+        assert_eq!(core.tick_cursor(true), Some(due));
+        core.now = due - Duration::from_millis(1);
+        core.displayed_item = Some(1);
+        assert_eq!(core.tick_cursor(true), Some(due));
+        assert!(!core.cursor_hidden);
+        core.now = due;
+        assert_eq!(core.tick_cursor(true), None);
+        assert!(core.cursor_hidden);
+        core.refresh_cursor();
+        assert!(matches!(
+            core.effects.last(),
+            Some(CoreEffect::SetCursor(contract::CursorKind::Hidden))
+        ));
+        core.handle(CoreEvent::FocusLost);
+        assert!(!core.cursor_hidden);
+        core.dragging = true;
+        assert_eq!(core.tick_cursor(true), None);
+        core.dragging = false;
+        core.settings.hide_playback_cursor = false;
+        assert_eq!(core.tick_cursor(true), None);
+    }
+
+    #[test]
+    fn playback_cursor_returns_on_pause_or_pointer_input() {
+        let mut core = crate::app_core_impl::test_support::core_with_a_native_video();
+        let id = core.native_video_session_id();
+        for pause in [false, true] {
+            core.native_video_state_changed(id, 2);
+            core.now = core.tick_cursor(false).unwrap();
+            core.tick_cursor(false);
+            assert!(core.cursor_hidden);
+            if pause {
+                core.native_video_state_changed(id, 3);
+                assert_eq!(core.tick_cursor(false), None);
+            } else {
+                core.pointer_activity();
+            }
+            assert!(!core.cursor_hidden);
+            assert!(
+                matches!(core.effects.last(), Some(CoreEffect::SetCursor(kind)) if *kind != contract::CursorKind::Hidden)
+            );
+        }
+    }
 
     #[test]
     fn scale_mode_change_is_geometry_only_not_content() {

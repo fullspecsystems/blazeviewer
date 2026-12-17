@@ -5,6 +5,7 @@ import SwiftUI
 /// lazily so opening a photo never needs to load the guide.
 enum Documentation {
     private static let links = documentation_links()
+    static let pdf = URL(string: links.pdf.toString())!
     static let index = URL(string: links.index.toString())!
     static let exportMetadata = URL(string: links.export_metadata.toString())!
     static let filePicker = URL(string: links.file_picker.toString())!

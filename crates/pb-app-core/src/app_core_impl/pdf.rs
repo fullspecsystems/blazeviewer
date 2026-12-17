@@ -14,6 +14,14 @@ impl AppCore {
         name.rsplit(['/', '\\']).next().unwrap_or(name).to_string()
     }
 
+    /// A PDF can be a folder item, an archive entry, a page or a lock card.
+    /// Help is available before decoding and never requires a password.
+    pub fn pdf_presented(&self) -> bool {
+        self.displayed_item.is_some_and(|i| {
+            self.source.page(i).is_some() || pb_decode::pdf::is_pdf(self.source.name(i))
+        })
+    }
+
     /// A locked PDF needs a persistent note even if the information line is off.
     pub fn locked_pdf_presented(&self) -> bool {
         self.current.is_none()

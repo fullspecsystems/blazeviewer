@@ -83,9 +83,8 @@ fn comic_rar(path: &Path, limits: &PreviewLimits) -> Result<PreviewImage, Previe
 /// picture at all); one that is too large ends the search, because it is still the cover.
 fn first_page(src: &dyn ItemSource, limits: &PreviewLimits) -> Result<PreviewImage, PreviewError> {
     let mut last = PreviewError::Empty;
-    let mut pages: Vec<usize> = (0..src.len())
-        .filter(|&i| !is_apple_double(src.name(i)))
-        .collect();
+    // The archive source already excludes Finder metadata.
+    let mut pages: Vec<usize> = (0..src.len()).collect();
     pages.sort_by(|&a, &b| natural_cmp(src.name(a), src.name(b)));
     for i in pages.into_iter().take(PAGES_TRIED) {
         if src
@@ -147,11 +146,6 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
             }
         }
     }
-}
-
-fn is_apple_double(name: &str) -> bool {
-    let base = name.rsplit('/').next().unwrap_or(name);
-    name.starts_with("__MACOSX/") || name.contains("/__MACOSX/") || base.starts_with("._")
 }
 
 fn open_error(e: OpenError) -> PreviewError {
@@ -349,8 +343,6 @@ mod tests {
         ]);
         let img = render_file(PreviewFormat::ComicZip, &path, &limits()).expect("the real page");
         assert_eq!((img.width, img.height), (6, 1));
-        assert!(is_apple_double("__MACOSX/x/._a.jpg") && is_apple_double("x/._a.jpg"));
-        assert!(!is_apple_double("x/a.jpg"));
     }
 
     #[test]

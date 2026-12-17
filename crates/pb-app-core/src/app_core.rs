@@ -356,6 +356,9 @@ pub struct AppCore {
     /// Last cursor position in physical px — the pinch/wheel-zoom anchor and the
     /// drag-to-pan reference. `None` until the pointer first moves over the window.
     pub last_cursor: Option<[f32; 2]>,
+    /// One idle deadline during playback. Pointer activity disarms it.
+    pub cursor_hide_at: Option<Instant>,
+    pub cursor_hidden: bool,
     /// The translucent-top-bar inset (physical px) last pushed to the renderer via
     /// [`set_content_top_inset`](AppCore::set_content_top_inset). Cached here so the
     /// macOS native-video placement (`video_placement`) can reproduce the still

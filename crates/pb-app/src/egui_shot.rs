@@ -528,6 +528,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         };
     }
     let help = HelpPanel {
+        show_pdf_guide: false,
         sections: vec![
             HelpSection {
                 title: "Navigation".into(),
@@ -657,7 +658,11 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             ),
         }),
     };
-    let inspector = InspectorFrame { tab, snapshot };
+    let inspector = InspectorFrame {
+        tab,
+        snapshot,
+        show_pdf_guide: false,
+    };
 
     let row = |name: &str, depth: u32, cur: bool, exp: bool, kids: bool, count: Option<u64>| {
         fs_tree::Row {

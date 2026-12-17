@@ -61,7 +61,7 @@ use compcol::Decoder as _;
 use crate::rar_crypt::{self, KeyCache, MAX_LG2_COUNT, SIZE_IV, SIZE_PSWCHECK, SIZE_SALT};
 use crate::tar_source::{sane_name, OpenLimits};
 use crate::{
-    ext_of, normalize_entry_name, out_of_range, ItemSource, OpenError, OpenProgress,
+    archive_item, normalize_entry_name, out_of_range, ItemSource, OpenError, OpenProgress,
     MAX_ENTRY_BYTES,
 };
 
@@ -991,7 +991,7 @@ fn scan_and_load<R: Read + Seek>(
     let items = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| is_supported(&ext_of(&e.name)) && e.unpack <= limits.ceiling)
+        .filter(|(_, e)| archive_item(&e.name, is_supported) && e.unpack <= limits.ceiling)
         .map(|(i, _)| i)
         .collect();
     Ok((entries, items))
@@ -1178,7 +1178,7 @@ fn decode_solid_group<R: Read + Seek>(
     let mut give_up_at: Option<(usize, &'static str)> = None;
     let mut out_chunk = vec![0u8; CHUNK];
     'members: for (mi, m) in members.iter().enumerate() {
-        let keep = m.indexable && is_supported(&ext_of(&m.name)) && m.unpack <= limits.ceiling;
+        let keep = m.indexable && archive_item(&m.name, is_supported) && m.unpack <= limits.ceiling;
         let mut buf = Vec::new();
         if keep {
             // A duplicate name replaces (and releases) the bytes already held

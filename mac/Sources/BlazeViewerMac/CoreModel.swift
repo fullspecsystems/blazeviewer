@@ -176,6 +176,7 @@ final class CoreModel {
     /// from the core on a `PanelsChanged` marker (`refreshHelp`). The core suppresses
     /// Help's HUD rasterization while this host presents it, so there's no double-draw.
     private(set) var helpVisible = false
+    private(set) var showPDFGuide = false
     private(set) var helpSections: [HelpSection] = []
     /// Whether the native empty-state Open panel (the welcome surface) should show —
     /// true when no photos are loaded. Refreshed on the same `PanelsChanged` marker.
@@ -277,6 +278,8 @@ final class CoreModel {
     @ObservationIgnored private var requestedWakeDelay: Double?
 
     init() {
+        // Also remove folder history left by earlier versions.
+        Self.forgetPanelFolderMemory()
         // Headless viewport at the main screen's pixel size (the live CAMetalLayer surface
         // is NS1 item 2; real construction over a photo source is item 3).
         let screen = NSScreen.main
@@ -489,9 +492,10 @@ final class CoreModel {
         ) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let window = note.object as? NSWindow, window === self.hostWindow,
-                      let canvas = self.canvasView, window.firstResponder !== canvas
+                      let canvas = self.canvasView
                 else { return }
-                window.makeFirstResponder(canvas)
+                self.restartCursorTimer()
+                if window.firstResponder !== canvas { window.makeFirstResponder(canvas) }
             }
         }
 
@@ -506,6 +510,7 @@ final class CoreModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.menuTrackingDepth += 1
+                    self.restorePlaybackCursor()
                     let title = (note.object as? NSMenu)?.title ?? "?"
                     self.log("menu didBeginTracking \"\(title)\" depth=\(self.menuTrackingDepth)")
                 }
@@ -524,6 +529,7 @@ final class CoreModel {
                     // Apply any chrome / main-menu clobber that arrived while the
                     // menu was open.
                     if self.menuTrackingDepth == 0 {
+                        self.restartCursorTimer()
                         self.assertWindowChrome()
                         self.reassertMenuBar()
                     }
@@ -543,6 +549,7 @@ final class CoreModel {
     }
 
     private func forwardFocusLost(_ why: String) {
+        restorePlaybackCursor()
         log("focusLost ← \(why)")
         pdfText.end()
         core.focus_lost()
@@ -2795,6 +2802,7 @@ final class CoreModel {
             // Split `name (idx/n)` into a filename title + an "N of M" subtitle for the
             // unified toolbar (the empty-state "PhotoBlaze" just sets the title).
             applyWindowTitle(t)
+            showPDFGuide = core.pdf_presented()
             pdfText.update(core)
             // SetTitle fires exactly when the displayed item changes — the right cadence
             // for the title-bar proxy icon too (hover the title bar to reveal/drag it;
@@ -2951,9 +2959,11 @@ final class CoreModel {
             reassertMenuBar() // belt-and-braces beside the KVO watch
             syncToolbar()
         case .PanelsChanged:
+            if playbackCursorHidden && !pointerOverPicture { restorePlaybackCursor() }
             // A natively-presented panel changed — re-pull the Help model + visibility,
             // the empty-state Open panel's visibility, and the Inspector (visibility +
             // tab + rows; async OCR / describe results re-signal here too).
+            showPDFGuide = core.pdf_presented()
             refreshHelp()
             openPanelVisible = core.open_panel_visible()
             refreshInspector()
@@ -3019,6 +3029,7 @@ final class CoreModel {
     /// either again (⌘O, the menu, or — before they disabled — the welcome buttons) while
     /// a panel is already up spawned a second `NSOpenPanel` stacked on the first.
     private func presentOpenPanel(startDir: String, choosingFolders: Bool) {
+        restorePlaybackCursor()
         guard !panelOpen else {
             log("presentOpenPanel: already up — ignoring duplicate request")
             return
@@ -3061,6 +3072,7 @@ final class CoreModel {
         panelOpen = true
         panel.begin { [weak self] response in
             MainActor.assumeIsolated {
+                Self.forgetPanelFolderMemory()
                 guard let self else { return }
                 self.panelOpen = false
                 guard response == .OK, !panel.urls.isEmpty else { return }
@@ -3074,8 +3086,7 @@ final class CoreModel {
     /// in the Export panel, starting in the folder the core chose (export-plan.md § 3.6). The answer goes
     /// back with the same request id; "" means cancelled. Afterwards AppKit's own folder
     /// memory is removed from our defaults: the app always passes `directoryURL`, so nothing
-    /// is lost, and no folder trace lingers outside settings.toml (§ 3.6, review F9 — the
-    /// Open panel's half of that cleanup is task #147).
+    /// is lost. The same cleanup runs after Open, including on cancel.
     private func presentSavePanel(
         requestId: UInt64, startDir: String, suggestedName: String, fileExtension: String
     ) {
@@ -3128,10 +3139,34 @@ final class CoreModel {
 
     /// Remove AppKit's open/save-panel folder memory from our defaults domain (privacy #2:
     /// no involuntary trace of where the user browsed).
-    static func forgetPanelFolderMemory() {
-        let defaults = UserDefaults.standard
+    static func forgetPanelFolderMemory(defaults: UserDefaults = .standard) {
         for key in ["NSOSPLastRootDirectory", "NSNavLastRootDirectory", "NSNavRecentPlaces"] {
             defaults.removeObject(forKey: key)
+        }
+    }
+
+    @ObservationIgnored private var playbackCursorHidden = false
+
+    /// SwiftUI panels and the playback bar can cover the canvas without
+    /// moving the pointer. Check the frontmost view when the timeout fires.
+    private var pointerOverPicture: Bool {
+        guard let window = hostWindow, let canvas = canvasView, window.isKeyWindow,
+              menuTrackingDepth == 0, !panelOpen, !videoScrubbing, !videoPickerOpen, !panelResizeCursorActive,
+              NSEvent.pressedMouseButtons == 0, let content = window.contentView
+        else { return false }
+        let point = window.mouseLocationOutsideOfEventStream
+        return content.hitTest(content.superview?.convert(point, from: nil) ?? point) === canvas
+    }
+
+    private func restartCursorTimer() {
+        core.pointer_activity()
+        kick()
+    }
+
+    private func restorePlaybackCursor() {
+        if playbackCursorHidden {
+            NSCursor.setHiddenUntilMouseMoves(false)
+            playbackCursorHidden = false
         }
     }
 
@@ -3146,11 +3181,14 @@ final class CoreModel {
         // essentially every move — which would stomp the resize cursor back a pixel
         // after the strip's hover set it, so the ↔ only flashed for ~1pt. The strip's
         // hover owns the cursor until the pointer leaves it (see `setPanelResizeCursor`).
+        if kind != "hidden" { restorePlaybackCursor() }
         if panelResizeCursorActive { return }
         switch kind {
         case "hidden":
-            desiredCursor = .arrow
+            guard !playbackCursorHidden, pointerOverPicture else { return }
+            playbackCursorHidden = true
             NSCursor.setHiddenUntilMouseMoves(true)
+            return
         case "grab":
             desiredCursor = .openHand
         case "grabbing":

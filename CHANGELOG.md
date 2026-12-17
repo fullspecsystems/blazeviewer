@@ -35,7 +35,12 @@ It won’t remember another one until you unpin it.
 
 - **Blaze Viewer Documentation.** Open the online guide from Help or the `?`
   shortcuts panel. Jump straight to the relevant section from Export, Text and
-  Describe, or the file picker and subtitle settings.
+  Describe, or the file picker and subtitle settings. When viewing a PDF, choose
+  **Read a PDF** in Details, Text or Keyboard Shortcuts.
+
+- **Hide the pointer during videos and slideshows.** The pointer disappears after
+  three seconds over the picture. Move it to bring it back, or turn off automatic
+  hiding in Settings → General.
 
 ### Changed
 
@@ -49,6 +54,14 @@ It won’t remember another one until you unpin it.
 - **File picker privacy.** Pinning a folder clears the last folder Blaze remembered
   and stops saving folder history. If you already have a pin, Blaze clears the old
   entry on the next launch. After unpinning, Blaze remembers the next folder you open.
+  On Mac, Blaze also clears the folder history that file dialogs store in its
+  preferences. On Windows, Blaze asks the Open dialog to skip Recent Items.
+
+- **Archives created on Mac.** Hidden Finder metadata files no longer appear as
+  broken pictures or extra pages.
+
+- **Export preview.** Quickly moving the quality slider back to its original value
+  keeps the correct preview on screen, even if a previous preview finishes late.
 
 - **A clear message for files that can't be shown (Windows).** A damaged or unsupported file
   used to leave a blank window. A card now names the file and says why.

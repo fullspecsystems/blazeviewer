@@ -40,7 +40,7 @@ use crate::rar::{
     UNAVAIL_FILTER, UNAVAIL_STORED_SOLID, UNAVAIL_TRUNCATED,
 };
 use crate::tar_source::{sane_name, OpenLimits};
-use crate::{ext_of, normalize_entry_name, OpenError, OpenProgress};
+use crate::{archive_item, normalize_entry_name, OpenError, OpenProgress};
 
 /// Output staging chunk for the eager solid decode; also the cancel granularity.
 const CHUNK: usize = 64 * 1024;
@@ -286,7 +286,7 @@ pub(crate) fn scan_and_load<R: Read + Seek>(
     let items = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| is_supported(&ext_of(e.name())) && e.unpack() <= limits.ceiling)
+        .filter(|(_, e)| archive_item(e.name(), is_supported) && e.unpack() <= limits.ceiling)
         .map(|(i, _)| i)
         .collect();
     Ok((entries, items))
@@ -424,7 +424,7 @@ fn decode_solid_group<R: Read + Seek>(
             return Err(OpenError::Corrupt("RAR4 data run truncated".into()));
         }
 
-        let keep = m.indexable && is_supported(&ext_of(&m.name)) && m.unpack <= limits.ceiling;
+        let keep = m.indexable && archive_item(&m.name, is_supported) && m.unpack <= limits.ceiling;
         let mut buf = Vec::new();
         if keep {
             let replaced = resident_under(latest, &m.name);

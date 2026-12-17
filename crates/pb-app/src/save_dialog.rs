@@ -1,17 +1,132 @@
-//! The native **save** dialog for image export (task #89, `CoreEffect::ShowSavePanel`), behind
-//! one helper seam per platform (export-plan.md § 3.6).
-//!
-//! - **Windows:** our own `IFileSaveDialog` wrapper, because `rfd` 0.14.1 can't set
-//!   `FOS_DONTADDTORECENT` — and the owner's call (2026-11-13) is that exports never land in
-//!   the OS's Recent Items. `SetFolder` (not `SetDefaultFolder`) forces the start folder the
-//!   core chose, so the dialog's own folder memory never decides where it opens.
-//! - **Linux:** `rfd` (GTK). Whether GTK records the file in `recently-used.xbel` is an open
-//!   verification item (plan § 3.6); if it does and can't be prevented, that's an owner call.
-//!
-//! Both are modal on the main thread, exactly like the existing Open dialogs. Each offers
-//! exactly one file type — the format chosen in the Export panel (rung 2).
+//! Native file and folder pickers. Windows uses the Common Item Dialog
+//! directly so both Open and Save can opt out of Recent Items. Linux uses GTK.
 
 use std::path::{Path, PathBuf};
+
+pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
+    #[cfg(windows)]
+    return native_open(start, None)?.pop();
+    #[cfg(not(windows))]
+    {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(dir) = start {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.pick_folder()
+    }
+}
+
+pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
+    #[cfg(windows)]
+    return native_open(Some(start), Some(extensions));
+    #[cfg(not(windows))]
+    rfd::FileDialog::new()
+        .add_filter("Images, videos & archives", extensions)
+        .add_filter("All files", &["*"])
+        .set_directory(start)
+        .pick_files()
+}
+
+#[cfg(windows)]
+fn open_options(
+    defaults: windows::Win32::UI::Shell::FILEOPENDIALOGOPTIONS,
+    folder: bool,
+) -> windows::Win32::UI::Shell::FILEOPENDIALOGOPTIONS {
+    use windows::Win32::UI::Shell::{
+        FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+        FOS_PICKFOLDERS,
+    };
+    defaults
+        | FOS_DONTADDTORECENT
+        | FOS_FORCEFILESYSTEM
+        | FOS_NOCHANGEDIR
+        | if folder {
+            FOS_PICKFOLDERS
+        } else {
+            FOS_ALLOWMULTISELECT
+        }
+}
+
+/// None for extensions selects a single directory. Keep the picker in its
+/// own client scope and opt out of Recent Items before showing it.
+#[cfg(windows)]
+fn native_open(start: Option<&Path>, extensions: Option<&[&str]>) -> Option<Vec<PathBuf>> {
+    use windows::core::{w, GUID, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    const PICKER_ID: GUID = GUID::from_u128(0x16522855_e6bc_48bc_ab4d_aeaa9ba4eba7);
+
+    // SAFETY: modal COM calls on the UI thread. Keep filter strings alive
+    // through Show, release the interfaces before balancing COM initialization.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = (|| {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog.SetClientGuid(&PICKER_ID).ok()?;
+            dialog
+                .SetOptions(open_options(
+                    dialog.GetOptions().ok()?,
+                    extensions.is_none(),
+                ))
+                .ok()?;
+            let patterns;
+            if let Some(exts) = extensions {
+                patterns = HSTRING::from(format!("*.{}", exts.join(";*.")));
+                dialog
+                    .SetFileTypes(&[
+                        COMDLG_FILTERSPEC {
+                            pszName: w!("Images, videos & archives"),
+                            pszSpec: PCWSTR(patterns.as_ptr()),
+                        },
+                        COMDLG_FILTERSPEC {
+                            pszName: w!("All files"),
+                            pszSpec: w!("*.*"),
+                        },
+                    ])
+                    .ok()?;
+            }
+            if let Some(dir) = start {
+                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                    &HSTRING::from(dir.as_os_str()),
+                    None,
+                ) {
+                    let _ = dialog.SetFolder(&item);
+                }
+            }
+            let shown = dialog.Show(None);
+            // Best effort on both accept and cancel. Windows 11 can return
+            // E_FAIL even for a fresh client. Do not rely on this call to
+            // suppress history or discard an otherwise valid selection.
+            let _ = dialog.ClearClientData();
+            shown.ok()?;
+            let items = dialog.GetResults().ok()?;
+            let mut paths = Vec::new();
+            for i in 0..items.GetCount().ok()? {
+                let raw = items
+                    .GetItemAt(i)
+                    .ok()?
+                    .GetDisplayName(SIGDN_FILESYSPATH)
+                    .ok()?;
+                use std::os::windows::ffi::OsStringExt;
+                let path = std::ffi::OsString::from_wide(raw.as_wide());
+                CoTaskMemFree(Some(raw.0.cast()));
+                paths.push(PathBuf::from(path));
+            }
+            Some(paths)
+        })();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
+}
 
 /// The dialog's filter name and title for a format's extension (`FormatChoice::extension`).
 fn kind_of(extension: &str) -> (&'static str, &'static str) {
@@ -113,4 +228,21 @@ pub fn save_export(
         .set_file_name(suggested_name)
         .add_filter(kind, &[extension])
         .save_file()
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn open_dialog_keeps_defaults_and_excludes_files_and_folders_from_recent_items() {
+    use windows::Win32::UI::Shell::{
+        FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+        FOS_NOCHANGEDIR, FOS_PICKFOLDERS,
+    };
+    for folder in [true, false] {
+        let flags = open_options(FOS_FILEMUSTEXIST, folder);
+        assert!(flags.contains(
+            FOS_DONTADDTORECENT | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_FILEMUSTEXIST
+        ));
+        assert_eq!(flags.contains(FOS_PICKFOLDERS), folder);
+        assert_eq!(flags.contains(FOS_ALLOWMULTISELECT), !folder);
+    }
 }

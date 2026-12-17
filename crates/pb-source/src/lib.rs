@@ -643,7 +643,7 @@ impl ZipSource {
                 continue;
             };
             let name = normalize_entry_name(&raw_name);
-            if !is_supported(&ext_of(&name)) {
+            if !archive_item(&name, &is_supported) {
                 continue;
             }
             // An entry that could never be read (over the per-entry RAM ceiling —
@@ -947,7 +947,7 @@ pub fn seven_z_projected_bytes(
             // drained, never held resident, so they don't count toward the budget.
             !f.is_directory()
                 && f.has_stream()
-                && is_supported(&ext_of(f.name()))
+                && archive_item(f.name(), &is_supported)
                 && f.size() <= MAX_ENTRY_BYTES
         })
         .map(|f| f.size())
@@ -1054,7 +1054,7 @@ impl SevenZSource {
                 // actually be kept — an oversized one (over the per-entry ceiling) is
                 // drained, never indexed, so a block of nothing else stays skipped.
                 if streamed()
-                    .any(|e| is_supported(&ext_of(e.name())) && e.size() <= MAX_ENTRY_BYTES)
+                    .any(|e| archive_item(e.name(), &is_supported) && e.size() <= MAX_ENTRY_BYTES)
                 {
                     *has = true;
                     total += streamed().map(|e| e.size()).sum::<u64>();
@@ -1143,7 +1143,7 @@ impl SevenZSource {
                                     // byte-aligned, bounded memory throughout. Skipping (not
                                     // refusing the whole archive) keeps the rest viewable; the
                                     // projection (`seven_z_projected_bytes`) excludes these too.
-                                    if !is_supported(&ext_of(entry.name()))
+                                    if !archive_item(entry.name(), &is_supported)
                                         || size > MAX_ENTRY_BYTES
                                     {
                                         if !read_cancellable(rd, size, &mut io::sink(), &cancel)? {
@@ -1418,15 +1418,21 @@ pub(crate) fn normalize_entry_name(raw: &str) -> String {
     t.to_string()
 }
 
-/// The lowercased extension (no dot) of a name or path, or `""` if none. Uses
-/// `Path` so only the last component's extension counts (a ZIP entry name like
-/// `trip/day1/IMG.JPG` → `jpg`).
-pub(crate) fn ext_of(name: &str) -> String {
-    Path::new(name)
+/// Apply the same rule to indexing and memory estimates. Finder's metadata
+/// can have the same extension as the real photo. Some formats still have
+/// Windows separators here, before entry names are normalized.
+fn archive_item(name: &str, is_supported: &dyn Fn(&str) -> bool) -> bool {
+    let mut parts = name.rsplit(['/', '\\']);
+    let base = parts.next().unwrap_or_default();
+    if base.starts_with("._") || parts.any(|part| part == "__MACOSX") {
+        return false;
+    }
+    let ext = Path::new(base)
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    is_supported(&ext)
 }
 
 pub(crate) fn out_of_range() -> io::Error {
@@ -1717,6 +1723,35 @@ mod tests {
         assert_eq!(imgs_only.name(0), "photo.jpg");
 
         let _ = std::fs::remove_file(&zip);
+    }
+
+    #[test]
+    fn apple_double_entries_never_become_archive_items() {
+        let files: &[(&str, &[u8])] = &[
+            ("__MACOSX/book/._page.pdf", b"meta"),
+            (r"book\__MACOSX\photo.jpg", b"meta"),
+            ("book/._photo.jpg", b"meta"),
+            ("._page.pdf", b"meta"),
+            ("book/real.pdf", b"PDF"),
+            ("book/real.jpg", b"JPEG"),
+            ("book/real._name.jpg", b"JPG"),
+        ];
+        let zip = write_zip("metadata", files, None);
+        let z = write_7z("metadata", files);
+        let all = |_: &str| true;
+        let zip_src = ZipSource::open(&zip, None, all).unwrap();
+        let seven = SevenZSource::open(&z, None, all).unwrap();
+        for src in [&zip_src as &dyn ItemSource, &seven] {
+            let names: Vec<_> = (0..src.len()).map(|i| src.name(i)).collect();
+            assert_eq!(
+                names,
+                ["book/real._name.jpg", "book/real.jpg", "book/real.pdf"]
+            );
+        }
+        assert_eq!(seven_z_projected_bytes(&z, None, all).unwrap(), 10);
+        drop(zip_src);
+        let _ = std::fs::remove_file(zip);
+        let _ = std::fs::remove_file(z);
     }
 
     #[test]

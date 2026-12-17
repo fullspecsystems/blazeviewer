@@ -186,6 +186,18 @@ impl AppCore {
             self.export.preview.spring.reset();
             self.export.preview.seen = tk;
             self.export.preview.seen_since = Some(now);
+            // Returning to the preview already on screen must take effect
+            // before polling. An older reply can arrive during the debounce.
+            let st = &mut self.export.preview;
+            if tk.is_some_and(|key| st.export.as_ref().is_some_and(|e| e.tick == key)) {
+                st.asked = tk;
+                if st.in_flight.take().is_some() {
+                    st.gen += 1;
+                    if let Some(worker) = &st.worker {
+                        worker.cancel(st.gen);
+                    }
+                }
+            }
         }
         let settled = self
             .export
@@ -238,22 +250,6 @@ impl AppCore {
             settings: tk.settings,
         };
         let st = &mut self.export.preview;
-        if st
-            .export
-            .as_ref()
-            .is_some_and(|e| e.key == key && e.tick.same_source(&tk))
-        {
-            // Back to the settings already on screen (`[` then `]` within an encode): drop
-            // whatever is being made for the ones just left, or it would land over this.
-            if st.in_flight.take().is_some() {
-                st.gen += 1;
-                if let Some(w) = st.worker.as_ref() {
-                    w.cancel(st.gen);
-                }
-            }
-            self.emit_panels_changed();
-            return;
-        }
         let need_original = st
             .original
             .as_ref()
@@ -1142,21 +1138,27 @@ mod tests {
         core.export_set_quality(80);
         core.now = t;
         core.tick();
-        core.now = t + PREVIEW_DEBOUNCE * 2;
-        core.tick(); // settled: the 80 request goes out
+        // Submit directly so even a fast encoder cannot finish in the submitting tick.
+        let eighty = core.preview_tick_key().unwrap();
+        core.export.preview.asked = Some(eighty);
+        core.request_export_preview(eighty);
+        let gen = core.export.preview.gen;
         assert!(core.export.preview.in_flight.is_some());
         core.export_set_quality(85);
-        core.now = t + PREVIEW_DEBOUNCE * 3;
+        core.now = t + PREVIEW_DEBOUNCE * 2;
         core.tick();
-        core.now = t + PREVIEW_DEBOUNCE * 5;
-        core.tick(); // settled back on 85: already on screen
         assert!(
             core.export.preview.in_flight.is_none(),
-            "the 80 encode is dropped"
+            "drop before polling"
         );
-        std::thread::sleep(Duration::from_millis(200)); // let any 80 result arrive
-        core.now = t + PREVIEW_DEBOUNCE * 6;
+        assert!(ready(&core), "the displayed preview stays ready throughout");
+        core.now = t + PREVIEW_DEBOUNCE * 5;
         core.tick();
+        assert_eq!(
+            core.export.preview.gen,
+            gen + 1,
+            "one cancellation, no re-encode"
+        );
         assert_eq!(core.export.preview.export.as_ref().unwrap().key, q85);
         assert!(
             ready(&core),

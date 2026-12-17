@@ -71,8 +71,7 @@ pub enum WindowMode {
     Fullscreen,
 }
 
-/// The pointer cursor the shell should show. The viewer hides the cursor in the
-/// chrome-free hot path and restores it on movement.
+/// The cursor over the picture. Shells retain the pointer over controls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum CursorKind {
     #[default]

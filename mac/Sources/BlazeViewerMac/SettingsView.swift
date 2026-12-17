@@ -202,6 +202,8 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                Toggle("Hide the pointer during videos and slideshows", isOn: $draft.hidePlaybackCursor)
+                    .help("Hide after three seconds of inactivity. Move the pointer to show it again.")
             }
             Section("Startup") {
                 Picker("Window mode", selection: $draft.startupMode) {
@@ -674,6 +676,7 @@ struct SettingsView: View {
 
     private func choosePinnedFolder() {
         let panel = NSOpenPanel()
+        defer { CoreModel.forgetPanelFolderMemory() }
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -921,6 +924,7 @@ struct SettingsDraft: Equatable {
     var modelSpinRpm: Double = 5
     var startupMode = 2
     var slideshowInterval: Double = 4
+    var hidePlaybackCursor = true
     var pickerFixed = false
     var pickerDir = ""
     var muteLiveAudio = false
@@ -978,6 +982,7 @@ struct SettingsDraft: Equatable {
         modelSpinRpm = Double(form.model_spin_rpm)
         startupMode = Int(form.startup_mode)
         slideshowInterval = form.slideshow_interval_secs
+        hidePlaybackCursor = form.hide_playback_cursor
         pickerDir = form.picker_dir.toString()
         pickerFixed = form.picker_fixed
         muteLiveAudio = form.mute_live_audio
@@ -1045,6 +1050,7 @@ struct SettingsDraft: Equatable {
             model_spin_rpm: Float(modelSpinRpm.clamped(0.25, 20)),
             startup_mode: UInt8(startupMode),
             slideshow_interval_secs: slideshowInterval,
+            hide_playback_cursor: hidePlaybackCursor,
             picker_fixed: pickerFixed,
             picker_dir: RustString(pickerDir),
             mute_live_audio: muteLiveAudio,
@@ -1238,6 +1244,7 @@ struct QuickSortPane: View {
 
     private func choose(_ slot: Binding<CoreModel.QuickSortSlotItem>) {
         let panel = NSOpenPanel()
+        defer { CoreModel.forgetPanelFolderMemory() }
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true

@@ -244,6 +244,8 @@ pub struct Settings {
     /// starts at (#31). Clamped to the slideshow's own `[MIN, MAX]_INTERVAL`; the
     /// `[` / `]` keys still adjust it live for the session without rewriting this.
     pub slideshow_interval_secs: f64,
+    /// Hide the idle pointer over a playing video or a running slideshow.
+    pub hide_playback_cursor: bool,
     /// Last windowed position + size (#1); `None` until the user has been windowed at
     /// least once. Only restored when still on a connected monitor (`geometry_on_screen`).
     pub window: Option<WindowGeometry>,
@@ -390,6 +392,7 @@ impl Default for Settings {
             model_color: pb_mesh::DEFAULT_COLOR, // neutral grey (owner D3)
             model_cut_color: pb_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
             model_spin_rpm: MODEL_SPIN_RPM_DEFAULT, // a turn every 12 s
+            hide_playback_cursor: true,
             slideshow_interval_secs: slideshow::DEFAULT_INTERVAL.as_secs_f64(), // 4.0
             window: None,
             picker_dir: None,       // start in the current photo's folder

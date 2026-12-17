@@ -221,6 +221,8 @@ impl AppCore {
             fit: None,
             view: ViewTransform::default(),
             last_cursor: None,
+            cursor_hide_at: None,
+            cursor_hidden: false,
             content_top_inset: 0,
             pending_video_bytes: None,
             pending_poster_bytes: std::collections::HashMap::new(),
@@ -809,6 +811,15 @@ impl AppCore {
     /// tick / scan / pointer / flow paths); until then the shell keeps calling those directly.
     pub fn handle(&mut self, ev: contract::CoreEvent) {
         use contract::{CoreEvent, KeyResolution};
+        if matches!(
+            &ev,
+            CoreEvent::PointerMoved { .. }
+                | CoreEvent::Scroll(_)
+                | CoreEvent::Pinch { .. }
+                | CoreEvent::FocusLost
+        ) {
+            self.pointer_activity();
+        }
         match ev {
             CoreEvent::KeyDown { key, mods, repeat } => {
                 self.mods = mods;
@@ -1974,6 +1985,7 @@ impl AppCore {
         let scad_wake = self.scad_watch_wake(now);
         let wake = [
             base_wake,
+            self.tick_cursor(slideshow_running),
             detail_wake,
             scad_wake,
             export_wake,

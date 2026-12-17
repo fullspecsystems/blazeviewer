@@ -144,7 +144,8 @@ struct SettingsDraft {
     model_spin_rpm: f32,      // `P`'s turntable, turns per minute
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
-    slideshow_interval: f64,  // seconds (default slideshow dwell)
+    hide_playback_cursor: bool,
+    slideshow_interval: f64, // seconds (default slideshow dwell)
     /// File-picker start: `false` = the current photo's folder, `true` = a pinned folder.
     picker_fixed: bool,
     /// The pinned folder (when `picker_fixed`); `None` until the user chooses one.
@@ -245,6 +246,7 @@ impl SettingsDraft {
                 settings::StartupMode::Remember => 2,
             },
             slideshow_interval: s.slideshow_interval_secs,
+            hide_playback_cursor: s.hide_playback_cursor,
             picker_fixed: s.picker_dir.is_some(),
             picker_dir: s.picker_dir.clone(),
             // Pad to the full slot count so the tab can index rows directly; a
@@ -323,6 +325,7 @@ impl SettingsDraft {
             _ => settings::StartupMode::Remember,
         };
         s.slideshow_interval_secs = self.slideshow_interval;
+        s.hide_playback_cursor = self.hide_playback_cursor;
         // Pin a folder only when "a specific folder" is selected *and* one was chosen;
         // otherwise fall back to the current-photo's-folder default.
         s.picker_dir = if self.picker_fixed {
@@ -2154,11 +2157,7 @@ fn quick_sort_tab(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     if pbui::secondary_button(ui, "Choose\u{2026}").clicked() {
-                        let mut dlg = rfd::FileDialog::new();
-                        if let Some(cur) = &s.folder {
-                            dlg = dlg.set_directory(cur);
-                        }
-                        if let Some(dir) = dlg.pick_folder() {
+                        if let Some(dir) = crate::save_dialog::pick_folder(s.folder.as_deref()) {
                             // Seed the name from the folder when the user hasn't typed
                             // one. The pill has always fallen back to the folder name, but
                             // leaving the field blank read as "this didn't take" — and a
@@ -2555,7 +2554,7 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
     });
     ui.add_space(pbui::SECTION_GAP);
 
-    pbui::group_card(ui, p, Some("Slideshow"), |ui| {
+    pbui::group_card(ui, p, Some("Videos and Slideshows"), |ui| {
         pbui::card_row(
             ui,
             p,
@@ -2564,6 +2563,16 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             Some("Seconds each image shows. The [ and ] keys adjust it live."),
             |ui| {
                 pbui::slider_stepped(ui, &mut d.slideshow_interval, 0.1..=60.0, 0.1, 1, "s");
+            },
+        );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Hide the pointer during videos and slideshows",
+            Some("Hide after three seconds of inactivity. Move the pointer to show it again."),
+            |ui| {
+                pbui::toggle_with_label(ui, p, &mut d.hide_playback_cursor);
             },
         );
     });
@@ -2645,12 +2654,7 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
                 .unwrap_or_else(|| "No folder chosen yet".to_string());
             pbui::card_row(ui, p, None, "Folder", Some(path_label.as_str()), |ui| {
                 if pbui::secondary_button(ui, "Choose\u{2026}").clicked() {
-                    let start = d.picker_dir.clone();
-                    let mut dlg = rfd::FileDialog::new();
-                    if let Some(cur) = &start {
-                        dlg = dlg.set_directory(cur);
-                    }
-                    if let Some(dir) = dlg.pick_folder() {
+                    if let Some(dir) = crate::save_dialog::pick_folder(d.picker_dir.as_deref()) {
                         d.picker_dir = Some(dir);
                     }
                 }

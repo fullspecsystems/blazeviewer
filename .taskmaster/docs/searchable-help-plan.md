@@ -15,9 +15,10 @@ The shared list lives in [documentation.rs](../../crates/pb-app-core/src/documen
 | Entry point | Destination under `https://blazeviewer.app/docs/` |
 | --- | --- |
 | Help menu and Full Documentation in Keyboard Shortcuts | Docs index |
+| Read a PDF in Keyboard Shortcuts, Details and Text while viewing a PDF on Mac or Windows | `pdf/` |
 | Export → Strip metadata | `export/#choose-what-to-keep` |
 | Settings → File picker | `privacy/#where-will-open-take-me` |
-| Inspector → Text or Describe | `panels/#text-and-describe` |
+| Inspector → Text for other files, or Describe for all files | `panels/#text-and-describe` |
 | Settings → Subtitles | `subtitles/#automatic-subtitles` (expandable note) |
 
 **Windows check, 2026-12-17** (`main` at 3137e4fd, not a release candidate). The Help menu
@@ -30,7 +31,7 @@ and an unpinned launch on a folder recorded it again.
 ### Before shipping 0.8.0
 
 - [ ] Compare the candidate against `v0.7.0`. Read the changelog and the site’s generated review list. Include differences between platforms, changes without bindings and screenshots of affected controls.
-- [ ] Walk a locked PDF from a folder into page view and back on Mac and Windows. Cover session password reuse, unlock before Copy or Export, full path, Previous Folder, thumbnails, Details and page rendering. On Mac, distinguish drag to select and ⌥-drag to pan, Copy Text and copying a page image, and document text and OCR. Link to a dedicated PDF page only once its URL and sections are published.
+- [ ] Walk a locked PDF from a folder into page view and back on Mac and Windows. Cover session password reuse, unlock before Copy or Export, full path, Previous Folder, thumbnails, Details and page rendering. On Mac, distinguish drag to select and ⌥-drag to pan, Copy Text and copying a page image, and document text and OCR. Verify that Read a PDF works before unlocking and disappears when you switch to a photo.
 - [ ] Recheck the picker guide with a pre-upgrade pin and stored folder, a missing volume, and an unpin followed by an explicit open. Check the Windows unsupported-file message. Keep platform/version notices until the corresponding downloads are live.
 - [ ] Publish the linked pages before distributing builds that point to them. Run the live check below. Keep existing fragments working when headings change. A page redirect alone cannot fix an old fragment.
 - [ ] Try Help with an empty viewer and with a file open. Check `?` offline, a custom binding, and each link in the default browser. Confirm the subtitle note opens, and that following a link neither toggles a control nor applies unsaved settings. Test Mac, Windows and Linux, including keyboard access and dark mode.

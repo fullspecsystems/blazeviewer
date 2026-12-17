@@ -108,6 +108,7 @@ pub struct HelpSection {
 /// menu model (never hardcoded chords).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct HelpPanel {
+    pub show_pdf_guide: bool,
     pub sections: Vec<HelpSection>,
 }
 

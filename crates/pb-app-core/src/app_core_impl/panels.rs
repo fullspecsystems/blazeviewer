@@ -223,7 +223,10 @@ impl AppCore {
                 ],
             ),
         ];
-        HelpPanel { sections }
+        HelpPanel {
+            show_pdf_guide: self.pdf_presented(),
+            sections,
+        }
     }
 
     /// What the single **rich-panel** overlay slot shows right now, priority-resolved:

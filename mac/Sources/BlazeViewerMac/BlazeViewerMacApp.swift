@@ -455,6 +455,7 @@ struct ContentView: View {
                 if model.helpVisible {
                     HelpPanelView(
                         sections: model.helpSections,
+                        showPDFGuide: model.showPDFGuide,
                         onClose: { model.closeHelp() },
                         maxHeight: max(120, contentSize.height - 2 * edge)
                     )

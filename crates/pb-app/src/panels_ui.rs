@@ -204,6 +204,7 @@ pub enum PanelAction {
 /// The Inspector's visible state for one frame.
 #[derive(Clone)]
 pub struct InspectorFrame {
+    pub show_pdf_guide: bool,
     pub tab: InspectorTab,
     pub snapshot: InspectorSnapshot,
 }
@@ -406,6 +407,7 @@ impl PanelFrame {
     pub fn snapshot(core: &AppCore) -> Self {
         let help = core.help_panel_visible().then(|| core.help_panel());
         let inspector = core.inspector_panel_visible().then(|| InspectorFrame {
+            show_pdf_guide: core.pdf_presented(),
             tab: core.panels.inspector.unwrap_or(InspectorTab::Details),
             snapshot: core.inspector_snapshot(),
         });
@@ -2534,6 +2536,9 @@ fn help_panel(
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         ui.hyperlink_to("Full Documentation ↗", documentation::INDEX);
+                        if help.show_pdf_guide {
+                            ui.hyperlink_to("Read a PDF ↗", documentation::PDF);
+                        }
                         for section in &help.sections {
                             help_section(ui, p, section);
                         }
@@ -2792,7 +2797,9 @@ fn inspector_panel(
                     .inner_margin(egui::Margin::symmetric(16.0, 14.0))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
-                        if matches!(tab, InspectorTab::Text | InspectorTab::Describe) {
+                        if insp.show_pdf_guide && tab != InspectorTab::Describe {
+                            ui.hyperlink_to("Read a PDF ↗", documentation::PDF);
+                        } else if matches!(tab, InspectorTab::Text | InspectorTab::Describe) {
                             ui.hyperlink_to("Text and Describe guide ↗", documentation::TEXT);
                         }
                         match &insp.snapshot {

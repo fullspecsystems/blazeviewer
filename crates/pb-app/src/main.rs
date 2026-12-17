@@ -714,6 +714,7 @@ struct App {
     /// The window cursor the shell last applied — so `resolve_cursor` only calls `set_cursor`
     /// on a real change (idempotent, no per-move thrash).
     applied_cursor: Option<CursorIcon>,
+    cursor_hidden: bool,
     /// The left pane's resize-handle strip rect in egui **points** `[x0, y0, x1, y1]`, reported
     /// by the panel each render. `resolve_cursor` hit-tests the live pointer against it to show
     /// the resize arrow the instant the pointer crosses in — no dependency on egui's laggy
@@ -1006,6 +1007,8 @@ impl App {
                 ..ViewTransform::default()
             },
             last_cursor: None,
+            cursor_hide_at: None,
+            cursor_hidden: false,
             dragging: false,
             rotations: HashMap::new(),
             video_resume: HashMap::new(),
@@ -1271,6 +1274,7 @@ impl App {
             last_tap: None,
             core_cursor: contract::CursorKind::Default,
             applied_cursor: None,
+            cursor_hidden: false,
             left_pane_edge: None,
             inspector_edge: None,
             overlay_dirty: false,
@@ -2115,6 +2119,22 @@ impl App {
         let over_resize = in_zone(self.left_pane_edge, left_open)
             || in_zone(self.inspector_edge, self.core.inspector_panel_visible());
 
+        // Controls can appear under a stationary pointer between mouse events.
+        let hide = self.core_cursor == contract::CursorKind::Hidden
+            && !over_resize
+            && self.dialog.is_none()
+            && window.has_focus()
+            && self.last_pointer.is_some_and(|(x, y)| {
+                !self.overlay_panel_visible()
+                    || !self
+                        .egui_overlay
+                        .as_ref()
+                        .is_some_and(|o| o.physical_point_over_area(x, y))
+            });
+        if hide != self.cursor_hidden {
+            window.set_cursor_visible(!hide);
+            self.cursor_hidden = hide;
+        }
         let cursor = if over_resize {
             CursorIcon::EwResize
         } else if self.pointer_over_panel && self.overlay_panel_visible() {
@@ -3560,10 +3580,8 @@ impl App {
                         self.show_context_menu_native(&state);
                     }
                     contract::CoreEffect::OpenFolderPanel { start_dir } => {
-                        let input = rfd::FileDialog::new()
-                            .set_directory(&start_dir)
-                            .pick_folder()
-                            .map(LaunchInput::Directory);
+                        let input =
+                            save_dialog::pick_folder(Some(&start_dir)).map(LaunchInput::Directory);
                         self.finish_picker(input);
                     }
                     contract::CoreEffect::OpenFilePanel { start_dir } => {
@@ -3584,11 +3602,7 @@ impl App {
                         ]);
                         // RAR5 + comic books (#103): .cbr = RAR, .cbz = ZIP.
                         exts.extend_from_slice(&["rar", "cbr", "cbz"]);
-                        let input = rfd::FileDialog::new()
-                            .add_filter("Images, videos & archives", &exts)
-                            .add_filter("All files", &["*"])
-                            .set_directory(&start_dir)
-                            .pick_files()
+                        let input = save_dialog::pick_files(&start_dir, &exts)
                             .filter(|ps| !ps.is_empty())
                             .map(classify_inputs);
                         self.finish_picker(input);
@@ -4106,6 +4120,19 @@ impl ApplicationHandler for App {
                 self.drain_effects(event_loop);
                 return;
             }
+        }
+        // Reset before egui can consume input over the playback bar.
+        if matches!(
+            &event,
+            WindowEvent::CursorEntered { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::Touch(..)
+                | WindowEvent::Focused(_)
+        ) {
+            self.core.pointer_activity();
         }
         // Feed the egui rich-panel overlay the events it needs. Two classes:
         //   • pointer/scroll — only while a panel is open, and if egui takes it (the
@@ -5087,9 +5114,6 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Map the shell-neutral [`contract::CursorKind`] the core emits to the winit
-/// [`CursorIcon`] the shell shows (NS0). `Hidden` is unused on the `SetCursor` path —
-/// the chrome-free hide uses a separate mechanism — so it falls back to the arrow.
 /// Map the shell-neutral [`contract::DialogKind`] the core emits (via `ShowDialog`) to the
 /// shell's own [`dialog::DialogKind`] — a 1:1 mirror (NS0 5.6). The payload-carrying kinds
 /// (Confirm/Message/Password/Loading/Scanning) currently reach the shell through their flow
@@ -5132,6 +5156,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
     }
 }
 
+/// Visibility is applied separately in `resolve_cursor`.
 fn cursor_icon(kind: contract::CursorKind) -> CursorIcon {
     match kind {
         contract::CursorKind::Default | contract::CursorKind::Hidden => CursorIcon::Default,

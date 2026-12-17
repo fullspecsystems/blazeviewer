@@ -1116,6 +1116,11 @@ impl AppCoreHandle {
         self.core.open_plan(plan.source, plan.cursor);
     }
 
+    /// Restart the idle interval after AppKit returns control to the viewer.
+    fn pointer_activity(&mut self) {
+        self.core.pointer_activity();
+    }
+
     /// The pointer moved (physical px, top-left origin — the winit `CursorMoved` convention;
     /// the Swift view flips AppKit's bottom-left origin and scales by the backing factor).
     /// Anchors pinch/wheel zoom, drives drag-to-pan while the left button is down, and
@@ -2441,6 +2446,7 @@ impl AppCoreHandle {
                 StartupMode::Remember => 2,
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
+            hide_playback_cursor: s.hide_playback_cursor,
             picker_fixed: s.picker_dir.is_some(),
             picker_dir: s
                 .picker_dir
@@ -3677,6 +3683,7 @@ fn fold_settings_form(
         _ => StartupMode::Remember,
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
+    s.hide_playback_cursor = form.hide_playback_cursor;
     // Pin a folder only when the toggle is on *and* one was chosen (egui parity).
     s.picker_dir = if form.picker_fixed && !form.picker_dir.is_empty() {
         Some(PathBuf::from(form.picker_dir.clone()))
@@ -4776,6 +4783,7 @@ fn documentation_links() -> ffi::DocumentationLinks {
     use pb_app_core::documentation as docs;
     ffi::DocumentationLinks {
         index: docs::INDEX.into(),
+        pdf: docs::PDF.into(),
         export_metadata: docs::EXPORT_METADATA.into(),
         file_picker: docs::FILE_PICKER.into(),
         text: docs::TEXT.into(),
@@ -4790,6 +4798,7 @@ mod ffi {
     #[swift_bridge(swift_repr = "struct")]
     struct DocumentationLinks {
         index: String,
+        pdf: String,
         export_metadata: String,
         file_picker: String,
         text: String,
@@ -5017,6 +5026,7 @@ mod ffi {
         model_spin_rpm: f32,
         startup_mode: u8,
         slideshow_interval_secs: f64,
+        hide_playback_cursor: bool,
         picker_fixed: bool,
         picker_dir: String,
         mute_live_audio: bool,
@@ -5168,6 +5178,7 @@ mod ffi {
         fn documentation_links() -> DocumentationLinks;
 
         type AppCoreHandle;
+        fn pdf_presented(&self) -> bool;
         fn pdf_page_key(&self) -> PdfPageKey;
         fn pdf_text_input(&self) -> Option<PdfTextInput>;
 
@@ -5197,6 +5208,7 @@ mod ffi {
 
         // Pointer + gestures (NS1 item 4) — same conventions as the winit shell:
         // physical px, top-left origin; pixel scrolls scaled by the backing factor.
+        fn pointer_activity(&mut self);
         fn pointer_moved(&mut self, x: f32, y: f32);
         fn modifiers_changed(&mut self, ctrl: bool, shift: bool, alt: bool, logo: bool);
         fn mouse_left(&mut self, pressed: bool);
@@ -5894,6 +5906,24 @@ mod tests {
         let card = h.door_card();
         assert!(!card.visible);
         assert!(card.name.is_empty() && card.format.is_empty());
+    }
+
+    #[test]
+    fn pdf_help_follows_the_displayed_item_even_before_unlock() {
+        let mut h = test_handle(800, 600, 1.0);
+        assert!(!h.pdf_presented());
+        h.core.source = std::sync::Arc::new(pb_source::FsSource::new(vec![
+            "locked.PDF".into(),
+            "photo.jpg".into(),
+        ]));
+        h.core.displayed_item = Some(0);
+        assert!(h.pdf_presented());
+        assert_eq!(
+            documentation_links().pdf,
+            "https://blazeviewer.app/docs/pdf/"
+        );
+        h.core.displayed_item = Some(1);
+        assert!(!h.pdf_presented());
     }
 
     #[test]
@@ -6679,6 +6709,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn native_interaction_rearms_the_playback_cursor() {
+        let mut h = test_handle(800, 600, 1.0);
+        h.core.cursor_hidden = true;
+        h.core.effects.clear();
+        h.pointer_activity();
+        assert!(!h.core.cursor_hidden);
+        assert!(matches!(
+            h.core.effects.last(),
+            Some(contract::CoreEffect::SetCursor(kind)) if *kind != contract::CursorKind::Hidden
+        ));
+        h.core.cursor_hide_at = Some(Instant::now());
+        h.pointer_activity();
+        assert!(h.core.cursor_hide_at.is_none());
+    }
+
     /// NS2 item 5: the Settings form fold — encodings map both ways, out-of-range values
     /// clamp, the max-speed ceiling means "uncapped", and fields the form doesn't expose
     /// (the remembered fullscreen state) are preserved. Pure — never touches settings.toml.
@@ -6689,6 +6735,8 @@ mod tests {
         let mut form = h.settings_form();
 
         form.recursive = !form.recursive;
+        assert!(form.hide_playback_cursor);
+        form.hide_playback_cursor = false;
         form.start_speed = 999.0; // clamps to 60
         form.scroll_action = 1; // zoom
         form.max_fps = form.refresh_hz; // ceiling = uncapped
@@ -6696,6 +6744,7 @@ mod tests {
         form.picker_dir = "/photos".to_string();
 
         let folded = fold_settings_form(&h.core.settings, &form, form.refresh_hz);
+        assert!(!folded.hide_playback_cursor);
         assert_eq!(folded.start_speed, 60.0);
         assert_eq!(folded.scroll_action, ScrollAction::Zoom);
         assert_eq!(folded.max_advance_rate, 0, "slider ceiling = uncapped");

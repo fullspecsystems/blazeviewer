@@ -35,6 +35,7 @@ struct HelpSection: Identifiable {
 /// consecutive actions stay together) and renders shortcuts as keycap pills.
 struct HelpPanelView: View {
     let sections: [HelpSection]
+    let showPDFGuide: Bool
     let onClose: () -> Void
     /// The available height the overlay grants (window height minus insets). The panel
     /// grows to fit its content up to this, then scrolls — so a tall window shows the
@@ -61,8 +62,13 @@ struct HelpPanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Link("Full Documentation ↗", destination: Documentation.index)
-                        .font(.callout)
+                    HStack(spacing: 18) {
+                        Link("Full Documentation ↗", destination: Documentation.index)
+                        if showPDFGuide {
+                            Link("Read a PDF ↗", destination: Documentation.pdf)
+                        }
+                    }
+                    .font(.callout)
                     ForEach(sections) { section in
                         sectionView(section)
                     }
