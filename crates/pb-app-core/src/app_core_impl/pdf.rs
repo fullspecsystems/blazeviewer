@@ -243,6 +243,7 @@ mod tests {
                 contract::CoreEffect::BeginDirScan {
                     source: pb_core::open::Source::Scan { roots, .. },
                     cursor,
+                    ..
                 } => Some((roots.as_slice(), cursor)),
                 _ => None,
             })

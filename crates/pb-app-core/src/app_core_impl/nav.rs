@@ -94,6 +94,19 @@ impl AppCore {
         recursive: bool,
         start: usize,
     ) {
+        self.install_playlist(source, root, scan_root, recursive, start, true);
+    }
+
+    /// Rescans and edits replace the deck without opening a new folder.
+    pub(super) fn install_playlist(
+        &mut self,
+        source: Arc<dyn ItemSource>,
+        root: PathBuf,
+        scan_root: Option<PathBuf>,
+        recursive: bool,
+        start: usize,
+        remember_folder: bool,
+    ) {
         if source.is_empty() {
             return;
         }
@@ -114,18 +127,16 @@ impl AppCore {
         self.root = root;
         self.scan_root = scan_root;
         self.recursive = recursive;
-        // Remember the opened folder as the Open dialog's default start on a fresh
-        // launch (settings::last_folder — the owner-approved exception to the
-        // no-viewing-trace rule; it never auto-opens anything). Only folder-backed
-        // opens record (an archive has no folder), only on an actual change, and the
-        // write rides this explicit open action — never the view path. Gated by
-        // `persist_prefs` so unit tests never write the real settings.toml.
-        if let Some(dir) = &self.scan_root {
-            if self.settings.last_folder.as_deref() != Some(dir.as_path()) {
-                self.settings.last_folder = Some(dir.clone());
-                if self.persist_prefs {
-                    self.settings.save();
-                }
+        // A pin disables history even when the pinned drive is offline. Keep
+        // the live root above for navigation regardless of the picker policy.
+        if remember_folder
+            && self.settings.picker_dir.is_none()
+            && self.scan_root.is_some()
+            && self.settings.last_folder != self.scan_root
+        {
+            self.settings.last_folder.clone_from(&self.scan_root);
+            if self.persist_prefs {
+                self.settings.save();
             }
         }
         self.playlist = Playlist::new(self.source.len(), crate::engine::fresh_shuffle_seed())
@@ -397,6 +408,21 @@ mod tests {
         assert_ne!(core.target_item, first);
         press(&mut core, true);
         assert_eq!(core.target_item, first, "back to the previous random photo");
+    }
+
+    #[test]
+    fn pinned_picker_keeps_navigation_live_and_undo_does_not_remember_it_after_unpin() {
+        let mut core = test_core();
+        let dir = std::env::temp_dir();
+        core.settings.picker_dir = Some(dir.join("offline"));
+        let src = Arc::new(FsSource::new(vec![dir.join("a.png")]));
+        core.rebuild_playlist(src, dir.clone(), Some(dir.clone()), false, 0);
+        assert_eq!(core.scan_root.as_ref(), Some(&dir));
+        assert_eq!(core.settings.last_folder, None);
+        core.settings.picker_dir = None;
+        core.reinsert_after_restore(0, &dir.join("b.png"));
+        assert_eq!(core.source.len(), 2);
+        assert_eq!(core.settings.last_folder, None);
     }
 
     #[test]

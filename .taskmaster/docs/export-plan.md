@@ -188,9 +188,9 @@ _Survey on `main` at `20407e91`, corrected by both reviews._
   (confirmed on the dev Mac by key name) → task #147. On Windows, the Open dialog without
   `FOS_DONTADDTORECENT` likely adds opened photos to Recent Items / the Jump List, and the common
   dialog keeps its own MRUs (`ComDlg32\OpenSavePidlMRU`, `LastVisitedPidlMRU`) — unverified, #147.
-- Settings: `picker_dir` ("Open files in"); `last_folder` (ADR-022) — **written even when pinned**
-  (`nav.rs`). A deserialize error resets the **whole** config; several paths call `settings.save()`
-  unconditionally.
+- At the time of this review, `last_folder` was written even with a pinned `picker_dir`.
+  ADR-022 now disables that history when pinned. A deserialize error resets the **whole**
+  config and several paths call `settings.save()` unconditionally.
 - `quick_sort::unique_name` reserves nothing; `save_rotation::temp_sibling` uses a fixed name.
 - `archive::ram_budget()` exists. The macOS app is not sandboxed (TCC-gated folders apply).
 - No-trace: `viewing_a_folder_writes_nothing_to_disk` is in pb-app (Windows/Linux only); a

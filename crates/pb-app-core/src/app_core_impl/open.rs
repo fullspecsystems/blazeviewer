@@ -38,6 +38,7 @@ impl AppCore {
                 self.effects.push(contract::CoreEffect::BeginDirScan {
                     source: src,
                     cursor,
+                    remember_folder: self.settings.picker_dir.is_none(),
                 });
             }
             src @ Source::Explicit(_) => {

@@ -58,7 +58,14 @@ impl AppCore {
     /// default scale mode), then persist to disk (an explicit user action — privacy
     /// #2). The nav-feel rates (start speed / ramp / max) and the info-panel opacity
     /// are read live, so swapping `self.settings` is enough for those.
-    pub fn apply_settings(&mut self, new: settings::Settings) {
+    pub fn apply_settings(&mut self, mut new: settings::Settings) {
+        // History belongs to explicit opens. A draft must never restore it on unpin.
+        if new.picker_dir.is_some() || self.settings.picker_dir.is_some() {
+            new.last_folder = None;
+            if let Some(scan) = &mut self.dir_scan {
+                scan.remember_folder = false;
+            }
+        }
         let old = std::mem::replace(&mut self.settings, new);
 
         // Held-key repeat delay is cached on the struct (the curve below reads the

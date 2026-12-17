@@ -14,6 +14,9 @@ pb-color = { path = "../pb-color" }
 # Keymap + settings config parse/format (keymap.toml / settings.toml). Same version +
 # features as pb-app so the lockfile is unchanged by the split.
 toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
+# Remove obsolete picker history without rewriting unrelated user preferences.
+# Already used by toml above.
+toml_edit = "0.20"
 # Typed (de)serialization for the persisted Settings model (NS0 5.5 / Phase 0.5).
 serde = { version = "1", features = ["derive"] }
 # fp16 → sRGB8 conversion for the clipboard copy prep (`engine::to_clipboard_rgba8`),

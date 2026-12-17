@@ -113,7 +113,7 @@ impl AppCore {
         let root = self.root.clone();
         let scan_root = self.scan_root.clone();
         let recursive = self.recursive;
-        self.rebuild_playlist(src, root, scan_root, recursive, at);
+        self.install_playlist(src, root, scan_root, recursive, at, false);
     }
 
     /// The current playlist index of the photo at `path`, if it's still in the deck. Undo entries

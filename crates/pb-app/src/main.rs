@@ -1408,8 +1408,8 @@ impl App {
     /// step 2, so the core always reports `None` — wiring it to that return compiles, reads
     /// correctly and silently drops the cross-type supersession that stops the "door card over
     /// a photo" corruption (#109 item 1). Flip it in the same commit that registers the open.
-    fn begin_dir_scan(&mut self, source: Source, cursor: open::Cursor) {
-        self.core.begin_dir_scan(source, cursor);
+    fn begin_dir_scan(&mut self, source: Source, cursor: open::Cursor, remember_folder: bool) {
+        self.core.begin_dir_scan(source, cursor, remember_folder);
     }
 
     /// Drain the walk's channel into the core each tick, then reconcile this shell's chrome.
@@ -3516,8 +3516,12 @@ impl App {
                     contract::CoreEffect::BeginArchiveOpen { path, password } => {
                         self.begin_archive_open(path, password);
                     }
-                    contract::CoreEffect::BeginDirScan { source, cursor } => {
-                        self.begin_dir_scan(source, cursor);
+                    contract::CoreEffect::BeginDirScan {
+                        source,
+                        cursor,
+                        remember_folder,
+                    } => {
+                        self.begin_dir_scan(source, cursor, remember_folder);
                     }
                     contract::CoreEffect::WriteClipboard(payload) => {
                         self.write_clipboard(payload);

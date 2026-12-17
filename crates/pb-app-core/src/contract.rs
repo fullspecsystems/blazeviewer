@@ -481,7 +481,12 @@ pub enum CoreEffect {
     /// Start scanning a folder off the event loop (NS0 5.6 Step 3): the host spawns the streaming
     /// walk worker, holds its handle + generation + progress dialog, and feeds snapshots back as
     /// `ScanBatch` / `ScanDone`.
-    BeginDirScan { source: Source, cursor: Cursor },
+    BeginDirScan {
+        source: Source,
+        cursor: Cursor,
+        /// Only an explicit open requested while unpinned may update picker history.
+        remember_folder: bool,
+    },
     /// Present a chrome dialog (payload is `NS-later`; see [`DialogKind`]).
     ShowDialog(DialogKind),
     /// Present the permanent-delete confirmation for `name` (NS0 5.6 / #131 A.3). Unlike the

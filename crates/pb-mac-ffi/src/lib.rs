@@ -3149,7 +3149,11 @@ impl AppCoreHandle {
         // same loop-until-quiescent shape as the winit drain.
         while !self.core.effects.is_empty() {
             match self.core.effects.remove(0) {
-                C::BeginDirScan { source, cursor } => self.begin_dir_scan(source, cursor),
+                C::BeginDirScan {
+                    source,
+                    cursor,
+                    remember_folder,
+                } => self.begin_dir_scan(source, cursor, remember_folder),
                 C::BeginArchiveOpen { path, password } => self.begin_archive_open(path, password),
                 C::CancelScan => self.cancel_dir_scan(),
                 C::CancelArchiveLoad => self.cancel_archive_load(),
@@ -3296,8 +3300,8 @@ impl AppCoreHandle {
     /// `beginning_a_folder_scan_supersedes_an_in_flight_archive_open`, which exists because
     /// missing this cancel is the "door card over a photo" corruption (#109 item 1).
     /// Step 2 replaces this with the `superseded` return, once that return can be true.
-    fn begin_dir_scan(&mut self, source: Source, cursor: Cursor) {
-        self.core.begin_dir_scan(source, cursor);
+    fn begin_dir_scan(&mut self, source: Source, cursor: Cursor, remember_folder: bool) {
+        self.core.begin_dir_scan(source, cursor, remember_folder);
     }
 
     /// Drain the walk's channel into the core each `tick`, then reconcile this shell's chrome.
@@ -5747,6 +5751,7 @@ mod tests {
                 recursive: false,
             },
             Cursor::First,
+            true,
         );
 
         assert!(

@@ -33,6 +33,7 @@ impl AppCore {
         &mut self,
         source: pb_core::open::Source,
         cursor: pb_core::open::Cursor,
+        remember_folder: bool,
     ) -> Option<(crate::background::OpId, crate::background::OpKind)> {
         let pb_core::open::Source::Scan { roots, recursive } = source else {
             return None; // explicit lists and archives are routed elsewhere by `open_plan`
@@ -63,7 +64,11 @@ impl AppCore {
                 tx,
             );
         });
-        self.arm_dir_scan(wire_gen, rx, progress, name)
+        let superseded = self.arm_dir_scan(wire_gen, rx, progress, name);
+        if let Some(scan) = &mut self.dir_scan {
+            scan.remember_folder = remember_folder && self.settings.picker_dir.is_none();
+        }
+        superseded
     }
 
     /// The cursor that keeps the current photo in view across a re-walk: the displayed item's
@@ -96,6 +101,7 @@ impl AppCore {
                 recursive,
             },
             cursor,
+            remember_folder: false,
         });
     }
 
@@ -515,6 +521,7 @@ mod tests {
         let superseded = core.begin_dir_scan(
             pb_core::open::Source::Archive(std::path::PathBuf::from("/a.zip")),
             pb_core::open::Cursor::First,
+            true,
         );
 
         assert_eq!(superseded, None);

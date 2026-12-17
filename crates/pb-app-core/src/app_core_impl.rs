@@ -1082,12 +1082,14 @@ impl AppCore {
             let start = self
                 .launch_start_index(&*resolved.source)
                 .unwrap_or(resolved.start);
-            self.rebuild_playlist(
+            let remember = self.dir_scan.as_ref().is_none_or(|s| s.remember_folder);
+            self.install_playlist(
                 resolved.source,
                 resolved.root,
                 resolved.scan_root,
                 resolved.recursive,
                 start,
+                remember,
             );
         } else if self.archive_scope.is_some() || resolved.scan_root != self.scan_root {
             // Cross-deck open race (Codex-diagnosed 2026-07-17): a folder-scan worker keeps

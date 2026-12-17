@@ -354,7 +354,9 @@ exception (ADR-022, owner 2026-07-02):** `settings::last_folder` remembers the s
 most-recent *folder* (never file names) as the Open dialog's default start on a fresh
 launch — it never auto-opens anything (owner call 2026-07-03 reversed the brief
 reopen-on-launch behavior); it's written on the explicit open action, and unit tests
-can't write it (`AppCore::persist_prefs`).
+can't write it (`AppCore::persist_prefs`). Pinning a picker folder clears that
+entry and disables recording, even if the pin is offline. Unpinning starts with
+empty history. Older pinned configs are cleaned on load.
 
 **Explicit user edits are a separate, allowed category** — not an exception to be
 minimized. Deleting a photo, saving a rotation (an EXIF Orientation write back to

@@ -222,12 +222,16 @@ auto-reopened that folder; the owner reversed that on 2026-07-03 after living wi
 path, no opened document) always lands on the empty "Press O" state, and `last_folder`
 only decides where the Open dialog *starts* when nothing is open yet (priority: pinned
 `picker_dir` → current photo's folder → `last_folder` → Pictures; see
-`engine::picker_start_dir`). The recording mechanics are unchanged: written in
-`AppCore::rebuild_playlist` for folder-backed opens only (archives don't update it),
-only when the folder *changes*, on the explicit open action — save-on-open rather than
-save-on-exit, because opens funnel through one shared choke point, exit has many
-teardown paths, "Esc teardown writes nothing" (task #6) stays true, and it survives a
-crash. **Privacy (amends the ADR-018 re-scope):** this is a deliberate, owner-approved
+`engine::picker_start_dir`). **Amended 2026-12-16.** A pinned picker clears `last_folder`
+when saved and disables recording, including when the pin is offline. Startup removes
+stale history from older pinned configurations. If the write fails, the folder is
+still forgotten in memory and cleanup is retried on the next load. Unpinning leaves
+history empty until the next successful explicit folder-backed open. Neither a
+rescan nor a playlist edit counts. A scan begun while pinned cannot seed history
+after unpinning. The live root remains available for navigation. Writes happen on
+open when the remembered folder changes, never on exit.
+
+**Privacy (amends the ADR-018 re-scope):** this is a deliberate, owner-approved
 exception to "no record of viewed paths" — one folder path, never file names, and still
 nothing derived from photo content. Unit tests are kept honest by
 `AppCore::persist_prefs` (false in `headless`, true only on live hosts), so opening a

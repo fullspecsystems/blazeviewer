@@ -23,6 +23,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **File picker privacy.** Pinning a folder clears the last folder Blaze remembered
+  and stops saving folder history. If you already have a pin, Blaze clears the old
+  entry on the next launch. After unpinning, Blaze remembers the next folder you open.
+
 - **Locked PDFs.** Copy, Export, Text and Describe explain when a page needs
   unlocking. Trying Copy Text from Image before unlocking no longer leaves
   text recognition stuck after you enter the password.

@@ -66,6 +66,8 @@ pub struct DirScanState {
     pub(crate) progress: ScanProgress,
     /// Folder name for the dialog headline ("Scanning "name"…").
     pub(crate) name: String,
+    /// A refresh, or a scan requested while pinned, must never seed history.
+    pub(crate) remember_folder: bool,
 }
 
 // NOTE: there is deliberately no `started` here. Both shells kept one, but the
@@ -88,6 +90,7 @@ impl DirScanState {
             wire_gen,
             progress,
             name,
+            remember_folder: false,
         }
     }
 

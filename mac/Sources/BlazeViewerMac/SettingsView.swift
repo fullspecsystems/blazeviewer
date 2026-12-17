@@ -220,6 +220,7 @@ struct SettingsView: View {
                     Text("A pinned folder").tag(true)
                 }
                 .pickerStyle(.radioGroup)
+                .help("Pinning a folder clears the last folder Blaze remembered and stops it from saving new ones.")
                 // Always present — a row that appears/disappears would change the
                 // pane's fixed height. Unpinned, it shows (grayed, Choose… disabled)
                 // the current image's folder the picker will actually use.

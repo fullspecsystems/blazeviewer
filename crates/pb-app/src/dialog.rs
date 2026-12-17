@@ -2625,7 +2625,7 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             p,
             None,
             "Open in",
-            Some("Where the Open dialog starts. A specific folder also keeps it from remembering where you last browsed."),
+            Some("Choosing a specific folder clears the last folder Blaze remembered and stops it from saving new ones."),
             |ui| {
                 egui::ComboBox::from_id_salt("picker_mode")
                     .width(190.0)

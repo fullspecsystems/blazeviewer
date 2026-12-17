@@ -1,20 +1,15 @@
 //! Persisted user preferences — a typed model serialized to `settings.toml`.
 //!
-//! **Privacy boundary (task #2):** this writes ONLY app preferences (navigation
-//! feel, default scale / recursive, the letterbox color, info-panel opacity, the
-//! windowed/fullscreen choice, and the last windowed position + size) to the OS
-//! config dir. It never records anything photo-*derived* (no viewed paths, no recent
-//! list, no thumbnails) — app config is explicitly in-bounds (ADR-018; the no-trace
-//! test is scoped to photo data only). Writes happen only on an explicit user action
-//! (Settings ▸ Save, the fullscreen toggle, or moving/resizing the window), never on
-//! the view/decode path.
+//! Preferences include one remembered folder for the unpinned picker (ADR-022).
+//! Pinning a folder clears that history and disables recording. Loading older
+//! settings removes obsolete history once. Viewing and decoding never save it.
 //!
 //! All I/O is best-effort: a missing / unreadable / malformed file means "use
 //! defaults," and a failed write is silently ignored (a preference not sticking must
 //! never break viewing). The file is TOML; an older `key = value` `fullscreen` file
 //! is a valid TOML subset, so it still loads (its other fields default).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -262,7 +257,7 @@ pub struct Settings {
     /// start on a fresh launch (nothing open yet), so the picker lands back in your
     /// library. It never auto-opens anything (owner call, 2026-07-03: a bare launch
     /// shows the empty open screen; the brief reopen-last-folder behavior is gone).
-    /// A pinned `picker_dir` takes precedence. **A deliberate, owner-approved
+    /// Always unset while `picker_dir` is pinned. **A deliberate, owner-approved
     /// exception (2026-07-02) to the no-viewing-trace rule:** one folder path — never
     /// file names — updated only when the opened folder changes, written by the same
     /// explicit open action that loads it (never passively while viewing).
@@ -427,6 +422,11 @@ impl Settings {
     /// Clamp every field into a sane range (defends against a hand-edited or garbage
     /// file). Non-finite floats reset to their default. Idempotent.
     pub fn clamp(&mut self) {
+        // Both settings dialogs clamp their drafts. Even a temporarily
+        // inaccessible pin disables history.
+        if self.picker_dir.is_some() {
+            self.last_folder = None;
+        }
         let d = Settings::default();
         if !self.start_speed.is_finite() {
             self.start_speed = d.start_speed;
@@ -486,47 +486,71 @@ impl Settings {
     /// Load the settings, clamped. A missing / unreadable / malformed file yields the
     /// defaults (never an error — viewing must work with no config).
     pub fn load() -> Settings {
-        let mut s = read_settings_text()
-            .and_then(|t| toml::from_str::<Settings>(&t).ok())
-            .unwrap_or_default();
-        s.clamp();
-        s
+        let Some(path) = settings_path() else {
+            return Self::default();
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        let Ok(mut settings) = toml::from_str::<Self>(&text) else {
+            return Self::default();
+        };
+
+        // Older versions wrote both keys. Remove just the obsolete entry so a
+        // migration preserves comments, unknown keys and the user's other values.
+        // Clamp even if a read-only config prevents replacing the file this time.
+        if settings.picker_dir.is_some() && settings.last_folder.is_some() {
+            if let Ok(mut doc) = text.parse::<toml_edit::Document>() {
+                doc.remove("last_folder");
+                write_settings(&path, &doc.to_string());
+            }
+        }
+        settings.clamp();
+        settings
     }
 
-    /// Persist the settings to `settings.toml`, atomically (write a temp file then
-    /// rename, so a crash mid-write can't truncate the real file). Best-effort:
-    /// returns whether it was written. An explicit user action only (privacy #2).
+    /// Persist preferences atomically, best effort. Never serialize obsolete
+    /// history, even if a caller constructed an unclamped settings value.
     pub fn save(&self) -> bool {
         let Some(path) = settings_path() else {
             return false;
         };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let Ok(toml) = toml::to_string_pretty(self) else {
+        let clean;
+        let settings = if self.picker_dir.is_some() && self.last_folder.is_some() {
+            clean = Self {
+                last_folder: None,
+                ..self.clone()
+            };
+            &clean
+        } else {
+            self
+        };
+        let Ok(toml) = toml::to_string_pretty(settings) else {
             return false;
         };
         let body = format!(
             "# {} settings (preferences only, never viewing data)\n{toml}",
             crate::APP_NAME
         );
-        let tmp = path.with_extension("toml.tmp");
-        if std::fs::write(&tmp, body).is_err() {
-            return false;
-        }
-        std::fs::rename(&tmp, &path).is_ok()
+        write_settings(&path, &body)
     }
+}
+
+fn write_settings(path: &Path, body: &str) -> bool {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("toml.tmp");
+    if std::fs::write(&tmp, body).is_err() {
+        return false;
+    }
+    std::fs::rename(&tmp, path).is_ok()
 }
 
 fn settings_path() -> Option<PathBuf> {
     // The per-user config dir now lives in `pb-app-core` (shared with the keymap
     // loader); settings.toml sits beside keymap.toml in it.
     crate::config_dir().map(|d| d.join("settings.toml"))
-}
-
-/// The raw `settings.toml` text, if the file exists and is readable.
-fn read_settings_text() -> Option<String> {
-    std::fs::read_to_string(settings_path()?).ok()
 }
 
 /// Minimum overlap (physical px) a restored window must share with a single monitor
@@ -839,6 +863,25 @@ mod tests {
     fn malformed_toml_is_not_accepted() {
         // `load()` would fall back to defaults; the parse itself must error.
         assert!(toml::from_str::<Settings>("this is = = not valid").is_err());
+    }
+
+    #[test]
+    fn a_pinned_picker_forgets_history_even_if_the_pin_is_offline() {
+        let mut settings = Settings {
+            last_folder: Some("old".into()),
+            ..Default::default()
+        };
+        settings.clamp();
+        assert_eq!(
+            settings.last_folder.as_deref(),
+            Some(std::path::Path::new("old"))
+        );
+        settings.picker_dir = Some("offline".into());
+        settings.clamp();
+        assert_eq!(settings.last_folder, None);
+        settings.picker_dir = None;
+        settings.clamp();
+        assert_eq!(settings.last_folder, None);
     }
 
     #[test]
