@@ -1642,12 +1642,68 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 183,
+        "title": "Explore Copy as Markdown for PDF selections",
+        "description": "Compare extracted text with the visible selection using an on-device vision model. Recover document structure while preserving the user's ability to copy the original text unchanged. See .taskmaster/docs/ai-descriptions-plan.md under Copy as Markdown and optional hosted AI.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Build a local cleanup baseline",
+            "description": "Use the current page's text and glyph geometry, including Windows selection from #182 when available. Test paragraphs, columns, lists, tables and line-end hyphens. Keep ordinary Copy Text unchanged.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Compare the text with the rendered selection",
+            "description": "Evaluate whether on-device vision improves the baseline. Respect copy restrictions and the selected region. Keep all work on demand and in memory. Do not fall back to a remote endpoint.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Review the draft before copying",
+            "description": "Show discrepancies alongside the source and flag uncertain readings. Check numbers, names, punctuation and code against known originals. Test that previewing Markdown triggers no network access and cancelling leaves the clipboard unchanged.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 184,
+        "title": "Evaluate whether an optional Blaze Pro hosted AI service can meet the privacy promise",
+        "description": "Explore a paid service for user-initiated requests such as #183, separately from user-configured providers in #150. No release commitment. See .taskmaster/docs/ai-descriptions-plan.md under Copy as Markdown and optional hosted AI.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Design explicit approval for each upload",
+            "description": "Preview the exact masked image, text, prompt, destination and retention terms. Exclude hidden PDF text, off-selection content, metadata and paths. Payment never enables uploads. No passive uploads, Auto-describe, automatic retries or cloud fallback.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Assess provider access, retention and billing",
+            "description": "Trace content through proxies, model providers, logs, crash reports and backups. Assess whether no training and no content retention are verifiable. Separate billing and quota data from request contents. Document who sees the submission and which operational records remain.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Test the privacy boundary and decide whether to proceed",
+            "description": "Use synthetic documents and a recording test endpoint. Assert zero hosted requests during browsing, cancellation before send, offline use and local model failure. Check the approved payload byte for byte, including redaction cases. Review the privacy guide and retain a local-only design if the guarantees cannot be substantiated.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T17:30:57.263Z",
-      "taskCount": 51,
+      "lastModified": "2026-12-17T17:39:45.000Z",
+      "taskCount": 53,
       "completedCount": 5,
       "tags": [
         "master"

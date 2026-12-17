@@ -91,6 +91,51 @@ Apple-FM backend's load-bearing assumption and sharpens two things:
   > trust, ideally on this machine: images sent to online services may be kept,
   > and may be used to train future models.
 
+## Copy as Markdown and optional hosted AI
+
+Backlog ideas from 2026-12-17. These are separate decisions. The current privacy
+policy above still applies. Task #150 covers a user's own cloud credentials.
+
+### #183 — Copy as Markdown
+
+Start with a selection on one PDF page. Keep ordinary Copy Text faithful to the
+source. For Markdown, try local layout cleanup first. A vision model running on
+the device could compare the extracted text with the visible selection to recover
+paragraphs, headings, lists and tables. Keep scans on the local OCR path.
+Show a draft with uncertain changes highlighted before writing to the clipboard.
+Test exact digits, punctuation, code and column order against known originals.
+Treat instructions printed in the document as content. Never fetch linked images
+or execute model output while previewing it.
+
+### #184 — Could Blaze Pro offer hosted processing?
+
+Treat a hosted request as an explicit export. Even a paying subscriber would
+choose what to send each time.
+
+1. Prepare a preview locally. Mask everything outside the selection, including
+   text between disjoint highlights. Re-encode only the visible pixels. Default
+   to local OCR of that image for the accompanying text. A PDF text layer can
+   include hidden content underneath a redaction. Let the user inspect or remove
+   every character that would be sent. Honour the document's copy restrictions.
+2. Name the recipient and any downstream provider. Show the actual image, text,
+   prompt and retention terms before offering **Send this selection once**.
+   Invalidate approval on cancellation or any change to the page, selection,
+   request contents or destination. Send only the
+   approved snapshot. Exclude original files, paths, EXIF, credentials for opening
+   documents, adjacent pages and browsing history. Use a dedicated prompt without
+   Describe's filename, folder or location context.
+3. Return a reviewable draft in memory. Explain that cancelling after transmission
+   cannot take back the upload. Keep hosted processing out of Auto, Auto-describe,
+   background work, automatic retries and fallback when a local model is unavailable.
+
+Before considering a service, trace what the app, proxies, inference provider,
+monitoring, backups and billing systems could retain. Test with distinctive synthetic
+content through success, timeout, cancellation and failure. Require no training or
+content retention across the chain. Keep billing separate and disclose any remaining
+account, timing, network or quota records and their lifetimes. A server processing
+content can see it even if it stores nothing. If these limits cannot be verified or
+explained plainly, keep the feature local.
+
 ## Architecture
 
 Everything except one Swift file is shared. The core owns the policy; backends are
