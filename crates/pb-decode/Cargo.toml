@@ -152,6 +152,10 @@ windows-core = "0.62"
 # bytes: before a bump, run the `pdf_objects` fuzz target. No default features: `rayon` would add
 # threads inside a decode that already runs on a pool worker.
 lopdf = { version = "=0.48.0", default-features = false }
+# A PDF page's own text and glyph boxes, for selection (task #182). Vendored with Blaze's patch
+# (vendor/pdftext/VENDORED.md): a per-page budget and cancel flag, an open that shares our buffer,
+# and lexer bounds fixes. Pure Rust, `forbid(unsafe_code)`; +258 KiB compressed on x64.
+pdftext = { path = "vendor/pdftext", version = "=0.3.0" }
 # ⚠ There is deliberately **no Windows-specific `ffmpeg-next` entry here**, and its absence is
 # the mechanism rather than an oversight. Windows links FFmpeg from the pinned vcpkg tree
 # (`setup-libheif.ps1`) as **DLLs**, which is what makes the LGPL-2.1 §6 relink condition

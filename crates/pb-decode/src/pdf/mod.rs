@@ -19,6 +19,7 @@ use info::RawInfo;
 pub use info::{Labels, PageIndex};
 #[cfg(test)]
 mod tests;
+pub mod text;
 
 /// Everything the object reader does with one file (`fuzz/fuzz_targets/pdf_objects.rs`).
 #[cfg(feature = "fuzz-internals")]

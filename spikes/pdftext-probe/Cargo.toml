@@ -12,3 +12,7 @@ miniz_oxide = "0.8"
 
 [profile.release]
 debug = 1
+
+# Exercise the copy Blaze ships (crates/pb-decode/vendor/pdftext, with its patch).
+[patch.crates-io]
+pdftext = { path = "../../crates/pb-decode/vendor/pdftext" }

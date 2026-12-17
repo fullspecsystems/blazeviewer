@@ -120,8 +120,6 @@ dependencies = [
 [[package]]
 name = "pdftext"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "366d823ca8b9fbf33eba3ef2bffdc685dbce2f70cacb9ab7099db56941c5ddaf"
 dependencies = [
  "aes",
  "md-5",

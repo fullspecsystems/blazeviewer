@@ -32,7 +32,7 @@ members = [
 ]
 # Throwaway measurement spikes have their own heavy deps; keep them out of the
 # clean core workspace.
-exclude = ["spikes"]
+exclude = ["spikes", "crates/pb-decode/vendor/pdftext"]
 
 [workspace.package]
 edition = "2021"

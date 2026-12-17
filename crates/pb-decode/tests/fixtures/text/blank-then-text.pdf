@@ -1,0 +1,45 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Length 0 >>
+stream
+
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 6 0 R /MediaBox [0 0 612 792]  /Resources << /Font << /F1 1 0 R >> >> /Contents 2 0 R >>
+endobj
+4 0 obj
+<< /Length 43 >>
+stream
+BT /F1 18 Tf 60 700 Td (Hello world) Tj ET
+
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 6 0 R /MediaBox [0 0 612 792]  /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>
+endobj
+7 0 obj
+<< /Type /Catalog /Pages 6 0 R >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000161 00000 n 
+0000000288 00000 n 
+0000000381 00000 n 
+0000000508 00000 n 
+0000000571 00000 n 
+trailer
+<< /Size 8 /Root 7 0 R /ID [<18a3eb5c334655d4c71901be437a0374> <18a3eb5c334655d4c71901be437a0374>] >>
+startxref
+620
+%%EOF
