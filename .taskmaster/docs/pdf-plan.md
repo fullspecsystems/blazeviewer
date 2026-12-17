@@ -402,8 +402,8 @@ chosen (D1).
 Codex and fixed (see "PDFs inside archives" below). The owner says Windows selection isn't
 urgent, so 182.1 hasn't started. 182.1, the Windows x64 evaluation of pdftext, is done
 (see [the results](#windows-x64-pdftext-evaluation-2026-12-17-1821)). PDFium was compared and
-the owner chose pdftext. *Claimed, Gremlin 2026-12-17:* 182.2–182.4, Windows selection on a
-vendored, budgeted pdftext, with the shared selection logic in `pb-app-core`.
+the owner chose pdftext. 182.2–182.4 (Windows selection) are built and await the owner's
+review; nothing is claimed. See [Windows selection](#windows-selection-on-pdftext-2026-12-17-18221824).
 *Original:* Gremlin is finishing
 PDFs inside archives. The Mac agent has
 finished the ARM64 experiment and has no outstanding edits. Once the archive work
@@ -977,3 +977,53 @@ same fixtures, the same 896 corpus pages against the same Poppler text, and the 
 **Decision (owner, 2026-12-17).** No obvious advantage, so build Windows selection on pdftext.
 Extract when the pointer moves over a settled page or the Text tab opens, never while blazing by
 keyboard. Guard hostile pages proactively, against attacks not yet seen as well as these.
+
+### Windows selection on pdftext, 2026-12-17 (182.2–182.4)
+
+**Built.**
+- `crates/pb-decode/vendor/pdftext` (VENDORED.md, `blaze_patch.py`): pdftext 0.3.0 with a per-page
+  budget and cancel flag, an open that shares Blaze's `Arc<Vec<u8>>`, and lexer bounds fixes.
+- `pb_decode::pdf::text` (Windows): the page's text layer, as the evaluation found best: content
+  order, a 0.10 em word gap, ligatures spelled out, right-to-left lines reordered, text outside the
+  crop box dropped, boxes normalized with crop and `/Rotate`. It honours the original file's copy
+  permission (`/P` bit 5; unreadable counts as no), opens only with passwords proven this session,
+  and contains panics. Budget: 4M operators, 150k letters, 128 MiB decoded; over 60,117 real
+  pages none was refused.
+- `pb_app_core::pdf_text` (pure, platform-neutral): placement with the renderer's quadrants, hit
+  testing, nearest char, selection with combining marks kept whole, merged highlights.
+  `app_core_impl/pdf_text.rs`: the read starts when the pointer has moved over a page that has
+  stayed 180 ms, or at once with the Text tab open; one worker, keyed by deck generation, item and
+  page, so a late result for another document (an archive's other PDF at the same page number)
+  is dropped. A press on text without Alt selects instead of panning; Edit ▸ Copy and Ctrl+C
+  prefer the selection; the I-beam is `CursorKind::Text`.
+- Windows shell: highlights at the accent's 32% under every panel; the context menu leads with
+  Copy Text and its image item reads Copy Page as Image and always copies pixels; the Text tab
+  shows a folded PDF text section with Copy, the selection hint and the image-text heading (the
+  Mac's layout), or why there's no text; shortcuts panel rows; teardown drops the layer.
+- `PB_TEXT_DIAG=1` prints key changes, reads, results and presses: counts and geometry, never text.
+
+**Verified on Windows x64.** Full workspace clippy and tests (2,487) pass; 12 adapter tests, 7
+pure and 8 core selection tests. In the app (debug build, ship features, scratch config, real
+cursor input through `mouse_event` on a topmost window): dragging down the left of two columns
+copied exactly `Left one\nLeft two\nLeft three` in both directions, with highlights on the three
+lines; on a cropped page with `/Rotate 90`, and again after Rotate Right, the highlight sat on the
+text and the copy read `Hello world`; opening the Text tab read the page at once and showed the
+section; a copy-restricted RC4 file showed "This PDF doesn't allow copying its text." 100,000
+fuzzed inputs to the vendored crate: no panics. `aarch64-apple-darwin` clippy is clean for
+pb-decode, pb-app-core and pb-mac-ffi (compiled only).
+
+**Not verified.**
+- In the app: the context menu's Copy Text (muda's popup wasn't driven), the I-beam itself
+  (screenshots don't show the cursor) and Alt-drag (covered by core tests only).
+- Real documents in the app, release-build timing and memory while paging, and the installer size
+  with the UI: 182.5.
+- Lines mixing right-to-left and left-to-right text, and RTL selection highlights.
+- Selection in a PDF opened from an archive, in the app (the stale-result rule is a core test).
+
+**Cross-platform debt.** Mac: shared changes it should build and smoke-test, none meant to change
+its behaviour. `CursorKind::Text` is new (the FFI maps it to "text", which Swift's default arm
+shows as the arrow; the core never produces it there). `ContextMenuState` gained `pdf_page` and
+`has_text_selection`, `TextPanel` gained `page_text` and `page_text_note`: the Mac ignores them.
+`Action::Copy` now copies a core text selection first, which is always empty on the Mac (its
+selection is PDFKit's in Swift). `set_dragging` asks the core's text layer first, also always empty
+there. ARM64: rerun the workspace tests and the `pdf_text_corpus` budget check.

@@ -1621,19 +1621,19 @@
             "id": 2,
             "title": "Build a bounded, in-memory text layer for the displayed page",
             "description": "Read from ItemSource on a worker after navigation settles. Respect the original PDF's copy permissions even with decrypted bytes. Only use verified credentials. Drop stale results and retain no page history.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 3,
             "title": "Test selection and placement in platform-neutral Rust",
             "description": "Map glyphs to Unicode ranges and normalized page rectangles. Handle line breaks, word spacing, forward and reverse drags, cropping, rotation, pan, zoom and DPI. Keep selection highlights aligned with the rendered page.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 4,
             "title": "Wire the Windows pointer, clipboard, menus and Text panel",
             "description": "Show the I-beam over selectable text. Drag elsewhere or Alt-drag to pan. Prefer selected text for Ctrl+C on the canvas. Offer Copy Text only for a selection, retain Copy Page as Image, and keep the original text separate from OCR.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 5,
@@ -1745,7 +1745,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T18:14:44.697Z",
+      "lastModified": "2026-12-17T19:21:10.000Z",
       "taskCount": 55,
       "completedCount": 5,
       "tags": [
