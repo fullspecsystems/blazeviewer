@@ -31,6 +31,7 @@ fn main() {
         .unwrap_or_else(|| "http://localhost:1234/v1".to_string());
     let model = args.next().unwrap_or_default();
     let custom_prompt = args.next();
+    let max_tokens = 512;
 
     // Build the same prompt the app would: salient EXIF + filename/folder → instruction.
     let prompt = match &custom_prompt {
@@ -40,7 +41,7 @@ fn main() {
                 .map(|b| pb_decode::read_exif_fields(&b))
                 .unwrap_or_default();
             let ctx = build_context(&path, &exif, None);
-            build_prompt(&ctx, None)
+            build_prompt(&ctx, None, max_tokens)
         }
     };
 
@@ -56,7 +57,7 @@ fn main() {
     println!("prompt:\n{prompt}\n---");
 
     let source = pb_source::FsSource::new(vec![path.clone().into()]);
-    let backend = LocalEndpoint::new(endpoint, model, 512);
+    let backend = LocalEndpoint::new(endpoint, model, max_tokens);
     let t0 = Instant::now();
     match describe_job(
         &source,

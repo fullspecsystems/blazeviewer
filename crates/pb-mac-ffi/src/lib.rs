@@ -3770,6 +3770,11 @@ fn cli_preflight(
     }
 }
 
+/// Preview the built-in wording without accepting it as a custom template.
+fn describe_instruction(max_tokens: u32) -> String {
+    pb_app_core::prompt::default_instruction(max_tokens).to_owned()
+}
+
 /// The AI settings tab's **Test connection** probe (task #44): the core's shared summary
 /// (`describe::probe_report` — reachability, model count, the vision-model check, and the
 /// URL actually used when a missing `/v1` was added). Stateless + blocking — Swift calls
@@ -5548,6 +5553,7 @@ mod ffi {
         fn fire_art_width() -> u32;
         fn fire_art_height() -> u32;
         fn fire_art_rgba() -> Vec<u8>;
+        fn describe_instruction(max_tokens: u32) -> String;
         fn settings_form(&self) -> SettingsFormFfi;
         fn settings_edited(&mut self, form: SettingsFormFfi);
 
@@ -6740,6 +6746,14 @@ mod tests {
         form.appearance_mode = 99; // garbage byte → System
         let folded = fold_settings_form(&h.core.settings, &form, form.refresh_hz);
         assert_eq!(folded.appearance_mode, AppearanceMode::System);
+    }
+
+    #[test]
+    fn prompt_placeholder_tracks_the_actual_instruction() {
+        for limit in pb_app_core::prompt::LENGTH_PRESETS {
+            let prompt = pb_app_core::prompt::build_prompt(&Default::default(), None, limit);
+            assert_eq!(describe_instruction(limit), prompt);
+        }
     }
 
     /// Task #44: the AI-describe fields cross the FFI form and fold back — the backend enum

@@ -75,12 +75,39 @@ impl DescribeContext {
     }
 }
 
-/// The default instruction — the accessibility brief. Kept free of the context trailer so
-/// the "no metadata" case is the bare instruction (see [`build_prompt`]).
+/// Budgets shown as Brief, Standard and Detailed. Use the nearest preset for
+/// a hand-edited budget, without changing the actual cap sent to the model.
+pub const LENGTH_PRESETS: [u32; 3] = [256, 512, 1024];
+
+pub fn length_preset_index(max_tokens: u32) -> usize {
+    LENGTH_PRESETS
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, limit)| limit.abs_diff(max_tokens))
+        .map(|(index, _)| index)
+        .unwrap_or(1)
+}
+
+const BRIEF_INSTRUCTION: &str = "\
+Describe this image in one short sentence. Identify the main subject or message and \
+include one specific detail that makes this particular image distinctive, such as an \
+action, pose, or composition. Avoid unsupported assumptions.";
+
 pub const DEFAULT_INSTRUCTION: &str = "\
-Describe this image for someone who cannot see it. Lead with the subject and \
-setting in one sentence, then notable details (people, text, colors, mood). \
-Be concrete and concise — 2 to 4 sentences. Describe only what is visible.";
+Describe this image in two or three concise sentences. Lead with what matters most, \
+then include any particularly noteworthy details. Be concrete and accurate. Avoid \
+unsupported assumptions.";
+
+const DETAILED_INSTRUCTION: &str = "\
+Describe this image for someone who cannot see it. Start with what matters most and \
+explain how the main elements relate to one another. If text is the focus, summarize \
+its message. Otherwise, omit lettering entirely. Use one short paragraph.";
+
+/// The instruction shown by the settings editor and used by both backends.
+/// Match on the configured budget, before any extra allowance for reasoning.
+pub fn default_instruction(max_tokens: u32) -> &'static str {
+    [BRIEF_INSTRUCTION, DEFAULT_INSTRUCTION, DETAILED_INSTRUCTION][length_preset_index(max_tokens)]
+}
 
 /// The preamble that introduces the metadata block in the default prompt, framing every
 /// fact as unverified (the hallucination guard).
@@ -117,19 +144,17 @@ pub fn build_context(
 /// A custom template is substituted verbatim through the placeholder set
 /// (`{context}`, `{filename}`, `{folder}`, `{datetime}`, `{camera}`, `{location}`) —
 /// an absent field becomes an empty string, so the author controls the whole layout.
-/// The default path composes [`DEFAULT_INSTRUCTION`] + [`CONTEXT_PREAMBLE`] + the block,
+/// The default path composes [`default_instruction`] + [`CONTEXT_PREAMBLE`] + the block,
 /// and drops the trailer entirely when there's no metadata.
-pub fn build_prompt(ctx: &DescribeContext, template: Option<&str>) -> String {
+pub fn build_prompt(ctx: &DescribeContext, template: Option<&str>, max_tokens: u32) -> String {
     match template {
         Some(t) => substitute(t, ctx),
         None => {
+            let instruction = default_instruction(max_tokens);
             if ctx.is_empty() {
-                DEFAULT_INSTRUCTION.to_string()
+                instruction.to_string()
             } else {
-                format!(
-                    "{DEFAULT_INSTRUCTION}\n\n{CONTEXT_PREAMBLE}\n{}",
-                    ctx.block()
-                )
+                format!("{instruction}\n\n{CONTEXT_PREAMBLE}\n{}", ctx.block())
             }
         }
     }
@@ -475,10 +500,22 @@ mod tests {
     // --- build_prompt / templating -------------------------------------------------
 
     #[test]
+    fn response_length_uses_the_nearest_preset_and_breaks_ties_down() {
+        for (limit, index) in [(16, 0), (384, 0), (385, 1), (768, 1), (769, 2), (4096, 2)] {
+            assert_eq!(length_preset_index(limit), index);
+            assert_eq!(
+                default_instruction(limit),
+                default_instruction(LENGTH_PRESETS[index])
+            );
+        }
+        assert_eq!(default_instruction(512), DEFAULT_INSTRUCTION);
+    }
+
+    #[test]
     fn default_prompt_without_metadata_is_the_bare_instruction() {
         let ctx = DescribeContext::default();
         assert!(ctx.is_empty());
-        assert_eq!(build_prompt(&ctx, None), DEFAULT_INSTRUCTION);
+        assert_eq!(build_prompt(&ctx, None, 512), DEFAULT_INSTRUCTION);
     }
 
     #[test]
@@ -488,7 +525,7 @@ mod tests {
             folder: Some("pets".to_string()),
             ..Default::default()
         };
-        let p = build_prompt(&ctx, None);
+        let p = build_prompt(&ctx, None, 512);
         assert!(p.starts_with(DEFAULT_INSTRUCTION));
         assert!(p.contains(CONTEXT_PREAMBLE));
         assert!(p.contains("Filename: cat.jpg"));
@@ -508,7 +545,7 @@ mod tests {
         };
         let t = "Look at {filename} taken {datetime}. Camera:{camera}.";
         assert_eq!(
-            build_prompt(&ctx, Some(t)),
+            build_prompt(&ctx, Some(t), 256),
             "Look at x.jpg taken 2024-01-01 00:00:01. Camera:."
         );
     }
@@ -521,7 +558,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            build_prompt(&ctx, Some("<<{context}>>")),
+            build_prompt(&ctx, Some("<<{context}>>"), 1024),
             "<<Filename: x.jpg\nCamera: SONY A7>>"
         );
     }

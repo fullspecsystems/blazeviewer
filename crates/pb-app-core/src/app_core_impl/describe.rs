@@ -39,7 +39,7 @@ impl AppCore {
                 self.descriptions.remove(&item);
             }
         }
-        self.ensure_describe_scan(None); // default (accessibility) prompt
+        self.ensure_describe_scan(None); // the selected description preset or custom prompt
         self.show_overlay();
         self.refresh_info_line_visibility(); // Tab-hidden reveals with the panel
     }
@@ -113,7 +113,7 @@ impl AppCore {
 
     /// Kick the off-thread describe for the displayed photo unless its result is cached or
     /// that same describe is already running. `prompt_override` is the Ask question; `None`
-    /// builds the default accessibility prompt from salient EXIF (`prompt::build_prompt`).
+    /// builds the configured description prompt from salient EXIF (`prompt::build_prompt`).
     /// A misconfigured backend caches a one-line error rather than a description.
     ///
     /// On a video or a playing animation it describes **the frame on screen** (task #81); a
@@ -340,7 +340,21 @@ impl AppCore {
         // No calendar clock in the pure core → skip future-date filtering (the epoch-default
         // junk filter still applies); a stray future date is harmless (metadata is unverified).
         let ctx = crate::prompt::build_context(&name, exif, None);
-        crate::prompt::build_prompt(&ctx, self.settings.describe_prompt.as_deref())
+        crate::prompt::build_prompt(
+            &ctx,
+            self.settings.describe_prompt.as_deref(),
+            self.settings.describe_max_tokens,
+        )
+    }
+
+    /// A cached reply or a worker using the previous budget would mask a length
+    /// change on the same image. Leave regeneration to D or opt-in auto-describe.
+    pub(super) fn apply_description_length(&mut self, previous: u32) {
+        if self.settings.describe_max_tokens != previous {
+            self.descriptions.clear();
+            self.frame_capture.described.clear();
+            self.describe_scan = None;
+        }
     }
 
     /// **Copy AI description** (Edit / context menu, task #44): put the current photo's
@@ -405,6 +419,53 @@ mod tests {
             copy_when_done: false,
             rx,
         });
+    }
+
+    #[test]
+    fn response_length_selects_the_instruction_and_keeps_unverified_context() {
+        let mut core = test_core();
+        core.source = crate::app_core_impl::test_support::five_photos();
+        core.exif_cache
+            .insert(0, crate::app_core::ItemDetails::ready(10, vec![]));
+        for (limit, cue) in [
+            (256, "one short sentence"),
+            (512, "two or three concise sentences"),
+            (1024, "one short paragraph"),
+        ] {
+            core.settings.describe_max_tokens = limit;
+            let prompt = core.default_describe_prompt(0);
+            assert!(prompt.contains(cue), "{limit}: {prompt}");
+            assert!(!prompt.contains("mood"));
+            assert!(prompt.contains(crate::prompt::CONTEXT_PREAMBLE));
+            assert!(prompt.contains("Filename: a.jpg"));
+            core.settings.describe_prompt = Some("Read {filename}.".into());
+            assert_eq!(core.default_describe_prompt(0), "Read a.jpg.");
+            core.settings.describe_prompt = None;
+        }
+    }
+
+    #[test]
+    fn response_length_change_discards_old_results_without_starting_a_request() {
+        let mut core = test_core();
+        core.displayed_item = Some(0);
+        core.descriptions.insert(0, Ok("old text".into()));
+        core.frame_capture
+            .described
+            .insert(0, crate::frame_capture::FrameKey::Page(2));
+        feed_describe(&mut core, 1, Ok("late text".into()));
+        let old = core.settings.clone();
+        core.settings.speak_descriptions = !old.speak_descriptions;
+        core.apply_description_length(old.describe_max_tokens);
+        assert_eq!(core.descriptions[&0].as_deref(), Ok("old text"));
+        assert!(core.describe_scan.is_some());
+
+        core.settings.describe_max_tokens = 1024;
+        core.apply_description_length(old.describe_max_tokens);
+        assert!(core.describe_scan.is_none());
+        core.poll_describe_scan();
+        assert!(core.descriptions.is_empty());
+        assert!(core.frame_capture.described.is_empty());
+        assert!(core.describe_is_stale());
     }
 
     /// ⛔ **Privacy (Second Directive), task #137.** A generation prompt must never

@@ -67,6 +67,7 @@ impl AppCore {
             }
         }
         let old = std::mem::replace(&mut self.settings, new);
+        self.apply_description_length(old.describe_max_tokens);
 
         // Held-key repeat delay is cached on the struct (the curve below reads the
         // rates live, but this one is a Duration captured at construction).

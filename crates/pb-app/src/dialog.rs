@@ -18,6 +18,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Theme, Window, WindowId};
 
+use pb_app_core::prompt::{default_instruction, length_preset_index, LENGTH_PRESETS};
 use pb_decode::{decode_bytes, FitBox};
 use pb_source::OpenProgress;
 
@@ -91,20 +92,6 @@ enum SettingsTab {
     Shortcuts,
 }
 
-/// Response-length presets for the AI describe backend (`describe_max_tokens`), shown as
-/// Brief / Standard / Detailed. A hand-set value snaps to the nearest on open.
-const LEN_PRESETS: [u32; 3] = [256, 512, 1024];
-
-/// Nearest response-length preset index for a saved `max_tokens`.
-fn len_preset_index(max_tokens: u32) -> usize {
-    LEN_PRESETS
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, v)| v.abs_diff(max_tokens))
-        .map(|(i, _)| i)
-        .unwrap_or(1)
-}
-
 /// The Test-connection state for the AI tab: the probe runs off-thread so the dialog stays
 /// responsive, and the result is shown inline.
 #[derive(Default)]
@@ -168,9 +155,9 @@ struct SettingsDraft {
     // --- AI descriptions (task #44) ---
     describe_endpoint: String,
     describe_model: String,
-    /// Custom prompt; empty = the built-in accessibility instruction.
+    /// Empty uses the built-in instruction for the selected response length.
     describe_prompt: String,
-    describe_length: usize, // index into LEN_PRESETS (Brief / Standard / Detailed)
+    describe_length: usize, // index into LENGTH_PRESETS (Brief / Standard / Detailed)
     describe_auto: bool,
     speak_descriptions: bool,
     // --- Subtitles (task #90.4) ---
@@ -194,6 +181,10 @@ struct SettingsDraft {
 }
 
 impl SettingsDraft {
+    fn describe_max_tokens(&self) -> u32 {
+        LENGTH_PRESETS[self.describe_length.min(LENGTH_PRESETS.len() - 1)]
+    }
+
     /// Build the draft from the persisted model. `refresh_hz` caps the max-speed
     /// slider; an uncapped (`0`) or ≥refresh saved rate shows pinned at the ceiling.
     fn from_settings(s: &settings::Settings, refresh_hz: u32) -> Self {
@@ -262,7 +253,7 @@ impl SettingsDraft {
             describe_endpoint: s.describe_endpoint.clone(),
             describe_model: s.describe_model.clone(),
             describe_prompt: s.describe_prompt.clone().unwrap_or_default(),
-            describe_length: len_preset_index(s.describe_max_tokens),
+            describe_length: length_preset_index(s.describe_max_tokens),
             describe_auto: s.describe_auto,
             speak_descriptions: s.speak_descriptions,
             subtitle: s.subtitle_style.clone(),
@@ -351,7 +342,7 @@ impl SettingsDraft {
         // Empty custom prompt → None (use the built-in instruction).
         let prompt = self.describe_prompt.trim();
         s.describe_prompt = (!prompt.is_empty()).then(|| prompt.to_string());
-        s.describe_max_tokens = LEN_PRESETS[self.describe_length.min(LEN_PRESETS.len() - 1)];
+        s.describe_max_tokens = self.describe_max_tokens();
         s.describe_auto = self.describe_auto;
         s.speak_descriptions = self.speak_descriptions;
         s.subtitle_style = self.subtitle.clone();
@@ -2403,17 +2394,18 @@ fn ai_tab(
 
     // Custom prompt — full-width multiline (the built-in instruction is the placeholder).
     pbui::group_card(ui, p, Some("Prompt"), |ui| {
+        let placeholder = default_instruction(d.describe_max_tokens());
         ui.add(
             egui::TextEdit::multiline(&mut d.describe_prompt)
-                .hint_text(pb_app_core::prompt::DEFAULT_INSTRUCTION)
+                .hint_text(placeholder)
                 .desired_rows(4)
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(pbui::SPACE_2);
         ui.label(
             egui::RichText::new(
-                "Leave blank to use the built-in instruction. Placeholders: {filename} {folder} \
-                 {datetime} {camera} {location} {context}",
+                "Leave blank to use the prompt for the selected response length. \
+                 Custom prompts can use {filename} {folder} {datetime} {camera} {location} {context}",
             )
             .color(p.text_secondary)
             .size(12.5),

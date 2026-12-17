@@ -26,6 +26,13 @@ with any pre-release suffix carried only by the tag.
   shortcuts panel. Jump straight to the relevant section from Export, Text and
   Describe, or the file picker and subtitle settings.
 
+### Changed
+
+- **AI descriptions.** Brief picks out a distinguishing detail in one sentence,
+  Standard covers the main points in two or three sentences, and Detailed describes
+  how the scene fits together. Leave the Prompt field blank to preview the default.
+  Changing response length clears previous answers.
+
 ### Fixed
 
 - **File picker privacy.** Pinning a folder clears the last folder Blaze remembered

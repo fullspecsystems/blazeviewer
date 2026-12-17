@@ -424,16 +424,25 @@ struct SettingsView: View {
                 // is iOS-only), so its default square-cornered fill clashes with the grouped
                 // Form's rounded card; clip it to a smaller nested radius instead — same
                 // .textBackgroundColor so this only changes the corners, not the color.
-                TextEditor(text: $draft.describePrompt)
-                    .frame(minHeight: 84)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                    )
-                Text("Leave blank to use the built-in instruction. Placeholders: {filename} "
-                    + "{folder} {datetime} {camera} {location} {context}")
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $draft.describePrompt)
+                        .frame(minHeight: 84)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                    if draft.describePrompt.isEmpty {
+                        Text(verbatim: describe_instruction(draft.describeMaxTokens).toString())
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(5)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                )
+                Text("Leave blank to use the prompt for the selected response length. "
+                    + "Custom prompts can use {filename} {folder} {datetime} {camera} {location} {context}")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -982,8 +991,12 @@ struct SettingsDraft: Equatable {
     }
 
     /// Response-length presets (max_tokens) shown as Brief / Standard / Detailed — mirrors
-    /// the egui shell's `LEN_PRESETS`.
+    /// `pb_app_core::prompt::LENGTH_PRESETS`.
     static let describeLengthPresets: [UInt32] = [256, 512, 1024]
+
+    var describeMaxTokens: UInt32 {
+        Self.describeLengthPresets[Swift.min(Swift.max(describeLength, 0), 2)]
+    }
 
     /// Nearest preset index for a saved `max_tokens` (a hand-set value snaps).
     static func lengthPresetIndex(_ maxTokens: UInt32) -> Int {
@@ -1039,8 +1052,7 @@ struct SettingsDraft: Equatable {
             describe_endpoint: RustString(describeEndpoint),
             describe_model: RustString(describeModel),
             describe_prompt: RustString(describePrompt),
-            describe_max_tokens: SettingsDraft.describeLengthPresets[
-                Swift.min(Swift.max(describeLength, 0), 2)],
+            describe_max_tokens: describeMaxTokens,
             describe_auto: describeAuto,
             speak_descriptions: speakDescriptions
         )

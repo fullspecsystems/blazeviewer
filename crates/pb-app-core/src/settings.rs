@@ -312,11 +312,11 @@ pub struct Settings {
     /// Speak the description aloud via the platform TTS when it arrives (task #44,
     /// subtask 7). Default off. Toggled from the Image menu.
     pub speak_descriptions: bool,
-    /// A custom prompt template. `None` (empty in the UI) uses the built-in accessibility
-    /// instruction. Placeholders: `{context}` / `{filename}` / `{folder}` / `{datetime}` /
-    /// `{camera}` / `{location}` (see `prompt::build_prompt`).
+    /// A custom prompt template. `None` (empty in the UI) uses the built-in
+    /// instruction for the selected length. Templates can use `{context}`, `{filename}`,
+    /// `{folder}`, `{datetime}`, `{camera}` and `{location}` (see `prompt::build_prompt`).
     pub describe_prompt: Option<String>,
-    /// Response length cap for the endpoint backend (max tokens). The UI offers presets
+    /// Response budget for both backends. Also selects the built-in prompt. The UI offers presets
     /// (Brief 256 / Standard 512 / Detailed 1024); a hand-set value is honored and snaps
     /// to the nearest preset in the picker. Clamped to a sane range.
     pub describe_max_tokens: u32,
@@ -405,7 +405,7 @@ impl Default for Settings {
             describe_model: String::new(), // the endpoint's loaded model
             describe_auto: false,          // opt-in (privacy: passive send is deliberate)
             speak_descriptions: false,
-            describe_prompt: None,     // built-in accessibility instruction
+            describe_prompt: None,     // built-in instruction for this length
             describe_max_tokens: 512,  // "Standard" length preset
             panel_pos_inspector: None, // default homes until the user drags (task #54)
             panel_pos_tree: None,
