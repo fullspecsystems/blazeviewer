@@ -108,22 +108,10 @@ often more useful than a patch, and it carries no legal surface at all.
 
 ## ⚠️ Maintainer's TODO before this goes live
 
-- [ ] 🚨 **Execute the IP assignment — do this FIRST, and do it before the
-      product has any revenue.** This document and `LICENSE.md` both name
-      *FullSpec Systems Inc.* as licensor. **That is not yet true.** JD Lien
-      wrote the software personally and therefore owns the copyright personally
-      by default. Until a signed assignment moves that copyright to the
-      corporation, these documents describe a state of affairs that does not
-      exist, and the chain of title has a hole in it precisely where a future
-      acquirer, litigant, or app-store reviewer would look.
-      *Mechanics:* a short IP assignment agreement, executed by JD Lien
-      personally and by JD Lien as director of FullSpec Systems Inc.
-      *Timing matters:* transferring IP to a corporation is a disposition at
-      fair market value. Blaze Viewer's FMV is currently ~nil (no revenue, no
-      users, no sales history), so the transfer is free **today** and becomes a
-      valuation argument with CRA the moment it earns. Confirm the mechanism
-      (s.85 rollover vs. straight transfer) with the accountant who filed the
-      FullSpec T2 — but do not let this drift past first revenue.
+- [ ] **Confirm the company's licensing rights** (task #186). Review ownership
+      with counsel before changing the source license or accepting payment.
+      If a transfer is needed, check valuation and tax treatment with an
+      accountant before signing. Keep the paperwork in private company records.
 - [ ] **Have a lawyer review this.** It is adapted from Apache's ICLA, which is
       battle-tested, but the commercial-relicensing language in §2 is our
       addition and is the clause most worth a professional eye.

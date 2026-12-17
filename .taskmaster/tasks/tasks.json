@@ -1707,12 +1707,46 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 186,
+        "title": "Confirm FullSpec’s rights to license Blaze before the first paid release",
+        "description": "Confirm FullSpec Systems Inc.’s authority to license and distribute Blaze Viewer before changing the source licence or accepting payment, whichever comes first. Keep signed documents and professional advice in private company records.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Review ownership and existing permissions",
+            "description": "With counsel, trace ownership of the code, documentation and assets back to PhotoBlaze. Check contributions and third-party terms separately. Confirm who can authorize past and future releases.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Document any rights the company needs",
+            "description": "If a transfer or licence is needed, review valuation and tax treatment with an accountant before signing. Complete any required agreements and corporate approvals, and document how future work is covered.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Preserve rights granted for earlier versions",
+            "description": "Record which revisions each set of terms covers. Preserve existing grants, including the two-year Apache-2.0 provision for each version offered under FSL-1.1-ALv2.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Check the terms users and contributors see",
+            "description": "Review the source licence, contributor agreement, package metadata, third-party notices, official binary terms and website against the approved terms. Verify that the contributor process works as documented.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T18:10:12.000Z",
-      "taskCount": 54,
+      "lastModified": "2026-12-17T18:14:44.697Z",
+      "taskCount": 55,
       "completedCount": 5,
       "tags": [
         "master"

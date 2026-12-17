@@ -108,13 +108,11 @@ name where it merely *identifies* us.
 
 Word order is **year-first** (`© 2026 FullSpec Systems Inc.`), matching `LICENSE.md`.
 
-### Known-open, deliberately deferred (all the same trigger: **first revenue**)
+### Follow-up on the company name and notices
 
-- **The IP assignment hasn't been executed.** `CLA.md` records it: JD Lien owns the
-  copyright personally, so the shipped `©` names an entity that doesn't own it *yet*.
-  Owner's call to defer — the product is two weeks old with no users, and the CLA's own
-  trigger is "before first revenue". Deferring follows the plan rather than departing
-  from it. Free today, a CRA valuation argument once it earns.
+- **Confirm ownership and licensing rights** (task #186). The vendor name on
+  the product does not establish who owns the copyright. See the
+  [maintainer checklist](../../CLA.md) before revising terms or accepting payment.
 - **Signing identities don't match the vendor.** Azure Trusted Signing is FullSpec
   Systems (Windows); Apple notarization uses JD Lien's **personal** Developer ID (macOS).
   Cosmetic and normal mid-incorporation.
