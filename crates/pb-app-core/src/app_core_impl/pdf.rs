@@ -401,6 +401,62 @@ mod tests {
         ));
     }
 
+    /// Windows can't open AES-256, so a deck of its pages draws from a copy decrypted once, and
+    /// keeps the file's own bytes for what Details says about it.
+    #[cfg(windows)]
+    #[test]
+    fn an_aes_256_deck_decrypts_once_and_reports_the_original_file() {
+        let mut c = test_core();
+        let path = fixture("aes256-locked.pdf");
+        c.rebuild_playlist(
+            Arc::new(FsSource::new(vec![path.clone()])),
+            path.parent().unwrap().to_owned(),
+            None,
+            false,
+            0,
+        );
+        assert!(matches!(
+            decode_item(c.source.as_ref(), 0, None, false),
+            Err(pb_decode::DecodeError::NothingToShow(_))
+        ));
+        for (password, wrong) in [(None, false), (Some("bad"), true)] {
+            assert!(matches!(
+                open(&mut c, &path, password),
+                ArchiveOutcome::NeedPassword { wrong: w, .. } if w == wrong
+            ));
+        }
+        assert!(matches!(
+            open(&mut c, &path, Some("blaze")),
+            ArchiveOutcome::Opened
+        ));
+        let deck = Arc::clone(&c.source);
+        assert_eq!(deck.len(), 3);
+        let file = std::fs::read(&path).unwrap();
+        assert_eq!(deck.size_hint(1), Some(file.len() as u64));
+        assert_eq!(*deck.shared_bytes(1).unwrap(), file);
+        let copy = deck.decrypted_bytes(1).unwrap();
+        assert!(Arc::ptr_eq(&copy, &deck.decrypted_bytes(2).unwrap()));
+        assert!(deck.decrypted_bytes(3).is_none());
+
+        let security = |source: &dyn ItemSource, item| {
+            let rows = crate::pdf::details(source, item).unwrap();
+            let row = rows.into_iter().find(|(k, _)| k == "Security");
+            row.unwrap().1
+        };
+        assert!(security(deck.as_ref(), 1).starts_with("Password to open"));
+        // Back in the folder, the face and its details use the session's password.
+        let folder = FsSource::new(vec![path.clone()]);
+        c.archive_passwords.attach(&folder);
+        assert_eq!(decode_item(&folder, 0, None, false).unwrap().pages, Some(3));
+        assert!(security(&folder, 0).starts_with("Password to open"));
+
+        // Pages draw from the copy, so they need no password. The file itself still does.
+        c.clear_archive_passwords();
+        assert!(decode_item(deck.as_ref(), 2, None, false).is_ok());
+        assert!(crate::pdf::details(deck.as_ref(), 1).is_err());
+        assert!(decode_item(&folder, 0, None, false).is_err());
+    }
+
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn pdf_passwords_require_an_action_and_unlock_the_face() {

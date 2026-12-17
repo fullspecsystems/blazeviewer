@@ -68,3 +68,10 @@ path = "fuzz_targets/drawing_open.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "pdf_objects"
+path = "fuzz_targets/pdf_objects.rs"
+test = false
+doc = false
+bench = false

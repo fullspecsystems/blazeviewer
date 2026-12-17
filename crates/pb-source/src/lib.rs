@@ -98,6 +98,12 @@ pub trait ItemSource: Send + Sync {
         self.bytes(i).map(Arc::new)
     }
 
+    /// A decrypted copy of a paged deck's document, in RAM, when its pages can't be drawn from
+    /// [`shared_bytes`](Self::shared_bytes). Those stay the file as it is on disk.
+    fn decrypted_bytes(&self, _i: usize) -> Option<Arc<Vec<u8>>> {
+        None
+    }
+
     /// Session-only document unlocks, attached when a disk deck is installed.
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
         None

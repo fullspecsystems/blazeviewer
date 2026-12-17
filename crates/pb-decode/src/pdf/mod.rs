@@ -7,6 +7,8 @@ use std::sync::Arc;
 mod cg;
 #[cfg(target_os = "macos")]
 use cg::Native;
+#[cfg(any(windows, feature = "fuzz-internals"))]
+mod objects;
 #[cfg(windows)]
 mod winrt;
 #[cfg(windows)]
@@ -17,6 +19,16 @@ pub use info::Labels;
 use info::RawInfo;
 #[cfg(test)]
 mod tests;
+
+/// Everything the object reader does with one file (`fuzz/fuzz_targets/pdf_objects.rs`).
+#[cfg(feature = "fuzz-internals")]
+pub fn fuzz_objects(data: &[u8]) {
+    for password in [None, Some("blaze")] {
+        objects::info(data, password);
+        objects::labels(data, password);
+        let _ = objects::decrypt(data, password);
+    }
+}
 
 pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
 
@@ -36,8 +48,7 @@ pub fn is_pdf(name: &str) -> bool {
 pub enum PdfError {
     NotPdf,
     Locked,
-    /// Windows can't read this document's encryption, with or without a password (AES-256,
-    /// revision 6: what current Acrobat versions write).
+    /// Encryption nobody here can read, with or without a password (a certificate's, say).
     Encryption,
     Corrupt,
     Unsupported,
@@ -48,7 +59,7 @@ impl std::fmt::Display for PdfError {
         f.write_str(match self {
             Self::NotPdf => "This file isn't a PDF.",
             Self::Locked => "This PDF needs a password.",
-            Self::Encryption => "This PDF uses encryption that Windows can't read.",
+            Self::Encryption => "This PDF uses encryption that Blaze can't read.",
             Self::Corrupt => "This PDF couldn't be read.",
             Self::Unsupported => "PDFs aren't supported here.",
         })
@@ -68,10 +79,16 @@ impl From<PdfError> for DecodeError {
 trait PdfDoc: Sized {
     fn open(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<Self, PdfError>;
     fn count(&self) -> u32;
-    fn labels(&self) -> Labels {
+    /// The copy it had to be decrypted into, where the system couldn't read the original.
+    fn decrypted(&self) -> Option<Arc<Vec<u8>>> {
+        None
+    }
+    /// Labels and facts are read from the original. `password` is the one it was opened with:
+    /// a document doesn't keep it.
+    fn labels(&self, _password: Option<&str>) -> Labels {
         Labels::default()
     }
-    fn info(&self) -> RawInfo {
+    fn info(&self, _password: Option<&str>) -> RawInfo {
         RawInfo::default()
     }
     fn page(&self, index: u32) -> Result<Geometry, PdfError>;
@@ -225,6 +242,11 @@ impl Document {
     }
     pub fn page_count(&self) -> u32 {
         self.0.count()
+    }
+    /// A decrypted copy of the bytes, when one had to be made to open them (AES-256 on Windows).
+    /// It opens with no password and at no further cost, so a deck of pages draws from it.
+    pub fn decrypted(&self) -> Option<Arc<Vec<u8>>> {
+        self.0.decrypted()
     }
     pub fn decode(&self, index: u32, fit: Option<FitBox>) -> Result<DecodedImage, DecodeError> {
         let g = self.0.page(index)?;

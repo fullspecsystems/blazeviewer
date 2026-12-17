@@ -210,23 +210,106 @@ mod native {
         }
     }
 
-    /// Windows can't open AES-256 revision 6, not even a document that needs no password. It
-    /// must not read as damage, nor as a locked note whose password prompt could never succeed.
+    #[cfg(windows)]
+    const AES_LOCKED: &[u8] = include_bytes!("../../tests/fixtures/aes256-locked.pdf");
+    #[cfg(windows)]
+    const AES_OWNER: &[u8] = include_bytes!("../../tests/fixtures/aes256-owner.pdf");
+
+    /// Windows refuses AES-256 revision 6, even when no password is needed, so those documents
+    /// are decrypted in memory first. Every page must come out as the plain document's does.
     #[cfg(windows)]
     #[test]
-    fn encryption_windows_cannot_read_is_neither_damage_nor_a_password_prompt() {
-        let locked = include_bytes!("../../tests/fixtures/aes256-locked.pdf");
-        let owner = include_bytes!("../../tests/fixtures/aes256-owner.pdf");
-        for (bytes, password) in [
-            (&locked[..], None),
-            (&locked[..], Some("blaze")),
-            (&owner[..], None),
-        ] {
-            let opened = Document::open(Arc::new(bytes.to_vec()), password);
-            assert_eq!(opened.err(), Some(PdfError::Encryption));
+    fn aes_256_opens_with_its_password_and_draws_like_the_plain_document() {
+        let shared = |b: &[u8]| Arc::new(b.to_vec());
+        let plain = Document::open(
+            shared(include_bytes!("../../tests/fixtures/pages.pdf")),
+            None,
+        )
+        .unwrap();
+        assert!(plain.decrypted().is_none(), "Windows read it itself");
+        for wrong in [None, Some(""), Some("Blaze")] {
+            let opened = Document::open(shared(AES_LOCKED), wrong);
+            assert_eq!(opened.err(), Some(PdfError::Locked), "{wrong:?}");
+        }
+        for (bytes, password) in [(AES_LOCKED, Some("blaze")), (AES_OWNER, None)] {
+            let doc = Document::open(shared(bytes), password).unwrap();
+            // What a deck of its pages draws from, with no password and no second decryption.
+            let copy = Document::open(doc.decrypted().unwrap(), None).unwrap();
+            assert!(copy.decrypted().is_none());
+            assert_eq!(copy.page_count(), plain.page_count());
+            for i in 0..plain.page_count() {
+                let want = plain.decode(i, None).unwrap().pixels;
+                assert!(doc.decode(i, None).unwrap().pixels == want, "page {i}");
+                assert!(copy.decode(i, None).unwrap().pixels == want, "page {i}");
+            }
+        }
+    }
+
+    /// Encryption nobody here can read (a certificate's, say) must not read as damage, nor as a
+    /// locked note whose password prompt could never succeed.
+    #[cfg(windows)]
+    #[test]
+    fn unreadable_encryption_is_neither_damage_nor_a_password_prompt() {
+        for bytes in [AES_LOCKED, AES_OWNER] {
+            let mut bytes = bytes.to_vec();
+            let at = bytes.windows(9).position(|w| w == b"/Standard").unwrap();
+            bytes[at..at + 9].copy_from_slice(b"/SomeCert");
+            for password in [None, Some("blaze")] {
+                let opened = Document::open(Arc::new(bytes.clone()), password);
+                assert_eq!(opened.err(), Some(PdfError::Encryption), "{password:?}");
+            }
         }
         let shown = DecodeError::from(PdfError::Encryption);
         assert!(matches!(shown, DecodeError::Corrupt(why) if why.contains("encryption")));
+    }
+
+    /// Loops and bottomless nesting end, on a worker's small stack, and keep what could be read.
+    #[cfg(windows)]
+    #[test]
+    fn looping_and_bottomless_objects_are_bounded() {
+        let plain = String::from_utf8(fixture(0)).unwrap();
+        let deep = format!("/Title {}{}", "[".repeat(50_000), "]".repeat(50_000));
+        for (from, to) in [
+            ("/Title (Test)", deep.as_str()),
+            ("<< /Names [(a) << >>] >>", "1 0 R"),
+            ("<< /Nums [0 << /S /r >>] >>", "<< /Kids [1 0 R 1 0 R] >>"),
+            ("/Kids [3 0 R]", "/Kids [2 0 R 3 0 R]"),
+            ("/Annots [7 0 R 9 0 R]", "/Annots 3 0 R"),
+        ] {
+            assert!(plain.contains(from), "{from}");
+            // The offsets no longer match, so this also covers rebuilding a damaged table.
+            let bytes = plain.replace(from, to).into_bytes();
+            std::thread::spawn(move || {
+                let _ = objects::labels(&bytes, None);
+                let _ = objects::info(&bytes, None);
+                let _ = objects::decrypt(&bytes, None);
+            })
+            .join()
+            .unwrap();
+        }
+        // A name tree that points back at itself counts its files once.
+        let looped = plain.replace(
+            "<< /Names [(a) << >>] >>",
+            "<< /Names [(a) << >>] /Kids [1 0 R 6 0 R 1 0 R] >>",
+        );
+        assert_eq!(objects::info(looped.as_bytes(), None).attachments, 1);
+    }
+
+    /// The facts come from the file as it is on disk, not from its decrypted copy.
+    #[cfg(windows)]
+    #[test]
+    fn security_is_the_original_documents() {
+        let security = |bytes: &[u8], password| {
+            let doc = Document::open(Arc::new(bytes.to_vec()), password).unwrap();
+            let rows = doc.details(0, true, password).unwrap();
+            let row = rows.into_iter().find(|(k, _)| k == "Security");
+            row.unwrap().1
+        };
+        assert!(security(AES_LOCKED, Some("blaze")).starts_with("Password to open"));
+        assert!(!security(AES_OWNER, None).contains("Password"));
+        // Windows opens AES-128 itself. Its facts need the password all the same.
+        let aes128 = include_bytes!("../../tests/fixtures/locked.pdf");
+        assert!(security(aes128, Some("blaze")).starts_with("Password to open"));
     }
 }
 
@@ -260,11 +343,11 @@ fn labels_dates_and_untrusted_text_are_bounded() {
     assert_eq!(date("D:🐕"), None);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn document_metadata_and_annotation_appearances() {
     let doc = Document::open(Arc::new(native::fixture(0)), None).unwrap();
-    let fields = doc.details(0, true).unwrap();
+    let fields = doc.details(0, true, None).unwrap();
     let field = |key: &str| {
         fields
             .iter()
@@ -285,7 +368,7 @@ fn document_metadata_and_annotation_appearances() {
     ] {
         assert!(field("Contains").contains(word), "{fields:?}");
     }
-    assert_eq!(doc.labels().get(0).as_deref(), Some("i"));
+    assert_eq!(doc.labels(None).get(0).as_deref(), Some("i"));
     let points = FitBox {
         max_width: 100,
         max_height: 60,
@@ -293,10 +376,7 @@ fn document_metadata_and_annotation_appearances() {
     let img = doc.decode(0, Some(points)).unwrap();
     for (name, row) in [("stamp", 25), ("filled widget", 45)] {
         let i = 4 * (row * 100 + 70);
-        eprintln!(
-            "Core Graphics {name} appearance pixel {:?}",
-            &img.pixels[i..i + 4]
-        );
+        eprintln!("{name} appearance pixel {:?}", &img.pixels[i..i + 4]);
     }
 }
 
@@ -322,7 +402,7 @@ fn pdf_corpus() {
         };
         docs += 1;
         if doc
-            .details(0, true)
+            .details(0, true, None)
             .unwrap()
             .iter()
             .any(|(k, _)| k == "Title")

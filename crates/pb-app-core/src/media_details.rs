@@ -107,11 +107,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         .unwrap_or(0);
 
     if pb_decode::pdf::is_pdf(source.name(item)) {
-        let page = source.page(item);
-        let mut fields = crate::pdf::document(source, item)
-            .ok()
-            .and_then(|d| d.details(page.unwrap_or(0), page.is_none()).ok())
-            .unwrap_or_default();
+        let mut fields = crate::pdf::details(source, item).unwrap_or_default();
         for (_, value) in &mut fields {
             if let std::borrow::Cow::Owned(s) = crate::mojibake::repair(value) {
                 *value = s;

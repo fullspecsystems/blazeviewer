@@ -459,8 +459,8 @@ with `lopdf` 0.48.0, default features off. Compared with a file-read-only execut
 built with the same release profile, this added 818,176 bytes to the executable and
 416,395 bytes to a compressed ZIP. This estimates the cost in isolation. Shared
 dependencies and installer compression would affect the actual download delta.
-No additional PDF parser ships. Full document fields and printed page labels on
-Windows would require a separate reader and parser fuzzing.
+No additional PDF parser shipped with that version. `lopdf` was added later the same day
+(*lopdf on Windows*, below).
 
 ### Verification
 
@@ -535,20 +535,56 @@ Both rows predate the stream fix, which matters most for large files.
 
 **For the owner to decide**
 
-- `lopdf` 0.48 would close both Windows gaps, AES-256 and the document details: it decrypted the
-  three real AES-256 files and both fixtures in RAM, and Windows then opened them. In isolation it
-  adds 1.0 MB to the x64 executable, about 480 KB compressed (subtask 180.7).
+- ~~Add `lopdf` for AES-256 and the document details?~~ Yes, the same day (next section).
 - ~~Export and Copy produce a page at 72 dpi.~~ Decided the same day: 150 dpi (D4).
 - Panels at the default 60% opacity are hard to read over white paper on Windows. Not a PDF
   matter: the owner wants it kept separate.
 
-**The Mac must check** (shared code changed here, not compiled there)
+### lopdf on Windows, 2026-12-16 (subtask 180.7)
 
+`pdf/objects.rs` reads what `Windows.Data.Pdf` can't, with `lopdf` 0.48.0 (MIT, pinned, default
+features off). Windows only: the Mac's `cg.rs` does all of this with Core Graphics.
+
+- **AES-256.** When Windows refuses a document's encryption, the file is decrypted in RAM and
+  Windows opens the copy. An open deck keeps that copy (`ItemSource::decrypted_bytes`), so a page
+  turn never decrypts. A face in a folder is decrypted again for each decode. One document at a
+  time, 512 MB at most. Certificates stay `PdfError::Encryption`, with no password prompt.
+- **Details and page labels** are read from the file as it is on disk, so Security tells the
+  truth about it. They now match the Mac's rows: `info::ENTRIES` and `info::security` are shared.
+- A document never keeps its password: `details` and `labels` take it again.
+
+**Verified on Windows x64**
+
+- 99 real PDFs against PyMuPDF: all 180 text fields, the dates, bookmarks, forms, attachments
+  and page labels agree.
+- 98 real PDFs re-encrypted with AES-256 (pikepdf, three object-stream layouts): 252 pages, none
+  different from the plain file beyond the engine's own run-to-run noise.
+- In the app: locked card, wrong then right password, pages, thumbnails, Details, and back.
+- Fuzzed (`fuzz/fuzz_targets/pdf_objects.rs`): 1.56 million runs in 15 minutes, 16 workers, from
+  38 seed files. No crash, hang or out-of-memory.
+
+| Windows x64, real PDFs | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|
+| Details, 99 files | 4.9 | 21.2 | 98.5 |
+| page labels, 99 files (once, when a PDF is opened) | 5.0 | 22.1 | 94.3 |
+| opening an AES-256 file, 98 files | 14.3 | 49.3 | 245.9 |
+
+A 240 MB AES-256 file opens in 173 ms and peaks at 730 MB of memory, also with eight workers.
+Cost, x64 release build with the ship features: +0.79 MB for the exe (55.15 to 55.94 MB),
++0.37 MB compressed (21.79 to 22.16 MB).
+
+**The Mac must check** (shared code changed on Windows)
+
+- Everything below passes `cargo clippy` for `aarch64-apple-darwin` on the Windows machine, tests
+  included for `pb-decode` and `pb-app-core`, and `pb-mac-ffi` too. Nothing has **run** there.
+- `cg.rs` takes its Info entries and its Security wording from `info.rs`. Compare one document's
+  Details with before: a restricted one, and one with a password.
 - `PdfError` gained `Encryption` and `Display`; a damaged file's reason now reads "This PDF
   couldn't be read." `AppCore::failure_presented` is new and unused on the Mac.
-- `tests/fixtures/aes256-{locked,owner}.pdf` (password `blaze`) are tested on Windows only.
-  Confirm Core Graphics opens both, then add the Mac half of that test.
+- ~~Core Graphics opens both AES-256 fixtures.~~ Done on the Mac, with its own test.
 - `PAGE_DPI`: Copy, Export and 1:1 of a page are now 150 dpi. Look at 1:1 and an export once.
+  Text recognition gets 150 dpi too, so the Vision figures above, taken at 72 dpi, are out of
+  date: fast recognition may now be good enough.
   `document_metadata_and_annotation_appearances` now asks for its 100 × 60 picture by fit box.
 
 ### Reproducing the measurements

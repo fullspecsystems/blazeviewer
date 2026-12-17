@@ -1552,9 +1552,9 @@
           },
           {
             "id": 7,
-            "title": "Windows: open AES-256 PDFs and show document details (lopdf, owner decision)",
-            "description": "Windows.Data.Pdf refuses AES-256 revision 6 (what current Acrobat versions write), even documents that need no password; a card says so today. lopdf 0.48 (MIT, default features off) decrypted all three real ones found plus both fixtures, in RAM, and reads title/author/dates for the Details panel. Isolated cost on x64: +1.0 MB exe, about +480 KB compressed. If the owner accepts it: decrypt in memory only when Windows refuses, reuse the session passwords, implement info() for winrt.rs, fuzz the parser.",
-            "status": "pending"
+            "title": "Windows: open AES-256 PDFs and show document details (lopdf)",
+            "description": "Windows.Data.Pdf refuses AES-256 revision 6 (what current Acrobat versions write) and has no document details. lopdf 0.48.0 (MIT, pinned) reads both, in pb-decode/src/pdf/objects.rs: decrypted in RAM only when Windows refuses, one copy kept per open deck, session passwords reused; Details rows and page labels match the Mac's. Fuzz target pdf_objects. Accepted by the owner 2026-12-16; measurements in pdf-plan.md, lopdf on Windows.",
+            "status": "done"
           }
         ]
       },

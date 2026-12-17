@@ -14,9 +14,8 @@ with any pre-release suffix carried only by the tag.
   unlock it with a password. PDFs and archives can reuse a password until you quit.
   Return to the folder with `⌘↑` on Mac or `Alt+↑` on Windows.
   Copy and Export turn a page into an easily readable picture, 1275 × 1650 for a Letter page.
-  Details shows the page size and, on Mac, document information such as title and author.
+  Details shows the page size and document information such as title and author.
   On Mac, annotations and filled form values may be missing from the picture.
-  On Windows, PDFs with AES-256 encryption can't be opened yet.
 
 - **Select PDF text on Mac.** Drag across a line, then press `⌘C` or right-click and
   choose Copy Text. Option-drag pans even over text. The Text tab offers the page’s

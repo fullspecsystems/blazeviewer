@@ -29,6 +29,7 @@ missing rather than shipping a binary without them:
 | rav1e / ravif / avif-serialize (export) | 0.8.1 / 0.13.0 / 0.8.9 | `Cargo.lock` |
 | kamadak-exif / mutate_once (EXIF read + export metadata) | 0.6.1 / 0.1.2 | `Cargo.lock` |
 | acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/pb-decode/Cargo.toml` |
+| lopdf (PDF details and decryption, Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/pb-decode/Cargo.toml` |
 
 Linux takes libheif/FFmpeg from the build distro and bundles the resulting shared objects, so
 its versions track that distro rather than the vcpkg pin.
@@ -205,6 +206,18 @@ What it asks of a binary distribution (§3.2) is met as follows:
 Its dependencies new to the app are permissive and statically linked: `encoding_rs` (Apache-2.0
 or MIT, with BSD-3-Clause WHATWG index data), `oem_cp`, `phf` and `phf_shared` (MIT),
 `whichever` and `whichever-macros`, `core_detect` and `multiversion_no_op` (MIT or Apache-2.0).
+
+## PDF object reader (Windows) — MIT
+
+PDF pages are drawn by the operating system. On **Windows**, what its PDF engine can't read comes
+from **lopdf** 0.48.0 (© 2016 Junfeng Liu), a pure-Rust PDF library, **statically linked** (task
+#180): the document details, the printed page labels, and AES-256 documents, which it decrypts in
+memory. Unmodified, pinned exactly, default features off. Its license text ships in `licenses/`
+(`lopdf-LICENSE.txt`). Homepage and source: https://github.com/J-F-Liu/lopdf
+
+Its dependencies new to the app are permissive and statically linked: `ecb`, `md-5` and
+`stringprep` (MIT or Apache-2.0), and `unicode-normalization` and `unicode-properties` (MIT or
+Apache-2.0, with Unicode-3.0 data).
 
 ## Hershey stroke font (DXF text) — public domain
 

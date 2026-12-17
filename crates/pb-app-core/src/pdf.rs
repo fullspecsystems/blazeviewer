@@ -57,25 +57,50 @@ pub fn pdf_bytes(source: &dyn ItemSource, item: usize) -> io::Result<Arc<Vec<u8>
     }
 }
 
+/// The document `item` is, or is a page of, to draw from.
 pub(crate) fn document(source: &dyn ItemSource, item: usize) -> Result<Document, DecodeError> {
+    match source.decrypted_bytes(item) {
+        Some(bytes) => Document::open(bytes, None).map_err(Into::into),
+        None => unlock(source, item, Document::open),
+    }
+}
+
+/// The Details rows of `item`: one page of an open document, or a whole one in a folder.
+pub(crate) fn details(
+    source: &dyn ItemSource,
+    item: usize,
+) -> Result<Vec<(String, String)>, DecodeError> {
+    let page = source.page(item);
+    unlock(source, item, |bytes, password| {
+        Document::open(bytes, password)?.details(page.unwrap_or(0), page.is_none(), password)
+    })
+}
+
+/// `open` the item's original bytes: with no password, then with those proven this session.
+fn unlock<T>(
+    source: &dyn ItemSource,
+    item: usize,
+    open: impl Fn(Arc<Vec<u8>>, Option<&str>) -> Result<T, PdfError>,
+) -> Result<T, DecodeError> {
     let bytes = pdf_bytes(source, item)
         .map_err(|e| DecodeError::Corrupt(format!("Couldn’t read PDF ({e})")))?;
-    let mut doc = Document::open(bytes.clone(), None);
-    if matches!(doc, Err(PdfError::Locked)) {
+    let mut opened = open(bytes.clone(), None);
+    if matches!(opened, Err(PdfError::Locked)) {
         if let Some(cache) = source.document_passwords().and_then(OnceLock::get) {
             cache.try_each(&mut |pw| {
-                doc = Document::open(bytes.clone(), Some(pw));
-                !matches!(doc, Err(PdfError::Locked))
+                opened = open(bytes.clone(), Some(pw));
+                !matches!(opened, Err(PdfError::Locked))
             });
         }
     }
-    doc.map_err(Into::into)
+    opened.map_err(Into::into)
 }
 
 struct Pages {
     path: PathBuf,
     name: String,
     bytes: Arc<Vec<u8>>,
+    decrypted: Option<Arc<Vec<u8>>>,
     count: usize,
     labels: pb_decode::pdf::Labels,
     passwords: OnceLock<Arc<dyn DocumentPasswords>>,
@@ -109,6 +134,9 @@ impl ItemSource for Pages {
         } else {
             Err(io::ErrorKind::NotFound.into())
         }
+    }
+    fn decrypted_bytes(&self, i: usize) -> Option<Arc<Vec<u8>>> {
+        self.decrypted.clone().filter(|_| i < self.count)
     }
     fn size_hint(&self, i: usize) -> Option<u64> {
         (i < self.count).then_some(self.bytes.len() as u64)
@@ -165,8 +193,9 @@ pub(crate) fn open(
                 .to_string_lossy()
                 .into_owned(),
             bytes,
+            decrypted: doc.decrypted(),
             count,
-            labels: doc.labels(),
+            labels: doc.labels(winner.as_ref().map(SecretString::expose)),
             passwords: Default::default(),
         };
         Ok(Resolved {

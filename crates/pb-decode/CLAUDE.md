@@ -92,6 +92,14 @@ pragmatic crate choices differ from the table above and are the current baseline
   draw (only 3D solids, say) shows it for good, codec "DWG (saved preview)". Re-check a bump with
   `spikes/dwg-reader` and the corpus test above (it takes DWGs too); `the_corpus_previews` lists
   the saved pictures. Fuzz target: `fuzz/fuzz_targets/drawing_open.rs`.
+- **PDF** (`pdf/`, task #180): the operating system draws the page (`cg.rs` Core Graphics,
+  `winrt.rs` `Windows.Data.Pdf` on a WARP surface; none on Linux), behind the `PdfDoc` trait. Never
+  from a path: shared bytes in RAM, a fresh document per decode. No fit box means 150 dpi
+  (`PAGE_DPI`), which is what Export, Copy and 1:1 get. On Windows, `objects.rs` reads the rest with
+  **lopdf** (MIT, pinned `=0.48.0`): Details facts, page labels, and AES-256 documents, which Windows
+  refuses, so they are decrypted in RAM and Windows opens the copy. Facts come from the original
+  file, never the copy. Fuzz target: `fuzz/fuzz_targets/pdf_objects.rs`. Corpus check:
+  `PB_PDF_CORPUS=<dir> cargo test --release -p pb-decode --lib pdf_corpus -- --ignored --nocapture`.
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its

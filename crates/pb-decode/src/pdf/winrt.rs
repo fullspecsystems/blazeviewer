@@ -25,8 +25,9 @@ use windows::{
 
 /// What `LoadFromStreamAsync` answers for encryption it doesn't know, whatever the password:
 /// an unknown algorithm, then an unknown security handler (certificates). Undocumented,
-/// measured on Windows 11 26300. The first is every AES-256 revision 6 document, even one that
-/// needs no password to open. RC4, AES-128 and AES-256 revision 5 load.
+/// measured on Windows 11 26300. The first is every AES-256 revision 6 document (what current
+/// Acrobat versions write), even one that needs no password to open. RC4, AES-128 and AES-256
+/// revision 5 load.
 const UNKNOWN_ENCRYPTION: [HRESULT; 2] = [
     HRESULT(0x80048040_u32 as i32),
     HRESULT(0x80048042_u32 as i32),
@@ -54,6 +55,8 @@ pub(super) struct Native {
     doc: PdfDocument,
     count: u32,
     _apartment: Apartment,
+    original: Arc<Vec<u8>>,
+    decrypted: Option<Arc<Vec<u8>>>,
 }
 struct Page(PdfPage);
 impl Drop for Page {
@@ -70,23 +73,32 @@ impl PdfDoc for Native {
             RoInitialize(RO_INIT_MULTITHREADED)?;
         }
         let apartment = Apartment(std::marker::PhantomData);
-        // The document reads the shared buffer in place. Each open used to copy the whole
-        // file into a WinRT stream, and every page drawn is an open.
-        let stream: IRandomAccessStream = unsafe {
-            CreateRandomAccessStreamOverStream(&crate::mem_istream(bytes), BSOS_DEFAULT)?
+        let mut decrypted = None;
+        let doc = match load(bytes.clone(), password) {
+            Err(PdfError::Encryption) => {
+                let copy = Arc::new(objects::decrypt(&bytes, password)?);
+                load(decrypted.insert(copy).clone(), None)?
+            }
+            opened => opened?,
         };
-        let doc = match password {
-            Some(pw) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &HSTRING::from(pw))?,
-            None => PdfDocument::LoadFromStreamAsync(&stream)?,
-        }
-        .join()?;
         let count = doc.PageCount()?;
         Ok(Self {
             renderer: Default::default(),
             doc,
             count,
             _apartment: apartment,
+            original: bytes,
+            decrypted,
         })
+    }
+    fn decrypted(&self) -> Option<Arc<Vec<u8>>> {
+        self.decrypted.clone()
+    }
+    fn labels(&self, password: Option<&str>) -> Labels {
+        objects::labels(&self.original, password)
+    }
+    fn info(&self, password: Option<&str>) -> RawInfo {
+        objects::info(&self.original, password)
     }
     fn count(&self) -> u32 {
         self.count
@@ -119,6 +131,18 @@ impl PdfDoc for Native {
         let pixels = renderer.draw(&page.0, src, out)?;
         Ok((pixels, ColorTransform::srgb()))
     }
+}
+
+fn load(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<PdfDocument, PdfError> {
+    // The document reads the shared buffer in place. Each open used to copy the whole
+    // file into a WinRT stream, and every page drawn is an open.
+    let stream: IRandomAccessStream =
+        unsafe { CreateRandomAccessStreamOverStream(&crate::mem_istream(bytes), BSOS_DEFAULT)? };
+    let opening = match password {
+        Some(pw) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &HSTRING::from(pw))?,
+        None => PdfDocument::LoadFromStreamAsync(&stream)?,
+    };
+    Ok(opening.join()?)
 }
 
 // Created on the first draw, reused on zoom, released before RoUninitialize.

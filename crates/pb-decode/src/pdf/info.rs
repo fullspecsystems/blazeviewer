@@ -2,6 +2,40 @@
 use super::{paper_size, Document, PdfDoc, PdfError};
 use chrono::{FixedOffset, Local, NaiveDate, TimeZone};
 
+/// The Info dictionary's entries, and what the Details panel calls them.
+#[cfg(any(target_os = "macos", windows, feature = "fuzz-internals"))]
+pub(super) const ENTRIES: [(&std::ffi::CStr, &str); 8] = [
+    (c"Title", "Title"),
+    (c"Author", "Author"),
+    (c"Subject", "Subject"),
+    (c"Keywords", "Keywords"),
+    (c"CreationDate", "Created"),
+    (c"ModDate", "Modified"),
+    (c"Creator", "Created with"),
+    (c"Producer", "PDF producer"),
+];
+
+/// The Security row: whether it takes a password to open, and what the author allows.
+#[cfg(any(target_os = "macos", windows, feature = "fuzz-internals"))]
+pub(super) fn security(password: bool, printing: bool, copying: bool) -> String {
+    let limits = match (printing, copying) {
+        (false, false) => Some("Printing and copying restricted"),
+        (true, false) => Some("Copying restricted"),
+        (false, true) => Some("Printing restricted"),
+        (true, true) => None,
+    };
+    let parts: Vec<_> = password
+        .then_some("Password to open")
+        .into_iter()
+        .chain(limits)
+        .collect();
+    if parts.is_empty() {
+        "None".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RawInfo {
     pub fields: Vec<(&'static str, String)>,
@@ -131,11 +165,19 @@ impl Labels {
 }
 
 impl Document {
-    pub fn labels(&self) -> Labels {
-        self.0.labels()
+    /// The printed page labels. `password` is the one the document was opened with.
+    pub fn labels(&self, password: Option<&str>) -> Labels {
+        self.0.labels(password)
     }
 
-    pub fn details(&self, index: u32, face: bool) -> Result<Vec<(String, String)>, PdfError> {
+    /// What the Details panel says about page `index`, or about the whole document when it is
+    /// the `face`. `password` is the one the document was opened with.
+    pub fn details(
+        &self,
+        index: u32,
+        face: bool,
+        password: Option<&str>,
+    ) -> Result<Vec<(String, String)>, PdfError> {
         let size = self.0.page(index)?.size();
         let mut paper = paper_size(size.0, size.1);
         if face
@@ -150,7 +192,7 @@ impl Document {
             paper.push_str(" (pages vary)");
         }
         let mut rows = vec![("Page size".into(), paper)];
-        let info = self.0.info();
+        let info = self.0.info(password);
         for (name, value) in info.fields {
             let value = clean(&value);
             if value.is_empty() {

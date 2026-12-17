@@ -48,6 +48,7 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 | `monstertruck-LICENSE.txt` | monstertruck 0.4.3 (STEP reading and meshing; all its crates) | Apache-2.0 |
 | `step-p21-LICENSE.txt` | step-p21 0.1.1 (monstertruck's ISO 10303-21 parser) | Apache-2.0 |
 | `acadrust-LICENSE.txt` | acadrust 0.6.9 (DWG reading) | MPL-2.0 |
+| `lopdf-LICENSE.txt` | lopdf 0.48.0 (PDF document details and decryption, Windows) | MIT |
 | `acadrust-THIRD_PARTY_NOTICES.txt` | ACadSharp (the source of acadrust's DWG code), as acadrust's notices file carries it | MIT |
 
 ## Provenance
@@ -58,7 +59,8 @@ FFmpeg tarball in `scripts/build-ffmpeg-macos.sh`, and for export's encoders the
 vendored in the crates `Cargo.lock` pins: `libwebp-sys` 0.14.4, `jxl-sys` 0.1.12+libjxl-0.12.0,
 `rav1e`, `ravif`, `avif-serialize`, `kamadak-exif` 0.6.1, `mutate_once` 0.1.2; monstertruck's
 from its repository at the 0.4.3 release (its crates don't package one) and `step-p21` 0.1.1's
-from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md` from the crate; and jpegli's
+from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md`, and lopdf 0.48.0's `LICENSE`, from the
+crates; and jpegli's
 in `crates/pb-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`). Not fetched
 from the web, not retyped. The
 FFmpeg text was re-checked against 8.1.3's `COPYING.LGPLv2.1` when Windows moved to that pin

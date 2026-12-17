@@ -100,10 +100,11 @@ impl PdfDoc for Native {
             Ok(native)
         }
     }
-    fn labels(&self) -> Labels {
+    // The document stays unlocked, so neither needs the password again.
+    fn labels(&self, _: Option<&str>) -> Labels {
         self.read_labels()
     }
-    fn info(&self) -> RawInfo {
+    fn info(&self, _: Option<&str>) -> RawInfo {
         self.read_info()
     }
     fn count(&self) -> u32 {
@@ -315,16 +316,7 @@ impl Native {
     fn read_info(&self) -> RawInfo {
         let mut out = RawInfo::default();
         let d = Dict(unsafe { CGPDFDocumentGetInfo(self.doc) });
-        for (key, label) in [
-            (c"Title", "Title"),
-            (c"Author", "Author"),
-            (c"Subject", "Subject"),
-            (c"Keywords", "Keywords"),
-            (c"CreationDate", "Created"),
-            (c"ModDate", "Modified"),
-            (c"Creator", "Created with"),
-            (c"Producer", "PDF producer"),
-        ] {
+        for (key, label) in info::ENTRIES {
             if let Some(s) = d.text(key) {
                 out.fields.push((label, s));
             }
@@ -336,27 +328,15 @@ impl Native {
         if major > 0 {
             out.fields.push(("PDF version", format!("{major}.{minor}")));
         }
-        let mut permissions = Vec::new();
-        if self.password_required {
-            permissions.push("Password to open");
-        }
-        if unsafe { CGPDFDocumentIsEncrypted(self.doc) } {
-            match unsafe {
-                (
-                    CGPDFDocumentAllowsPrinting(self.doc),
-                    CGPDFDocumentAllowsCopying(self.doc),
-                )
-            } {
-                (false, false) => permissions.push("Printing and copying restricted"),
-                (true, false) => permissions.push("Copying restricted"),
-                (false, true) => permissions.push("Printing restricted"),
-                _ => {}
-            }
-        }
-        if permissions.is_empty() {
-            permissions.push("None");
-        }
-        out.fields.push(("Security", permissions.join(", ")));
+        let (printing, copying) = unsafe {
+            let open = !CGPDFDocumentIsEncrypted(self.doc);
+            (
+                open || CGPDFDocumentAllowsPrinting(self.doc),
+                open || CGPDFDocumentAllowsCopying(self.doc),
+            )
+        };
+        let security = info::security(self.password_required, printing, copying);
+        out.fields.push(("Security", security));
         let catalog = Dict(unsafe { CGPDFDocumentGetCatalog(self.doc) });
         out.bookmarks = !catalog.dict(c"Outlines").dict(c"First").0.is_null();
         out.forms = catalog.dict(c"AcroForm").array(c"Fields").len() > 0;

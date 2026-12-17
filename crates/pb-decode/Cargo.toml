@@ -44,6 +44,8 @@ resvg = { version = "0.47.0", default-features = false }
 # rayon threads inside a decode that already runs on a pool worker.
 acadrust = { version = "=0.6.9", default-features = false }
 flate2 = "1"
+# Windows ships it (see the Windows table below). Optional here for the fuzz harness, on Linux.
+lopdf = { version = "=0.48.0", default-features = false, optional = true }
 imagepipe = "0.5.0"
 rawloader = "0.37.1"
 # FFmpeg (libavcodec/format/swscale/swresample), shared by two features (task #84 plan):
@@ -103,9 +105,9 @@ ffvideo = ["ffmpeg", "ffprobe"]
 # gates on and compiles the C accessor shim (csrc/dav1d_shim.c) against the pinned vcpkg
 # headers. A harmless no-op on non-Windows targets (macOS = Image I/O, Linux = FFmpeg).
 dav1d = []
-# Hidden: exposes the pure-Rust avis demuxer to the cargo-fuzz harness (fuzz/).
-# Never enable in a real build.
-fuzz-internals = []
+# Hidden: exposes the pure-Rust avis demuxer and the PDF object reader to the cargo-fuzz
+# harness (fuzz/). Never enable in a real build.
+fuzz-internals = ["dep:lopdf"]
 
 [build-dependencies]
 # Compiles the dav1d shim when `--features dav1d` targets Windows. Unconditional: build
@@ -145,6 +147,11 @@ windows = { version = "0.62.2", features = ["Data_Pdf", "Storage_Streams", "Win3
 # The `#[implement]` COM machinery for the in-RAM read-only IStream (`mf_stream.rs`)
 # that feeds archived videos to Media Foundation without a file ever touching disk.
 windows-core = "0.62"
+# PDF objects (task #180.7): what Windows.Data.Pdf can't read. Document details, page labels, and
+# decrypting AES-256 documents in memory (`pdf/objects.rs`). Pinned exactly, as a parser of hostile
+# bytes: before a bump, run the `pdf_objects` fuzz target. No default features: `rayon` would add
+# threads inside a decode that already runs on a pool worker.
+lopdf = { version = "=0.48.0", default-features = false }
 # ⚠ There is deliberately **no Windows-specific `ffmpeg-next` entry here**, and its absence is
 # the mechanism rather than an oversight. Windows links FFmpeg from the pinned vcpkg tree
 # (`setup-libheif.ps1`) as **DLLs**, which is what makes the LGPL-2.1 §6 relink condition
