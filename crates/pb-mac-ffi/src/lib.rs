@@ -2382,8 +2382,8 @@ impl AppCoreHandle {
     /// `refresh_hz` rides along as the max-speed slider's ceiling (out-only).
     fn settings_form(&self) -> ffi::SettingsFormFfi {
         use pb_app_core::settings::{
-            AppearanceMode, DescribeBackend, InfoLineAlign, ScaleModePref, ScrollAction,
-            StartupMode,
+            AppearanceMode, CursorAutoHide, DescribeBackend, InfoLineAlign, ScaleModePref,
+            ScrollAction, StartupMode,
         };
         let s = &self.core.settings;
         let hz = self.core.refresh_hz().max(1);
@@ -2446,7 +2446,11 @@ impl AppCoreHandle {
                 StartupMode::Remember => 2,
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
-            hide_playback_cursor: s.hide_playback_cursor,
+            cursor_auto_hide: match s.cursor_auto_hide {
+                CursorAutoHide::Always => 0,
+                CursorAutoHide::Playback => 1,
+                CursorAutoHide::Never => 2,
+            },
             picker_fixed: s.picker_dir.is_some(),
             picker_dir: s
                 .picker_dir
@@ -3624,7 +3628,8 @@ fn fold_settings_form(
     refresh_hz: u32,
 ) -> pb_app_core::settings::Settings {
     use pb_app_core::settings::{
-        AppearanceMode, DescribeBackend, InfoLineAlign, ScaleModePref, ScrollAction, StartupMode,
+        AppearanceMode, CursorAutoHide, DescribeBackend, InfoLineAlign, ScaleModePref,
+        ScrollAction, StartupMode,
     };
     let mut s = base.clone();
     s.start_speed = form.start_speed;
@@ -3683,7 +3688,11 @@ fn fold_settings_form(
         _ => StartupMode::Remember,
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
-    s.hide_playback_cursor = form.hide_playback_cursor;
+    s.cursor_auto_hide = match form.cursor_auto_hide {
+        0 => CursorAutoHide::Always,
+        2 => CursorAutoHide::Never,
+        _ => CursorAutoHide::Playback,
+    };
     // Pin a folder only when the toggle is on *and* one was chosen (egui parity).
     s.picker_dir = if form.picker_fixed && !form.picker_dir.is_empty() {
         Some(PathBuf::from(form.picker_dir.clone()))
@@ -5026,7 +5035,7 @@ mod ffi {
         model_spin_rpm: f32,
         startup_mode: u8,
         slideshow_interval_secs: f64,
-        hide_playback_cursor: bool,
+        cursor_auto_hide: u8,
         picker_fixed: bool,
         picker_dir: String,
         mute_live_audio: bool,
@@ -6725,6 +6734,19 @@ mod tests {
         assert!(h.core.cursor_hide_at.is_none());
     }
 
+    #[test]
+    fn cursor_modes_cross_the_settings_form_in_picker_order() {
+        use pb_app_core::settings::CursorAutoHide::{Always, Never, Playback};
+        let mut h = test_handle(800, 600, 1.0);
+        for (tag, mode) in [(0, Always), (1, Playback), (2, Never)] {
+            h.core.settings.cursor_auto_hide = mode;
+            let form = h.settings_form();
+            assert_eq!(form.cursor_auto_hide, tag);
+            let folded = fold_settings_form(&Default::default(), &form, form.refresh_hz);
+            assert_eq!(folded.cursor_auto_hide, mode);
+        }
+    }
+
     /// NS2 item 5: the Settings form fold — encodings map both ways, out-of-range values
     /// clamp, the max-speed ceiling means "uncapped", and fields the form doesn't expose
     /// (the remembered fullscreen state) are preserved. Pure — never touches settings.toml.
@@ -6735,8 +6757,6 @@ mod tests {
         let mut form = h.settings_form();
 
         form.recursive = !form.recursive;
-        assert!(form.hide_playback_cursor);
-        form.hide_playback_cursor = false;
         form.start_speed = 999.0; // clamps to 60
         form.scroll_action = 1; // zoom
         form.max_fps = form.refresh_hz; // ceiling = uncapped
@@ -6744,7 +6764,6 @@ mod tests {
         form.picker_dir = "/photos".to_string();
 
         let folded = fold_settings_form(&h.core.settings, &form, form.refresh_hz);
-        assert!(!folded.hide_playback_cursor);
         assert_eq!(folded.start_speed, 60.0);
         assert_eq!(folded.scroll_action, ScrollAction::Zoom);
         assert_eq!(folded.max_advance_rate, 0, "slider ceiling = uncapped");

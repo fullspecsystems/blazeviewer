@@ -144,7 +144,7 @@ struct SettingsDraft {
     model_spin_rpm: f32,      // `P`'s turntable, turns per minute
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
-    hide_playback_cursor: bool,
+    cursor_auto_hide: settings::CursorAutoHide,
     slideshow_interval: f64, // seconds (default slideshow dwell)
     /// File-picker start: `false` = the current photo's folder, `true` = a pinned folder.
     picker_fixed: bool,
@@ -246,7 +246,7 @@ impl SettingsDraft {
                 settings::StartupMode::Remember => 2,
             },
             slideshow_interval: s.slideshow_interval_secs,
-            hide_playback_cursor: s.hide_playback_cursor,
+            cursor_auto_hide: s.cursor_auto_hide,
             picker_fixed: s.picker_dir.is_some(),
             picker_dir: s.picker_dir.clone(),
             // Pad to the full slot count so the tab can index rows directly; a
@@ -325,7 +325,7 @@ impl SettingsDraft {
             _ => settings::StartupMode::Remember,
         };
         s.slideshow_interval_secs = self.slideshow_interval;
-        s.hide_playback_cursor = self.hide_playback_cursor;
+        s.cursor_auto_hide = self.cursor_auto_hide;
         // Pin a folder only when "a specific folder" is selected *and* one was chosen;
         // otherwise fall back to the current-photo's-folder default.
         s.picker_dir = if self.picker_fixed {
@@ -2551,6 +2551,32 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
                     });
             },
         );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Hide idle pointer",
+            Some(
+                "Hide the pointer after three seconds over the picture. Move it to show it again.",
+            ),
+            |ui| {
+                use settings::CursorAutoHide::{Always, Never, Playback};
+                let label = |mode| match mode {
+                    Always => "Always",
+                    Playback => "Videos and slideshows",
+                    Never => "Never",
+                };
+                egui::ComboBox::from_id_salt("cursor_auto_hide")
+                    .width(190.0)
+                    .selected_text(label(d.cursor_auto_hide))
+                    .show_ui(ui, |ui| {
+                        pbui::apply_to_ui(ui, p.dark);
+                        for mode in [Always, Playback, Never] {
+                            ui.selectable_value(&mut d.cursor_auto_hide, mode, label(mode));
+                        }
+                    });
+            },
+        );
     });
     ui.add_space(pbui::SECTION_GAP);
 
@@ -2563,16 +2589,6 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             Some("Seconds each image shows. The [ and ] keys adjust it live."),
             |ui| {
                 pbui::slider_stepped(ui, &mut d.slideshow_interval, 0.1..=60.0, 0.1, 1, "s");
-            },
-        );
-        pbui::card_row(
-            ui,
-            p,
-            None,
-            "Hide the pointer during videos and slideshows",
-            Some("Hide after three seconds of inactivity. Move the pointer to show it again."),
-            |ui| {
-                pbui::toggle_with_label(ui, p, &mut d.hide_playback_cursor);
             },
         );
     });
@@ -3397,6 +3413,21 @@ mod tests {
             base,
             "a real edit must differ from the baseline (emits SettingsEdited)"
         );
+    }
+
+    #[test]
+    fn cursor_modes_survive_editing_the_draft() {
+        use settings::CursorAutoHide::{Always, Never, Playback};
+        let s = settings::Settings::default();
+        let mut draft = SettingsDraft::from_settings(&s, 120);
+        assert_eq!(draft.cursor_auto_hide, Playback);
+        for mode in [Always, Never, Playback] {
+            draft.cursor_auto_hide = mode;
+            let saved = draft.to_settings(&s);
+            assert_eq!(saved.cursor_auto_hide, mode);
+            draft = SettingsDraft::from_settings(&saved, 120);
+            assert_eq!(draft.cursor_auto_hide, mode);
+        }
     }
 
     // This shell has no Backend picker: a saved choice rides through untouched, except a pin

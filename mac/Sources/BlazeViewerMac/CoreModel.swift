@@ -510,7 +510,7 @@ final class CoreModel {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.menuTrackingDepth += 1
-                    self.restorePlaybackCursor()
+                    self.restoreIdleCursor()
                     let title = (note.object as? NSMenu)?.title ?? "?"
                     self.log("menu didBeginTracking \"\(title)\" depth=\(self.menuTrackingDepth)")
                 }
@@ -549,7 +549,7 @@ final class CoreModel {
     }
 
     private func forwardFocusLost(_ why: String) {
-        restorePlaybackCursor()
+        restoreIdleCursor()
         log("focusLost ← \(why)")
         pdfText.end()
         core.focus_lost()
@@ -2959,7 +2959,7 @@ final class CoreModel {
             reassertMenuBar() // belt-and-braces beside the KVO watch
             syncToolbar()
         case .PanelsChanged:
-            if playbackCursorHidden && !pointerOverPicture { restorePlaybackCursor() }
+            if idleCursorHidden && !pointerOverPicture { restoreIdleCursor() }
             // A natively-presented panel changed — re-pull the Help model + visibility,
             // the empty-state Open panel's visibility, and the Inspector (visibility +
             // tab + rows; async OCR / describe results re-signal here too).
@@ -3029,7 +3029,7 @@ final class CoreModel {
     /// either again (⌘O, the menu, or — before they disabled — the welcome buttons) while
     /// a panel is already up spawned a second `NSOpenPanel` stacked on the first.
     private func presentOpenPanel(startDir: String, choosingFolders: Bool) {
-        restorePlaybackCursor()
+        restoreIdleCursor()
         guard !panelOpen else {
             log("presentOpenPanel: already up — ignoring duplicate request")
             return
@@ -3145,7 +3145,7 @@ final class CoreModel {
         }
     }
 
-    @ObservationIgnored private var playbackCursorHidden = false
+    @ObservationIgnored private var idleCursorHidden = false
 
     /// SwiftUI panels and the playback bar can cover the canvas without
     /// moving the pointer. Check the frontmost view when the timeout fires.
@@ -3163,10 +3163,10 @@ final class CoreModel {
         kick()
     }
 
-    private func restorePlaybackCursor() {
-        if playbackCursorHidden {
+    private func restoreIdleCursor() {
+        if idleCursorHidden {
             NSCursor.setHiddenUntilMouseMoves(false)
-            playbackCursorHidden = false
+            idleCursorHidden = false
         }
     }
 
@@ -3181,12 +3181,12 @@ final class CoreModel {
         // essentially every move — which would stomp the resize cursor back a pixel
         // after the strip's hover set it, so the ↔ only flashed for ~1pt. The strip's
         // hover owns the cursor until the pointer leaves it (see `setPanelResizeCursor`).
-        if kind != "hidden" { restorePlaybackCursor() }
+        if kind != "hidden" { restoreIdleCursor() }
         if panelResizeCursorActive { return }
         switch kind {
         case "hidden":
-            guard !playbackCursorHidden, pointerOverPicture else { return }
-            playbackCursorHidden = true
+            guard !idleCursorHidden, pointerOverPicture else { return }
+            idleCursorHidden = true
             NSCursor.setHiddenUntilMouseMoves(true)
             return
         case "grab":

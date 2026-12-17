@@ -117,12 +117,12 @@
       },
       {
         "id": 68,
-        "title": "Hide the idle pointer during videos and slideshows",
-        "description": "After three seconds of inactivity over the picture, hide the pointer while a video or slideshow is playing. Restore it on pointer input or when playback stops. Keep it visible for ordinary browsing and over controls.",
+        "title": "Choose when to hide the idle pointer",
+        "description": "Settings → General → Hide idle pointer offers Always, Videos and slideshows (default), and Never. Hide after three seconds over the picture and restore on pointer input. Keep the pointer visible over controls.",
         "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "details": "The shared core adds a single deadline to the existing wake schedule. Both hosts check focus and controls. Settings → General enables this by default in windowed and fullscreen playback. Only the hide_playback_cursor preference is saved.",
+        "details": "The core schedules a single wake in both fullscreen and windowed viewing. Both hosts check focus and controls. Store cursor_auto_hide as always, playback or never. Load the old hide_playback_cursor toggle as playback or never.",
         "testStrategy": "Covered by core clock and input tests, Mac bridge tests and a Mac slideshow probe. Xvfb verified cursor pixels and the opt-out. Weston verified that Wayland hides on the deadline and restores on movement. Windows built and passed the core tests. Check focus changes, drag, pause, pointer movement, controls and the setting on a Windows desktop.",
         "subtasks": [
           {
@@ -148,8 +148,8 @@
           },
           {
             "id": 4,
-            "title": "Settings toggle (both shells) + default",
-            "description": "Expose the default-on General toggle in SwiftUI and egui and round-trip it through the Settings form.",
+            "title": "Pointer visibility setting in both shells",
+            "description": "Expose all three modes in SwiftUI and egui, and round-trip each choice through the Settings form.",
             "status": "done",
             "parentId": "undefined"
           }

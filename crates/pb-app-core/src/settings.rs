@@ -26,6 +26,33 @@ pub enum ScaleModePref {
     Original,
 }
 
+/// When to hide an idle pointer over the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorAutoHide {
+    Always,
+    #[default]
+    Playback,
+    Never,
+}
+
+// Early 0.8 builds stored a boolean. Preserve an explicit opt-out.
+fn deserialize_cursor_auto_hide<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<CursorAutoHide, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Mode(CursorAutoHide),
+        Legacy(bool),
+    }
+    Ok(match Value::deserialize(d)? {
+        Value::Mode(mode) => mode,
+        Value::Legacy(true) => CursorAutoHide::Playback,
+        Value::Legacy(false) => CursorAutoHide::Never,
+    })
+}
+
 /// What a plain (no-modifier) scroll does — a mouse wheel or a precision-trackpad
 /// two-finger swipe. The *other* action is always reachable by holding Ctrl, so
 /// this only swaps which one is the unmodified default. It governs both pixel-precise
@@ -244,8 +271,12 @@ pub struct Settings {
     /// starts at (#31). Clamped to the slideshow's own `[MIN, MAX]_INTERVAL`; the
     /// `[` / `]` keys still adjust it live for the session without rewriting this.
     pub slideshow_interval_secs: f64,
-    /// Hide the idle pointer over a playing video or a running slideshow.
-    pub hide_playback_cursor: bool,
+    /// Idle pointer behavior in windowed and fullscreen viewing.
+    #[serde(
+        alias = "hide_playback_cursor",
+        deserialize_with = "deserialize_cursor_auto_hide"
+    )]
+    pub cursor_auto_hide: CursorAutoHide,
     /// Last windowed position + size (#1); `None` until the user has been windowed at
     /// least once. Only restored when still on a connected monitor (`geometry_on_screen`).
     pub window: Option<WindowGeometry>,
@@ -392,8 +423,8 @@ impl Default for Settings {
             model_color: pb_mesh::DEFAULT_COLOR, // neutral grey (owner D3)
             model_cut_color: pb_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
             model_spin_rpm: MODEL_SPIN_RPM_DEFAULT, // a turn every 12 s
-            hide_playback_cursor: true,
             slideshow_interval_secs: slideshow::DEFAULT_INTERVAL.as_secs_f64(), // 4.0
+            cursor_auto_hide: CursorAutoHide::default(),
             window: None,
             picker_dir: None,       // start in the current photo's folder
             last_folder: None,      // no folder to reopen until the first open
@@ -603,6 +634,28 @@ pub fn clamp_panel_pos(pos: (f32, f32), panel: (f32, f32), win: (f32, f32)) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursor_modes_round_trip_and_preserve_the_old_opt_out() {
+        for (source, expected) in [
+            ("", "playback"),
+            ("hide_playback_cursor = true", "playback"),
+            ("hide_playback_cursor = false", "never"),
+            ("cursor_auto_hide = 'always'", "always"),
+            ("cursor_auto_hide = 'playback'", "playback"),
+            ("cursor_auto_hide = 'never'", "never"),
+        ] {
+            let settings: Settings = toml::from_str(source).unwrap();
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert_eq!(
+                text.parse::<toml::Table>().unwrap()["cursor_auto_hide"].as_str(),
+                Some(expected),
+                "{source}"
+            );
+            assert!(!text.contains("hide_playback_cursor"));
+            assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
+        }
+    }
 
     #[test]
     fn default_round_trips_through_toml() {

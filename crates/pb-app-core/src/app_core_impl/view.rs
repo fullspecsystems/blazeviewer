@@ -84,13 +84,17 @@ impl AppCore {
     /// One scheduled wake, even for native playback or a long slide. Panels
     /// and the window boundary are hit-tested by the native cursor writer.
     pub(super) fn tick_cursor(&mut self, slideshow_running: bool) -> Option<Instant> {
-        if !self.settings.hide_playback_cursor
+        let enabled = match self.settings.cursor_auto_hide {
+            settings::CursorAutoHide::Always => true,
+            settings::CursorAutoHide::Playback => slideshow_running || self.video_playing(),
+            settings::CursorAutoHide::Never => false,
+        };
+        if !enabled
             || self.displayed_item.is_none()
             || self.dragging
             || self.dialog_open
             || self.help_panel_visible()
             || self.export_mode_active()
-            || !(slideshow_running || self.video_playing())
         {
             self.pointer_activity();
             return None;
@@ -726,11 +730,38 @@ mod tests {
     use crate::contract::{CoreEffect, CoreEvent};
 
     #[test]
+    fn cursor_modes_apply_to_stills_and_restore_when_switched_off() {
+        let mut core = test_core();
+        core.settings.cursor_auto_hide = settings::CursorAutoHide::Always;
+        assert_eq!(core.tick_cursor(false), None, "empty viewer");
+        core.source = crate::app_core_impl::test_support::five_photos();
+        core.displayed_item = Some(0);
+        core.dialog_open = true;
+        assert_eq!(core.tick_cursor(false), None, "modal dialog");
+        core.dialog_open = false;
+        let due = core.now + Duration::from_secs(3);
+        assert_eq!(core.tick_cursor(false), Some(due));
+        core.now = due;
+        assert_eq!(core.tick_cursor(false), None, "no polling while hidden");
+        assert!(core.cursor_hidden);
+        core.settings.cursor_auto_hide = settings::CursorAutoHide::Never;
+        assert_eq!(core.tick_cursor(true), None, "even during a slideshow");
+        assert!(!core.cursor_hidden);
+        assert!(matches!(
+            core.effects.last(),
+            Some(CoreEffect::SetCursor(kind)) if *kind != contract::CursorKind::Hidden
+        ));
+    }
+
+    #[test]
     fn playback_cursor_waits_for_idle_and_survives_slide_changes() {
         let mut core = test_core();
         core.source = crate::app_core_impl::test_support::five_photos();
         core.displayed_item = Some(0);
-        assert!(core.settings.hide_playback_cursor);
+        assert_eq!(
+            core.settings.cursor_auto_hide,
+            settings::CursorAutoHide::Playback
+        );
         assert_eq!(core.tick_cursor(false), None);
         let start = core.now;
         assert_eq!(core.tick_cursor(true), Some(start + Duration::from_secs(3)));
@@ -755,7 +786,7 @@ mod tests {
         core.dragging = true;
         assert_eq!(core.tick_cursor(true), None);
         core.dragging = false;
-        core.settings.hide_playback_cursor = false;
+        core.settings.cursor_auto_hide = settings::CursorAutoHide::Never;
         assert_eq!(core.tick_cursor(true), None);
     }
 

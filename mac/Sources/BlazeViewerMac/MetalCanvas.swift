@@ -190,7 +190,9 @@ final class MetalCanvasNSView: NSView {
     override func mouseUp(with event: NSEvent) {
         if let model, model.pdfText.dragging {
             model.pdfText.end()
-            updateCanvasCursor(event)
+            // Selection drags stay in AppKit. Give the core the final position
+            // and a fresh idle interval even after a long selection.
+            mouseMoved(with: event)
             return
         }
         model?.mouseLeft(pressed: false)

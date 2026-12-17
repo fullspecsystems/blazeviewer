@@ -38,9 +38,10 @@ It won’t remember another one until you unpin it.
   Describe, or the file picker and subtitle settings. When viewing a PDF, choose
   **Read a PDF** in Details, Text or Keyboard Shortcuts.
 
-- **Hide the pointer during videos and slideshows.** The pointer disappears after
-  three seconds over the picture. Move it to bring it back, or turn off automatic
-  hiding in Settings → General.
+- **Hide idle pointer.** During videos and slideshows, the pointer hides after
+  three seconds of inactivity over the picture. Move it to bring it back. In
+  Settings → General, choose **Always** to include ordinary browsing or **Never**
+  to keep the pointer visible.
 
 ### Changed
 
