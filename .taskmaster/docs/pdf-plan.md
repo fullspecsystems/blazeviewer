@@ -85,10 +85,14 @@ This has to be in phase 1, not later: if `pdf` were left out of `is_vector_exten
   transform, exactly like `imageio.rs`'s SDR path (reuse its helpers). Windows renders sRGB BGRA.
   SDR only.
 - **Geometry.** Show the **CropBox** (what Preview shows) with the page's `/Rotate` applied. The
-  page's natural size is in points (72 per inch: US Letter is 612 × 792). That is what a decode
-  with no fit box draws, and what 1:1 shows, by SVG's rule. If 1:1 on a PDF feels wrong on screen,
-  revisit it then. Don't use `CGPDFPageGetDrawingTransform`: it never scales a page *up*.
-  Compute the transform ourselves (pure, tested).
+  page's natural size is in points (72 per inch: US Letter is 612 × 792). Don't use
+  `CGPDFPageGetDrawingTransform`: it never scales a page *up*. Compute the transform ourselves
+  (pure, tested).
+- **Pixels without a fit box** (Export, Copy, text recognition, Describe, 1:1): **150 dpi**,
+  `PAGE_DPI`, so Letter is 1275 × 1650. It was 72 dpi at first, by SVG's rule, which smeared
+  small print (owner, 2026-12-16: a copied or exported page must be clearly legible, about
+  double). At 150 dpi print reads clearly down to 5 pt. One number covers all of them because
+  the export preview is laid out at the size 1:1 shows.
 
 ### D5. A shared core, and a thin backend per operating system
 
@@ -534,9 +538,9 @@ Both rows predate the stream fix, which matters most for large files.
 - `lopdf` 0.48 would close both Windows gaps, AES-256 and the document details: it decrypted the
   three real AES-256 files and both fixtures in RAM, and Windows then opened them. In isolation it
   adds 1.0 MB to the x64 executable, about 480 KB compressed (subtask 180.7).
-- Export and Copy produce a page at 72 dpi (612 × 792 for Letter) on both platforms, by D4's
-  rule for 1:1. That is small for a page of text.
-- Panels at the default 60% opacity are hard to read over white paper on Windows.
+- ~~Export and Copy produce a page at 72 dpi.~~ Decided the same day: 150 dpi (D4).
+- Panels at the default 60% opacity are hard to read over white paper on Windows. Not a PDF
+  matter: the owner wants it kept separate.
 
 **The Mac must check** (shared code changed here, not compiled there)
 
@@ -544,6 +548,8 @@ Both rows predate the stream fix, which matters most for large files.
   couldn't be read." `AppCore::failure_presented` is new and unused on the Mac.
 - `tests/fixtures/aes256-{locked,owner}.pdf` (password `blaze`) are tested on Windows only.
   Confirm Core Graphics opens both, then add the Mac half of that test.
+- `PAGE_DPI`: Copy, Export and 1:1 of a page are now 150 dpi. Look at 1:1 and an export once.
+  `document_metadata_and_annotation_appearances` now asks for its 100 × 60 picture by fit box.
 
 ### Reproducing the measurements
 

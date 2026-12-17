@@ -17,6 +17,9 @@ fn sizes_respect_paper_orientation_and_budget() {
         .unwrap(),
         (1224, 1584)
     );
+    // Export and Copy have no fit box: big enough to read, at any paper size.
+    assert_eq!(fit_size((612., 792.), None).unwrap(), (1275, 1650));
+    assert_eq!(fit_size((841.89, 595.28), None).unwrap(), (1754, 1240));
     for bad in [0., -1., f64::INFINITY, f64::NAN] {
         assert!(fit_size((bad, 100.), None).is_err());
     }
@@ -171,10 +174,10 @@ mod native {
     fn the_face_is_page_one_and_protected_documents_are_notes() {
         let bytes = include_bytes!("../../tests/fixtures/pages.pdf");
         let img = decode_named_bytes("inside.pdf", bytes, None, true).unwrap();
-        assert_eq!((img.width, img.height, img.pages), (612, 792, Some(3)));
-        assert!(img.pixels[4 * (612 * 100 + 100)] > 200);
+        assert_eq!((img.width, img.height, img.pages), (1275, 1650, Some(3)));
+        assert!(img.pixels[4 * (1275 * 208 + 208)] > 200);
         let exported = crate::decode_named_bytes_for_export("inside.pdf", bytes).unwrap();
-        assert_eq!((exported.width, exported.height), (612, 792));
+        assert_eq!((exported.width, exported.height), (1275, 1650));
         let locked = include_bytes!("../../tests/fixtures/locked.pdf");
         assert!(matches!(
             decode_named_bytes("a.pdf", locked, None, false),
@@ -283,7 +286,11 @@ fn document_metadata_and_annotation_appearances() {
         assert!(field("Contains").contains(word), "{fields:?}");
     }
     assert_eq!(doc.labels().get(0).as_deref(), Some("i"));
-    let img = doc.decode(0, None).unwrap();
+    let points = FitBox {
+        max_width: 100,
+        max_height: 60,
+    };
+    let img = doc.decode(0, Some(points)).unwrap();
     for (name, row) in [("stamp", 25), ("filled widget", 45)] {
         let i = 4 * (row * 100 + 70);
         eprintln!(

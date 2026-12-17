@@ -13,6 +13,7 @@ with any pre-release suffix carried only by the tag.
   and zoom in for a sharper view. Press `P` to open a document with page thumbnails or
   unlock it with a password. PDFs and archives can reuse a password until you quit.
   Return to the folder with `⌘↑` on Mac or `Alt+↑` on Windows.
+  Copy and Export turn a page into an easily readable picture, 1275 × 1650 for a Letter page.
   Details shows the page size and, on Mac, document information such as title and author.
   On Mac, annotations and filled form values may be missing from the picture.
   On Windows, PDFs with AES-256 encryption can't be opened yet.

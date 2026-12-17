@@ -20,6 +20,11 @@ mod tests;
 
 pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
 
+/// The resolution of a page drawn with no fit box: what Export, Copy, text recognition and 1:1
+/// use. A page has no pixels of its own, only points (72 per inch), and at 72 dpi small print is
+/// a smudge. 150 dpi reads clearly down to 5 pt; Letter is 1275 × 1650.
+const PAGE_DPI: f64 = 150.;
+
 pub fn is_pdf(name: &str) -> bool {
     AVAILABLE
         && name
@@ -174,11 +179,12 @@ impl Geometry {
     }
 }
 
+/// Pixels for a page `w` × `h` points: inside `fit`, or at [`PAGE_DPI`] without one.
 fn fit_size((w, h): (f64, f64), fit: Option<FitBox>) -> Result<(u32, u32), PdfError> {
     if !(w > 0. && h > 0. && w.is_finite() && h.is_finite()) {
         return Err(PdfError::Corrupt);
     }
-    let scale = fit.map_or(1., |f| {
+    let scale = fit.map_or(PAGE_DPI / 72., |f| {
         (f.max_width as f64 / w).min(f.max_height as f64 / h)
     });
     if scale <= 0. {
