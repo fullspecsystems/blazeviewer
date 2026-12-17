@@ -20,6 +20,7 @@ Blaze shows a PDF's pages as **pictures**. It is not a PDF reader.
   - The Details panel describes the document.
   - Password-protected PDFs.
   - On macOS, selection and copying within the current page (added during testing).
+    The [Windows follow-up](#windows-pdf-text-selection-task-182) is planned separately.
 - **Out:** search, links, form filling, annotation editing, outlines as
   navigation, printing, PDF JavaScript. Preview, Acrobat and the browser do those.
 
@@ -644,3 +645,104 @@ These builds and machines differ. Use the figures to compare sizes within each r
 Even the 1024-pixel pass exceeded a frame at the median. Keep the single prefetched
 fit and existing thumbnail reuse for now. Measure end-to-end navigation over real
 documents before paying for a second render on every page.
+
+## Windows PDF text selection (task #182)
+
+Evaluate the extractor for **0.8.2**. Plan to ship selection in **0.9.x**, with the
+option of moving it up if the quality, size and performance checks pass early.
+The first version selects embedded text on one page. Scans keep the existing OCR
+workflow. Leave macOS on PDFKit and Windows rendering on `Windows.Data.Pdf`.
+
+### Implementation
+
+1. **Extract on a worker.** Try [pdftext 0.3.0](https://docs.rs/crate/pdftext/0.3.0)
+   behind a Windows-only adapter in `pb-decode/src/pdf`. Return Unicode text, ranges
+   and glyph boxes in normalized, top-left coordinates. Apply the PDF crop box and
+   intrinsic rotation once. Drop parser objects after extraction. Compare PDFium if
+   the Rust candidate misses too much text or needs extensive layout reconstruction.
+2. **Follow the displayed page.** Use `pb_app_core::pdf_bytes` and `ItemSource::page`
+   for the folder preview, open document and archive entries. Follow
+   `mac/Sources/BlazeViewerMac/PDFTextInteraction.swift`. Reset a 180 ms timer while
+   browsing, start immediately for the Text tab, and allow one active job with only
+   the latest request pending. Discard results if the generation, displayed item or
+   page changed. Never extract for thumbnails or prefetch. Clear selection on page
+   change and hide it under an export preview.
+3. **Respect permissions and memory.** Use the original PDF's copy permission
+   before extracting, including when rendering uses a decrypted buffer. Expose a
+   typed decision from `pdf/objects.rs` and skip extraction on unknown permissions.
+   Use only a verified password for that document. No prompts, disk scratch, logs
+   of text or paths, or selection history. Bound allocations during parsing as well
+   as the returned layer (Mac limit of 65,536 UTF-16 units). On failure, keep
+   rendering and panning usable.
+4. **Test selection in Rust.** Keep hit testing, Unicode range mapping and merged
+   highlight rectangles in `pb-app-core`. A strict hit starts selection. During a
+   drag, snap to the nearest text position even between lines or outside the page.
+   Preserve whole graphemes and one-to-many glyphs. Use the same page placement and
+   inverse for highlights and pointer coordinates. Include user rotation, pan, zoom
+   and DPI. Rebuild the overlay only when selection or placement changes.
+5. **Wire the Windows shell.** Show an I-beam over text. Drag over text to select,
+   drag elsewhere to pan, and Alt-drag to force pan. Respect focused text fields.
+   With a canvas selection, Ctrl+C and the contextual Copy Text command copy the
+   selection. Keep Copy Page as Image available and preserve normal Ctrl+C when
+   nothing is selected. Show original text separately from OCR in the Text panel.
+
+### Release checks
+
+- Write tests first for both drag directions, blank space, clipped and rotated
+  pages, column boundaries, whitespace, ligatures, combining marks, RTL and CJK.
+  Compare copied strings with known passages and highlights with the actual Windows
+  page image. Include scanned pages and scans with an invisible text layer.
+- Exercise locked and copy-restricted files, AES-256, PDFs in encrypted archives,
+  stale worker results, large files, malformed streams and the no-trace tests.
+  Fuzz the extraction adapter. Avoid extra full-document copies on page turns.
+- On x64 and ARM64, compare release builds with and without the feature over real
+  documents. Record p50/p95/p99 for extraction and navigation, peak memory during
+  rapid turns, and EXE, portable ZIP and installer sizes. Check that ordinary photo
+  browsing and holding a navigation key incur no text extraction work.
+- Review dependency and font-data notices before adding the crate. Update the
+  shortcuts panel, PDF guide and changelog when the feature ships.
+
+### Initial pdftext measurements, 2026-12-17
+
+**Size looks manageable.** The Windows 11 ARM64 VM built a temporary copy of
+`v0.8.0` with the same release features (`libheif,dav1d,ffprobe,export-codecs`).
+The probe linked `pdftext = "=0.3.0"` and exercised password-aware open, page
+enumeration, crop, rotation, glyphs and lines. Compare with the original unsigned
+release executable. This estimates the cost of extraction alone, excluding selection
+UI and packaging. No change to Blaze's shipped dependencies.
+
+| ARM64, bytes | Original | With extractor | Increase |
+|---|---:|---:|---:|
+| EXE | 44,928,000 | 45,651,456 | 723,456 |
+| EXE in a single-file ZIP (.NET Optimal) | 19,865,385 | 20,109,152 | 243,767 |
+
+The compressed increase is about 1% of the shipped 23,797,848-byte portable ZIP.
+Measure the signed installers separately. The crate adds no DLL or OCR model. Cargo
+added older versions of `aes`, `cipher`, `inout` and `md-5` alongside existing ones
+and updated `thiserror` 2. The crate builds tables from Adobe metrics and glyph lists.
+
+**Memory needs attention.** Blaze holds `Arc<Vec<u8>>`. The extractor takes
+`Arc<[u8]>`. Passing a borrowed slice to `Document::open` copies the entire PDF.
+For the 12,671,719-byte vector fixture, the Windows test process gained 12,709,888
+private bytes between holding the input and opening it, before reading pages.
+Evaluate a shared-buffer API or a bounded fallback before enabling this for large files.
+
+**Test copied text independently of glyph positions.** On the generated text fixture,
+`PageContent::lines()` turned the single space in “Test document” into three.
+Two columns of three lines each, drawn column by column on matching baselines,
+became three combined rows. Start from the glyphs, retain explicit spaces and
+test reading order before using the library's reconstructed strings.
+
+The standalone ARM64 release probe took 100 samples per file from the synthetic
+corpus above. Each sample opened an existing `Arc<[u8]>`, enumerated pages and
+extracted glyphs and lines for page index `(sample * 17) % page_count`. The long
+variant repeats the text generator for 1,000 pages. Timings exclude the buffer
+conversion, file I/O, rendering and UI. Page enumeration alone took 0.031 ms
+at the median on 20 text pages and 1.306 ms on 1,000 pages.
+
+| Open, enumerate and extract one page | p50 ms | p95 ms | p99 ms |
+|---|---:|---:|---:|
+| Text, 20 pages | 4.240 | 4.579 | 4.910 |
+| Text, 1,000 pages | 5.565 | 5.986 | 6.359 |
+| Scan, no text | 0.048 | 0.055 | 0.061 |
+| Dense vectors, no text | 13.582 | 15.180 | 17.341 |

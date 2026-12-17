@@ -1600,13 +1600,55 @@
             "status": "deferred"
           }
         ]
+      },
+      {
+        "id": 182,
+        "title": "Select and copy embedded PDF text on Windows",
+        "description": "Drag across text on the current page, copy it with Ctrl+C or Copy Text, and read the original text in the Text panel. Keep panning and copying the whole page available. Follow the Mac interaction from task #180.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Evaluate extraction for 0.8.2. Target 0.9.x for the feature unless the 0.8.2 evaluation clears the size, quality and navigation checks early. See .taskmaster/docs/pdf-plan.md under Windows PDF text selection for measurements and test cases. Keep Windows.Data.Pdf for rendering. The pdftext experiment is provisional. Linux can reuse the selection logic when it has a renderer.",
+        "testStrategy": "Start with failing tests for copied strings, hit testing, placement and stale results. Compare highlights to the Windows rendering on x64 and ARM64. Check archive sources, encryption and copy restrictions, no viewing traces, package size, peak RAM and navigation latency against the unchanged build.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Evaluate the extractor and the cost of shipping it",
+            "description": "Compare pdftext with known text and glyph positions on synthetic and real documents. Include whitespace, two columns, ligatures, RTL, large documents and untrusted inputs. Review bundled notices and measure EXE, portable ZIP and Setup sizes. Try PDFium if the quality or resource cost is unacceptable.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Build a bounded, in-memory text layer for the displayed page",
+            "description": "Read from ItemSource on a worker after navigation settles. Respect the original PDF's copy permissions even with decrypted bytes. Only use verified credentials. Drop stale results and retain no page history.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Test selection and placement in platform-neutral Rust",
+            "description": "Map glyphs to Unicode ranges and normalized page rectangles. Handle line breaks, word spacing, forward and reverse drags, cropping, rotation, pan, zoom and DPI. Keep selection highlights aligned with the rendered page.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Wire the Windows pointer, clipboard, menus and Text panel",
+            "description": "Show the I-beam over selectable text. Drag elsewhere or Alt-drag to pan. Prefer selected text for Ctrl+C on the canvas. Offer Copy Text only for a selection, retain Copy Page as Image, and keep the original text separate from OCR.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Verify the release builds and update the guide",
+            "description": "Run the corpus and privacy checks on Windows x64 and ARM64, including PDFs inside archives. Compare navigation and memory with extraction disabled. Record the results and update shortcuts, the website PDF guide and the changelog when the feature lands.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T05:14:19.861Z",
-      "taskCount": 50,
-      "completedCount": 3,
+      "lastModified": "2026-12-17T17:30:57.263Z",
+      "taskCount": 51,
+      "completedCount": 5,
       "tags": [
         "master"
       ]
