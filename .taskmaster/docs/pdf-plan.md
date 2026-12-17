@@ -400,8 +400,10 @@ chosen (D1).
 
 **Claimed work.** *Update, Gremlin 2026-12-17:* PDFs inside archives are done, reviewed by
 Codex and fixed (see "PDFs inside archives" below). The owner says Windows selection isn't
-urgent, so 182.1 hasn't started. *Claimed, Gremlin 2026-12-17:* 182.1, the Windows x64
-evaluation of pdftext (a probe outside the repo; no Blaze code changes). *Original:* Gremlin is finishing
+urgent, so 182.1 hasn't started. 182.1, the Windows x64 evaluation of pdftext, is done
+(see [the results](#windows-x64-pdftext-evaluation-2026-12-17-1821)); nothing is claimed. The
+next step is the owner's choice between pdftext with the conditions there and trying PDFium.
+*Original:* Gremlin is finishing
 PDFs inside archives. The Mac agent has
 finished the ARM64 experiment and has no outstanding edits. Once the archive work
 is safe, fetch `origin/main`, integrate the [task #182 plan](#windows-pdf-text-selection-task-182)
@@ -868,3 +870,79 @@ at the median on 20 text pages and 1.306 ms on 1,000 pages.
 | Text, 1,000 pages | 5.565 | 5.986 | 6.359 |
 | Scan, no text | 0.048 | 0.055 | 0.061 |
 | Dense vectors, no text | 13.582 | 15.180 | 17.341 |
+
+### Windows x64 pdftext evaluation, 2026-12-17 (182.1)
+
+Gremlin (Ryzen 9950X, Windows 11), release builds. The probe is
+[`spikes/pdftext-probe`](../../spikes/pdftext-probe/README.md); nothing in Blaze changed. The
+corpus is 985 local PDFs (2.7 GB; private, not in the repo; one needs a password).
+
+**Verdict.** pdftext can supply the Windows text layer through an adapter, on three conditions:
+guard hostile pages before extracting, share the PDF buffer, and accept the decoding gaps below.
+If those gaps matter, try PDFium next (not measured here).
+
+**Copied text (handoff check 1).** Build the text from `letters` in content order, not `lines()`.
+- Passing: one explicit space stays one; a `TJ` gap with no space glyph reads as one space;
+  dragging down the left of two columns drawn column by column copies only its three lines, in
+  both directions; the Mac test's point on a cropped, rotated page hits the first glyph with the
+  same crop and `/Rotate` mapping; a blank page gives no layer; CJK; combining marks after NFC;
+  Chrome's CSS columns read column by column.
+- Adapter work: ligatures arrive as presentation forms (`ﬃ`), so expand U+FB00–FB17. Hebrew
+  and Arabic arrive in visual order, so reorder each line (a per-line heuristic passes the
+  fixtures; mixed-direction lines need tests in 182.3). Columns drawn row by row interleave in
+  content order, as they would for any reader that keeps it: compare PDFKit on that fixture.
+- Word gap: 0.10 em agrees best with Poppler's `pdftotext` on the corpus' first text pages.
+  79.8% of 896 pages match both ways at 98% or more, and 47 fall below 90% recall. A 0.20 em gap
+  glued words together: 69.9% and 128.
+- Decoding gaps on about 4% of text pages, all fonts without a ToUnicode map: embedded Type 1C
+  fonts on their built-in encoding (text mostly missing), Type 3 fonts with custom glyph names
+  (partly missing), Japanese CID fonts (wrong characters: they need Adobe's CJK collections,
+  which Poppler takes from poppler-data) and expert-set encodings. Poppler, PDFKit and PDFium read
+  these; pdftext never parses font programs. Word, Chrome, LaTeX and Quartz output carries
+  ToUnicode and reads correctly.
+- Invisible text (render mode 3, OCR layers) is extracted: a 66 MB OCR'd scan gave 1,687 letters
+  on page 1 in 1.7 ms.
+
+**Timing per file, x64 release, copy excluded.** Open, enumerate pages, extract the first text
+page and build the layer: p50 2.4, p95 18.4, p99 36.2, max 209 ms over 984 files. Extraction is
+nearly all of it (p50 1.5, p95 15.6 ms); the layer adds p95 0.2 ms. That fits a worker that
+starts after the 180 ms settle.
+
+**Memory (handoff check 3).** pdftext owns an `Arc<[u8]>`, and from Blaze's `Arc<Vec<u8>>` that is
+a full copy: a 181 MB file took private bytes from 182 to 364 MB in 17.7 ms (121 MB: 11.5 ms;
+corpus p50 0.03, p99 6.1, max 22.6 ms). Extraction itself added at most about 4 MB on these files.
+Read straight into an `Arc<[u8]>` (`Arc::new_uninit_slice`), the same open and extraction stayed
+at 182 MB. So the buffer can be shared if Blaze holds PDF bytes as `Arc<[u8]>`: `pdf_bytes`,
+`shared_bytes`, `Document::open`, and `mem_istream`, through which `Windows.Data.Pdf` already
+reads the buffer in place. An archive entry would still be copied once, at deck open.
+
+**Hostile inputs.** pdftext has no letter budget and no cancellation.
+- Nested form XObjects, each drawing the next ten times (depth is capped at 12, fan-out isn't):
+  a 2,077-byte PDF made 1,000,000 letters in 2.8 s and 264 MB, and 2,300 bytes made 10,000,000
+  in 26 s and 4.2 GB. Each level multiplies by ten.
+- A Flate stream of text operators: 8 KB of PDF inflated to 2,500,000 letters in 0.5 s and
+  1.06 GB, about 420 bytes a letter, under a per-stream cap of 256 MiB.
+- 20,000 mutations of 32 seeds: 2 panics, both `lexer.rs:369` slicing past the end of a
+  truncated object; no hangs; slowest 29 ms. Blaze runs decoders under `catch_unwind` already.
+- All 984 openable corpus files opened and extracted with no error, panic or hang.
+- Before shipping: an operator or letter budget and a cancel flag in pdftext's interpreter
+  (small, upstream), or a pre-flight count of `Do` and text operators over the page and its forms
+  through pdftext's object API, refusing a page over budget. Report the lexer panic upstream.
+
+**Passwords.** The RC4, AES-128 and AES-256 fixtures refuse without a password and open with
+`blaze`. Owner-restricted files open with no password, so pdftext doesn't enforce the copy
+permission: check `Permissions::COPYABLE` (`objects.rs`) before extracting, as planned. Text
+from an encrypted file is unverified, because these fixtures draw no text.
+
+**Size**, from unsigned vpk packs of `main` at 46a05aef with the release features, with pdftext
+linked and called: EXE +826,880 bytes (56,018,944 to 56,845,824); full package, portable ZIP and
+Setup.exe +263,875 bytes each, 0.95% of the 27.8 MB portable ZIP. Cargo added older `aes` 0.8,
+`cipher` 0.4, `inout` 0.1 and `md-5` 0.10 beside the newer ones and bumped `thiserror` 2. No DLL.
+
+**Notices.** MIT or Apache-2.0. Its build compiles Adobe's Core 14 AFM metrics (free to use and
+redistribute with their copyright notices) and the Adobe Glyph List (BSD-3: reproduce the notice
+with binaries) into the binary. Both go in THIRD-PARTY-NOTICES when it ships.
+
+**Not done.** PDFium (its quality on the decoding gaps, its size, and a DLL). The archive
+stale-result check (handoff item 2) needs the integration in 182.2. Re-run the probe on ARM64 to
+compare text quality there.

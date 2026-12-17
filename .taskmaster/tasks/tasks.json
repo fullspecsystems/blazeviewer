@@ -1615,7 +1615,7 @@
             "id": 1,
             "title": "Evaluate the extractor and the cost of shipping it",
             "description": "Compare pdftext with known text and glyph positions on synthetic and real documents. Include whitespace, two columns, ligatures, RTL, large documents and untrusted inputs. Review bundled notices and measure EXE, portable ZIP and Setup sizes. Try PDFium if the quality or resource cost is unacceptable.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 2,
@@ -1711,7 +1711,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T17:48:03.000Z",
+      "lastModified": "2026-12-17T18:10:12.000Z",
       "taskCount": 54,
       "completedCount": 5,
       "tags": [
