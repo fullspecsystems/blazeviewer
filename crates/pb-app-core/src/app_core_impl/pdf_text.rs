@@ -88,10 +88,13 @@ impl AppCore {
             return;
         }
         use std::sync::mpsc::TryRecvError;
+        self.retire_idle_pdf_text_helper(now);
         if let Some(stopping) = &self.pdf_text.draining {
-            // A stopped read normally ends within its budget. One that doesn't is abandoned after
-            // ABANDON: one stuck read must not leave every later page without text.
-            let stuck = now.saturating_duration_since(stopping.started) > crate::pdf_text::ABANDON;
+            // A stopped read normally ends within its budget. One that doesn't is abandoned
+            // ABANDON after it was told to stop: one stuck read must not leave every later page
+            // without text.
+            let since = stopping.stopped.unwrap_or(stopping.started);
+            let stuck = now.saturating_duration_since(since) > crate::pdf_text::ABANDON;
             if stuck || !matches!(stopping.rx.try_recv(), Err(TryRecvError::Empty)) {
                 if stuck && diag() {
                     eprintln!("pdf-text: abandoned a read that wouldn't stop");
@@ -117,6 +120,9 @@ impl AppCore {
             match job.rx.try_recv() {
                 Ok((k, result, timing)) if k == key => {
                     let started = self.pdf_text.job.take().map(|j| j.started);
+                    if timing.reader == crate::pdf_text::Reader::Helper {
+                        self.pdf_text.helper_used = Some(now);
+                    }
                     self.record_pdf_text_read(started, &timing);
                     if diag() {
                         match &result {
@@ -173,7 +179,7 @@ impl AppCore {
         if crate::perf::env_enabled() {
             let ms = |d: Duration| d.as_secs_f64() * 1e3;
             eprintln!(
-                "perf: {}: {:.1} ms request to landed (file {:.1}, read {:.1}, helper start {}, send {:.1} of {} KB)",
+                "perf: {}: {:.1} ms request to landed (file {:.1}, read {:.1}, helper start {}, send {:.1} of {} KB){}",
                 timing.reader.stage(),
                 ms(landed),
                 ms(timing.bytes),
@@ -181,6 +187,7 @@ impl AppCore {
                 timing.spawn.map_or("-".to_owned(), |d| format!("{:.1}", ms(d))),
                 ms(timing.send),
                 timing.sent / 1024,
+                if timing.failed { ", the helper failed" } else { "" },
             );
         }
     }
@@ -192,9 +199,19 @@ impl AppCore {
         if s.job.is_some() || s.draining.is_some() {
             return Some(now + Duration::from_millis(16));
         }
+        // An idle helper's retirement, retried a second later if the helper was busy.
+        let retire = s
+            .helper_used
+            .map(|t| (t + crate::pdf_text::HELPER_IDLE).max(now + Duration::from_secs(1)));
         let waiting =
             s.key.is_some() && s.layer.is_none() && s.failed.is_none() && (s.pointer || s.text_tab);
-        waiting.then(|| s.since.map(|t| t + crate::pdf_text::SETTLE))?
+        let settle = waiting
+            .then(|| s.since.map(|t| t + crate::pdf_text::SETTLE))
+            .flatten();
+        match (settle, retire) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Read the page on a worker, which also indexes it. The bytes are the original file's
@@ -210,7 +227,18 @@ impl AppCore {
             let flag = Arc::clone(&cancel);
             // The A/B seam: the helper when chosen and this executable can be found, else here.
             let helper = match Reader::chosen() {
-                Reader::Helper => self.pdf_text_helper(),
+                Reader::Helper => match self.pdf_text_helper() {
+                    Some(h) => {
+                        self.pdf_text.helper_used = Some(Instant::now());
+                        Some(h)
+                    }
+                    // Chosen and not to be had: no text, never a silent fall back to reading
+                    // here, which the choice was made to avoid.
+                    None => {
+                        self.pdf_text.failed = Some(TextError::Unreadable);
+                        return;
+                    }
+                },
                 Reader::InProcess => None,
             };
             let spawned = std::thread::Builder::new()
@@ -229,6 +257,7 @@ impl AppCore {
                         spawn: None,
                         send: Duration::ZERO,
                         sent: 0,
+                        failed: false,
                     };
                     let t = Instant::now();
                     let bytes = crate::pdf::pdf_bytes_until(source.as_ref(), key.item, &flag);
@@ -236,26 +265,36 @@ impl AppCore {
                     let result = match (bytes, helper) {
                         (Err(_), _) => Err(TextError::Unreadable),
                         (Ok(bytes), Some(SharedHelper(helper))) => {
-                            // Passwords proven this session, held no longer than the read.
-                            let mut proven: Vec<zeroize::Zeroizing<String>> = Vec::new();
-                            if let Some(cache) = source
-                                .document_passwords()
-                                .and_then(std::sync::OnceLock::get)
-                            {
-                                cache.try_each(&mut |pw| {
-                                    proven.push(zeroize::Zeroizing::new(pw.to_owned()));
-                                    false
-                                });
-                            }
-                            let passwords: Vec<&str> = proven.iter().map(|p| p.as_str()).collect();
                             let mut helper = helper
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            let (result, t) = helper.read(&bytes, key.page, &passwords, &flag);
+                            // First without passwords: only a document that needs one is sent
+                            // them, and only those proven this session, wiped when done.
+                            let (mut result, t) = helper.read(&bytes, key.page, &[], &flag);
                             timing.read = t.read;
                             timing.spawn = t.spawn;
                             timing.send = t.send;
                             timing.sent = t.sent;
+                            timing.failed = t.failed;
+                            if matches!(result, Err(TextError::Locked | TextError::NotAllowed)) {
+                                let mut proven: Vec<zeroize::Zeroizing<String>> = Vec::new();
+                                if let Some(cache) = source
+                                    .document_passwords()
+                                    .and_then(std::sync::OnceLock::get)
+                                {
+                                    cache.try_each(&mut |pw| {
+                                        proven.push(zeroize::Zeroizing::new(pw.to_owned()));
+                                        false
+                                    });
+                                }
+                                if !proven.is_empty() {
+                                    let (again, t) = helper.read(&bytes, key.page, &proven, &flag);
+                                    result = again;
+                                    timing.read += t.read;
+                                    timing.send += t.send;
+                                    timing.failed |= t.failed;
+                                }
+                            }
                             result.map(TextLayer::new)
                         }
                         (Ok(bytes), None) => {
@@ -284,6 +323,7 @@ impl AppCore {
                         cancel,
                         rx,
                         started: Instant::now(),
+                        stopped: None,
                     })
                 }
                 Err(_) => self.pdf_text.failed = Some(TextError::Unreadable),
@@ -291,6 +331,33 @@ impl AppCore {
         }
         #[cfg(not(windows))]
         let _ = key;
+    }
+
+    /// End a helper unused for [`HELPER_IDLE`](crate::pdf_text::HELPER_IDLE), and with it the
+    /// document it holds. Never waits: a helper busy with a read is left to it.
+    fn retire_idle_pdf_text_helper(&mut self, now: Instant) {
+        #[cfg(windows)]
+        {
+            let idle = self
+                .pdf_text
+                .helper_used
+                .is_some_and(|t| now.saturating_duration_since(t) > crate::pdf_text::HELPER_IDLE);
+            if idle && self.pdf_text.job.is_none() && self.pdf_text.draining.is_none() {
+                if let Some(helper) = &self.pdf_text.helper {
+                    let locked = match helper.0.try_lock() {
+                        Ok(h) => Some(h),
+                        Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+                        Err(std::sync::TryLockError::WouldBlock) => None,
+                    };
+                    if let Some(mut helper) = locked {
+                        helper.stop();
+                        self.pdf_text.helper_used = None;
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = now;
     }
 
     /// The session's helper process, made on first use: this executable, started with
@@ -559,6 +626,7 @@ mod tests {
                 cancel,
                 rx,
                 started,
+                stopped: None,
             },
             tx,
         )

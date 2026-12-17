@@ -83,11 +83,13 @@ pub const DECODED_BUDGET: u64 = 128 << 20;
 
 /// The whole read's budget, from opening the document to its last glyph (pdftext's meter): what it
 /// may allocate in proportion to the file, its steps, and its time. A read past any of them gets
-/// no layer, never a partial one. See `pdf_text_corpus` for what real pages use.
+/// no layer, never a partial one. Over the corpus (`pdf_text_corpus`, 60,117 pages) the heaviest
+/// read charged 47 MB and 3.0 million steps; the step budget is ten times that, about half a second
+/// of work, so a hostile page stops long before the time limit.
 #[cfg(windows)]
 pub const MEMORY_BUDGET: u64 = 384 << 20;
 #[cfg(windows)]
-pub const WORK_BUDGET: u64 = 200_000_000;
+pub const WORK_BUDGET: u64 = 30_000_000;
 #[cfg(windows)]
 pub const TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -166,15 +168,25 @@ fn metered_read(
         Stop::Budget => TextError::TooComplex,
         Stop::Cancelled => TextError::Cancelled,
     })?;
-    // Refuse a page with far more text than a layer holds before building one for it: of the
-    // letters the crop box shows, only a run of spaces collapses.
+    // Before building anything, bound what layout would allocate: a run of glyphs that are only
+    // whitespace collapses to one space and counts once, an empty glyph not at all, any other glyph
+    // whole, its spaces included, as layout keeps them. The layer's own limit is checked on the
+    // result; this bound is the allocation's, with room for the spaces and breaks layout adds.
     let crop = p.crop_box();
-    let units: usize = content
-        .letters
-        .iter()
-        .filter(|l| shows(l, crop))
-        .map(|l| l.text.encode_utf16().count())
-        .sum();
+    let mut units = 0usize;
+    let mut after_space = false;
+    for l in content.letters.iter().filter(|l| shows(l, crop)) {
+        if l.text.is_empty() {
+            continue;
+        }
+        if l.text.chars().all(char::is_whitespace) {
+            units += usize::from(!after_space);
+            after_space = true;
+        } else {
+            units += l.text.encode_utf16().count();
+            after_space = false;
+        }
+    }
     if units > 2 * MAX_UTF16 {
         return Err(TextError::TooComplex);
     }
@@ -291,6 +303,13 @@ fn ligature(c: char) -> Option<&'static str> {
 #[cfg(windows)]
 const RTL_STEP_BACK: f64 = 8.0;
 
+/// Whether a glyph moves the pen: a mark drawn on its letter doesn't, so gaps and breaks are
+/// measured from the last glyph that did.
+#[cfg(windows)]
+fn advances(l: &pdftext::Letter) -> bool {
+    !is_mark(l)
+}
+
 /// A mark drawn with no advance, which goes with the letter before it.
 #[cfg(windows)]
 fn is_mark(l: &pdftext::Letter) -> bool {
@@ -338,6 +357,14 @@ struct Unit<'a> {
 impl<'a> Unit<'a> {
     fn of(l: &'a pdftext::Letter, crop: pdftext::Rect, rotate: i64) -> Self {
         let b = letter_box(l, crop, rotate);
+        // Only whitespace: one space, whatever the glyph mapped to.
+        if l.text.chars().all(char::is_whitespace) {
+            return Self {
+                chars: vec![' '],
+                boxes: vec![b],
+                letter: Some(l),
+            };
+        }
         let chars: Vec<char> = l
             .text
             .chars()
@@ -377,13 +404,16 @@ fn layer(letters: &[pdftext::Letter], crop: pdftext::Rect, rotate: i64) -> PageT
 
     // Lines, in content order. The baseline moving starts one, and so does a step back along it,
     // except in a line with right-to-left text, which is often drawn glyph by glyph leftwards.
-    let mut lines: Vec<(Vec<&pdftext::Letter>, bool)> = Vec::new();
+    // Each line, whether it has right-to-left text, and its last glyph that moved the pen (kept as
+    // the line grows: searching back for it was quadratic over a run of marks).
+    type Line<'a> = (Vec<&'a pdftext::Letter>, bool, Option<&'a pdftext::Letter>);
+    let mut lines: Vec<Line<'_>> = Vec::new();
     for l in order {
         let rtl = has_rtl(&l.text);
         let new_line = match lines.last() {
             None => true,
-            Some((line, line_rtl)) => {
-                let p = line[line.len() - 1];
+            Some((line, line_rtl, pen)) => {
+                let p = pen.unwrap_or(line[line.len() - 1]);
                 let (across, along, size) = offset(p, l);
                 let back = if rtl || *line_rtl {
                     -RTL_STEP_BACK
@@ -395,17 +425,20 @@ fn layer(letters: &[pdftext::Letter], crop: pdftext::Rect, rotate: i64) -> PageT
             }
         };
         if new_line {
-            lines.push((Vec::new(), false));
+            lines.push((Vec::new(), false, None));
         }
-        let (line, line_rtl) = lines.last_mut().expect("a line was just pushed");
+        let (line, line_rtl, pen) = lines.last_mut().expect("a line was just pushed");
         line.push(l);
         *line_rtl |= rtl;
+        if advances(l) {
+            *pen = Some(l);
+        }
     }
 
     let mut text = String::new();
     let mut boxes = Vec::new();
     let mut joins = Vec::new();
-    for (n, (line, rtl)) in lines.into_iter().enumerate() {
+    for (n, (line, rtl, _)) in lines.into_iter().enumerate() {
         let units = line_units(&line, rtl, crop, rotate);
         let units = if rtl { logical_order(units) } else { units };
         // No space starts or ends a line.
@@ -516,7 +549,9 @@ fn line_units<'a>(
                 out.push(Unit::space(b));
             }
         }
-        prev = unit.letter.or(prev);
+        if let Some(l) = unit.letter.filter(|l| advances(l)) {
+            prev = Some(l);
+        }
         if unit.is_space() {
             if !last_space {
                 let b = unit.boxes.first().copied().flatten();
@@ -956,6 +991,83 @@ mod tests {
         let t = contained(page_of(content, HELVETICA, &[font])).unwrap();
         assert_eq!(t.text, "A\u{301}C");
         assert_eq!(t.joins, vec![false, true, false]);
+    }
+
+    /// After an accent, a real space or line break is still read: the gap is measured from the
+    /// letter the accent sits on.
+    #[test]
+    fn after_an_accent_spaces_and_breaks_still_count() {
+        let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 67 /Widths [667 0 722] /Encoding << /Differences [66 /acutecomb] >> >>".to_vec();
+        let gap = b"BT /F1 12 Tf 72 700 Td [(A) 333 (B) -333 -500 (C)] TJ ET";
+        let t = contained(page_of(gap, HELVETICA, std::slice::from_ref(&font))).unwrap();
+        assert_eq!(t.text, "A\u{301} C");
+        let next_line = b"BT /F1 12 Tf 72 700 Td [(A) 333 (B)] TJ 0 -20 Td (C) Tj ET";
+        let t = contained(page_of(next_line, HELVETICA, &[font])).unwrap();
+        assert_eq!(t.text, "A\u{301}\nC");
+    }
+
+    /// A long run of marks on one line is laid out in linear time (searching back for the last
+    /// glyph that moved the pen was quadratic).
+    #[test]
+    fn a_long_run_of_marks_is_quick() {
+        let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 66 /Widths [667 0] /Encoding << /Differences [66 /acutecomb] >> >>".to_vec();
+        let mut content = b"BT /F1 12 Tf 72 700 Td (A".to_vec();
+        content.extend(b"B".repeat(60_000));
+        content.extend(b") Tj ET");
+        let started = std::time::Instant::now();
+        let _: Result<PageText, TextError> = contained(page_of(&content, HELVETICA, &[font]));
+        assert!(
+            started.elapsed().as_millis() < 1500,
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A glyph mapped to a letter and a long run of spaces counts whole against the size limit,
+    /// before layout builds anything for it.
+    #[test]
+    fn spaces_inside_a_glyph_count_against_the_size_limit() {
+        let mut cmap =
+            b"begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0041".to_vec();
+        cmap.extend(b"0020".repeat(255));
+        cmap.extend(b"> endbfchar");
+        let font =
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_vec();
+        let mut content = b"BT /F1 1 Tf 0 700 Td (".to_vec();
+        content.extend(b"A".repeat(12_000));
+        content.extend(b") Tj ET");
+        assert_eq!(
+            contained(page_of(&content, HELVETICA, &[font, stream("", &cmap)])),
+            Err(TextError::TooComplex)
+        );
+    }
+
+    /// A letter, a long run of space glyphs and another letter: the spaces collapse to one, so the
+    /// page reads, though its glyphs number more than a layer's limit.
+    #[test]
+    fn a_long_run_of_space_glyphs_collapses_before_the_limit() {
+        let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 32 /LastChar 66 /Widths [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 667 667] >>".to_vec();
+        let mut content = b"BT /F1 12 Tf 72 700 Td (A".to_vec();
+        content.extend(b" ".repeat(70_000));
+        content.extend(b"B) Tj ET");
+        let t = contained(page_of(&content, HELVETICA, &[font])).unwrap();
+        assert_eq!(t.text, "A B");
+    }
+
+    /// Long runs of spaces collapse, so they don't count against the size limit.
+    #[test]
+    fn runs_of_spaces_dont_count_against_the_size_limit() {
+        let mut content = b"BT /F1 1 Tf 0 700 Td (A".to_vec();
+        content.extend(b" ".repeat(140_000));
+        content.extend(b"B) Tj ET");
+        let t = contained(page_of(&content, HELVETICA, &[helvetica()])).unwrap();
+        assert!(t.text.starts_with('A'));
+    }
+
+    /// Forms nested deeper than any real page are refused, not read without their text.
+    #[test]
+    fn forms_nested_too_deep_are_refused() {
+        assert_eq!(contained(fan_out(13, 1)), Err(TextError::TooComplex));
     }
 
     /// A document that only talks about encryption is not encrypted.

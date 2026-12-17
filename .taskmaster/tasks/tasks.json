@@ -1645,9 +1645,16 @@
             "id": 6,
             "title": "Own the pdftext fork: a fuzz target and a corpus regression check",
             "description": "crates/pb-decode/vendor/pdftext is Blaze's fork now (owner, 2026-12-17). Add a cargo-fuzz target for pb_decode::pdf::text::page_text beside fuzz/fuzz_targets/pdf_objects.rs, seeded with tests/fixtures/text, so every change to the fork meets hostile bytes in the same harness as lopdf. Turn pdf_text_corpus into a regression check that records each page's agreement with Poppler and the budget's headroom, so a change that loses text or nears the budget shows up. Corpus lists stay local; record only aggregates.",
-            "status": "in-progress",
+            "status": "review",
             "dependencies": [],
-            "details": "2026-12-17 (Ember, Gremlin): fuzz/fuzz_targets/pdf_text.rs drives the fork directly under the app's budget (cargo-fuzz; best on the Mac or Linux). On Windows, pb-decode's pdf_text_fuzz example drives the production page_text with generated attacks and mutated seeds, measuring each read's peak heap, and scripts/pdf-text-fuzz.ps1 restarts it after a crash and keeps the input. pdf_text_corpus now reads every page as the app does (metered) and reports memory, work and time. Owed: a long cargo-fuzz run on the Mac."
+            "details": "2026-12-17 (Ember, Gremlin): fuzz/fuzz_targets/pdf_text.rs drives the fork directly under the app's budget (cargo-fuzz; best on the Mac or Linux). On Windows, pb-decode's pdf_text_fuzz example drives the production page_text with generated attacks and mutated seeds, measuring each read's peak heap, and scripts/pdf-text-fuzz.ps1 restarts it after a crash and keeps the input. pdf_text_corpus now reads every page as the app does (metered) and reports memory, work and time. Owed: a long cargo-fuzz run on the Mac. 2026-12-17 later: pdf_text_fuzz has read 44,000 inputs with no crash in the reader; pdf_text_memory measures real peak heap; the corpus check reads every page as the app does. Owed: a long cargo-fuzz run on the Mac."
+          },
+          {
+            "id": 7,
+            "title": "Finish the PDF text helper's lifecycle and the reader's accounting (Codex round 5)",
+            "description": "The helper process is the default reader (owner, 2026-12-17). Remaining, in order: bound viewer-side workers an abandoned read leaves (blocked reading the file, waiting for the helper's lock, or starting it), independently of the page; one absolute deadline for a logical read (process start, a late response, the password retry); separate live, peak and cumulative counts in the meter; the PNG predictor's input charged before its output is reserved; encryption claims from damaged xref sections and compressed objects in recovered encrypted files; password wiping in the helper's buffered stdin and the revision 6 hash scratch; one stale highlight frame after a zoom, turn or page change. Details in .taskmaster/docs/pdf-plan.md, the hardening handoff.",
+            "status": "pending",
+            "dependencies": []
           }
         ]
       },
@@ -1753,7 +1760,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T20:39:22.000Z",
+      "lastModified": "2026-12-17T23:18:40.000Z",
       "taskCount": 55,
       "completedCount": 5,
       "tags": [

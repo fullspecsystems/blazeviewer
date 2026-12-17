@@ -419,7 +419,9 @@ impl<'a> Lexer<'a> {
             }
             let value = self.parse_object_depth(depth + 1).unwrap_or(Object::Null);
             if dict.0.len() >= MAX_DICT_ENTRIES {
-                continue;
+                // Past any real dictionary: refused, rather than a key silently dropped.
+                crate::guard::charge(u64::MAX, 0);
+                break;
             }
             if !crate::guard::charge(ELEMENT, 0) {
                 break;
@@ -472,6 +474,11 @@ pub(crate) fn parse_indirect(data: &[u8], pos: usize, length: &dyn Fn(&Object) -
         Some(len) if len <= data.len() - start && ends_cleanly(data, start + len) => (start, start + len),
         _ => {
             let end = find(data, start, b"endstream").unwrap_or(data.len());
+            // The search is a step per 16 bytes scanned: a damaged file of many streams with no
+            // end each scanned to its end, quadratic and uncharged (Blaze patch).
+            if !crate::guard::charge(0, ((end - start) / 16) as u64 + 1) {
+                return None;
+            }
             let mut end_trim = end;
             if end_trim > start && data[end_trim - 1] == b'\n' {
                 end_trim -= 1;

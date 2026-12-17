@@ -111,12 +111,15 @@ impl Document {
             return Err(Error::NotPdf);
         }
 
-        let (entries, trailer) = match read_xref_chain(&data) {
+        let chain = read_xref_chain(&data);
+        // A trailer that named an encryption counts, even one whose index is set aside.
+        let chain_claims = chain.as_ref().is_some_and(|(_, t)| t.contains(b"Encrypt"));
+        let (entries, trailer) = match chain {
             Some((entries, trailer)) if trailer.contains(b"Root") && !entries.is_empty() => (entries, trailer),
             _ => rebuild(&data).ok_or(Error::Damaged("no objects could be found"))?,
         };
 
-        let claimed_encryption = trailer.contains(b"Encrypt");
+        let claimed_encryption = chain_claims || trailer.contains(b"Encrypt");
         let mut doc = Self {
             data,
             entries,
@@ -314,6 +317,9 @@ impl Document {
             }
             pairs.push((num, off));
         }
+        if guard::stopped() || !guard::charge_items(pairs.len(), ELEMENT) {
+            return Vec::new();
+        }
         let mut out = Vec::with_capacity(pairs.len());
         for (num, off) in pairs {
             if !guard::charge(ELEMENT, 1) {
@@ -447,7 +453,8 @@ impl Document {
                 }
                 index += 1;
             } else if let Some(Object::Array(kids)) = kids {
-                if !guard::charge_items(kids.len(), ELEMENT) {
+                // Queued kids are kept: charged by what they hold, not just a slot each.
+                if !guard::charge(kids.iter().map(Object::weight).sum::<u64>(), kids.len() as u64) {
                     return;
                 }
                 todo.extend(kids.into_iter().rev().map(|kid| (kid, here.clone())));
@@ -482,7 +489,12 @@ fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
     let mut entries: HashMap<u32, Entry> = HashMap::new();
     let mut trailer: Option<Dictionary> = None;
     let mut visited = HashSet::new();
-    while offset >= 0 && (offset as usize) < data.len() && visited.len() < MAX_SECTIONS && visited.insert(offset) {
+    while offset >= 0 && (offset as usize) < data.len() && visited.insert(offset) {
+        // Past any real file's updates: refuse it, rather than read a partial index.
+        if visited.len() > MAX_SECTIONS {
+            guard::charge(u64::MAX, 0);
+            return None;
+        }
         let section = read_xref_section(data, offset as usize).or_else(|| {
             // Offsets off by a few bytes are common: look for the keyword nearby.
             let from = (offset as usize).saturating_sub(64);
@@ -494,11 +506,18 @@ fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
             entries.entry(n).or_insert(e);
         }
         // A hybrid file keeps its compressed objects in a stream named by /XRefStm.
+        let mut dict = dict;
         if let Some(stm) = dict.get(b"XRefStm").and_then(Object::as_i64)
-            && let Some((more, _)) = read_xref_section(data, stm as usize)
+            && let Some((more, stm_dict)) = read_xref_section(data, stm as usize)
         {
             for (n, e) in more {
                 entries.entry(n).or_insert(e);
+            }
+            // Its dictionary's encryption counts too (Blaze patch).
+            if let Some(encrypt) = stm_dict.get(b"Encrypt").cloned()
+                && !dict.contains(b"Encrypt")
+            {
+                dict.0.push((crate::object::Name(b"Encrypt".to_vec().into_boxed_slice()), encrypt));
             }
         }
         let prev = dict.get(b"Prev").and_then(Object::as_i64);
@@ -555,7 +574,8 @@ fn read_xref_table(l: &mut Lexer) -> Option<Section> {
             };
             // An in-use entry pointing at offset zero is a broken writer's free entry.
             let entry = if entry == Entry::InFile(0) { Entry::Free } else { entry };
-            if !guard::charge(24, 0) {
+            // The staging entry and its slot in the index (Blaze patch).
+            if !guard::charge(48, 0) {
                 return None;
             }
             entries.push((first.wrapping_add(i as u32), entry));
@@ -592,7 +612,7 @@ fn read_xref_stream(data: &[u8], offset: usize) -> Option<Section> {
         let [first, count] = pair else { break };
         for i in 0..*count {
             let Some(r) = rows.next() else { break };
-            if !guard::charge(24, 1) {
+            if !guard::charge(48, 1) {
                 return None;
             }
             let kind = if w[0] == 0 { 1 } else { field(&r[..w[0]]) };
@@ -686,9 +706,15 @@ fn rebuild(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
         }
     }
 
-    // Trailers, last one first.
+    // Trailers, last one first: the last MAX_SECTIONS of them, as many as an index chain may have
+    // (Blaze patch: each unclosed one parsed to the end of the file, quadratic over thousands).
     let mut search = data.len();
+    let mut trailers = 0;
     while let Some(found) = lexer::rfind(&data[..search], b"trailer") {
+        trailers += 1;
+        if trailers > MAX_SECTIONS {
+            break;
+        }
         if guard::stopped() {
             return None;
         }

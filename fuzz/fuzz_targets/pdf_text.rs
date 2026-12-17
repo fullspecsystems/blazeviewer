@@ -16,7 +16,7 @@ fuzz_target!(|data: &[u8]| {
     let bytes = Arc::new(data.to_vec());
     let budget = pdftext::Budget {
         bytes: 384 << 20,
-        work: 200_000_000,
+        work: 30_000_000,
         time: Some(Duration::from_secs(5)),
         cancel: None,
     };

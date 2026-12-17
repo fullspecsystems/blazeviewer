@@ -359,8 +359,26 @@ struct Named {
 }
 
 impl Named {
+    /// The dictionary, resolved on first use and kept for the stream, charged as memory: a form
+    /// keeps its own while the forms it draws run.
     fn get<'a>(slot: &'a mut Option<Dictionary>, doc: &Document, resources: &Dictionary, key: &[u8]) -> &'a Dictionary {
-        slot.get_or_insert_with(|| doc.dict_get(resources, key).as_dict().cloned().unwrap_or_default())
+        slot.get_or_insert_with(|| {
+            let d = match doc.dict_get(resources, key) {
+                Object::Dictionary(d) => d,
+                Object::Stream(s) => s.dict,
+                _ => Dictionary::default(),
+            };
+            if crate::guard::charge(d.weight(), 1) { d } else { Dictionary::default() }
+        })
+    }
+}
+
+impl Drop for Named {
+    /// Its dictionaries go with the stream's run: what they held is given back, so a form drawn a
+    /// thousand times isn't charged as a thousand copies kept.
+    fn drop(&mut self) {
+        let held = [&self.xobjects, &self.fonts].iter().filter_map(|d| d.as_ref()).map(Dictionary::weight).sum();
+        crate::guard::refund(held);
     }
 }
 
@@ -425,6 +443,14 @@ impl Interpreter<'_> {
         self.runs += 1;
         let run = self.runs;
         let mut named = Named::default();
+        self.run_content(content, resources, base, depth, run, &mut named);
+        // Fonts this run named, and inline fonts made for it, go with it: a form drawn many
+        // times kept a set per drawing (Blaze patch). Fonts by reference stay shared.
+        self.fonts_by_name.retain(|(r, _), _| *r != run);
+        self.fonts.retain(|k, _| !matches!(k, FontKey::Inline(_, r) if *r == run));
+    }
+
+    fn run_content(&mut self, content: &[u8], resources: &Dictionary, base: Matrix, depth: usize, run: usize, named: &mut Named) {
         let mut state = State {
             ctm: base,
             text: TextState { char_spacing: 0.0, word_spacing: 0.0, horizontal_scale: 1.0, leading: 0.0, font: None, size: 0.0, rise: 0.0 },
@@ -531,7 +557,7 @@ impl Interpreter<'_> {
                 b"Tf" if n >= 2 => {
                     let i = last(2);
                     if let Some(name) = operands[i].as_name() {
-                        state.text.font = self.font(resources, name, run, &mut named);
+                        state.text.font = self.font(resources, name, run, named);
                     }
                     state.text.size = num(i + 1);
                 }
@@ -836,7 +862,10 @@ impl Interpreter<'_> {
                     }
                 }
             }
-            Some(b"Form") if depth < MAX_FORM_DEPTH => {
+            // Deeper than any real page nests forms: refused, rather than its text left out (Blaze
+            // patch).
+            Some(b"Form") if depth >= MAX_FORM_DEPTH => self.stopped = Some(Stop::Budget),
+            Some(b"Form") => {
                 let matrix = match self.doc.dict_get(&stream.dict, b"Matrix") {
                     Object::Array(m) if m.len() == 6 => {
                         let v: Vec<f64> = m.iter().map(|o| o.as_f64().unwrap_or(0.0)).collect();
@@ -844,14 +873,23 @@ impl Interpreter<'_> {
                     }
                     _ => Matrix::IDENTITY,
                 };
-                let form_resources = match self.doc.dict_get(&stream.dict, b"Resources") {
-                    Object::Dictionary(d) => d,
-                    _ => resources.clone(),
+                // A form with no resources of its own uses its parent's, borrowed (Blaze patch: they
+                // were copied for each level); its own are kept while it runs, charged.
+                let own = match self.doc.dict_get(&stream.dict, b"Resources") {
+                    Object::Dictionary(d) if crate::guard::charge(d.weight(), 1) => Some(d),
+                    _ => None,
                 };
+                let form_resources = own.as_ref().unwrap_or(resources);
+                // The form's data is held while the forms it draws run, and given back after.
+                let raw = stream.raw.len() as u64;
+                if !crate::guard::charge(raw, 1) {
+                    return;
+                }
                 let content = self.doc.decode_stream(&stream);
                 if self.spend(0, 0, content.len() as u64) {
-                    self.run(&content, &form_resources, matrix.multiply(&state.ctm), depth + 1);
+                    self.run(&content, form_resources, matrix.multiply(&state.ctm), depth + 1);
                 }
+                crate::guard::refund(raw + own.as_ref().map_or(0, Dictionary::weight));
             }
             _ => {}
         }

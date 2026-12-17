@@ -115,13 +115,13 @@ impl Decryptor {
             let oe = encrypt.get(b"OE").and_then(Object::as_string).unwrap_or_default();
             let ue = encrypt.get(b"UE").and_then(Object::as_string).unwrap_or_default();
             given()
-                .find_map(|pw| open_aes256(&params, oe, ue, pw).filter(|(_, owner)| *owner))
+                .find_map(|pw| open_aes256_owner(&params, oe, pw).map(|k| (k, true)))
                 .or_else(|| candidates.iter().find_map(|pw| open_aes256(&params, oe, ue, pw)))?
         } else {
             given().find_map(|pw| owner_key(&params, pw).map(|k| (k, true))).or_else(|| {
-                candidates
-                    .iter()
-                    .find_map(|pw| user_key(&params, pw).map(|k| (k, false)).or_else(|| owner_key(&params, pw).map(|k| (k, true))))
+                candidates.iter().find_map(|pw| {
+                    user_key(&params, pw).map(|k| (k, false)).or_else(|| owner_key(&params, pw).map(|k| (k, !pw.is_empty())))
+                })
             })?
         };
         // Before revision 5, `/P` goes into the key, so a changed one doesn't open. From 5 on it
@@ -261,18 +261,36 @@ fn open_aes256(params: &Params, oe: &[u8], ue: &[u8], password: &[u8]) -> Option
         return None;
     }
     let u = &params.u[..48];
-    if hash_v5(params.revision, password, &u[32..40], &[]) == u[..32] {
+    // Each path needs its wrapped key whole (32 bytes); a damaged one fails only that path
+    // (Blaze patch).
+    if ue.len() == 32 && hash_v5(params.revision, password, &u[32..40], &[]) == u[..32] {
         let wrap = hash_v5(params.revision, password, &u[40..48], &[]);
         return Some((aes256_unwrap(&wrap, ue), false));
     }
-    if params.o.len() >= 48 {
+    if params.o.len() >= 48 && oe.len() == 32 {
         let o = &params.o[..48];
         if hash_v5(params.revision, password, &o[32..40], u) == o[..32] {
             let wrap = hash_v5(params.revision, password, &o[40..48], u);
-            return Some((aes256_unwrap(&wrap, oe), true));
+            // The empty password is never taken as the owner's (Blaze patch).
+            return Some((aes256_unwrap(&wrap, oe), !password.is_empty()));
         }
     }
     None
+}
+
+/// Revisions 5 and 6, the owner's password only: checked even when it is the user's too (Blaze
+/// patch).
+fn open_aes256_owner(params: &Params, oe: &[u8], password: &[u8]) -> Option<Vec<u8>> {
+    let password = &password[..password.len().min(127)];
+    if oe.len() != 32 {
+        return None;
+    }
+    let (u, o) = (params.u.get(..48)?, params.o.get(..48)?);
+    if hash_v5(params.revision, password, &o[32..40], u) != o[..32] {
+        return None;
+    }
+    let wrap = hash_v5(params.revision, password, &o[40..48], u);
+    Some(aes256_unwrap(&wrap, oe))
 }
 
 /// Whether `/Perms`, decrypted with the file key, repeats `p` and carries its `adb` mark (ISO

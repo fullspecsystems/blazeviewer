@@ -107,11 +107,11 @@ pragmatic crate choices differ from the table above and are the current baseline
   past `catch_unwind`), so every change runs the hostile suite (`cargo test -p pb-decode --lib
   pdf::text`), the fuzzer (`scripts/pdf-text-fuzz.ps1`) and the corpus check:
   `PB_PDF_TEXT_LIST=<file of paths> cargo test --release -p pb-decode --lib pdf_text_corpus -- --ignored --nocapture`.
-  The reader runs in-process by default; `pdf/text_helper.rs` runs the same `page_text` in a
-  **helper process** (`blazeviewer.exe --pdf-text-helper`, in a Job Object capping its memory),
-  where a crash ends only the helper. It is an A/B seam: `PB_PDF_TEXT=helper` picks it in the app,
-  `PB_PERF` prints each read's parts and `--metrics` summarizes each reader, and the
-  `pdf_text_bench` example compares the two over a list of PDFs.
+  The app reads it in a **helper process** by default (`pdf/text_helper.rs`: `blazeviewer.exe
+  --pdf-text-helper`, in a Job Object capping its memory), where a crash ends only the helper; the
+  owner chose it on 2026-12-17 for about 0.3 ms a page. It stays an A/B seam: `PB_PDF_TEXT=inprocess`
+  reads in the app, `PB_PERF` prints each read's parts, `--metrics` summarizes each reader, and the
+  `pdf_text_bench` example compares the two over a list of PDFs (and fails if they disagree).
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its

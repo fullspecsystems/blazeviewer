@@ -118,6 +118,19 @@ pub fn traced() -> Vec<(String, u64)> {
     v
 }
 
+/// Give back `bytes` charged earlier and since freed: the meter tracks what is held, so a value
+/// made and dropped many times (a form's resources, each time the form is drawn) isn't charged as
+/// if all its copies were kept. Never more than was charged.
+pub(crate) fn refund(bytes: u64) {
+    METER.with(|m| {
+        if let Some(m) = m.borrow_mut().as_mut() {
+            let back = bytes.min(m.spent_bytes);
+            m.bytes += back;
+            m.spent_bytes -= back;
+        }
+    });
+}
+
 /// [`charge`] for a count of items of `size` bytes each, saturating.
 #[track_caller]
 pub(crate) fn charge_items(count: usize, size: u64) -> bool {

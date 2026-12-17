@@ -158,6 +158,52 @@ fn hostile_reads_stay_within_their_memory() {
         page_of(stream("", &content), &format!("/Font << {fonts} >>"), extra),
     ));
 
+    // One large dictionary as the parameters of every filter, many times over: each reference
+    // resolves to a copy, and the copies are kept while the stream decodes.
+    let big: String = (0..20_000).map(|i| format!("/K{i} {i} ")).collect();
+    let mut data = b"BT /F1 12 Tf 72 700 Td (A) Tj ET".to_vec();
+    for _ in 0..16 {
+        data = data
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+            .into_bytes();
+        data.push(b'>');
+    }
+    let filters = "/AHx ".repeat(16);
+    let params = "5 0 R ".repeat(128);
+    cases.push((
+        "shared decode parameters",
+        page_of(
+            stream(
+                &format!("/Filter [{filters}] /DecodeParms [{params}]"),
+                &data,
+            ),
+            "/Font << /F1 6 0 R >>",
+            vec![
+                format!("<< {big} >>").into_bytes(),
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            ],
+        ),
+    ));
+
+    // Twelve forms each drawing the next, none with resources of its own, under a page with a
+    // megabyte of resources: each level borrowed a copy of them.
+    let extra_keys: String = (0..40_000).map(|i| format!("/P{i} 5 0 R ")).collect();
+    let mut objs = vec![b"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 9 >>\nstream\nBT ET    \nendstream".to_vec()];
+    for k in 1..12 {
+        objs.push(format!("<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 5 >>\nstream\n/X{} Do\nendstream", k - 1).into_bytes());
+    }
+    let names: String = (0..12).map(|k| format!("/X{k} {} 0 R ", 5 + k)).collect();
+    cases.push((
+        "nested forms",
+        page_of(
+            stream("", b"/X11 Do"),
+            &format!("/XObject << {names} {extra_keys} >>"),
+            objs,
+        ),
+    ));
+
     // Four million rectangles: paths are never built for text.
     let content = b"0 0 1 1 re ".repeat(3_900_000);
     cases.push(("rectangles", page_of(stream("", &content), "", vec![])));
@@ -169,6 +215,14 @@ fn hostile_reads_stay_within_their_memory() {
         if peak > CEILING {
             over.push(format!("{name}: {} MB", peak >> 20));
         }
+        // A caught panic comes back as Unreadable: none of these files should cause one.
+        if outcome == "Unreadable" {
+            over.push(format!("{name}: unreadable (a panic?)"));
+        }
     }
-    assert!(over.is_empty(), "over {} MB: {over:?}", CEILING >> 20);
+    assert!(
+        over.is_empty(),
+        "past {} MB or failed: {over:?}",
+        CEILING >> 20
+    );
 }

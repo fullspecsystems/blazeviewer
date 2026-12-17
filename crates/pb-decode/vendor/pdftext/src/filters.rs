@@ -9,42 +9,122 @@ use crate::object::{Dictionary, Object};
 /// Decoded output larger than this is refused: a stream that inflates past it is a bomb, not a page.
 pub const MAX_DECODED: usize = 256 * 1024 * 1024;
 
+/// Filters applied to one stream (Blaze patch).
+const MAX_FILTERS: usize = 16;
+
 /// Applies a stream's filters in order. Stops at an image codec and returns what it has.
 ///
 /// Under a meter (Blaze patch), each stage may produce only what the meter has left and is charged
 /// for what it does produce, so nothing is decoded first and refused after. A stage cut short by
 /// that limit stops the read and returns nothing.
 pub fn decode(raw: &[u8], dict: &Dictionary, resolve: &dyn Fn(&Object) -> Object) -> Vec<u8> {
-    let filters: Vec<Vec<u8>> = match dict.get(b"Filter").or_else(|| dict.get(b"F")).map(resolve) {
-        Some(Object::Name(n)) => vec![n.as_bytes().to_vec()],
-        Some(Object::Array(a)) => a.iter().filter_map(|o| resolve(o).as_name().map(<[u8]>::to_vec)).collect(),
+    // No real stream chains more than a few filters: past [`MAX_FILTERS`] the read is refused,
+    // rather than the stream half decoded. Only a filter's name is kept, as the filter it names,
+    // and its parameters are resolved one at a time, each charged as it is kept (Blaze patch: they
+    // were all resolved, copied twice, and charged after).
+    let filters: Vec<Filter> = match dict.get(b"Filter").or_else(|| dict.get(b"F")).map(resolve) {
+        Some(Object::Name(n)) => vec![Filter::of(n.as_bytes())],
+        Some(Object::Array(a)) if a.len() > MAX_FILTERS => {
+            guard::charge(u64::MAX, 0);
+            return Vec::new();
+        }
+        Some(Object::Array(a)) => {
+            // The resolved list is held while its names are read: charged, and given back.
+            let held = Object::Array(Vec::new()).weight() + a.iter().map(Object::weight).sum::<u64>();
+            if !guard::charge(held, 1) {
+                return Vec::new();
+            }
+            let names = a.iter().filter_map(|o| resolve(o).as_name().map(Filter::of)).collect();
+            guard::refund(held);
+            names
+        }
         _ => Vec::new(),
     };
-    let params: Vec<Option<Dictionary>> = match dict.get(b"DecodeParms").or_else(|| dict.get(b"DP")).map(resolve) {
-        Some(Object::Dictionary(d)) => vec![Some(d)],
-        Some(Object::Array(a)) => a.iter().map(|o| resolve(o).as_dict().cloned()).collect(),
-        _ => Vec::new(),
-    };
+    let mut params: Vec<Option<Dictionary>> = Vec::with_capacity(filters.len());
+    let mut held = 0;
+    match dict.get(b"DecodeParms").or_else(|| dict.get(b"DP")).map(resolve) {
+        Some(Object::Dictionary(d)) => {
+            held = d.weight();
+            if !guard::charge(held, 1) {
+                return Vec::new();
+            }
+            params.push(Some(d));
+        }
+        Some(Object::Array(a)) => {
+            // The resolved list is held while its entries are: charged, and given back after.
+            let list = a.iter().map(Object::weight).sum::<u64>();
+            if !guard::charge(list, 1) {
+                return Vec::new();
+            }
+            held += list;
+            for o in a.iter().take(filters.len()) {
+                let d = match resolve(o) {
+                    Object::Dictionary(d) => Some(d),
+                    Object::Stream(s) => Some(s.dict),
+                    _ => None,
+                };
+                let w = d.as_ref().map_or(0, Dictionary::weight);
+                if !guard::charge(w, 1) {
+                    return Vec::new();
+                }
+                held += w;
+                params.push(d);
+            }
+        }
+        _ => {}
+    }
+    let decoded = decode_with(raw, &filters, &params);
+    guard::refund(held);
+    decoded
+}
 
+/// A stream filter, by the name it was given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    Flate,
+    Lzw,
+    AsciiHex,
+    Ascii85,
+    RunLength,
+    Crypt,
+    /// An image codec or anything else: decoding stops there, keeping what it has.
+    Other,
+}
+
+impl Filter {
+    fn of(name: &[u8]) -> Self {
+        match name {
+            b"FlateDecode" | b"Fl" => Self::Flate,
+            b"LZWDecode" | b"LZW" => Self::Lzw,
+            b"ASCIIHexDecode" | b"AHx" => Self::AsciiHex,
+            b"ASCII85Decode" | b"A85" => Self::Ascii85,
+            b"RunLengthDecode" | b"RL" => Self::RunLength,
+            b"Crypt" => Self::Crypt,
+            _ => Self::Other,
+        }
+    }
+}
+
+fn decode_with(raw: &[u8], filters: &[Filter], params: &[Option<Dictionary>]) -> Vec<u8> {
     if !guard::charge(raw.len() as u64, 1) {
         return Vec::new();
     }
     let mut data = raw.to_vec();
     for (index, filter) in filters.iter().enumerate() {
-        let params = params.get(index).cloned().flatten();
+        let params = params.get(index).and_then(Option::as_ref);
         let cap = guard::bytes_left(MAX_DECODED);
         let mut capped = false;
-        data = match filter.as_slice() {
-            b"FlateDecode" | b"Fl" => predict(inflate_capped(&data, cap, &mut capped), params.as_ref()),
-            b"LZWDecode" | b"LZW" => {
-                let early = params.as_ref().and_then(|p| p.get(b"EarlyChange")).and_then(Object::as_i64).unwrap_or(1);
-                predict(lzw(&data, early != 0, cap, &mut capped), params.as_ref())
+        data = match filter {
+            Filter::Flate => predict(inflate_capped(&data, cap, &mut capped), params),
+            Filter::Lzw => {
+                let early = params.and_then(|p| p.get(b"EarlyChange")).and_then(Object::as_i64).unwrap_or(1);
+                predict(lzw(&data, early != 0, cap, &mut capped), params)
             }
-            b"ASCIIHexDecode" | b"AHx" => ascii_hex(&data, cap, &mut capped),
-            b"ASCII85Decode" | b"A85" => ascii85(&data, cap, &mut capped),
-            b"RunLengthDecode" | b"RL" => run_length(&data, cap, &mut capped),
-            b"Crypt" => data,
-            _ => return data,
+            Filter::AsciiHex => ascii_hex(&data, cap, &mut capped),
+            Filter::Ascii85 => ascii85(&data, cap, &mut capped),
+            Filter::RunLength => run_length(&data, cap, &mut capped),
+            Filter::Crypt => data,
+            Filter::Other => return data,
         };
         // Under a meter, a stage cut short by a limit is a refusal: what decoded is the start of a
         // bomb, not a page. With no meter the crate's own cap keeps it, as before.
@@ -90,10 +170,6 @@ fn predict(data: Vec<u8>, params: Option<&Dictionary>) -> Vec<u8> {
     let columns = get(b"Columns", 1).clamp(1, 1 << 20) as usize;
     let bpp = (colors * bits).div_ceil(8).max(1);
     let row = (colors * bits * columns).div_ceil(8);
-    // A row is allocated whatever the data holds: up to 64 MiB from a few bytes (Blaze patch).
-    if !guard::charge(row as u64, 1) {
-        return Vec::new();
-    }
 
     if predictor == 2 {
         let mut out = data;
@@ -107,8 +183,9 @@ fn predict(data: Vec<u8>, params: Option<&Dictionary>) -> Vec<u8> {
         return out;
     }
 
-    // The output is as large as the input, alongside it (Blaze patch).
-    if !guard::charge(data.len() as u64, 1) {
+    // Two rows are allocated whatever the data holds, each up to 64 MiB from a few bytes, and the
+    // output is as large as the input, alongside it (Blaze patch).
+    if !guard::charge(2 * row as u64 + data.len() as u64, 1) {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(data.len());
@@ -219,7 +296,8 @@ fn ascii_hex(data: &[u8], cap: usize, capped: &mut bool) -> Vec<u8> {
         if b == b'>' {
             break;
         }
-        if out.len() >= cap {
+        // Room is checked only for a byte about to be written: whitespace never counts.
+        if high.is_some() && crate::lexer::hex_value(b).is_some() && out.len() >= cap {
             *capped = true;
             break;
         }
@@ -230,7 +308,11 @@ fn ascii_hex(data: &[u8], cap: usize, capped: &mut bool) -> Vec<u8> {
         }
     }
     if let Some(h) = high {
-        out.push(h << 4);
+        if out.len() < cap {
+            out.push(h << 4);
+        } else {
+            *capped = true;
+        }
     }
     out
 }
@@ -266,7 +348,9 @@ fn ascii85(data: &[u8], cap: usize, capped: &mut bool) -> Vec<u8> {
             _ => {}
         }
     }
-    if n > 1 {
+    if n > 1 && out.len() + n - 1 > cap {
+        *capped = true;
+    } else if n > 1 {
         for slot in group.iter_mut().skip(n) {
             *slot = 84;
         }

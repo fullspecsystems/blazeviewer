@@ -156,6 +156,8 @@ impl Object {
         match self {
             // Small values: not worth weighing.
             Self::Null | Self::Boolean(_) | Self::Integer(_) | Self::Real(_) | Self::Reference(_) => self.clone(),
+            // Not weighed once the read has stopped.
+            _ if crate::guard::stopped() => Self::Null,
             _ if crate::guard::charge(0, self.weight() / crate::lexer::ELEMENT + 1) => self.clone(),
             _ => Self::Null,
         }

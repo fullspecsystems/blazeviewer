@@ -101,7 +101,19 @@ fn band(y: f32) -> usize {
 }
 
 impl TextLayer {
-    pub fn new(page: PageText) -> Self {
+    pub fn new(mut page: PageText) -> Self {
+        // A box the reader couldn't have made (not finite, inside out, off the page) is dropped
+        // here, so nothing downstream meets one.
+        for b in &mut page.boxes {
+            if b.is_some_and(|b| {
+                !b.iter()
+                    .all(|v| v.is_finite() && (-0.01..=1.01).contains(v))
+                    || b[0] > b[2]
+                    || b[1] > b[3]
+            }) {
+                *b = None;
+            }
+        }
         let mut bands = vec![Vec::new(); BANDS];
         let mut tall = Vec::new();
         for (i, b) in page.boxes.iter().enumerate() {
@@ -331,8 +343,9 @@ pub struct PageKey {
 }
 
 /// Which reader reads a page's text: an A/B seam, measured (`PB_PERF`, `--metrics`,
-/// `pb-decode`'s `pdf_text_bench`). In-process is the default; `PB_PDF_TEXT=helper` reads in a
-/// helper process, where nothing a file does can end the viewer.
+/// `pb-decode`'s `pdf_text_bench`). The helper process is the default (owner, 2026-12-17): nothing
+/// a file does can end the viewer, for about 0.3 ms a page. `PB_PDF_TEXT=inprocess` reads here
+/// instead, for measuring and development.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reader {
     InProcess,
@@ -340,12 +353,16 @@ pub enum Reader {
 }
 
 impl Reader {
-    /// The reader `PB_PDF_TEXT` picks, read once.
+    /// The reader `PB_PDF_TEXT` picks, read once. Unit tests read in-process: a test binary can't
+    /// serve as the helper.
     pub fn chosen() -> Self {
+        if cfg!(test) {
+            return Reader::InProcess;
+        }
         static CHOSEN: std::sync::OnceLock<Reader> = std::sync::OnceLock::new();
         *CHOSEN.get_or_init(|| match std::env::var("PB_PDF_TEXT").as_deref() {
-            Ok("helper") => Reader::Helper,
-            _ => Reader::InProcess,
+            Ok("inprocess") => Reader::InProcess,
+            _ => Reader::Helper,
         })
     }
 
@@ -372,6 +389,9 @@ pub struct ReadTiming {
     pub send: Duration,
     /// Bytes of document sent to the helper.
     pub sent: usize,
+    /// The helper failed (couldn't start, crashed, hung, answered wrongly), as opposed to reading
+    /// the page and finding it unreadable.
+    pub failed: bool,
 }
 
 /// What a read sends back: the page it was for, its layer (built on the worker), and its cost.
@@ -387,14 +407,19 @@ pub struct SharedHelper(pub std::sync::Arc<std::sync::Mutex<pb_decode::pdf::text
 /// five-second budget.
 pub const ABANDON: Duration = Duration::from_secs(10);
 
+/// How long an unused helper process is kept, holding the last document it read.
+pub const HELPER_IDLE: Duration = Duration::from_secs(30);
+
 /// A read in flight.
 #[derive(Debug)]
 pub struct Job {
     pub key: PageKey,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub rx: std::sync::mpsc::Receiver<JobResult>,
-    /// When it started, for [`ABANDON`].
+    /// When it started.
     pub started: Instant,
+    /// When it was told to stop, for [`ABANDON`].
+    pub stopped: Option<Instant>,
 }
 
 /// The displayed page's text layer and its selection. RAM only: dropped with the page, never
@@ -429,23 +454,28 @@ pub struct TextState {
     /// The helper process, once one has been used (`PB_PDF_TEXT=helper`).
     #[cfg(windows)]
     pub helper: Option<SharedHelper>,
+    /// When the helper last read a page, for [`HELPER_IDLE`].
+    pub helper_used: Option<Instant>,
 }
 
 impl TextState {
     /// Forget the page, stopping its read. A read still running is kept until it finishes, so a
     /// new one waits for it.
     pub fn reset(&mut self) {
-        if let Some(job) = self.job.take() {
+        if let Some(mut job) = self.job.take() {
             job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            job.stopped = Some(Instant::now());
             self.draining = Some(job);
         }
         let draining = self.draining.take();
         let text_tab = self.text_tab;
+        let helper_used = self.helper_used;
         #[cfg(windows)]
         let helper = self.helper.take();
         *self = Self {
             draining,
             text_tab,
+            helper_used,
             #[cfg(windows)]
             helper,
             ..Self::default()
@@ -747,6 +777,7 @@ mod tests {
                 cancel: cancel.clone(),
                 rx,
                 started: Instant::now(),
+                stopped: None,
             }),
             layer: Some(std::sync::Arc::new(layer())),
             selection: Some((0, 4)),

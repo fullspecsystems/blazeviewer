@@ -1080,8 +1080,8 @@ tolerance is unchanged (8 logical px). Next here: #185, Windows Thumbnails bread
 by being hovered over: a stack overflow from stray delimiters, `/Length` cycles and deep page
 trees, and an aborted allocation from an object stream's `/N`. Round 2 found memory that got past
 the first meter (glyph strings, uncharged copies, staging lists), cancellation gaps and layout
-regressions. Rounds 1 and 2 are addressed; round 3's open items are listed below, still to do.
-VENDORED.md lists every change to the fork.
+regressions. Rounds 3 to 5 narrowed the rest; what remains is listed below, in 182.7. VENDORED.md
+lists every change to the fork.
 
 **Built.**
 - The fork: one meter over the whole read (memory, steps, 5 s, cancel), bounded recursion, counts
@@ -1097,9 +1097,10 @@ VENDORED.md lists every change to the fork.
   loss ends a selecting drag, an Export preview hides the text, the file read is cancellable.
 - The shell: highlights redraw when they change and show with no chrome, a release over a panel
   ends a drag, the Text tab's Copy says what it copies, the reader thread's panics print nothing.
-- **A helper process**, an A/B seam (`PB_PDF_TEXT=helper`): `blazeviewer.exe --pdf-text-helper`
-  reads in a Job Object (2 GiB cap, ends with the app); a crash, hang or runaway allocation ends
-  only the helper. Timed by `PB_PERF` and `--metrics` per reader, and by `pdf_text_bench`.
+- **A helper process**, the default reader (owner's decision below; `PB_PDF_TEXT=inprocess` for
+  the other side of the A/B): `blazeviewer.exe --pdf-text-helper` reads in a Job Object (2 GiB cap,
+  ends with the app); a crash, hang or runaway allocation ends only the helper. Timed by `PB_PERF`
+  and `--metrics` per reader (a helper failure is marked as one), and by `pdf_text_bench`.
 - Tests and tools: the hostile suite (crafted files for every crash path and bomb found, run on the
   test thread's small stack, panics failing them), a peak-memory test with a counting allocator,
   the `pdf_text_fuzz` example and `scripts/pdf-text-fuzz.ps1`, the `pdf_text` cargo-fuzz target,
@@ -1111,43 +1112,73 @@ VENDORED.md lists every change to the fork.
   pb-mac-ffi (compiled only).
 - Corpus (985 local PDFs, 60,117 pages, read as the app reads them): the only refusals are the 5
   pages over 65,536 characters (as on the Mac); the heaviest read charges 47 MB of 384 MiB and
-  3.0 million of 200 million steps; p50 4.0 ms, p95 13.6, p99 17.7, max 102 ms. Copy permission
-  agrees with Poppler on all 123 encrypted files (25 restricted, 98 allowed). Word agreement with
-  Poppler, the evaluation's measure: 80.3% of 873 pages (79.8% before).
-- Peak heap, measured (`pdf_text_memory`): RunLength bomb 276 MB, Flate-of-Flate 398 MB, long glyph
-  names 33 MB, shared width arrays 99 MB, four million rectangles 81 MB; all refused or harmless.
-- Fuzzing (`pdf_text_fuzz`, generated attacks and mutated fixtures): pass 1, 8,000 inputs, no
-  crash (slowest 4.2 s for three page reads, peak heap 585 MB). Pass 2, after round 2's fixes, was
-  still running at this commit: no crash in the reader; one crash in the harness's own generator
-  (fixed, and a crash while making an input is now reported as the harness's).
+  3.0 million of 30 million steps; p50 4.0 ms, p95 13.5, p99 17.7, max 99 ms (unchanged through
+  round 5's fixes). Copy permission agrees with Poppler on all 123 encrypted files (25 restricted,
+  98 allowed). Word agreement with Poppler, the evaluation's measure: 80.4% of 873 pages (79.8%
+  before).
+- Peak heap, measured (`pdf_text_memory`, which also fails on a caught panic): RunLength bomb
+  276 MB, Flate-of-Flate 398 MB, long glyph names 33 MB, shared width arrays 99 MB, shared decode
+  parameters 38 MB, nested forms under a megabyte of resources 39 MB, four million rectangles
+  81 MB; all refused or harmless.
+- Fuzzing (`pdf_text_fuzz`, generated attacks and mutated fixtures), 44,000 inputs in all, no crash
+  in the reader. Pass 1, 8,000 (peak heap 585 MB). Pass 2, 18,000 after round 2's fixes: one crash,
+  in the harness's own generator (fixed; a crash while making an input is now reported as the
+  harness's). Pass 3, 18,000 after round 4's (peak 514 MB). Its slowest input, thousands of
+  unclosed trailers, took 3.9 s a read, stopped only by the step budget: recovery now reads the last
+  4096 trailers, the search for a missing `endstream` is charged, and the step budget is 30 million
+  (ten times the corpus's heaviest read, about half a second of work) instead of 200 million. The
+  three slowest inputs of passes 2 and 3 now take 0.4 to 0.75 s a read.
 - In-process against the helper (`pdf_text_bench`, 984 documents, the two alternated):
 
   | | in-process p50 / p95 / p99 | helper p50 / p95 / p99 |
   |---|---|---|
-  | paging (4,916 pages) | 1.59 / 9.8 / 19.9 ms | 1.79 / 10.6 / 21.2 ms |
-  | browsing (984 first pages) | 1.44 / 11.4 / 25.5 ms | 1.98 / 14.8 / 29.6 ms |
+  | paging (4,916 pages) | 1.60 / 10.1 / 20.6 ms | 1.97 / 10.8 / 21.1 ms |
+  | browsing (984 first pages) | 1.46 / 12.0 / 25.6 ms | 2.12 / 14.9 / 30.4 ms |
 
-  The helper adds about 0.2 ms a page when paging and a few ms at p95 when a new document is sent
-  (the largest send 33 ms); a fresh helper's first read takes about 17 ms (the app's DLLs load).
-  All of it sits behind the 180 ms settle. Its real cost is memory: it holds its own copy of the
-  document, where in-process shares the app's buffer. In the app (`PB_PDF_TEXT=helper`), the first
-  read landed in 33 ms and the helper ended with the app.
-- Codex rounds 1 to 3. Round 3 reproduced the earlier crash paths as fixed and the selection model
-  as nearly ready, and recommends the helper as the shipping default once its lifecycle is fixed.
+  The helper adds about 0.4 ms a page when paging and a few ms at p95 when a new document is sent;
+  a fresh helper's first read takes about 16 ms (the app's DLLs load). All of it sits behind the
+  180 ms settle. The two readers returned the same result on every page, and the helper never
+  failed. Its real cost is memory: it holds its own copy of the document, where in-process shares
+  the app's buffer. In the app with no override (release build, the T key posted to the window),
+  the helper started as the app's child, the first page's text landed 31.6 ms after the request
+  (the read itself 2.8 ms), and no process was left after the app closed.
+- Codex rounds 1 to 5 (round 5's first attempt was blocked by the service's cyber filter on the
+  word "bomb" in a test; the retry reviewed the non-test code). Every round since 3 recommends the
+  helper as the shipping default once its lifecycle is finished; round 5 lists what remains.
 
-**Open from Codex round 3 (next, Ember).**
-- Memory still amplified two ways: resolved copies a caller keeps (`/DecodeParms`, `/Filter`
-  names, CID `/W` items collected before use), and nested forms each holding the resources.
-- The helper: a blocked pipe write escapes the timeout and cancel; the Job Object fails open (and
-  leaks a handle on one path); the previous document is held until the next arrives whole, and
-  after leaving a deck; abandoning a stuck read can leave workers waiting on the helper.
-- Limits that still return partial text instead of refusing: forms past 12 deep, `/Prev` past
-  4096, a dictionary past 65,536 keys; the size pre-check counts spaces that later collapse.
-- A positioned mark makes the next glyph lose a real space or line break (the accent fix's
-  regression); stale highlight for one frame after a transform; encryption recovery and AES-256
-  owner precedence edge cases; passwords sent with every helper request; response validation.
-- `pdf_text_bench` reports timings even when helper reads fail: its numbers above stand, but it
-  must check that both readers return the same results.
+**Codex rounds 4 and 5 (2026-12-17, later).** Round 3's items are fixed or narrowed: retained
+copies are charged when kept and refunded when dropped (`guard::refund`), so a form drawn thousands
+of times isn't refused; limits that returned partial text refuse (forms past 12, `/Prev` past 4096,
+dictionaries past 65,536 keys, more than 16 filters); a positioned mark no longer hides the space or
+break after it, in linear time; a glyph that is only whitespace collapses before layout allocates.
+The helper: request ids, a writer thread so the deadline and cancel cover sending, a bounded
+response channel, a mandatory Job Object, the old document released before the next is read, a
+dead idle helper replaced, passwords only to a read that needs them, no fall back to in-process when
+the helper was chosen, retirement after 30 s idle (scheduled in the wake). The benchmark checks that
+both readers return the same result and fails otherwise: 0 disagreements, 0 helper failures over
+5,900 page pairs. Codex audited every refund and found none that gives back more than was charged.
+Fixed from round 5: the size pre-check counts a run of space glyphs once (a page of letters
+separated by 65,000 spaces read as too complex), a narrow glyph that isn't a mark advances the
+pen, each AES-256 key path checks only its own wrapped key, inline fonts go with the run that made
+them and their encoding's strings are charged, a filter's resolved arrays are charged while held,
+and a helper failure reaches the app's timing.
+
+**Still open (Codex round 5), subtask 182.7.** In order:
+1. Viewer-side workers: an abandoned read's thread can still be blocked reading the file, waiting
+   for the helper's lock or starting the helper; each holds its buffer and a 16 MiB stack. Bound
+   them independently of the page. (Codex's main remaining concern with the helper as default; it
+   takes a file that never finishes reading, such as a stalled network share, many times over.)
+2. The helper's deadline: process start isn't interruptible; a response arriving after the
+   deadline is accepted; the password retry starts a second exchange.
+3. Memory: a cached object's copy is made before it can be weighed (one object over budget at most);
+   parse and decode charges still accumulate across repeated forms (a separate live/peak/cumulative
+   count would be exact); the PNG predictor reserves its output before the inflated input is
+   charged; a released inline font's charge isn't given back (it can refuse early, never late).
+4. Encryption recovery: a damaged supplemental xref stream's claim, a claim before the chain fails,
+   and compressed objects in a recovered encrypted file.
+5. Password wiping isn't complete (buffered stdin in the helper, revision 6 hash scratch).
+6. One frame of stale highlight after a zoom, turn or page change (the core draws before the shell
+   regenerates its overlay).
 
 **Not verified.**
 - The new highlight behaviour and the forgiving presses, by hand (my scripted clicks moved the
@@ -1156,11 +1187,14 @@ VENDORED.md lists every change to the fork.
   overlay change, unsettled; look at the window.
 - Right-to-left text in real documents (fixtures only); paragraph direction is a majority vote.
 - ARM64; release-build size with unicode-segmentation (new to the binary).
-- The helper on a slow disk or a 1 GiB file; Defender's effect on its start.
+- The helper on a slow disk or a 1 GiB file; Defender's effect on its start; the helper in an
+  installed (Velopack) build, where `blazeviewer.exe` runs from the install folder.
+- Selection and highlights by hand with the helper as the default.
 
-**Decision owed (owner).** Which reader ships: in-process (fastest, a crash the fixes missed ends
-the app) or the helper (a few ms on new documents, a second copy of the document in memory, a crash
-ends only the helper). The numbers are above; `PB_PDF_TEXT=helper` switches.
+**Decision (owner, 2026-12-17).** The helper is the default: it "barely adds any overhead and is
+the more robust architecture". `PB_PDF_TEXT=inprocess` reads in the app, for measuring. Its costs:
+about 0.3 ms a page paging, 0.6 ms browsing, 1 to 4 ms at p99, about 16 ms for a fresh helper's
+first read, and a second copy of the document while the helper holds it (released after 30 s idle).
 
 **Cross-platform debt (Mac).** Build and smoke-test; none of it should change the Mac's behaviour.
 `PageText` gained `joins` and `aspect`; `TextPanel.page_text` is now `Option<Arc<str>>`;

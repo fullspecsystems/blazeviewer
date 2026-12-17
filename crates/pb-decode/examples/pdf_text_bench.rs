@@ -28,7 +28,16 @@ mod imp {
         overhead: Vec<f64>,
         spawns: Vec<f64>,
         sent_mb: f64,
+        outcomes: std::collections::BTreeMap<String, usize>,
+        /// Pages the two readers answered differently.
+        mismatches: usize,
+        /// Pages the helper failed (crashed, hung, or couldn't start) where in-process read.
+        helper_failures: usize,
     }
+
+    /// A comparison found the readers disagreeing, or the helper failing: the run is not a
+    /// measurement of the same work, and exits with an error.
+    static FAILED: AtomicBool = AtomicBool::new(false);
 
     fn ms(d: Duration) -> f64 {
         d.as_secs_f64() * 1e3
@@ -59,6 +68,16 @@ mod imp {
         summary("  of which the rest (pipe)", &mut s.overhead);
         summary("helper starts", &mut s.spawns);
         println!("  bytes sent to the helper: {:.1} MB", s.sent_mb);
+        if !s.outcomes.is_empty() {
+            println!("  outcomes: {:?}", s.outcomes);
+            println!(
+                "  the readers disagreed on {} pages; the helper failed on {}",
+                s.mismatches, s.helper_failures
+            );
+        }
+        if s.mismatches + s.helper_failures > 0 {
+            FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     fn record(s: &mut Samples, t: Timing, total: Duration) {
@@ -75,33 +94,43 @@ mod imp {
     }
 
     /// One page both ways, alternating which goes first.
+    /// One page both ways, alternating which goes first. Their results are compared outside the
+    /// timed calls: the timings mean something only if both did the same work.
     fn both(helper: &mut Helper, bytes: &Arc<Vec<u8>>, page: u32, flip: bool, s: &mut Samples) {
         let cancel = AtomicBool::new(false);
         let in_process = || {
             let t = Instant::now();
-            let _ = page_text(
+            let r = page_text(
                 bytes.clone(),
                 page,
                 Arc::new(AtomicBool::new(false)),
                 &|_| {},
             );
-            t.elapsed()
+            (r, t.elapsed())
         };
         let mut through_helper = || {
             let t = Instant::now();
-            let (_, timing) = helper.read(bytes, page, &[], &cancel);
-            (timing, t.elapsed())
+            let (r, timing) = helper.read(bytes, page, &[], &cancel);
+            (r, timing, t.elapsed())
         };
-        if flip {
-            let (timing, total) = through_helper();
-            let d = in_process();
-            record(s, timing, total);
-            s.in_process.push(ms(d));
+        let ((mine, d), (theirs, timing, total)) = if flip {
+            let h = through_helper();
+            (in_process(), h)
         } else {
-            let d = in_process();
-            let (timing, total) = through_helper();
-            s.in_process.push(ms(d));
-            record(s, timing, total);
+            let i = in_process();
+            (i, through_helper())
+        };
+        s.in_process.push(ms(d));
+        record(s, timing, total);
+        let outcome = match &mine {
+            Ok(_) => "text".to_owned(),
+            Err(e) => format!("{e:?}"),
+        };
+        *s.outcomes.entry(outcome).or_default() += 1;
+        if timing.failed {
+            s.helper_failures += 1;
+        } else if mine != theirs {
+            s.mismatches += 1;
         }
     }
 
@@ -149,6 +178,10 @@ mod imp {
             }
         }
         println!("{documents} documents");
+        if documents == 0 {
+            eprintln!("no documents to read");
+            std::process::exit(1);
+        }
         report("paging (pages of one document in turn)", paging);
 
         let mut browsing = Samples::default();
@@ -173,16 +206,25 @@ mod imp {
             for _ in 0..20 {
                 helper.stop();
                 let t = Instant::now();
-                let (_, timing) = helper.read(&bytes, 0, &[], &cancel);
+                let (theirs, timing) = helper.read(&bytes, 0, &[], &cancel);
                 record(&mut cold, timing, t.elapsed());
+                // Checked like the rest: a cold read must answer as in-process does.
+                let mine = page_text(bytes.clone(), 0, Arc::new(AtomicBool::new(false)), &|_| {});
+                if timing.failed {
+                    cold.helper_failures += 1;
+                } else if mine != theirs {
+                    cold.mismatches += 1;
+                }
             }
             report("a fresh helper's first read (a small page)", cold);
         }
-        let restarts = helper.started;
         println!(
-            "helper starts: {} (the first, and one after each crash or kill)",
-            helper.started.max(restarts)
+            "helper starts: {} in all, the cold starts above included",
+            helper.started
         );
+        if FAILED.load(std::sync::atomic::Ordering::Relaxed) {
+            std::process::exit(1);
+        }
     }
 }
 

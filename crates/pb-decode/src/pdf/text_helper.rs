@@ -5,23 +5,29 @@
 //!
 //! One helper serves one reader at a time. The child is the app's own executable started with a
 //! flag (`blazeviewer.exe --pdf-text-helper`, see [`serve_stdio`]), in a Job Object that caps its
-//! memory and ends it with the app. Requests and responses are length-prefixed frames over its
-//! pipes: in RAM, nothing on disk. A document's bytes are sent once; later pages of the same
-//! document (the same `Arc`) send only the page number. Passwords proven this session travel with
-//! each request and live only as long as the helper's read.
+//! memory and ends it with the app; a helper that can't be put in one isn't used. Requests and
+//! responses are length-prefixed frames over its pipes: in RAM, nothing on disk. Each carries an
+//! id, and a response for any other request is dropped. A document's bytes are sent once; later
+//! pages of the same document (the same `Arc`) send only the page number. The whole exchange,
+//! sending included, runs under one deadline and the caller's cancel flag: past either, the helper
+//! is ended, which also ends a write blocked on its pipe.
+//!
+//! Passwords proven this session go only to a read that needs one (the caller asks without first),
+//! and are wiped from both processes' memory when done.
 //!
 //! Which reader the app uses, and what each costs, is measured (`PB_PERF`, `--metrics`, and the
-//! `pdf_text_bench` example): this is an A/B seam, not a settled choice.
+//! `pdf_text_bench` example): an A/B seam.
 
 use super::text::{page_text, PageText, TextError};
 use std::ffi::OsString;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+use zeroize::{Zeroize, Zeroizing};
 
 const MAGIC: u32 = 0x5458_4450; // "PDXT"
 
@@ -33,10 +39,11 @@ pub const HELPER_MEMORY: usize = 2 << 30;
 /// The largest document a helper accepts, as the app: 1 GiB.
 const MAX_DOCUMENT: u64 = 1 << 30;
 
-/// How long a read may run before its helper is ended: well past the read's own five seconds.
+/// How long one exchange may take, sending included, before the helper is ended: well past the
+/// read's own five seconds.
 pub const HELPER_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// How long a cancelled read is given to finish before its helper is ended.
+/// How long a cancelled exchange is given to finish before its helper is ended.
 pub const CANCEL_GRACE: Duration = Duration::from_millis(250);
 
 /// What one read through a helper cost, for the A/B against reading in-process.
@@ -52,18 +59,21 @@ pub struct Timing {
     pub wait: Duration,
     /// The document's bytes sent with this request (0 when the helper had them).
     pub sent: usize,
+    /// The helper failed (it couldn't start, crashed, hung or answered wrongly), as opposed to
+    /// reading the page and finding it unreadable.
+    pub failed: bool,
 }
 
 // ---- the frames ----
 
-fn put_u16(w: &mut impl Write, v: u16) -> io::Result<()> {
-    w.write_all(&v.to_le_bytes())
+fn put_u16(w: &mut Vec<u8>, v: u16) {
+    w.extend_from_slice(&v.to_le_bytes());
 }
-fn put_u32(w: &mut impl Write, v: u32) -> io::Result<()> {
-    w.write_all(&v.to_le_bytes())
+fn put_u32(w: &mut Vec<u8>, v: u32) {
+    w.extend_from_slice(&v.to_le_bytes());
 }
-fn put_u64(w: &mut impl Write, v: u64) -> io::Result<()> {
-    w.write_all(&v.to_le_bytes())
+fn put_u64(w: &mut Vec<u8>, v: u64) {
+    w.extend_from_slice(&v.to_le_bytes());
 }
 fn get<const N: usize>(r: &mut impl Read) -> io::Result<[u8; N]> {
     let mut b = [0; N];
@@ -96,60 +106,80 @@ fn get_bytes(r: &mut impl Read, len: u64, limit: u64) -> io::Result<Vec<u8>> {
     Ok(v)
 }
 
-struct Request {
-    page: u32,
-    /// The document, when the helper doesn't already hold it.
-    bytes: Option<Vec<u8>>,
-    passwords: Vec<String>,
-}
-
+/// Writes a request, unbuffered: the document straight from its buffer, the passwords from a
+/// buffer wiped once written, so no copy of either lingers in a pipe buffer of ours.
 fn write_request(
     w: &mut impl Write,
+    id: u32,
     page: u32,
     bytes: Option<&[u8]>,
-    passwords: &[&str],
+    passwords: &[Zeroizing<String>],
 ) -> io::Result<()> {
-    put_u32(w, MAGIC)?;
-    put_u32(w, page)?;
+    let mut head = Vec::with_capacity(32);
+    put_u32(&mut head, MAGIC);
+    put_u32(&mut head, id);
+    put_u32(&mut head, page);
     match bytes {
         Some(b) => {
-            w.write_all(&[1])?;
-            put_u64(w, b.len() as u64)?;
-            w.write_all(b)?;
+            head.push(1);
+            put_u64(&mut head, b.len() as u64);
         }
-        None => w.write_all(&[0])?,
+        None => head.push(0),
     }
-    put_u16(w, passwords.len().min(u16::MAX as usize) as u16)?;
-    for pw in passwords.iter().take(u16::MAX as usize) {
-        let b = &pw.as_bytes()[..pw.len().min(u16::MAX as usize)];
-        put_u16(w, b.len() as u16)?;
+    w.write_all(&head)?;
+    if let Some(b) = bytes {
         w.write_all(b)?;
     }
+    let mut tail = Zeroizing::new(Vec::new());
+    let count = passwords.len().min(u16::MAX as usize);
+    put_u16(&mut tail, count as u16);
+    for pw in &passwords[..count] {
+        let b = &pw.as_bytes()[..pw.len().min(u16::MAX as usize)];
+        put_u16(&mut tail, b.len() as u16);
+        tail.extend_from_slice(b);
+    }
+    w.write_all(&tail)?;
     w.flush()
 }
 
-fn read_request(r: &mut impl Read) -> io::Result<Request> {
+struct Request {
+    id: u32,
+    page: u32,
+    passwords: Vec<Zeroizing<String>>,
+}
+
+/// Reads one request. A new document replaces `document`, which is let go before the new one is
+/// read in: two of the largest documents wouldn't fit the helper's memory cap together.
+fn read_request(r: &mut impl Read, document: &mut Option<Arc<Vec<u8>>>) -> io::Result<Request> {
     if get_u32(r)? != MAGIC {
         return Err(bad("not a request"));
     }
+    let id = get_u32(r)?;
     let page = get_u32(r)?;
-    let bytes = match get::<1>(r)?[0] {
-        0 => None,
-        _ => {
-            let len = get_u64(r)?;
-            Some(get_bytes(r, len, MAX_DOCUMENT)?)
-        }
-    };
+    if get::<1>(r)?[0] != 0 {
+        let len = get_u64(r)?;
+        *document = None;
+        *document = Some(Arc::new(get_bytes(r, len, MAX_DOCUMENT)?));
+    }
     let n = get_u16(r)?;
     let mut passwords = Vec::with_capacity(usize::from(n));
     for _ in 0..n {
         let len = get_u16(r)?;
         let b = get_bytes(r, u64::from(len), u64::from(u16::MAX))?;
-        passwords.push(String::from_utf8_lossy(&b).into_owned());
+        let pw = match String::from_utf8(b) {
+            Ok(s) => s,
+            Err(e) => {
+                let mut raw = e.into_bytes();
+                let s = String::from_utf8_lossy(&raw).into_owned();
+                raw.zeroize();
+                s
+            }
+        };
+        passwords.push(Zeroizing::new(pw));
     }
     Ok(Request {
+        id,
         page,
-        bytes,
         passwords,
     })
 }
@@ -165,62 +195,87 @@ fn status_of(e: TextError) -> u8 {
     }
 }
 
-fn error_of(status: u8) -> TextError {
-    match status {
+fn error_of(status: u8) -> Option<TextError> {
+    Some(match status {
         1 => TextError::NoText,
         2 => TextError::NotAllowed,
         3 => TextError::Locked,
         4 => TextError::TooComplex,
         5 => TextError::Cancelled,
-        _ => TextError::Unreadable,
-    }
+        6 => TextError::Unreadable,
+        _ => return None,
+    })
 }
 
 fn write_response(
     w: &mut impl Write,
+    id: u32,
     result: &Result<PageText, TextError>,
     read: Duration,
 ) -> io::Result<()> {
-    put_u32(w, MAGIC)?;
-    put_u64(w, read.as_micros() as u64)?;
+    let mut out = Vec::new();
+    put_u32(&mut out, MAGIC);
+    put_u32(&mut out, id);
+    put_u64(&mut out, read.as_micros() as u64);
     match result {
-        Err(e) => w.write_all(&[status_of(*e)])?,
+        Err(e) => out.push(status_of(*e)),
         Ok(t) => {
-            w.write_all(&[0])?;
-            w.write_all(&t.aspect.to_le_bytes())?;
-            put_u32(w, t.text.len() as u32)?;
-            w.write_all(t.text.as_bytes())?;
-            put_u32(w, t.boxes.len() as u32)?;
+            out.push(0);
+            out.extend_from_slice(&t.aspect.to_le_bytes());
+            put_u32(&mut out, t.text.len() as u32);
+            out.extend_from_slice(t.text.as_bytes());
+            put_u32(&mut out, t.boxes.len() as u32);
             for (i, b) in t.boxes.iter().enumerate() {
                 let join = t.joins.get(i).copied().unwrap_or(false);
-                w.write_all(&[u8::from(b.is_some()) | (u8::from(join) << 1)])?;
+                out.push(u8::from(b.is_some()) | (u8::from(join) << 1));
                 if let Some(b) = b {
                     for v in b {
-                        w.write_all(&v.to_le_bytes())?;
+                        out.extend_from_slice(&v.to_le_bytes());
                     }
                 }
             }
         }
     }
+    w.write_all(&out)?;
     w.flush()
 }
 
 /// A response's text is at most a layer's: [`super::text::MAX_UTF16`] units, four bytes each.
 const MAX_RESPONSE_TEXT: u64 = (super::text::MAX_UTF16 as u64) * 4;
 
-fn read_response(r: &mut impl Read) -> io::Result<(Result<PageText, TextError>, Duration)> {
+/// A box a layer could hold: finite, ordered, on the page.
+fn sane(b: &[f32; 4]) -> bool {
+    b.iter()
+        .all(|v| v.is_finite() && (-0.01..=1.01).contains(v))
+        && b[0] <= b[2]
+        && b[1] <= b[3]
+}
+
+/// One response: its request's id, the result and the helper's read time.
+type Response = (u32, Result<PageText, TextError>, Duration);
+
+/// Reads one response. Anything malformed is an error, and the helper sending it is ended.
+fn read_response(r: &mut impl Read) -> io::Result<Response> {
     if get_u32(r)? != MAGIC {
         return Err(bad("not a response"));
     }
+    let id = get_u32(r)?;
     let read = Duration::from_micros(get_u64(r)?);
     let status = get::<1>(r)?[0];
     if status != 0 {
-        return Ok((Err(error_of(status)), read));
+        let e = error_of(status).ok_or_else(|| bad("unknown status"))?;
+        return Ok((id, Err(e), read));
     }
     let aspect = get_f32(r)?;
+    if !aspect.is_finite() {
+        return Err(bad("aspect"));
+    }
     let len = get_u32(r)?;
     let text = String::from_utf8(get_bytes(r, u64::from(len), MAX_RESPONSE_TEXT)?)
         .map_err(|_| bad("text not UTF-8"))?;
+    if text.encode_utf16().count() > super::text::MAX_UTF16 {
+        return Err(bad("more text than a layer holds"));
+    }
     let n = get_u32(r)?;
     if u64::from(n) > MAX_RESPONSE_TEXT || n as usize != text.chars().count() {
         return Err(bad("boxes don't match the text"));
@@ -232,13 +287,18 @@ fn read_response(r: &mut impl Read) -> io::Result<(Result<PageText, TextError>, 
     for _ in 0..n {
         let flag = get::<1>(r)?[0];
         boxes.push(if flag & 1 != 0 {
-            Some([get_f32(r)?, get_f32(r)?, get_f32(r)?, get_f32(r)?])
+            let b = [get_f32(r)?, get_f32(r)?, get_f32(r)?, get_f32(r)?];
+            if !sane(&b) {
+                return Err(bad("a box off the page"));
+            }
+            Some(b)
         } else {
             None
         });
         joins.push(flag & 2 != 0);
     }
     Ok((
+        id,
         Ok(PageText {
             text,
             boxes,
@@ -253,18 +313,15 @@ fn read_response(r: &mut impl Read) -> io::Result<(Result<PageText, TextError>, 
 
 /// The helper's loop: read each request from `input`, read its page, answer on `output`, until
 /// `input` closes. Holds the last document sent, for its later pages.
-pub fn serve(input: impl Read, output: impl Write) -> io::Result<()> {
-    let (mut input, mut output) = (BufReader::new(input), BufWriter::new(output));
+pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
+    let mut input = BufReader::new(input);
     let mut document: Option<Arc<Vec<u8>>> = None;
     loop {
-        let request = match read_request(&mut input) {
+        let request = match read_request(&mut input, &mut document) {
             Ok(r) => r,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e),
         };
-        if let Some(bytes) = request.bytes {
-            document = Some(Arc::new(bytes));
-        }
         let started = Instant::now();
         let result = match &document {
             Some(bytes) => {
@@ -284,11 +341,9 @@ pub fn serve(input: impl Read, output: impl Write) -> io::Result<()> {
             }
             None => Err(TextError::Unreadable),
         };
-        // Passwords live no longer than the read: their bytes are overwritten before they go.
-        for pw in request.passwords {
-            pw.into_bytes().fill(0);
-        }
-        write_response(&mut output, &result, started.elapsed())?;
+        // The passwords are wiped as they go (`Zeroizing`).
+        drop(request.passwords);
+        write_response(&mut output, request.id, &result, started.elapsed())?;
     }
 }
 
@@ -311,21 +366,22 @@ impl Job {
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOB_OBJECT_LIMIT_PROCESS_MEMORY,
         };
-        // SAFETY: plain Win32 calls with a zero-initialised, correctly sized info struct.
+        // SAFETY: plain Win32 calls with a zero-initialised, correctly sized info struct; the
+        // handle is owned by `Job` from the moment it exists, so a failure below closes it.
         unsafe {
-            let job = CreateJobObjectW(None, None).ok()?;
+            let job = Self(CreateJobObjectW(None, None).ok()?);
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags =
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
             info.ProcessMemoryLimit = limit;
             SetInformationJobObject(
-                job,
+                job.0,
                 JobObjectExtendedLimitInformation,
                 &info as *const _ as *const std::ffi::c_void,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             )
             .ok()?;
-            Some(Self(job))
+            Some(job)
         }
     }
 
@@ -352,17 +408,20 @@ unsafe impl Send for Job {}
 
 struct Running {
     child: Child,
-    stdin: BufWriter<ChildStdin>,
-    responses: Receiver<io::Result<(Result<PageText, TextError>, Duration)>>,
+    /// Absent while a request is being written on the writer thread.
+    stdin: Option<ChildStdin>,
+    responses: Receiver<io::Result<Response>>,
     /// The document the helper holds.
     document: Weak<Vec<u8>>,
-    _job: Option<Job>,
+    next_id: u32,
+    _job: Job,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
+        // Ended, not waited for: a wait could block whoever drops it (the event loop at teardown).
+        // Closing the job's handle ends it too.
         let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -409,10 +468,17 @@ impl Helper {
             command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn()?;
-        let job = Job::new(HELPER_MEMORY).filter(|j| j.add(&child));
-        let stdin = BufWriter::new(child.stdin.take().ok_or_else(|| bad("no stdin"))?);
+        // Contained, or not used: a helper outside its job has no memory cap and could outlive
+        // the app.
+        let Some(job) = Job::new(HELPER_MEMORY).filter(|j| j.add(&child)) else {
+            let _ = child.kill();
+            return Err(bad("the helper couldn't be contained"));
+        };
+        let stdin = child.stdin.take().ok_or_else(|| bad("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| bad("no stdout"))?;
-        let (tx, responses) = mpsc::channel();
+        // Bounded: a helper that answers more than it is asked blocks on its own pipe, and is
+        // ended by the deadline, rather than filling this side's memory.
+        let (tx, responses): (SyncSender<_>, _) = mpsc::sync_channel(2);
         std::thread::Builder::new()
             .name("pdf-text-helper".into())
             .spawn(move || {
@@ -427,91 +493,155 @@ impl Helper {
             })?;
         self.running = Some(Running {
             child,
-            stdin,
+            stdin: Some(stdin),
             responses,
             document: Weak::new(),
+            next_id: 0,
             _job: job,
         });
         self.started += 1;
         Ok(t.elapsed())
     }
 
-    /// Ends the helper now; the next read starts another.
+    /// Ends the helper now, and with it the document it holds; the next read starts another.
     pub fn stop(&mut self) {
         self.running = None;
     }
 
-    /// Read page `page` of `bytes` in the helper. A crash, a hang past [`HELPER_TIMEOUT`], or a
-    /// cancelled read still running after [`CANCEL_GRACE`] ends the helper; the result is then
-    /// `Unreadable` (or `Cancelled`).
+    /// Whether a helper is running.
+    pub fn running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    fn fail(
+        &mut self,
+        timing: &mut Timing,
+        began: Instant,
+        e: TextError,
+    ) -> (Result<PageText, TextError>, Timing) {
+        timing.wait = began.elapsed();
+        timing.failed = e != TextError::Cancelled;
+        self.stop();
+        (Err(e), *timing)
+    }
+
+    /// Read page `page` of `bytes` in the helper, offering `passwords` (pass none until a read
+    /// says one is needed). The exchange, sending included, is bounded by [`HELPER_TIMEOUT`] and
+    /// by `cancel` (after [`CANCEL_GRACE`]); past either, or on a crash or a malformed answer, the
+    /// helper is ended and the result is `Unreadable` (or `Cancelled`).
     pub fn read(
         &mut self,
         bytes: &Arc<Vec<u8>>,
         page: u32,
-        passwords: &[&str],
+        passwords: &[Zeroizing<String>],
         cancel: &AtomicBool,
     ) -> (Result<PageText, TextError>, Timing) {
         let mut timing = Timing::default();
+        let began = Instant::now();
+        if cancel.load(Ordering::Relaxed) {
+            return (Err(TextError::Cancelled), timing);
+        }
+        // A helper that died while idle is replaced now, not found dead by this read.
+        let dead = self
+            .running
+            .as_mut()
+            .is_some_and(|run| !matches!(run.child.try_wait(), Ok(None)));
+        if dead {
+            self.stop();
+        }
         if self.running.is_none() {
             match self.start() {
                 Ok(d) => timing.spawn = Some(d),
-                Err(_) => return (Err(TextError::Unreadable), timing),
+                Err(_) => return self.fail(&mut timing, began, TextError::Unreadable),
             }
         }
+        if cancel.load(Ordering::Relaxed) {
+            return (Err(TextError::Cancelled), timing);
+        }
         let Some(run) = self.running.as_mut() else {
-            return (Err(TextError::Unreadable), timing);
+            return self.fail(&mut timing, began, TextError::Unreadable);
         };
         let new_document = !run
             .document
             .upgrade()
             .is_some_and(|d| Arc::ptr_eq(&d, bytes));
-        let t = Instant::now();
-        let sent = write_request(
-            &mut run.stdin,
-            page,
-            new_document.then_some(bytes.as_slice()),
-            passwords,
-        );
-        timing.send = t.elapsed();
-        if sent.is_err() {
-            self.stop();
-            return (Err(TextError::Unreadable), timing);
+        let id = run.next_id;
+        run.next_id = run.next_id.wrapping_add(1);
+        let Some(mut stdin) = run.stdin.take() else {
+            return self.fail(&mut timing, began, TextError::Unreadable);
+        };
+
+        // The request is written on a thread of its own, so a pipe that stops taking data can't
+        // hold this one past the deadline: ending the helper ends the write.
+        let document = new_document.then(|| bytes.clone());
+        let secrets: Vec<Zeroizing<String>> = passwords.to_vec();
+        let (written_tx, written) = mpsc::channel();
+        let writer = std::thread::Builder::new()
+            .name("pdf-text-helper-send".into())
+            .spawn(move || {
+                let r = write_request(
+                    &mut stdin,
+                    id,
+                    page,
+                    document.as_deref().map(Vec::as_slice),
+                    &secrets,
+                );
+                drop(secrets);
+                let _ = written_tx.send((stdin, r.is_ok()));
+            });
+        if writer.is_err() {
+            return self.fail(&mut timing, began, TextError::Unreadable);
         }
-        if new_document {
-            run.document = Arc::downgrade(bytes);
-            timing.sent = bytes.len();
-        }
-        let asked = Instant::now();
+
+        let mut sent = false;
         let mut cancelled_at: Option<Instant> = None;
         loop {
-            match run.responses.recv_timeout(Duration::from_millis(20)) {
-                Ok(Ok((result, read))) => {
-                    timing.read = read;
-                    timing.wait = asked.elapsed();
-                    return (result, timing);
-                }
-                // The helper ended mid-read: its crash, contained.
-                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {
-                    timing.wait = asked.elapsed();
-                    self.stop();
-                    return (Err(TextError::Unreadable), timing);
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    let now = Instant::now();
-                    if cancel.load(Ordering::Relaxed) {
-                        let at = *cancelled_at.get_or_insert(now);
-                        if now.duration_since(at) > CANCEL_GRACE {
-                            timing.wait = asked.elapsed();
-                            self.stop();
-                            return (Err(TextError::Cancelled), timing);
+            let Some(run) = self.running.as_mut() else {
+                return self.fail(&mut timing, began, TextError::Unreadable);
+            };
+            if !sent {
+                match written.recv_timeout(Duration::from_millis(20)) {
+                    Ok((stdin, true)) => {
+                        sent = true;
+                        timing.send = began.elapsed();
+                        run.stdin = Some(stdin);
+                        if new_document {
+                            run.document = Arc::downgrade(bytes);
+                            timing.sent = bytes.len();
                         }
                     }
-                    if now.duration_since(asked) > HELPER_TIMEOUT {
-                        timing.wait = asked.elapsed();
-                        self.stop();
-                        return (Err(TextError::Unreadable), timing);
+                    Ok((_, false)) | Err(RecvTimeoutError::Disconnected) => {
+                        return self.fail(&mut timing, began, TextError::Unreadable);
                     }
+                    Err(RecvTimeoutError::Timeout) => {}
                 }
+            } else {
+                match run.responses.recv_timeout(Duration::from_millis(20)) {
+                    Ok(Ok((answer, result, read))) if answer == id => {
+                        timing.read = read;
+                        timing.wait = began.elapsed();
+                        if cancel.load(Ordering::Relaxed) {
+                            return (Err(TextError::Cancelled), timing);
+                        }
+                        return (result, timing);
+                    }
+                    // An answer to another request: one this side stopped waiting for.
+                    Ok(Ok(_)) => {}
+                    // A crash, or a malformed answer: the helper is done.
+                    Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {
+                        return self.fail(&mut timing, began, TextError::Unreadable);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+            }
+            let now = Instant::now();
+            if cancel.load(Ordering::Relaxed)
+                && now.duration_since(*cancelled_at.get_or_insert(now)) > CANCEL_GRACE
+            {
+                return self.fail(&mut timing, began, TextError::Cancelled);
+            }
+            if now.duration_since(began) > HELPER_TIMEOUT {
+                return self.fail(&mut timing, began, TextError::Unreadable);
             }
         }
     }
@@ -539,9 +669,9 @@ mod tests {
     #[test]
     fn frames_round_trip() {
         let mut wire = Vec::new();
-        write_response(&mut wire, &Ok(layer()), Duration::from_micros(1234)).unwrap();
-        let (back, read) = read_response(&mut wire.as_slice()).unwrap();
-        assert_eq!(back, Ok(layer()));
+        write_response(&mut wire, 9, &Ok(layer()), Duration::from_micros(1234)).unwrap();
+        let (id, back, read) = read_response(&mut wire.as_slice()).unwrap();
+        assert_eq!((id, back), (9, Ok(layer())));
         assert_eq!(read, Duration::from_micros(1234));
         for e in [
             TextError::NoText,
@@ -549,53 +679,86 @@ mod tests {
             TextError::TooComplex,
         ] {
             let mut wire = Vec::new();
-            write_response(&mut wire, &Err(e), Duration::ZERO).unwrap();
-            assert_eq!(read_response(&mut wire.as_slice()).unwrap().0, Err(e));
+            write_response(&mut wire, 1, &Err(e), Duration::ZERO).unwrap();
+            assert_eq!(read_response(&mut wire.as_slice()).unwrap().1, Err(e));
         }
         let mut wire = Vec::new();
-        write_request(&mut wire, 7, Some(b"%PDF"), &["pw"]).unwrap();
-        let r = read_request(&mut wire.as_slice()).unwrap();
+        write_request(
+            &mut wire,
+            7,
+            3,
+            Some(b"%PDF"),
+            &[Zeroizing::new("pw".into())],
+        )
+        .unwrap();
+        let mut held = None;
+        let r = read_request(&mut wire.as_slice(), &mut held).unwrap();
         assert_eq!(
-            (r.page, r.bytes.as_deref(), r.passwords.as_slice()),
-            (7, Some(&b"%PDF"[..]), &["pw".to_owned()][..])
+            (r.id, r.page, held.as_deref().map(Vec::as_slice)),
+            (7, 3, Some(&b"%PDF"[..]))
         );
+        assert_eq!(r.passwords[0].as_str(), "pw");
     }
 
-    /// A response that lies about its sizes is refused before anything is reserved for it.
+    /// A response that lies about its sizes is refused before anything is reserved for it, and
+    /// one with a box off the page or an unknown status is refused too.
     #[test]
     fn a_lying_frame_is_refused() {
         let mut wire = Vec::new();
-        put_u32(&mut wire, MAGIC).unwrap();
-        put_u64(&mut wire, 0).unwrap();
+        put_u32(&mut wire, MAGIC);
+        put_u32(&mut wire, 0);
+        put_u64(&mut wire, 0);
         wire.push(0);
         wire.extend(1.0f32.to_le_bytes());
-        put_u32(&mut wire, u32::MAX).unwrap();
+        put_u32(&mut wire, u32::MAX);
+        assert!(read_response(&mut wire.as_slice()).is_err());
+
+        let mut bad_box = layer();
+        bad_box.boxes[0] = Some([0.5, 0.9, 0.6, 0.1]);
+        let mut wire = Vec::new();
+        write_response(&mut wire, 0, &Ok(bad_box), Duration::ZERO).unwrap();
+        assert!(read_response(&mut wire.as_slice()).is_err());
+
+        let mut wire = Vec::new();
+        put_u32(&mut wire, MAGIC);
+        put_u32(&mut wire, 0);
+        put_u64(&mut wire, 0);
+        wire.push(42);
         assert!(read_response(&mut wire.as_slice()).is_err());
     }
 
-    /// The serving loop, end to end over in-memory pipes.
+    /// The serving loop, end to end over in-memory pipes: a document held for later pages, and
+    /// replaced by the next one sent.
     #[test]
     fn serve_reads_pages_of_the_document_it_was_sent() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text");
         let pdf = std::fs::read(dir.join("two-columns.pdf")).unwrap();
+        let other = std::fs::read(dir.join("one-space.pdf")).unwrap();
         let mut input = Vec::new();
-        write_request(&mut input, 0, Some(&pdf), &[]).unwrap();
-        write_request(&mut input, 0, None, &[]).unwrap();
-        write_request(&mut input, 5, None, &[]).unwrap();
+        write_request(&mut input, 1, 0, Some(&pdf), &[]).unwrap();
+        write_request(&mut input, 2, 0, None, &[]).unwrap();
+        write_request(&mut input, 3, 5, None, &[]).unwrap();
+        write_request(&mut input, 4, 0, Some(&other), &[]).unwrap();
         let mut output = Vec::new();
         serve(input.as_slice(), &mut output).unwrap();
         let mut r = output.as_slice();
-        let first = read_response(&mut r).unwrap().0.unwrap();
-        assert!(first.text.starts_with("Left one"));
+        let (id, first, _) = read_response(&mut r).unwrap();
+        let first = first.unwrap();
+        assert!(id == 1 && first.text.starts_with("Left one"));
         assert_eq!(
-            read_response(&mut r).unwrap().0.unwrap(),
+            read_response(&mut r).unwrap().1.unwrap(),
             first,
             "the held document"
         );
         assert_eq!(
-            read_response(&mut r).unwrap().0,
+            read_response(&mut r).unwrap().1,
             Err(TextError::NoText),
             "no such page"
+        );
+        assert_eq!(
+            read_response(&mut r).unwrap().1.unwrap().text,
+            "Test document",
+            "replaced"
         );
     }
 }

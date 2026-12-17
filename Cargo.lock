@@ -4993,6 +4993,7 @@ dependencies = [
  "unicode-segmentation",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "zeroize",
  "zip 9.8.2",
  "zune-jpeg 0.4.21",
 ]

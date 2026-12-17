@@ -11,6 +11,9 @@ use crate::guard;
 use crate::object::{Dictionary, Object};
 use crate::truetype::TrueType;
 
+/// The longest font name kept (Blaze patch).
+const MAX_FONT_NAME: usize = 256;
+
 /// One code out of a shown string.
 #[derive(Debug, Clone)]
 pub(crate) struct Glyph {
@@ -64,7 +67,13 @@ pub(crate) struct Font {
 impl Font {
     pub fn load(doc: &Document, dict: &Dictionary) -> Self {
         let subtype = dict.name(b"Subtype").unwrap_or(b"Type1").to_vec();
-        let base = doc.dict_get(dict, b"BaseFont").as_name().map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+        // A font name is a few dozen characters; a longer one is hostile, and each font keeps its
+        // own (Blaze patch).
+        let base = doc
+            .dict_get(dict, b"BaseFont")
+            .as_name()
+            .map(|n| String::from_utf8_lossy(&n[..n.len().min(MAX_FONT_NAME)]).into_owned())
+            .unwrap_or_default();
         let to_unicode = match doc.dict_get(dict, b"ToUnicode") {
             Object::Stream(s) => Some(CMap::parse(&doc.decode_stream(&s))),
             _ => None,
@@ -148,6 +157,12 @@ impl Font {
             }
         }
 
+        // The names and text the encoding gave each code are kept with the font (Blaze patch).
+        let kept: usize = names.iter().chain(text.iter()).flatten().map(String::len).sum();
+        if !guard::charge(kept as u64, 1) {
+            return Self::empty(base, to_unicode);
+        }
+
         let program = descriptor.and_then(|d| embedded_truetype(doc, d));
 
         // Widths: the dictionary, else the Core 14 metrics by glyph name, else MissingWidth.
@@ -222,6 +237,24 @@ impl Font {
         }
     }
 
+    /// A font that maps nothing: what a load the meter refused leaves.
+    fn empty(base: String, to_unicode: Option<CMap>) -> Self {
+        Self {
+            shapes: encoding::substitute(&base),
+            name: base.into(),
+            kind: Kind::Simple {
+                text: Box::new(std::array::from_fn(|_| None)),
+                widths: Box::new([0.0; 256]),
+                boxes: Box::new([None; 256]),
+            },
+            to_unicode,
+            scale_x: 0.001,
+            scale_y: 0.001,
+            ascent: 750.0,
+            descent: -250.0,
+        }
+    }
+
     fn composite(doc: &Document, dict: &Dictionary, base: String, to_unicode: Option<CMap>) -> Self {
         let cmap = match doc.dict_get(dict, b"Encoding") {
             Object::Name(_) => CMap::identity(),
@@ -233,15 +266,20 @@ impl Font {
             descendant.as_array().and_then(|a| a.first()).map(|o| doc.resolve(o)).and_then(|o| o.as_dict().cloned()).unwrap_or_default();
         let default_width = doc.dict_get(&cid_font, b"DW").as_f64().unwrap_or(1000.0);
         let mut widths = HashMap::new();
-        if let Object::Array(w) = doc.dict_get(&cid_font, b"W") {
-            let items: Vec<Object> = w.iter().map(|o| doc.resolve(o)).collect();
+        if let Object::Array(items) = doc.dict_get(&cid_font, b"W") {
+            // Resolved one at a time as read, not all kept at once (Blaze patch: a /W of references
+            // to one large array held a copy per reference).
+            let item = |i: usize| items.get(i).map(|o| doc.resolve(o));
             let mut i = 0;
             while i < items.len() {
-                let Some(first) = items[i].as_i64() else {
+                if guard::stopped() {
+                    break;
+                }
+                let Some(first) = item(i).and_then(|o| o.as_i64()) else {
                     i += 1;
                     continue;
                 };
-                match items.get(i + 1) {
+                match item(i + 1).as_ref() {
                     Some(Object::Array(list)) => {
                         // Each width is a map entry (Blaze patch: charged, as ranges add up).
                         if !guard::charge_items(list.len(), 32) {
@@ -256,7 +294,7 @@ impl Font {
                     }
                     Some(last) if last.as_i64().is_some() => {
                         let last = last.as_i64().unwrap_or(first);
-                        let w = items.get(i + 2).and_then(Object::as_f64).unwrap_or(default_width);
+                        let w = item(i + 2).and_then(|o| o.as_f64()).unwrap_or(default_width);
                         if (0..=65_536).contains(&last.saturating_sub(first)) {
                             if !guard::charge_items((last - first + 1) as usize, 32) {
                                 break;
