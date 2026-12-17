@@ -19,6 +19,7 @@ impl AppCore {
     pub fn enter_empty_state(&mut self) {
         self.pending_delete = None;
         self.stop_playback(); // the deleted photo may have been playing (#37)
+        self.restore_pdf_pane();
         self.source = Arc::new(FsSource::new(Vec::new()));
         self.archive_scope = None; // the empty deck is not an archive
         self.playlist = Playlist::new(0, 0);
@@ -107,6 +108,8 @@ impl AppCore {
                               // A rebuild is a new deck: drop any archive scoping. The archive paths
                               // (`apply_archive`, `rescope_archive`) re-stamp it right after this call.
         self.archive_scope = None;
+        self.restore_pdf_pane();
+        self.archive_passwords.attach(source.as_ref());
         self.source = source;
         self.root = root;
         self.scan_root = scan_root;
@@ -328,6 +331,7 @@ impl AppCore {
                 self.archive_scope.is_some(),
             );
         }
+        self.archive_passwords.attach(source.as_ref());
         self.source = source;
         self.playlist.extend(new_len);
         self.request_prefetch();
@@ -642,6 +646,7 @@ mod tests {
             size: None,
             codec: "PNG",
             animated: None,
+            pages: None,
             recovered: None,
         });
         core.target_item = Some(0);

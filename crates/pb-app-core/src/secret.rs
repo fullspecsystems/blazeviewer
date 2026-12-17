@@ -28,7 +28,7 @@ impl SecretString {
         Self(s.into())
     }
 
-    /// The plaintext — only for handing to an archive decoder (which needs a real password to
+    /// The plaintext — only for handing to a document or archive decoder (which needs a real password to
     /// derive keys). Keep the borrow short; do not clone it into anything retained or logged.
     pub fn expose(&self) -> &str {
         &self.0
@@ -63,6 +63,45 @@ impl From<String> for SecretString {
 impl From<&str> for SecretString {
     fn from(s: &str) -> Self {
         Self(s.to_owned())
+    }
+}
+
+/// Successful PDF and archive passwords for one viewing session. Sources
+/// share this cache so clearing it also takes effect for queued decode jobs.
+#[derive(Debug, Default)]
+pub struct SessionPasswords(std::sync::Mutex<Vec<SecretString>>);
+
+impl SessionPasswords {
+    pub(crate) fn attach(self: &std::sync::Arc<Self>, source: &dyn pb_source::ItemSource) {
+        if let Some(slot) = source.document_passwords() {
+            let _ = slot.set(self.clone());
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<SecretString> {
+        self.0.lock().unwrap().clone()
+    }
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+    pub(crate) fn remember(&self, pw: &SecretString) {
+        if pw.is_empty() {
+            return;
+        }
+        let mut list = self.0.lock().unwrap();
+        list.retain(|p| p != pw);
+        list.insert(0, pw.clone());
+        list.truncate(crate::AppCore::MAX_ARCHIVE_PASSWORDS);
+    }
+}
+impl pb_source::DocumentPasswords for SessionPasswords {
+    fn try_each(&self, test: &mut dyn FnMut(&str) -> bool) {
+        // Never hold the lock over the native parser.
+        for pw in self.snapshot() {
+            if test(pw.expose()) {
+                break;
+            }
+        }
     }
 }
 

@@ -276,13 +276,36 @@ pub(crate) unsafe fn draw_cgimage_p3(img: CGImageRef) -> Option<(Vec<u8>, u32, u
     if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
         return None;
     }
+    // No CTM flip: `CGContextDrawImage` into a freshly-created `CGBitmapContext`
+    // already lands the image top-down (row 0 = top) in the buffer. (A flip here
+    // vertically mirrors the result — verified against Quick Look.) Rotation is
+    // applied separately via `kCGImagePropertyOrientation`.
+    let rect = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: CGSize {
+            width: w as f64,
+            height: h as f64,
+        },
+    };
+    let buf = draw_p3(w, h, 0, |ctx| CGContextDrawImage(ctx, rect, img))?;
+    Some((buf, w as u32, h as u32))
+}
+
+/// Top-down premultiplied RGBA8. Fill with zero for transparent images, 255 for paper.
+/// The draw callback must not retain the context or its backing pixels.
+pub(crate) unsafe fn draw_p3(
+    w: usize,
+    h: usize,
+    fill: u8,
+    draw: impl FnOnce(CGContextRef),
+) -> Option<Vec<u8>> {
     let stride = w.checked_mul(4)?;
     let len = stride.checked_mul(h)?;
     let space = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
     if space.is_null() {
         return None;
     }
-    let mut buf = vec![0u8; len];
+    let mut buf = vec![fill; len];
     let ctx = CGBitmapContextCreate(
         buf.as_mut_ptr() as *mut c_void,
         w,
@@ -296,20 +319,9 @@ pub(crate) unsafe fn draw_cgimage_p3(img: CGImageRef) -> Option<(Vec<u8>, u32, u
     if ctx.is_null() {
         return None;
     }
-    // No CTM flip: `CGContextDrawImage` into a freshly-created `CGBitmapContext`
-    // already lands the image top-down (row 0 = top) in the buffer. (A flip here
-    // vertically mirrors the result — verified against Quick Look.) Rotation is
-    // applied separately via `kCGImagePropertyOrientation`.
-    let rect = CGRect {
-        origin: CGPoint { x: 0.0, y: 0.0 },
-        size: CGSize {
-            width: w as f64,
-            height: h as f64,
-        },
-    };
-    CGContextDrawImage(ctx, rect, img);
+    draw(ctx);
     CGContextRelease(ctx);
-    Some((buf, w as u32, h as u32))
+    Some(buf)
 }
 
 /// Decode to **Display-P3 8-bit RGBA** (top-down), plus the source orientation.

@@ -4882,6 +4882,7 @@ dependencies = [
  "acadrust",
  "bytemuck",
  "cc",
+ "chrono",
  "fast_image_resize",
  "ffmpeg-next",
  "flate2",

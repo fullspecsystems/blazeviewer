@@ -9,6 +9,8 @@ description = "Image-decode abstraction for PhotoBlaze: decode-to-fit + preview-
 # the ImageDecoder seam; kamadak-exif reads orientation so photos display upright.
 # turbojpeg/dav1d/libheif/etc. slot in behind the same trait later.
 [dependencies]
+# PDF dates in the local time zone. Already in the workspace lockfile.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zune-jpeg = "0.4"
 kamadak-exif = "0.6"
 # The shared YUV matrix luma coefficients (task #130 Part B): the AVIF/dav1d `yuv.rs`
@@ -139,7 +141,7 @@ required-features = ["libheif"]
 # real producer; the reader's seek/attribute methods are cfg-gated on BOTH features).
 # Win32_Graphics_Direct3D + Direct3D11: the IMFDXGIDeviceManager for MF hardware video
 # decode (task 79.10 — the copybench spike, then the production producer).
-windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi"] }
+windows = { version = "0.62.2", features = ["Data_Pdf", "Storage_Streams", "Win32_System_WinRT_Pdf", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi"] }
 # The `#[implement]` COM machinery for the in-RAM read-only IStream (`mf_stream.rs`)
 # that feeds archived videos to Media Foundation without a file ever touching disk.
 windows-core = "0.62"

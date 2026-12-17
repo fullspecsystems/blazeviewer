@@ -68,6 +68,9 @@ impl AppCore {
     /// The pinned item's rebuild-stable identity: the full path where one exists,
     /// else the archive-entry name.
     pub(super) fn compare_identity(&self, item: usize) -> String {
+        if let (Some(page), Some(path)) = (self.source.page(item), self.source.container()) {
+            return format!("{}\0{page}", path.display());
+        }
         match self.source.path(item) {
             Some(p) => p.to_string_lossy().into_owned(),
             None => self.source.name(item).to_string(),
@@ -318,6 +321,7 @@ mod tests {
             size: None,
             codec: "PNG",
             animated: None,
+            pages: None,
             recovered: None,
         };
         let mut core = compare_core(3);
@@ -359,6 +363,7 @@ mod tests {
             size: None,
             codec: "PNG",
             animated: None,
+            pages: None,
             recovered: None,
         };
         let mut core = compare_core(3);

@@ -31,6 +31,7 @@ impl AppCore {
     /// "… n more" windowing markers page the list. See
     /// `.taskmaster/docs/folder-tree-plan.md`.
     pub fn toggle_folder_tree(&mut self) {
+        self.pdf_pane_restore = None; // An explicit choice inside a PDF wins on exit.
         if self.panels.reveal() {
             // ⇧F while Tab-hidden reveals first and only ever *shows* (the reveal
             // rule): the tree opens/re-draws and any hidden Inspector/Help panel

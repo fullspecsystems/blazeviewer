@@ -45,7 +45,11 @@ impl AppCore {
         );
         let frame = self.frame_target(item);
         let rotation = self.capture_rotation(item, &frame);
-        ((is_video || !frame.is_still()).then_some(frame), rotation)
+        (
+            (is_video || !frame.is_still() || pb_decode::pdf::is_pdf(self.source.name(item)))
+                .then_some(frame),
+            rotation,
+        )
     }
 
     /// [`export_cmd`](Self::export_cmd), writing `encoded` — the preview's file for exactly

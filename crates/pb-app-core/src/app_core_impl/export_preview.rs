@@ -606,6 +606,7 @@ mod tests {
                 size: None,
                 codec: "JPEG",
                 animated: None,
+                pages: None,
                 recovered: None,
             },
         );

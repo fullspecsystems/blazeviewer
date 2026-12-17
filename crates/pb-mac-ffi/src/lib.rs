@@ -786,8 +786,7 @@ impl AppCoreHandle {
 
     /// The cell's display filename (the basename of the item's name/path).
     fn thumb_name(&self, i: usize) -> String {
-        let name = self.core.source.name(i);
-        name.rsplit(['/', '\\']).next().unwrap_or(name).to_string()
+        self.core.thumbnail_name(i)
     }
 
     /// Whether the cell is an archive **door** — typed off the path, no I/O (task #105).

@@ -156,7 +156,8 @@ impl AppCore {
             // Gate on `show_archives`: with archives hidden the door isn't in the scan, and the
             // streaming scanner would wait for that unreachable target before showing anything
             // (Codex review) — so fall back to the first item there.
-            let at = (self.archive_scope.is_some() && self.settings.show_archives)
+            let at = (self.source.page(0).is_some()
+                || (self.archive_scope.is_some() && self.settings.show_archives))
                 .then(|| self.root.clone());
             self.open_dir_at(par.clone(), at); // clears climb_anchor (via open_plan)…
             self.climb_anchor = Some(par); // …then remembers this rung for the next ⌘↑.

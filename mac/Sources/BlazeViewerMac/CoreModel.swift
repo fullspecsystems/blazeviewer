@@ -164,6 +164,7 @@ final class CoreModel {
     /// The failure is only information (#171): a valid file with nothing to show, such as an
     /// OpenSCAD file of values for other designs. The placeholder reads as a note then.
     private(set) var decodeIsInfo = false
+    private(set) var pdfLocked = false
     var decodeFailed: Bool { !decodeError.isEmpty }
 
     // MARK: - Native rich panels (task #54, mac-first) — the first is Help
@@ -2374,13 +2375,15 @@ final class CoreModel {
         // the decode pool on no marker). Compare-then-assign so an unchanged state doesn't
         // re-render at 120 Hz.
         let decodeErr = core.current_decode_error().toString()
-        if decodeErr != decodeError {
-            let name = decodeErr.isEmpty ? "" : core.current_file_name().toString()
+        let name = decodeErr.isEmpty ? "" : core.current_file_name().toString()
+        let locked = !decodeErr.isEmpty && phKind == 3
+        if decodeErr != decodeError || name != decodeErrorName || locked != pdfLocked {
             let info = !decodeErr.isEmpty && core.current_nothing_to_show()
             withAnimation(Layout.chromeFade) {
                 decodeError = decodeErr
                 decodeErrorName = name
                 decodeIsInfo = info
+                pdfLocked = locked
             }
         }
         // Keep the toolbar's Play-Animation button in step with motion state the discrete
@@ -3009,7 +3012,7 @@ final class CoreModel {
                 "stl", "obj", "3mf", "step", "stp", "scad",
                 // 2D CAD drawings (#169). `dxf` resolves to LibreOffice's UTI where it's
                 // installed, else to our imported one; `dwg` to our imported one.
-                "dxf", "dwg",
+                "dxf", "dwg", "pdf",
                 // Archives (#30 zip/7z, #102 tar family). The panel matches on the
                 // FINAL extension, so `.tar.gz` needs the bare `gz` entry; a picked
                 // bare `photo.jpg.gz` is refused cleanly by the classifier. UTTypes

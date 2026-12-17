@@ -59,7 +59,10 @@ impl AppCore {
     /// The cache key for the frame of `item` on screen now (see [`FrameKey`]).
     pub(crate) fn frame_key(&self, item: usize) -> FrameKey {
         match self.frame_pos(item) {
-            FramePos::Still => FrameKey::Still,
+            FramePos::Still => self
+                .source
+                .page(item)
+                .map_or(FrameKey::Still, FrameKey::Page),
             FramePos::Video(at) | FramePos::Live(at) => FrameKey::Video {
                 millis: at.as_millis() as u64,
             },
@@ -94,7 +97,10 @@ impl AppCore {
     /// [`frame_key`](Self::frame_key).
     pub(crate) fn frame_target(&mut self, item: usize) -> FrameSource {
         match self.frame_pos(item) {
-            FramePos::Still => FrameSource::Still,
+            FramePos::Still => self
+                .source
+                .page(item)
+                .map_or(FrameSource::Still, FrameSource::Page),
             FramePos::Video(at) => FrameSource::Video {
                 input: self
                     .video

@@ -204,6 +204,7 @@ fn cut_selection(
             color: src.color,
             peak: src.peak,
             animated: None,
+            pages: None,
             recovered: None,
         })
     };
@@ -333,6 +334,7 @@ pub fn decode_video_poster_replay(
                 color: info.color,
                 peak: 1.0,
                 animated: None,
+                pages: None,
                 recovered: None,
             };
             let choice = crate::PosterChoice {
@@ -764,6 +766,7 @@ unsafe fn poster_inner(
             color: info.color,
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         },
         choice,

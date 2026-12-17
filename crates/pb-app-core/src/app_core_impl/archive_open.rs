@@ -29,6 +29,7 @@ impl AppCore {
     ) -> crate::archive_open::ArchiveOutcome {
         use crate::archive_open::ArchiveOutcome;
 
+        let pdf = crate::pdf::is_path(&path);
         let kind = pb_source::archive_kind(&path).unwrap_or(pb_source::ArchiveKind::Zip);
         // Auto-try cached session passwords (MRU-first) only on an INITIAL open, so a
         // same-password folder asks once (session-archive-password-cache).
@@ -50,7 +51,7 @@ impl AppCore {
         // A wrong-password ZIP attempt decrypts the whole first entry, so it must go
         // off-thread; an empty cache with no user password is the synchronous fast path.
         let will_autotry = password.is_none() && !cached.is_empty();
-        if !kind.background_open() && !will_autotry {
+        if !pdf && !kind.background_open() && !will_autotry {
             let pw = password.as_ref().map(|p| p.expose().to_owned());
             let result =
                 crate::scan::load_archive(&path, kind, pw, &pb_source::OpenProgress::new());
@@ -65,22 +66,26 @@ impl AppCore {
         let worker_path = path.clone();
         let worker_progress = progress.clone();
         std::thread::spawn(move || {
-            let out = match password {
-                Some(pw) => (
-                    crate::scan::load_archive(
+            let out = if pdf {
+                crate::pdf::open(&worker_path, password.as_ref(), &cached, &worker_progress)
+            } else {
+                match password {
+                    Some(pw) => (
+                        crate::scan::load_archive(
+                            &worker_path,
+                            kind,
+                            Some(pw.expose().to_owned()),
+                            &worker_progress,
+                        ),
+                        None,
+                    ),
+                    None => crate::scan::load_archive_with_cache(
                         &worker_path,
                         kind,
-                        Some(pw.expose().to_owned()),
+                        &cached,
                         &worker_progress,
                     ),
-                    None,
-                ),
-                None => crate::scan::load_archive_with_cache(
-                    &worker_path,
-                    kind,
-                    &cached,
-                    &worker_progress,
-                ),
+                }
             };
             let _ = tx.send((wire_gen, out));
         });
@@ -176,14 +181,25 @@ impl AppCore {
         // gated on the open having actually produced decrypted bytes. See the reasoning there:
         // cancelling is about the wait, not the password.
         if matches!(outcome, Ok(_) | Err(ArchiveOpenError::Empty)) {
-            if let Some(pw) = attempted.as_ref().or(winner.as_ref()) {
+            // A PDF worker reports only a verified password. Opening an
+            // unencrypted document proves nothing about any supplied password.
+            let proven = if crate::pdf::is_path(&path) {
+                winner.as_ref()
+            } else {
+                attempted.as_ref().or(winner.as_ref())
+            };
+            if let Some(pw) = proven {
                 self.remember_archive_password(pw);
             }
         }
         match outcome {
             Ok(resolved) if !resolved.source.is_empty() => {
                 self.password_archive = None;
-                self.handle(contract::CoreEvent::ArchiveResolved(resolved));
+                if resolved.source.page(0).is_some() {
+                    self.install_pdf(resolved);
+                } else {
+                    self.handle(contract::CoreEvent::ArchiveResolved(resolved));
+                }
                 ArchiveOutcome::Opened
             }
             Ok(_) => {
@@ -236,7 +252,7 @@ impl AppCore {
             // That direction is chosen: a wrong password in the MRU is auto-tried against every
             // later archive, and a wrong-password ZIP attempt decrypts that archive's entire
             // first entry — up to ~1 GiB — to discover it was wrong.
-            if load.progress.done() > 0 {
+            if !crate::pdf::is_path(&load.path) && load.progress.done() > 0 {
                 if let Some(pw) = load.attempted_password.as_ref() {
                     self.remember_archive_password(pw);
                 }
@@ -571,7 +587,7 @@ mod tests {
         let outcome = core.poll_archive_load();
 
         assert_eq!(
-            core.archive_passwords.len(),
+            core.archive_passwords_snapshot().len(),
             1,
             "promoted exactly once, not per poll"
         );
@@ -593,7 +609,7 @@ mod tests {
 
         assert!(matches!(core.poll_archive_load(), ArchiveOutcome::Pending));
         assert!(
-            core.archive_passwords.is_empty(),
+            core.archive_passwords_snapshot().is_empty(),
             "a stale result must not promote anything either"
         );
     }
@@ -716,7 +732,7 @@ mod tests {
         core.cancel_archive_load();
 
         assert_eq!(
-            core.archive_passwords.len(),
+            core.archive_passwords_snapshot().len(),
             1,
             "a password that demonstrably decrypted something is worth keeping"
         );
@@ -735,7 +751,7 @@ mod tests {
         core.cancel_archive_load();
 
         assert!(
-            core.archive_passwords.is_empty(),
+            core.archive_passwords_snapshot().is_empty(),
             "nothing decrypted yet - unproven, so it must not poison the auto-try cache"
         );
     }
@@ -751,7 +767,7 @@ mod tests {
             .unwrap();
         core.poll_archive_load();
         assert_eq!(
-            core.archive_passwords.len(),
+            core.archive_passwords_snapshot().len(),
             1,
             "an archive that opened at all proves its password"
         );

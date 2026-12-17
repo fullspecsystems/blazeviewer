@@ -35,12 +35,19 @@ pub enum FrameKey {
     /// The item's still (a photo; a video's poster; a Live Photo's still).
     #[default]
     Still,
+    Page(u32),
     /// A video or Live Photo motion frame, by playback time (ms).
-    Video { millis: u64 },
+    Video {
+        millis: u64,
+    },
     /// An animation frame, by index.
-    Animation { index: usize },
+    Animation {
+        index: usize,
+    },
     /// A turned 3D model's view, by camera: any turn, zoom or pan is a new view.
-    View { id: u64 },
+    View {
+        id: u64,
+    },
 }
 
 /// The frame a command acts on, frozen when it runs — owned, so it travels to a worker.
@@ -48,6 +55,7 @@ pub enum FrameKey {
 pub enum FrameSource {
     /// The item's still: a photo, a video's poster, a Live Photo's still.
     Still,
+    Page(u32),
     /// A video at `at` on its playback timeline. `input` is the session's exact input when
     /// it has one (archive bytes already in RAM); otherwise it is resolved from the item.
     Video {
@@ -82,6 +90,7 @@ impl FrameSource {
     pub fn key(&self) -> FrameKey {
         match self {
             FrameSource::Still => FrameKey::Still,
+            FrameSource::Page(i) => FrameKey::Page(*i),
             FrameSource::Video { at, .. } | FrameSource::LiveMotion { at, .. } => FrameKey::Video {
                 millis: at.as_millis() as u64,
             },
@@ -114,6 +123,7 @@ impl FrameSource {
     pub fn name_suffix(&self) -> String {
         match self {
             FrameSource::Still => String::new(),
+            FrameSource::Page(i) => format!("-page{}", i + 1),
             FrameSource::Video { at, .. } | FrameSource::LiveMotion { at, .. } => {
                 let s = at.as_secs();
                 format!("-{}h{:02}m{:02}s", s / 3600, (s / 60) % 60, s % 60)
@@ -156,7 +166,7 @@ pub fn capture(
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
     match frame {
-        FrameSource::Still => still(source, item, cancel),
+        FrameSource::Still | FrameSource::Page(_) => still(source, item, cancel),
         FrameSource::Video { input, at } => {
             let input = match input {
                 Some(i) => i.clone(),
@@ -331,6 +341,7 @@ pub fn rgba8_image(
         color,
         peak: 1.0,
         animated: None,
+        pages: None,
         recovered: None,
     }
 }

@@ -91,6 +91,7 @@ pub fn display_from_export_image(img: &pb_encode::ExportImage) -> DecodedImage {
         color,
         peak: 1.0,
         animated: None,
+        pages: None,
         recovered: None,
     }
 }
@@ -152,6 +153,9 @@ fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDe
     if crate::raw::is_raw_extension(&ext) {
         let img = crate::RawPreviewDecoder.decode(&full_res(bytes))?;
         return Ok(from_decoded(img, "raw"));
+    }
+    if ext == "pdf" {
+        return Ok(from_decoded(crate::pdf::decode(bytes, None)?, "pdf"));
     }
     if matches!(ext.as_str(), "svg" | "svgz") {
         let img = crate::SvgDecoder.decode(&full_res(bytes))?;

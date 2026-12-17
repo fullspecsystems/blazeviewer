@@ -284,7 +284,8 @@ struct ContentView: View {
                         reason: model.decodeError,
                         isInfo: model.decodeIsInfo,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
-                        opacity: model.panelOpacity
+                        opacity: model.panelOpacity,
+                        unlock: model.pdfLocked ? { model.triggerPlay() } : nil
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .transition(.opacity)

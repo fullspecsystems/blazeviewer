@@ -28,6 +28,8 @@ pub struct PhotoMeta {
     /// sequence on macOS), which kind — so the viewer can offer on-demand playback
     /// (the ▶ P hint, task #37). `None` for a still. Sniffed during decode.
     pub animated: Option<AnimationKind>,
+    /// Page count of a PDF, carried from the decoder so the HUD never reads the document.
+    pub pages: Option<u32>,
     /// `Some(reason)` when this image was **malformed but recovered** by the decode
     /// ladder (task #127) — e.g. a JPEG a strict decoder rejects that lenient/OS-codec
     /// rungs salvage. Surfaced as a notice in the details/info panel so a user digging

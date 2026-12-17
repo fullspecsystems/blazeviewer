@@ -899,7 +899,7 @@ pub fn resolve_playlist(source: &Source, cursor: &open::Cursor, show_archives: b
 }
 
 #[cfg(test)]
-mod archive_video_tests {
+pub(crate) mod archive_video_tests {
     use super::*;
     use std::io::Write;
 
@@ -923,7 +923,11 @@ mod archive_video_tests {
     /// An AES-256-encrypted ZIP for the password-cache tests. The central directory (names) is
     /// readable without the password, so `load_archive(None)` sees the encrypted entries and
     /// returns `PasswordRequired`; the right password decrypts.
-    fn write_encrypted_zip(tag: &str, password: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    pub(crate) fn write_encrypted_zip(
+        tag: &str,
+        password: &str,
+        files: &[(&str, &[u8])],
+    ) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "pb_scan_enc_{tag}_{}_{}.zip",
             std::process::id(),
@@ -1048,7 +1052,11 @@ mod archive_video_tests {
         for ext in ["jpg", "PNG", "mp4", "MOV", "mkv", "webm"] {
             assert!(is_supported_archive_entry(ext), "{ext} must be indexable");
         }
-        for ext in ["txt", "exe", "pdf", ""] {
+        assert_eq!(
+            is_supported_archive_entry("PDF"),
+            cfg!(any(target_os = "macos", windows))
+        );
+        for ext in ["txt", "exe", ""] {
             assert!(!is_supported_archive_entry(ext), "{ext} must be excluded");
         }
     }

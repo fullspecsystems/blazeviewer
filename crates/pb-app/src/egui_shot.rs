@@ -309,6 +309,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         info: None,
         scan: None,
         welcome: None,
+        locked_pdf: None,
         play_hint: None,
         door: None,
         dark,
@@ -514,6 +515,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 file_key: "O".into(),
                 folder_key: "\u{21e7}O".into(),
             }),
+            locked_pdf: None,
             play_hint: None,
             door: None,
             dark,
@@ -738,6 +740,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             info: None,
             scan: None,
             welcome: None,
+            locked_pdf: None,
             play_hint: None,
             door: Some(pb_app_core::app_core::DoorCard {
                 name: if mode == "long" {
@@ -785,6 +788,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         }),
         welcome: None,
         // The play hint (bottom-center) — previews its spacing above the info line.
+        locked_pdf: None,
         play_hint: (!tree_only).then(|| panels_ui::PlayHintFrame {
             kind: 1,
             shortcut: "P".into(),

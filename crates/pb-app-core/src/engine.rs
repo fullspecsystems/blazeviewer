@@ -544,6 +544,7 @@ pub fn meta_for(
         size: source.size_hint(item),
         codec: img.codec,
         animated: img.animated,
+        pages: img.pages,
         recovered: img.recovered.clone(),
     }
 }
@@ -675,7 +676,7 @@ pub fn decode_item_for(
             }
         }
     }
-    if purpose == crate::decode_pool::Purpose::Thumb {
+    if purpose == crate::decode_pool::Purpose::Thumb && !pb_decode::pdf::is_pdf(source.name(item)) {
         // Videos poster through the normal routing below (already thumb-friendly);
         // for images, a cheap embedded EXIF thumbnail beats any full decode.
         //
@@ -860,6 +861,13 @@ pub fn decode_item_cancellable(
         // A new kind gets a compile error here rather than a silent full read.
         crate::video::LibraryItemKind::Image => {}
     }
+    if pb_decode::pdf::is_pdf(source.name(item)) {
+        let doc = crate::pdf::document(source, item)?;
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(DecodeError::Corrupt("PDF decode cancelled".into()));
+        }
+        return doc.decode(source.page(item).unwrap_or(0), fit);
+    }
     // PB_PERF (#106.2): split the two costs a decode actually pays — reading the encoded
     // bytes (for a ZIP over SMB, a fresh 39 MB network read; the byte cache (#106.1) will
     // target exactly this) versus decoding them. The 7 s first-photo is one of these; this
@@ -910,6 +918,7 @@ pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImag
         color: pb_decode::ColorTransform::srgb(),
         peak: 1.0,
         animated: None,
+        pages: None,
         recovered: None,
     }
 }
@@ -1088,6 +1097,7 @@ pub fn archive_placeholder(kind: pb_source::ArchiveKind) -> DecodedImage {
         color: pb_decode::ColorTransform::srgb(),
         peak: 1.0,
         animated: None,
+        pages: None,
         recovered: None,
     }
 }
@@ -1448,6 +1458,13 @@ pub fn rotate_rgba8(pixels: &[u8], w: u32, h: u32, rot: Rotation) -> (Vec<u8>, u
     all(unix, not(target_os = "macos"), feature = "livephoto")
 ))]
 pub fn companion_motion(still: &Path) -> Option<PathBuf> {
+    // A same-stem movie is unrelated to a PDF. Avoid probing sibling files on dwell.
+    if still
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    {
+        return None;
+    }
     let dir = still.parent()?;
     let stem = still.file_stem()?;
     for ext in ["mov", "MOV", "qt", "QT"] {
@@ -1853,6 +1870,7 @@ mod tests {
         let motion = dir.join("IMG_1.mov");
         fs::write(&still, b"still").expect("seed");
         fs::write(&motion, b"motion").expect("seed");
+        assert!(companion_motion(&dir.join("IMG_1.pdf")).is_none());
         // A still with no companion motion clip pairs to nothing.
         let solo = dir.join("IMG_2.jpg");
         fs::write(&solo, b"solo").expect("seed");

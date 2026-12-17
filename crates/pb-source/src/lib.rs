@@ -83,6 +83,26 @@ pub use tar_source::TarSource;
 /// [`bytes`]: ItemSource::bytes
 /// [`path`]: ItemSource::path
 pub trait ItemSource: Send + Sync {
+    /// Zero-based page for a paged deck. A document in a folder has no selected page.
+    fn page(&self, _i: usize) -> Option<u32> {
+        None
+    }
+
+    /// Optional printed label, distinct from the physical page number.
+    fn page_label(&self, _i: usize) -> Option<String> {
+        None
+    }
+
+    /// A book can share one encoded buffer across the entire decode pool.
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        self.bytes(i).map(Arc::new)
+    }
+
+    /// Session-only document unlocks, attached when a disk deck is installed.
+    fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
+        None
+    }
+
     /// Number of items (images and videos) in this source.
     fn len(&self) -> usize;
 
@@ -193,6 +213,7 @@ pub trait ItemSource: Send + Sync {
 /// A plain filesystem listing — today's behavior behind the seam. Holds the
 /// already-scanned, already-ordered image paths; `bytes` is a `std::fs::read`.
 pub struct FsSource {
+    passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
     paths: Vec<PathBuf>,
     names: Vec<String>,
     /// Byte size, resolved at construction for **archives only** — see
@@ -223,6 +244,7 @@ impl FsSource {
             })
             .collect();
         Self {
+            passwords: Default::default(),
             paths,
             names,
             sizes,
@@ -230,7 +252,15 @@ impl FsSource {
     }
 }
 
+/// A worker can try a cached secret without storing plaintext on the source.
+pub trait DocumentPasswords: Send + Sync {
+    fn try_each(&self, test: &mut dyn FnMut(&str) -> bool);
+}
+
 impl ItemSource for FsSource {
+    fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
     fn len(&self) -> usize {
         self.paths.len()
     }

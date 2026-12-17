@@ -140,6 +140,7 @@ impl AppCore {
                 "Live Photo frame at {}",
                 clock_label(millis / 1000)
             )),
+            (_, FrameKey::Page(index)) => Some(format!("Page {}", index + 1)),
             (_, FrameKey::Animation { index }) => Some(format!("Frame {}", index + 1)),
             _ => None,
         };
@@ -419,6 +420,7 @@ mod tests {
                 size: None,
                 codec: "JPEG",
                 animated: None,
+                pages: None,
                 recovered: None,
             },
         );

@@ -1510,7 +1510,7 @@
         "id": 180,
         "title": "PDF: show PDF pages as pictures (Mac first, then Windows)",
         "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The operating system draws the page (Core Graphics on macOS, Windows.Data.Pdf on Windows) behind a small per-OS backend under a shared pb-decode/src/pdf core. Not a PDF reader: no text selection, search, forms or annotations. Plan: .taskmaster/docs/pdf-plan.md. Linux is pending a renderer choice.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
@@ -1518,37 +1518,37 @@
             "id": 1,
             "title": "Mac: PDFs show in the folder as their first page, with sharp zoom and the page count",
             "description": "Plan phase 1: pdf/mod.rs + pdf/cg.rs, routing, is_supported_extension (macOS) + is_vector_extension, VectorPicture Pdf kind, white paper, CropBox + /Rotate, page count on the info line (D9) and the Pages / Page size Details rows, locked PDFs as a note, Open panel + Alternate document type, tests with generated fixtures, the no-trace case, corpus timings (p50/p95/p99), the annotations check.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 2,
             "title": "Mac: P opens a PDF like an archive, with the Thumbnails pane on its pages",
-            "description": "Plan phase 2: the cue (pill or door card, decided with the owner on screen), entering through open_plan, a page source with ItemSource::page(i), the Thumbnails pane opening on entry and restored on Alt+Up, Page N of M on the info line. PDFs inside archives stay page 1 only.",
-            "status": "pending"
+            "description": "Plan phase 2: a fading Open pill, entering through open_plan, a page source with ItemSource::page(i), the Thumbnails pane opening on entry and restored on Alt+Up, Page N of M on the info line. PDFs inside archives stay page 1 only.",
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Mac: the Details panel Document section",
             "description": "Plan phase 3 / D10: title, author, subject, keywords, dates, Created with, PDF producer, version, security, Contains (bookmarks, form fields, attachments, JavaScript, comments), page labels, named page sizes; read on the off-thread Details probe; text capped and cleaned.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 4,
             "title": "Mac: password-protected PDFs",
-            "description": "Plan phase 4: reuse the archive Password dialog and the session password cache; ask only on an explicit action, never while blazing.",
-            "status": "pending"
+            "description": "Plan phase 4: reuse the archive Password dialog and share its in-memory password cache in both directions; ask only on an explicit action, never while blazing.",
+            "status": "done"
           },
           {
             "id": 5,
             "title": "Windows: the Windows.Data.Pdf backend",
             "description": "Plan phase W: pdf/winrt.rs implementing the PdfDoc contract, plus is_supported_extension (windows), IMAGE_FILTER_EXTS and Open-with only in default_app.rs. Windows.Data.Pdf has no document metadata: measure lopdf for the Details section. Build and check on the Windows box.",
-            "status": "pending"
+            "status": "review"
           },
           {
             "id": 6,
             "title": "Linux: choose a PDF renderer",
             "description": "PDFium (BSD-3, pdfium-render) or a pure-Rust renderer if one has matured. Never poppler (GPL) or MuPDF (AGPL). Until then Linux scans keep skipping PDFs.",
-            "status": "pending"
+            "status": "deferred"
           }
         ]
       }

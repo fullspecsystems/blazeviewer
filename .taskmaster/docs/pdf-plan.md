@@ -22,10 +22,8 @@ Blaze shows a PDF's pages as **pictures**. It is not a PDF reader.
 - **Out:** text selection, search, links, form filling, annotation editing, outlines as
   navigation, printing, PDF JavaScript. Preview, Acrobat and the browser do those.
 
-Today PDFs are invisible. `pb_decode::is_supported_extension` doesn't list `pdf`, so the scanner
-skips them, and two tests say so on purpose: `the_archive_predicate_unions_images_and_video_containers`
-(`pb-app-core/src/scan.rs`) and `vector_extensions_are_svg_and_dxf` (`pb-decode/src/vector.rs`).
-Both flip in phase 1.
+The implementation and verification record is in [Handoff](#handoff). The phases below
+describe the original sequence. The Windows drawing path changed during native testing.
 
 ## Decisions
 
@@ -135,7 +133,7 @@ the Details), flip the cfg".
 
 ### D6. Bytes in RAM, nothing on disk
 
-The document is opened from the bytes the decode path already holds (a `CFData` on macOS, an
+The document is opened from the bytes the decode path already holds (an Arc-backed `CGDataProvider` on macOS, an
 `InMemoryRandomAccessStream` on Windows), never from a temp file. Drawing a page runs no PDF
 JavaScript and follows no links. Document facts (titles, authors) live where EXIF does: in the
 RAM-only Details cache, read when the panel asks, never written anywhere.
@@ -212,8 +210,8 @@ and the document it belongs to.
 `Legal, 8.5 × 14 in`, `Tabloid, 11 × 17 in`, `A4, 210 × 297 mm`, A3, A5, B5, with `landscape`
 added when the page is wider than tall (a match within a couple of points, since producers round).
 Any other size shows both units: `5.5 × 8.5 in (140 × 216 mm)`. That avoids needing the user's
-locale in the core. If pages differ, add `(pages vary)` to the face's size. The check reads every
-page's box, so it runs on the Details worker, never the frame path.
+locale in the core. If pages differ, add `(pages vary)` to the face's size. The Details worker checks up to
+1,000 page boxes so that a pathological page tree cannot monopolize the probe.
 
 **`Contains`** comes from the document catalogue and costs little:
 
@@ -248,6 +246,23 @@ pictures.
 **Later, maybe — scanned pages.** When a page is one image filling the page, we could say so
 (`Scanned, 2550 × 3300 at 300 dpi`), and 1:1 could then mean the scan's own pixels. It needs the
 page's content stream walked (`CGPDFScanner`), so it's an idea for after phase 3, not a promise.
+
+## Implementation review, 2026-12-16
+
+- Export has a separate dispatcher. Pass the page index to export and its preview,
+  thumbnails, zoom and the main image decoder. Keep the document name intact and
+  distinguish pages in item identities. A page has no writable file path.
+- Start the off-thread Details probe in phase 1. Skip the synchronous startup,
+  resize and archive-first-paint decode for PDFs. Dropping a superseded Details
+  probe must let the old item request its facts again.
+- Validate box arithmetic and limit output pixels before allocation, including
+  no-fit exports. Intersect CropBox with MediaBox. Test offset crops and the
+  position of ink after all four rotations, including in zoomed regions.
+- The page source can share immutable encoded bytes across workers. Each worker
+  owns its own native document. No cross-thread sharing of Core Graphics handles.
+- On returning from a PDF, anchor on its filename even when Show Archives is off.
+  Only successful opens should change the pane. One-page locked documents should
+  unlock in place. No prompt on a scan, a failed decode or a prefetch.
 
 ## Phases
 
@@ -333,11 +348,11 @@ what real producers write.
 
 ### Phase 4 — Mac: password-protected PDFs
 
-Reuse the archive password flow: the Password dialog, and the session password cache
-(`AppCore::archive_passwords`: `SecretString`s, zeroized at teardown, never written to disk), tried
-automatically so a folder of statements with the same password asks once. Ask only on an explicit
-action (`P`, or a click on the note), never while blazing. Prefetch may use a cached password but
-never prompts. Once unlocked, the face, count and Details fill in as for any PDF.
+Reuse the archive Password dialog and one session cache shared by PDFs and archives.
+Keep up to eight successful `SecretString`s, most recent first, zeroized at teardown and
+never written to disk. A folder of statements with the same password should ask once.
+Only prompt on an explicit action (`P` or a click on the note). Prefetch may use
+a cached password but never prompts. Once unlocked, the face, count and Details fill in as for any PDF.
 
 ### Phase W — Windows
 
@@ -373,36 +388,95 @@ chosen (D1).
 
 ## Handoff
 
-**Verified:** nothing has been built; this is a plan. The code facts it rests on were checked on
-2026-12-16 against `main`:
+### Implemented on 2026-12-16
 
-- Where `pdf` is excluded (the two tests above), and the routing in `decode_named_bytes`.
-- `is_supported_extension`, `VectorPicture` and its one consumer
-  (`pb-app-core/src/vector_detail.rs`), and `full_res_eligible`'s vector rule.
-- The scan predicates.
-- The info line (`info_line_parts` / `info_line_content`; an archive door's size already takes the
-  dimensions' slot).
-- The Details builder (`app_core_impl/meta.rs`, synchronous for stills) and the video probe
-  (`media_details.rs`).
-- The Thumbnails pane (the left pane's tab: `thumbs_visible`, `toggle_thumbnails`; not saved in
-  settings) and the warm-window thumb fill.
-- The Mac document types and Open panel list, the Windows picker list and `DRAWING_EXTS`, and that
-  the Quick Look types list has no PDF.
-- That there is no XMP reader in the tree.
+- Mac phases 1–4 and the Windows rendering and navigation paths are in the working tree.
+  Linux skips PDF files. The Quick Look extension leaves PDFs to macOS.
+- The cue is a fading **Open** pill over the first page of a multipage document.
+  The owner requested password reuse. PDFs and archives share the same eight-entry
+  session cache in both directions. Explicit password submissions only try the entered
+  password. A failed attempt never enters the cache. Successful unlocks
+  invalidate prefetched locked notes. Single-page PDFs unlock in the folder. Multipage
+  PDFs open on their pages. The viewer never prompts during prefetch.
+- A page deck shares its encoded buffer in RAM. The worker opens a native document
+  for each decode and the zoom worker retains one for the current page. A page has
+  no editable filesystem path. Export, Copy, Compare and thumbnails use the page
+  index. A PDF inside an archive only shows its first page.
+- File reads are capped at the source's 1 GiB entry limit, decks at 1,000,000 pages,
+  and fit rasters at 32 Mi pixels and 16,384 per side. The Details worker looks for
+  varied paper sizes and comments in the first 1,000 pages. Later differences may
+  be missed. XMP-only metadata remains outside the current reader.
+- A test page with an explicit appearance stream for both a filled widget and a
+  stamp rendered white in both places on Core Graphics. Use Preview to check forms
+  and markup. PDFKit is the next drawing option if those appearances are needed.
 
-**Not verified:**
-- Whether `CGContextDrawPDFPage` draws annotation appearances (phase 1, item 8).
-- The units of `Windows.Data.Pdf`'s page boxes (phase W).
-- Whether Core Graphics writes anything to disk while drawing (D6).
-- Whether `CGPDFDocumentGetNumberOfPages` answers for a locked document before it's unlocked. If
-  it doesn't, the info line's `Locked` covers it.
-- What `lopdf` would add to the Windows download.
+### Windows renderer and Details
 
-**Decisions / corrections:** D1–D10 above. Owner, 2026-12-16: Mac first; keep the Windows backend
-simple to add later; Linux pending; first page in the folder and `P` opens it like an archive,
-with the Thumbnails pane showing the pages; page count on the info line, front and centre.
+The WinRT stream renderer returned 720 × 432 pixels at a requested 400 × 240 on the
+test VM. A separate minimal reproducer also crashed at process exit in the Parallels
+graphics driver after a render. Loading a document or inspecting a page alone succeeded.
+The implemented backend uses `Windows.Data.Pdf` with an in-memory stream, then
+`IPdfRendererNative::RenderPageToSurface` on an exact-size D3D11 WARP surface. This
+removes the BMP encode/decode step. The renderer is created lazily per document and
+released before its apartment. Holding it in thread-local storage failed on thread exit.
+Native tests now pass through process shutdown. Page size and viewport coordinates
+are upright DIPs at 96 per inch, converted to and from 72-point paper units.
 
-**Cross-platform debt:** none yet. Phase 1 is Mac-only on purpose (`pdf` gated to macOS); when it
-lands, record here that Windows still skips PDFs until phase W.
+Windows shows page count, position and paper size. To estimate the cost of reading
+the Info dictionary, a standalone Windows ARM64 release probe read the fixture title
+with `lopdf` 0.48.0, default features off. Compared with a file-read-only executable
+built with the same release profile, this added 818,176 bytes to the executable and
+416,395 bytes to a compressed ZIP. This estimates the cost in isolation. Shared
+dependencies and installer compression would affect the actual download delta.
+No additional PDF parser ships. Full document fields and printed page labels on
+Windows would require a separate reader and parser fuzzing.
 
-**Claimed:** nobody.
+### Verification
+
+- Ran the Mac app in an isolated test bundle. Checked the folder face, page count,
+  Open pill, automatic Thumbnails pane, page turning, return to the original file,
+  Details, clicking the locked note, password prompt, single-page unlock, distinct
+  thumbnail names, automatic unlock of a prefetched neighbor, and its page 2 export
+  preview. Added regression tests for both directions of PDF and ZIP password reuse.
+- Native Mac and Windows 11 ARM64 tests cover offset CropBox, four rotations,
+  ink placement, zoom, paper, passwords, owner restrictions, invalid data,
+  archive faces, page identity, capture, pane restoration and asynchronous Details.
+  The no-trace test checks the directory listing, file contents and modification
+  time. The Mac decoder also rendered the full corpus under `sandbox-exec` denying
+  filesystem writes. Privileged `fs_usage` tracing was unavailable.
+- Built the native Windows 11 ARM64 shell. A headless egui test clicked Unlock PDF
+  and verified the same action as `P`. Registration tests checked the PDF ProgID and
+  picker entry. Cross-checked the Windows x64 shell with Clippy using temporary
+  pure-Rust dependency settings for the cross build. Also exercised the
+  backend-disabled configuration in a temporary Mac build. A native Linux run remains outstanding.
+- Still to verify interactively on Windows are Explorer Open With, the unlock
+  control and the Thumbnails pane. No default associations were changed.
+
+### Reproducing the measurements
+
+Run the generator on a Mac with a new destination, then point the ignored test
+at that directory on either platform.
+
+```sh
+swift scripts/pdf-test-corpus.swift target/pdf-corpus
+PB_PDF_CORPUS="$PWD/target/pdf-corpus" cargo test --release -p pb-decode --lib pdf_corpus -- --ignored --nocapture
+```
+
+The generated set has 20 text pages, 20 scan-like pages at 300 dpi and 20 pages
+with 10,000 vector ellipses each. This is synthetic coverage. No pinned real-world
+PDF corpus was configured. Each sample opens an in-memory document and draws one
+page. File access, GPU upload, presentation and keypress latency are outside the timer.
+
+| Host and fit | p50 ms | p95 ms | p99 ms |
+|---|---:|---:|---:|
+| Mac release, writes denied, 1024 × 1024 | 27.23 | 60.20 | 61.71 |
+| Mac release, writes denied, 3840 × 2160 | 38.79 | 85.70 | 87.39 |
+| Mac release, writes denied, 7680 × 3840 | 61.55 | 125.40 | 136.49 |
+| Windows 11 ARM64 VM, optimized test build, 1024 × 1024 | 74.08 | 173.43 | 188.62 |
+| Windows 11 ARM64 VM, optimized test build, 3840 × 2160 | 96.23 | 228.86 | 232.03 |
+| Windows 11 ARM64 VM, optimized test build, 7680 × 3840 | 125.45 | 302.55 | 323.57 |
+
+These builds and machines differ. Use the figures to compare sizes within each run.
+Even the 1024-pixel pass exceeded a frame at the median. Keep the single prefetched
+fit and existing thumbnail reuse for now. Measure end-to-end navigation over real
+documents before paying for a second render on every page.

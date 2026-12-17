@@ -29,6 +29,7 @@ impl AppCore {
     /// reveal them all. No-op when nothing is open (including the line). Toasts and
     /// hints stay their own ephemeral layer, untouched by `Tab`.
     pub fn toggle_panels(&mut self) {
+        self.pdf_pane_restore = None; // An explicit choice inside a PDF wins on exit.
         if !self
             .panels
             .toggle_hidden(self.folder_tree_open, self.info_line)
@@ -514,8 +515,8 @@ impl AppCore {
     /// Settings toggle — or `None` with no photo. The HUD (winit) rasterizes this whole string;
     /// the native shell instead reads `info_line_main` + `info_line_codec` (codec as a pill).
     pub fn info_line_content(&self) -> Option<String> {
-        let meta = self.current.as_ref()?;
-        let mut parts = self.info_line_parts(meta);
+        let meta = self.info_meta()?;
+        let mut parts = self.info_line_parts(&meta);
         if self.settings.info_show_codec {
             parts.push(meta.codec.to_string());
         }
@@ -558,9 +559,15 @@ impl AppCore {
             // that matters, and it rides `PhotoMeta` from `ItemSource::size_hint`
             // (resolved on the scan worker) precisely because this runs on the frame
             // path and may never touch the disk.
-            match meta.size {
-                Some(bytes) => parts.push(crate::meta::human_bytes(bytes)),
-                None => parts.push(format!("{}×{}", meta.w, meta.h)),
+            match meta.pages {
+                Some(count) => parts.push(self.pdf_position(count, true)),
+                None if meta.codec == "PDF" && self.current_nothing_to_show() => {
+                    parts.push("Locked".into())
+                }
+                None => match meta.size {
+                    Some(bytes) => parts.push(crate::meta::human_bytes(bytes)),
+                    None => parts.push(format!("{}×{}", meta.w, meta.h)),
+                },
             }
         }
         parts
@@ -595,11 +602,11 @@ impl AppCore {
     /// The info readout's main text (native shell) — `rel · W×H[· Live]`, codec split out so the
     /// shell can pill it separately (like the folder-tree count badges). Each field is gated.
     pub fn info_line_main(&self) -> Option<String> {
-        let meta = self.current.as_ref()?;
+        let meta = self.info_meta()?;
         // Note: no "Live" here — the native shell shows the livephoto *symbol* by the codec
         // (`info_line_is_live`) instead of the word. The HUD string (`info_line_content`) keeps
         // the text, since it can't draw a symbol.
-        Some(self.info_line_parts(meta).join(" · "))
+        Some(self.info_line_parts(&meta).join(" · "))
     }
 
     /// Whether the current photo is a Live Photo — the native shell renders the livephoto mark
@@ -629,8 +636,7 @@ impl AppCore {
         if !self.settings.info_show_codec {
             return String::new();
         }
-        self.current
-            .as_ref()
+        self.info_meta()
             .map(|m| m.codec.to_string())
             .unwrap_or_default()
     }
@@ -701,7 +707,7 @@ impl AppCore {
     pub fn show_info_line(&mut self) {
         // Native shell draws the line — just track the toggle state; no HUD raster / colliders.
         if self.native_info {
-            self.info_line_shown = self.current.is_some();
+            self.info_line_shown = self.info_meta().is_some();
             self.info_line_item = self.displayed_item;
             return;
         }
@@ -825,6 +831,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         });
         core.info_line = true;
@@ -888,6 +895,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         });
         assert_eq!(core.recovered_notice(), "");
@@ -900,6 +908,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: Some("Extra bytes between headers".to_string()),
         });
         assert_eq!(core.recovered_notice(), "Extra bytes between headers");
@@ -922,6 +931,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: Some("Extra bytes between headers".to_string()),
         });
 
@@ -960,6 +970,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         });
         core.info_line = true;
@@ -1225,6 +1236,7 @@ mod tests {
             size: Some(271_000_000),
             codec: "ZIP",
             animated: None,
+            pages: None,
             recovered: None,
         };
         let parts = core.info_line_parts(&door);
@@ -1241,6 +1253,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         };
         let parts = core.info_line_parts(&photo);

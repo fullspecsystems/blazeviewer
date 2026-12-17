@@ -339,6 +339,8 @@ pub struct PanelFrame {
     /// The play hint (motion items). Shell-owned (flash/fade timing lives in the shell), so
     /// `snapshot` leaves it `None` and the shell fills it in `render_overlay_frame`.
     pub play_hint: Option<PlayHintFrame>,
+    /// A PDF in an archive cannot be entered. Only disk files offer Unlock.
+    pub locked_pdf: Option<(String, bool)>,
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<pb_app_core::app_core::DoorCard>,
@@ -430,6 +432,12 @@ impl PanelFrame {
             welcome,
             // Shell-owned (fade timing); the shell sets this in `render_overlay_frame`.
             play_hint: None,
+            locked_pdf: core.locked_pdf_presented().then(|| {
+                (
+                    core.shortcut_for(Action::PlayPause),
+                    core.play_hint_kind() == 3,
+                )
+            }),
             door: core.door_card(),
             dark: core.hud_dark,
             panel_alpha: opacity_to_alpha(core.settings.info_opacity),
@@ -497,12 +505,30 @@ pub fn build(ctx: &egui::Context, frame: &PanelFrame, actions: &mut Vec<PanelAct
         );
         door_card(ctx, &p, alpha, content, card, actions);
     }
+    if let Some((key, can_open)) = &frame.locked_pdf {
+        egui::Area::new(egui::Id::new("pb_locked_pdf"))
+            .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                if *can_open {
+                    let width = open_button_width(ui, "Unlock PDF", key);
+                    if open_button(ui, &p, Icon::Lock, "Unlock PDF", key, width) {
+                        actions.push(PanelAction::PlayPause);
+                    }
+                } else {
+                    ui.label("This PDF needs a password.");
+                }
+            });
+    }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, info, actions);
     }
     // The play hint rides the bottom-center, `EDGE` above the info line (or `EDGE` off the
     // bottom when the line is hidden), sharing the toast's spot (SwiftUI parity).
-    if let Some(ph) = &frame.play_hint {
+    if let Some(ph) = frame
+        .play_hint
+        .as_ref()
+        .filter(|_| frame.locked_pdf.is_none())
+    {
         let info_h = info_span.map_or(0.0, |(_, _, h)| h);
         play_hint_panel(ctx, &p, alpha, info_h, ph, actions);
     }
@@ -1904,6 +1930,7 @@ fn play_hint_panel(
     };
     let (icon, label) = match frame.kind {
         1 => (Icon::LivePhoto, "Play"),
+        3 => (Icon::File, "Open"),
         4 => (Icon::Spin, "Spin"), // a 3D model's turntable (task #153)
         _ => (Icon::Play, "Play"),
     };
@@ -4359,8 +4386,7 @@ fn middle_truncate(
 /// The cell's display filename — the basename of the item's name/path (mirrors the macOS FFI
 /// `thumb_name`).
 fn thumb_display_name(core: &AppCore, i: usize) -> String {
-    let name = core.source.name(i);
-    name.rsplit(['/', '\\']).next().unwrap_or(name).to_string()
+    core.thumbnail_name(i)
 }
 
 /// Item-type badge: 0 none, 1 video, 2 Live Photo, 3 animated (mirrors the macOS FFI
@@ -4545,6 +4571,48 @@ mod tests {
         );
         assert!(rows[2].clickable);
         assert_eq!(rows[2].index, 2, "index tracks position for tree_activate");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_pdf_button_invokes_the_same_action_as_p() {
+        let mut core = AppCore::headless(pb_app_core::Viewport {
+            width: 800,
+            height: 600,
+            scale_factor: 1.,
+        });
+        core.source =
+            std::sync::Arc::new(pb_source::FsSource::new(vec![PathBuf::from("report.pdf")]));
+        core.displayed_item = Some(0);
+        core.failed.insert(0);
+        core.failed_reason.insert(
+            0,
+            pb_app_core::engine::fail_reason(&pb_decode::pdf::PdfError::Locked.into()),
+        );
+        let frame = PanelFrame::snapshot(&core);
+        let ctx = egui::Context::default();
+        pb_ui::install_fonts(&ctx);
+        let center = egui::pos2(400., 300.);
+        let draw = |events| {
+            let mut actions = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_center_size(center, egui::vec2(800., 600.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| build(ctx, &frame, &mut actions));
+            actions.iter().any(|a| matches!(a, PanelAction::PlayPause))
+        };
+        assert!(!draw(vec![]));
+        assert!(!draw(vec![egui::Event::PointerMoved(center)]));
+        let click = |pressed| egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(!draw(vec![click(true)]));
+        assert!(draw(vec![click(false)]));
     }
 
     /// Lay out just the info line in one egui frame at a fixed screen size.

@@ -7,6 +7,7 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - You almost never wait for images to load
 - Everything is controlled with customizable keyboard shortcuts
 - Virtually all modern image and video formats just work — even Apple Live Photos and HEIC files
+- On Mac and Windows, PDFs appear alongside photos. Press `P` to browse pages with thumbnails, then `⌘↑` on Mac or `Alt+↑` on Windows to return to the folder.
 - You can browse nested folders or archives (zip/7z/tar/rar) without extracting them. Encrypted archives are supported.
 
 For a feature or change to ship, it has to pass a simple, evidence-based test:

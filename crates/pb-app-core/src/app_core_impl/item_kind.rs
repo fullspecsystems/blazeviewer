@@ -31,7 +31,7 @@ impl AppCore {
     /// playing — the hint's job is done), `1` = Live Photo (the livephoto mark), `2` = another
     /// animation (play ▶), `4` = a 3D model ready to turn (360°, reads *Spin*; task #153). An
     /// archive door has **no pill** — its affordance is the door card (task #105), which is the
-    /// only thing on screen for it. (`3` was the door's while it had one; it stays unused.)
+    /// only thing on screen for it. `3` opens a PDF.
     /// Stays consistent with `maybe_show_anim_hint` (which bumps `play_hint_seq`): a fresh motion
     /// item is a Live Photo (→1) or has an `animated` container (→2), and a model shows the pill
     /// until the user turns, zooms or spins it (→0 once the live view is up).
@@ -42,7 +42,9 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return 0;
         };
-        if self.is_live_photo(item) {
+        if self.pdf_openable(item) {
+            3
+        } else if self.is_live_photo(item) {
             1
         } else if self.current.as_ref().is_some_and(|m| m.animated.is_some())
             || self.item_is_video(item)
@@ -174,6 +176,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -238,6 +241,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(

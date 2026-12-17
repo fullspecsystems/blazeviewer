@@ -175,9 +175,14 @@ fn worker_loop(jobs: &Receiver<Request>, done: &Sender<Done>) {
         let result = (|| {
             if kept.as_ref().map(|k| &k.0) != Some(&req.key) {
                 kept = None; // free the old picture before reading the next
-                let bytes = req.source.bytes(req.key.item).map_err(|e| e.to_string())?;
-                let picture =
-                    VectorPicture::open(&req.key.name, &bytes).map_err(|e| e.to_string())?;
+                let picture = if pb_decode::pdf::is_pdf(&req.key.name) {
+                    let doc = crate::pdf::document(req.source.as_ref(), req.key.item)
+                        .map_err(|e| e.to_string())?;
+                    VectorPicture::pdf(doc, req.source.page(req.key.item).unwrap_or(0))
+                } else {
+                    let bytes = req.source.bytes(req.key.item).map_err(|e| e.to_string())?;
+                    VectorPicture::open(&req.key.name, &bytes).map_err(|e| e.to_string())?
+                };
                 kept = Some((req.key.clone(), picture));
             }
             let (_, picture) = kept.as_ref().expect("kept above");

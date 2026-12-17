@@ -1,0 +1,221 @@
+//! Windows.Data.Pdf on an MTA decode worker. All streams are in memory.
+use super::*;
+use windows::{
+    core::{Error, Interface, HSTRING},
+    Data::Pdf::{PdfDocument, PdfPage},
+    Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+    Win32::{
+        Foundation::ERROR_WRONG_PASSWORD,
+        Graphics::{
+            Direct2D::Common::{D2D_COLOR_F, D2D_RECT_F},
+            Direct3D::D3D_DRIVER_TYPE_WARP,
+            Direct3D11::*,
+            Dxgi::{
+                Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+                IDXGIDevice, IDXGISurface,
+            },
+        },
+        System::WinRT::{
+            Pdf::{IPdfRendererNative, PdfCreateRenderer, PDF_RENDER_PARAMS},
+            RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
+        },
+    },
+};
+
+impl From<Error> for PdfError {
+    fn from(e: Error) -> Self {
+        if e.code() == ERROR_WRONG_PASSWORD.to_hresult() {
+            Self::Locked
+        } else {
+            Self::Corrupt
+        }
+    }
+}
+
+// Balance RoInitialize on the calling thread, after releasing the document.
+struct Apartment(std::marker::PhantomData<*const ()>);
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() }
+    }
+}
+pub(super) struct Native {
+    renderer: std::cell::OnceCell<Result<Renderer, PdfError>>,
+    doc: PdfDocument,
+    count: u32,
+    _apartment: Apartment,
+}
+struct Page(PdfPage);
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+    }
+}
+
+// WinRT uses DIPs at 96 per inch, PDF paper sizes use points at 72 per inch.
+const DIP: f64 = 96. / 72.;
+impl PdfDoc for Native {
+    fn open(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<Self, PdfError> {
+        unsafe {
+            RoInitialize(RO_INIT_MULTITHREADED)?;
+        }
+        let apartment = Apartment(std::marker::PhantomData);
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+        for chunk in bytes.chunks(1024 * 1024) {
+            writer.WriteBytes(chunk)?;
+            if writer.StoreAsync()?.join()? as usize != chunk.len() {
+                return Err(PdfError::Corrupt);
+            }
+        }
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let doc = match password {
+            Some(pw) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &HSTRING::from(pw))?,
+            None => PdfDocument::LoadFromStreamAsync(&stream)?,
+        }
+        .join()?;
+        let count = doc.PageCount()?;
+        Ok(Self {
+            renderer: Default::default(),
+            doc,
+            count,
+            _apartment: apartment,
+        })
+    }
+    fn count(&self) -> u32 {
+        self.count
+    }
+    fn page(&self, index: u32) -> Result<Geometry, PdfError> {
+        // Size is the effective crop after the renderer's own rotation. SourceRect
+        // uses this same upright coordinate system. Applying Rotate again flips it.
+        let page = Page(self.doc.GetPage(index)?);
+        let size = page.0.Size()?;
+        Geometry::new(
+            [0., 0., size.Width as f64 / DIP, size.Height as f64 / DIP],
+            0,
+        )
+    }
+    fn draw(
+        &self,
+        index: u32,
+        _: Geometry,
+        src: Rect,
+        out: (u32, u32),
+    ) -> Result<(Vec<u8>, ColorTransform), PdfError> {
+        let page = Page(self.doc.GetPage(index)?);
+        // The stream renderer interprets destination sizes in display DIPs and
+        // picks the display driver. Render to an exact-size WARP surface instead.
+        let renderer = self
+            .renderer
+            .get_or_init(Renderer::new)
+            .as_ref()
+            .map_err(|e| *e)?;
+        let pixels = renderer.draw(&page.0, src, out)?;
+        Ok((pixels, ColorTransform::srgb()))
+    }
+}
+
+// Created on the first draw, reused on zoom, released before RoUninitialize.
+// A thread-local renderer would release COM resources under the loader lock.
+struct Renderer {
+    renderer: IPdfRendererNative,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+}
+
+impl Renderer {
+    fn new() -> Result<Self, PdfError> {
+        unsafe {
+            let (mut device, mut context) = (None, None);
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = device.ok_or(PdfError::Unsupported)?;
+            let renderer = PdfCreateRenderer(&device.cast::<IDXGIDevice>()?)?;
+            Ok(Self {
+                renderer,
+                device,
+                context: context.ok_or(PdfError::Unsupported)?,
+            })
+        }
+    }
+    fn texture(&self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D, PdfError> {
+        let mut tex = None;
+        unsafe { self.device.CreateTexture2D(desc, None, Some(&mut tex))? };
+        tex.ok_or(PdfError::Corrupt)
+    }
+    fn draw(&self, page: &PdfPage, src: Rect, (w, h): (u32, u32)) -> Result<Vec<u8>, PdfError> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+            ..Default::default()
+        };
+        let target = self.texture(&desc)?;
+        let params = PDF_RENDER_PARAMS {
+            SourceRect: D2D_RECT_F {
+                left: (src.x * DIP) as f32,
+                top: (src.y * DIP) as f32,
+                right: ((src.x + src.w) * DIP) as f32,
+                bottom: ((src.y + src.h) * DIP) as f32,
+            },
+            DestinationWidth: w,
+            DestinationHeight: h,
+            BackgroundColor: D2D_COLOR_F {
+                r: 1.,
+                g: 1.,
+                b: 1.,
+                a: 1.,
+            },
+            IgnoreHighContrast: true,
+        };
+        unsafe {
+            self.renderer.RenderPageToSurface(
+                page,
+                &target.cast::<IDXGISurface>()?,
+                Default::default(),
+                Some(&params),
+            )?;
+            let read = self.texture(&D3D11_TEXTURE2D_DESC {
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..desc
+            })?;
+            self.context.CopyResource(&read, &target);
+            let stride = w as usize * 4;
+            let mut rgba = vec![0; stride * h as usize];
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&read, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            // A successful map provides h rows of at least w BGRA pixels, with
+            // any driver padding at the end of each row. Paper is opaque.
+            for (i, row) in rgba.chunks_exact_mut(stride).enumerate() {
+                let ptr = mapped.pData.cast::<u8>().add(i * mapped.RowPitch as usize);
+                row.copy_from_slice(std::slice::from_raw_parts(ptr, stride));
+                for px in row.chunks_exact_mut(4) {
+                    px.swap(0, 2);
+                }
+            }
+            self.context.Unmap(&read, 0);
+            Ok(rgba)
+        }
+    }
+}

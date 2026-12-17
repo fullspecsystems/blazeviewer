@@ -7,6 +7,15 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **PDFs on Mac and Windows.** Browse first pages alongside photos, see the page count
+  and zoom in for a sharper view. Press `P` to open a document with page thumbnails or
+  unlock it with a password. PDFs and archives can reuse a password until you quit.
+  Return to the folder with `⌘↑` on Mac or `Alt+↑` on Windows.
+  Details shows the page size and, on Mac, document information such as title and author.
+  On Mac, annotations and filled form values may be missing from the picture.
+
 ## [0.7.0] - 2026-12-11
 
 ### Highlights

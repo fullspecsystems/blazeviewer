@@ -19,7 +19,7 @@ pub const MAX_REGION_PIXELS: u64 = 32 * 1024 * 1024;
 pub fn is_vector_extension(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "svg" | "svgz" | "dxf" | "dwg"
+        "svg" | "svgz" | "dxf" | "dwg" | "pdf"
     )
 }
 
@@ -27,11 +27,16 @@ pub fn is_vector_extension(ext: &str) -> bool {
 pub struct VectorPicture(Kind);
 
 enum Kind {
+    Pdf(crate::pdf::Document, u32),
     Svg(resvg::usvg::Tree),
     Dxf(crate::dxf::Picture, crate::dxf::Format),
 }
 
 impl VectorPicture {
+    pub fn pdf(document: crate::pdf::Document, index: u32) -> Self {
+        Self(Kind::Pdf(document, index))
+    }
+
     /// Parse `bytes`, routed by `name`'s extension. Panic-safe like the decoders.
     pub fn open(name: &str, bytes: &[u8]) -> Result<VectorPicture, DecodeError> {
         let ext = Path::new(name)
@@ -41,6 +46,9 @@ impl VectorPicture {
             .unwrap_or_default();
         let opened =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match ext.as_str() {
+                "pdf" => crate::pdf::Document::open(std::sync::Arc::new(bytes.to_vec()), None)
+                    .map(|d| Kind::Pdf(d, 0))
+                    .map_err(DecodeError::from),
                 "svg" | "svgz" => crate::svg::parse(bytes).map(Kind::Svg),
                 ext => match crate::dxf::Format::of(ext) {
                     Some(format) => crate::dxf::open(bytes, format).map(|p| Kind::Dxf(p, format)),
@@ -74,6 +82,7 @@ impl VectorPicture {
         }
         crate::catch_panics(|| {
             let (rgba, codec) = match &self.0 {
+                Kind::Pdf(doc, index) => return doc.region(*index, uv, out),
                 Kind::Svg(tree) => (crate::svg::draw(tree, base, uv, out)?, "SVG"),
                 Kind::Dxf(p, format) => (
                     p.render_region(base, uv, out)
@@ -94,11 +103,11 @@ mod tests {
     const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect x="30" y="0" width="10" height="20" fill="red"/></svg>"#;
 
     #[test]
-    fn vector_extensions_are_svg_and_dxf() {
-        for ext in ["svg", "SVGZ", "dxf", "DXF", "dwg", "DWG"] {
+    fn vector_extensions_include_pdf_pages() {
+        for ext in ["svg", "SVGZ", "dxf", "DXF", "dwg", "DWG", "pdf", "PDF"] {
             assert!(is_vector_extension(ext), "{ext}");
         }
-        for ext in ["png", "stl", "pdf", ""] {
+        for ext in ["png", "stl", ""] {
             assert!(!is_vector_extension(ext), "{ext}");
         }
         assert!(matches!(

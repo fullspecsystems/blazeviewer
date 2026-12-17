@@ -574,7 +574,7 @@ impl DialogWindow {
             DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
             DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
             DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
-            DialogKind::Loading => (500.0, 210.0, false, "Opening Archive".to_string()),
+            DialogKind::Loading => (500.0, 210.0, false, "Opening File".to_string()),
             // A touch taller than Loading for the extra current-folder line under the count.
         };
         // Created HIDDEN: we render the first (themed) frame before revealing, so the
@@ -962,7 +962,7 @@ impl DialogWindow {
         self.progress = Some(progress);
         self.checking = false;
         scrub(&mut self.password_input);
-        self.window.set_title("Opening Archive");
+        self.window.set_title("Opening File");
         self.request_redraw();
     }
 

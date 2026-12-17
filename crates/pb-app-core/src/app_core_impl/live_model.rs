@@ -1511,6 +1511,7 @@ mod tests {
             .push(landed(&core, 5, pb_core::RepKind::Fit)); // a photo
         let tile = |rgba| crate::thumbs::ThumbPixels {
             rgba,
+            pages: None,
             orig_w: 1,
             orig_h: 1,
             codec: "t",

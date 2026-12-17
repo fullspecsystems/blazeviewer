@@ -25,6 +25,7 @@ impl AppCore {
     /// showing, close the pane if it's already showing. While Tab-hidden:
     /// reveal + show, never close (the reveal rule).
     pub fn toggle_thumbnails(&mut self) {
+        self.pdf_pane_restore = None; // An explicit choice inside a PDF wins on exit.
         use crate::overlay::LeftTab;
         if !self.native_thumbs {
             return; // no strip presenter on this shell yet (winit: task #83 phase 7)
@@ -102,6 +103,7 @@ impl AppCore {
                         color: pb_decode::ColorTransform::srgb(),
                         peak: 1.0,
                         animated: None,
+                        pages: e.payload.pages,
                         recovered: None,
                     };
                     let rep_kind = self.display_kind();
@@ -315,6 +317,7 @@ mod tests {
     fn tiny_thumb(w: u32, h: u32) -> crate::thumbs::ThumbPixels {
         crate::thumbs::ThumbPixels {
             rgba: vec![200; (w * h * 4) as usize],
+            pages: None,
             orig_w: 4000,
             orig_h: 3000,
             codec: "JPEG",
@@ -413,6 +416,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.thumbs_capture(Outcome::synthetic(
@@ -451,6 +455,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         }
     }

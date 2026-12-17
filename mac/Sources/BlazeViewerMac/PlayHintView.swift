@@ -26,12 +26,19 @@ struct PlayHintView: View {
     private var symbol: String {
         switch model.playHintKind {
         case 1: return "livephoto"
+        case 3: return "doc.on.doc"
         case 4: return "rotate.3d"
         default: return "play.fill"
         }
     }
 
-    private var label: String { model.playHintKind == 4 ? "Spin" : "Play" }
+    private var label: String {
+        switch model.playHintKind {
+        case 3: return "Open"
+        case 4: return "Spin"
+        default: return "Play"
+        }
+    }
 
     var body: some View {
         HStack(spacing: 8) {

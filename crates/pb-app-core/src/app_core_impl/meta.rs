@@ -79,10 +79,22 @@ impl AppCore {
             });
         }
         if let Some(meta) = &self.current {
-            rows.push(DetailRow::Pair {
-                label: "Dimensions".to_string(),
-                value: format!("{} × {}", meta.w, meta.h),
-            });
+            if let Some(count) = meta.pages {
+                rows.push(DetailRow::Pair {
+                    label: if self.source.page(item).is_some() {
+                        "Page"
+                    } else {
+                        "Pages"
+                    }
+                    .into(),
+                    value: self.pdf_position(count, false),
+                });
+            } else {
+                rows.push(DetailRow::Pair {
+                    label: "Dimensions".to_string(),
+                    value: format!("{} × {}", meta.w, meta.h),
+                });
+            }
             rows.push(DetailRow::Pair {
                 label: "Codec".to_string(),
                 value: meta.codec.to_uppercase(),
@@ -109,7 +121,7 @@ impl AppCore {
             // `poll_details_probe` re-signals the Inspector when the result arrives.
             if details.probe_state == crate::media_details::ProbeState::Loading {
                 rows.push(DetailRow::Span {
-                    text: "Reading video details…".to_string(),
+                    text: self.reading_details(item).into(),
                     bold: false,
                 });
                 return rows;
@@ -128,7 +140,23 @@ impl AppCore {
             if let Some(gen) = &details.gen {
                 rows.extend(crate::genmeta::detail_rows(gen));
             }
+            let pdf = pb_decode::pdf::is_pdf(name);
+            let mut document_heading = false;
             for (tag, val) in &details.fields {
+                if pdf {
+                    if !document_heading && tag != "Page size" {
+                        rows.push(DetailRow::Section {
+                            text: "Document".into(),
+                            actions: Vec::new(),
+                        });
+                        document_heading = true;
+                    }
+                    rows.push(DetailRow::Pair {
+                        label: tag.clone(),
+                        value: val.clone(),
+                    });
+                    continue;
+                }
                 // Skip binary blobs that render as meaningless hex (Apple
                 // MakerNote/Padding are kilobytes long); truncate anything else
                 // that's overlong so one field can't blow out the panel width.
@@ -165,6 +193,14 @@ impl AppCore {
         rows
     }
 
+    pub(super) fn reading_details(&self, item: usize) -> &'static str {
+        if pb_decode::pdf::is_pdf(self.source.name(item)) {
+            "Reading PDF details…"
+        } else {
+            "Reading video details…"
+        }
+    }
+
     /// Populate the per-item EXIF cache (file size + raw tag/value pairs) if absent, so
     /// the detailed panel — and its per-frame rebuilds while an animation plays — read
     /// the encoded bytes at most once. RAM-only, read-only (privacy #2).
@@ -183,27 +219,11 @@ impl AppCore {
         // bytes synchronously, on the event loop. That is only a bounded cost for a
         // photo, so every kind must state its own answer here rather than inherit the
         // read by falling past a video-shaped `if let`.
+        use crate::video::LibraryItemKind;
         match crate::video::item_kind(self.source.as_ref(), item) {
-            crate::video::LibraryItemKind::Video(_) => {
-                // Off to a worker: opening a container is an unbounded wait (damaged file,
-                // network share, a codec the OS reader labours over), and the event loop must
-                // never take it. Record `Loading` — which the panel shows honestly, and which
-                // also stops a second worker being spawned for this item — and let `tick`
-                // pick the result up.
-                self.exif_cache
-                    .insert(item, crate::app_core::ItemDetails::loading());
-                // Two generations, deliberately: the deck's (has index `item` been reassigned
-                // under us?) and a fresh one for this catalog alone (which file's tracks are
-                // these?). See `AppCore::catalog_seq` — handing the deck's to both is what let a
-                // picked track resolve against the next film's catalog.
-                self.catalog_seq += 1;
-                self.details_probe = Some(crate::media_details::spawn(
-                    &self.source,
-                    item,
-                    self.details_gen,
-                    self.catalog_seq,
-                    self.source.name(item).to_string(),
-                ));
+            LibraryItemKind::Video(_) => self.start_details_probe(item),
+            LibraryItemKind::Image if pb_decode::pdf::is_pdf(self.source.name(item)) => {
+                self.start_details_probe(item)
             }
             // A door's facts are its size and its format — both free. The size comes
             // from a **stat**, never a read (`media_details::probe_job` uses the same
@@ -211,7 +231,7 @@ impl AppCore {
             // panel is exactly what the door exists to avoid. No EXIF, no probe: what
             // is inside is unknown until the viewer enters it, and saying so honestly
             // beats opening it to find out.
-            crate::video::LibraryItemKind::Archive(kind) => {
+            LibraryItemKind::Archive(kind) => {
                 let size = self
                     .source
                     .path(item)
@@ -227,7 +247,7 @@ impl AppCore {
                     ),
                 );
             }
-            crate::video::LibraryItemKind::Image => {
+            LibraryItemKind::Image => {
                 if let Ok(bytes) = self.source.bytes(item) {
                     let fields = read_exif_fields(&bytes);
                     // Generation metadata (task #137), from the same read. A
@@ -246,6 +266,34 @@ impl AppCore {
                 }
             }
         }
+    }
+
+    /// Opening a PDF or video container can stall indefinitely on an OS reader.
+    fn start_details_probe(&mut self, item: usize) {
+        // Replacing the receiver cancels delivery. Don't leave an orphaned
+        // Loading entry blocking the next visit to that page.
+        if let Some(old) = self.details_probe.take() {
+            self.exif_cache.remove(&old.item);
+        }
+        // Off to a worker: opening a container is an unbounded wait (damaged file,
+        // network share, a codec the OS reader labours over), and the event loop must
+        // never take it. Record `Loading` — which the panel shows honestly, and which
+        // also stops a second worker being spawned for this item — and let `tick`
+        // pick the result up.
+        self.exif_cache
+            .insert(item, crate::app_core::ItemDetails::loading());
+        // Two generations, deliberately: the deck's (has index `item` been reassigned
+        // under us?) and a fresh one for this catalog alone (which file's tracks are
+        // these?). See `AppCore::catalog_seq` — handing the deck's to both is what let a
+        // picked track resolve against the next film's catalog.
+        self.catalog_seq += 1;
+        self.details_probe = Some(crate::media_details::spawn(
+            &self.source,
+            item,
+            self.details_gen,
+            self.catalog_seq,
+            self.source.name(item).to_string(),
+        ));
     }
 
     /// Pick up a finished Details probe (called each tick).

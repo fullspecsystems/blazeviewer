@@ -106,6 +106,20 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         .or_else(|| source.size_hint(item))
         .unwrap_or(0);
 
+    if pb_decode::pdf::is_pdf(source.name(item)) {
+        let page = source.page(item);
+        let mut fields = crate::pdf::document(source, item)
+            .ok()
+            .and_then(|d| d.details(page.unwrap_or(0), page.is_none()).ok())
+            .unwrap_or_default();
+        for (_, value) in &mut fields {
+            if let std::borrow::Cow::Owned(s) = crate::mojibake::repair(value) {
+                *value = s;
+            }
+        }
+        return ItemDetails::ready(size, fields);
+    }
+
     // The Windows (Media Foundation), macOS (AVFoundation), and Linux (FFmpeg, task #84)
     // probes below fill these; on other platforms they stay empty, so `mut` reads as
     // unused — suppress it there rather than drop `mut`.

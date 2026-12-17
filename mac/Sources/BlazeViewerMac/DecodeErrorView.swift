@@ -7,8 +7,8 @@
 // Deliberately built in the SAME panel language as the door card (header + divider +
 // a large glyph over `.panelBackground`), so a broken file and an archive read as
 // siblings rather than two unrelated stand-ins. The core blanks the canvas behind it
-// (`present_failed`) so nothing of the previous photo shows through. It never intercepts
-// input (`allowsHitTesting(false)`) — nav must still fall through to move off the file.
+// (`present_failed`) so nothing of the previous photo shows through. Only a locked PDF accepts
+// a click, to request its password.
 //
 // A file that is valid but has nothing to show (#171: an OpenSCAD file of values or modules
 // for other designs) gets the same card as a note: "Nothing to Show" over an info glyph, no
@@ -27,6 +27,7 @@ struct DecodeErrorView: View {
     /// The burning-Polaroid artwork (task #127); `nil` falls back to the SF-symbol glyph.
     let artwork: NSImage?
     let opacity: Double
+    let unlock: (() -> Void)?
 
     /// The fire artwork's footprint. A little bigger than the door art / the fallback
     /// glyph because it's a detailed photo, not a flat icon — tune here if it reads big.
@@ -42,18 +43,19 @@ struct DecodeErrorView: View {
 
     init(
         name: String, reason: String, isInfo: Bool = false, artwork: NSImage? = nil,
-        opacity: Double = 1
+        opacity: Double = 1, unlock: (() -> Void)? = nil
     ) {
         self.name = name
         self.reason = reason
         self.isInfo = isInfo
         self.artwork = artwork
         self.opacity = opacity
+        self.unlock = unlock
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(isInfo ? "Nothing to Show" : "Error Displaying Image")
+            Text(unlock != nil ? "Locked PDF" : (isInfo ? "Nothing to Show" : "Error Displaying Image"))
                 .font(.headline)
                 .frame(height: PanelMetrics.headerHeight)
             PanelDivider()
@@ -64,7 +66,7 @@ struct DecodeErrorView: View {
                 // below is the same glyph and also the graceful fallback if the WebP ever
                 // fails to decode.
                 if isInfo {
-                    Image(systemName: "info.circle")
+                    Image(systemName: unlock == nil ? "info.circle" : "lock.fill")
                         .resizable()
                         .scaledToFit()
                         .symbolRenderingMode(.hierarchical)
@@ -107,6 +109,8 @@ struct DecodeErrorView: View {
         .frame(width: Self.width)
         .panelBackground(opacity: opacity)
         .help(name)
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
+        .onTapGesture { unlock?() }
+        .allowsHitTesting(unlock != nil)
     }
 }

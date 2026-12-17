@@ -410,6 +410,7 @@ fn assemble_poster(
         },
         peak: full_conv.peak(),
         animated: None,
+        pages: None,
         recovered: None,
     })
 }

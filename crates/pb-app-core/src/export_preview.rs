@@ -938,6 +938,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         let red = [255u8, 0, 0, 255];

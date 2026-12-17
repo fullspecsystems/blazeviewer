@@ -90,7 +90,7 @@ mod win {
     /// path (like a media player) instead of one process per file — which the single-instance
     /// election then reuses. Images and videos get it; archives do not (a multi-select of
     /// `.zip`s has no meaningful playlist and would decode zip bytes as images).
-    fn progids() -> [(&'static [&'static str], String, String, bool); 5] {
+    fn progids() -> [(&'static [&'static str], String, String, bool); 6] {
         [
             (
                 IMAGE_EXTS,
@@ -114,6 +114,12 @@ mod win {
                 MODEL_EXTS,
                 format!("{APP_IDENT}.Model"),
                 format!("{APP_NAME} 3D Model"),
+                true,
+            ),
+            (
+                &[".pdf"],
+                format!("{APP_IDENT}.PDF"),
+                format!("{APP_NAME} PDF Document"),
                 true,
             ),
             (
@@ -407,6 +413,15 @@ mod win {
 
         /// Every extension we advertise must be covered exactly once — a duplicate would
         /// make the later ProgId silently win the `OpenWithProgids` write.
+        #[test]
+        fn pdf_is_a_separate_open_with_candidate_and_picker_type() {
+            assert!(crate::IMAGE_FILTER_EXTS.contains(&"pdf"));
+            assert!(progids()
+                .iter()
+                .any(|(exts, progid, _, _)| exts.contains(&".pdf")
+                    && progid == &format!("{APP_IDENT}.PDF")));
+        }
+
         #[test]
         fn extensions_are_not_claimed_twice() {
             let mut seen = std::collections::BTreeSet::new();

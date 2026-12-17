@@ -33,6 +33,7 @@ mod meta;
 mod nav;
 mod open;
 mod panels;
+mod pdf;
 mod prefs;
 mod quick_sort;
 mod save_rotation;
@@ -310,7 +311,8 @@ impl AppCore {
             fit_stash: [None, None],
             scan_bootstrapped: false,
             password_archive: None,
-            archive_passwords: Vec::new(),
+            archive_passwords: Default::default(),
+            pdf_pane_restore: None,
             pending_delete: None,
             pending_confirm_delete: None,
             info_line: false,
@@ -2894,6 +2896,7 @@ impl AppCore {
                                 color: pb_decode::ColorTransform::srgb(),
                                 peak: 1.0,
                                 animated: None,
+                                pages: p.pages,
                                 recovered: None,
                             }
                         });
@@ -4107,6 +4110,7 @@ impl AppCore {
             bytes,
             crate::thumbs::ThumbPixels {
                 rgba: img.pixels,
+                pages: img.pages,
                 orig_w: img.orig_width,
                 orig_h: img.orig_height,
                 codec: img.codec,
@@ -4751,6 +4755,10 @@ impl AppCore {
         let Some(idx) = self.playlist.current() else {
             return;
         };
+        if pb_decode::pdf::is_pdf(self.source.name(idx)) {
+            self.request_prefetch();
+            return;
+        }
         let t0 = Instant::now();
         // Preview-first (`allow_preview = true`): this decode runs **synchronously on
         // the event-loop thread**, so it must be fast. For RAW/HEIC that means the
@@ -4935,7 +4943,11 @@ impl AppCore {
         String,
     ) {
         let srgb = pb_render::ColorTransform::srgb();
-        match self.playlist.current() {
+        match self
+            .playlist
+            .current()
+            .filter(|&i| !pb_decode::pdf::is_pdf(self.source.name(i)))
+        {
             // Preview-first (see `load_current_sync`): this runs synchronously while the
             // window is hidden during setup, so it grabs the fast embedded preview for
             // RAW/HEIC; the pool upgrades it to full once `resumed` kicks off prefetch.
@@ -5354,6 +5366,7 @@ mod tests {
             size: None,
             codec: "PNG",
             animated: None,
+            pages: None,
             recovered: None,
         };
         // Fill a regenerable cache past the high-water mark, and a user-edit map alongside it.
@@ -5440,6 +5453,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.meta_cache.insert(0, preview.clone());
@@ -5523,6 +5537,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         });
         core.displayed_item = Some(0);
@@ -6258,6 +6273,7 @@ mod tests {
             size: None,
             codec: "PNG",
             animated: None,
+            pages: None,
             recovered: None,
         });
         core.invalidate_geometry();
@@ -6311,6 +6327,7 @@ mod tests {
             size: None,
             codec: "JPEG",
             animated: None,
+            pages: None,
             recovered: None,
         }
     }
@@ -6471,6 +6488,7 @@ mod tests {
             64 * 36 * 4,
             crate::thumbs::ThumbPixels {
                 rgba: vec![200; 64 * 36 * 4],
+                pages: None,
                 orig_w: 3840,
                 orig_h: 2160,
                 codec: "HEVC",
@@ -6621,6 +6639,7 @@ mod tests {
                 color: c,
                 peak: 1.0,
                 animated: None,
+                pages: None,
                 recovered: None,
             }
         };
@@ -8392,6 +8411,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(
@@ -8452,6 +8472,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -8783,6 +8804,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -8839,6 +8861,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -8887,6 +8910,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(

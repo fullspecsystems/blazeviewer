@@ -71,6 +71,7 @@ pub(super) fn rgba_full(w: u32, h: u32, orig_w: u32, orig_h: u32) -> pb_decode::
         color: pb_decode::ColorTransform::srgb(),
         peak: 1.0,
         animated: None,
+        pages: None,
         recovered: None,
     }
 }
@@ -165,6 +166,7 @@ pub(super) fn poster_payload(item: usize, fitted: (u32, u32)) -> pb_decode::Post
         color: pb_decode::ColorTransform::srgb(),
         peak: 1.0,
         animated: None,
+        pages: None,
         recovered: None,
     };
     pb_decode::PosterSelection {

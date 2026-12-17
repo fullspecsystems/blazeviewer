@@ -29,7 +29,7 @@ impl AppCore {
             crate::video::item_kind(self.source.as_ref(), item),
             crate::video::LibraryItemKind::Video(_)
         );
-        if is_video || !frame.is_still() {
+        if is_video || !frame.is_still() || pb_decode::pdf::is_pdf(self.source.name(item)) {
             self.copy_frame(item, frame);
             return;
         }
@@ -123,13 +123,22 @@ impl AppCore {
         {
             if let Some(p) = self.details_probe.as_mut().filter(|p| p.item == item) {
                 p.copy_when_done = true;
-                self.show_toast("Reading video details…");
+                self.show_toast(self.reading_details(item));
                 return;
             }
         }
         let mut lines: Vec<String> = vec![file_name_of(self.source.name(item)).to_string()];
         if let Some(meta) = &self.current {
-            lines.push(format!("Dimensions: {} × {}", meta.w, meta.h));
+            if let Some(count) = meta.pages {
+                let key = if self.source.page(item).is_some() {
+                    "Page"
+                } else {
+                    "Pages"
+                };
+                lines.push(format!("{key}: {}", self.pdf_position(count, false)));
+            } else {
+                lines.push(format!("Dimensions: {} × {}", meta.w, meta.h));
+            }
             lines.push(format!("Codec: {}", meta.codec.to_uppercase()));
         }
         if let Some(details) = self.exif_cache.get(&item) {
@@ -153,7 +162,7 @@ impl AppCore {
             }
             for (tag, val) in &details.fields {
                 // Skip binary blobs (Apple MakerNote/Padding) that render as meaningless hex.
-                if is_exif_blob(tag, val) {
+                if !pb_decode::pdf::is_pdf(self.source.name(item)) && is_exif_blob(tag, val) {
                     continue;
                 }
                 lines.push(format!("{tag}: {val}"));

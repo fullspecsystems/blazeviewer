@@ -1,0 +1,179 @@
+//! PDF page decks. One immutable buffer for all jobs, no shared native handles.
+//! Only an explicit open can initiate password UI. Background jobs may try the
+//! bounded session cache and otherwise return a note.
+use crate::{archive::ArchiveOpenError as Error, scan::Resolved, SecretString};
+use pb_decode::{
+    pdf::{Document, PdfError},
+    DecodeError,
+};
+use pb_source::{DocumentPasswords, ItemSource, OpenProgress};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+};
+
+pub(crate) fn is_path(path: &Path) -> bool {
+    pb_decode::pdf::AVAILABLE
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+fn read(path: &Path, progress: Option<&OpenProgress>) -> io::Result<Arc<Vec<u8>>> {
+    use io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > pb_source::MAX_ENTRY_BYTES {
+        return Err(io::Error::other("PDF exceeds the in-memory size limit"));
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len as usize)
+        .map_err(io::Error::other)?;
+    if let Some(p) = progress {
+        p.set_total(len);
+    }
+    let mut chunk = [0; 65536];
+    while bytes.len() < len as usize {
+        if progress.is_some_and(OpenProgress::is_cancelled) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let n = chunk.len().min(len as usize - bytes.len());
+        file.read_exact(&mut chunk[..n])?;
+        bytes.extend_from_slice(&chunk[..n]);
+        if let Some(p) = progress {
+            p.add_done(n as u64);
+        }
+    }
+    Ok(Arc::new(bytes))
+}
+
+pub(crate) fn document(source: &dyn ItemSource, item: usize) -> Result<Document, DecodeError> {
+    let bytes = match source.path(item) {
+        Some(path) => read(path, None),
+        None => source.shared_bytes(item),
+    }
+    .map_err(|e| DecodeError::Corrupt(format!("Couldn’t read PDF ({e})")))?;
+    let mut doc = Document::open(bytes.clone(), None);
+    if matches!(doc, Err(PdfError::Locked)) {
+        if let Some(cache) = source.document_passwords().and_then(OnceLock::get) {
+            cache.try_each(&mut |pw| {
+                doc = Document::open(bytes.clone(), Some(pw));
+                !matches!(doc, Err(PdfError::Locked))
+            });
+        }
+    }
+    doc.map_err(Into::into)
+}
+
+struct Pages {
+    path: PathBuf,
+    name: String,
+    bytes: Arc<Vec<u8>>,
+    count: usize,
+    labels: pb_decode::pdf::Labels,
+    passwords: OnceLock<Arc<dyn DocumentPasswords>>,
+}
+impl ItemSource for Pages {
+    fn len(&self) -> usize {
+        self.count
+    }
+    fn name(&self, i: usize) -> &str {
+        if i < self.count {
+            &self.name
+        } else {
+            ""
+        }
+    }
+    fn container(&self) -> Option<&Path> {
+        Some(&self.path)
+    }
+    fn page_label(&self, i: usize) -> Option<String> {
+        self.labels.get(self.page(i)?)
+    }
+    fn page(&self, i: usize) -> Option<u32> {
+        (i < self.count).then_some(i as u32)
+    }
+    fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
+        self.shared_bytes(i).map(|b| b.as_ref().clone())
+    }
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        if i < self.count {
+            Ok(self.bytes.clone())
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+    fn size_hint(&self, i: usize) -> Option<u64> {
+        (i < self.count).then_some(self.bytes.len() as u64)
+    }
+    fn document_passwords(&self) -> Option<&OnceLock<Arc<dyn DocumentPasswords>>> {
+        Some(&self.passwords)
+    }
+}
+
+pub(crate) fn open(
+    path: &Path,
+    attempt: Option<&SecretString>,
+    cached: &[SecretString],
+    progress: &OpenProgress,
+) -> crate::archive_open::ArchiveResult {
+    let mut winner = None;
+    let result = (|| {
+        let bytes = read(path, Some(progress)).map_err(|e| {
+            if progress.is_cancelled() {
+                Error::Cancelled
+            } else {
+                Error::Unsupported(format!("Couldn’t read this PDF ({e})"))
+            }
+        })?;
+        let mut doc = Document::open(bytes.clone(), None);
+        if matches!(doc, Err(PdfError::Locked)) {
+            for pw in attempt.into_iter().chain(cached) {
+                if progress.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                doc = Document::open(bytes.clone(), Some(pw.expose()));
+                if doc.is_ok() {
+                    winner = Some(pw.clone());
+                    break;
+                }
+            }
+        }
+        let doc = doc.map_err(|e| match e {
+            PdfError::Locked => Error::PasswordRequired,
+            _ => Error::Unsupported("This PDF couldn’t be opened.".into()),
+        })?;
+        if progress.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let count = doc.page_count() as usize;
+        if count > 1_000_000 {
+            return Err(Error::Unsupported("This PDF has too many pages.".into()));
+        }
+        let pages = Pages {
+            path: path.into(),
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            bytes,
+            count,
+            labels: doc.labels(),
+            passwords: Default::default(),
+        };
+        Ok(Resolved {
+            source: Arc::new(pages),
+            root: path.to_owned(),
+            scan_root: None,
+            recursive: false,
+            start: 0,
+        })
+    })();
+    if result.is_err() {
+        winner = None;
+    }
+    (result, winner)
+}

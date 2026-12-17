@@ -1103,7 +1103,8 @@ impl App {
             fit_stash: [None, None],
             scan_bootstrapped: false,
             password_archive: None,
-            archive_passwords: Vec::new(),
+            archive_passwords: Default::default(),
+            pdf_pane_restore: None,
             pending_delete: None,
             pending_confirm_delete: None,
             info_line: false,
@@ -1535,6 +1536,7 @@ impl App {
             // and composited while one is presented, or the viewer sees an empty
             // letterbox. It is also interactive (its Open button).
             || self.core.door_presented()
+            || self.core.locked_pdf_presented()
             // The info line's playback bar (a live video) is a scrubber — route pointer
             // events so clicks/drags on it reach egui (it only consumes events over the pill).
             || self.video_bar_interactive()
@@ -5007,9 +5009,8 @@ impl ApplicationHandler for App {
         // the **presented** door's item (never the playlist cursor, which runs ahead of the
         // screen); a change on either edge — photo→door, door→door, door→photo — rebuilds.
         // Allocation-free: `door_presented` exists so this per-frame poll costs nothing.
-        let door_sig = self
-            .core
-            .door_presented()
+        // Locked PDFs also replace the canvas with a persistent control.
+        let door_sig = (self.core.door_presented() || self.core.locked_pdf_presented())
             .then_some(self.core.displayed_item);
         if door_sig != self.door_sig {
             if door_diag() {
@@ -5176,12 +5177,48 @@ fn scan_images(dir: &Path, recursive: bool) -> Vec<PathBuf> {
 /// Extensions advertised in the file picker's "Images" filter (a hint only — the
 /// user can still switch to "All Files"). A representative subset of what we decode.
 const IMAGE_FILTER_EXTS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "tif", "tiff", "webp", "tga", "qoi", "jxl",
-    "svg", "svgz", "heic", "heif", "avif", "hdr", "exr", "arw", "nef", "cr2", "cr3", "dng", "raf",
-    "rw2", "orf", "srw", "pef", "raw", // 3D models, rendered to a still (task #151); OpenSCAD
+    "jpg",
+    "jpeg",
+    "jpe",
+    "jfif",
+    "png",
+    "gif",
+    "bmp",
+    "tif",
+    "tiff",
+    "webp",
+    "tga",
+    "qoi",
+    "jxl",
+    "svg",
+    "svgz",
+    "heic",
+    "heif",
+    "avif",
+    "hdr",
+    "exr",
+    "arw",
+    "nef",
+    "cr2",
+    "cr3",
+    "dng",
+    "raf",
+    "rw2",
+    "orf",
+    "srw",
+    "pef",
+    "raw", // 3D models, rendered to a still (task #151); OpenSCAD
     // designs, built by the user's OpenSCAD (task #171)
-    "stl", "obj", "3mf", "step", "stp", "scad", // 2D CAD drawings (task #169)
-    "dxf", "dwg",
+    "stl",
+    "obj",
+    "3mf",
+    "step",
+    "stp",
+    "scad", // 2D CAD drawings (task #169)
+    "dxf",
+    "dwg",
+    #[cfg(any(windows, target_os = "macos"))]
+    "pdf",
 ];
 
 /// Video containers the library lists (task #79) — the picker offers them alongside

@@ -189,6 +189,18 @@
 				<string>org.iso.step</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PDF Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
 		<!-- 2D CAD drawings (task #169), drawn to a still. Alternate rank, as for models: a CAD
 		     tool owns .dxf and .dwg. LibreOffice's UTI is what .dxf resolves to wherever it's
 		     installed; the ones imported below (the format owner's domain) cover the rest. -->

@@ -47,6 +47,7 @@ pub fn thumb_fit() -> FitBox {
 /// the truth, not the thumb's own tiny size).
 pub struct ThumbPixels {
     pub rgba: Vec<u8>,
+    pub pages: Option<u32>,
     pub orig_w: u32,
     pub orig_h: u32,
     pub codec: &'static str,
@@ -299,6 +300,7 @@ impl Thumbs {
             let bytes = r.thumb.pixels.len() as u64;
             let px = ThumbPixels {
                 rgba: r.thumb.pixels,
+                pages: r.thumb.pages,
                 orig_w: r.thumb.orig_width,
                 orig_h: r.thumb.orig_height,
                 codec: r.thumb.codec,
@@ -389,6 +391,7 @@ mod tests {
             color: pb_decode::ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         }
     }

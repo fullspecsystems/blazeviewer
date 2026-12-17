@@ -19,6 +19,7 @@ pub mod animation;
 mod color;
 mod common;
 pub mod export;
+pub mod pdf;
 // What an export may copy (export-plan.md § 3.7): the source's EXIF block and PNG generation
 // text, read beside the pixel decode.
 mod export_meta;
@@ -417,6 +418,8 @@ pub struct DecodedImage {
     /// the first frame (the canonical still everywhere); this only flags that an
     /// on-demand multi-frame [`decode_animation`] playback is available (task #37).
     pub animated: Option<AnimationKind>,
+    /// Page count of a PDF, carried from the decoder so the HUD never reads the document.
+    pub pages: Option<u32>,
     /// `Some(reason)` when the source was **malformed but recovered** — the primary
     /// (strict) decode rejected it and a lenient/fallback rung on the recovery ladder
     /// produced these pixels anyway (task #127). `reason` is the original strict-mode
@@ -614,6 +617,7 @@ impl ImageDecoder for SolidColorDecoder {
             color: ColorTransform::srgb(),
             peak: 1.0,
             animated: None,
+            pages: None,
             recovered: None,
         })
     }
@@ -783,6 +787,9 @@ fn decode_named_bytes_inner(
     if raw::is_raw_extension(&ext) {
         return RawPreviewDecoder.decode(&req);
     }
+    if ext == "pdf" {
+        return pdf::decode(bytes, fit);
+    }
     if matches!(ext.as_str(), "svg" | "svgz") {
         return SvgDecoder.decode(&req);
     }
@@ -907,6 +914,9 @@ pub fn is_supported_extension(ext: &str) -> bool {
         // 2D CAD drawings, drawn to a still (task #169).
         "dxf", "dwg",
     ];
+    if e == "pdf" {
+        return pdf::AVAILABLE;
+    }
     if BASE.contains(&e.as_str()) {
         return true;
     }
