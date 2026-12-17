@@ -101,6 +101,8 @@ ladder; #3 (kill the pie / placeholder) is the failure floor.
    `DecodeErrorView` placeholder** (a genuinely-dead file on winit still shows black + a
    "decode error" title). The pie fix IS shared (core `tick`), so the stuck pie is gone on winit
    too. Only the centered placeholder graphic is owed on winit.
+   **Done on Windows 2026-12-16** (with #180): `failure_card` in `pb-app/src/panels_ui.rs`,
+   same titles, artwork and reason as `DecodeErrorView`; also the locked-PDF card.
 
 **Claimed:** macOS session holds steps 1–3 (done, pending owner smoke). Windows owns the pb-app
 cross-check + step 4 (winit placeholder).

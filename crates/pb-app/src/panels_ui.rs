@@ -320,6 +320,39 @@ pub struct ScanPill {
     pub current: String,
 }
 
+/// The card for a file that can't be shown (task #127), or not yet: a locked PDF. The egui skin
+/// of the SwiftUI `DecodeErrorView`, with the same titles.
+pub struct FailureCard {
+    pub name: String,
+    /// The cleaned reason, shown under the name.
+    pub reason: String,
+    /// Not an error: a valid file with nothing to show. Drawn as a note.
+    pub note: bool,
+    /// A locked PDF that can be unlocked: the Unlock button, with this shortcut hint. `None`
+    /// for one inside an archive, which can't be entered.
+    pub unlock: Option<String>,
+}
+
+impl FailureCard {
+    fn snapshot(core: &AppCore) -> Option<Self> {
+        core.failure_presented().then(|| FailureCard {
+            name: core.current_file_name(),
+            reason: core.current_decode_error(),
+            note: core.current_nothing_to_show(),
+            unlock: (core.locked_pdf_presented() && core.play_hint_kind() == 3)
+                .then(|| core.shortcut_for(Action::PlayPause)),
+        })
+    }
+
+    fn title(&self) -> &'static str {
+        match (&self.unlock, self.note) {
+            (Some(_), _) => "Locked PDF",
+            (None, true) => "Nothing to Show",
+            (None, false) => "Error Displaying Image",
+        }
+    }
+}
+
 /// A pure snapshot of whichever rich panels are open — copied out of the core so the
 /// egui build closure borrows none of it.
 pub struct PanelFrame {
@@ -339,8 +372,8 @@ pub struct PanelFrame {
     /// The play hint (motion items). Shell-owned (flash/fade timing lives in the shell), so
     /// `snapshot` leaves it `None` and the shell fills it in `render_overlay_frame`.
     pub play_hint: Option<PlayHintFrame>,
-    /// A PDF in an archive cannot be entered. Only disk files offer Unlock.
-    pub locked_pdf: Option<(String, bool)>,
+    /// The card for a file that can't be shown: all there is on screen for that item.
+    pub failure: Option<FailureCard>,
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<pb_app_core::app_core::DoorCard>,
@@ -432,12 +465,7 @@ impl PanelFrame {
             welcome,
             // Shell-owned (fade timing); the shell sets this in `render_overlay_frame`.
             play_hint: None,
-            locked_pdf: core.locked_pdf_presented().then(|| {
-                (
-                    core.shortcut_for(Action::PlayPause),
-                    core.play_hint_kind() == 3,
-                )
-            }),
+            failure: FailureCard::snapshot(core),
             door: core.door_card(),
             dark: core.hud_dark,
             panel_alpha: opacity_to_alpha(core.settings.info_opacity),
@@ -498,37 +526,22 @@ pub fn build(ctx: &egui::Context, frame: &PanelFrame, actions: &mut Vec<PanelAct
     // panels: centring in that gap drifts the card toward the narrower panel, which reads as
     // off (owner, 2026-07-17). If a wide panel on a narrow window ever overlaps it, the panel
     // draws on top — a rare, graceful collision, preferred to a permanently off-centre card.
+    let content = egui::Rect::from_min_max(
+        egui::pos2(screen.left(), screen.top() + frame.top_inset),
+        screen.right_bottom(),
+    );
     if let Some(card) = &frame.door {
-        let content = egui::Rect::from_min_max(
-            egui::pos2(screen.left(), screen.top() + frame.top_inset),
-            screen.right_bottom(),
-        );
         door_card(ctx, &p, alpha, content, card, actions);
     }
-    if let Some((key, can_open)) = &frame.locked_pdf {
-        egui::Area::new(egui::Id::new("pb_locked_pdf"))
-            .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                if *can_open {
-                    let width = open_button_width(ui, "Unlock PDF", key);
-                    if open_button(ui, &p, Icon::Lock, "Unlock PDF", key, width) {
-                        actions.push(PanelAction::PlayPause);
-                    }
-                } else {
-                    ui.label("This PDF needs a password.");
-                }
-            });
+    if let Some(card) = &frame.failure {
+        failure_card(ctx, &p, alpha, content, card, actions);
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, info, actions);
     }
     // The play hint rides the bottom-center, `EDGE` above the info line (or `EDGE` off the
     // bottom when the line is hidden), sharing the toast's spot (SwiftUI parity).
-    if let Some(ph) = frame
-        .play_hint
-        .as_ref()
-        .filter(|_| frame.locked_pdf.is_none())
-    {
+    if let Some(ph) = frame.play_hint.as_ref().filter(|_| frame.failure.is_none()) {
         let info_h = info_span.map_or(0.0, |(_, _, h)| h);
         play_hint_panel(ctx, &p, alpha, info_h, ph, actions);
     }
@@ -1878,15 +1891,152 @@ fn door_card(
     );
 }
 
-/// The door artwork as an egui texture — uploaded **once** per context.
-///
-/// The pixels come from `pb_app_core::engine::door_artwork` (one decode for the process);
-/// this caches the upload in egui's own texture manager, keyed by name, so a folder of
-/// forty doors uploads nothing after the first. `None` if the art can't be decoded — the
-/// card then degrades to text and a button rather than vanishing.
+/// The **failure card** (task #127): stands in for a file that can't be shown, so it never
+/// looks like the app went blank. A sibling of [`door_card`], drawn from the same panel
+/// primitives and centred the same way; the SwiftUI twin is `DecodeErrorView`.
+fn failure_card(
+    ctx: &egui::Context,
+    p: &Palette,
+    base_alpha: u8,
+    content: egui::Rect,
+    card: &FailureCard,
+    actions: &mut Vec<PanelAction>,
+) {
+    /// The SwiftUI card's width, artwork and glyph sizes.
+    const WIDTH: f32 = 264.0;
+    const ART_PT: f32 = 176.0;
+    const GLYPH_PT: f32 = 72.0;
+    const BODY_PAD: f32 = 16.0;
+    const GAP: f32 = 12.0;
+    const NAME_GAP: f32 = 4.0;
+
+    let room = content.shrink(EDGE);
+    let width = WIDTH.min(room.width().max(160.0));
+    let text_w = width - 2.0 * BODY_PAD;
+    let name_font = FontId::new(15.0, FontFamily::Proportional);
+    let name_h = ctx.fonts(|f| f.row_height(&name_font));
+    // Wrapped and centred, whatever its length: the reason is the point of the card.
+    let reason = ctx.fonts(|f| {
+        let mut job = egui::text::LayoutJob::simple(
+            card.reason.clone(),
+            FontId::new(DETAIL_SIZE, FontFamily::Proportional),
+            panel_secondary(p),
+            text_w,
+        );
+        job.halign = egui::Align::Center;
+        job.wrap.max_rows = 4;
+        f.layout_job(job)
+    });
+
+    // As in `door_card`: place it from a computed size, so the first frame is already centred,
+    // and let the artwork give way first when the window is cramped.
+    let button_h = card.unlock.as_ref().map_or(0.0, |_| GAP + OPEN_BTN_H);
+    let chrome_h = HEADER_H + 1.0 + 2.0 * BODY_PAD + name_h + NAME_GAP + reason.size().y + button_h;
+    let art = (!card.note).then(|| fire_art_texture(ctx)).flatten();
+    let art_pt = if art.is_some() { ART_PT } else { GLYPH_PT }
+        .min(text_w)
+        .min(room.height() - chrome_h - GAP);
+    let show_art = art_pt > 32.0;
+    let card_h = chrome_h + if show_art { art_pt + GAP } else { 0.0 };
+    let top_left = content.center() - egui::vec2(width, card_h) / 2.0;
+    sdf_panel(
+        ctx,
+        p,
+        base_alpha,
+        "pb_failure_card",
+        Align2::LEFT_TOP,
+        top_left - ctx.screen_rect().left_top(),
+        room.height().max(120.0),
+        PANEL_RADIUS,
+        egui::Margin::ZERO,
+        1.0,
+        |ui| {
+            ui.set_width(width);
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(width, HEADER_H), egui::Sense::hover());
+            let title = galley(
+                ui,
+                card.title(),
+                FontId::new(TITLE_SIZE, FontFamily::Name(pb_ui::SEMIBOLD.into())),
+                p.text,
+                f32::INFINITY,
+            );
+            paint_vtext(
+                ui,
+                rect.center().x - title.size().x / 2.0,
+                rect.center().y,
+                &title,
+            );
+            groove(ui, p);
+            egui::Frame::none()
+                .inner_margin(egui::Margin::same(BODY_PAD))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        if show_art {
+                            let size = egui::Vec2::splat(art_pt);
+                            if let Some((tex, _, _)) = art {
+                                ui.add(egui::Image::new((tex, size)).fit_to_exact_size(size));
+                            } else {
+                                let icon = match (&card.unlock, card.note) {
+                                    (Some(_), _) => Icon::Lock,
+                                    (None, true) => Icon::Info,
+                                    (None, false) => Icon::Warning,
+                                };
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                pb_ui::icon::paint_tinted(ui, rect, icon, panel_secondary(p));
+                            }
+                            ui.add_space(GAP);
+                        }
+                        let name =
+                            middle_truncate(ui, &card.name, name_font.clone(), p.text, text_w);
+                        ui.label(name);
+                        ui.add_space(NAME_GAP);
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(text_w, reason.size().y),
+                            egui::Sense::hover(),
+                        );
+                        // A centred galley is laid out around its own x = 0.
+                        ui.painter()
+                            .galley(rect.center_top(), reason.clone(), p.text);
+                        if let Some(key) = &card.unlock {
+                            ui.add_space(GAP);
+                            let w = open_button_width(ui, "Unlock PDF", key);
+                            if open_button(ui, p, Icon::Lock, "Unlock PDF", key, w) {
+                                actions.push(PanelAction::PlayPause);
+                            }
+                        }
+                    });
+                });
+        },
+    );
+}
+
+/// The archive door's folder artwork.
 fn door_art_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
     let art = pb_app_core::engine::door_artwork()?;
-    let id = egui::Id::new("pb_door_art");
+    Some(art_texture(ctx, "pb_door_art", art))
+}
+
+/// The burning-photo artwork on the card for a file that can't be shown.
+fn fire_art_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> {
+    let art = pb_app_core::engine::decode_error_artwork()?;
+    Some(art_texture(ctx, "pb_fire_art", art))
+}
+
+/// Card artwork as an egui texture — uploaded **once** per context.
+///
+/// The pixels come from the core (one decode for the process); this caches the upload in
+/// egui's own texture manager, keyed by name, so a folder of forty doors uploads nothing
+/// after the first. The callers give `None` if the art can't be decoded — the card then
+/// degrades to text and a button rather than vanishing.
+fn art_texture(
+    ctx: &egui::Context,
+    key: &'static str,
+    art: &pb_decode::DecodedImage,
+) -> (egui::TextureId, u32, u32) {
+    let id = egui::Id::new(key);
 
     // Read → load → insert, each as its own context access. **Never** call `load_texture`
     // inside `data_mut`: `data_mut` holds a write lock on the whole `Context`, and
@@ -1901,12 +2051,12 @@ fn door_art_texture(ctx: &egui::Context) -> Option<(egui::TextureId, u32, u32)> 
                 [art.width as usize, art.height as usize],
                 &art.pixels,
             );
-            let h = ctx.load_texture("pb_door_art", img, egui::TextureOptions::LINEAR);
+            let h = ctx.load_texture(key, img, egui::TextureOptions::LINEAR);
             ctx.data_mut(|d| d.insert_temp(id, h.clone()));
             h
         }
     };
-    Some((handle.id(), art.width, art.height))
+    (handle.id(), art.width, art.height)
 }
 
 /// The play hint: a `[icon] Play [P]` button (the welcome button design, translucent so it
@@ -4573,9 +4723,9 @@ mod tests {
         assert_eq!(rows[2].index, 2, "index tracks position for tree_activate");
     }
 
+    /// A core showing one PDF that failed to open with `error`.
     #[cfg(windows)]
-    #[test]
-    fn locked_pdf_button_invokes_the_same_action_as_p() {
+    fn failed_pdf(error: pb_decode::pdf::PdfError) -> AppCore {
         let mut core = AppCore::headless(pb_app_core::Viewport {
             width: 800,
             height: 600,
@@ -4585,34 +4735,83 @@ mod tests {
             std::sync::Arc::new(pb_source::FsSource::new(vec![PathBuf::from("report.pdf")]));
         core.displayed_item = Some(0);
         core.failed.insert(0);
-        core.failed_reason.insert(
-            0,
-            pb_app_core::engine::fail_reason(&pb_decode::pdf::PdfError::Locked.into()),
-        );
-        let frame = PanelFrame::snapshot(&core);
+        core.failed_reason
+            .insert(0, pb_app_core::engine::fail_reason(&error.into()));
+        core
+    }
+
+    /// Lay `frame` out with `events`: whether it asked for the `P` action, and where its card is.
+    #[cfg(windows)]
+    fn run_failure(
+        ctx: &egui::Context,
+        frame: &PanelFrame,
+        events: Vec<egui::Event>,
+    ) -> (bool, egui::Rect) {
+        let mut actions = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800., 600.),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| build(ctx, frame, &mut actions));
+        let card = ctx
+            .memory(|m| m.area_rect(egui::Id::new("pb_failure_card")))
+            .expect("the card painted");
+        (
+            actions.iter().any(|a| matches!(a, PanelAction::PlayPause)),
+            card,
+        )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_pdf_button_invokes_the_same_action_as_p() {
+        let frame = PanelFrame::snapshot(&failed_pdf(pb_decode::pdf::PdfError::Locked));
+        assert_eq!(frame.failure.as_ref().unwrap().title(), "Locked PDF");
         let ctx = egui::Context::default();
         pb_ui::install_fonts(&ctx);
-        let center = egui::pos2(400., 300.);
-        let draw = |events| {
-            let mut actions = Vec::new();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_center_size(center, egui::vec2(800., 600.))),
-                events,
-                ..Default::default()
-            };
-            let _ = ctx.run(input, |ctx| build(ctx, &frame, &mut actions));
-            actions.iter().any(|a| matches!(a, PanelAction::PlayPause))
-        };
-        assert!(!draw(vec![]));
-        assert!(!draw(vec![egui::Event::PointerMoved(center)]));
+        let (_, card) = run_failure(&ctx, &frame, vec![]);
+        // The button is the card's last row, 16 points from its bottom edge.
+        let at = egui::pos2(card.center().x, card.bottom() - 16. - OPEN_BTN_H / 2.);
         let click = |pressed| egui::Event::PointerButton {
-            pos: center,
+            pos: at,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        assert!(!draw(vec![click(true)]));
-        assert!(draw(vec![click(false)]));
+        assert!(!run_failure(&ctx, &frame, vec![egui::Event::PointerMoved(at)]).0);
+        assert!(!run_failure(&ctx, &frame, vec![click(true)]).0);
+        assert!(run_failure(&ctx, &frame, vec![click(false)]).0);
+    }
+
+    /// A file that can't be shown used to leave an empty canvas. Its card names the reason, is
+    /// centred whatever its height, and offers no password it can't use.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_shown_gets_a_centred_card() {
+        use pb_decode::pdf::PdfError;
+        let ctx = egui::Context::default();
+        pb_ui::install_fonts(&ctx);
+        // egui sizes a window it has never shown on an unseen first frame, then asks for another.
+        let frame = PanelFrame::snapshot(&failed_pdf(PdfError::Corrupt));
+        run_failure(&ctx, &frame, vec![]);
+        for (error, title, can_unlock) in [
+            (PdfError::Encryption, "Error Displaying Image", false),
+            (PdfError::Locked, "Locked PDF", true),
+            (PdfError::Corrupt, "Error Displaying Image", false),
+        ] {
+            let frame = PanelFrame::snapshot(&failed_pdf(error));
+            let card = frame.failure.as_ref().expect("a card, not a blank canvas");
+            assert_eq!(card.title(), title);
+            assert_eq!(card.name, "report.pdf");
+            assert_eq!(card.reason, error.to_string());
+            assert_eq!(card.unlock.is_some(), can_unlock);
+            let off = run_failure(&ctx, &frame, vec![]).1.center() - egui::pos2(400., 300.);
+            assert!(off.length() < 2., "{error:?} card off-centre by {off:?}");
+        }
     }
 
     /// Lay out just the info line in one egui frame at a fixed screen size.

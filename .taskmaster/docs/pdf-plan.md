@@ -449,8 +449,74 @@ Windows would require a separate reader and parser fuzzing.
   picker entry. Cross-checked the Windows x64 shell with Clippy using temporary
   pure-Rust dependency settings for the cross build. Also exercised the
   backend-disabled configuration in a temporary Mac build. A native Linux run remains outstanding.
-- Still to verify interactively on Windows are Explorer Open With, the unlock
-  control and the Thumbnails pane. No default associations were changed.
+- The unlock control and the Thumbnails pane were checked on Windows x64 later the same
+  day (next section). Explorer's Open With menu itself is still unchecked: that needs an
+  installed build. No default associations were changed.
+
+### Windows x64 evaluation, 2026-12-16 (Ryzen 9950X, Windows 11 26300)
+
+**Verified**
+
+- The app itself, ship features, driven by posted key messages: folder face and page count, the
+  Open pill, `P`, the Thumbnails pane opening and closing again, the return to the same file,
+  rotated and cropped pages, holding Space and random jumps in a 400-page document, sharp redraw
+  after zoom, Details, the export preview of a page, a wrong then a right password, reuse of that
+  password on the next file, PDFs and a locked PDF inside a ZIP, a Unicode file name, two files on
+  the command line. `open_parent` was rebound to a plain key, so `Alt+Up` itself wasn't pressed.
+- 1,085 distinct real PDFs, page 1: 1,079 drew, 3 needed a password, 3 were AES-256 (below). No
+  crashes. Against Poppler, 99% differed over less than 1.4% of the (blurred) page. The outliers
+  checked match `RenderToStreamAsync`, so they are Windows' engine, not this backend.
+- Privacy: drawing all 1,085 made no write calls (process I/O counters), and nothing changed in
+  the temp, cache or `D3DSCache` folders.
+- Filled form fields, stamps and highlights **are** drawn on Windows.
+
+**Fixed**
+
+- Every page drawn copied the whole file into a WinRT stream. The document now reads the shared
+  buffer in place (`mem_istream`). Opening a 243 MB file went from 99 to 6 ms p50 per page, and
+  peak memory with eight workers from 1,769 to 997 MB.
+- A file that can't be shown left a blank window on Windows. It now gets the Mac's card, which the
+  locked-PDF button moved into (task #127, step 4).
+- AES-256 was reported as a damaged page. It now has its own error, `PdfError::Encryption`.
+
+**Windows' limits**
+
+- `Windows.Data.Pdf` can't open AES-256 **revision 6**, what current Acrobat versions write, even
+  when no password is needed (`0x80048040`; certificates give `0x80048042`). RC4, AES-128 and
+  revision 5 work.
+- A highlight with no appearance stream darkens its whole page. Images in some spot-colour
+  spaces (Indexed over DeviceN) are left out. Both happen with either Windows API.
+
+**Measured and left alone**
+
+- The engine draws mostly one page at a time. Capping PDF work at four workers would cut p95 for
+  a jump to an unready page from 458 to 177 ms in a mixed folder, but cost 23 to 40% of the
+  prefetch rate in scanned books. Not worth it.
+- One shared hardware device drew a mixed folder about 45% faster than WARP with eight workers.
+  A device per document is far slower (77 ms to create). WARP stays, given the driver crash above.
+
+| Windows x64, real PDFs, page 1, 3840 × 2160 | p50 ms | p95 ms | p99 ms |
+|---|---:|---:|---:|
+| one worker, 269 files | 23.9 | 86.2 | 179.6 |
+| eight workers, 269 files | 77.4 | 351.8 | 613.2 |
+
+Both rows predate the stream fix, which matters most for large files.
+
+**For the owner to decide**
+
+- `lopdf` 0.48 would close both Windows gaps, AES-256 and the document details: it decrypted the
+  three real AES-256 files and both fixtures in RAM, and Windows then opened them. In isolation it
+  adds 1.0 MB to the x64 executable, about 480 KB compressed (subtask 180.7).
+- Export and Copy produce a page at 72 dpi (612 × 792 for Letter) on both platforms, by D4's
+  rule for 1:1. That is small for a page of text.
+- Panels at the default 60% opacity are hard to read over white paper on Windows.
+
+**The Mac must check** (shared code changed here, not compiled there)
+
+- `PdfError` gained `Encryption` and `Display`; a damaged file's reason now reads "This PDF
+  couldn't be read." `AppCore::failure_presented` is new and unused on the Mac.
+- `tests/fixtures/aes256-{locked,owner}.pdf` (password `blaze`) are tested on Windows only.
+  Confirm Core Graphics opens both, then add the Mac half of that test.
 
 ### Reproducing the measurements
 

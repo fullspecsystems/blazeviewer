@@ -15,6 +15,12 @@ with any pre-release suffix carried only by the tag.
   Return to the folder with `⌘↑` on Mac or `Alt+↑` on Windows.
   Details shows the page size and, on Mac, document information such as title and author.
   On Mac, annotations and filled form values may be missing from the picture.
+  On Windows, PDFs with AES-256 encryption can't be opened yet.
+
+### Fixed
+
+- **A clear message for files that can't be shown (Windows).** A damaged or unsupported file
+  used to leave a blank window. A card now names the file and says why.
 
 ## [0.7.0] - 2026-12-11
 

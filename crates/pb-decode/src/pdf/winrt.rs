@@ -1,9 +1,9 @@
 //! Windows.Data.Pdf on an MTA decode worker. All streams are in memory.
 use super::*;
 use windows::{
-    core::{Error, Interface, HSTRING},
+    core::{Error, Interface, HRESULT, HSTRING},
     Data::Pdf::{PdfDocument, PdfPage},
-    Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+    Storage::Streams::IRandomAccessStream,
     Win32::{
         Foundation::ERROR_WRONG_PASSWORD,
         Graphics::{
@@ -16,18 +16,28 @@ use windows::{
             },
         },
         System::WinRT::{
+            CreateRandomAccessStreamOverStream,
             Pdf::{IPdfRendererNative, PdfCreateRenderer, PDF_RENDER_PARAMS},
-            RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
+            RoInitialize, RoUninitialize, BSOS_DEFAULT, RO_INIT_MULTITHREADED,
         },
     },
 };
 
+/// What `LoadFromStreamAsync` answers for encryption it doesn't know, whatever the password:
+/// an unknown algorithm, then an unknown security handler (certificates). Undocumented,
+/// measured on Windows 11 26300. The first is every AES-256 revision 6 document, even one that
+/// needs no password to open. RC4, AES-128 and AES-256 revision 5 load.
+const UNKNOWN_ENCRYPTION: [HRESULT; 2] = [
+    HRESULT(0x80048040_u32 as i32),
+    HRESULT(0x80048042_u32 as i32),
+];
+
 impl From<Error> for PdfError {
     fn from(e: Error) -> Self {
-        if e.code() == ERROR_WRONG_PASSWORD.to_hresult() {
-            Self::Locked
-        } else {
-            Self::Corrupt
+        match e.code() {
+            c if c == ERROR_WRONG_PASSWORD.to_hresult() => Self::Locked,
+            c if UNKNOWN_ENCRYPTION.contains(&c) => Self::Encryption,
+            _ => Self::Corrupt,
         }
     }
 }
@@ -60,16 +70,11 @@ impl PdfDoc for Native {
             RoInitialize(RO_INIT_MULTITHREADED)?;
         }
         let apartment = Apartment(std::marker::PhantomData);
-        let stream = InMemoryRandomAccessStream::new()?;
-        let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
-        for chunk in bytes.chunks(1024 * 1024) {
-            writer.WriteBytes(chunk)?;
-            if writer.StoreAsync()?.join()? as usize != chunk.len() {
-                return Err(PdfError::Corrupt);
-            }
-        }
-        writer.DetachStream()?;
-        stream.Seek(0)?;
+        // The document reads the shared buffer in place. Each open used to copy the whole
+        // file into a WinRT stream, and every page drawn is an open.
+        let stream: IRandomAccessStream = unsafe {
+            CreateRandomAccessStreamOverStream(&crate::mem_istream(bytes), BSOS_DEFAULT)?
+        };
         let doc = match password {
             Some(pw) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &HSTRING::from(pw))?,
             None => PdfDocument::LoadFromStreamAsync(&stream)?,

@@ -143,7 +143,7 @@ pub(crate) fn open(
         }
         let doc = doc.map_err(|e| match e {
             PdfError::Locked => Error::PasswordRequired,
-            _ => Error::Unsupported("This PDF couldn’t be opened.".into()),
+            e => Error::Unsupported(e.to_string()),
         })?;
         if progress.is_cancelled() {
             return Err(Error::Cancelled);

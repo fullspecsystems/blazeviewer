@@ -674,6 +674,12 @@ impl AppCore {
             .is_some_and(|r| r.nothing_to_show)
     }
 
+    /// Whether the canvas is empty because the displayed item can't be shown: the shell's cue
+    /// to draw the placeholder card. Allocation-free, so it can be polled per frame.
+    pub fn failure_presented(&self) -> bool {
+        self.current.is_none() && self.current_fail_reason().is_some()
+    }
+
     fn current_fail_reason(&self) -> Option<&crate::engine::FailReason> {
         self.displayed_item
             .filter(|i| self.failed.contains(i))
@@ -1300,6 +1306,7 @@ mod tests {
         core.present_failed(0);
 
         assert_eq!(core.current_decode_error(), "It draws nothing by itself.");
+        assert!(core.failure_presented(), "a note still needs its card");
         assert!(core.current_nothing_to_show());
         let rows = core.details_panel().rows;
         assert!(

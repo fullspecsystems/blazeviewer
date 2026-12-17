@@ -1536,7 +1536,9 @@ impl App {
             // and composited while one is presented, or the viewer sees an empty
             // letterbox. It is also interactive (its Open button).
             || self.core.door_presented()
-            || self.core.locked_pdf_presented()
+            // Likewise the card for a file that can't be shown, whose Unlock button a locked
+            // PDF needs.
+            || self.core.failure_presented()
             // The info line's playback bar (a live video) is a scrubber — route pointer
             // events so clicks/drags on it reach egui (it only consumes events over the pill).
             || self.video_bar_interactive()
@@ -5009,8 +5011,8 @@ impl ApplicationHandler for App {
         // the **presented** door's item (never the playlist cursor, which runs ahead of the
         // screen); a change on either edge — photo→door, door→door, door→photo — rebuilds.
         // Allocation-free: `door_presented` exists so this per-frame poll costs nothing.
-        // Locked PDFs also replace the canvas with a persistent control.
-        let door_sig = (self.core.door_presented() || self.core.locked_pdf_presented())
+        // The card for a file that can't be shown stands in for the photo the same way.
+        let door_sig = (self.core.door_presented() || self.core.failure_presented())
             .then_some(self.core.displayed_item);
         if door_sig != self.door_sig {
             if door_diag() {

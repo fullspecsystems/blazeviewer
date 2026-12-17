@@ -31,17 +31,31 @@ pub fn is_pdf(name: &str) -> bool {
 pub enum PdfError {
     NotPdf,
     Locked,
+    /// Windows can't read this document's encryption, with or without a password (AES-256,
+    /// revision 6: what current Acrobat versions write).
+    Encryption,
     Corrupt,
     Unsupported,
+}
+
+impl std::fmt::Display for PdfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotPdf => "This file isn't a PDF.",
+            Self::Locked => "This PDF needs a password.",
+            Self::Encryption => "This PDF uses encryption that Windows can't read.",
+            Self::Corrupt => "This PDF couldn't be read.",
+            Self::Unsupported => "PDFs aren't supported here.",
+        })
+    }
 }
 
 impl From<PdfError> for DecodeError {
     fn from(e: PdfError) -> Self {
         match e {
-            PdfError::Locked => Self::NothingToShow("This PDF needs a password.".into()),
-            PdfError::NotPdf => Self::Corrupt("This file isn't a PDF.".into()),
-            PdfError::Corrupt => Self::Corrupt("This PDF page couldn't be read.".into()),
+            PdfError::Locked => Self::NothingToShow(e.to_string()),
             PdfError::Unsupported => Self::Unsupported,
+            _ => Self::Corrupt(e.to_string()),
         }
     }
 }

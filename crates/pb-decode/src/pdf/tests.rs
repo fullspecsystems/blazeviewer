@@ -191,6 +191,25 @@ mod native {
             assert!(decode_named_bytes("bad.pdf", bad, None, false).is_err());
         }
     }
+
+    /// Windows can't open AES-256 revision 6, not even a document that needs no password. It
+    /// must not read as damage, nor as a locked note whose password prompt could never succeed.
+    #[cfg(windows)]
+    #[test]
+    fn encryption_windows_cannot_read_is_neither_damage_nor_a_password_prompt() {
+        let locked = include_bytes!("../../tests/fixtures/aes256-locked.pdf");
+        let owner = include_bytes!("../../tests/fixtures/aes256-owner.pdf");
+        for (bytes, password) in [
+            (&locked[..], None),
+            (&locked[..], Some("blaze")),
+            (&owner[..], None),
+        ] {
+            let opened = Document::open(Arc::new(bytes.to_vec()), password);
+            assert_eq!(opened.err(), Some(PdfError::Encryption));
+        }
+        let shown = DecodeError::from(PdfError::Encryption);
+        assert!(matches!(shown, DecodeError::Corrupt(why) if why.contains("encryption")));
+    }
 }
 
 #[test]
