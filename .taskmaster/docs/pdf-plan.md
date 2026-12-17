@@ -400,7 +400,8 @@ chosen (D1).
 
 **Claimed work.** *Update, Gremlin 2026-12-17:* PDFs inside archives are done, reviewed by
 Codex and fixed (see "PDFs inside archives" below). The owner says Windows selection isn't
-urgent, so 182.1 hasn't started; nothing is claimed now. *Original:* Gremlin is finishing
+urgent, so 182.1 hasn't started. *Claimed, Gremlin 2026-12-17:* 182.1, the Windows x64
+evaluation of pdftext (a probe outside the repo; no Blaze code changes). *Original:* Gremlin is finishing
 PDFs inside archives. The Mac agent has
 finished the ARM64 experiment and has no outstanding edits. Once the archive work
 is safe, fetch `origin/main`, integrate the [task #182 plan](#windows-pdf-text-selection-task-182)
