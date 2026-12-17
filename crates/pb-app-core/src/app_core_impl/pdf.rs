@@ -55,18 +55,21 @@ impl AppCore {
         let Some(archive) = self.source.container() else {
             return;
         };
-        // Only the name's plain parts: a hostile `../` or drive prefix can't point the
-        // document's identity outside its archive.
-        let path = Path::new(self.source.name(item))
-            .components()
-            .filter_map(|c| match c {
-                std::path::Component::Normal(part) => Some(part),
-                _ => None,
-            })
-            .fold(archive.to_path_buf(), |path, part| path.join(part));
-        if path == archive {
+        // Only the name's plain parts, appended as text: `join` would let a part such as
+        // `C:x` restart the path at a drive on Windows, and `../` would leave the archive.
+        let mut path = archive.as_os_str().to_owned();
+        let mut parts = 0;
+        for part in Path::new(self.source.name(item)).components() {
+            if let std::path::Component::Normal(part) = part {
+                path.push(std::path::MAIN_SEPARATOR_STR);
+                path.push(part);
+                parts += 1;
+            }
+        }
+        if parts == 0 {
             return;
         }
+        let path = PathBuf::from(path);
         self.archive_pdf = Some(crate::ArchivePdf {
             path: path.clone(),
             deck: Arc::clone(&self.source),
@@ -79,6 +82,34 @@ impl AppCore {
             pb_core::open::Source::Archive(path),
             pb_core::open::Cursor::First,
         );
+    }
+
+    /// Forget a PDF still opening from an archive, once its open ends without its pages (`path`:
+    /// only the open of that document). An entered PDF's return frame belongs to its deck and
+    /// goes with it instead.
+    pub(super) fn forget_pending_archive_pdf(&mut self, path: Option<&Path>) {
+        if self
+            .archive_pdf
+            .as_ref()
+            .is_some_and(|a| !a.entered && path.is_none_or(|p| p == a.path))
+        {
+            self.archive_pdf = None;
+        }
+    }
+
+    /// The archive file and entry name a PDF's pages came from, while they are the deck.
+    pub(super) fn archive_pdf_entry(&self) -> Option<(&Path, &str)> {
+        let a = self.archive_pdf.as_ref().filter(|a| a.entered)?;
+        Some((a.deck.container()?, a.deck.name(a.item)))
+    }
+
+    /// The deck's container as a file on disk: the archive for the pages of a PDF from one,
+    /// whose own place exists only inside it. What Open and Export start beside.
+    pub fn disk_container(&self) -> Option<&Path> {
+        match self.archive_pdf_entry() {
+            Some((archive, _)) => Some(archive),
+            None => self.source.container(),
+        }
     }
 
     /// Leave the pages of a PDF opened inside an archive: put the archive deck back as it was,
@@ -96,14 +127,21 @@ impl AppCore {
 
     pub(super) fn install_pdf(&mut self, r: crate::scan::Resolved) {
         let from_archive = self.archive_pdf.take().filter(|a| a.path == r.root);
-        let in_place = match &from_archive {
-            Some(a) => Arc::ptr_eq(&self.source, &a.deck) && self.displayed_item == Some(a.item),
-            None => self.displayed_item.and_then(|i| self.source.path(i)) == Some(&r.root),
+        // Still the deck the PDF is in? The user may have moved on to another item meanwhile.
+        let same_deck = match &from_archive {
+            Some(a) => Arc::ptr_eq(&self.source, &a.deck),
+            None => {
+                let here = |i: usize| self.source.path(i) == Some(r.root.as_path());
+                self.displayed_item.is_some_and(here) || (0..self.source.len()).any(here)
+            }
         };
-        // A one-page PDF only needed unlocking. Keep the original deck, cursor and pane.
-        if r.source.len() == 1 && in_place {
+        // A one-page PDF only needed unlocking. Keep the deck, the cursor where the user is now,
+        // and the pane.
+        if let Some(item) = self
+            .displayed_item
+            .filter(|_| r.source.len() == 1 && same_deck)
+        {
             self.archive_passwords.attach(self.source.as_ref());
-            let item = self.displayed_item.unwrap();
             // Prefetch may already have discovered other locked documents.
             // A newly proven password makes all those misses worth retrying.
             let source = &self.source;
@@ -248,6 +286,12 @@ mod tests {
             c.begin_archive_open(path.to_owned(), pw.map(Into::into)),
             ArchiveOutcome::Pending
         ));
+        landed(c)
+    }
+
+    /// Wait for the open in flight to finish.
+    #[cfg(any(target_os = "macos", windows))]
+    fn landed(c: &mut AppCore) -> ArchiveOutcome {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let result = c.poll_archive_load();
@@ -408,28 +452,34 @@ mod tests {
         assert!(c.thumbs_visible(), "user's explicit pane choice wins");
     }
 
+    /// One entry of an archive, `book.cbz`, that doesn't exist on disk.
+    #[cfg(any(target_os = "macos", windows))]
+    struct OneEntry(&'static str, &'static [u8]);
+
+    #[cfg(any(target_os = "macos", windows))]
+    impl ItemSource for OneEntry {
+        fn len(&self) -> usize {
+            1
+        }
+        fn name(&self, _: usize) -> &str {
+            self.0
+        }
+        fn container(&self) -> Option<&Path> {
+            Some(Path::new("book.cbz"))
+        }
+        fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+            Ok(self.1.to_vec())
+        }
+    }
+
     /// A PDF inside an archive opens from the bytes the archive deck reads into RAM: here the
     /// archive doesn't even exist on disk, so a read from its path would fail.
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_pdf_entry_opens_from_ram() {
-        struct Entry;
-        impl ItemSource for Entry {
-            fn len(&self) -> usize {
-                1
-            }
-            fn name(&self, _: usize) -> &str {
-                "inside/report.PDF"
-            }
-            fn container(&self) -> Option<&Path> {
-                Some(Path::new("book.cbz"))
-            }
-            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
-                Ok(include_bytes!("../../../pb-decode/tests/fixtures/pages.pdf").to_vec())
-            }
-        }
+        let pages = include_bytes!("../../../pb-decode/tests/fixtures/pages.pdf");
         let mut c = test_core();
-        c.source = Arc::new(Entry);
+        c.source = Arc::new(OneEntry("inside/report.PDF", pages));
         c.displayed_item = Some(0);
         let img = decode_item(c.source.as_ref(), 0, None, false).unwrap();
         assert_eq!(img.pages, Some(3));
@@ -475,7 +525,12 @@ mod tests {
     /// Open `zip` as the deck, the way the picker or a door does.
     #[cfg(any(target_os = "macos", windows))]
     fn open_zip(c: &mut AppCore, zip: &Path, password: Option<&str>) {
-        let done = c.begin_archive_open(zip.to_owned(), password.map(Into::into));
+        let mut done = c.begin_archive_open(zip.to_owned(), password.map(Into::into));
+        if password.is_some() {
+            // Checking a password decrypts a whole entry: never on the event loop.
+            assert!(matches!(done, ArchiveOutcome::Pending), "{done:?}");
+            done = landed(c);
+        }
         assert!(matches!(done, ArchiveOutcome::Opened), "{done:?}");
     }
 
@@ -538,6 +593,26 @@ mod tests {
         // A page is part of an open document, not one to open again.
         show_entry(&mut c, "pages.pdf");
         assert_eq!(c.play_hint_kind(), 0);
+        // Pages are located and copied like the entry they came from, and Open and Export
+        // start beside the archive: the PDF's own "folder" exists only inside it.
+        assert_eq!(c.disk_container(), Some(zip.as_path()));
+        let rows = c.details_panel().rows;
+        let place = format!("{} › docs", zip.display());
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, DetailRow::Span { text, .. } if text == &place)),
+            "{rows:?}"
+        );
+        c.effects.clear();
+        c.copy_path();
+        assert!(c.effects.iter().any(|e| matches!(e,
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text { text, .. })
+                if text == "docs/pages.pdf")));
+        c.open_picker(false);
+        let beside = zip.parent().unwrap().to_owned();
+        assert!(c.effects.iter().any(|e| matches!(e,
+            contract::CoreEffect::OpenFilePanel { start_dir } if start_dir == &beside)));
+        c.anim_hint_shown_for = Some(item); // as if the cue had flashed on this index here
 
         c.effects.clear();
         c.open_parent_cmd();
@@ -555,6 +630,13 @@ mod tests {
         let scope = c.archive_scope.as_ref().unwrap();
         assert!(scope.prefix.is_empty() && Arc::ptr_eq(&scope.full, &archive));
         assert!(c.archive_pdf.is_none());
+        assert_eq!(
+            c.anim_hint_shown_for, None,
+            "the Open cue shows again on return"
+        );
+        // Its locked neighbour shares the archive's password, which unlocked it already.
+        show_entry(&mut c, "docs/locked-pages.pdf");
+        assert!(!c.locked_pdf_presented());
         let _ = std::fs::remove_file(zip);
     }
 
@@ -616,12 +698,19 @@ mod tests {
         let item = show_entry(&mut c, "locked.pdf");
         assert!(c.failed.contains(&item) && c.locked_pdf_presented());
         c.toggle_play_pause();
+        // The user moves on while the password is checked.
+        show_entry(&mut c, "docs/locked-pages.pdf");
         let inside = zip.join("locked.pdf");
         assert!(matches!(
             open(&mut c, &inside, Some("blaze")),
             ArchiveOutcome::Opened
         ));
         assert!(Arc::ptr_eq(&c.source, &archive), "still the archive deck");
+        assert_eq!(
+            c.displayed_item,
+            Some(neighbour),
+            "and still where the user is"
+        );
         assert!(!c.failed.contains(&item));
         assert!(
             !c.failed.contains(&neighbour),
@@ -662,6 +751,100 @@ mod tests {
         c.open_parent_cmd();
         assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "");
         let _ = std::fs::remove_file(zip);
+    }
+
+    /// Moving around the archive while a PDF opens doesn't lose the way back: the PDF returns
+    /// to the deck it was opened from.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_pdf_still_opening_keeps_the_archive_it_came_from() {
+        let zip = pdf_zip("pending", None);
+        let mut c = test_core();
+        open_zip(&mut c, &zip, None);
+        c.rescope_archive("docs".into());
+        let scoped = Arc::clone(&c.source);
+        let item = show_entry(&mut c, "docs/pages.pdf");
+        c.toggle_play_pause();
+        let inside = zip.join("docs").join("pages.pdf");
+        assert!(matches!(
+            c.begin_archive_open(inside.clone(), None),
+            ArchiveOutcome::Pending
+        ));
+        c.open_parent_cmd(); // up to the whole archive, before the worker lands
+        assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "");
+        assert!(matches!(landed(&mut c), ArchiveOutcome::Opened));
+        assert_eq!(c.source.len(), 3);
+        c.open_parent_cmd();
+        assert!(Arc::ptr_eq(&c.source, &scoped));
+        assert_eq!(c.playlist.current(), Some(item));
+        let _ = std::fs::remove_file(zip);
+    }
+
+    /// Cancel while a typed password is being checked stops the check: the PDF doesn't open
+    /// later, the password isn't remembered, and nothing of the open is kept.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn cancelling_a_password_check_abandons_the_pdf() {
+        use contract::DialogResult as R;
+        let zip = pdf_zip("cancel", None);
+        let mut c = test_core();
+        open_zip(&mut c, &zip, None);
+        let archive = Arc::clone(&c.source);
+        show_entry(&mut c, "docs/locked-pages.pdf");
+        c.toggle_play_pause();
+        let inside = zip.join("docs").join("locked-pages.pdf");
+        assert!(matches!(
+            open(&mut c, &inside, None),
+            ArchiveOutcome::NeedPassword { .. }
+        ));
+        c.effects.clear();
+        c.handle_dialog_resolved(R::PasswordSubmitted(Some("blaze".into())));
+        assert!(
+            c.effects.iter().any(|e| matches!(e,
+            contract::CoreEffect::BeginArchiveOpen { path, password: Some(_) } if path == &inside))
+        );
+        assert!(matches!(
+            c.begin_archive_open(inside.clone(), Some("blaze".into())),
+            ArchiveOutcome::Pending
+        ));
+        c.effects.clear();
+        c.handle_dialog_resolved(R::PasswordCancelled);
+        assert!(c
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::CancelArchiveLoad)));
+        c.cancel_archive_load(); // what both shells do with that effect
+        assert!(c.archive_pdf.is_none());
+        assert!(
+            matches!(c.poll_archive_load(), ArchiveOutcome::Pending),
+            "nothing in flight"
+        );
+        assert!(Arc::ptr_eq(&c.source, &archive));
+        assert!(c.archive_passwords_snapshot().is_empty());
+        let _ = std::fs::remove_file(zip);
+    }
+
+    /// A PDF that fails to open leaves nothing behind, and an entry name can't place the
+    /// document's identity outside its archive, whatever it contains.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_hostile_or_broken_pdf_entry_stays_inside_its_archive() {
+        let mut c = test_core();
+        c.source = Arc::new(OneEntry("../a/C:evil/../x.pdf", b"not a PDF"));
+        c.open_archive_pdf(0);
+        let path = c.archive_pdf.as_ref().unwrap().path.clone();
+        assert!(path.starts_with("book.cbz"), "{path:?}");
+        assert_eq!(path.file_name(), Some(std::ffi::OsStr::new("x.pdf")));
+        assert!(
+            path.components()
+                .all(|p| matches!(p, std::path::Component::Normal(_))),
+            "{path:?}"
+        );
+        assert!(matches!(
+            open(&mut c, &path, None),
+            ArchiveOutcome::Failed(_)
+        ));
+        assert!(c.archive_pdf.is_none());
     }
 
     /// Opening anything else forgets the archive a PDF came from, and its RAM.

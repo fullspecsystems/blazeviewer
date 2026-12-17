@@ -15,6 +15,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- **Canceling a password check.** Cancel while an archive's password is being checked now
+  stops opening it. On Windows, Esc in the main window does the same.
+- **Unlocking a large ZIP no longer freezes the window** while its password is checked.
 - **Plainer Details for a locked PDF.** Details now just says "This PDF needs a password."
   The same goes for an OpenSCAD file that draws nothing: Details shows the reason alone.
 

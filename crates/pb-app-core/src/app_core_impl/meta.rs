@@ -33,13 +33,18 @@ impl AppCore {
         // shows the archive's path, with the in-archive folder appended (after a
         // `›`) when the entry lives in a subfolder — so a zip's photos report
         // *where the zip is* plus *where inside it they are*.
-        let location = match (self.source.path(item), self.source.container()) {
+        // A PDF's pages from an archive are where that entry is.
+        let (container, place) = match self.archive_pdf_entry() {
+            Some((archive, entry)) => (Some(archive), entry),
+            None => (self.source.container(), name),
+        };
+        let location = match (self.source.path(item), container) {
             (Some(p), _) => p
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .map(|d| d.display().to_string()),
             (None, Some(zip)) => {
-                let inner = Path::new(name)
+                let inner = Path::new(place)
                     .parent()
                     .map(|d| d.to_string_lossy().replace('\\', "/"))
                     .filter(|s| !s.is_empty());
@@ -48,7 +53,7 @@ impl AppCore {
                     None => zip.display().to_string(),
                 })
             }
-            (None, None) => Path::new(name)
+            (None, None) => Path::new(place)
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .map(|d| d.to_string_lossy().replace('\\', "/")),

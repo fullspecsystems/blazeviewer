@@ -22,7 +22,9 @@ impl AppCore {
         self.restore_pdf_pane();
         self.source = Arc::new(FsSource::new(Vec::new()));
         self.archive_scope = None; // the empty deck is not an archive
-        self.archive_pdf = None;
+        if self.archive_pdf.as_ref().is_some_and(|a| a.entered) {
+            self.archive_pdf = None;
+        }
         self.playlist = Playlist::new(0, 0);
         self.rotations.clear();
         self.video_resume.clear();
@@ -122,7 +124,11 @@ impl AppCore {
                               // A rebuild is a new deck: drop any archive scoping. The archive paths
                               // (`apply_archive`, `rescope_archive`) re-stamp it right after this call.
         self.archive_scope = None;
-        self.archive_pdf = None; // `install_pdf` re-stamps it for a PDF from an archive
+        // A new deck ends the return frame of the PDF pages it replaces (`install_pdf` stamps
+        // the next one). A PDF still opening keeps the deck it came from until its open ends.
+        if self.archive_pdf.as_ref().is_some_and(|a| a.entered) {
+            self.archive_pdf = None;
+        }
         self.restore_pdf_pane();
         self.archive_passwords.attach(source.as_ref());
         self.source = source;
@@ -160,6 +166,7 @@ impl AppCore {
             self.compare_pin_id = None;
         }
         // Indices are reassigned — drop everything keyed by item index.
+        self.anim_hint_shown_for = None; // or the new deck's item at that index loses its cue
         self.rotations.clear();
         self.video_resume.clear();
         self.poster_sel.reset(self.content_gen);

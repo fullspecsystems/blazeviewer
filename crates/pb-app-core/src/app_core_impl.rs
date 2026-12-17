@@ -954,7 +954,10 @@ impl AppCore {
                 }
                 self.effects.push(E::CloseDialog);
                 self.pending_confirm_delete = None; // Esc / close = cancel the confirm
-                self.password_archive = None; // Esc / close = abandon the password prompt
+                                                    // Esc / close = abandon the password prompt
+                if let Some(path) = self.password_archive.take() {
+                    self.forget_pending_archive_pdf(Some(&path));
+                }
             }
             // A password was entered: show "Checking…" + re-open the pending archive with it (a
             // wrong one re-prompts in place, so the dialog isn't closed here — the archive-open
@@ -969,9 +972,14 @@ impl AppCore {
                 }
                 _ => self.effects.push(E::CloseDialog),
             },
+            // Cancel may come while a submitted password is still being checked: stop that open
+            // too, or it would still land (and a right password would open the archive anyway).
             R::PasswordCancelled => {
+                self.effects.push(E::CancelArchiveLoad);
                 self.effects.push(E::CloseDialog);
-                self.password_archive = None;
+                if let Some(path) = self.password_archive.take() {
+                    self.forget_pending_archive_pdf(Some(&path));
+                }
             }
             // Ask about image (task #44): close the dialog, then run the question through the
             // describe backend for the current photo (a blank question is a no-op close).

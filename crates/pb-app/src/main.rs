@@ -4324,12 +4324,12 @@ impl ApplicationHandler for App {
                         // never the app. (Normally the focused dialog window swallows
                         // Esc itself in `dialog_event`.)
                         if self.dialog.is_some() {
-                            self.dialog = None;
-                            self.core.pending_confirm_delete = None;
-                            // Same leak guard as the dialog path: a held/repeated Esc
-                            // after this close must not fall through to quit.
-                            self.core.esc_guard_until =
-                                Some(Instant::now() + Duration::from_millis(300));
+                            // The same dismissal as Esc in the dialog: the core cancels what
+                            // the dialog was waiting on (a password being checked, a scan),
+                            // forgets the pending prompt or confirm, and arms the quit guard.
+                            let kind = self.dialog.as_ref().map(|d| d.kind());
+                            self.route_dialog_outcome(DialogOutcome::Dismissed(kind));
+                            self.drain_effects(event_loop);
                             return;
                         }
                         // Swallow a stray Esc that leaked from dismissing the file

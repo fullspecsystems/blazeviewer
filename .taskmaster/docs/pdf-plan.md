@@ -696,10 +696,40 @@ in a folder. Encryption of the archive was never the cause: the open required a 
   itself. Not tried in the app: the Folders pane's up row (covered by a test).
 - **Not verified: the Mac.** Run it with a ZIP holding a multipage PDF and a locked one. `P`
   should open the pages with the Thumbnails pane, the lock card should read "Locked PDF" with
-  Unlock, `Alt+Up` and the path bar should return to the archive on the PDF, and text
-  selection should work on those pages. The Mac reads the PDF's bytes from the core, so it
-  should.
-- **Cross-platform debt.** Mac: behaviour above, unverified.
+  Unlock, `⌘↑` and the Folders up row should return to the archive on the PDF, the path bar
+  should be hidden on those pages, and text selection should work on them. The Mac reads the
+  PDF's bytes from the core, so it should.
+- **Cross-platform debt.** Mac: behaviour above, unverified. Also check Cancel while a
+  password is being checked (it now stops the open) and where Export's save panel starts
+  for such a page (beside the archive).
+- **Codex review** (gpt-6.3-astra, xhigh, static) of the first commit. Fixed:
+  - A PDF still opening lost its archive when the deck changed under it (moving up a scope
+    before the worker landed), so `Alt+Up` then scanned a folder that doesn't exist. The pending
+    open now keeps its deck until the open ends; only an entered PDF's frame goes with its deck.
+  - Cancel during "Checking…" left the open running, so a right password still opened it. It
+    now cancels the open. The Windows main-window Esc dropped the dialog without telling the
+    core; it now dismisses through the core like Esc in the dialog. Both predate this work.
+  - A ZIP opened with a typed password checked it on the event loop, decrypting the whole first
+    entry. It goes to the worker now, like an auto-tried one. Also older.
+  - The virtual path was built with `join`, so an entry part like `C:x` restarted it at a drive
+    on Windows. It's built as text now, and stays under the archive.
+  - Open and Export started in the PDF's virtual folder. They start beside the archive, and the
+    export request records that folder at command time.
+  - Details and Copy File Path now name such a page like its entry (`set.zip › docs`, and the
+    entry name), not as a file path that doesn't exist.
+  - The Open cue latch was index-only, so a new deck's item at the same index lost its cue. Deck
+    installs reset it. Cancel, failure and supersession now drop a pending open.
+  - A one-page unlock keeps the user where they moved to while the password was checked.
+- **Deferred from that review, with reasons.**
+  - A neighbour's decode in flight when a password is proven can land after the retry and mark
+    it locked again. The same race exists for folders; the fix is versioning PDF decodes against
+    the session password cache. Low odds: prefetch has usually settled by the time a password is
+    typed. Worth a task if anyone sees a lock card after unlocking.
+  - `cancel_archive_load` promotes a 7z password once any bytes decompressed, which a mixed
+    plaintext/encrypted 7z could satisfy with a wrong password. Unrelated to PDFs and older.
+  - Eager archive sources copy an entry for `shared_bytes`; holding entries as `Arc` would avoid
+    one copy per open. The kept archive deck is released at the next deck install, not at
+    teardown, like the deck itself.
 
 ### Reproducing the measurements
 

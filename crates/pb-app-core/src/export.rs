@@ -36,6 +36,9 @@ pub struct ExportRequest {
     pub name: String,
     /// The item's file on disk (`None` for an archive entry) — the never-overwrite check.
     pub source_path: Option<PathBuf>,
+    /// Its container on disk at command time (the archive, for an entry or a PDF from one):
+    /// the folder-memory key, frozen because the deck may change before the save lands.
+    pub container: Option<PathBuf>,
     /// Clockwise quarter turns of the RAM rotation at command time.
     pub rotation_cw: u8,
     /// The frame to export, frozen at command time (task #81): `None` re-decodes the file

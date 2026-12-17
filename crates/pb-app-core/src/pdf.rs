@@ -190,6 +190,9 @@ pub(crate) fn open_entry(
     cached: &[SecretString],
     progress: &OpenProgress,
 ) -> crate::archive_open::ArchiveResult {
+    if progress.is_cancelled() {
+        return (Err(Error::Cancelled), None);
+    }
     match source.shared_bytes(item) {
         _ if progress.is_cancelled() => (Err(Error::Cancelled), None),
         Ok(bytes) => open_bytes(bytes, path, attempt, cached, progress),

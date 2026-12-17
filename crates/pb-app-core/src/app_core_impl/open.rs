@@ -348,7 +348,7 @@ impl AppCore {
         let fallback = default_picker_dir();
         let mut start_dir = picker_start_dir(
             self.settings.picker_dir.as_deref(),
-            self.source.container(),
+            self.disk_container(),
             self.scan_root.as_deref(),
             &self.root,
             self.settings.last_folder.as_deref(),

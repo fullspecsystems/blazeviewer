@@ -30,12 +30,11 @@ impl AppCore {
         use crate::archive_open::ArchiveOutcome;
 
         let pdf = crate::pdf::is_path(&path);
-        // A PDF inside an archive is read from the archive deck, never from `path`.
-        let entry = self
-            .archive_pdf
-            .as_ref()
-            .filter(|a| a.path == path)
-            .map(|a| (Arc::clone(&a.deck), a.item));
+        // A PDF inside an archive is read from the archive deck, never from `path`. This open
+        // replaces any other still pending, and supersession below must not drop its own.
+        let own = self.archive_pdf.take_if(|a| !a.entered && a.path == path);
+        self.forget_pending_archive_pdf(None);
+        let entry = own.as_ref().map(|a| (Arc::clone(&a.deck), a.item));
         let kind = pb_source::archive_kind(&path).unwrap_or(pb_source::ArchiveKind::Zip);
         // Auto-try cached session passwords (MRU-first) only on an INITIAL open, so a
         // same-password folder asks once (session-archive-password-cache).
@@ -53,11 +52,14 @@ impl AppCore {
             .bg
             .begin(crate::background::OpKind::ArchiveOpen, self.now);
         self.supersede(superseded);
+        if own.is_some() {
+            self.archive_pdf = own;
+        }
 
-        // A wrong-password ZIP attempt decrypts the whole first entry, so it must go
+        // Checking a password, typed or cached, decrypts the whole first entry, so it must go
         // off-thread; an empty cache with no user password is the synchronous fast path.
         let will_autotry = password.is_none() && !cached.is_empty();
-        if !pdf && !kind.background_open() && !will_autotry {
+        if !pdf && !kind.background_open() && !will_autotry && password.is_none() {
             let pw = password.as_ref().map(|p| p.expose().to_owned());
             let result =
                 crate::scan::load_archive(&path, kind, pw, &pb_source::OpenProgress::new());
@@ -155,7 +157,9 @@ impl AppCore {
         // One staleness gate for both flows: an open superseded by a newer open *or* by a
         // folder scan fails this, so its result can never rebuild the deck underneath.
         if !self.bg.is_current(id) {
-            self.archive_load = None;
+            if let Some(load) = self.archive_load.take() {
+                self.forget_pending_archive_pdf(Some(&load.path));
+            }
             return ArchiveOutcome::Cancelled;
         }
         match recv {
@@ -170,7 +174,9 @@ impl AppCore {
             Err(TryRecvError::Empty) => ArchiveOutcome::Pending,
             Err(TryRecvError::Disconnected) => {
                 // The worker died without sending a terminal result. Never strand its chrome.
-                self.archive_load = None;
+                if let Some(load) = self.archive_load.take() {
+                    self.forget_pending_archive_pdf(Some(&load.path));
+                }
                 self.bg.finish(id);
                 ArchiveOutcome::Cancelled
             }
@@ -219,6 +225,7 @@ impl AppCore {
             }
             Ok(_) => {
                 self.password_archive = None;
+                self.forget_pending_archive_pdf(Some(&path));
                 ArchiveOutcome::Failed(ArchiveOpenError::Empty)
             }
             Err(ArchiveOpenError::PasswordRequired) => {
@@ -233,10 +240,12 @@ impl AppCore {
             }
             Err(ArchiveOpenError::Cancelled) => {
                 self.password_archive = None;
+                self.forget_pending_archive_pdf(Some(&path));
                 ArchiveOutcome::Cancelled
             }
             Err(e) => {
                 self.password_archive = None;
+                self.forget_pending_archive_pdf(Some(&path));
                 ArchiveOutcome::Failed(e)
             }
         }
@@ -247,6 +256,7 @@ impl AppCore {
     pub fn cancel_archive_load(&mut self) {
         if let Some(load) = self.archive_load.take() {
             load.request_cancel();
+            self.forget_pending_archive_pdf(Some(&load.path));
             // Keep a password this open already PROVED (owner call 2026-07-20). Nobody cancels
             // because they regret typing the correct password — they cancel because a big
             // archive is slow, and the next thing they open is often a smaller one with the

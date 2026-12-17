@@ -1315,6 +1315,11 @@ impl ItemSource for ScopedSource {
         self.inner.bytes_prefix(j, max)
     }
 
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        let &j = self.index.get(i).ok_or_else(out_of_range)?;
+        self.inner.shared_bytes(j)
+    }
+
     fn random_access(&self) -> bool {
         self.inner.random_access()
     }

@@ -337,7 +337,7 @@ impl AppCore {
         }
         if self.source.page(0).is_some() {
             // A PDF from inside an archive is in no folder on disk, like the archive's entries.
-            if self.archive_pdf.is_some() {
+            if self.archive_pdf_entry().is_some() {
                 return None;
             }
             return self.source.container().map(Path::to_path_buf);

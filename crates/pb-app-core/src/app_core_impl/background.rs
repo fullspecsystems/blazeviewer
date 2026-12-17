@@ -27,6 +27,7 @@ impl AppCore {
                 if let Some(prev) = self.archive_load.take() {
                     prev.request_cancel();
                 }
+                self.forget_pending_archive_pdf(None);
             }
             None => {}
         }

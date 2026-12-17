@@ -70,13 +70,14 @@ impl AppCore {
         let suffix = frame.as_ref().map(|f| f.name_suffix()).unwrap_or_default();
         let id = self.export.next_id();
         let source_path = self.source.path(item).map(Path::to_path_buf);
-        let container = self.source.container().map(Path::to_path_buf);
+        let container = self.disk_container().map(Path::to_path_buf);
         let request = ExportRequest {
             id,
             source: Arc::clone(&self.source),
             item,
             name: self.source.name(item).to_string(),
             source_path: source_path.clone(),
+            container: container.clone(),
             rotation_cw: export::quarter_turns(rotation),
             frame,
             settings,
@@ -146,7 +147,7 @@ impl AppCore {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let source_folder =
-            export::source_folder(request.source_path.as_deref(), request.source.container());
+            export::source_folder(request.source_path.as_deref(), request.container.as_deref());
         let job = ExportJob {
             id: request.id,
             source: request.source,

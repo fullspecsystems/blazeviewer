@@ -67,13 +67,16 @@ impl AppCore {
         };
         // A page has no editable path. Copy the PDF's path without making pages
         // targets for the file commands that share the reveal/delete predicate.
+        // A PDF from an archive has no path of its own: its pages copy the entry's name, as
+        // the entry itself does.
+        let entry = self.archive_pdf_entry().map(|(_, entry)| entry);
         let path = self.source.path(item).or_else(|| {
             self.source.page(item)?;
-            self.source.container()
+            entry.is_none().then(|| self.source.container())?
         });
         let text = match path {
             Some(p) => p.to_string_lossy().into_owned(),
-            None => self.source.name(item).to_string(),
+            None => entry.unwrap_or(self.source.name(item)).to_string(),
         };
         // A specific toast: it copies the **full path**, so "Copied file path" (not the bare
         // file name the shell's single-line fallback would show, which read as a name copy).
