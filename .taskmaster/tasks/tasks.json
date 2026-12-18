@@ -1512,7 +1512,7 @@
       {
         "id": 180,
         "title": "PDF: show PDF pages as pictures (Mac first, then Windows)",
-        "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The operating system draws the page (Core Graphics on macOS, Windows.Data.Pdf on Windows) behind a small per-OS backend under a shared pb-decode/src/pdf core. Mac supports selecting text within a page. Search, forms and annotation editing remain outside scope. Plan: .taskmaster/docs/pdf-plan.md. Linux is pending a renderer choice.",
+        "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The shared pb-decode/src/pdf core uses Core Graphics on macOS, Windows.Data.Pdf on Windows and bundled PDFium in Linux AppImages. All three support selecting text within a page. Search, forms and annotation editing remain outside scope. Plan: .taskmaster/docs/pdf-plan.md.",
         "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
@@ -1549,9 +1549,9 @@
           },
           {
             "id": 6,
-            "title": "Linux: choose a PDF renderer",
-            "description": "PDFium (BSD-3, pdfium-render) or a pure-Rust renderer if one has matured. Never poppler (GPL) or MuPDF (AGPL). Until then Linux scans keep skipping PDFs.",
-            "status": "deferred"
+            "title": "Linux: bundle PDFium in both AppImages",
+            "description": "The Linux gate and x86_64 and ARM64 AppImages enable linux-pdf. Use the pinned non-V8 PDFium builds for rendering, lopdf for details and the Windows pdftext helper for selection and copying. Verified both packages and exercised the UI on ARM64 under Xvfb. See pdf-plan.md for test coverage and remaining native desktop checks.",
+            "status": "done"
           },
           {
             "id": 7,
@@ -1608,7 +1608,7 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "details": "Evaluate extraction for 0.8.2. Target 0.9.x for the feature unless the 0.8.2 evaluation clears the size, quality and navigation checks early. See .taskmaster/docs/pdf-plan.md under Windows PDF text selection for measurements and test cases. Keep Windows.Data.Pdf for rendering. The pdftext experiment is provisional. Linux can reuse the selection logic when it has a renderer.",
+        "details": "Evaluate extraction for 0.8.2. Target 0.9.x for the feature unless the 0.8.2 evaluation clears the size, quality and navigation checks early. See .taskmaster/docs/pdf-plan.md under Windows PDF text selection for measurements and test cases. Keep Windows.Data.Pdf for rendering. The pdftext experiment is provisional. The Linux AppImages now reuse the Windows selection logic and text helper (#180.6).",
         "testStrategy": "Start with failing tests for copied strings, hit testing, placement and stale results. Compare highlights to the Windows rendering on x64 and ARM64. Check archive sources, encryption and copy restrictions, no viewing traces, package size, peak RAM and navigation latency against the unchanged build.",
         "subtasks": [
           {
@@ -1797,7 +1797,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-18T16:25:14.000Z",
+      "lastModified": "2026-12-18T16:47:23.000Z",
       "taskCount": 56,
       "completedCount": 5,
       "tags": [

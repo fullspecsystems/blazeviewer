@@ -3,7 +3,7 @@
 Owner requests, 2026-12-16:
 
 - *"at least the bare minimum PDF support so that a folder of images mixed with PDF doesn't just
-  skip over PDF."* Mac first, with the Windows port kept a small, separate job; Linux pending.
+  skip over PDF."* Mac first, followed by Windows and the Linux AppImage.
 - *"a PDF should show the first page, and let you hit P to open it, kinda like an archive. When
   you do, the Thumbnails can open and show the pages inside. Probably worth showing the page count
   on the info bar front and center as well."* Plus: say what the Details panel can and should show.
@@ -19,8 +19,8 @@ Blaze shows a PDF's pages as **pictures**. It is not a PDF reader.
     and `Alt+Up` goes back to the folder.
   - The Details panel describes the document.
   - Password-protected PDFs.
-  - On macOS, selection and copying within the current page (added during testing).
-    The [Windows follow-up](#windows-pdf-text-selection-task-182) is planned separately.
+  - Select and copy text within the current page. Linux shares the
+    [Windows text reader](#windows-pdf-text-selection-task-182).
 - **Out:** search, links, form filling, annotation editing, outlines as
   navigation, printing, PDF JavaScript. Preview, Acrobat and the browser do those.
 
@@ -29,26 +29,24 @@ describe the original sequence. The Windows drawing path changed during native t
 
 ## Decisions
 
-### D1. The operating system draws the page
+### D1. Page renderers
 
 | Platform | Renderer | Download cost |
 |---|---|---|
 | macOS | **Core Graphics** (`CGPDFDocument` + `CGContextDrawPDFPage`), the engine behind Preview. Hand-rolled FFI in the style of `imageio.rs`, no new crates. | none |
 | Windows | **`Windows.Data.Pdf`** (WinRT, Windows 10 and 11), through the `windows` crate we already use. | none |
-| Linux | pending (below) | — |
+| Linux AppImage | **PDFium**, non-V8 build, linked through its public C API | ~4 MB compressed for the renderer |
 
-When Linux comes up, the candidates are **PDFium** (BSD-3; the `pdfium-render` crate plus a
-prebuilt library of a few MB) or a pure-Rust renderer if one has matured by then (hayro was the
-one to watch). Not poppler (GPL) and not MuPDF (AGPL): neither can ship under our LGPL discipline
-(root `CLAUDE.md`, *Licensing*).
+Linux uses [PDFium binaries](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8206)
+with per-architecture SHA-256 pins. The AppImage bundles the library and its license files.
+Review the pins for security updates with each release.
 
 Rejected: writing our own renderer (fonts, transparency groups, shadings, JBIG2 and JPEG 2000
 images… a project in itself), and embedding Chromium, whose PDF viewer *is* PDFium: well over
 100 MB to get a library of a few MB.
 
-**Accepted trade-off:** the OS parser runs in our process, unsandboxed. A hostile PDF that
-crashes Core Graphics crashes Blaze, and `catch_panics` can't catch a crash in C. It is the
-parser Preview, Safari and Quick Look use, so it is well hardened, but it is not ours to fuzz.
+**Accepted trade-off.** Page rendering runs in the viewer process. A crash inside a native
+renderer can crash Blaze. The separate text helper on Windows and Linux isolates text extraction only.
 
 ### D2. In the folder, a PDF is an image item; `P` opens it like an archive
 
@@ -389,12 +387,45 @@ Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 4 is shared.
 - Built and checked on the Windows box: the corpus timings, the no-trace test, Open With, `P` and
   the Thumbnails pane.
 
-### Linux — pending
+### Linux AppImage
 
-`pdf` stays unadvertised on Linux, so scans skip it there as they do today, until a renderer is
-chosen (D1).
+The Linux gate and AppImage build source `scripts/setup-pdfium.sh` and enable `linux-pdf`.
+Plain Cargo builds still skip PDF files. The viewer never downloads a renderer.
+`pb-decode/src/pdf/pdfium.rs` opens the same in-memory buffer for disk files and archive
+entries. It serializes [PDFium calls](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/fpdfview.h)
+across workers. Cached draws and non-PDF decodes never take that lock.
+PDFium handles passwords and rendering. Linux shares Windows' `lopdf` metadata and labels,
+and the modified `pdftext` reader. The text helper caps its address space at 2 GiB or the
+inherited limit, whichever is lower, and disables core dumps before reading a document.
 
 ## Handoff
+
+### Rowan · 2026-12-18 · Linux AppImage (#180.6)
+
+**Code in `34723720`.** Tested before commit on top of `ab2f1353`. The local x86_64
+and ARM64 AppImages start, advertise `application/pdf` and load their bundled library.
+Clippy and 1,876 app, core and decoder tests passed on each architecture, including
+the real text helper, copy restrictions, AES-256, rotated crops and concurrent rendering.
+The 60-page text, scan and vector corpus rendered at three sizes through 7680 × 3840.
+The Mac core, decoder and bridge passed 1,748 library tests. Both PDF fuzz targets
+compile with the refreshed lockfile.
+
+**Interactive checks.** On ARM64 under Xvfb, verified drag and Ctrl+C, Text panel
+copy, thumbnails, paging, the parent breadcrumb and Alt+Up. Repeated selection on the
+packaged build and opened, paged through and left a PDF in a ZIP. Under a nested
+Weston compositor, the old X11 clipboard write left the Wayland clipboard empty.
+Using the main window's egui-winit clipboard on Wayland fixed this. With `DISPLAY`
+unset for Blaze, `wl-paste` returned the selected words and then the six lines copied
+from the Text tab in reading order. A physical GPU remains untested. Linux has no image
+OCR or native right-click menu. No release was published.
+
+**For Ember.** Before the first resize the winit shell gave the renderer the toolbar
+inset but left the core at zero. On Linux, selecting “Left one” copied part of “Left
+three”. Setting both insets together fixed it. Please check Windows with the toolbar
+visible on a fresh launch. The Windows 11 ARM64 suites passed with four threads, plus
+five default-concurrency runs of the 57 core PDF tests. One earlier run on top of
+`168ee5d1` exited with `0xc0000374` (heap corruption) in the core PDF tests. Six reruns
+of the same binary passed. Cause unknown.
 
 ### Rowan · 2026-12-18 · #182 and [#185](../plans/129-thumbnails-folder-breadcrumb.md#handoff)
 
