@@ -98,12 +98,12 @@ jobs:
       # LIBCLANG_PATH, "Clippy (deny warnings)" failed with "Unable to find libclang" (found
       # 2026-11-29). FFmpeg's bindgen (`ffprobe`, below) needs the same shell for INCLUDE. The
       # helper exports the env to later steps.
-      - name: VS Developer environment (bindgen for jxl-sys + FFmpeg)
+      # cl.exe is on PATH in this shell only. Compile the WGC helper here.
+      - name: Set up Visual Studio and test HDR measurements without screen access
         shell: pwsh
-        run: pwsh scripts/vs-dev-env.ps1 -Arch x64
-      - name: Build the HDR capture tool and test synthetic measurements (no screen access)
-        shell: pwsh
-        run: ./scripts/hdr/check.ps1 --self-test
+        run: |
+          ./scripts/vs-dev-env.ps1 -Arch x64
+          ./scripts/hdr/check.ps1 --self-test
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
