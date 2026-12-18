@@ -9,6 +9,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **View PDFs in the Linux AppImage.** Press `P` to browse pages and thumbnails, even
+  inside archives. Drag over text and press Ctrl+C to copy it, or press `T` to see
+  the page’s text. Alt+Up returns to the containing folder.
 - **A path bar in the Thumbnails panel on Windows**, as on the Mac. It shows where the current
   photo is, from its drive or network share down, and updates as you move through photos. Click
   a folder above to open it. Folders that don't fit are listed under the « button. For a PDF's
@@ -25,6 +28,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows and Linux, dragging across PDF text selects the line under the pointer
+  even when the toolbar is visible at launch.
+- On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter
   to select text. Option-drag still pans, even over text.
 - **Canceling a password check.** Cancel while an archive's password is being checked now

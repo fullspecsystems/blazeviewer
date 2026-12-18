@@ -69,6 +69,8 @@ base64 = "0.22"
 zeroize = "1"
 
 [features]
+# Linux AppImage builds link the pinned PDFium shared library.
+linux-pdf = ["pb-decode/linux-pdf"]
 # Linux Live Photo motion + audio: forwards to pb-decode's FFmpeg backend and flips on the
 # Linux motion-decode + pairing paths in engine.rs / app_core_impl.rs. Off by default (macOS
 # and Windows have their own backends, always on). See pb-decode's `livephoto` feature.

@@ -2,8 +2,8 @@
 //! the selected run and its highlights. Pure and platform-neutral. `app_core_impl/pdf_text.rs`
 //! decides when to read a page and wires this to the pointer, the clipboard and the panels.
 //!
-//! The layer comes from `pb_decode::pdf::text` (Windows; the Mac keeps PDFKit in its host, with
-//! the same model in `mac/PbPDFText`). Its boxes are normalized to the displayed page, top-left
+//! Windows and Linux get the layer from `pb_decode::pdf::text`. The Mac uses PDFKit in its host,
+//! with the same model in `mac/PbPDFText`. Boxes are normalized to the displayed page, top-left
 //! origin, so one [`Placement`] maps both the pointer and the highlights, and they can't drift
 //! apart at any rotation, zoom or pan.
 
@@ -400,9 +400,9 @@ pub struct ReadTiming {
 /// What a read sends back: the page it was for, its layer (built on the worker), and its cost.
 pub type JobResult = (PageKey, Result<TextLayer, TextError>, ReadTiming);
 
-/// The helper process, shared by reads one at a time (Windows). Kept for the session: a page turn
+/// The helper process, shared by reads one at a time (Windows and Linux). Kept for the session: a page turn
 /// doesn't end it, and teardown does.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 #[derive(Clone, Debug)]
 pub struct SharedHelper(pub std::sync::Arc<std::sync::Mutex<pb_decode::pdf::text_helper::Helper>>);
 
@@ -497,7 +497,7 @@ pub struct TextState {
     /// pointer updates it.
     pub cursor_place: Option<Placement>,
     /// The helper process, once one has been used.
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
     pub helper: Option<SharedHelper>,
     /// Reading threads alive, this page's and any given up on ([`Worker`]). Kept across pages.
     pub workers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -528,7 +528,7 @@ impl TextState {
         let workers = std::sync::Arc::clone(&self.workers);
         let overlay_drawn = self.overlay_drawn;
         let overlay_wait = self.overlay_wait;
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
         let helper = self.helper.take();
         *self = Self {
             draining,
@@ -537,7 +537,7 @@ impl TextState {
             workers,
             overlay_drawn,
             overlay_wait,
-            #[cfg(windows)]
+            #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
             helper,
             ..Self::default()
         };

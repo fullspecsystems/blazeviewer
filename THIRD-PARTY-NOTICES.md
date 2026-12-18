@@ -29,8 +29,9 @@ missing rather than shipping a binary without them:
 | rav1e / ravif / avif-serialize (export) | 0.8.1 / 0.13.0 / 0.8.9 | `Cargo.lock` |
 | kamadak-exif / mutate_once (EXIF read + export metadata) | 0.6.1 / 0.1.2 | `Cargo.lock` |
 | acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/pb-decode/Cargo.toml` |
-| lopdf (PDF details and decryption, Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/pb-decode/Cargo.toml` |
-| pdftext (PDF text selection, Windows) | 0.3.0, modified | `crates/pb-decode/vendor/pdftext` |
+| PDFium (Linux AppImage) | Chromium 8206, without V8 | SHA-256 pins for x86_64 and ARM64 in `scripts/setup-pdfium.sh` |
+| lopdf (PDF details on Windows and Linux, decryption on Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/pb-decode/Cargo.toml` |
+| pdftext (PDF text selection, Windows and Linux) | 0.3.0, modified | `crates/pb-decode/vendor/pdftext` |
 
 Linux takes libheif/FFmpeg from the build distro and bundles the resulting shared objects, so
 its versions track that distro rather than the vcpkg pin.
@@ -208,21 +209,28 @@ Its dependencies new to the app are permissive and statically linked: `encoding_
 or MIT, with BSD-3-Clause WHATWG index data), `oem_cp`, `phf` and `phf_shared` (MIT),
 `whichever` and `whichever-macros`, `core_detect` and `multiversion_no_op` (MIT or Apache-2.0).
 
-## PDF object reader (Windows) — MIT
+## PDF renderer (Linux AppImage)
 
-PDF pages are drawn by the operating system. On **Windows**, what its PDF engine can't read comes
-from **lopdf** 0.48.0 (© 2016 Junfeng Liu), a pure-Rust PDF library, **statically linked** (task
-#180): the document details, the printed page labels, and AES-256 documents, which it decrypts in
-memory. Unmodified, pinned exactly, default features off. Its license text ships in `licenses/`
+Linux AppImages dynamically link **PDFium** (© 2014 The PDFium Authors) from
+[the non-V8 Chromium 8206 builds](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8206).
+The AppImage includes the binary package license in `usr/share/licenses/pdfium/LICENSE`,
+PDFium’s BSD license in `usr/share/licenses/pdfium/pdfium.txt` and the accompanying
+third-party notices in the same directory. [PDFium source](https://pdfium.googlesource.com/pdfium/).
+
+## PDF object reader (Windows and Linux) — MIT
+
+**lopdf** 0.48.0 (© 2016 Junfeng Liu) reads document details and printed page labels
+on Windows and Linux. On Windows it also decrypts AES-256 documents in memory for the
+system renderer. Blaze links this Rust library statically. Unmodified, pinned exactly, default features off. Its license text ships in `licenses/`
 (`lopdf-LICENSE.txt`). Homepage and source: https://github.com/J-F-Liu/lopdf
 
 Its dependencies new to the app are permissive and statically linked: `ecb`, `md-5` and
 `stringprep` (MIT or Apache-2.0), and `unicode-normalization` and `unicode-properties` (MIT or
 Apache-2.0, with Unicode-3.0 data).
 
-## PDF text reader (Windows) — MIT, with Adobe and Apache data
+## PDF text reader (Windows and Linux) — MIT, with Adobe and Apache data
 
-On **Windows**, a PDF page's own text, for selecting and copying it, is read by **pdftext** 0.3.0
+On **Windows and Linux**, a PDF page's own text, for selecting and copying it, is read by **pdftext** 0.3.0
 (© Ryan Sayer, MIT or Apache-2.0; we use it under MIT), **statically linked** and **modified**
 (task #182): Blaze maintains it as a fork in `crates/pb-decode/vendor/pdftext`, whose
 `VENDORED.md` lists every change. Its license text ships in `licenses/` (`pdftext-LICENSE-MIT.txt`).

@@ -44,7 +44,7 @@ resvg = { version = "0.47.0", default-features = false }
 # rayon threads inside a decode that already runs on a pool worker.
 acadrust = { version = "=0.6.9", default-features = false }
 flate2 = "1"
-# Windows ships it (see the Windows table below). Optional here for the fuzz harness, on Linux.
+# Windows ships it (see the Windows table below). Also used by the Linux PDF backend and the fuzz harness.
 lopdf = { version = "=0.48.0", default-features = false, optional = true }
 imagepipe = "0.5.0"
 rawloader = "0.37.1"
@@ -61,6 +61,8 @@ ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", 
 # 16-bit RLE) had gaps. No extra dependency.
 
 [features]
+# Linux AppImage builds link the pinned PDFium shared library.
+linux-pdf = ["dep:lopdf", "dep:zeroize", "dep:libc", "dep:pdftext", "dep:unicode-bidi", "dep:unicode-segmentation"]
 # CPU HEVC decode via libheif (libde265), behind the ImageDecoder seam. OFF by
 # default: it links a native C lib (see build.rs), so a missing/broken C toolchain
 # must never block the pure-Rust core (ADR-015). Enable with `--features libheif`.
@@ -135,6 +137,13 @@ miniz_oxide = "0.8"
 [[example]]
 name = "heic_compare"
 required-features = ["libheif"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
+zeroize = { version = "1", optional = true }
+pdftext = { path = "vendor/pdftext", version = "=0.3.0", optional = true }
+unicode-bidi = { version = "0.3", optional = true }
+unicode-segmentation = { version = "1", optional = true }
 
 [target."cfg(windows)".dependencies]
 # AVIF + HEIC via the Windows Imaging Component (the OS codec extensions), and the

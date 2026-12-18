@@ -266,11 +266,9 @@ impl AppCore {
 }
 
 #[cfg(test)]
-mod tests {
+mod readout_tests {
     use super::*;
     use crate::app_core_impl::test_support::{photos_named, test_core};
-    #[cfg(any(target_os = "macos", windows))]
-    use crate::archive_open::ArchiveOutcome;
 
     #[test]
     fn pdf_readouts_use_page_counts_and_honor_resolution() {
@@ -306,15 +304,27 @@ mod tests {
         c.settings.info_show_resolution = false;
         assert_eq!(c.info_line_content().unwrap(), "report.pdf · PDF");
     }
+}
 
-    #[cfg(any(target_os = "macos", windows))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        windows,
+        all(target_os = "linux", feature = "linux-pdf")
+    )
+))]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::test_support::{photos_named, test_core};
+    use crate::archive_open::ArchiveOutcome;
+
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../pb-decode/tests/fixtures")
             .join(name)
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn open(c: &mut AppCore, path: &Path, pw: Option<&str>) -> ArchiveOutcome {
         assert!(matches!(
             c.begin_archive_open(path.to_owned(), pw.map(Into::into)),
@@ -324,7 +334,6 @@ mod tests {
     }
 
     /// Wait for the open in flight to finish.
-    #[cfg(any(target_os = "macos", windows))]
     fn landed(c: &mut AppCore) -> ArchiveOutcome {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -337,7 +346,6 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_pdf_page_copies_the_document_path_without_becoming_editable() {
         let mut c = test_core();
@@ -355,7 +363,6 @@ mod tests {
         assert!(c.source.path(1).is_none());
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn previous_folder_returns_to_the_document_from_any_page() {
         let mut c = test_core();
@@ -370,7 +377,6 @@ mod tests {
         assert!(matches!(cursor, pb_core::open::Cursor::At(p) if p == &path));
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn queued_folder_scan(c: &AppCore) -> (&[PathBuf], &pb_core::open::Cursor) {
         c.effects
             .iter()
@@ -385,7 +391,6 @@ mod tests {
             .expect("a folder scan was queued")
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn pdf_breadcrumb_includes_the_file_and_opens_its_ancestors() {
         let mut c = test_core();
@@ -412,7 +417,6 @@ mod tests {
         assert_eq!(queued_folder_scan(&c).0, &[ancestor]);
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn pdf_pages_share_bytes_but_not_ink_or_identity() {
         let mut c = test_core();
@@ -494,10 +498,8 @@ mod tests {
     }
 
     /// One entry of an archive, `book.cbz`, that doesn't exist on disk.
-    #[cfg(any(target_os = "macos", windows))]
     struct OneEntry(&'static str, &'static [u8]);
 
-    #[cfg(any(target_os = "macos", windows))]
     impl ItemSource for OneEntry {
         fn len(&self) -> usize {
             1
@@ -515,7 +517,6 @@ mod tests {
 
     /// A PDF inside an archive opens from the bytes the archive deck reads into RAM: here the
     /// archive doesn't even exist on disk, so a read from its path would fail.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_pdf_entry_opens_from_ram() {
         let pages = include_bytes!("../../../pb-decode/tests/fixtures/pages.pdf");
@@ -540,7 +541,6 @@ mod tests {
     }
 
     /// A temp ZIP of the PDF fixtures, AES-256 encrypted when `password` is given.
-    #[cfg(any(target_os = "macos", windows))]
     fn pdf_zip(tag: &str, password: Option<&str>) -> PathBuf {
         use std::io::Write;
         use zip::{write::SimpleFileOptions, AesMode, ZipWriter};
@@ -564,7 +564,6 @@ mod tests {
     }
 
     /// Open `zip` as the deck, the way the picker or a door does.
-    #[cfg(any(target_os = "macos", windows))]
     fn open_zip(c: &mut AppCore, zip: &Path, password: Option<&str>) {
         let mut done = c.begin_archive_open(zip.to_owned(), password.map(Into::into));
         if password.is_some() {
@@ -577,7 +576,6 @@ mod tests {
 
     /// Put deck entry `name` on screen as a decode would land it: its first page, or its lock
     /// card when the PDF is locked.
-    #[cfg(any(target_os = "macos", windows))]
     fn show_entry(c: &mut AppCore, name: &str) -> usize {
         let item = (0..c.source.len())
             .find(|&i| c.source.name(i) == name)
@@ -600,7 +598,6 @@ mod tests {
         item
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn effect_opens(c: &AppCore, inside: &Path) -> bool {
         c.effects.iter().any(|e| {
             matches!(e, contract::CoreEffect::BeginArchiveOpen { path, password: None } if path == inside)
@@ -609,7 +606,6 @@ mod tests {
 
     /// The owner's case: a PDF inside an encrypted archive. `P` opens its pages, and `Alt+Up`
     /// puts the archive deck back from RAM on the PDF, with no reopening and no second prompt.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_pdf_inside_an_encrypted_zip_opens_and_returns_to_the_archive() {
         let zip = pdf_zip("encrypted", Some("blaze"));
@@ -693,7 +689,6 @@ mod tests {
 
     /// A locked PDF in an archive asks for its password like one in a folder. The password it
     /// proves then unlocks the archive's other locked PDFs in the background.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_locked_pdf_in_an_archive_asks_for_its_password() {
         let zip = pdf_zip("locked", None);
@@ -737,7 +732,6 @@ mod tests {
     }
 
     /// A one-page PDF only needed unlocking, so it unlocks where it is, as it does in a folder.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_locked_one_page_pdf_in_an_archive_unlocks_in_place() {
         let zip = pdf_zip("one_page", None);
@@ -779,7 +773,6 @@ mod tests {
 
     /// Opened from a scoped archive deck, the PDF returns to that scope, and the scope ladder
     /// carries on from there.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_pdf_returns_to_the_archive_folder_it_was_opened_from() {
         let zip = pdf_zip("scoped", None);
@@ -806,7 +799,6 @@ mod tests {
 
     /// Moving around the archive while a PDF opens doesn't lose the way back: the PDF returns
     /// to the deck it was opened from.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_pdf_still_opening_keeps_the_archive_it_came_from() {
         let zip = pdf_zip("pending", None);
@@ -833,7 +825,6 @@ mod tests {
 
     /// Cancel while a typed password is being checked stops the check: the PDF doesn't open
     /// later, the password isn't remembered, and nothing of the open is kept.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn cancelling_a_password_check_abandons_the_pdf() {
         use contract::DialogResult as R;
@@ -877,7 +868,6 @@ mod tests {
 
     /// A PDF that fails to open leaves nothing behind, and an entry name can't place the
     /// document's identity outside its archive, whatever it contains.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_hostile_or_broken_pdf_entry_stays_inside_its_archive() {
         let mut c = test_core();
@@ -900,7 +890,6 @@ mod tests {
 
     /// The Mac path bar runs through the archive: its folders and the archive itself go back to
     /// the archive deck at that folder, on the PDF, and a folder on disk lands on the archive.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn the_path_bar_climbs_through_the_archive() {
         let zip = pdf_zip("crumbs", None);
@@ -935,7 +924,6 @@ mod tests {
     }
 
     /// Opening anything else forgets the archive a PDF came from, and its RAM.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn another_open_forgets_the_archive_a_pdf_came_from() {
         let zip = pdf_zip("forget", None);
@@ -954,7 +942,6 @@ mod tests {
         let _ = std::fs::remove_file(zip);
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn pdf_prefetch_reuses_archive_passwords_and_observes_teardown() {
         let mut c = test_core();
@@ -1045,7 +1032,6 @@ mod tests {
         assert!(decode_item(&folder, 0, None, false).is_err());
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn locked_face() -> AppCore {
         let mut c = test_core();
         c.source = Arc::new(FsSource::new(vec![fixture("locked.pdf")]));
@@ -1060,7 +1046,6 @@ mod tests {
     }
 
     /// Details says what the lock card says, in the same words.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn locked_pdf_details_say_it_needs_a_password() {
         let c = locked_face();
@@ -1073,7 +1058,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn locked_pdf_explains_why_the_text_and_describe_tabs_are_idle() {
         let mut c = locked_face();
@@ -1088,7 +1072,6 @@ mod tests {
             DescribeBody::Error(reason) if reason == c.current_decode_error()));
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn locked_pdf_copy_does_not_cache_a_failed_scan_or_start_a_frame_copy() {
         let mut c = locked_face();
@@ -1105,7 +1088,6 @@ mod tests {
         assert!(c.can_export());
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn locked_pdf_export_explains_the_block_before_showing_a_save_dialog() {
         let mut c = locked_face();
@@ -1120,7 +1102,6 @@ mod tests {
         assert_ne!(locked, c.export_panel_key());
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn pdf_passwords_require_an_action_and_unlock_the_face() {
         let mut c = test_core();
@@ -1199,7 +1180,14 @@ mod tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        windows,
+        all(target_os = "linux", feature = "linux-pdf")
+    )
+))]
 #[test]
 fn viewing_a_pdf_writes_nothing_to_disk_and_details_are_async() {
     let mut c = crate::app_core_impl::test_support::test_core();

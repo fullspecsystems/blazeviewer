@@ -7,7 +7,15 @@ use std::sync::Arc;
 mod cg;
 #[cfg(target_os = "macos")]
 use cg::Native;
-#[cfg(any(windows, feature = "fuzz-internals"))]
+#[cfg(all(target_os = "linux", feature = "linux-pdf"))]
+mod pdfium;
+#[cfg(all(target_os = "linux", feature = "linux-pdf"))]
+use pdfium::Native;
+#[cfg(any(
+    windows,
+    all(target_os = "linux", feature = "linux-pdf"),
+    feature = "fuzz-internals"
+))]
 mod objects;
 #[cfg(windows)]
 mod winrt;
@@ -20,7 +28,7 @@ pub use info::{Labels, PageIndex};
 #[cfg(test)]
 mod tests;
 pub mod text;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub mod text_helper;
 
 /// Everything the object reader does with one file (`fuzz/fuzz_targets/pdf_objects.rs`).
@@ -33,7 +41,11 @@ pub fn fuzz_objects(data: &[u8]) {
     }
 }
 
-pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
+pub const AVAILABLE: bool = cfg!(any(
+    windows,
+    target_os = "macos",
+    all(target_os = "linux", feature = "linux-pdf")
+));
 
 /// The resolution of a page drawn with no fit box: what Export, Copy, text recognition and 1:1
 /// use. A page has no pixels of its own, only points (72 per inch), and at 72 dpi small print is
@@ -104,9 +116,17 @@ trait PdfDoc: Sized {
     ) -> Result<(Vec<u8>, ColorTransform), PdfError>;
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    all(target_os = "linux", feature = "linux-pdf")
+)))]
 enum Native {}
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    all(target_os = "linux", feature = "linux-pdf")
+)))]
 impl PdfDoc for Native {
     fn open(_: Arc<Vec<u8>>, _: Option<&str>) -> Result<Self, PdfError> {
         Err(PdfError::Unsupported)
@@ -144,7 +164,12 @@ struct Geometry {
 }
 
 impl Geometry {
-    #[cfg(any(target_os = "macos", windows, test))]
+    #[cfg(any(
+        target_os = "macos",
+        windows,
+        all(target_os = "linux", feature = "linux-pdf"),
+        test
+    ))]
     fn new([x, y, w, h]: [f64; 4], rotation: i32) -> Result<Self, PdfError> {
         if ![x, y, w, h].iter().all(|n| n.is_finite() && n.abs() <= 1e9)
             || w < 0.001

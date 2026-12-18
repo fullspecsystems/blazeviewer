@@ -3,7 +3,12 @@ use super::{paper_size, Document, PdfDoc, PdfError};
 use chrono::{FixedOffset, Local, NaiveDate, TimeZone};
 
 /// The Info dictionary's entries, and what the Details panel calls them.
-#[cfg(any(target_os = "macos", windows, feature = "fuzz-internals"))]
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(target_os = "linux", feature = "linux-pdf"),
+    feature = "fuzz-internals"
+))]
 pub(super) const ENTRIES: [(&std::ffi::CStr, &str); 8] = [
     (c"Title", "Title"),
     (c"Author", "Author"),
@@ -16,7 +21,12 @@ pub(super) const ENTRIES: [(&std::ffi::CStr, &str); 8] = [
 ];
 
 /// The Security row: whether it takes a password to open, and what the author allows.
-#[cfg(any(target_os = "macos", windows, feature = "fuzz-internals"))]
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(target_os = "linux", feature = "linux-pdf"),
+    feature = "fuzz-internals"
+))]
 pub(super) fn security(password: bool, printing: bool, copying: bool) -> String {
     let limits = match (printing, copying) {
         (false, false) => Some("Printing and copying restricted"),

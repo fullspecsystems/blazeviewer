@@ -3476,6 +3476,20 @@ impl App {
                         format!("Copied {}", file_name_of(&text))
                     }
                 });
+                // arboard here talks to X11. On Wayland use the existing winit
+                // connection so copy works even without an XWayland clipboard bridge.
+                #[cfg(target_os = "linux")]
+                if let (Some(win), Some(overlay)) = (&self.window, &mut self.egui_overlay) {
+                    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+                    if matches!(
+                        win.display_handle().map(|d| d.as_raw()),
+                        Ok(RawDisplayHandle::Wayland(_))
+                    ) {
+                        overlay.set_clipboard_text(text);
+                        self.core.show_toast(&toast);
+                        return;
+                    }
+                }
                 match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
                     Ok(()) => self.core.show_toast(&toast),
                     Err(e) => {
@@ -4035,7 +4049,10 @@ impl ApplicationHandler for App {
         // Reserve the top strip for the in-client chrome (Linux menu bar + toolbar, task #61)
         // so even the first (hidden) frame places the photo below it — no top-edge clip on
         // reveal. No-op in fullscreen / when the toolbar is off.
-        renderer.set_content_top_inset(self.chrome_inset_px());
+        // The renderer isn't attached to the core yet. Give both the same
+        // origin now so PDF hits match the page before the first resize.
+        self.core.set_content_top_inset(self.chrome_inset_px());
+        renderer.set_content_top_inset(self.core.content_top_inset);
 
         // Present the first frame WHILE HIDDEN, then reveal — no white startup gap.
         let _ = renderer.render();
@@ -5315,7 +5332,11 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
     "scad", // 2D CAD drawings (task #169)
     "dxf",
     "dwg",
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(
+        windows,
+        target_os = "macos",
+        all(target_os = "linux", feature = "linux-pdf")
+    ))]
     "pdf",
 ];
 
@@ -5512,7 +5533,7 @@ fn main() {
     // The PDF text helper (#182): this executable, started by the app itself to read a page's
     // text in a process of its own (`PB_PDF_TEXT=helper`). It serves its pipes and exits; nothing
     // else of the app starts, not even the updater.
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == "--pdf-text-helper")

@@ -1,6 +1,32 @@
 use super::info::{clean, date, Label};
 use super::*;
 
+#[cfg(all(target_os = "linux", feature = "linux-pdf"))]
+#[test]
+fn linux_discovers_pdfs_and_renders_on_multiple_workers() {
+    assert!(crate::is_supported_extension("PDF"));
+    assert!(is_pdf("album/preview.PdF"));
+    let bytes = Arc::new(include_bytes!("../../tests/fixtures/pages.pdf").to_vec());
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let bytes = bytes.clone();
+            scope.spawn(move || {
+                let doc = Document::open(bytes, None).unwrap();
+                assert!(doc
+                    .decode(
+                        i % doc.page_count(),
+                        Some(FitBox {
+                            max_width: 600,
+                            max_height: 600,
+                        })
+                    )
+                    .is_ok());
+                assert!(doc.decode(doc.page_count(), None).is_err());
+            });
+        }
+    });
+}
+
 #[test]
 fn sizes_respect_paper_orientation_and_budget() {
     assert_eq!(paper_size(612., 792.), "Letter, 8.5 × 11 in");
@@ -76,7 +102,11 @@ fn render_carries_page_identity_and_upright_region_to_backend() {
     assert!(img.is_well_formed());
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(target_os = "linux", feature = "linux-pdf")
+))]
 mod native {
     use super::*;
     use crate::{decode_named_bytes, VectorPicture};
@@ -195,9 +225,9 @@ mod native {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
-    fn core_graphics_opens_aes256_revision_six() {
+    fn native_renderer_opens_aes256_revision_six() {
         let locked = Arc::new(include_bytes!("../../tests/fixtures/aes256-locked.pdf").to_vec());
         let owner = Arc::new(include_bytes!("../../tests/fixtures/aes256-owner.pdf").to_vec());
         assert_eq!(
@@ -347,7 +377,11 @@ fn labels_dates_and_untrusted_text_are_bounded() {
     assert_eq!(date("D:🐕"), None);
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(target_os = "linux", feature = "linux-pdf")
+))]
 #[test]
 fn document_metadata_and_annotation_appearances() {
     let doc = Document::open(Arc::new(native::fixture(0)), None).unwrap();
@@ -374,7 +408,7 @@ fn document_metadata_and_annotation_appearances() {
     }
     let index = doc.page_index(None);
     assert_eq!(index.labels.get(0).as_deref(), Some("i"));
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     assert_eq!(
         doc.page_details(0, index.fields.as_ref().unwrap()).unwrap(),
         fields
@@ -391,7 +425,11 @@ fn document_metadata_and_annotation_appearances() {
 }
 
 /// PB_PDF_CORPUS=<folder> cargo test --release -p pb-decode --lib pdf_corpus -- --ignored --nocapture
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(
+    target_os = "macos",
+    windows,
+    all(target_os = "linux", feature = "linux-pdf")
+))]
 #[test]
 #[ignore = "requires PB_PDF_CORPUS"]
 fn pdf_corpus() {

@@ -6,7 +6,7 @@
 //! over the page and it has stayed [`SETTLE`](crate::pdf_text::SETTLE), or the Text tab is open
 //! (at once when it opens, after the settle when paging with it open). Blazing through a folder
 //! of documents reads nothing, and there is never more than one reading thread: a read the page
-//! turned away from is told to stop and waited for. Windows only for now: the Mac selects with
+//! turned away from is told to stop and waited for. Windows and Linux use this reader. The Mac selects with
 //! PDFKit in its host, so there this state stays empty.
 
 use super::*;
@@ -20,7 +20,7 @@ fn diag() -> bool {
 }
 
 /// The reading thread's stack. The reader bounds its own recursion; this is room to spare.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 const WORKER_STACK: usize = 16 << 20;
 
 impl AppCore {
@@ -84,7 +84,10 @@ impl AppCore {
     /// Each tick: follow the displayed page, read its text once someone may reach for it, and
     /// land a finished read. A result for any page but the displayed one is dropped.
     pub(super) fn tick_pdf_text(&mut self, now: Instant) {
-        if !cfg!(windows) {
+        if !cfg!(any(
+            windows,
+            all(target_os = "linux", feature = "linux-pdf")
+        )) {
             return;
         }
         use std::sync::mpsc::TryRecvError;
@@ -236,7 +239,7 @@ impl AppCore {
     /// Read the page on a worker, which also indexes it. The bytes are the original file's
     /// (`pdf_bytes`, shared for a page deck), and only passwords proven this session are tried.
     fn start_pdf_text(&mut self, key: PageKey) {
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
         {
             use crate::pdf_text::{ReadTiming, Reader, SharedHelper, TextError, Worker};
             use std::sync::atomic::AtomicBool;
@@ -365,7 +368,7 @@ impl AppCore {
                 Err(_) => self.pdf_text.failed = Some(TextError::Unreadable),
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, all(target_os = "linux", feature = "linux-pdf"))))]
         let _ = key;
     }
 
@@ -374,7 +377,7 @@ impl AppCore {
     /// A read still loading its file doesn't hold the helper, so it doesn't keep the last
     /// document alive; it starts a helper again when it gets there.
     fn retire_idle_pdf_text_helper(&mut self, now: Instant) {
-        #[cfg(windows)]
+        #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
         {
             let idle = self
                 .pdf_text
@@ -394,13 +397,13 @@ impl AppCore {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, all(target_os = "linux", feature = "linux-pdf"))))]
         let _ = now;
     }
 
     /// The session's helper process, made on first use: this executable, started with
     /// `--pdf-text-helper`. `None` when the executable can't be found.
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
     fn pdf_text_helper(&mut self) -> Option<crate::pdf_text::SharedHelper> {
         if self.pdf_text.helper.is_none() {
             let exe = std::env::current_exe().ok()?;
@@ -427,7 +430,11 @@ impl AppCore {
     /// the selection to the nearest char.
     pub(super) fn pdf_text_pointer_moved(&mut self, x: f32, y: f32) {
         // Only over a PDF page: a photo's pointer moves cost nothing here.
-        if !cfg!(windows) || self.pdf_text.key.is_none() {
+        if !cfg!(any(
+            windows,
+            all(target_os = "linux", feature = "linux-pdf")
+        )) || self.pdf_text.key.is_none()
+        {
             return;
         }
         let Some(place) = self.pdf_placement() else {
@@ -454,7 +461,10 @@ impl AppCore {
     /// A press over the picture: on or near text, without Alt, it starts a selection instead of a
     /// pan (`true`). Anywhere, it clears the selection there was.
     pub(super) fn pdf_text_press(&mut self) -> bool {
-        if !cfg!(windows) {
+        if !cfg!(any(
+            windows,
+            all(target_os = "linux", feature = "linux-pdf")
+        )) {
             return false;
         }
         self.pdf_text.anchor = None;
@@ -507,7 +517,7 @@ impl AppCore {
     }
 
     /// What the selection's highlight shows now, without building it: `None` with nothing
-    /// selected. The Windows shell redraws its overlay when this changes and keeps it up while
+    /// selected. The winit shell redraws its overlay when this changes and keeps it up while
     /// there is one, chrome or not.
     pub fn pdf_text_highlight_sig(&self) -> Option<crate::pdf_text::HighlightSig> {
         let ends = self.pdf_text.selection?;
@@ -602,7 +612,7 @@ impl AppCore {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, all(target_os = "linux", feature = "linux-pdf"))))]
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
@@ -824,7 +834,7 @@ mod tests {
 
     /// An idle helper is retired even while a read is still loading its file: that read doesn't
     /// hold the helper, so it mustn't keep the last document in it alive.
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
     #[test]
     fn an_idle_helper_retires_while_a_read_loads_its_file() {
         let mut c = showing("text/two-columns.pdf");

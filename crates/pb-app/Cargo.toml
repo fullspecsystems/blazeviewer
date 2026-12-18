@@ -11,6 +11,8 @@ name = "blazeviewer"
 path = "src/main.rs"
 
 [features]
+# Linux AppImage builds link the pinned PDFium shared library.
+linux-pdf = ["pb-app-core/linux-pdf"]
 # Pass-through: build with `--features libheif` to route full SDR HEIC decodes
 # through the parallel CPU libheif backend (links the vcpkg static libs; see
 # pb-decode/build.rs). Off by default so the stock build is pure-Rust + WIC.

@@ -8,8 +8,9 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - Everything is controlled with customizable keyboard shortcuts
 - Virtually all modern image and video formats just work — even Apple Live Photos and HEIC files
 - During videos and slideshows, the pointer hides after three seconds over the picture. Move it to bring it back. In Settings → General → Hide idle pointer, choose **Always** to include ordinary browsing or **Never** to keep the pointer visible.
-- On Mac and Windows, PDFs appear alongside photos. Press `P` to browse pages with thumbnails, then use Previous Folder or Parent Folder to return to the file.
-- On Mac, drag across PDF text and press `⌘C` or right-click and choose **Copy Text**. Drag elsewhere to pan, or hold Option to pan over text. Press `T` for the page’s original text, image recognition and QR codes.
+- On Mac, Windows and the Linux AppImage, PDFs appear alongside photos. Press `P` to browse pages with thumbnails, then use Previous Folder or Parent Folder to return to the file.
+- Drag across PDF text and press `⌘C` on Mac or `Ctrl+C` on Windows and Linux. Drag elsewhere to pan, or hold Option on Mac or Alt on Windows and Linux to pan over text. Press `T` for the page’s original text.
+- On Mac and Windows, you can also right-click a selection and choose **Copy Text**. On Mac, the Text tab also recognizes text in images and reads QR codes.
 - You can browse nested folders or archives (zip/7z/tar/rar) without extracting them. Encrypted archives are supported.
 
 For a feature or change to ship, it has to pass a simple, evidence-based test:
@@ -60,10 +61,11 @@ git clone https://github.com/fullspecsystems/blazeviewer.git
 cd blazeviewer
 ```
 
-**Linux** — a plain cargo run works; add features for HEIC and full video:
+**Linux** — a plain Cargo build omits PDFs. For the AppImage feature set, including PDFs, HEIC and full video, run these commands in Bash. The setup script downloads and verifies a pinned, non-V8 PDFium build for x86_64 or ARM64. The AppImage includes it.
 
 ```sh
-cargo run -p pb-app --release --features livephoto,pb-decode/libheif
+source scripts/setup-pdfium.sh
+cargo run -p pb-app --release --features livephoto,pb-decode/libheif,linux-pdf
 ```
 
 **Windows** — use the build script, not a bare `cargo run`. It enters the VS Developer shell FFmpeg needs and builds with the ship feature set (`libheif,dav1d,ffprobe`):

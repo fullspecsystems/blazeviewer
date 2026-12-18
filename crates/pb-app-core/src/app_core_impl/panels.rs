@@ -160,11 +160,11 @@ impl AppCore {
                     row("Pan over PDF text", "⌥ Drag".to_owned()),
                     #[cfg(target_os = "macos")]
                     row("Copy selected PDF text", sc(Action::Copy)),
-                    #[cfg(windows)]
+                    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
                     row("Select PDF text", "Drag".to_owned()),
-                    #[cfg(windows)]
+                    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
                     row("Pan over PDF text", "Alt+Drag".to_owned()),
-                    #[cfg(windows)]
+                    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
                     row("Copy selected PDF text", sc(Action::Copy)),
                     row(
                         "Rotate right / left",

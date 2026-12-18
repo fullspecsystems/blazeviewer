@@ -99,6 +99,12 @@ impl EguiOverlay {
         self.state.on_window_event(window, event)
     }
 
+    /// Use the clipboard already connected to this window's Wayland display.
+    #[cfg(target_os = "linux")]
+    pub fn set_clipboard_text(&mut self, text: String) {
+        self.state.set_clipboard_text(text);
+    }
+
     /// Whether a **physical** window point is over an egui panel/area, tested against the last
     /// frame's layout with the *live* position — so it's exact and lag-free (egui's own
     /// `is_pointer_over_area` uses its stored pointer, which only updates on the next render and

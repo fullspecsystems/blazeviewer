@@ -2,7 +2,7 @@
 //! each read's peak heap, which the reader's own meter can't see. Each case is built to make the
 //! reader allocate far past its budget if a safeguard failed. The cases run one after another in
 //! one test, so their peaks don't mix.
-#![cfg(windows)]
+#![cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

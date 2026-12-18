@@ -1,6 +1,6 @@
 //! A PDF page's own text and where each character sits, for selecting it (task #182).
 //!
-//! Windows reads it with pdftext (`vendor/pdftext`, patched with a per-page budget), on a worker,
+//! Windows and Linux read it with pdftext (`vendor/pdftext`, patched with a per-page budget), on a worker,
 //! for the displayed page only. The Mac builds the same layer from PDFKit in its host. The layer
 //! is plain data: the text, and one normalized box per character with the page's crop box and
 //! `/Rotate` applied, so a shell's page placement maps it to the screen exactly like the page.
@@ -58,7 +58,7 @@ pub const WORD_GAP: f32 = 0.10;
 /// Read page `page` (from 0) of the PDF in `bytes`, sharing the buffer. `passwords` offers each
 /// password proven this session; the first that opens this document is the only one used.
 /// Setting `cancel` stops the read. Never panics: a hostile file is contained here.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub fn page_text(
     bytes: std::sync::Arc<Vec<u8>>,
     page: u32,
@@ -74,11 +74,11 @@ pub fn page_text(
 /// The page's own budget, inside the read's: operators run, letters made, and bytes of content
 /// decoded. Over 60,117 pages of 985 local PDFs (`pdf_text_corpus`, 2026-12-17) the heaviest used
 /// 590,491 operators, 96,975 letters and 15.4 MB decoded, and none was refused.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub const OPERATOR_BUDGET: u64 = 4_000_000;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub const LETTER_BUDGET: u64 = 150_000;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub const DECODED_BUDGET: u64 = 128 << 20;
 
 /// The whole read's budget, from opening the document to its last glyph (pdftext's meter): what it
@@ -86,14 +86,14 @@ pub const DECODED_BUDGET: u64 = 128 << 20;
 /// no layer, never a partial one. Over the corpus (`pdf_text_corpus`, 60,117 pages) the heaviest
 /// read charged 47 MB and 3.0 million steps; the step budget is ten times that, about half a second
 /// of work, so a hostile page stops long before the time limit.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub const MEMORY_BUDGET: u64 = 384 << 20;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub const WORK_BUDGET: u64 = 30_000_000;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub const TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn read(
     bytes: std::sync::Arc<Vec<u8>>,
     page: u32,
@@ -104,7 +104,7 @@ fn read(
 }
 
 /// [`read`], and what it spent: the corpus check reports how near real pages come to the budget.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn read_spending(
     bytes: std::sync::Arc<Vec<u8>>,
     page: u32,
@@ -126,7 +126,7 @@ fn read_spending(
     (result, spent)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn metered_read(
     bytes: std::sync::Arc<Vec<u8>>,
     page: u32,
@@ -202,7 +202,7 @@ fn metered_read(
 
 /// A box in normalized, top-left page coordinates: the crop box's corner at 0,0 and its far
 /// corner at 1,1 after the page's `/Rotate` (clockwise, in degrees).
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn normalize(x: f64, y: f64, crop: pdftext::Rect, rotate: i64) -> (f32, f32) {
     let (w, h) = (crop.right - crop.left, crop.top - crop.bottom);
     let (u, v) = (((x - crop.left) / w) as f32, ((crop.top - y) / h) as f32);
@@ -215,7 +215,7 @@ fn normalize(x: f64, y: f64, crop: pdftext::Rect, rotate: i64) -> (f32, f32) {
 }
 
 /// `r` within the displayed page, clipped to it; `None` when nothing of it shows.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn page_box(r: pdftext::Rect, crop: pdftext::Rect, rotate: i64) -> Option<[f32; 4]> {
     let a = normalize(r.left, r.bottom, crop, rotate);
     let b = normalize(r.right, r.top, crop, rotate);
@@ -226,16 +226,16 @@ fn page_box(r: pdftext::Rect, crop: pdftext::Rect, rotate: i64) -> Option<[f32; 
 }
 
 /// How far a letter's box reaches below and above its baseline, in ems.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 const DESCENT: f64 = 0.2;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 const ASCENT: f64 = 0.8;
 
 /// The box a pointer hits and a highlight tints, between baseline points `from` and `to` of a
 /// line drawn at `size`: one em across the baseline, as PDF viewers draw a line, instead of the
 /// glyph's ink, which leaves an "e" half the height of a "P" and gaps between letters. `None`
 /// with no length along the baseline.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn band(from: pdftext::Point, to: pdftext::Point, size: f64) -> Option<pdftext::Rect> {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
     let len = (dx * dx + dy * dy).sqrt();
@@ -258,7 +258,7 @@ fn band(from: pdftext::Point, to: pdftext::Point, size: f64) -> Option<pdftext::
 
 /// A letter's box: its advance at line height, or its ink when it has no advance (a combining
 /// mark).
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn letter_box(l: &pdftext::Letter, crop: pdftext::Rect, rotate: i64) -> Option<[f32; 4]> {
     match band(l.start, l.end, l.point_size) {
         Some(r) => page_box(r, crop, rotate),
@@ -268,7 +268,7 @@ fn letter_box(l: &pdftext::Letter, crop: pdftext::Rect, rotate: i64) -> Option<[
 
 /// Whether a letter shows within the crop box: its box overlaps it, or, for a glyph with no
 /// area (a space), its baseline start lies in it.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn shows(l: &pdftext::Letter, crop: pdftext::Rect) -> bool {
     let b = l.bbox;
     if b.right > b.left && b.top > b.bottom {
@@ -279,7 +279,7 @@ fn shows(l: &pdftext::Letter, crop: pdftext::Rect) -> bool {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 /// A ligature's letters, when `c` is one of the presentation forms copying should spell out.
 fn ligature(c: char) -> Option<&'static str> {
     Some(match c {
@@ -300,18 +300,18 @@ fn ligature(c: char) -> Option<&'static str> {
 
 /// A step back along a right-to-left line farther than this, in ems, is a new cell or column, not
 /// the next glyph of text drawn leftwards.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 const RTL_STEP_BACK: f64 = 8.0;
 
 /// Whether a glyph moves the pen: a mark drawn on its letter doesn't, so gaps and breaks are
 /// measured from the last glyph that did.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn advances(l: &pdftext::Letter) -> bool {
     !is_mark(l)
 }
 
 /// A mark drawn with no advance, which goes with the letter before it.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn is_mark(l: &pdftext::Letter) -> bool {
     l.width < 0.05 * l.point_size.max(1e-6)
         && l.text
@@ -321,7 +321,7 @@ fn is_mark(l: &pdftext::Letter) -> bool {
 }
 
 /// Whether text has a strong right-to-left character (Hebrew, Arabic, Syriac, Thaana, N'Ko…).
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn has_rtl(text: &str) -> bool {
     use unicode_bidi::BidiClass::{AL, R};
     text.chars()
@@ -331,7 +331,7 @@ fn has_rtl(text: &str) -> bool {
 /// Where `l` starts relative to where `p` ended: across `p`'s baseline, along it, and the larger
 /// of their sizes. After a glyph with no advance (a mark placed on its letter) there is no
 /// baseline to measure along: no gap and no break.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn offset(p: &pdftext::Letter, l: &pdftext::Letter) -> (f64, f64, f64) {
     let (dx, dy) = (p.end.x - p.start.x, p.end.y - p.start.y);
     let len = (dx * dx + dy * dy).sqrt();
@@ -346,14 +346,14 @@ fn offset(p: &pdftext::Letter, l: &pdftext::Letter) -> (f64, f64, f64) {
 
 /// One glyph's worth of a line, or a space inferred between two: what it reads as, where each of
 /// its chars sits, and the letter it came from.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 struct Unit<'a> {
     chars: Vec<char>,
     boxes: Vec<Option<[f32; 4]>>,
     letter: Option<&'a pdftext::Letter>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 impl<'a> Unit<'a> {
     fn of(l: &'a pdftext::Letter, crop: pdftext::Rect, rotate: i64) -> Self {
         let b = letter_box(l, crop, rotate);
@@ -394,7 +394,7 @@ impl<'a> Unit<'a> {
 }
 
 /// The layer for one page's letters. See the module docs.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn layer(letters: &[pdftext::Letter], crop: pdftext::Rect, rotate: i64) -> PageText {
     let mut order: Vec<&pdftext::Letter> = letters
         .iter()
@@ -494,7 +494,7 @@ fn layer(letters: &[pdftext::Letter], crop: pdftext::Rect, rotate: i64) -> PageT
 /// One line's units, with a space wherever a gap of more than [`WORD_GAP`] em separates two
 /// glyphs and runs of spaces collapsed. A right-to-left line comes out in visual order, left to
 /// right, its marks kept with their letters; any other in content order.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn line_units<'a>(
     line: &[&'a pdftext::Letter],
     rtl: bool,
@@ -570,7 +570,7 @@ fn line_units<'a>(
 /// what real lines are (words, numbers, punctuation). Units move whole, so a glyph's letters and a
 /// letter's marks keep their order. The line reads right to left when most of its strong letters
 /// do.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 fn logical_order(units: Vec<Unit<'_>>) -> Vec<Unit<'_>> {
     use unicode_bidi::{bidi_class, BidiClass, BidiInfo, Level};
     let visual: String = units.iter().flat_map(|u| u.chars.iter()).collect();
@@ -622,7 +622,7 @@ fn logical_order(units: Vec<Unit<'_>>) -> Vec<Unit<'_>> {
     order.into_iter().filter_map(|i| units[i].take()).collect()
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, all(target_os = "linux", feature = "linux-pdf"))))]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;

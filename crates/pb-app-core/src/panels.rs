@@ -132,7 +132,7 @@ pub enum TextBody {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TextPanel {
     pub body: TextBody,
-    /// The PDF page's own text, once read (task #182, Windows): shown apart from OCR.
+    /// The PDF page's own text, shown separately from OCR (task #182, Windows and Linux).
     pub page_text: Option<std::sync::Arc<str>>,
     /// Why a read PDF page shows none, when that's worth saying.
     pub page_text_note: Option<&'static str>,

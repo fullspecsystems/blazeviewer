@@ -1751,7 +1751,6 @@ dependencies = [
  "jxl-oxide",
  "kamadak-exif",
  "lopdf",
- "memchr",
  "moxcms",
  "pb-color",
  "pb-encode",
@@ -1763,6 +1762,7 @@ dependencies = [
  "unicode-segmentation",
  "windows",
  "windows-core",
+ "zeroize",
  "zune-jpeg 0.4.21",
 ]
 
@@ -1840,6 +1840,7 @@ dependencies = [
  "miniz_oxide",
  "sha2 0.10.9",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

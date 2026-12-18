@@ -47,7 +47,9 @@ echo ">> Blaze Viewer $VERSION  ($ARCH)  ->  $OUTPUT"
 export APPIMAGE_EXTRACT_AND_RUN=1
 
 # ── 1. Build the full-feature release binary ─────────────────────────────────────────
-cargo build --release -p pb-app --features livephoto,pb-decode/libheif
+# shellcheck source=scripts/setup-pdfium.sh
+source "$ROOT/scripts/setup-pdfium.sh"
+cargo build --release -p pb-app --features livephoto,pb-decode/libheif,linux-pdf
 # Gate 2 of 2: this build is what rewrites Cargo.lock after a version bump, so a tree that
 # passed the preflight can be dirty NOW — and build.rs already stamped that into the binary
 # above. Check before we spend minutes on linuxdeploy + AppImage packaging.
@@ -72,6 +74,9 @@ cp "$BIN" "$APPDIR/usr/bin/blazeviewer"
 mkdir -p "$APPDIR/usr/share/licenses"
 cp licenses/* "$APPDIR/usr/share/licenses/"
 cp THIRD-PARTY-NOTICES.md "$APPDIR/usr/share/licenses/"
+mkdir -p "$APPDIR/usr/share/licenses/pdfium"
+cp "$PDFIUM_ROOT/LICENSE" "$PDFIUM_ROOT"/licenses/* "$APPDIR/usr/share/licenses/pdfium/"
+test -s "$APPDIR/usr/share/licenses/pdfium/pdfium.txt"
 for lic in libheif-COPYING.txt libde265-COPYING.txt ffmpeg-COPYING.LGPLv2.1.txt; do
     [ -f "$APPDIR/usr/share/licenses/$lic" ] ||
         { echo "error: licenses/$lic missing from the AppDir — LGPL requires the license text to ship with the binary." >&2; exit 1; }
@@ -93,7 +98,7 @@ Exec=blazeviewer %F
 Icon=blazeviewer
 Categories=Graphics;Viewer;Photography;
 Terminal=false
-MimeType=image/jpeg;image/png;image/gif;image/webp;image/avif;image/heic;image/heif;image/tiff;image/bmp;image/x-adobe-dng;image/jxl;image/svg+xml;video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/x-ms-wmv;video/mpeg;video/mp2t;video/3gpp;video/3gpp2;
+MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/avif;image/heic;image/heif;image/tiff;image/bmp;image/x-adobe-dng;image/jxl;image/svg+xml;video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/x-ms-wmv;video/mpeg;video/mp2t;video/3gpp;video/3gpp2;
 EOF
 cp "$DESKTOP" "$APPDIR/blazeviewer.desktop"
 
@@ -121,6 +126,7 @@ if [ ! -x "$LD" ]; then
   chmod +x "$LD"
 fi
 "$LD" --appdir "$APPDIR" --custom-apprun "$APPRUN_TMPL"
+test -s "$APPDIR/usr/lib/libpdfium.so" || { echo "Missing bundled PDFium" >&2; exit 1; }
 
 # ── 4. Bundle libheif's dlopen'd plugins (invisible to ldd/linuxdeploy) + their deps ──
 # Find the system libheif plugin dir and copy every plugin; then pull each plugin's own

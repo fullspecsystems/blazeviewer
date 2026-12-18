@@ -1,4 +1,4 @@
-//! The parts of a PDF that `Windows.Data.Pdf` can't read, read with **lopdf**: the facts the
+//! Windows and Linux use **lopdf** for the facts the
 //! Details panel lists, the printed page labels, and AES-256 (revision 6) documents, which
 //! Windows refuses and we decrypt in memory for it. It never draws.
 //!
@@ -13,13 +13,11 @@ use lopdf::{
     encryption::DecryptionError, Dictionary, Document, Error, LoadOptions, Object, ObjectId,
     Permissions,
 };
-use std::{
-    collections::HashSet,
-    sync::{Mutex, PoisonError},
-};
+use std::collections::HashSet;
 
 /// The largest document decrypted. The peak is about three times the file: 730 MB for a 240 MB
 /// one, which takes 0.2 s.
+#[cfg(any(windows, feature = "fuzz-internals"))]
 const MAX_DECRYPT: usize = 512 << 20;
 /// Object streams hold the document's structure, never its pictures.
 const MAX_UNPACKED: usize = 64 << 20;
@@ -28,7 +26,9 @@ const MAX_NODES: usize = 4096;
 
 /// The document as Windows can open it: decrypted, and otherwise the same. `Locked` when a
 /// (different) password is needed, `Encryption` when none would help.
+#[cfg(any(windows, feature = "fuzz-internals"))]
 pub(super) fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, PdfError> {
+    use std::sync::{Mutex, PoisonError};
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     if bytes.len() > MAX_DECRYPT {
         return Err(PdfError::Encryption);

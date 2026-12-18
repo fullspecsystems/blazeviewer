@@ -1052,10 +1052,7 @@ pub(crate) mod archive_video_tests {
         for ext in ["jpg", "PNG", "mp4", "MOV", "mkv", "webm"] {
             assert!(is_supported_archive_entry(ext), "{ext} must be indexable");
         }
-        assert_eq!(
-            is_supported_archive_entry("PDF"),
-            cfg!(any(target_os = "macos", windows))
-        );
+        assert_eq!(is_supported_archive_entry("PDF"), pb_decode::pdf::AVAILABLE);
         for ext in ["txt", "exe", ""] {
             assert!(!is_supported_archive_entry(ext), "{ext} must be excluded");
         }

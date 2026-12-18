@@ -731,7 +731,7 @@ pub struct AppCore {
     pub pdf_pane_restore: Option<(bool, crate::overlay::LeftTab, bool)>,
     /// A PDF being opened, or open, from inside an archive ([`ArchivePdf`]).
     pub archive_pdf: Option<ArchivePdf>,
-    /// The displayed PDF page's own text and its selection (task #182, Windows). RAM only.
+    /// The displayed PDF page's own text and its selection (task #182, Windows and Linux). RAM only.
     pub pdf_text: crate::pdf_text::TextState,
 
     // --- HUD / overlay state (NS0 5.3e; the Hud rasterizer stays shell-side for 5.4) ---

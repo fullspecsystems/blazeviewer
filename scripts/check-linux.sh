@@ -48,7 +48,7 @@ echo ">> Linux gate  ($PLATFORM, via $ENGINE)"
 # pb-app/livephoto + pb-app/libheif still pull the livephoto/libheif paths through pb-app-core/pb-decode.
 CLIPPY_PKGS="-p pb-app -p pb-app-core -p pb-core -p pb-decode -p pb-source -p pb-render -p pb-hud -p pb-ui"
 TEST_PKGS="-p pb-app -p pb-app-core -p pb-core -p pb-decode"
-FEATURES="pb-app/livephoto,pb-app/libheif"
+FEATURES="pb-app/livephoto,pb-app/libheif,pb-app/linux-pdf"
 
 # A container-only target dir (cached volume) keeps it off the host's macOS `target/`; the shared
 # cargo registry volume is read-mostly. APPIMAGE_EXTRACT_AND_RUN isn't needed (no packaging here).
@@ -60,12 +60,13 @@ FEATURES="pb-app/livephoto,pb-app/libheif"
   "$IMAGE" bash -euo pipefail -c "
     echo '== toolchain (must match rust-toolchain.toml) =='
     rustc --version
+    source scripts/setup-pdfium.sh
     echo '== clippy -D warnings (full workspace) =='
     cargo clippy --locked --all-targets $CLIPPY_PKGS --features $FEATURES -- -D warnings
     echo '== tests =='
     cargo test --locked $TEST_PKGS --features $FEATURES
     echo '== release build =='
-    cargo build --release --locked -p pb-app --features livephoto,libheif
+    cargo build --release --locked -p pb-app --features livephoto,libheif,linux-pdf
   "
 
 echo ""

@@ -4978,6 +4978,7 @@ dependencies = [
  "imagepipe",
  "jxl-oxide",
  "kamadak-exif",
+ "libc",
  "lopdf",
  "miniz_oxide",
  "moxcms",

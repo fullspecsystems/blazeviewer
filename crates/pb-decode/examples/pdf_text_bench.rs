@@ -11,7 +11,7 @@
 //! It serves as its own helper (`--serve`), or times the app as the helper with `--helper <exe>`.
 //! Counts and durations only: no path or text is printed.
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 mod imp {
     use pb_decode::pdf::text::page_text;
     use pb_decode::pdf::text_helper::{self, serve_stdio, Helper, Timing};
@@ -230,6 +230,6 @@ mod imp {
 }
 
 fn main() {
-    #[cfg(windows)]
+    #[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
     imp::main();
 }

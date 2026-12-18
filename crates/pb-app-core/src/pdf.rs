@@ -82,9 +82,9 @@ pub fn pdf_bytes(source: &dyn ItemSource, item: usize) -> io::Result<Arc<Vec<u8>
 }
 
 /// [`pdf_bytes`] for the text worker: a file read stops once `cancel` is set, so a page turned
-/// away from mid-read (a large file on a slow share) doesn't hold up the next page's read. Windows
-/// only: the Mac reads a page's text with PDFKit.
-#[cfg(windows)]
+/// away from mid-read (a large file on a slow share) doesn't hold up the next page's read.
+/// Windows and Linux share this reader. The Mac reads a page's text with PDFKit.
+#[cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 pub fn pdf_bytes_until(
     source: &dyn ItemSource,
     item: usize,

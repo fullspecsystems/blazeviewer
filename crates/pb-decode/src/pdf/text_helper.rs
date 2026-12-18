@@ -4,8 +4,8 @@
 //! read; the page has no text.
 //!
 //! One helper serves one reader at a time. The child is the app's own executable started with a
-//! flag (`blazeviewer.exe --pdf-text-helper`, see [`serve_stdio`]), in a Job Object that caps its
-//! memory and ends it with the app; a helper that can't be put in one isn't used. Requests and
+//! flag (`--pdf-text-helper`, see [`serve_stdio`]). A Job Object on Windows or a Linux
+//! address-space limit caps its memory. Closing the input pipe ends the reader. Requests and
 //! responses are length-prefixed frames over its pipes: in RAM, nothing on disk. Each carries an
 //! id, and a response for any other request is dropped. A document's bytes are sent once; later
 //! pages of the same document (the same `Arc`) send only the page number. The whole exchange,
@@ -370,6 +370,7 @@ pub fn serve_stdio() {
     // Should the helper crash anyway, Windows Error Reporting shows nothing and leaves out the
     // heap, which holds the document and its text. For this process only: nothing is written to
     // the registry.
+    #[cfg(windows)]
     {
         use windows::Win32::System::ErrorReporting::{
             WerSetFlags, WER_FAULT_REPORTING, WER_FAULT_REPORTING_FLAG_NOHEAP,
@@ -384,18 +385,54 @@ pub fn serve_stdio() {
     }
     // A handle of our own on stdin, read directly: std's `Stdin` keeps what it reads in a buffer
     // no one wipes.
-    use std::os::windows::io::AsHandle;
-    let Ok(stdin) = io::stdin().as_handle().try_clone_to_owned() else {
-        return;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsFd;
+        if !limit_linux_helper() {
+            return;
+        }
+        if let Ok(stdin) = io::stdin().as_fd().try_clone_to_owned() {
+            let _ = serve(std::fs::File::from(stdin), io::stdout().lock());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        let Ok(stdin) = io::stdin().as_handle().try_clone_to_owned() else {
+            return;
+        };
+        let _ = serve(std::fs::File::from(stdin), io::stdout().lock());
+    }
+}
+
+// Before reading the first document, disable core dumps and cap this process
+// without relaxing a tighter limit inherited from the desktop.
+#[cfg(target_os = "linux")]
+fn limit_linux_helper() -> bool {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
     };
-    let _ = serve(std::fs::File::from(stdin), io::stdout().lock());
+    // SAFETY: process-local operations, with a valid rlimit for both calls.
+    unsafe {
+        if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0
+            || libc::getrlimit(libc::RLIMIT_AS, &mut limit) != 0
+        {
+            return false;
+        }
+        limit.rlim_cur = limit.rlim_cur.min(HELPER_MEMORY as libc::rlim_t);
+        limit.rlim_max = limit.rlim_cur;
+        libc::setrlimit(libc::RLIMIT_AS, &limit) == 0
+    }
 }
 
 // ---- the viewer's side ----
 
 /// Ends the helper with the app, and caps its memory.
+#[cfg(windows)]
 struct Job(windows::Win32::Foundation::HANDLE);
 
+#[cfg(windows)]
 impl Job {
     fn new(limit: usize) -> Option<Self> {
         use windows::Win32::System::JobObjects::{
@@ -434,6 +471,7 @@ impl Job {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Job {
     fn drop(&mut self) {
         // SAFETY: the handle is ours; closing it ends the helper (KILL_ON_JOB_CLOSE).
@@ -444,16 +482,18 @@ impl Drop for Job {
 }
 
 // SAFETY: a job handle may be used and closed from any thread.
+#[cfg(windows)]
 unsafe impl Send for Job {}
 
 struct Running {
-    child: Child,
+    child: Option<Child>,
     /// Absent while a request is being written on the writer thread.
     stdin: Option<ChildStdin>,
     responses: Receiver<io::Result<Response>>,
     /// The document the helper holds.
     document: Weak<Vec<u8>>,
     next_id: u32,
+    #[cfg(windows)]
     _job: Job,
 }
 
@@ -461,7 +501,19 @@ impl Drop for Running {
     fn drop(&mut self) {
         // Ended, not waited for: a wait could block whoever drops it (the event loop at teardown).
         // Closing the job's handle ends it too.
-        let _ = self.child.kill();
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let _ = child.kill();
+        #[cfg(target_os = "linux")]
+        if matches!(child.try_wait(), Ok(None)) {
+            // Reap on a worker. A blocking wait on the event loop would stall navigation.
+            let _ = std::thread::Builder::new()
+                .name("pdf-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
     }
 }
 
@@ -502,6 +554,7 @@ impl Helper {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -510,6 +563,7 @@ impl Helper {
         let mut child = command.spawn()?;
         // Contained, or not used: a helper outside its job has no memory cap and could outlive
         // the app.
+        #[cfg(windows)]
         let Some(job) = Job::new(HELPER_MEMORY).filter(|j| j.add(&child)) else {
             let _ = child.kill();
             return Err(bad("the helper couldn't be contained"));
@@ -532,11 +586,12 @@ impl Helper {
                 }
             })?;
         self.running = Some(Running {
-            child,
+            child: Some(child),
             stdin: Some(stdin),
             responses,
             document: Weak::new(),
             next_id: 0,
+            #[cfg(windows)]
             _job: job,
         });
         self.started += 1;
@@ -609,10 +664,11 @@ impl Helper {
             return self.fail(&mut timing, began, TextError::Unreadable);
         }
         // A helper that died while idle is replaced now, not found dead by this read.
-        let dead = self
-            .running
-            .as_mut()
-            .is_some_and(|run| !matches!(run.child.try_wait(), Ok(None)));
+        let dead = self.running.as_mut().is_some_and(|run| {
+            run.child
+                .as_mut()
+                .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+        });
         if dead {
             self.stop();
         }
