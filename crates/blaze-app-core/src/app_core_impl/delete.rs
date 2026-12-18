@@ -14,9 +14,25 @@
 use super::*;
 
 impl AppCore {
+    /// After a move or deletion the old frame stays up through the feedback delay
+    /// and the next decode. The rebuilt deck can already use the same index for a
+    /// different file. Ignore extra commands until that file has been shown.
+    pub(super) fn displayed_item_for_file_action(&self) -> Option<usize> {
+        if self.pending_delete.is_some() || self.redraw_pending {
+            return None;
+        }
+        // A rebuild clears both. The synchronous launch image has metadata before
+        // the ring first presents it. A resize or a pending navigation can leave
+        // a perfectly usable older frame visible, so don't require target_caught_up().
+        if self.presented_epoch.is_none() && self.current.is_none() {
+            return None;
+        }
+        self.displayed_item
+    }
+
     /// Request the permanent-delete confirmation for the displayed photo (`Shift+Del`, or the
     /// trash-fallback paths in [`delete_to_trash`](Self::delete_to_trash) / [`do_delete`](Self::do_delete)).
-    /// Irreversible, so it never deletes here: it settles any pending delete-advance, refuses an
+    /// Irreversible, so it never deletes here: it waits for a displayed file, refuses an
     /// archive entry (no file on disk → toast), **arms `pending_confirm_delete`**, and asks the
     /// shell to render the confirm dialog. The Yes answer routes back through
     /// `ConfirmAnswered(true)` → `do_delete(.., true)` (unchanged). The guard + arm were
@@ -30,9 +46,7 @@ impl AppCore {
     /// emitted the legacy `ShellFlowAction(DeletePermanent)` until the native `ShowDeleteConfirm`
     /// handler landed) was removed once the Mac wired the effect + a green delete test.
     pub fn request_delete_confirm(&mut self) {
-        // Settle any still-pending delete-advance first (e.g. a rapid second Del).
-        self.flush_pending_delete();
-        let Some(item) = self.displayed_item else {
+        let Some(item) = self.displayed_item_for_file_action() else {
             return;
         };
         if self.source.path(item).is_none() {
@@ -49,9 +63,7 @@ impl AppCore {
     /// (recoverable, no prompt). Archive entries have no file on disk → a toast, no-op. The
     /// playlist advance is deferred a beat by [`do_delete`](Self::do_delete).
     pub fn delete_to_trash(&mut self) {
-        // Settle any still-pending delete-advance first (e.g. a rapid second Del).
-        self.flush_pending_delete();
-        let Some(item) = self.displayed_item else {
+        let Some(item) = self.displayed_item_for_file_action() else {
             return;
         };
         let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
@@ -243,14 +255,35 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{photos_named, test_core, FakeArchive};
 
-    /// #131 A.3 — `request_delete_confirm` on a real file settles, arms `pending_confirm_delete`,
+    #[test]
+    fn delete_after_a_move_waits_until_the_replacement_is_shown() {
+        let mut core = test_core();
+        core.source = photos_named(&["first.jpg", "second.jpg"]);
+        core.mark_resolved(0);
+        core.pending_delete = Some((core.now + DELETE_ADVANCE_DELAY, 0));
+
+        core.request_delete_confirm();
+        assert_eq!(core.pending_confirm_delete, None);
+        assert!(core.pending_delete.is_some());
+        core.flush_pending_delete();
+        core.request_delete_confirm();
+        assert_eq!(core.pending_confirm_delete, None);
+
+        core.mark_resolved(0);
+        core.request_delete_confirm();
+        assert!(core.effects.iter().any(|effect| matches!(
+            effect, contract::CoreEffect::ShowDeleteConfirm { name } if name == "second.jpg"
+        )));
+    }
+
+    /// #131 A.3 — `request_delete_confirm` on a real file arms `pending_confirm_delete`
     /// and emits `ShowDeleteConfirm { name }` with the name **snapshotted** into the effect — never
     /// a `ShellFlowAction`. The Yes answer routes back through `ConfirmAnswered(true)` (unchanged).
     #[test]
     fn request_delete_confirm_arms_and_emits_show_delete_confirm() {
         let mut core = test_core();
         core.source = photos_named(&["holiday.jpg"]);
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.request_delete_confirm();
 
@@ -286,7 +319,7 @@ mod tests {
             names: vec!["a/photo.jpg".to_string()],
             container: std::env::temp_dir().join("deck.zip"),
         });
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.request_delete_confirm();
 
@@ -309,7 +342,7 @@ mod tests {
     fn delete_permanent_action_emits_show_delete_confirm() {
         let mut core = test_core();
         core.source = photos_named(&["a.jpg"]);
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.handle(contract::CoreEvent::MenuAction(
             crate::action::Action::DeletePermanent,
@@ -334,7 +367,7 @@ mod tests {
         let mut core = test_core();
         let missing = std::env::temp_dir().join("blaze-131-does-not-exist-holiday.jpg");
         core.source = Arc::new(FsSource::new(vec![missing.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.do_delete(0, &missing, false); // recoverable delete of a missing file → OS refuses
 

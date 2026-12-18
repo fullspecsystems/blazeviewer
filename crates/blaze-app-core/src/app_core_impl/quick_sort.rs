@@ -10,7 +10,7 @@
 //! places the app writes to the user's disk at all, and allowed precisely because it is never a
 //! byproduct of viewing. See the privacy guarantee in the root `CLAUDE.md`.
 //!
-//! **The shape to preserve:** the keypress does no I/O. It settles, guards, removes the item
+//! **The shape to preserve:** the keypress does no I/O. It checks the displayed item
 //! and schedules the advance — then returns. Everything that can block (a rename onto an SMB
 //! share, a cross-volume copy) happens on the worker and lands back through
 //! [`poll_quick_sort`](AppCore::poll_quick_sort). This is the difference between a key you can
@@ -28,10 +28,6 @@ impl AppCore {
     /// slot, an archive entry, an empty deck. A [`SortMode::Move`] retires the item and
     /// advances; a [`SortMode::Copy`] leaves the deck alone, because the photo is still there.
     pub fn quick_sort_to_slot(&mut self, index: u8) {
-        // Settle any still-pending delete/sort advance first, so a rapid mixed run of Del and
-        // digit keys can't operate on an item the deck is already retiring.
-        self.flush_pending_delete();
-
         let slot_number = index as usize + 1;
         let Some(slot) = self.settings.quick_sort.get(index as usize).cloned() else {
             // Only reachable from a hand-built action; `Settings::clamp` normalizes the list.
@@ -45,8 +41,8 @@ impl AppCore {
             self.show_toast(&format!("No folder set for Quick Sort {slot_number}"));
             return;
         };
-        let Some(item) = self.displayed_item else {
-            return; // empty deck — nothing to file
+        let Some(item) = self.displayed_item_for_file_action() else {
+            return; // Never queue a command for a photo the user hasn't seen.
         };
         let Some(src) = self.source.path(item).map(Path::to_path_buf) else {
             self.show_toast("Can't sort this"); // archive entry — no file on disk
@@ -230,18 +226,126 @@ mod tests {
     /// Wait for the worker to report, then apply it. Bounded so a hang fails the test rather
     /// than wedging the suite.
     fn settle(core: &mut AppCore) {
+        settle_sorts(core, 1);
+    }
+
+    fn settle_sorts(core: &mut AppCore, count: usize) {
         for _ in 0..200 {
             core.poll_quick_sort();
             if core
                 .undo_stack
                 .iter()
-                .any(|a| matches!(a, UndoAction::Sorted { .. }))
+                .filter(|a| matches!(a, UndoAction::Sorted { .. }))
+                .count()
+                >= count
             {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the quick-sort worker never reported");
+    }
+
+    #[test]
+    fn rapid_sort_keys_cannot_file_the_next_photo_before_it_appears() {
+        let t = TempTree::new("rapid");
+        let a = t.write("src/a.jpg", "a");
+        let b = t.write("src/b.jpg", "b");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("first"), SortMode::Move);
+        configure(&mut core, 1, &t.path("second"), SortMode::Move);
+        core.source = Arc::new(FsSource::new(vec![a, b.clone()]));
+        core.mark_resolved(0);
+
+        let press = |core: &mut AppCore, key| {
+            core.handle(contract::CoreEvent::KeyDown {
+                key,
+                mods: contract::Modifiers::NONE,
+                repeat: false,
+            });
+            core.handle(contract::CoreEvent::KeyUp { key });
+        };
+        press(&mut core, BlazeKey::Digit1);
+        press(&mut core, BlazeKey::Digit1);
+        settle(&mut core);
+        assert!(t.path("first/a.jpg").exists());
+        assert_eq!(core.source.len(), 2, "keep the scheduled advance");
+        assert!(b.exists());
+
+        // The advance reuses index 0 for B. A is still on screen while B decodes.
+        core.flush_pending_delete();
+        assert_eq!(core.source.path(0), Some(b.as_path()));
+        assert_eq!(core.displayed_item, Some(0));
+        assert_eq!(core.presented_epoch, None);
+        core.handle(contract::CoreEvent::MenuAction(Action::QuickSort(0)));
+        assert!(core.pending_delete.is_none(), "no move before presentation");
+
+        // No timeout to wait out. The next key can sort B as soon as it appears.
+        core.mark_resolved(0);
+        press(&mut core, BlazeKey::Digit2);
+        settle_sorts(&mut core, 2);
+        assert!(t.path("second/b.jpg").exists());
+        assert!(!t.path("first/b.jpg").exists());
+    }
+
+    #[test]
+    fn a_copy_waits_for_the_new_deck_even_after_the_advance_delay() {
+        let t = TempTree::new("pending_copy");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("out"), SortMode::Copy);
+        core.source = Arc::new(FsSource::new(vec![t.path("a.jpg"), t.write("b.jpg", "b")]));
+        core.mark_resolved(0);
+        core.pending_delete = Some((core.now, 0));
+        core.flush_pending_delete();
+
+        core.quick_sort_to_slot(0);
+        assert!(core.quick_sort_queue.is_none(), "no job while decoding");
+        core.mark_resolved(0);
+        core.redraw_pending = true;
+        core.quick_sort_to_slot(0);
+        assert!(
+            core.quick_sort_queue.is_none(),
+            "no job after a dropped draw"
+        );
+        core.draw();
+        core.quick_sort_to_slot(0);
+        settle(&mut core);
+        assert!(t.path("out/b.jpg").exists());
+    }
+
+    #[test]
+    fn sorting_uses_the_visible_photo_while_another_is_loading() {
+        let t = TempTree::new("held");
+        let a = t.write("a.jpg", "a");
+        let b = t.write("b.jpg", "b");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("out"), SortMode::Copy);
+        core.source = Arc::new(FsSource::new(vec![a, b]));
+        core.mark_resolved(0);
+        core.target_item = Some(1);
+        core.epoch += 1; // a resize also leaves the displayed photo in place
+        core.quick_sort_to_slot(0);
+        settle(&mut core);
+        assert!(t.path("out/a.jpg").exists());
+        assert!(!t.path("out/b.jpg").exists());
+    }
+
+    #[test]
+    fn the_synchronous_launch_image_is_sortable_before_prefetch_catches_up() {
+        let t = TempTree::new("launch");
+        let src = t.write("first.ppm", "P3\n1 1\n255\n255 0 0\n");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("out"), SortMode::Copy);
+        core.source = Arc::new(FsSource::new(vec![src, t.path("second.jpg")]));
+        core.playlist = Playlist::new(2, 0);
+        core.initial_image();
+        core.displayed_item = core.playlist.current();
+        assert!(core.current.is_some());
+        assert_eq!(core.presented_epoch, None);
+
+        core.quick_sort_to_slot(0);
+        settle(&mut core);
+        assert!(t.path("out/first.ppm").exists());
     }
 
     /// The **menu route** (task #136): File ▸ Quick Sort and the photo context menu carry the
@@ -259,7 +363,7 @@ mod tests {
         // Slot 6 for the user, index 5 for the code.
         configure(&mut core, 5, &dest, SortMode::Move);
         core.source = Arc::new(FsSource::new(vec![src.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         let action = crate::action::Action::from_id("quick_sort_6").expect("the menu row's id");
         assert_eq!(
@@ -281,7 +385,7 @@ mod tests {
         let mut core = test_core();
         core.native_toast = true;
         core.source = Arc::new(FsSource::new(vec![PathBuf::from("/p/a.jpg")]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(2); // 0-based → the user's "Quick Sort 3"
 
@@ -306,7 +410,7 @@ mod tests {
             names: vec!["a/photo.jpg".to_string()],
             container: std::env::temp_dir().join("deck.zip"),
         });
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
 
@@ -321,7 +425,7 @@ mod tests {
         let mut core = test_core();
         configure(&mut core, 0, &t.path("src"), SortMode::Move);
         core.source = Arc::new(FsSource::new(vec![src.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
 
@@ -341,7 +445,7 @@ mod tests {
         let mut core = test_core();
         configure(&mut core, 0, &dest, SortMode::Move);
         core.source = Arc::new(FsSource::new(vec![src.clone(), t.path("src/b.jpg")]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
 
@@ -373,7 +477,7 @@ mod tests {
         let mut core = test_core();
         configure(&mut core, 0, &dest, SortMode::Copy);
         core.source = Arc::new(FsSource::new(vec![src.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
 
@@ -395,7 +499,7 @@ mod tests {
         let mut core = test_core();
         configure(&mut core, 0, &dest, SortMode::Move);
         core.source = Arc::new(FsSource::new(vec![src.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
         settle(&mut core);
@@ -427,7 +531,7 @@ mod tests {
         let mut core = test_core();
         configure(&mut core, 0, &dest, SortMode::Copy);
         core.source = Arc::new(FsSource::new(vec![src.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
         settle(&mut core);
@@ -447,7 +551,7 @@ mod tests {
         let mut core = test_core();
         configure(&mut core, 0, &blocker, SortMode::Move);
         core.source = Arc::new(FsSource::new(vec![src.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
 
         core.quick_sort_to_slot(0);
         assert!(core.pending_delete.is_some(), "optimistically retired");
