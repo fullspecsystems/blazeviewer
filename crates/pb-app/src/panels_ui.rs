@@ -22,6 +22,7 @@ use pb_app_core::panels::{
 use pb_app_core::settings::InfoLineAlign;
 use pb_app_core::{documentation, fs_tree, Action, AppCore, InspectorTab, LeftTab};
 use pb_ui::icon::{Icon, Tone};
+use pb_ui::paint_vtext;
 use pb_ui::Palette;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -847,8 +848,8 @@ fn menu_layout(ui: &egui::Ui, group: &crate::menu::MenuGroup, font: &egui::FontI
 /// One drop-down row. Returns `(clicked, hovered)`. The highlight follows `selected` —
 /// the one [`crate::menu::MenuNav::sel`] state both the pointer and the arrow keys move —
 /// so mouse and keyboard can never show two competing highlights. Text is placed with
-/// [`paint_vtext`] (the same `TEXT_LIFT` optical-centering the panels use) so the ink
-/// sits on the row centerline — egui's raw `Align2::CENTER` reads high with these fonts.
+/// [`paint_vtext`] (the capital-height centering the panels use) so the ink sits on the row
+/// centerline — egui's raw `Align2::CENTER` reads high with these fonts.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[allow(clippy::too_many_arguments)]
 fn menu_item(
@@ -1174,7 +1175,7 @@ fn info_line(
                 rect.center().y
             };
             let mut x = rect.left() + INFO_PAD;
-            paint_vtext(ui, x, cy, &text_g);
+            let line = paint_vtext(ui, x, cy, &text_g);
             x += text_w + gap;
             if has_icon {
                 let icon = if info.is_live {
@@ -1182,13 +1183,8 @@ fn info_line(
                 } else {
                     Icon::Film
                 };
-                pb_ui::icon::paint(
-                    ui,
-                    sq(x + icon_sz / 2.0, cy, icon_sz),
-                    icon,
-                    Tone::Neutral,
-                    p,
-                );
+                let tint = pb_ui::icon::tone_color(Tone::Neutral, p);
+                pb_ui::icon::paint_on_line(ui, x + icon_sz / 2.0, line, icon_sz, icon, tint);
                 x += icon_sz + gap;
             }
             if let Some(cg) = codec_g {
@@ -1212,9 +1208,8 @@ fn info_line(
                     0.0,
                     Color32::TRANSPARENT,
                 );
-                // The codec text is all-caps (no descenders), so the shared `TEXT_LIFT`
-                // box-centering reads high in the badge — center on the galley's ink bounds
-                // instead, which is exact for any case.
+                // The badge centers its text in a box both ways — center on the galley's ink
+                // bounds, which is exact for any case.
                 paint_text_centered(ui, badge.center(), &cg);
             }
 
@@ -1674,8 +1669,6 @@ fn draw_open_button(
     crate::sdf_rect::round_rect(ui, rect, OPEN_BTN_RADIUS, fill, 1.0, border);
     let cy = rect.center().y;
     let ix = rect.left() + OPEN_PAD_LEFT;
-    pb_ui::icon::paint_tinted(ui, sq(ix + OPEN_ICON / 2.0, cy, OPEN_ICON), icon, p.text);
-    let lx = ix + OPEN_ICON + OPEN_ICON_GAP;
     let g = galley(
         ui,
         label,
@@ -1683,7 +1676,7 @@ fn draw_open_button(
         p.text,
         f32::INFINITY,
     );
-    paint_vtext(ui, lx, cy, &g);
+    pb_ui::icon::paint_with_label(ui, ix, cy, icon, OPEN_ICON, p.text, OPEN_ICON_GAP, &g);
     draw_keycaps(ui, p, shortcut, rect.right() - OPEN_PAD, cy, fade);
 }
 
@@ -2309,20 +2302,10 @@ fn panel_header(
     (copy, close)
 }
 
-// ── Systematic vertical text centering (the egui pain point) ──────────────────
-// Placing text next to a geometrically-drawn icon and centering the galley *box* reads
-// misaligned — the box carries font leading and pb_ui's `y_offset` tweak lifts the ink
-// within it, so the ink's optical center is off the box center. Hand-placed text (via
-// `galley` + `paint_vtext`) is nudged by TEXT_LIFT × its height so the ink lands on the
-// target center. One knob, calibrated in the shot against the drawn icons.
-
-/// Signed fraction of a line's height by which hand-placed text is nudged *down* from a
-/// naive box-center so its ink optically centers on a row. egui's glyph box already sits
-/// high (pb_ui's `y_offset` tweak lifts the ink within the box), so the box-center reads
-/// high and we push back down — hence negative. Calibrated against the geometrically-drawn
-/// icons in `--egui-shot`: the title, folder names, and pill numbers all sit on the icon
-/// centerline. One knob for every panel's vertical alignment.
-const TEXT_LIFT: f32 = -0.075;
+// ── Vertical text centering ─────────────────────────────────────────────────────────────────
+// Hand-placed text beside a drawn icon goes through `pb_ui::paint_vtext`, which centers the
+// text's capitals on the row the icon is centered on. It lives in pb-ui so the shell and the
+// pb-ui components (the path bar) share one measured rule; see `pb_ui::cap_center`.
 
 /// A single-line galley for `text`, ellipsis-truncated to `max_w` (`f32::INFINITY` = none).
 /// The color is baked in; paint it with [`paint_vtext`].
@@ -2350,17 +2333,9 @@ fn galley(
     ui.fonts(|f| f.layout_job(job))
 }
 
-/// Paint a colored galley `g` with its optical center on `cy`, left edge at `x`.
-fn paint_vtext(ui: &egui::Ui, x: f32, cy: f32, g: &std::sync::Arc<egui::Galley>) {
-    let y = cy - g.size().y * (0.5 + TEXT_LIFT);
-    ui.painter()
-        .galley(egui::pos2(x, y), g.clone(), Color32::PLACEHOLDER);
-}
-
-/// Paint galley `g` with its **ink** (mesh) bounds centered on `c`, both axes. Unlike the
-/// box-height `TEXT_LIFT` centering, this is exact for all-caps text (no descenders), where
-/// the galley box carries empty descender space that reads as a downward bias — used for the
-/// codec badge so its `JPEG` / `BMP` sits dead-center.
+/// Paint galley `g` with its **ink** (mesh) bounds centered on `c`, both axes — used for the
+/// codec badge, where the text is centered in a box both ways rather than set beside an icon,
+/// so its `JPEG` / `BMP` sits dead-center.
 fn paint_text_centered(ui: &egui::Ui, c: egui::Pos2, g: &std::sync::Arc<egui::Galley>) {
     let pos = c - g.mesh_bounds.center().to_vec2();
     ui.painter().galley(pos, g.clone(), Color32::PLACEHOLDER);
@@ -3303,8 +3278,7 @@ fn inspector_tabs(
                 let g = galley(ui, label, font.clone(), color, f32::INFINITY);
                 let group_w = icon_sz + icon_gap + g.size().x;
                 let gx = seg.center().x - group_w / 2.0;
-                pb_ui::icon::paint_tinted(ui, sq(gx + icon_sz / 2.0, cy, icon_sz), *icon, color);
-                paint_vtext(ui, gx + icon_sz + icon_gap, cy, &g);
+                pb_ui::icon::paint_with_label(ui, gx, cy, *icon, icon_sz, color, icon_gap, &g);
             }
             // Label only (icons dropped as the Inspector narrows).
             (false, true) => {
@@ -3684,14 +3658,8 @@ fn describe_header(ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<PanelAction
     let gap = 5.0;
     let group_w = icon_sz + gap + ask.size().x;
     let gx = rect.right() - group_w;
-    pb_ui::icon::paint(
-        ui,
-        sq(gx + icon_sz / 2.0, cy, icon_sz),
-        Icon::MessageQuestion,
-        Tone::Accent,
-        p,
-    );
-    paint_vtext(ui, gx + icon_sz + gap, cy, &ask);
+    let tint = pb_ui::icon::tone_color(Tone::Accent, p);
+    pb_ui::icon::paint_with_label(ui, gx, cy, Icon::MessageQuestion, icon_sz, tint, gap, &ask);
     let hit = egui::Rect::from_min_max(egui::pos2(gx - 3.0, rect.top()), rect.right_bottom());
     let resp = ui.interact(hit, ui.id().with("ask_btn"), egui::Sense::click());
     if resp.hovered() {
@@ -3854,22 +3822,16 @@ fn archive_tree_row(
     }
 
     // Lead glyph: an up-arrow for the exit row, else a folder icon (open + accent = current).
+    // (A folder is painted once the name has set the line it sits on.)
     let icon_center = sq(icon_x + TREE_ICON_SIZE / 2.0, cy, TREE_ICON_SIZE);
-    if row.up {
+    let folder = if row.up {
         draw_up_arrow(ui.painter(), icon_center, panel_secondary(p));
+        None
+    } else if row.current {
+        Some((Icon::FolderOpen, Tone::Accent))
     } else {
-        let icon = if row.current {
-            Icon::FolderOpen
-        } else {
-            Icon::Folder
-        };
-        let tone = if row.current {
-            Tone::Accent
-        } else {
-            Tone::Neutral
-        };
-        pb_ui::icon::paint(ui, icon_center, icon, tone, p);
-    }
+        Some((Icon::Folder, Tone::Neutral))
+    };
 
     // Count pill on the right; the name truncates into what's left.
     let mut name_right = rect.right() - 10.0;
@@ -3883,7 +3845,12 @@ fn archive_tree_row(
         FontId::new(TREE_NAME_SIZE, FontFamily::Proportional)
     };
     let g = galley(ui, &row.name, font, p.text, (name_right - name_x).max(10.0));
-    paint_vtext(ui, name_x, cy, &g);
+    let line = paint_vtext(ui, name_x, cy, &g);
+    if let Some((icon, tone)) = folder {
+        let tint = pb_ui::icon::tone_color(tone, p);
+        let x = icon_x + TREE_ICON_SIZE / 2.0;
+        pb_ui::icon::paint_on_line(ui, x, line, TREE_ICON_SIZE, icon, tint);
+    }
 
     // Clicking a targeted row re-scopes / opens by index. The current folder keeps a
     // (self) target so it stays clickable — harmless, and matches the macOS host.
@@ -3975,8 +3942,9 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
         }
     }
 
-    // Folder (or archive) icon in a fixed column. An archive row (task #108) is a leaf drawn
-    // with a zipper glyph; clicking it opens the archive (the core's `fs_tree_open` routes it).
+    // Folder (or archive) icon in a fixed column, painted on the name's line below. An archive
+    // row (task #108) is a leaf drawn with a zipper glyph; clicking it opens the archive (the
+    // core's `fs_tree_open` routes it).
     let icon_x = chev_x + CHEVRON_W + 4.0;
     let open = row.is_current || row.expanded;
     let icon = if row.is_archive {
@@ -3991,13 +3959,6 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
     } else {
         Tone::Neutral
     };
-    pb_ui::icon::paint(
-        ui,
-        sq(icon_x + TREE_ICON_SIZE / 2.0, cy, TREE_ICON_SIZE),
-        icon,
-        tone,
-        p,
-    );
 
     // Count pill on the right; the name truncates into what's left.
     let mut name_right = rect.right() - 10.0;
@@ -4011,7 +3972,16 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
         FontId::new(TREE_NAME_SIZE, FontFamily::Proportional)
     };
     let g = galley(ui, &row.name, font, p.text, (name_right - name_x).max(10.0));
-    paint_vtext(ui, name_x, cy, &g);
+    let line = paint_vtext(ui, name_x, cy, &g);
+    let tint = pb_ui::icon::tone_color(tone, p);
+    pb_ui::icon::paint_on_line(
+        ui,
+        icon_x + TREE_ICON_SIZE / 2.0,
+        line,
+        TREE_ICON_SIZE,
+        icon,
+        tint,
+    );
 
     // Clicking the icon or name opens the folder (loads its photos); the chevron above only
     // browses.
@@ -4201,8 +4171,7 @@ fn left_pane_tabs(
                 let g = galley(ui, label, font.clone(), color, f32::INFINITY);
                 let group_w = icon_sz + icon_gap + g.size().x;
                 let gx = seg.center().x - group_w / 2.0;
-                pb_ui::icon::paint_tinted(ui, sq(gx + icon_sz / 2.0, cy, icon_sz), *icon, color);
-                paint_vtext(ui, gx + icon_sz + icon_gap, cy, &g);
+                pb_ui::icon::paint_with_label(ui, gx, cy, *icon, icon_sz, color, icon_gap, &g);
             }
             // Label only (icons dropped in the middle band).
             (false, true) => {

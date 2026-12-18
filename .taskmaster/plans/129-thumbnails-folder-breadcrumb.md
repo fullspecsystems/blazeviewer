@@ -243,8 +243,23 @@ invalid UTF-8 can't round-trip through this string action (rare on macOS, but re
 
 ### Windows parity · task #185 · 2026-12-17
 
-**Claimed.** Ember is adjusting icon alignment on Windows. The checks below
-precede those changes.
+**Icon alignment (Ember on Gremlin, 2026-12-18, after the checks below).** The owner saw the
+bar's icons sitting low beside their labels. The bar centered each label's galley box on the
+row, which leaves the capitals 1.5 to 2.4 pt high, and the shell's `TEXT_LIFT` fudge was off by
+up to a point in its own way. The rule is now measured and lives in pb-ui: `paint_vtext`
+centers the capitals on the row (from the coverage of an "H" in the loaded font) and returns
+the line they land on; `icon::paint_on_line` centers an icon's ink (from its SVG outline) on
+that line; `icon::paint_with_label` does both. The bar, its overflow list, its chevrons and the
+shell's seven icon-and-label spots use them (both tab bars, both tree rows, the info pill, the
+Open buttons, Ask). Measured in real renders on Windows x64: the bar was 1.3 px apart at 100%
+(0.6 to 0.7 px at 200%) and is now 0.0 to 0.4 px at 100, 150 and 200%. In the shell, nothing
+moved at 100% except open-folder icons (by a pixel); the tab bar at 150% went from 1.4 to
+0.6 px and the tree and tabs at 200% from 1.6 to under 0.4. The test
+`labels_center_their_capitals_on_the_icons` checks every label against every icon to half a
+pixel at 100, 125, 150 and 200%; the old box centering fails it. `--settings-shot` now honors
+`PB_SHOT_PPP`. **Not verified:** the Linux shell's egui menu bar also goes through
+`paint_vtext` (its text can move up to a pixel); nothing changes on the Mac, which draws its
+own bar.
 
 **In review at `b014678e` (Rowan, 2026-12-18).** All 22 pb-ui tests passed on
 Windows 11 ARM64. The Windows app rendered the drive, share and archived PDF

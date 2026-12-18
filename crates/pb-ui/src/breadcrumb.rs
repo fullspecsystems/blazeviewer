@@ -186,6 +186,8 @@ fn draw(
     ui.data_mut(|d| d.insert_temp(owned, shown));
 
     let cy = rect.center().y;
+    // Where the labels' capitals land: the chevrons between them sit on it too.
+    let line = crate::text_line(ui, &regular, cy);
     let secondary = p.text_secondary;
     let mut x = rect.left();
     let mut clicked = None;
@@ -241,12 +243,12 @@ fn draw(
             },
         );
         x += OVERFLOW_W;
-        x = separator(ui, x, cy, secondary);
+        x = separator(ui, x, line, secondary);
     }
 
     for (k, i) in (first..n).enumerate() {
         if i > first {
-            x = separator(ui, x, cy, secondary);
+            x = separator(ui, x, line, secondary);
         }
         let step = &steps[i];
         let last = i == n - 1;
@@ -283,18 +285,17 @@ fn draw(
             }
         }
         let tint = if last { p.accent } else { secondary };
-        let icon_rect = Rect::from_center_size(
-            egui::pos2(x + PAD_X + ICON_SIZE / 2.0, cy),
-            egui::Vec2::splat(ICON_SIZE),
-        );
-        icon::paint_tinted(ui, icon_rect, step.icon, tint);
         let color = if last { p.text } else { secondary };
         let galley = ui.fonts(|f| f.layout_no_wrap(label, font(i), color));
-        let text_x = x + PAD_X + ICON_SIZE + ICON_GAP;
-        ui.painter().galley(
-            egui::pos2(text_x, cy - galley.size().y / 2.0),
-            galley,
-            color,
+        icon::paint_with_label(
+            ui,
+            x + PAD_X,
+            cy,
+            step.icon,
+            ICON_SIZE,
+            tint,
+            ICON_GAP,
+            &galley,
         );
         let resp = if opens {
             resp.on_hover_text(format!("Open “{}”", step.label))
@@ -332,10 +333,10 @@ fn hover_fill(p: &Palette) -> Color32 {
     }
 }
 
-/// A chevron between two steps; returns where the next step starts.
-fn separator(ui: &egui::Ui, x: f32, cy: f32, color: Color32) -> f32 {
-    let glyph = Rect::from_center_size(egui::pos2(x + SEP_W / 2.0, cy), egui::Vec2::splat(8.0));
-    icon::paint_tinted(ui, glyph, Icon::ChevronRight, color.gamma_multiply(0.6));
+/// A chevron between two steps, on the labels' `line`; returns where the next step starts.
+fn separator(ui: &egui::Ui, x: f32, line: f32, color: Color32) -> f32 {
+    let tint = color.gamma_multiply(0.6);
+    icon::paint_on_line(ui, x + SEP_W / 2.0, line, 8.0, Icon::ChevronRight, tint);
     x + SEP_W
 }
 
@@ -364,22 +365,14 @@ fn overflow_row(ui: &mut egui::Ui, p: &Palette, step: &Step, font: &FontId) -> b
     } else {
         p.text_secondary.gamma_multiply(0.6)
     };
-    let cy = rect.center().y;
-    let icon_rect = Rect::from_center_size(
-        egui::pos2(rect.left() + 8.0 + ICON_SIZE / 2.0, cy),
-        egui::Vec2::splat(ICON_SIZE),
-    );
-    icon::paint_tinted(ui, icon_rect, step.icon, color);
-    let text_x = icon_rect.right() + 6.0;
+    let icon_x = rect.left() + 8.0;
+    let text_x = icon_x + ICON_SIZE + 6.0;
     let room = (rect.right() - 8.0 - text_x).max(0.0);
     let label = middle_truncate(ui, step.label, font, room);
     let shortened = label != step.label;
     let galley = ui.fonts(|f| f.layout_no_wrap(label, font.clone(), color));
-    ui.painter().galley(
-        egui::pos2(text_x, cy - galley.size().y / 2.0),
-        galley,
-        color,
-    );
+    let cy = rect.center().y;
+    icon::paint_with_label(ui, icon_x, cy, step.icon, ICON_SIZE, color, 6.0, &galley);
     let resp = if shortened {
         resp.on_hover_text(step.label)
     } else {
@@ -593,5 +586,112 @@ mod tests {
         let after = steps(["D:", "Music", "Albums"]);
         assert_eq!(click_at(&before, Some(&after), SECOND), None);
         assert_eq!(click_at(&before, Some(&before), SECOND), Some(1));
+    }
+
+    /// Every label's capitals and every icon's ink share one center line, within the half pixel
+    /// the pixel grid leaves, at the display scales Windows offers and wherever the bar lands.
+    /// Centering the boxes instead put the capitals 1.5 pt above the icons' middles at 100%.
+    #[test]
+    fn labels_center_their_capitals_on_the_icons() {
+        fn collect(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                other => out.push(other.clone()),
+            }
+        }
+        let p = Palette::new(true);
+        let s = steps(["D:", "Media", "Pictures"]);
+        for ppp in [1.0f32, 1.25, 1.5, 2.0] {
+            for top in [10.0f32, 10.3, 10.5, 10.8] {
+                let ctx = egui::Context::default();
+                crate::install_fonts(&ctx);
+                ctx.set_pixels_per_point(ppp);
+                let bar = Rect::from_min_size(egui::pos2(10.0, top), egui::vec2(600.0, HEIGHT));
+                let mut shapes = Vec::new();
+                for _ in 0..2 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(800.0, 200.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let out = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            breadcrumb(ui, &p, bar, &s, false);
+                        });
+                    });
+                    shapes.clear();
+                    out.shapes
+                        .iter()
+                        .for_each(|c| collect(&c.shape, &mut shapes));
+                }
+                let snap = |v: f32| (v * ppp).round() / ppp;
+                // Left to right: a folder, a chevron, a folder, a chevron, the open folder.
+                let drawn = [
+                    Icon::Folder,
+                    Icon::ChevronRight,
+                    Icon::Folder,
+                    Icon::ChevronRight,
+                    Icon::FolderOpen,
+                ];
+                let mut sprites: Vec<Rect> = shapes
+                    .iter()
+                    .filter_map(|shape| match shape {
+                        egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                            Some(m.calc_bounds())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                sprites.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                let icons: Vec<f32> = sprites
+                    .iter()
+                    .zip(drawn)
+                    .map(|(r, glyph)| {
+                        let px = (r.height() * ppp).round() as u32;
+                        r.top() + icon::ink_middle(&ctx, glyph, icon::ACTIVE_FAMILY, px) / ppp
+                    })
+                    .collect();
+                // The capital that starts each label (D, M, P: flat on top and at the
+                // baseline), where its outline really starts and ends: its quad as drawn, less
+                // the uninked share of the quad's first and last rows.
+                let atlas = ctx.fonts(|f| f.image());
+                let capitals: Vec<f32> = shapes
+                    .iter()
+                    .filter_map(|shape| match shape {
+                        egui::Shape::Text(t) => {
+                            let row = t.galley.rows.first()?;
+                            let uv = row.glyphs.first()?.uv_rect;
+                            let quad = &row.visuals.mesh.vertices[..4];
+                            let top = snap(t.pos.y)
+                                + quad.iter().map(|v| v.pos.y).fold(f32::MAX, f32::min);
+                            let coverage = |y: u16| {
+                                (uv.min[0]..uv.max[0])
+                                    .map(|x| atlas.pixels[y as usize * atlas.size[0] + x as usize])
+                                    .fold(0.0f32, f32::max)
+                            };
+                            let rows = f32::from(uv.max[1] - uv.min[1]);
+                            let first = 1.0 - coverage(uv.min[1]);
+                            let last = rows - (1.0 - coverage(uv.max[1] - 1));
+                            Some(top + (first + last) / 2.0 / ppp)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(sprites.len(), 5, "at {ppp}x");
+                assert_eq!(capitals.len(), 3, "at {ppp}x");
+                // The pixel grid allows half a pixel; a tenth more for the coverage reading.
+                let half_pixel = 0.6 / ppp;
+                for c in &capitals {
+                    for (k, i) in icons.iter().enumerate() {
+                        assert!(
+                            (c - i).abs() <= half_pixel,
+                            "at {ppp}x, bar top {top}: capitals centered at {c}, icon {k}'s ink at {i}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

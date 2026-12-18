@@ -43,6 +43,17 @@ brand-first accent). This file is the inventory + the extension workflows.
   square box. **Switch families** by flipping `icon::ACTIVE_FAMILY` (vendor that family
   first). The HUD toasts keep their own CPU-composite rasterizer (`pb-hud/src/icon.rs`);
   only the egui chrome uses `pb-ui::icon`.
+- **Text beside an icon, hand-painted (`lib.rs` + `icon.rs`):** never center a galley's box
+  on the row (`cy - galley.size().y / 2.0`) or an icon's square on it. Both read off: the box
+  carries the font's leading and `TEXT_Y_NUDGE`, so its capitals ride 1.5 to 2.4 pt high, and
+  FA draws some glyphs off-center in their square. Use `icon::paint_with_label` for the
+  icon-then-label pair, or `paint_vtext` (centers the capitals on `cy`, returns the line they
+  landed on) with `icon::paint_on_line` (centers the icon's ink on that line); `text_line`
+  gives the line ahead of painting. Both measurements are exact; only the icon's snap to whole
+  pixels is left, so a pair lands within about half a physical pixel at any size and scale.
+  `breadcrumb`'s
+  `labels_center_their_capitals_on_the_icons` test holds the rule; the shell's panels
+  (`panels_ui.rs`) use the same helpers. `lead_row` and `inline` still center by egui's layout.
 
 ## To add a component
 

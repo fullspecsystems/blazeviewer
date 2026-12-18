@@ -106,7 +106,12 @@ fn path_bar_shot_body(ui: &mut egui::Ui, dark: bool) {
 }
 
 async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
-    let ppp = 2.0f32;
+    // `PB_SHOT_PPP` previews another display scale, as for `--egui-shot`.
+    let ppp = std::env::var("PB_SHOT_PPP")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(2.0);
     // 560pt wide = the real Settings window; tall enough that the General tab lays out
     // without scrolling (cropped afterward). `PB_SHOT_H` raises the canvas for a tab that
     // runs longer than that — Quick Sort's sixteen two-line slot rows push its footer well

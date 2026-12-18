@@ -510,6 +510,87 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+// ── Text beside an icon (the vertical alignment that kept coming back) ──────────────────────
+// Text and an icon on one row meet when the text's capitals and the icon's ink share a center
+// line. Centering both *boxes* on the row doesn't do it, twice over. The galley box carries the
+// font's leading and the `TEXT_Y_NUDGE` lift, so its capitals land 1.5 to 2.4 pt above the
+// row's middle; and Font Awesome draws some glyphs off-center in their square (the folder sits
+// half a point high). A proportional fudge can't fix either everywhere: pixel rounding moves the
+// ink by a different amount at each size and scale. So the rule is measured, in two halves:
+// [`paint_vtext`] centers the capitals on the row, measured from the loaded font, and returns
+// the line they actually landed on after rounding; [`icon::paint_on_line`] centers an icon's
+// ink on that line. The icon still snaps to whole pixels to stay crisp, so a pair can sit up to
+// half a physical pixel apart. Renders on Windows at 100, 150 and 200% measured 0.0 to 0.6 px,
+// the measuring's own noise included, where the box rules were up to 1.7 px apart. [`icon::paint_with_label`] does both for the
+// usual icon-then-label pair.
+
+/// How far below the top of a one-line galley in `font` the middle of its capital letters
+/// sits, at the current scale. Measured from an "H" in the loaded font, to a fraction of a
+/// pixel: egui pads each glyph's bitmap out to whole pixels (an "H" 8.4 px tall gets 9), so the
+/// coverage of the bitmap's first and last rows says where the outline really starts and ends.
+/// Worked out once per font and scale and cached in the context. Falls back to the middle of
+/// the line for a font without an "H".
+pub fn cap_center(ui: &egui::Ui, font: &FontId) -> f32 {
+    let ppp = ui.ctx().pixels_per_point();
+    let id = egui::Id::new(("pb_ui::cap_center", font, ppp.to_bits()));
+    if let Some(middle) = ui.data(|d| d.get_temp::<f32>(id)) {
+        return middle;
+    }
+    let h = ui.fonts(|f| f.layout_no_wrap("H".to_owned(), font.clone(), Color32::PLACEHOLDER));
+    let measured = h
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first())
+        .and_then(|glyph| {
+            let uv = glyph.uv_rect;
+            if uv.is_nothing() || uv.max[1] <= uv.min[1] {
+                return None;
+            }
+            let atlas = ui.fonts(|f| f.image());
+            let width = atlas.size[0];
+            let coverage = |y: u16| {
+                (uv.min[0]..uv.max[0])
+                    .map(|x| atlas.pixels[y as usize * width + x as usize])
+                    .fold(0.0f32, f32::max)
+            };
+            // The H's top and bottom are flat, so a row's coverage is the share of it inked.
+            let top = 1.0 - coverage(uv.min[1]);
+            let bottom = f32::from(uv.max[1] - uv.min[1]) - (1.0 - coverage(uv.max[1] - 1));
+            Some(h.mesh_bounds.top() + (top + bottom) / 2.0 / ppp)
+        });
+    let middle = measured
+        .filter(|m| m.is_finite())
+        .unwrap_or(h.size().y / 2.0);
+    ui.data_mut(|d| d.insert_temp(id, middle));
+    middle
+}
+
+/// `v` on the physical pixel grid, as egui places text.
+fn on_pixel(ui: &egui::Ui, v: f32) -> f32 {
+    let ppp = ui.ctx().pixels_per_point();
+    (v * ppp).round() / ppp
+}
+
+/// The line the capitals of `font` text land on when [`paint_vtext`] centers it on `cy`: the
+/// line to center an icon beside it on ([`icon::paint_on_line`]).
+pub fn text_line(ui: &egui::Ui, font: &FontId, cy: f32) -> f32 {
+    let middle = cap_center(ui, font);
+    on_pixel(ui, cy - middle) + middle
+}
+
+/// Paint the one-line galley `g` with its left edge at `x` and its capitals centered on `cy`,
+/// in the galley's own color. Returns the line the capitals landed on, for the icon beside it.
+pub fn paint_vtext(ui: &egui::Ui, x: f32, cy: f32, g: &std::sync::Arc<egui::Galley>) -> f32 {
+    let middle = match g.job.sections.first() {
+        Some(section) => cap_center(ui, &section.format.font_id),
+        None => g.size().y / 2.0,
+    };
+    let top = on_pixel(ui, cy - middle);
+    ui.painter()
+        .galley(egui::pos2(x, top), g.clone(), Color32::PLACEHOLDER);
+    top + middle
+}
+
 /// Read the first readable file from `paths` (a system font), if any.
 fn read_first(paths: &[&str]) -> Option<Vec<u8>> {
     paths.iter().find_map(|p| std::fs::read(p).ok())

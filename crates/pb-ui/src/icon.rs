@@ -221,33 +221,61 @@ fn svg(icon: Icon, family: Family) -> &'static str {
 /// normal icons sized exactly as FA intends (their ink stays inside the viewBox, so the
 /// union *is* the viewBox) and shrinks an overflowing glyph just enough to show whole.
 fn rasterize_white(svg_src: &str, px: u32) -> Option<egui::ColorImage> {
-    let px = px.max(1);
-    // White fill so the texture can be tinted to any tone at draw time.
-    let src = svg_src.replace("currentColor", "#ffffff");
-    let tree = usvg::Tree::from_data(src.as_bytes(), &usvg::Options::default()).ok()?;
-    let size = tree.size();
-    let (vw, vh) = (size.width(), size.height());
-    let bbox = tree.root().abs_bounding_box();
-    let min_x = bbox.left().min(0.0);
-    let min_y = bbox.top().min(0.0);
-    let max_x = bbox.right().max(vw);
-    let max_y = bbox.bottom().max(vh);
-    let (rw, rh) = (max_x - min_x, max_y - min_y);
-    if rw <= 0.0 || rh <= 0.0 {
-        return None;
-    }
-    let scale = px as f32 / rw.max(rh);
-    let (tw, th) = (rw * scale, rh * scale);
-    // Center the region in the square, offset so its top-left maps to the centered box.
-    let dx = (px as f32 - tw) / 2.0 - min_x * scale;
-    let dy = (px as f32 - th) / 2.0 - min_y * scale;
+    let fit = Fit::new(svg_src, px)?;
+    let px = fit.px;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
-    let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(dx, dy);
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let transform =
+        tiny_skia::Transform::from_scale(fit.scale, fit.scale).post_translate(fit.dx, fit.dy);
+    resvg::render(&fit.tree, transform, &mut pixmap.as_mut());
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [px as usize, px as usize],
         &pixmap.take_demultiplied(),
     ))
+}
+
+/// An SVG parsed and fitted into a `px`-pixel square the way [`rasterize_white`] draws it.
+struct Fit {
+    tree: usvg::Tree,
+    px: u32,
+    scale: f32,
+    dx: f32,
+    dy: f32,
+    /// The ink's exact vertical extent in the square, in pixels.
+    ink: (f32, f32),
+}
+
+impl Fit {
+    fn new(svg_src: &str, px: u32) -> Option<Self> {
+        let px = px.max(1);
+        // White fill so the texture can be tinted to any tone at draw time.
+        let src = svg_src.replace("currentColor", "#ffffff");
+        let tree = usvg::Tree::from_data(src.as_bytes(), &usvg::Options::default()).ok()?;
+        let size = tree.size();
+        let (vw, vh) = (size.width(), size.height());
+        let bbox = tree.root().abs_bounding_box();
+        let min_x = bbox.left().min(0.0);
+        let min_y = bbox.top().min(0.0);
+        let max_x = bbox.right().max(vw);
+        let max_y = bbox.bottom().max(vh);
+        let (rw, rh) = (max_x - min_x, max_y - min_y);
+        if rw <= 0.0 || rh <= 0.0 {
+            return None;
+        }
+        let scale = px as f32 / rw.max(rh);
+        let (tw, th) = (rw * scale, rh * scale);
+        // Center the region in the square, offset so its top-left maps to the centered box.
+        let dx = (px as f32 - tw) / 2.0 - min_x * scale;
+        let dy = (px as f32 - th) / 2.0 - min_y * scale;
+        let ink = (bbox.top() * scale + dy, bbox.bottom() * scale + dy);
+        Some(Self {
+            tree,
+            px,
+            scale,
+            dx,
+            dy,
+            ink,
+        })
+    }
 }
 
 /// Get (or build + cache) the white sprite texture for `(icon, family, px)`. Cached in
@@ -324,6 +352,60 @@ fn paint_sprite(ui: &egui::Ui, rect: egui::Rect, icon: Icon, tint: Color32, mirr
         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
     };
     ui.painter().image(tex.id(), dst, uv, tint);
+}
+
+/// Where a `px`-pixel sprite of `icon` has its ink centered, down from its top, in pixels:
+/// half its height for a glyph that fills its square, less for one Font Awesome draws high
+/// (the folder). Exact, from the glyph's outline rather than its antialiased pixels; worked out
+/// once per icon and size and cached in the context like the sprite.
+pub(crate) fn ink_middle(ctx: &egui::Context, icon: Icon, family: Family, px: u32) -> f32 {
+    let id = egui::Id::new(("pb_ui::icon_ink", icon, family, px));
+    if let Some(middle) = ctx.data(|d| d.get_temp::<f32>(id)) {
+        return middle;
+    }
+    let middle = Fit::new(svg(icon, family), px)
+        .map_or(px as f32 / 2.0, |fit| (fit.ink.0 + fit.ink.1) / 2.0);
+    ctx.data_mut(|d| d.insert_temp(id, middle));
+    middle
+}
+
+/// Paint `icon` as a `size` square centered across on `center_x`, with its **ink** centered
+/// down on `line`: for an icon beside text, pass the line [`crate::paint_vtext`] or
+/// [`crate::text_line`] gives, and the icon and the text's capitals share a center whatever the
+/// glyph's shape in its square.
+pub fn paint_on_line(
+    ui: &egui::Ui,
+    center_x: f32,
+    line: f32,
+    size: f32,
+    icon: Icon,
+    tint: Color32,
+) {
+    let ppp = ui.ctx().pixels_per_point();
+    let px = (size * ppp).round().max(1.0) as u32;
+    let middle = ink_middle(ui.ctx(), icon, ACTIVE_FAMILY, px) / ppp;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(center_x - size / 2.0, line - middle),
+        egui::Vec2::splat(size),
+    );
+    paint_sprite(ui, rect, icon, tint, false);
+}
+
+/// The usual pair: `icon` in a `size` square from `x`, then the one-line `label` `gap` after
+/// it, both centered on the row `cy` the way [`paint_on_line`] describes.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_with_label(
+    ui: &egui::Ui,
+    x: f32,
+    cy: f32,
+    icon: Icon,
+    size: f32,
+    tint: Color32,
+    gap: f32,
+    label: &std::sync::Arc<egui::Galley>,
+) {
+    let line = crate::paint_vtext(ui, x + size + gap, cy, label);
+    paint_on_line(ui, x + size / 2.0, line, size, icon, tint);
 }
 
 /// An icon **inline** with a single line of text — sized to the body text. Add it before
