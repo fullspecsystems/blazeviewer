@@ -475,7 +475,9 @@ build, on both architectures, as Rowan agreed. Opens stay parallel.
   23 and the rest. That run includes `pdf_text_helper` (the real helper child
   in its Job Object) and one `pdf_startup` run.
 - After rebasing onto Rowan's `3ceca36c`, formatting, workspace Clippy and the
-  app, core and decoder tests passed again (core now 1,336).
+  app, core and decoder tests passed again (core now 1,336). On that build
+  (`8197925b`), fresh processes passed again: `pdf_startup` 1,000 of 1,000 and
+  the core PDF tests 300 of 300.
 
 **First frame with the toolbar visible (`528c5173`).** For this check only, I
 added logging of every image-quad write and the first renders, then removed it
