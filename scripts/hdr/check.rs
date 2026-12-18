@@ -211,15 +211,21 @@ fn report(label: &str, r: &Reading, nits: [f32; 6], source: Source) -> Status {
     let d = &r.display;
     let hdr = d.active();
     let reference = source == Source::Reference;
-    let headroom = if cfg!(windows) { 0. } else { d.potential };
+    let headroom = d.potential;
+    // Blaze puts reference white at SDR white on Windows too, so compare in its units.
+    let white = if cfg!(windows) { d.current.max(1.) } else { 1. };
+    let samples = r.card.samples.map(|rgb| rgb.map(|v| v / white));
     let meta = if cfg!(windows) {
-        format!("HDR={hdr}")
+        format!(
+            "HDR={hdr} white={:.2} headroom={:.2}",
+            d.current, d.potential
+        )
     } else {
         format!("EDR={:.2}/{:.2}", d.current, d.potential)
     };
-    let values = r.card.samples.map(mean);
+    let values = samples.map(mean);
     let target = expected(nits, headroom);
-    let mut faults = failures(&r.card.samples, target);
+    let mut faults = failures(&samples, target);
     // AVPlayerLayer controls the display transform. Require neutral, separated
     // highlights above white, then compare to the actual playing frame on pause.
     if cfg!(target_os = "macos") && source == Source::Playback {
@@ -251,7 +257,7 @@ fn report(label: &str, r: &Reading, nits: [f32; 6], source: Source) -> Status {
         }
     }
     if faults.contains(&"tint") {
-        println!("  RGB={:.3?}", r.card.samples);
+        println!("  RGB={samples:.3?}");
     }
     status
 }

@@ -198,7 +198,7 @@ fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> VsOut {
 
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
-struct Present { params: vec4<f32> };   // x = peak (SDR white pt), y = EDR roll-off headroom (0 = straight), z = hdr flag
+struct Present { params: vec4<f32> };   // x = peak (SDR white pt), y = roll-off headroom (0 = straight), z = hdr flag, w = SDR white on the surface
 @group(0) @binding(2) var<uniform> pr: Present;
 
 fn srgb_oetf(c: f32) -> f32 {
@@ -219,9 +219,9 @@ fn into_gamut(c: vec3<f32>) -> vec3<f32> {
     return max(c, vec3<f32>(0.0));
 }
 
-// Highlight roll-off for the macOS EDR surface: identity at/below SDR white (1.0),
-// smoothly compressing values above 1 so they asymptote to `headroom` rather than
-// hard-clipping at the panel's EDR limit. SDR/diffuse and wide-gamut (negative)
+// Highlight roll-off for an HDR surface, in multiples of SDR white: identity at/below
+// SDR white (1.0), smoothly compressing values above 1 so they asymptote to `headroom`
+// rather than hard-clipping at the panel's limit. SDR/diffuse and wide-gamut (negative)
 // values pass through unchanged. `headroom` <= 1 clamps highlights to SDR white.
 fn rolloff(v: f32, headroom: f32) -> f32 {
     if (v <= 1.0) { return v; }
@@ -234,14 +234,16 @@ fn rolloff(v: f32, headroom: f32) -> f32 {
 fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
     let s = textureSample(tex, samp, in.uv);
     if (pr.params.z > 0.5) {
-        // HDR/wide-gamut scRGB surface: the intermediate is already final scene-linear
-        // scRGB. On Windows (headroom 0) the DWM compositor tone-maps, so pass straight
-        // through. On macOS, EDR hard-clips above the panel headroom, so roll highlights
-        // off toward it — keeping SDR/diffuse and wide-gamut (negative) values intact.
+        // HDR/wide-gamut surface: the intermediate is already final scene-linear, SDR
+        // white at `w` (scRGB on Windows: SDR white / 80 nits; 1.0 on macOS EDR). Above
+        // the panel's headroom macOS EDR hard-clips and Windows leaves it to the monitor,
+        // so roll highlights off toward it, keeping SDR/diffuse and wide-gamut
+        // (negative) values intact. Headroom 0 passes straight through.
         // The roll-off follows the brightest channel and scales all three with it, so a
         // bright saturated highlight keeps its hue (per channel, it drifted toward white).
         let hr = pr.params.y;
-        let m = max(s.r, max(s.g, s.b));
+        let w = max(pr.params.w, 1.0);
+        let m = max(s.r, max(s.g, s.b)) / w;
         if (hr > 0.0 && m > 1.0) {
             return vec4<f32>(s.rgb * (rolloff(m, hr) / m), 1.0);
         }
@@ -626,8 +628,9 @@ fn planar_mode(transfer: crate::PlanarTransfer) -> f32 {
 }
 
 /// Present-pass uniform (one `vec4` for std140 alignment): `x` = SDR tone-map white
-/// point (image peak), `y` = HDR scRGB scale (SDR-white in 80-nit units), `z` = HDR
-/// output flag (1.0 = fp16 scRGB surface, 0.0 = SDR 8-bit).
+/// point (image peak), `y` = highlight roll-off headroom in multiples of SDR white
+/// (0 = straight through), `z` = HDR output flag (1.0 = fp16 scRGB surface, 0.0 = SDR
+/// 8-bit), `w` = SDR white in surface units (scRGB: SDR white / 80 nits; 1.0 on EDR).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PresentUniform {
@@ -636,16 +639,17 @@ struct PresentUniform {
 
 impl PresentUniform {
     /// `peak` = SDR tone-map white point (the displayed image's peak; 1.0 for SDR).
-    /// `hdr` = true on an fp16 scRGB surface. `edr_headroom` = the macOS EDR roll-off
-    /// target (>1 rolls highlights off toward it; 0 = pass straight through, the
-    /// Windows/DWM path) — see `display::DisplayHdr::edr_headroom`.
-    fn new(peak: f32, hdr: bool, edr_headroom: f32) -> Self {
+    /// `hdr` = true on an fp16 scRGB surface. `edr_headroom` = the roll-off target in
+    /// multiples of SDR white (>1 rolls highlights off toward it; 0 = pass straight
+    /// through) — see `display::DisplayHdr::edr_headroom`. `white` = SDR white on the
+    /// surface, which the roll-off measures from.
+    fn new(peak: f32, hdr: bool, edr_headroom: f32, white: f32) -> Self {
         Self {
             params: [
                 peak.max(1.0),
                 edr_headroom,
                 if hdr { 1.0 } else { 0.0 },
-                0.0,
+                white,
             ],
         }
     }
@@ -2733,6 +2737,9 @@ pub struct WgpuRenderer {
     edr_headroom: f32,
     /// SDR-content output scale in scRGB units (used only on an HDR surface).
     sdr_scale: f32,
+    /// HDR-content output scale (1.0 = 203-nit reference white) on an HDR surface:
+    /// `DisplayHdr::hdr_scale`, SDR white since #146.
+    hdr_scale: f32,
     /// Per-photo view transform (scaling mode + rotation + zoom + pan).
     view: ViewTransform,
     overlay: Option<OverlayDraw>,
@@ -3031,7 +3038,13 @@ impl WgpuRenderer {
         surface.configure(&device, &config);
 
         let sdr_scale = disp.sdr_scale();
-        let scene_scale = if want_fp16 && !hdr { sdr_scale } else { 1.0 };
+        let hdr_scale = disp.hdr_scale();
+        let scene_scale = match (want_fp16, hdr) {
+            (true, false) => sdr_scale,
+            (true, true) => hdr_scale,
+            (false, _) => 1.0,
+        };
+        let white = if want_fp16 { sdr_scale } else { 1.0 };
         let view = ViewTransform::default();
         let pipelines = build_pipelines(&device, format);
         let mipgen = build_mipgen(&device);
@@ -3063,7 +3076,12 @@ impl WgpuRenderer {
         // intermediate the scene renders into.
         let peak_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("present-uniform"),
-            contents: bytemuck::bytes_of(&PresentUniform::new(peak, want_fp16, disp.edr_headroom)),
+            contents: bytemuck::bytes_of(&PresentUniform::new(
+                peak,
+                want_fp16,
+                disp.edr_headroom,
+                white,
+            )),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let (intermediate, tonemap_bind_group) = make_intermediate(
@@ -3103,6 +3121,7 @@ impl WgpuRenderer {
             hdr_on: disp.hdr_on,
             edr_headroom: disp.edr_headroom,
             sdr_scale,
+            hdr_scale,
             view,
             overlay: None,
             info_line: None,
@@ -3173,10 +3192,20 @@ impl WgpuRenderer {
         );
     }
 
-    /// The per-image output scale: SDR content on an HDR surface is lifted to the
-    /// SDR white level; HDR content (and any SDR-surface content) uses 1.0.
+    /// The per-image output scale. On an HDR surface SDR content is lifted to the SDR
+    /// white level and HDR content's reference white goes there too (`hdr_scale`);
+    /// SDR-surface content uses 1.0.
     fn scene_scale(&self, hdr: bool) -> f32 {
-        if self.hdr_surface && !hdr {
+        match (self.hdr_surface, hdr) {
+            (true, false) => self.sdr_scale,
+            (true, true) => self.hdr_scale,
+            (false, _) => 1.0,
+        }
+    }
+
+    /// SDR white in surface units, which the present pass's roll-off measures from.
+    fn present_white(&self) -> f32 {
+        if self.hdr_surface {
             self.sdr_scale
         } else {
             1.0
@@ -3194,6 +3223,7 @@ impl WgpuRenderer {
                 peak,
                 self.hdr_surface,
                 self.edr_headroom,
+                self.present_white(),
             )),
         );
     }
@@ -3441,6 +3471,7 @@ impl Renderer for WgpuRenderer {
                 1.0,
                 self.hdr_surface,
                 self.edr_headroom,
+                self.present_white(),
             )),
         );
     }
@@ -5076,7 +5107,7 @@ async fn render_offscreen_async(
     // an HDR source brings its own.
     let peak_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("present-uniform"),
-        contents: bytemuck::bytes_of(&PresentUniform::new(present_peak, false, 0.0)),
+        contents: bytemuck::bytes_of(&PresentUniform::new(present_peak, false, 0.0, 1.0)),
         usage: wgpu::BufferUsages::UNIFORM,
     });
     let (intermediate, tonemap_bind_group) = make_intermediate(

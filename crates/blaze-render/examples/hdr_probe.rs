@@ -84,6 +84,17 @@ fn main() -> windows::core::Result<()> {
             println!("(no outputs reported IDXGIOutput6)");
         }
     }
+    let d = blaze_render::display::primary_hdr();
+    println!("primary_hdr() → the renderer will use:");
+    println!(
+        "  hdr_on={}  max_nits={:.0}  sdr_white_nits={:.0}  headroom={:.2}  sdr_scale={:.3}  hdr_scale={:.3}",
+        d.hdr_on,
+        d.max_nits,
+        d.sdr_white_nits,
+        d.edr_headroom,
+        d.sdr_scale(),
+        d.hdr_scale()
+    );
     Ok(())
 }
 

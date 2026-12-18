@@ -98,6 +98,14 @@ fn live_hdr_requires_active_headroom() {
         potential: 1.,
     };
     assert!(!display.active());
+    // Windows: an HDR desktop with SDR white at 396 nits and a 1,000-nit panel.
+    #[cfg(windows)]
+    assert!(Display {
+        current: 4.95,
+        potential: 2.53,
+        ..display
+    }
+    .active());
     #[cfg(target_os = "macos")]
     assert!(!Display {
         current: 1.,

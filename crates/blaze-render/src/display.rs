@@ -21,12 +21,13 @@ pub struct DisplayHdr {
     /// The brightness, in nits, that SDR content should map to. scRGB defines
     /// 1.0 = 80 nits, so the output scale for SDR content is `sdr_white_nits / 80`.
     pub sdr_white_nits: f32,
-    /// EDR roll-off target for the present pass (scene-linear, 1.0 = SDR white).
-    /// **macOS** needs this because EDR hard-*clips* above the panel headroom (unlike
-    /// Windows, where DWM tone-maps), so the present pass rolls highlights off toward
-    /// this value instead of blowing them out: the panel's max EDR multiplier on an
-    /// HDR panel, 1.0 on a wide-gamut-only (SDR) panel. **0.0 = "pass straight
-    /// through"** — the Windows path (DWM handles the tone-map) and SDR surfaces.
+    /// Highlight roll-off target for the present pass, in multiples of SDR white.
+    /// macOS EDR hard-clips above the panel's headroom, and on Windows neither DWM
+    /// nor every monitor tone-maps scRGB above the panel's peak, so the present pass
+    /// rolls highlights off toward this value instead of blowing them out: the
+    /// panel's max EDR multiplier on a Mac (1.0 on a wide-gamut-only SDR panel), peak
+    /// over SDR white on Windows. **0.0 = "pass straight through"**: SDR surfaces, an
+    /// unknown peak, and `PB_HDR_LEGACY`.
     pub edr_headroom: f32,
 }
 
@@ -34,6 +35,18 @@ impl DisplayHdr {
     /// The SDR-content output scale in scRGB units (1.0 = 80 nits).
     pub fn sdr_scale(&self) -> f32 {
         (self.sdr_white_nits / 80.0).max(1.0)
+    }
+
+    /// The output scale for HDR content, whose 1.0 is the 203-nit reference white.
+    /// It goes to SDR white, as on macOS EDR, so HDR and SDR pictures share one white
+    /// and highlights rise above it (task #146). On a Mac `sdr_scale` is 1.0.
+    /// `PB_HDR_LEGACY` restores scRGB 1.0, 80 nits, the old Windows mapping.
+    pub fn hdr_scale(&self) -> f32 {
+        if legacy_hdr() {
+            1.0
+        } else {
+            self.sdr_scale()
+        }
     }
 }
 
@@ -68,20 +81,92 @@ unsafe fn primary_hdr_win() -> Option<DisplayHdr> {
     let output6: IDXGIOutput6 = output.cast().ok()?;
     let desc = output6.GetDesc1().ok()?;
     let hdr_on = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    let legacy = legacy_hdr();
+    // Windows' "SDR content brightness" for this display. 200 nits if it can't be read.
+    let sdr_white_nits = match hdr_on {
+        false => 80.0,
+        true if legacy => 200.0,
+        true => sdr_white_level(&desc.DeviceName).unwrap_or(200.0),
+    };
     Some(DisplayHdr {
         hdr_on,
         // Windows gates wide gamut behind HDR-desktop mode (unchanged behavior); a
         // standalone SDR-P3 detection could light it up more, but not without testing.
         wide_gamut: hdr_on,
         max_nits: desc.MaxLuminance,
-        // The real SDR white level lives behind the DisplayConfig API (the user's
-        // "SDR content brightness" slider); 200 nits is the common Windows default
-        // and a sane starting point until that query is wired in.
-        sdr_white_nits: if hdr_on { 200.0 } else { 80.0 },
-        // DWM tone-maps the scRGB swapchain to the panel, so the present pass passes
-        // highlights straight through (no roll-off).
-        edr_headroom: 0.0,
+        sdr_white_nits,
+        // Neither DWM nor every monitor tone-maps scRGB above the panel's peak, so roll
+        // highlights off toward it, as on the Mac: headroom is peak over SDR white. An
+        // unknown or implausible peak passes straight through.
+        edr_headroom: match hdr_on && !legacy && desc.MaxLuminance > sdr_white_nits {
+            true => desc.MaxLuminance / sdr_white_nits,
+            false => 0.0,
+        },
     })
+}
+
+/// `PB_HDR_LEGACY=1`: the Windows HDR mapping before #146, for A/B. HDR reference white
+/// at scRGB 1.0 (80 nits), SDR white assumed to be 200 nits, no highlight roll-off.
+pub fn legacy_hdr() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PB_HDR_LEGACY").is_some_and(|v| v != "0"))
+}
+
+/// The SDR white level, in nits, of the display DXGI names `\\.\DISPLAYn`: Windows'
+/// "SDR content brightness" setting. Read-only.
+#[cfg(windows)]
+fn sdr_white_level(gdi_name: &[u16; 32]) -> Option<f32> {
+    use windows::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    };
+    let (mut np, mut nm) = (0u32, 0u32);
+    unsafe {
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm)
+            .ok()
+            .ok()?;
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut np,
+            paths.as_mut_ptr(),
+            &mut nm,
+            modes.as_mut_ptr(),
+            None,
+        )
+        .ok()
+        .ok()?;
+        let len = |s: &[u16]| s.iter().position(|&c| c == 0).unwrap_or(s.len());
+        let want = &gdi_name[..len(gdi_name)];
+        for path in &paths[..np as usize] {
+            let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            source.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size = std::mem::size_of_val(&source) as u32;
+            source.header.adapterId = path.sourceInfo.adapterId;
+            source.header.id = path.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut source.header) != 0 {
+                continue;
+            }
+            let name = &source.viewGdiDeviceName;
+            if &name[..len(name)] != want {
+                continue;
+            }
+            let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL::default();
+            white.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+            white.header.size = std::mem::size_of_val(&white) as u32;
+            white.header.adapterId = path.targetInfo.adapterId;
+            white.header.id = path.targetInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut white.header) != 0 || white.SDRWhiteLevel == 0 {
+                return None;
+            }
+            // In thousandths of scRGB's 80-nit white.
+            return Some(white.SDRWhiteLevel as f32 / 1000.0 * 80.0);
+        }
+    }
+    None
 }
 
 /// Query the primary display's EDR / wide-gamut state from `NSScreen`. Uses the

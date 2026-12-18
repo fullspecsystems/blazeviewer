@@ -10,8 +10,9 @@ pub fn mean(rgb: [f32; 3]) -> f32 {
     rgb.iter().sum::<f32>() / 3.
 }
 
-// Mirror the Mac highlight shoulder in blaze-render's fs_present. Windows
-// sends linear values to DWM. Neither model describes physical panel output.
+// Mirror the highlight shoulder in blaze-render's fs_present, in multiples of SDR
+// white. Windows captures are divided by SDR white first. Neither model describes
+// physical panel output.
 pub fn expected(nits: [f32; 6], headroom: f32) -> [f32; 6] {
     nits.map(|n| {
         let v = n / 203.;
@@ -46,6 +47,8 @@ pub fn failures(samples: &Samples, target: [f32; 6]) -> Vec<&'static str> {
     faults
 }
 
+// macOS: current and potential EDR headroom. Windows: SDR white in scRGB units
+// (0 with HDR off) and the panel's peak over SDR white (0 if unknown).
 pub struct Display {
     pub id: String,
     pub current: f32,
@@ -55,7 +58,7 @@ pub struct Display {
 impl Display {
     pub fn active(&self) -> bool {
         if cfg!(windows) {
-            self.current == 1.
+            self.current >= 1.
         } else {
             self.potential > 1. && self.current > 1.
         }

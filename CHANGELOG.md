@@ -37,6 +37,10 @@ with any pre-release suffix carried only by the tag.
 - On Windows, HDR photos in HEIC and AVIF show at the right brightness. They were about
   2.5 times too bright, and HLG photos far brighter than that.
 - On Windows, 8-bit HDR videos play in color instead of green.
+- **HDR on Windows follows your SDR brightness setting.** HDR photos and videos put
+  their white at the brightness you chose for SDR content in Windows' HDR settings,
+  like the rest of your screen, with highlights above it up to your display's peak.
+  Before, their white sat far dimmer than everything else.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
   If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter

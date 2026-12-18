@@ -41,8 +41,32 @@ static BOOL CALLBACK consider(HWND hwnd, LPARAM param) {
     return TRUE;
 }
 
+// Windows' "SDR content brightness" for the output named \\.\DISPLAYn, in nits.
+static float sdr_white_nits(const wchar_t *gdi_name) {
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS) return 0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(nm);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths.data(), &nm, modes.data(),
+            nullptr) != ERROR_SUCCESS)
+        return 0;
+    for (UINT32 i = 0; i < np; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
+            paths[i].sourceInfo.adapterId, paths[i].sourceInfo.id};
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS) continue;
+        if (wcscmp(source.viewGdiDeviceName, gdi_name) != 0) continue;
+        DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
+        white.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(white),
+            paths[i].targetInfo.adapterId, paths[i].targetInfo.id};
+        if (DisplayConfigGetDeviceInfo(&white.header) != ERROR_SUCCESS) return 0;
+        return white.SDRWhiteLevel / 1000.f * 80.f;  // thousandths of scRGB's 80 nits
+    }
+    return 0;
+}
+
 // Choose the output containing the window, including on multi-GPU machines.
-static com_ptr<IDXGIAdapter1> adapter_for(HMONITOR monitor, bool &hdr) {
+static com_ptr<IDXGIAdapter1> adapter_for(HMONITOR monitor, bool &hdr, DXGI_OUTPUT_DESC1 &out) {
     com_ptr<IDXGIFactory1> factory;
     check_hresult(CreateDXGIFactory1(guid_of<IDXGIFactory1>(), factory.put_void()));
     for (UINT i = 0;; ++i) {
@@ -59,6 +83,7 @@ static com_ptr<IDXGIAdapter1> adapter_for(HMONITOR monitor, bool &hdr) {
             check_hresult(output.as<IDXGIOutput6>()->GetDesc1(&desc));
             if (desc.Monitor == monitor) {
                 hdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                out = desc;
                 return adapter;
             }
         }
@@ -70,7 +95,8 @@ static void capture(HWND hwnd) {
     if (!GraphicsCaptureSession::IsSupported()) throw std::runtime_error("WGC unavailable");
     auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
     bool hdr = false;
-    auto adapter = adapter_for(monitor, hdr);
+    DXGI_OUTPUT_DESC1 output{};
+    auto adapter = adapter_for(monitor, hdr, output);
     com_ptr<ID3D11Device> device;
     com_ptr<ID3D11DeviceContext> context;
     check_hresult(D3D11CreateDevice(adapter.get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
@@ -119,8 +145,17 @@ static void capture(HWND hwnd) {
     pool.Close();
 
     _setmode(_fileno(stdout), _O_BINARY);
-    // Windows reports an HDR toggle, not an EDR multiplier.
-    printf("BH1 %u %u %p %d %d\n", desc.Width, desc.Height, monitor, hdr, hdr);
+    // Windows has no EDR multiplier. Report SDR white in scRGB units (0 with HDR off)
+    // and the panel's peak over SDR white, the headroom Blaze rolls highlights toward
+    // (0 if the peak is unknown or below SDR white).
+    float white = 0, headroom = 0;
+    if (hdr) {
+        float sdr = sdr_white_nits(output.DeviceName);
+        if (sdr <= 0) throw std::runtime_error("Cannot read the SDR white level");
+        white = sdr / 80.f;
+        if (output.MaxLuminance > sdr) headroom = output.MaxLuminance / sdr;
+    }
+    printf("BH1 %u %u %p %.4f %.4f\n", desc.Width, desc.Height, monitor, white, headroom);
     std::vector<float> row(desc.Width * 4);
     for (UINT y = 0; y < desc.Height; ++y) {
         auto p = static_cast<const BYTE *>(mapped.pData) + y * mapped.RowPitch;

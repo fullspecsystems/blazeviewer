@@ -100,7 +100,13 @@ The PQ card has 0, 100, 203, 400, 1000 and 4000 nits. HLG has 0, 50, 100, 203,
 400 and 1000. The detector takes per-channel medians inside each patch. It
 checks the absolute level, so a uniform white-scale error stays visible.
 
-Blaze's reference is nits / 203, with the shader's highlight curve on Mac.
+Blaze's reference is nits / 203 in multiples of SDR white, with the shader's
+highlight curve above it. On Mac SDR white is EDR 1.0 and the curve's headroom is
+the display's potential EDR. On Windows the runner divides each capture by SDR white
+(Windows' SDR content brightness, in scRGB units) and uses the panel's peak over SDR
+white as the headroom. The output line shows both. `PB_HDR_LEGACY=1` restores
+Blaze's earlier Windows mapping (reference white at 80 nits, no curve) for A/B, and
+fails this check.
 The check allows 6% or 0.02 absolute error for captures and 3% or 0.015 for
 channel drift on neutral patches. The decoder tests retain their tighter
 tolerances. Mac native playback goes through AVPlayerLayer, which owns its

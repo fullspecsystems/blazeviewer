@@ -1356,17 +1356,40 @@ neutral before any change. 0.8.0 has this.
   the encode fails. The committed clips are unchanged and now exercise the 8-bit
   path.
 
-**Still open, next.**
-- *Posters.* MF posters are RGB32: PQ is tinted SDR and HLG near black. They
-  need the chosen frame read again as P010/NV12 and converted to scRGB.
-- *Reference white on Windows.* The renderer scales SDR content to an assumed
-  200-nit white (`display.rs`; this desktop is at 240). HDR content is
-  multiplied by 1.0, so its 203-nit reference white lands at scRGB 1.0, which
-  is 80 nits. HDR pictures therefore sit about 3× darker than SDR ones. The
-  Mac instead puts reference white at SDR white and rolls highlights off toward
-  the panel's headroom. The window check accepts the 80-nit placement on
-  Windows, because `capture.cpp` outputs raw scRGB and `measure.rs` compares
-  it with nits/203. Fixing this means changing the check too.
+**Reference white on Windows, in the next commit.** Before it, the renderer scaled
+SDR content to an assumed 200-nit white, while this desktop was at 240 and later
+396. HDR content was multiplied by 1.0, so its 203-nit reference white landed at
+scRGB 1.0, which is 80 nits. HDR pictures therefore sat 2.5–5× darker than SDR ones,
+and nothing rolled off highlights above the panel's peak. The window check accepted
+that, because `capture.cpp` output raw scRGB and `measure.rs` compared it with
+nits/203. Windows now matches the Mac model:
+- `display.rs` reads the real SDR white level for the output (DisplayConfig,
+  matched by GDI name; 200 if unreadable). The headroom is panel peak over SDR
+  white; 0, meaning pass through, if the peak is unknown or below SDR white.
+- `DisplayHdr::hdr_scale()` puts HDR reference white at SDR white. On a Mac it
+  is 1.0, as before.
+- The present pass measures its roll-off from SDR white, which is now the uniform's
+  4th slot. On a Mac it is 1.0, so the math there is unchanged. Windows gets the
+  same shoulder.
+- `PB_HDR_LEGACY=1` restores the old mapping for A/B.
+- The check: `capture.cpp` reports SDR white and headroom in the two numbers it
+  used to fill with the HDR flag. `check.rs` divides by SDR white and applies the
+  same `expected` curve as on the Mac.
+
+**Window check after both commits** (release build, the second commit not yet
+committed, so `-dirty`). SDR white 396 nits = 4.95, headroom 2.53. Every still
+passes: PQ and HLG in PNG, AVIF and HEIC. Example, PQ AVIF:
+0.491/0.994/1.591/2.094/2.408 against 0.493/1.000/1.593/2.099/2.410. PQ and HLG
+playback pass. The counter advances on play (10 → 16) and holds on pause, and
+pause minus play is 0. Both posters still fail. `hdr_probe` now prints the
+renderer's decision on Windows as well.
+
+**Cross-platform debt (Mac).** `gpu.rs`'s present shader and uniform are shared.
+With SDR white at 1.0 the Mac's math is unchanged, but that is unverified there.
+Please build the Mac host and rerun the window check.
+
+**Still open, next: posters.** MF posters are RGB32: PQ is tinted SDR and HLG near
+black. They need the chosen frame read again as P010/NV12 and converted to scRGB.
 
 ### 2026-12-18 · #146 · Capture the actual viewer window
 
