@@ -65,8 +65,8 @@ vendored in the crates `Cargo.lock` pins: `libwebp-sys` 0.14.4, `jxl-sys` 0.1.12
 from its repository at the 0.4.3 release (its crates don't package one) and `step-p21` 0.1.1's
 from the crate; acadrust 0.6.9's `LICENSE` and `THIRD_PARTY_NOTICES.md`, and lopdf 0.48.0's `LICENSE`, from the
 crates; pdftext 0.3.0's `LICENSE-MIT` and `LICENSE-APACHE`, and the terms and notices its data
-files carry (`crates/pb-decode/vendor/pdftext/data`), from the crate; and jpegli's
-in `crates/pb-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`). Not fetched
+files carry (`crates/blaze-decode/vendor/pdftext/data`), from the crate; and jpegli's
+in `crates/blaze-jpegli/vendor`, from libjxl tag v0.10.2 and libjpeg-turbo `8ecba36`). Not fetched
 from the web, not retyped. The
 FFmpeg text was re-checked against 8.1.3's `COPYING.LGPLv2.1` when Windows moved to that pin
 (task #141): identical apart from line endings.

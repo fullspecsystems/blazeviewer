@@ -1,11 +1,13 @@
-# PhotoBlaze — Design & Research Docs
+# Blaze Viewer — Design & Research Docs
 
 > Prime directive for every decision in here: **"Will this make it faster, or
 > have basically zero performance impact?"** If the answer is neither, it doesn't
 > ship.
 
-This folder holds the thinking behind PhotoBlaze: a chrome-less photo viewer
+This folder holds the thinking behind Blaze Viewer: a chrome-less photo viewer
 whose only obsession is how fast you can flick through thousands of images.
+
+Earlier plans and test reports use the original crate names. See the [internal rename notes](../plans/187-blaze-prefix.md) for current source paths and the identifiers that stayed the same.
 
 ## Synthesis docs (read these first)
 

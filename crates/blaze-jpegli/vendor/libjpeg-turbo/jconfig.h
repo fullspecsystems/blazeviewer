@@ -1,4 +1,4 @@
-/* jconfig.h for pb-jpegli: libjpeg-turbo's jconfig.h.in (8ecba36) filled in the way libjxl's
+/* jconfig.h for blaze-jpegli uses libjpeg-turbo's jconfig.h.in (8ecba36) filled in the way libjxl's
  * lib/jpegli.cmake does with JPEGLI_LIBJPEG_LIBRARY_SOVERSION 8 (libjpeg 8 API, 8-bit samples,
  * in-memory source/destination managers). Written by hand: there is no CMake step here. */
 

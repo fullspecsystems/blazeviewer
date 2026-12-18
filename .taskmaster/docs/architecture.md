@@ -1,4 +1,4 @@
-# PhotoBlaze — Architecture
+# Blaze Viewer — Architecture
 
 > Prime directive: *will this make it faster, or have basically zero performance
 > impact?* This document describes a system designed around that question.
@@ -227,7 +227,7 @@ The design above matches what the fastest tools actually do (see
 - **GPU-resident textures are the open lane.** Every famous *Windows* viewer
   (JPEGView, IrfanView, FastStone, XnView) is CPU/GDI with no GPU and mostly
   single-threaded (XnView 55 s vs multithreaded nomacs 12 s for 2000 thumbnails).
-  A GPU-resident, multithreaded pipeline is precisely how PhotoBlaze wins.
+  A GPU-resident, multithreaded pipeline is precisely how Blaze Viewer wins.
 - **Scheduling beats horsepower.** qimgv's smoothness is pure queue preemption +
   discard-on-reverse, not GPU. Adopted in §3.
 - **Two-tier prefetch** (read bytes far ahead, decode only near the cursor) — our

@@ -1,7 +1,7 @@
 # Benchmark & Test Image Corpus
 
 A **reproducible, checksummed** set of images is the backbone of every
-performance claim and golden-image test in PhotoBlaze. Without a fixed corpus,
+performance claim and golden-image test in Blaze Viewer. Without a fixed corpus,
 A/B numbers are noise.
 
 ## Rules

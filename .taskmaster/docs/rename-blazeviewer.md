@@ -1,5 +1,7 @@
 # PhotoBlaze → Blaze Viewer: the rename plan
 
+> **2026-12-18 update.** [Task #187](../plans/187-blaze-prefix.md) supersedes the decision to keep the internal `pb-` prefix. The product and installer identities from this plan still apply.
+
 **Decided 2026-07-14 (owner).** The product is **Blaze Viewer**, slug `blazeviewer`,
 domain **blazeviewer.app**, repo **fullspecsystems/blazeviewer**. The app is in stealth
 with exactly one user (the owner), so **orphaned installs and dead links are acceptable

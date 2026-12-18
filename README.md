@@ -32,15 +32,20 @@ The speed comes from the architecture, not from micro-tuning the GPU. Images are
 
 The codebase is a Cargo workspace split into crates:
 
-| Crate         | Responsibility                                                                          |
-| ------------- | --------------------------------------------------------------------------------------- |
-| `blaze-core`     | Navigation, prefetch, and cache-residency logic. Fully unit-tested                      |
-| `blaze-decode`   | Multi-codec decode behind a trait (decode-to-fit, preview-first, swappable backends)    |
-| `blaze-source`   | The item-source seam: encoded bytes for items over a folder or an archive.              |
-| `blaze-render`   | wgpu presentation and fit-to-screen geometry                                            |
-| `blaze-ui`       | The egui design system (tokens + components) powering the chrome                        |
-| `blaze-app-core` | Platform-neutral orchestration: actions, keymap, timing — no windowing or GPU           |
-| `blaze-app`      | The winit shell binary (Windows/Linux); macOS drives the same engine via a SwiftUI host |
+| Crate | Responsibility |
+| --- | --- |
+| `blaze-core` | Navigation, prefetch and cache residency |
+| `blaze-source` | Reading files and archive entries |
+| `blaze-decode` | Image, document and video decoding |
+| `blaze-encode`, `blaze-jpegli` | Export codecs and the JPEG encoder bridge |
+| `blaze-color` | Color management |
+| `blaze-mesh` | 3D model loading and rendering |
+| `blaze-render` | GPU presentation and fit-to-screen geometry |
+| `blaze-ui`, `blaze-hud` | egui components and viewer overlays |
+| `blaze-app-core` | Shared actions, shortcuts, timing and settings |
+| `blaze-cli` | Command-line options shared by both shells |
+| `blaze-app` | Windows and Linux application built with winit |
+| `blaze-mac-ffi` | Shared Rust library for the SwiftUI app and Quick Look extension |
 
 Video support covers modern codecs — using the OS decoders where they suffice and [FFmpeg](https://github.com/FFmpeg/FFmpeg) where they don't — with customizable subtitle support built in.
 
@@ -81,12 +86,17 @@ pwsh scripts/build-windows.ps1 -NoNative -Run # skip the native libs (no vcpkg n
 scripts/build-swift-host.sh --debug --run   # dev video needs `brew install ffmpeg`
 ```
 
+On macOS, run `cargo test --workspace --exclude blaze-app` to skip the Windows and
+Linux shell. This still runs the headless `blaze-ui` tests for those platforms.
+The Mac app uses SwiftUI and AppKit. To test a native package, run a command such
+as `swift test --package-path mac/BlazePDFText`.
+
 Common workspace commands:
 
 ```sh
-cargo test                              # unit, property, and golden-image tests
+cargo test                              # Windows and Linux only. Unit, property, and golden-image tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all
 cargo bench                             # Criterion microbenchmarks over the corpus
-cargo run -p blaze-ui --example gallery    # preview the design system (light/dark/both)
+cargo run -p blaze-ui --example gallery # preview the design system (light/dark/both)
 ```

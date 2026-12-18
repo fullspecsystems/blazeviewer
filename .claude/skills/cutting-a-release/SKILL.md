@@ -71,7 +71,7 @@ auto-update without shipping a new public key via a stopgap manual update.
 **Linux** ships a self-contained **AppImage** — one executable the user downloads, `chmod +x`es, and
 runs; **no `apt install`, no dependency hunt.** Built locally with `scripts/release-linux.sh` (→
 `dist/BlazeViewer-<version>-<arch>.AppImage`). It builds the full-feature release binary
-(`--features livephoto,blaze-decode/libheif`) and uses **linuxdeploy** (fetched to `dist/appimage-tools`)
+(`--features livephoto,blaze-decode/libheif,linux-pdf`) and uses **linuxdeploy** (fetched to `dist/appimage-tools`)
 to bundle the *specialized* decode libraries — libheif, FFmpeg, and the AV1/HEVC codecs — while
 leaving the ~universal system stack (glibc, GTK, Mesa/GL, X11, Wayland) to the host, per the AppImage
 excludelist. Two things linuxdeploy/`ldd` can't see are handled by the script: **libheif's dlopen'd
