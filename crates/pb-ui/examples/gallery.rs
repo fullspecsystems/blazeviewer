@@ -336,8 +336,9 @@ impl Gallery {
             .enumerate()
             {
                 // Each bar its own ids: the same path shown twice mustn't share its widgets.
+                // The theme too: the Both view draws every bar twice, side by side.
                 let opened = ui
-                    .push_id(n, |ui| {
+                    .push_id((p.dark, n), |ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
                         ui.painter().rect_filled(rect, 6.0, p.card);

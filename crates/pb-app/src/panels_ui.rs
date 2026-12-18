@@ -4100,11 +4100,21 @@ pub struct ThumbStripState {
     last_centered: Option<usize>,
     /// The last `(visible, overscan)` range reported, so the core is signalled only on change.
     last_viewport: Option<((usize, usize), (usize, usize))>,
-    /// The deck the strip was last drawn for: a new one (a folder opened from the path bar or
-    /// the tree) starts the strip over at its current item and reports its viewport afresh.
-    deck: usize,
-    /// The path bar's steps, kept until the path they were made from changes (task #185).
-    crumbs: Option<(PathBuf, Vec<pb_app_core::fs_tree::Crumb>)>,
+    /// The deck the strip was last drawn for (`AppCore::text_gen`, which moves only when a deck
+    /// is replaced, not as a scan streams more in): a new one (a folder opened from the path bar
+    /// or the tree) starts the strip over at its current item and reports its viewport afresh.
+    deck: Option<u64>,
+    /// The path bar's steps and their ids, kept until the deck or its path changes (task #185).
+    crumbs: Option<CachedCrumbs>,
+}
+
+/// The path bar's steps for one deck and path, with the widget id each takes (hashing a deep path
+/// every redraw is the cost this saves).
+struct CachedCrumbs {
+    deck: u64,
+    path: PathBuf,
+    crumbs: Vec<pb_app_core::fs_tree::Crumb>,
+    ids: Vec<egui::Id>,
 }
 
 /// The shared left-pane tab bar (Folders | Thumbnails) — the Inspector's segmented control
@@ -4301,8 +4311,8 @@ pub fn thumbs_panel(
     let current = core.playlist.current();
     let max_h = panel_max_height(ctx, 200.0, top_inset, 0.0);
     // A new deck: forget the old one's scroll and viewport, and center its current item.
-    let deck = std::sync::Arc::as_ptr(&core.source) as *const () as usize;
-    let new_deck = std::mem::replace(&mut state.deck, deck) != deck;
+    let deck = core.text_gen;
+    let new_deck = state.deck.replace(deck) != Some(deck);
     if new_deck {
         state.last_viewport = None;
         state.last_offset = None;
@@ -4471,12 +4481,26 @@ fn path_bar(
     actions: &mut Vec<PanelAction>,
 ) -> f32 {
     use pb_app_core::fs_tree::CrumbKind;
-    // Made once per path, not per frame: the overlay redraws often and paths can be deep.
+    // Made once per deck and path, not per frame: the overlay redraws often and paths can be
+    // deep. A new deck (a PDF opened where a folder was) remakes them even at the same path.
     let path = core.breadcrumb_path();
-    if state.crumbs.as_ref().map(|(k, _)| k) != path.as_ref() {
-        state.crumbs = path.map(|k| (k, core.breadcrumb_crumbs()));
+    let fresh = state
+        .crumbs
+        .as_ref()
+        .is_some_and(|c| c.deck == core.text_gen && Some(&c.path) == path.as_ref());
+    if !fresh {
+        state.crumbs = path.map(|path| {
+            let crumbs = core.breadcrumb_crumbs();
+            let ids = crumbs.iter().map(|c| egui::Id::new(&c.path)).collect();
+            CachedCrumbs {
+                deck: core.text_gen,
+                path,
+                crumbs,
+                ids,
+            }
+        });
     }
-    let Some((_, crumbs)) = state.crumbs.as_ref() else {
+    let Some(CachedCrumbs { crumbs, ids, .. }) = state.crumbs.as_ref() else {
         return 0.0;
     };
     let Some(last) = crumbs.last() else {
@@ -4496,7 +4520,7 @@ fn path_bar(
                 CrumbKind::Folder => Icon::Folder,
             },
             opens: c.opens,
-            id: egui::Id::new(&c.path),
+            id: ids[i],
         })
         .collect();
     let (rect, _) = ui.allocate_exact_size(

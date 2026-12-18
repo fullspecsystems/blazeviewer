@@ -170,6 +170,21 @@ fn draw(
         .iter()
         .fold(egui::Id::new("crumbs"), |id, s| id.with(s.id));
 
+    // The list this bar opened for an earlier path (or when it overflowed) is closed, not left
+    // open and unseen: Esc would close it instead of doing what it does, and returning to that
+    // path would show it again.
+    let popup = base.with(("crumbs_overflow_list", context));
+    let owned = base.with("crumbs_overflow_owned");
+    let shown = (first > 0).then_some(popup);
+    let before: Option<egui::Id> = ui.data(|d| d.get_temp(owned)).flatten();
+    if before.is_some()
+        && before != shown
+        && before.is_some_and(|b| ui.memory(|m| m.is_popup_open(b)))
+    {
+        ui.memory_mut(|m| m.close_popup());
+    }
+    ui.data_mut(|d| d.insert_temp(owned, shown));
+
     let cy = rect.center().y;
     let secondary = p.text_secondary;
     let mut x = rect.left();
@@ -190,7 +205,6 @@ fn draw(
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Parent folders")
         });
-        let popup = base.with(("crumbs_overflow_list", context));
         paint_pill(ui, p, button, &resp, ui.memory(|m| m.is_popup_open(popup)));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

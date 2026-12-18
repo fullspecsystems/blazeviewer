@@ -270,6 +270,23 @@ Thumbnails tab open (« › 2024 › Banff › day one). Not verified: a click i
 clicks don't reach egui, and the owner's pointer is off limits), the overflow list opened in the
 app, a network share, a PDF's pages and the 7680-wide display. Owner hand check.
 
+**Codex rounds 6 and 7 on the Windows bar (2026-12-17, later; fixed in `5af6ee1b` and the
+commit after it).** Steps are slices of the deck's own path (`Path::ancestors`), resolved over
+borrowed slices before anything is copied: `..` and a verbatim `.` lend their spelling to the step
+they land on (so a PDF's folder is its `parent()` again), verbatim and device prefixes and
+drive-like archive entry names survive untouched, a share is one inert root in every spelling
+(`\\server\share`, `\\?\UNC\`, `\\?\unc\`, `\\.\UNC\`), and the 64-step cap counts the steps
+that survive, after the root is folded. Steps carry path-derived ids, so a folder changing under a
+press opens nothing; the overflow list belongs to its path and is closed when the path changes or
+the bar stops overflowing. A document and its folder share the room (`layout`, a water-fill), the
+bar clips, and the list scrolls, with tooltips on shortened rows. Esc closes an open list and
+nothing more (a held Esc no longer quits after it). The strip starts over on a new deck
+(`text_gen`, which a streaming scan doesn't move; round 7 caught the first version resetting on
+every scan batch). The steps and their ids are cached per deck and path. Left open, minor: a list
+open when the strip is hidden stays open unseen until Esc or the strip returns; AccessKit isn't
+enabled in the overlay at all (app-wide); a primary launch with a relative path has no bar; a
+pane narrower than the shell allows (under 196 pt inside) can still crowd a document's name.
+
 **Mac reference checked by Rowan** with the changes in `1901a4d6`. The six
 PbBreadcrumb tests pass. An isolated AppKit test exercised the model and
 the same action as clicking a crumb. A PDF on disk ended the path at the

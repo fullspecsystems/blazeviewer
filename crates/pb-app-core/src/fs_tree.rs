@@ -135,60 +135,58 @@ pub fn crumbs(path: &Path) -> Vec<Crumb> {
     if !rooted {
         return Vec::new();
     }
-    // Root first, nearest last; at most MAX_CRUMBS of them, the root and the deepest.
-    let all: Vec<&Path> = path.ancestors().collect();
-    let keep_tail = MAX_CRUMBS - 1;
-    let chain: Vec<&Path> = if all.len() > MAX_CRUMBS {
-        std::iter::once(all[all.len() - 1])
-            .chain(all[..keep_tail].iter().rev().copied())
-            .collect()
-    } else {
-        all.into_iter().rev().collect()
-    };
+    // Resolved over borrowed slices first, nothing copied: (name, path) per surviving step.
+    let mut ancestors: Vec<&Path> = path.ancestors().collect();
+    ancestors.reverse();
     let share = prefix.map_or(0, |p| share_names(p.kind()));
-    let mut out: Vec<Crumb> = Vec::with_capacity(chain.len());
-    for (n, at) in chain.into_iter().enumerate() {
-        if n == 0 {
-            out.push(Crumb {
-                name: root_name(prefix.map(|p| p.kind())),
-                path: at.to_path_buf(),
-                kind: CrumbKind::Folder,
-                opens: false,
-            });
-            continue;
-        }
+    let mut root_name = root_name(prefix.map(|p| p.kind()));
+    let mut root_path = ancestors[0];
+    let mut steps: Vec<(&std::ffi::OsStr, &Path)> = Vec::new();
+    for (n, at) in ancestors.into_iter().enumerate().skip(1) {
         match at.components().next_back() {
-            Some(Component::Normal(name)) => {
-                // A share spelled through a device or verbatim prefix: its server and share
-                // fold into the root step, which ends at the share.
-                if n <= share {
-                    let root = &mut out[0];
-                    root.path = at.to_path_buf();
-                    if n == share {
-                        root.name = format!("{}\\{}", root.name, name.to_string_lossy());
-                    } else {
-                        root.name = format!("\\\\{}", name.to_string_lossy());
-                    }
-                    continue;
-                }
-                out.push(Crumb {
-                    name: name.to_string_lossy().into_owned(),
-                    path: at.to_path_buf(),
-                    kind: CrumbKind::Folder,
-                    opens: crumb_opens(at),
-                });
+            // A share spelled through a device or verbatim prefix: its server and share fold into
+            // the root step, which ends at the share.
+            Some(Component::Normal(name)) if n <= share => {
+                root_path = at;
+                root_name = if n == share {
+                    format!("{root_name}\\{}", name.to_string_lossy())
+                } else {
+                    format!("\\\\{}", name.to_string_lossy())
+                };
             }
+            Some(Component::Normal(name)) => steps.push((name, at)),
+            // `a/b/..` is `a`: `b` leaves, and `a` takes this spelling of itself.
             Some(Component::ParentDir) => {
-                // `a/b/..` is `a`: `b` leaves, and `a` takes this spelling of itself.
-                if out.len() > 1 {
-                    out.pop();
-                }
-                if let Some(landed) = out.last_mut() {
-                    landed.path = at.to_path_buf();
+                steps.pop();
+                match steps.last_mut() {
+                    Some(last) => last.1 = at,
+                    None => root_path = at,
                 }
             }
+            // A `.` a verbatim path keeps: the same folder, spelled with it.
+            Some(Component::CurDir) => match steps.last_mut() {
+                Some(last) => last.1 = at,
+                None => root_path = at,
+            },
             _ => {}
         }
+    }
+    // The root and the nearest steps that survived; only these are copied.
+    let keep = steps.len().saturating_sub(MAX_CRUMBS - 1);
+    let mut out = Vec::with_capacity(1 + steps.len() - keep);
+    out.push(Crumb {
+        name: root_name,
+        path: root_path.to_path_buf(),
+        kind: CrumbKind::Folder,
+        opens: false,
+    });
+    for (name, at) in &steps[keep..] {
+        out.push(Crumb {
+            name: name.to_string_lossy().into_owned(),
+            path: at.to_path_buf(),
+            kind: CrumbKind::Folder,
+            opens: crumb_opens(at),
+        });
     }
     if let Some(last) = out.last_mut() {
         last.opens = false;
@@ -802,6 +800,41 @@ mod tests {
             assert!(crumb_opens(Path::new(&format!(r"{path}\2001"))), "{path}");
             assert_lexical(path);
         }
+    }
+
+    /// The cap counts the steps that survive `..`, so a document's folder stays reachable however
+    /// the path wandered on its way.
+    #[test]
+    fn the_cap_counts_steps_after_parents_are_resolved() {
+        let wander = vec!["x"; 40].join("/");
+        let back = vec![".."; 40].join("/");
+        let doc = format!("/home/jd/Photos/{wander}/{back}/report.pdf");
+        let c = crumbs(Path::new(&doc));
+        let got: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(got, ["/", "home", "jd", "Photos", "report.pdf"]);
+        assert_eq!(Path::new(&doc).parent(), Some(c[3].path.as_path()));
+        assert!(c[3].opens);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_deep_share_keeps_its_root_past_the_cap() {
+        let deep = format!(r"\\.\UNC\server\Media\{}", vec!["f"; 100].join(r"\"));
+        let c = crumbs(Path::new(&deep));
+        assert_eq!(c.len(), MAX_CRUMBS);
+        assert_eq!(c[0].name, r"\\server\Media");
+        assert!(!c[0].opens);
+        assert_lexical(&deep);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_dot_lends_its_spelling_to_the_folder() {
+        let doc = Path::new(r"\\?\D:\Photos\.\report.pdf");
+        let c = crumbs(doc);
+        let got: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(got, ["D:", "Photos", "report.pdf"]);
+        assert_eq!(doc.parent(), Some(c[1].path.as_path()));
     }
 
     #[cfg(windows)]

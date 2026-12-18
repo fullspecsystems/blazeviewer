@@ -1216,7 +1216,9 @@ and a helper failure reaches the app's timing.
 **Not verified.**
 - The new highlight behaviour and the forgiving presses, by hand (my scripted clicks moved the
   owner's pointer in a shared Remote Desktop session, so they stopped; posted clicks don't reach
-  egui). Screen captures work again (the white ones earlier were environmental).
+  egui). White screen captures are environmental: they happen while the owner's Remote Desktop
+session is disconnected (checked 2026-12-17: a build that captured fine earlier came out white
+once `query session` showed the session disconnected).
 - Right-to-left text in real documents (fixtures only); paragraph direction is a majority vote.
 - ARM64 (182.5 asks for it; Rowan's VM).
 - The website's PDF guide (blazeviewer.app/docs/pdf/): its source isn't on Gremlin. Suggested

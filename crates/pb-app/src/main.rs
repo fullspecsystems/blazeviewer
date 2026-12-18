@@ -4370,6 +4370,11 @@ impl ApplicationHandler for App {
                         }
                     }
                     if code == KeyCode::Escape {
+                        // Held: only its first press counts. Closing a list, a dialog or the app
+                        // is one press each, and a held Esc that closed a list mustn't quit next.
+                        if repeat {
+                            return;
+                        }
                         // A dialog is open but the main window kept keyboard focus:
                         // Esc dismisses the dialog (cancelling any pending confirm),
                         // never the app. (Normally the focused dialog window swallows
