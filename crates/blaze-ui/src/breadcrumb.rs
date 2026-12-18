@@ -593,6 +593,15 @@ mod tests {
     /// Centering the boxes instead put the capitals 1.5 pt above the icons' middles at 100%.
     #[test]
     fn labels_center_their_capitals_on_the_icons() {
+        // H has two flat stems. With some fonts (including SF), the single foot of
+        // a P straddles two columns and neither pixel gives its full row coverage.
+        // Keep the original Segoe sample on Windows as well.
+        check_centers(["H:", "Home", "Holidays"]);
+        #[cfg(windows)]
+        check_centers(["D:", "Media", "Pictures"]);
+    }
+
+    fn check_centers(names: [&'static str; 3]) {
         fn collect(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
@@ -600,7 +609,7 @@ mod tests {
             }
         }
         let p = Palette::new(true);
-        let s = steps(["D:", "Media", "Pictures"]);
+        let s = steps(names);
         for ppp in [1.0f32, 1.25, 1.5, 2.0] {
             for top in [10.0f32, 10.3, 10.5, 10.8] {
                 let ctx = egui::Context::default();
@@ -653,8 +662,7 @@ mod tests {
                         r.top() + icon::ink_middle(&ctx, glyph, icon::ACTIVE_FAMILY, px) / ppp
                     })
                     .collect();
-                // The capital that starts each label (D, M, P: flat on top and at the
-                // baseline), where its outline really starts and ends: its quad as drawn, less
+                // Where each initial capital's outline starts and ends: its quad as drawn, less
                 // the uninked share of the quad's first and last rows.
                 let atlas = ctx.fonts(|f| f.image());
                 let capitals: Vec<f32> = shapes
