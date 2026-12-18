@@ -165,8 +165,11 @@ else
 	# The core declares its own link needs (frameworks via the crates' #[link]s, FFmpeg via
 	# ffmpeg-sys-next), loads its FFmpeg from beside itself (@loader_path), and uses only
 	# app-extension-safe APIs, because the Quick Look extension loads it too.
+	# Xcode 27 strip can misalign the dylib's LINKEDIT string table for a
+	# 14.0 target. Keep the linker's alignment, as for build tools in Cargo.toml.
 	MACOSX_DEPLOYMENT_TARGET=14.0 cargo rustc -p blaze-mac-ffi --lib $CARGO_PROFILE_FLAG --target aarch64-apple-darwin \
 		--crate-type cdylib $FEATURE_ARGS -- \
+		-C strip=none \
 		-C link-arg=-Wl,-install_name,@rpath/libblaze_mac_ffi.dylib \
 		-C link-arg=-Wl,-rpath,@loader_path \
 		-C link-arg=-Wl,-application_extension
