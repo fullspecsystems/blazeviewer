@@ -56,9 +56,12 @@ the FFmpeg demux tests, all four Swift suites, Clippy and formatting passed.
 A clean checkout of `21efaab6` also built the debug app without FFmpeg. On that
 revision, 2,310 Rust workspace tests, 14 demux tests and 65 Swift tests passed.
 The Mac app has no egui dependency. The workspace runs the headless UI tests
-for the other two platforms as well. The installed 0.7.0 app, 0.8.0 DMG and
-local release all show a placeholder for the native Open button in the offscreen
-`--pb-door-shot` diagnostic. Check the actual control in a window.
+for the other two platforms as well. Rebuilt the bundled release at `e01c2e57`,
+checked its build ID and signatures, repeated the Quick Look render and compared
+`--help` to the 0.8.0 DMG. The archive card's native Open button appears as a
+placeholder in `--pb-door-shot` on 0.7.0, 0.8.0 and the renamed build. In an
+isolated AppKit panel the actual SwiftUI card drew the button and one click
+invoked its action exactly once.
 
 **Linux.** At `c91d32e5` the Linux gate passed on both architectures (Clippy,
 1,982 tests apiece, release build). Built both AppImages in separate clean
@@ -73,7 +76,11 @@ passed the full Windows CI job on `21efaab6` including the native codec variants
 On Windows ARM64, a clean checkout of `c91d32e5` passed the workspace tests,
 including 86 renderer tests run serially. Another 560 decode tests with the native
 codecs and 1,335 app-core tests with FFmpeg passed. The latter needed a serial
-relink after concurrent MSVC linkers ran low on space.
+relink after concurrent MSVC linkers ran low on space. Built the ARM64 release
+with the full codecs, staged its seven native DLLs from the import tables and
+ran the executable with only system directories on PATH. Verified the ARM64
+machine type, product metadata, clean build ID and CLI help. All 23 UI tests
+also passed on ARM64 at `21efaab6`, including both breadcrumb samples.
 
 **Other checks.** Checked fuzz targets, shell and PowerShell syntax, documentation
 links and the move verification script. In `0296b8c5`, refreshed the standalone
@@ -85,4 +92,4 @@ update and check Finder's Quick Look registration. On Windows, check the install
 file associations and single-instance handoff. On Linux, open a PDF from a
 desktop file manager on the new AppImage. No new interaction needs porting.
 
-**Claimed.** Rowan is finishing the ARM64 release build and local packaging checks.
+**Claimed.** No active edits. The remaining checks belong to the next release.
