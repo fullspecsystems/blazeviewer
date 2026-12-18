@@ -68,6 +68,16 @@ jobs:
       - name: Prefer Git Bash for shell:bash steps
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\bin"
+      # A persistent checkout from before *.pdf was marked binary can retain
+      # CRLF conversions even after reset --hard. They invalidate PDF offsets.
+      - name: Check PDF fixture line endings
+        shell: bash
+        run: |
+          fixtures='crates/pb-decode/tests/fixtures/*.pdf'
+          if git ls-files --eol -- "$fixtures" | grep -E '^i/lf[[:space:]]+w/crlf'; then
+            echo "Restoring the original PDF bytes from HEAD"
+            git archive HEAD -- "$fixtures" | tar -xf -
+          fi
       # rust-toolchain.toml pins the EXACT version (task #71); dtolnay just bootstraps rustup,
       # and the pin overrides it for every cargo command below. The next step asserts they agree.
       - name: Install Rust (rustup bootstrap; version from rust-toolchain.toml)
