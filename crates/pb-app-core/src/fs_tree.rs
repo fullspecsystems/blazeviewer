@@ -88,6 +88,136 @@ pub fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
+/// What a step of the Thumbnails path bar names (task #185): a folder, the archive a PDF was
+/// opened from, or the document whose pages are showing (always the last step).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrumbKind {
+    Folder,
+    Archive,
+    Document,
+}
+
+/// One step of the Thumbnails path bar: its name, the path a click opens, and whether one click
+/// may open it ([`crumb_opens`]; never the last step, which is where you are).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crumb {
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: CrumbKind,
+    pub opens: bool,
+}
+
+/// The ancestry of `path` for the path bar, root first and `path` last, every step a
+/// [`CrumbKind::Folder`]. **Lexical**: no canonicalizing, case folding or link resolving. Each
+/// step's path is `path` cut short after that step, so it compares equal to the deck's own paths
+/// and their parents (the core's `strip_prefix`/`starts_with` containment): a `..` stays in the
+/// paths after it and only takes the step before it off the bar. A Windows drive root is named
+/// `C:`, a network share `\\server\share`, the Unix root `/`. A path with no root (relative, or
+/// drive-relative like `C:photos`) has none.
+pub fn crumbs(path: &Path) -> Vec<Crumb> {
+    use std::path::Component;
+    let mut parts = path.components().peekable();
+    let mut root = PathBuf::new();
+    let mut name = String::new();
+    if let Some(Component::Prefix(prefix)) = parts.peek() {
+        use std::path::Prefix;
+        name = match prefix.kind() {
+            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", d as char),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(
+                "\\\\{}\\{}",
+                server.to_string_lossy(),
+                share.to_string_lossy()
+            ),
+            _ => prefix.as_os_str().to_string_lossy().into_owned(),
+        };
+        root.push(prefix.as_os_str());
+        parts.next();
+    }
+    // A share's prefix implies its root; anything else must name one.
+    let unc = matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..))
+    );
+    match parts.peek() {
+        Some(Component::RootDir) => {
+            root.push(Component::RootDir.as_os_str());
+            parts.next();
+        }
+        _ if unc => root.push(std::path::MAIN_SEPARATOR_STR),
+        _ => return Vec::new(),
+    }
+    if name.is_empty() {
+        name = "/".into();
+    }
+    let mut out = vec![Crumb {
+        opens: crumb_opens(&root),
+        name,
+        path: root.clone(),
+        kind: CrumbKind::Folder,
+    }];
+    let mut at = root;
+    for part in parts {
+        match part {
+            Component::Normal(name) => {
+                at.push(name);
+                out.push(Crumb {
+                    name: name.to_string_lossy().into_owned(),
+                    path: at.clone(),
+                    kind: CrumbKind::Folder,
+                    opens: crumb_opens(&at),
+                });
+            }
+            Component::ParentDir => {
+                at.push(part);
+                if out.len() > 1 {
+                    out.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = out.last_mut() {
+        last.opens = false;
+    }
+    out
+}
+
+/// Whether the path bar may open `path` with one click, which scans it and everything under it.
+/// Not a root (a drive, a network share, `/`), and not the broad folders that hold whole volumes
+/// or every user: `/Users`, `/home` and the like, a `/Volumes`, `/mnt`, `/media` or
+/// `/run/media` mount. Those show as context; the Folders tab still opens them on purpose.
+/// Everything deeper may open, as the Mac's path bar allows (`FolderBreadcrumbModel`).
+pub fn crumb_opens(path: &Path) -> bool {
+    use std::path::Component;
+    let mut prefixed = false;
+    let mut names: Vec<&std::ffi::OsStr> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::Prefix(_) => prefixed = true,
+            Component::Normal(n) => names.push(n),
+            Component::ParentDir => {
+                names.pop();
+            }
+            _ => {}
+        }
+    }
+    if names.is_empty() {
+        return false;
+    }
+    if prefixed {
+        return true;
+    }
+    let first = names[0].to_str().unwrap_or("");
+    let depth = names.len();
+    match first {
+        _ if depth < 2 => false,
+        "Volumes" | "mnt" => depth > 2,
+        "media" => depth > 3,
+        "run" if names.get(1).and_then(|n| n.to_str()) == Some("media") => depth > 4,
+        _ => true,
+    }
+}
+
 impl FsTree {
     /// A fresh tree rooted at `root`, expanded (so its children show once loaded).
     pub fn new(root: PathBuf) -> Self {
@@ -444,5 +574,129 @@ mod tests {
         assert!(!rows.iter().find(|r| r.name == "sub").unwrap().is_archive);
         assert!(t.is_archive_row(&p("/a/pack.zip")));
         assert!(!t.is_archive_row(&p("/a/sub")));
+    }
+
+    // --- The Thumbnails path bar (task #185) -------------------------------------------------
+
+    fn names(path: &str) -> Vec<String> {
+        crumbs(Path::new(path))
+            .into_iter()
+            .map(|c| c.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_unix_path_runs_from_the_root_to_the_folder() {
+        let c = crumbs(Path::new("/Users/jd/Pictures/2024"));
+        assert_eq!(
+            names("/Users/jd/Pictures/2024"),
+            ["/", "Users", "jd", "Pictures", "2024"]
+        );
+        assert_eq!(c[0].path, Path::new("/"));
+        assert_eq!(c[3].path, Path::new("/Users/jd/Pictures"));
+        assert_eq!(c[4].path, Path::new("/Users/jd/Pictures/2024"));
+        assert!(c.iter().all(|c| c.kind == CrumbKind::Folder));
+    }
+
+    #[test]
+    fn the_last_step_never_opens_and_broad_roots_dont_either() {
+        let c = crumbs(Path::new("/Users/jd/Pictures/2024"));
+        let opens: Vec<bool> = c.iter().map(|c| c.opens).collect();
+        // `/` and `/Users` are context; `/Users/jd` and `Pictures` open; the current doesn't.
+        assert_eq!(opens, [false, false, true, true, false]);
+        assert!(!crumb_opens(Path::new("/Volumes/Share")));
+        assert!(crumb_opens(Path::new("/Volumes/Share/Photos")));
+        assert!(!crumb_opens(Path::new("/media/jd/usb")));
+        assert!(crumb_opens(Path::new("/media/jd/usb/DCIM")));
+        assert!(!crumb_opens(Path::new("/run/media/jd/usb")));
+        assert!(!crumb_opens(Path::new("/mnt/nas")));
+        assert!(!crumb_opens(Path::new("/home")));
+        assert!(crumb_opens(Path::new("/home/jd")));
+    }
+
+    #[test]
+    fn a_trailing_separator_or_doubled_ones_change_nothing() {
+        assert_eq!(names("/a/b/"), names("/a/b"));
+        assert_eq!(names("/a//b"), ["/", "a", "b"]);
+    }
+
+    #[test]
+    fn a_parent_step_leaves_the_bar_but_stays_in_the_paths() {
+        let c = crumbs(Path::new("/a/b/../c/d"));
+        let got: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(got, ["/", "a", "c", "d"]);
+        // The paths are the deck's own prefixes, so `d`'s parent is still `c`'s path.
+        assert_eq!(c[2].path, Path::new("/a/b/../c"));
+        assert_eq!(Path::new("/a/b/../c/d").parent(), Some(c[2].path.as_path()));
+        assert_eq!(names("/../a"), ["/", "a"]);
+        assert!(!crumb_opens(Path::new("/Users/jd/..")));
+    }
+
+    #[test]
+    fn a_path_with_no_root_has_no_steps() {
+        assert!(crumbs(Path::new("")).is_empty());
+        assert!(crumbs(Path::new("photos/2024")).is_empty());
+    }
+
+    #[test]
+    fn a_root_alone_is_one_step_that_doesnt_open() {
+        let c = crumbs(Path::new("/"));
+        assert_eq!(c.len(), 1);
+        assert!(!c[0].opens);
+    }
+
+    #[test]
+    fn names_keep_their_case_and_form() {
+        // Lexical: what the deck's paths say, never cleaned up.
+        assert_eq!(names("/Photos/ÉTÉ 2024"), ["/", "Photos", "ÉTÉ 2024"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_path_starts_at_the_drive() {
+        let c = crumbs(Path::new(r"D:\Media\Pictures\2019-2020"));
+        let got: Vec<(&str, &str, bool)> = c
+            .iter()
+            .map(|c| (c.name.as_str(), c.path.to_str().unwrap(), c.opens))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("D:", r"D:\", false),
+                ("Media", r"D:\Media", true),
+                ("Pictures", r"D:\Media\Pictures", true),
+                ("2019-2020", r"D:\Media\Pictures\2019-2020", false),
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_network_path_starts_at_its_share() {
+        let c = crumbs(Path::new(r"\\server\Media\Movies\2001"));
+        let got: Vec<(&str, &str, bool)> = c
+            .iter()
+            .map(|c| (c.name.as_str(), c.path.to_str().unwrap(), c.opens))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (r"\\server\Media", r"\\server\Media\", false),
+                ("Movies", r"\\server\Media\Movies", true),
+                ("2001", r"\\server\Media\Movies\2001", false),
+            ]
+        );
+        // The share alone, with or without its separator.
+        assert_eq!(crumbs(Path::new(r"\\server\Media")).len(), 1);
+        assert_eq!(names(r"\\server\Media\"), [r"\\server\Media"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_long_path_prefix_reads_as_its_drive_and_a_drive_relative_path_has_none() {
+        assert_eq!(names(r"\\?\C:\Photos"), ["C:", "Photos"]);
+        assert!(crumbs(Path::new(r"C:Photos")).is_empty());
+        assert!(!crumb_opens(Path::new(r"C:\")));
+        assert!(crumb_opens(Path::new(r"C:\Photos")));
     }
 }

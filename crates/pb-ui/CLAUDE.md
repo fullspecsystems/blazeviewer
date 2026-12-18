@@ -27,7 +27,10 @@ brand-first accent). This file is the inventory + the extension workflows.
   title 14.5 / description 12.5), `primary_button` / `secondary_button` / `danger_button` /
   `placeholder_button`, `text_field`, `slider` / `slider_stepped` (stable-width value box +
   solid-accent fill — no jitter), `tab_bar` (the Settings tabs), `progress_bar` (the
-  Loading/Scanning views), `icon_sized`.
+  Loading/Scanning views), `icon_sized`, and `breadcrumb::breadcrumb` (the Thumbnails path bar,
+  task #185: steps laid out from the end, an overflow list for the rest, roots shown but inert;
+  the pure `first_shown` fit is unit-tested, and the click test drives it with real pointer
+  events).
 - **Icons (`src/icon.rs`):** Font Awesome SVGs **vendored per family**
   (`icons/<family>/<name>.svg`), rasterized to a **white square sprite** and **tinted at
   draw time** — one texture serves every tone and theme (cached in the egui ctx). A

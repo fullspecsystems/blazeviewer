@@ -31,6 +31,8 @@ struct Gallery {
     letterbox: [f32; 3],
     text: String,
     password: String,
+    /// The path-bar step last clicked, shown under the demos.
+    crumb: String,
 }
 
 impl Default for Gallery {
@@ -46,6 +48,7 @@ impl Default for Gallery {
             letterbox: [0.05, 0.05, 0.06],
             text: String::new(),
             password: String::new(),
+            crumb: String::new(),
         }
     }
 }
@@ -287,6 +290,62 @@ impl Gallery {
 
         pb_ui::section_label(ui, p, "Text field");
         ui.add(pb_ui::text_field(ui, &mut self.text, "Type here").desired_width(240.0));
+
+        pb_ui::section_label(ui, p, "Path bar");
+        // The Thumbnails panel's bar (task #185) at three widths: all of it, the beginning in
+        // the overflow list, and a document whose folder stays in view. Roots don't open.
+        {
+            use pb_ui::breadcrumb::{breadcrumb, Step, HEIGHT};
+            use pb_ui::icon::Icon;
+            let folder = |label, opens| Step {
+                label,
+                icon: Icon::Folder,
+                opens,
+            };
+            let folders = [
+                folder("D:", false),
+                folder("Media", true),
+                folder("Pictures", true),
+                folder("2019-2020", true),
+                folder("Banff in the snow", true),
+            ];
+            let document = [
+                folder("D:", false),
+                folder("Scans", true),
+                Step {
+                    label: "set.zip",
+                    icon: Icon::Archive,
+                    opens: true,
+                },
+                folder("docs", true),
+                Step {
+                    label: "A rather long report name, 2024 edition.pdf",
+                    icon: Icon::File,
+                    opens: false,
+                },
+            ];
+            for (width, steps, keep) in [
+                (420.0, &folders[..], false),
+                (220.0, &folders[..], false),
+                (260.0, &document[..], true),
+            ] {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 6.0, p.card);
+                if let Some(i) = breadcrumb(ui, p, rect.shrink2(egui::vec2(6.0, 0.0)), steps, keep)
+                {
+                    self.crumb = steps[i].label.to_owned();
+                }
+                ui.add_space(pb_ui::SPACE_2);
+            }
+            if !self.crumb.is_empty() {
+                ui.label(
+                    egui::RichText::new(format!("Opened {}", self.crumb))
+                        .size(12.5)
+                        .color(p.text_secondary),
+                );
+            }
+        }
 
         pb_ui::section_label(ui, p, "Progress bar");
         // A few representative fills (empty, partial, full) — the determinate bar the

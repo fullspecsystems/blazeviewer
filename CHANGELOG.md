@@ -9,6 +9,11 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **A path bar in the Thumbnails panel on Windows**, as on the Mac. It shows where the current
+  photo is, from its drive or network share down, and updates as you move through photos. Click
+  a folder above to open it. Folders that don't fit are listed under the « button. For a PDF's
+  pages it ends at the document, and its folder takes you back to it. Drives and shares are shown
+  but don't open with one click, since that would scan everything on them.
 - **Select PDF text on Windows.** Drag over a page's text to select it, then press Ctrl+C or
   right-click and choose Copy Text. Alt-drag pans over text. The Text tab shows the page's own
   text above the text found in the image. A page's text is read only once you move the pointer

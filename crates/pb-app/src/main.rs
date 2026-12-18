@@ -2234,6 +2234,8 @@ impl App {
             A::TreeToggle(path) => self.core.fs_tree_toggle(&path),
             A::TreeOpen(path) => self.core.fs_tree_open(path),
             A::TreeExtendUp => self.core.fs_tree_extend_up(),
+            // The Thumbnails path bar (task #185): the same core entry the Mac bar calls.
+            A::OpenBreadcrumb(path) => self.core.open_breadcrumb(path),
             // An archive folder row: re-scope the deck / open the container folder (task #66).
             A::TreeActivate(i) => self.core.tree_activate(i),
             // The scan pill's Cancel button — same core path as File ▸ Stop Scanning (#131 A.2):

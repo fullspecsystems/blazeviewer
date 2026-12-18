@@ -38,6 +38,64 @@ pub fn write_settings_shot(out: &Path, dark: bool, tab: &str) -> Result<(), Stri
     pollster::block_on(run_settings(out, dark, tab))
 }
 
+/// The Thumbnails path bar (task #185) for `--settings-shot --tab=pathbar`: the component as
+/// the panel draws it, at the pane's narrowest and a roomy width, over a drive path, a network
+/// share and a PDF from an archive, the last with its overflow list open.
+fn path_bar_shot_body(ui: &mut egui::Ui, dark: bool) {
+    use pb_ui::breadcrumb::{breadcrumb, Step, HEIGHT};
+    use pb_ui::icon::Icon;
+    let p = pb_ui::Palette::new(dark);
+    let step = |label, icon, opens| Step { label, icon, opens };
+    let drive = [
+        step("D:", Icon::Folder, false),
+        step("Media", Icon::Folder, true),
+        step("Pictures", Icon::Folder, true),
+        step("2019-2020", Icon::Folder, true),
+        step("Banff in the snow", Icon::FolderOpen, false),
+    ];
+    let share = [
+        step(r"\\server\Media", Icon::Folder, false),
+        step("Movies", Icon::Folder, true),
+        step("Stills", Icon::FolderOpen, false),
+    ];
+    let document = [
+        step("D:", Icon::Folder, false),
+        step("Scans", Icon::Folder, true),
+        step("set.zip", Icon::Archive, true),
+        step("docs", Icon::Folder, true),
+        step(
+            "A rather long report name, 2024 edition.pdf",
+            Icon::File,
+            false,
+        ),
+    ];
+    ui.add_space(16.0);
+    for (n, (width, steps, keep, open)) in [
+        (212.0, &drive[..], false, false),
+        (420.0, &drive[..], false, false),
+        (300.0, &share[..], false, false),
+        (260.0, &document[..], true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ui.push_id(n, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 8.0, p.card);
+                if open {
+                    let popup = ui.id().with("crumbs_overflow_list");
+                    ui.memory_mut(|m| m.open_popup(popup));
+                }
+                let _ = breadcrumb(ui, &p, rect.shrink2(egui::vec2(8.0, 0.0)), steps, keep);
+            });
+        });
+        ui.add_space(if open { 120.0 } else { 12.0 });
+    }
+}
+
 async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
     let ppp = 2.0f32;
     // 560pt wide = the real Settings window; tall enough that the General tab lays out
@@ -79,7 +137,11 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(page))
             .show(ctx, |ui| {
-                crate::dialog::settings_shot_body(ui, dark, tab);
+                if tab == "pathbar" {
+                    path_bar_shot_body(ui, dark);
+                } else {
+                    crate::dialog::settings_shot_body(ui, dark, tab);
+                }
             });
     };
     let raw = || egui::RawInput {

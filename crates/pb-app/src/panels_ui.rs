@@ -144,6 +144,9 @@ pub enum PanelAction {
     TreeToggle(PathBuf),
     TreeOpen(PathBuf),
     TreeExtendUp,
+    /// A step of the Thumbnails path bar (task #185): the folder, archive or PDF's folder to go
+    /// up to, through `AppCore::open_breadcrumb` (the Mac bar's path, so the two can't drift).
+    OpenBreadcrumb(PathBuf),
     /// An **archive** tree row was clicked (a `.zip`/`.7z` folder deck — task #66). Resolved
     /// by index through `AppCore::tree_activate`: re-scope the deck to that internal folder,
     /// back out to the whole archive (the root row), or open the disk folder containing the
@@ -4335,12 +4338,13 @@ pub fn thumbs_panel(
                 actions.push(PanelAction::CloseThumbs);
             }
             groove(ui, &p);
+            let bar_h = path_bar(ui, &p, core, actions);
 
             // The strip body: a virtualized ScrollArea over uniform-pitch rows. Fit it to the
             // deck, capped at the available height, then scroll. `clip_rect_margin = 0` so
             // scrolled-out rows don't bleed a sliver past the panel (the tree's lesson).
             let content_h = count as f32 * row_pitch + 8.0;
-            let body_h = content_h.min(max_h - HEADER_H - 1.0).max(60.0);
+            let body_h = content_h.min(max_h - HEADER_H - 1.0 - bar_h).max(60.0);
             ui.visuals_mut().clip_rect_margin = 0.0;
 
             // A pending follow-scroll centers the target row this frame (snap; smooth is a
@@ -4439,6 +4443,44 @@ pub fn thumbs_panel(
     }
     // Free textures for cells no longer in demand (kept = materialized this frame).
     state.textures.retain(|k, _| keep.contains(k));
+}
+
+/// The Thumbnails path bar (task #185) under the tab header: where the current photo is, from
+/// its drive or share down, each folder above it a click away (`pb_ui::breadcrumb`; the steps
+/// and which may open come from `AppCore::breadcrumb_crumbs`). Absent on an archive or empty
+/// deck. Returns the height it took, its divider included.
+fn path_bar(ui: &mut egui::Ui, p: &Palette, core: &AppCore, actions: &mut Vec<PanelAction>) -> f32 {
+    use pb_app_core::fs_tree::CrumbKind;
+    let crumbs = core.breadcrumb_crumbs();
+    let Some(last) = crumbs.last() else {
+        return 0.0;
+    };
+    let document = last.kind == CrumbKind::Document;
+    let steps: Vec<pb_ui::breadcrumb::Step> = crumbs
+        .iter()
+        .enumerate()
+        .map(|(i, c)| pb_ui::breadcrumb::Step {
+            label: &c.name,
+            icon: match c.kind {
+                CrumbKind::Archive => Icon::Archive,
+                CrumbKind::Document => Icon::File,
+                // The current folder opens like the tree's current row.
+                CrumbKind::Folder if i == crumbs.len() - 1 => Icon::FolderOpen,
+                CrumbKind::Folder => Icon::Folder,
+            },
+            opens: c.opens,
+        })
+        .collect();
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), pb_ui::breadcrumb::HEIGHT),
+        egui::Sense::hover(),
+    );
+    let inner = rect.shrink2(egui::vec2(STRIP_PAD, 0.0));
+    if let Some(i) = pb_ui::breadcrumb::breadcrumb(ui, p, inner, &steps, document) {
+        actions.push(PanelAction::OpenBreadcrumb(crumbs[i].path.clone()));
+    }
+    groove(ui, p);
+    pb_ui::breadcrumb::HEIGHT + 1.0
 }
 
 /// One fixed-size strip cell drawn into `card`: the translucent card, the thumb fit-within a

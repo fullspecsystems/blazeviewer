@@ -342,6 +342,30 @@ impl AppCore {
         self.current_folder_abs()
     }
 
+    /// The Thumbnails path bar's steps (task #185, the Windows bar; the Mac derives its own in
+    /// `FolderBreadcrumbModel`): the ancestry of [`breadcrumb_path`](Self::breadcrumb_path), with
+    /// the document marked when a PDF's pages are showing and the archive marked when the PDF came
+    /// from one. Empty when there's no bar (an archive or empty deck). A click goes to
+    /// [`open_breadcrumb`](Self::open_breadcrumb).
+    pub fn breadcrumb_crumbs(&self) -> Vec<crate::fs_tree::Crumb> {
+        use crate::fs_tree::CrumbKind;
+        let Some(path) = self.breadcrumb_path() else {
+            return Vec::new();
+        };
+        let mut steps = crate::fs_tree::crumbs(&path);
+        if self.source.page(0).is_some() {
+            if let Some(last) = steps.last_mut() {
+                last.kind = CrumbKind::Document;
+            }
+            if let Some((archive, _)) = self.archive_pdf_entry() {
+                for step in steps.iter_mut().filter(|s| s.path == archive) {
+                    step.kind = CrumbKind::Archive;
+                }
+            }
+        }
+        steps
+    }
+
     pub fn open_breadcrumb(&mut self, path: PathBuf) {
         if self.tree_is_fs() {
             self.fs_tree_open(path);
@@ -753,5 +777,27 @@ mod tests {
         core.folder_tree_open = false;
         core.handle(CoreEvent::Tick(std::time::Instant::now()));
         assert_eq!(core.last_breadcrumb_snap, None);
+    }
+
+    /// The Windows path bar's steps (task #185) follow the displayed photo's folder: every
+    /// step a folder, the current one inert, and nothing on a deck with no folder.
+    #[test]
+    fn the_path_bar_steps_run_to_the_displayed_photos_folder() {
+        let mut core = test_core();
+        core.native_tree = true;
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from("/A/B/C/one.jpg")]));
+        core.playlist = Playlist::new(1, 0).with_cursor(0);
+        core.displayed_item = Some(0);
+        let steps = core.breadcrumb_crumbs();
+        let names: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["/", "A", "B", "C"]);
+        assert_eq!(steps[2].path, PathBuf::from("/A/B"));
+        let opens: Vec<bool> = steps.iter().map(|s| s.opens).collect();
+        assert_eq!(opens, [false, false, true, false]);
+        assert!(steps
+            .iter()
+            .all(|s| s.kind == crate::fs_tree::CrumbKind::Folder));
+        core.displayed_item = None;
+        assert!(core.breadcrumb_crumbs().is_empty());
     }
 }

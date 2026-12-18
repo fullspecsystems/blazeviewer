@@ -20,6 +20,7 @@
 
 use egui::{Color32, FontFamily, FontId, Margin, Rounding, Stroke, TextStyle};
 
+pub mod breadcrumb;
 pub mod icon;
 
 // ── Accent color (brand-first, with an OS/custom override) ───────────────────

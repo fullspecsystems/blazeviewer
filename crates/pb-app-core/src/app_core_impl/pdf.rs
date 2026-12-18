@@ -395,6 +395,13 @@ mod tests {
         c.displayed_item = Some(1);
         assert!(!c.tree_is_fs(), "the Folders pane keeps its up row");
         assert_eq!(c.breadcrumb_path().as_ref(), Some(&path));
+        // The Windows bar's steps end at the document, which doesn't open; its folder does.
+        let steps = c.breadcrumb_crumbs();
+        let (doc, folder) = (&steps[steps.len() - 1], &steps[steps.len() - 2]);
+        assert_eq!(doc.kind, crate::fs_tree::CrumbKind::Document);
+        assert!(!doc.opens);
+        assert_eq!(folder.path, path.parent().unwrap());
+        assert!(folder.opens);
         c.effects.clear();
         c.open_breadcrumb(path.parent().unwrap().to_owned());
         let (_, cursor) = queued_folder_scan(&c);
@@ -628,6 +635,12 @@ mod tests {
             Some(inside.clone()),
             "the path bar runs through it"
         );
+        // The Windows bar marks the archive and the document, and the folder inside opens.
+        let steps = c.breadcrumb_crumbs();
+        let kind = |p: &Path| steps.iter().find(|s| s.path == p).map(|s| s.kind);
+        assert_eq!(kind(&zip), Some(crate::fs_tree::CrumbKind::Archive));
+        assert_eq!(kind(&inside), Some(crate::fs_tree::CrumbKind::Document));
+        assert!(steps.iter().any(|s| s.path == zip.join("docs") && s.opens));
         // A page is part of an open document, not one to open again.
         show_entry(&mut c, "pages.pdf");
         assert_eq!(c.play_hint_kind(), 0);

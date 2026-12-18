@@ -1718,10 +1718,11 @@
         "id": 185,
         "title": "Windows: the Thumbnails path bar (parity with #129)",
         "description": "The Mac Thumbnails panel has a Finder-style path bar (task #129, plan .taskmaster/plans/129-thumbnails-folder-breadcrumb.md): the current item's folder, live while blazing, and one click up to any ancestor. Windows never got it: the #129 plan scoped winit/egui parity out of v1 as cross-platform debt, and nothing tracked it afterwards. Owner, 2026-12-17: implement it on Windows if it can be done justice. The data and actions are in the core (breadcrumb_path, open_breadcrumb; PDF pages end with the file, and a PDF from an archive runs through the archive since #180), but both are gated on native_tree, the Mac's resident Finder tree; winit uses folder_tree_panel, so open_breadcrumb needs a winit route (open_dir, the PDF and archive cases unchanged) and a per-tick signal that isn't Mac-only. Presentation is a pb-ui component (never hand-rolled in panels_ui.rs): crumbs with folder and document icons, chevrons, right-to-left fit with a leading overflow menu, hover, broad ancestors (drive roots, network shares) shown but not one-click targets, matching the Mac's FolderBreadcrumbModel rules. Add it to the gallery and verify on the 7680-wide display and over RDP.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [],
+        "details": " 2026-12-17 (Ember): built — fs_tree::crumbs/crumb_opens + AppCore::breadcrumb_crumbs (core), pb_ui::breadcrumb (component, gallery, --settings-shot --tab=pathbar), panels_ui::path_bar + PanelAction::OpenBreadcrumb (shell). Awaiting the owner's hand check: clicks, the overflow list, a share, a PDF's pages, the wide display. See the #129 plan's Handoff."
       },
       {
         "id": 186,
@@ -1760,7 +1761,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-17T23:18:40.000Z",
+      "lastModified": "2026-12-18T03:25:05.000Z",
       "taskCount": 55,
       "completedCount": 5,
       "tags": [

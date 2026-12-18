@@ -247,6 +247,29 @@ invalid UTF-8 can't round-trip through this string action (rare on macOS, but re
 implementation. Keep broad roots and the current item inert. Include deep paths,
 overflow, drive and UNC roots, and live folder changes with only Thumbnails open.
 
+**Built on Windows (Ember on Gremlin, 2026-12-17).** The winit shell already ran the shared tree
+(`native_tree: true`), so the core's `breadcrumb_path`, the per-tick snapshot and
+`open_breadcrumb` already served it; only the steps and the presentation were owed.
+- Core: `fs_tree::crumbs` and `fs_tree::crumb_opens`, pure and lexical, so a step's path is the
+  deck's own path cut short and compares equal to it (a `..` stays in the paths and only takes a
+  step off the bar). Drive roots (`C:`), shares (`\\server\share`), `/` and the Mac's broad Unix
+  folders are shown but inert; everything deeper opens, as on the Mac. `AppCore::breadcrumb_crumbs`
+  marks the document and the archive a PDF came from.
+- `pb_ui::breadcrumb`: laid out from the end with a leading « overflow list (nearest first, inert
+  steps dimmed), the current step in the accent and shortened in the middle if it must, the way
+  back kept in view for a document, hover and press pills, tooltips, accesskit labels. In the
+  gallery, and `blazeviewer --settings-shot out.png --tab=pathbar [--light]` renders it headlessly.
+- `panels_ui::path_bar` mounts it under the Thumbnails header; a click is
+  `PanelAction::OpenBreadcrumb` → `AppCore::open_breadcrumb`, the Mac bar's entry.
+
+Verified: unit tests for the steps (drive, share, `\\?\` prefix, drive-relative, `..`, Unix
+roots), the fit, and clicks driven through the component with real pointer events (the pointer
+rests past the tooltip delay first); the two PDF breadcrumb tests extended with the steps; the
+headless shot in both themes; in the release app, the bar over a nested folder with only the
+Thumbnails tab open (« › 2024 › Banff › day one). Not verified: a click in the app (posted
+clicks don't reach egui, and the owner's pointer is off limits), the overflow list opened in the
+app, a network share, a PDF's pages and the 7680-wide display. Owner hand check.
+
 **Mac reference checked by Rowan** with the changes in `1901a4d6`. The six
 PbBreadcrumb tests pass. An isolated AppKit test exercised the model and
 the same action as clicking a crumb. A PDF on disk ended the path at the
