@@ -3492,8 +3492,14 @@ impl App {
                         win.display_handle().map(|d| d.as_raw()),
                         Ok(RawDisplayHandle::Wayland(_))
                     ) {
-                        overlay.set_clipboard_text(text);
-                        self.core.show_toast(&toast);
+                        if clipboard::write_wayland_text(win.has_focus(), || {
+                            overlay.set_clipboard_text(text);
+                        }) {
+                            self.core.show_toast(&toast);
+                        } else {
+                            self.core
+                                .show_toast("Copy failed. Return to Blaze and try again.");
+                        }
                         return;
                     }
                 }
@@ -4060,6 +4066,9 @@ impl ApplicationHandler for App {
         // origin now so PDF hits match the page before the first resize.
         self.core.set_content_top_inset(self.chrome_inset_px());
         renderer.set_content_top_inset(self.core.content_top_inset);
+        // The inset setter only stores the height. Refit the initial quad below
+        // the bars with the user's saved scale mode before the window appears.
+        renderer.set_view(self.core.view);
 
         // Present the first frame WHILE HIDDEN, then reveal — no white startup gap.
         let _ = renderer.render();

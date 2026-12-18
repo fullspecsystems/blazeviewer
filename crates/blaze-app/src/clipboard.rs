@@ -206,8 +206,28 @@ mod win {
     }
 }
 
+/// The Wayland clipboard silently discards requests after focus leaves the
+/// window. An asynchronous copy can finish after the user switches apps.
+#[cfg(target_os = "linux")]
+pub fn write_wayland_text(focused: bool, write: impl FnOnce()) -> bool {
+    if focused {
+        write();
+    }
+    focused
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wayland_copy_requires_keyboard_focus() {
+        let mut writes = 0;
+        assert!(!super::write_wayland_text(false, || writes += 1));
+        assert_eq!(writes, 0);
+        assert!(super::write_wayland_text(true, || writes += 1));
+        assert_eq!(writes, 1);
+    }
+
     use blaze_decode::{ColorTransform, DecodedImage, PixelFormat};
     use blaze_render::Rotation;
     // The pure pixel transforms now live in blaze-app-core::engine (NS0 5.5 / Phase B); their

@@ -487,6 +487,8 @@ unsafe impl Send for Job {}
 
 struct Running {
     child: Option<Child>,
+    #[cfg(target_os = "linux")]
+    reap: SyncSender<Child>,
     /// Absent while a request is being written on the writer thread.
     stdin: Option<ChildStdin>,
     responses: Receiver<io::Result<Response>>,
@@ -497,22 +499,31 @@ struct Running {
     _job: Job,
 }
 
+/// The stdout reader already has a worker. Give it the killed child to wait on
+/// instead of trying to start one more thread during shutdown. The single slot
+/// is empty until this one send. A failed reader spawn drops the receiver,
+/// so the worker setting up the helper must reap the child itself.
+#[cfg(target_os = "linux")]
+fn kill_and_reap(mut child: Child, reap: &SyncSender<Child>) {
+    let _ = child.kill();
+    if let Err(mpsc::SendError(mut child)) = reap.send(child) {
+        let _ = child.wait();
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         // Ended, not waited for: a wait could block whoever drops it (the event loop at teardown).
         // Closing the job's handle ends it too.
-        let Some(mut child) = self.child.take() else {
+        let Some(child) = self.child.take() else {
             return;
         };
-        let _ = child.kill();
         #[cfg(target_os = "linux")]
-        if matches!(child.try_wait(), Ok(None)) {
-            // Reap on a worker. A blocking wait on the event loop would stall navigation.
-            let _ = std::thread::Builder::new()
-                .name("pdf-reap".into())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
+        kill_and_reap(child, &self.reap);
+        #[cfg(windows)]
+        {
+            let mut child = child;
+            let _ = child.kill();
         }
     }
 }
@@ -568,11 +579,28 @@ impl Helper {
             let _ = child.kill();
             return Err(bad("the helper couldn't be contained"));
         };
-        let stdin = child.stdin.take().ok_or_else(|| bad("no stdin"))?;
-        let stdout = child.stdout.take().ok_or_else(|| bad("no stdout"))?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(bad("no helper pipes"));
+        };
         // Bounded: a helper that answers more than it is asked blocks on its own pipe, and is
         // ended by the deadline, rather than filling this side's memory.
         let (tx, responses): (SyncSender<_>, _) = mpsc::sync_channel(2);
+        #[cfg(target_os = "linux")]
+        let (reap, stopped) = mpsc::sync_channel::<Child>(1);
+        // Own the child before the fallible thread spawn.
+        let running = Running {
+            child: Some(child),
+            #[cfg(target_os = "linux")]
+            reap,
+            stdin: Some(stdin),
+            responses,
+            document: Weak::new(),
+            next_id: 0,
+            #[cfg(windows)]
+            _job: job,
+        };
         std::thread::Builder::new()
             .name("pdf-text-helper".into())
             .spawn(move || {
@@ -581,19 +609,16 @@ impl Helper {
                     let r = read_response(&mut stdout);
                     let end = r.is_err();
                     if tx.send(r).is_err() || end {
-                        return;
+                        break;
                     }
                 }
+                drop(tx);
+                #[cfg(target_os = "linux")]
+                if let Ok(mut child) = stopped.recv() {
+                    let _ = child.wait();
+                }
             })?;
-        self.running = Some(Running {
-            child: Some(child),
-            stdin: Some(stdin),
-            responses,
-            document: Weak::new(),
-            next_id: 0,
-            #[cfg(windows)]
-            _job: job,
-        });
+        self.running = Some(running);
         self.started += 1;
         Ok(t.elapsed())
     }
@@ -792,6 +817,26 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn helper_is_reaped_even_when_the_reader_cannot_start() {
+        // A failed thread spawn drops the closure and its receiver.
+        let (tx, rx) = mpsc::sync_channel(1);
+        drop(rx);
+        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        kill_and_reap(child, &tx);
+        // SAFETY: only query this test's child and ignore its exit status.
+        assert_eq!(
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+    }
 
     fn layer() -> PageText {
         PageText {

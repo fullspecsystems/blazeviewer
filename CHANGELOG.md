@@ -9,9 +9,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
-- **View PDFs in the Linux AppImage.** Press `P` to browse pages and thumbnails, even
-  inside archives. Drag over text and press Ctrl+C to copy it, or press `T` to see
-  the page’s text. Alt+Up returns to the containing folder.
+- **View PDFs in the Linux AppImage.** Press `P` on a multi-page PDF to browse pages
+  and thumbnails, even inside archives. Saved form fields are visible on the page.
+  Drag over text and press Ctrl+C to copy it, or press `T` to see the page’s text.
+  Alt+Up returns to the containing folder.
 - **A path bar in the Thumbnails panel on Windows**, as on the Mac. It shows where the current
   photo is, from its drive or network share down, and updates as you move through photos. Click
   a folder above to open it. Folders that don't fit are listed under the « button. For a PDF's
@@ -21,7 +22,7 @@ with any pre-release suffix carried only by the tag.
   right-click and choose Copy Text. Alt-drag pans over text. The Text tab shows the page's own
   text above the text found in the image. A page's text is read only once you move the pointer
   over it, so flipping through documents stays as fast as before. The text is read in a separate
-  process, so a damaged or malicious PDF can't close the viewer.
+  process, so the viewer stays open if text extraction crashes.
 - **Open PDFs inside archives.** Press `P` on a PDF in a ZIP, 7z, RAR or tar archive to page
   through it. Return to the archive with `⌘↑` on Mac or `Alt+↑` on Windows. A locked PDF asks
   for its password, and one you've already used before you quit unlocks it for you.
@@ -29,8 +30,12 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
+  If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter
-  to select text. Option-drag still pans, even over text.
+  to select text. Selections no longer jump to a nearby line at the start of a
+  drag on a tall page. Option-drag still pans, even over text.
+- On Windows and Linux, opening a photo with the toolbar visible no longer briefly
+  hides the top of the photo under the toolbar.
 - **Canceling a password check.** Cancel while an archive's password is being checked now
   stops opening it. On Windows, Esc in the main window does the same.
 - **Unlocking a large ZIP no longer freezes the window** while its password is checked.

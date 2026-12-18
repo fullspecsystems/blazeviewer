@@ -1,8 +1,6 @@
 //! Build script for `blaze-decode`.
 //!
-//! Handles the two optional native decode backends **independently** (a build may
-//! enable either, both, or neither — task #76 restructured this from the old
-//! libheif-only early-return so a dav1d-only build isn't silently skipped):
+//! Builds each optional native decode backend independently.
 //!
 //!   * **`libheif`** (HEVC/HEIC) — points the linker at libheif + libde265 and
 //!     emits the `heic_libheif` cfg. Windows links the vcpkg static libs
@@ -15,10 +13,11 @@
 //!     by hand — and emits the `av1_dav1d` cfg. A no-op on other targets, so the
 //!     feature is safe in a workspace-wide build.
 //!
-//! When both features are off this script only registers the cfgs and the crate
-//! stays pure-Rust with zero native build risk (ADR-015). Both backends branch on
-//! the **target** OS/arch (not the host — a build script runs on the host, so we
-//! read `CARGO_CFG_TARGET_*`, which is correct under cross-compilation).
+//!   * **`linux-pdf`** — use the pinned PDFium headers for the form callbacks.
+//!
+//! When these features are off this script only registers the cfgs and the crate
+//! stays pure Rust (ADR-015). Each backend uses the target OS and architecture
+//! from `CARGO_CFG_TARGET_*` so cross-compilation works.
 
 fn main() {
     // Register the cfgs we may set, so `#[cfg(heic_libheif)]` / `#[cfg(av1_dav1d)]`
@@ -27,6 +26,20 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(av1_dav1d)");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+
+    if target_os == "linux" && std::env::var_os("CARGO_FEATURE_LINUX_PDF").is_some() {
+        println!("cargo:rerun-if-env-changed=PDFIUM_ROOT");
+        println!("cargo:rerun-if-changed=csrc/pdfium_forms.c");
+        let mut build = cc::Build::new();
+        if let Some(root) = std::env::var_os("PDFIUM_ROOT") {
+            build.include(std::path::PathBuf::from(root).join("include"));
+        }
+        // The static renderer supplies no-op callbacks with PDFium's signatures.
+        build
+            .flag_if_supported("-Wno-unused-parameter")
+            .file("csrc/pdfium_forms.c")
+            .compile("blaze_pdf_forms");
+    }
 
     // Cargo sets CARGO_FEATURE_<NAME> iff that feature is active for this build.
     if std::env::var_os("CARGO_FEATURE_LIBHEIF").is_some() {

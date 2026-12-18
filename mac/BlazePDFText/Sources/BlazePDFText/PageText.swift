@@ -52,20 +52,15 @@ public struct PageText: Sendable {
         // Match blaze_app_core::pdf_text::PRESS_REACH. Keep the radius in screen
         // points as the page zooms, and only visit bands within that radius.
         let radius = 8 * max(1, backingScale)
-        let t = placement.transform
-        let width = hypot(t.a, t.b)
-        let height = hypot(t.c, t.d)
-        let dy = radius / height
-        guard p.y >= -dy, p.y <= 1 + dy, p.x >= -radius / width, p.x <= 1 + radius / width
+        let size = placement.pageSize
+        let dy = radius / size.height
+        guard p.y >= -dy, p.y <= 1 + dy, p.x >= -radius / size.width, p.x <= 1 + radius / size.width
         else { return nil }
         var best = CGFloat.infinity
         var nearest: Int?
         for band in Self.band(p.y - dy)...Self.band(p.y + dy) {
             for i in rows[band] {
-                let r = boxes[i]
-                let x = max(0, r.minX - p.x, p.x - r.maxX) * width
-                let y = max(0, r.minY - p.y, p.y - r.maxY) * height
-                let distance = x * x + y * y
+                let distance = distanceSquared(p, to: boxes[i], size: size)
                 if distance <= radius * radius && distance < best {
                     best = distance
                     nearest = i
@@ -75,15 +70,23 @@ public struct PageText: Sendable {
         return nearest
     }
 
+    // Measure both ends of a selection in canvas pixels. Unit coordinates alone
+    // make vertical gaps on a tall page look smaller than they are.
+    private func distanceSquared(_ p: CGPoint, to r: CGRect, size: CGSize) -> CGFloat {
+        let dx = max(0, r.minX - p.x, p.x - r.maxX) * size.width
+        let dy = max(0, r.minY - p.y, p.y - r.maxY) * size.height
+        return dx * dx + dy * dy
+    }
+
     /// During a drag, allow the end to fall between lines or beyond the page.
-    public func nearest(_ point: CGPoint) -> Int {
-        if let i = hit(point) { return i }
+    public func nearest(_ point: CGPoint, in placement: PagePlacement) -> Int {
+        let p = placement.pagePoint(point)
+        if let i = hit(p) { return i }
+        let size = placement.pageSize
         var best = CGFloat.infinity
         var index = 0
         for (i, r) in boxes.enumerated() where !r.isNull {
-            let dx = max(0, r.minX - point.x, point.x - r.maxX)
-            let dy = max(0, r.minY - point.y, point.y - r.maxY)
-            let distance = dx * dx + dy * dy
+            let distance = distanceSquared(p, to: r, size: size)
             if distance < best {
                 best = distance
                 index = i
@@ -131,6 +134,10 @@ public struct PagePlacement: Equatable, Sendable {
     }
 
     public func pagePoint(_ point: CGPoint) -> CGPoint { point.applying(transform.inverted()) }
+
+    fileprivate var pageSize: CGSize {
+        CGSize(width: hypot(transform.a, transform.b), height: hypot(transform.c, transform.d))
+    }
 }
 
 /// Page changes normally wait for navigation to settle. Only opening the Text

@@ -22,9 +22,10 @@ setup_blaze_pdfium() {
         fi
         mv "$tmp" "$archive" || return 1
     fi
-    PDFIUM_ROOT="$cache/$version-$arch"
+    export PDFIUM_ROOT="$cache/$version-$arch"
     # Extract flat paths. Nested tar extraction needs openat2, missing under Rosetta.
-    mkdir -p "$PDFIUM_ROOT/lib" "$PDFIUM_ROOT/licenses" || return 1
+    mkdir -p "$PDFIUM_ROOT/lib" "$PDFIUM_ROOT/licenses" "$PDFIUM_ROOT/include" || return 1
+    tar -xzf "$archive" --strip-components=1 -C "$PDFIUM_ROOT/include" include/fpdfview.h include/fpdf_formfill.h || return 1
     tar -xzf "$archive" -C "$PDFIUM_ROOT" LICENSE || return 1
     tar -xzf "$archive" --strip-components=1 -C "$PDFIUM_ROOT/lib" lib/libpdfium.so || return 1
     tar -xzf "$archive" --strip-components=1 -C "$PDFIUM_ROOT/licenses" licenses || return 1

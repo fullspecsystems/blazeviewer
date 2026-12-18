@@ -132,7 +132,7 @@ final class PDFTextInteraction {
 
     func drag(to point: CGPoint, model: CoreModel) {
         guard dragging, let layout, let place = placement(model) else { return }
-        let end = layout.nearest(place.pagePoint(point))
+        let end = layout.nearest(point, in: place)
         guard selection?.end != end else { return }
         selection = (anchor, end)
         lastPlacement = nil

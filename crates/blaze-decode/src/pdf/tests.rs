@@ -125,7 +125,7 @@ mod native {
             "<< /Title (Test) /Author (A) /CreationDate (D:20260101120000Z) >>".into(),
             "<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>".into(),
             "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Test) /V (Filled) /Rect [70 30 90 40] /AP << /N 8 0 R >> >>".into(),
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 10] /Length 24 >>\nstream\n0 1 0 rg 0 0 20 10 re f\nendstream".into(),
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 10] /Length 24 >>\nstream\n0 0 1 rg 0 0 20 10 re f\nendstream".into(),
             "<< /Type /Annot /Subtype /Stamp /Rect [70 50 90 60] /AP << /N 8 0 R >> >>".into(),
             "<< /Title (Here) /Parent 6 0 R /Dest [3 0 R /Fit] >>".into(),
         ] {
@@ -420,7 +420,36 @@ fn document_metadata_and_annotation_appearances() {
     let img = doc.decode(0, Some(points)).unwrap();
     for (name, row) in [("stamp", 25), ("filled widget", 45)] {
         let i = 4 * (row * 100 + 70);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            &img.pixels[i..i + 4],
+            &[0, 0, 255, 255],
+            "{name} appearance"
+        );
+        #[cfg(not(target_os = "linux"))]
         eprintln!("{name} appearance pixel {:?}", &img.pixels[i..i + 4]);
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "linux-pdf"))]
+#[test]
+fn form_appearance_follows_the_cropped_page_into_a_zoomed_tile() {
+    for (rotation, x, y) in [
+        (0, 0.7, 0.75),
+        (90, 0.25, 0.7),
+        (180, 0.3, 0.25),
+        (270, 0.75, 0.3),
+    ] {
+        let v = crate::VectorPicture::open("form.pdf", &native::fixture(rotation)).unwrap();
+        let tile = v
+            .render_region((400, 400), [x - 0.2, y - 0.2, x + 0.2, y + 0.2], (160, 100))
+            .unwrap();
+        let center = 4 * (50 * 160 + 80);
+        assert_eq!(
+            &tile.pixels[center..center + 4],
+            &[0, 0, 255, 255],
+            "rotation {rotation}"
+        );
     }
 }
 

@@ -24,9 +24,9 @@ final class PageTextTests: XCTestCase {
     }
 
     // Draw an actual two-page PDF with a nonzero crop origin. All test bytes stay in RAM.
-    private func document() throws -> PDFDocument {
+    private func document(tall: Bool = false) throws -> PDFDocument {
         let bytes = NSMutableData()
-        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        var box = CGRect(x: 0, y: 0, width: 300, height: tall ? 1200 : 400)
         let ctx = try XCTUnwrap(CGContext(consumer: CGDataConsumer(data: bytes)!, mediaBox: &box, nil))
         for words in ["", "Hello world"] {
             ctx.beginPDFPage(nil)
@@ -34,6 +34,10 @@ final class PageTextTests: XCTestCase {
                 string: words, attributes: [.font: NSFont.systemFont(ofSize: 18)]))
             ctx.textPosition = CGPoint(x: 60, y: 300)
             CTLineDraw(line, ctx)
+            if tall && !words.isEmpty {
+                ctx.textPosition = CGPoint(x: 110, y: 282)
+                CTLineDraw(line, ctx)
+            }
             ctx.endPDFPage()
         }
         ctx.closePDF()
@@ -52,7 +56,8 @@ final class PageTextTests: XCTestCase {
         XCTAssertEqual(layout.selection(4, start), "Hello")
         XCTAssertEqual(layout.selection(0, 10), "Hello world")
         XCTAssertEqual(layout.highlights(0, 4).count, 1)
-        XCTAssertEqual(layout.nearest(CGPoint(x: 1, y: 0.25)), 10)
+        let view = PagePlacement(rect: CGRect(x: 0, y: 0, width: 300, height: 400), turns: 0)
+        XCTAssertEqual(layout.nearest(CGPoint(x: 300, y: 100), in: view), 10)
     }
 
     func testPressNearTextFollowsScreenPointsAtEveryRotationAndScale() throws {
@@ -92,7 +97,24 @@ final class PageTextTests: XCTestCase {
         XCTAssertEqual(layout.hit(above, in: view, backingScale: 1), 10)
         let past = CGPoint(x: last.maxX + 20, y: last.midY)
         XCTAssertNil(layout.hit(past, in: view, backingScale: 1))
-        XCTAssertEqual(layout.nearest(view.pagePoint(past)), 10, "drag ends can stray farther")
+        XCTAssertEqual(layout.nearest(past, in: view), 10, "drag ends can stray farther")
+    }
+
+    func testDragKeepsThePressedLineInTheGapOnATallPage() throws {
+        let layout = try XCTUnwrap(PageText(document: document(tall: true), page: 1))
+        let last = try XCTUnwrap(layout.highlights(10, 10).first)
+        let next = try XCTUnwrap(layout.highlights(11, layout.text.utf16.count - 1).last)
+        // Four points from the end of the first line, six above the next one.
+        let gap = CGPoint(x: last.maxX + 4.0 / 300, y: next.minY - 6.0 / 1200)
+        XCTAssertTrue((last.minY...last.maxY).contains(gap.y))
+        for turn in 0..<4 {
+            let rect = CGRect(x: -60, y: 90, width: turn % 2 == 0 ? 300 : 1200,
+                              height: turn % 2 == 0 ? 1200 : 300)
+            let view = PagePlacement(rect: rect, turns: turn)
+            let point = gap.applying(view.transform)
+            XCTAssertEqual(layout.hit(point, in: view, backingScale: 1), 10)
+            XCTAssertEqual(layout.nearest(point, in: view), 10)
+        }
     }
 
     func testCroppedRotatedPageAndViewerRotationRoundTrip() throws {

@@ -1,4 +1,4 @@
-//! Linux AppImage renderer. Only this module calls PDFium (public/fpdfview.h).
+//! Linux AppImage renderer. This module and its form callback shim call PDFium.
 //! PDFium requires serialization even across unrelated documents. Take the gate
 //! only for its calls, never while waiting for I/O, parsing metadata or between
 //! redraws of a cached vector picture.
@@ -31,6 +31,16 @@ unsafe extern "C" {
         stride: c_int,
     ) -> Handle;
     fn FPDFBitmap_Destroy(bitmap: Handle);
+    fn blaze_pdf_draw_widgets(
+        doc: Handle,
+        page: Handle,
+        index: c_int,
+        bitmap: Handle,
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+    );
     fn FPDF_RenderPageBitmapWithMatrix(
         bitmap: Handle,
         page: Handle,
@@ -149,7 +159,7 @@ impl PdfDoc for Native {
     fn draw(
         &self,
         index: u32,
-        _: Geometry,
+        geometry: Geometry,
         src: Rect,
         (w, h): (u32, u32),
     ) -> Result<(Vec<u8>, ColorTransform), PdfError> {
@@ -182,6 +192,22 @@ impl PdfDoc for Native {
                 &clip,
                 FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER,
             );
+            // FPDF_ANNOT omits widgets. FFLDraw takes an integer destination
+            // for the whole page, including the part outside a zoomed tile.
+            let (pw, ph) = geometry.size();
+            let (width, height) = ((pw * sx).round(), (ph * sy).round());
+            if width <= i32::MAX as f64 && height <= i32::MAX as f64 {
+                blaze_pdf_draw_widgets(
+                    self.doc,
+                    page.handle,
+                    index as i32,
+                    bitmap,
+                    matrix[4].round() as i32,
+                    matrix[5].round() as i32,
+                    width as i32,
+                    height as i32,
+                );
+            }
             FPDFBitmap_Destroy(bitmap);
         }
         Ok((pixels, ColorTransform::srgb()))

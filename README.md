@@ -8,7 +8,7 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - Everything is controlled with customizable keyboard shortcuts
 - Virtually all modern image and video formats just work — even Apple Live Photos and HEIC files
 - During videos and slideshows, the pointer hides after three seconds over the picture. Move it to bring it back. In Settings → General → Hide idle pointer, choose **Always** to include ordinary browsing or **Never** to keep the pointer visible.
-- On Mac, Windows and the Linux AppImage, PDFs appear alongside photos. Press `P` to browse pages with thumbnails, then use Previous Folder or Parent Folder to return to the file.
+- On Mac, Windows and the Linux AppImage, PDFs appear alongside photos. A single page is already in view. On a multi-page PDF, press `P` to browse pages with thumbnails, then use Previous Folder or Parent Folder to return to the file.
 - Drag across PDF text and press `⌘C` on Mac or `Ctrl+C` on Windows and Linux. Drag elsewhere to pan, or hold Option on Mac or Alt on Windows and Linux to pan over text. Press `T` for the page’s original text.
 - On Mac and Windows, you can also right-click a selection and choose **Copy Text**, and the Text tab recognizes text in images. On every platform, the Text tab reads QR codes.
 - You can browse nested folders or archives (zip/7z/tar/rar) without extracting them. Encrypted archives are supported.
