@@ -199,12 +199,20 @@ if [[ "$STATIC_CORE" == "1" ]]; then
 else
 	SWIFT_PRODUCT_ARGS=""
 fi
-swift build --package-path mac -c "$PROFILE" $SWIFT_PRODUCT_ARGS 2>&1 |
+# Swift Build can record 14.0 as both deployment target and linked SDK.
+# That makes Image I/O use legacy HDR scaling in the host even though the
+# Rust decoder tests link against the current SDK (scripts/hdr, task #146).
+MAC_SDK="$(xcrun --sdk macosx --show-sdk-version)"
+swift build --package-path mac -c "$PROFILE" $SWIFT_PRODUCT_ARGS \
+	-Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$MAC_SDK" 2>&1 |
 	{ grep -v "^ld: warning: building for macOS-.*but linking with dylib '/opt/homebrew/" || true; }
 [[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "error: swift build failed" >&2; exit 1; }
 BIN_DIR="$(swift build --package-path mac -c "$PROFILE" --show-bin-path)"
 BIN="$BIN_DIR/BlazeViewerMac"
 [[ -x "$BIN" ]] || { echo "error: $BIN not found" >&2; exit 1; }
+HOST_VERSIONS="$(otool -l "$BIN" | awk '/^ *minos / {min=$2} /^ *sdk / {print min, $2}')"
+[[ "$HOST_VERSIONS" == "14.0 $MAC_SDK" ]] ||
+	{ echo "error: expected host minimum 14.0 and SDK $MAC_SDK, got $HOST_VERSIONS" >&2; exit 1; }
 if [[ "$STATIC_CORE" != "1" ]]; then
 	[[ -x "$BIN_DIR/BlazeQuickLook" ]] || { echo "error: $BIN_DIR/BlazeQuickLook not found" >&2; exit 1; }
 fi
