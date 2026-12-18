@@ -22,10 +22,10 @@ use windows::Win32::Media::MediaFoundation::{
     IMF2DBuffer2, IMFAttributes, IMFDXGIDeviceManager, IMFSample, IMFSourceReader,
     MF2DBuffer_LockFlags_Read, MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType,
     MFCreateSourceReaderFromByteStream, MFCreateSourceReaderFromURL, MFMediaType_Video,
-    MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoTransFunc_2084, MFVideoTransFunc_HLG,
-    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
-    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX,
-    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoTransFunc_2084,
+    MFVideoTransFunc_HLG, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+    MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_VIDEO_PROFILE,
+    MF_MT_YUV_MATRIX, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
     MF_SOURCE_READER_D3D_MANAGER, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM,
 };
@@ -210,6 +210,9 @@ pub(crate) struct NativeColor {
     pub transfer: VideoTransfer,
     /// CICP colour-primaries code (1 = BT.709, 9 = BT.2020, …) for `ColorTransform`.
     pub primaries: u8,
+    /// Known 8-bit (HEVC Main). Asking MF for P010 from an 8-bit HDR stream returns
+    /// frames with an empty chroma plane, green on screen, so those decode as NV12.
+    pub eight_bit: bool,
 }
 
 pub(crate) unsafe fn native_color(reader: &IMFSourceReader, height: u32) -> NativeColor {
@@ -220,6 +223,7 @@ pub(crate) unsafe fn native_color(reader: &IMFSourceReader, height: u32) -> Nati
             full_range: false,
             transfer: VideoTransfer::SrgbLike,
             primaries: 1,
+            eight_bit: false,
         };
     };
     let yuv_matrix = match native.GetUINT32(&MF_MT_YUV_MATRIX) {
@@ -235,11 +239,18 @@ pub(crate) unsafe fn native_color(reader: &IMFSourceReader, height: u32) -> Nati
         _ => VideoTransfer::SrgbLike,
     };
     let primaries = mf_primaries_to_cicp(native.GetUINT32(&MF_MT_VIDEO_PRIMARIES).unwrap_or(0));
+    // HEVC Main (profile 1) is 8-bit. Main 10 is 2; other codecs report profiles that
+    // don't say, so they keep the P010 path.
+    let eight_bit = native
+        .GetGUID(&MF_MT_SUBTYPE)
+        .is_ok_and(|s| s == MFVideoFormat_HEVC)
+        && native.GetUINT32(&MF_MT_VIDEO_PROFILE) == Ok(1);
     NativeColor {
         yuv_matrix,
         full_range,
         transfer,
         primaries,
+        eight_bit,
     }
 }
 

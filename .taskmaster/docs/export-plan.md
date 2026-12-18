@@ -1313,6 +1313,61 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-18 · #146 on the physical HDR desktop (Windows x64)
+
+**Setup.** Gremlin, RTX 5090, Samsung Odyssey G95NC (57", 7680 × 2160) with Windows
+HDR on: DXGI reports HDR10 (color space 12), 10-bit, P3-class primaries, 1,000 nits
+peak and 400 full-frame. Windows' SDR content brightness for that display is 240
+nits (`DisplayConfigGetDeviceInfo` SDR white level 3000). The monitor's HDR tone
+mapping was left on the owner's setting. The two small side displays are SDR.
+
+**Before any change, release build `5aa3d897` (`build-windows.ps1 -Release`).**
+- Decoder audit: matches Rowan's ARM64 run. HDR PNG 1.00×. WIC PQ AVIF and HEIC
+  2.52–2.55×, HLG 25.2–32.6×. Both Media Foundation posters RGBA8.
+- Window check (WGC, FP16): `pq.png` and `hlg.png` pass. Every AVIF and HEIC
+  fails by exactly its decoder error. Both MP4 posters fail: PQ is SDR and
+  tinted, gray patches at R/G/B ≈ 0.96/0.63/0.83, clipping at 2.5; HLG is
+  near black. Playback was unmeasurable: "card not found" for PQ and an
+  unreadable counter for HLG. The owner saw the window turn green with pink
+  flashes.
+
+**Cause of the green.** Both committed clips are 8-bit HEVC Main (`yuv420p`)
+despite `motion.sh` asking for 10-bit (`ffprobe`), probably an 8-bit-only x265
+in the build that made them. Blaze asked Media Foundation for P010 from them,
+and MF's conversion returns the frame with an all-zero chroma plane, except
+for the odd frame. Logged in the sample: single buffer, exact length, Y valid,
+UV zero. Real HDR10 is 10-bit: the same cards re-encoded as Main 10 here played
+neutral before any change. 0.8.0 has this.
+
+**Fixes in the commit that adds this entry.**
+- `wic.rs` `to_reference_white`: WIC's HEIF/AVIF decoder outputs half-float
+  scRGB (1.0 = 80 nits) with the transfer already applied. An integer format
+  only clips it, so there's no raw signal to take. PQ is scaled by 80/203. HLG
+  comes back as 10,000 nits × Ys^1.1. It is undone per pixel from luminance,
+  which keeps hue, and the BT.2100 1,000-nit OOTF applied. Audit afterwards:
+  every PQ and HLG patch in both formats within 1%. The stills test's Windows
+  `ignore` is gone, so it runs by default.
+- `mf_hw.rs` / `mf_video_producer.rs`: an HDR stream known to be 8-bit (HEVC
+  profile 1, from `MF_MT_VIDEO_PROFILE`) decodes as NV12, which the shader takes
+  with the same PQ/HLG color info as P010. Other codecs keep P010. Measured with
+  WGC during playback: 8-bit PQ and HLG now match their 10-bit versions (window
+  means 0.893 and 0.397, neutral). Before, the means had negative red and blue.
+- `motion.sh` passes `-pix_fmt yuv420p10le`, so a regenerated clip is 10-bit or
+  the encode fails. The committed clips are unchanged and now exercise the 8-bit
+  path.
+
+**Still open, next.**
+- *Posters.* MF posters are RGB32: PQ is tinted SDR and HLG near black. They
+  need the chosen frame read again as P010/NV12 and converted to scRGB.
+- *Reference white on Windows.* The renderer scales SDR content to an assumed
+  200-nit white (`display.rs`; this desktop is at 240). HDR content is
+  multiplied by 1.0, so its 203-nit reference white lands at scRGB 1.0, which
+  is 80 nits. HDR pictures therefore sit about 3× darker than SDR ones. The
+  Mac instead puts reference white at SDR white and rolls highlights off toward
+  the panel's headroom. The window check accepts the 80-nit placement on
+  Windows, because `capture.cpp` outputs raw scRGB and `measure.rs` compares
+  it with nits/203. Fixing this means changing the check too.
+
 ### 2026-12-18 · #146 · Capture the actual viewer window
 
 Run [the HDR window checks](../../scripts/hdr/README.md) alongside the decoder

@@ -167,7 +167,10 @@ impl MfBackend {
         let want_hw = crate::mf_hw::hw_override().unwrap_or_else(|| {
             crate::mf_hw::pixel_rate_wants_hw(info.width, info.height, info.fps)
         });
-        let use_p010 = is_hdr && options.planar && options.supports_p010;
+        // An 8-bit HDR stream (HEVC Main) decodes as NV12: it is the decoder's own
+        // output, still PQ/HLG-encoded. Converting it to P010 empties the chroma.
+        let hdr_nv12 = is_hdr && nc.eight_bit && options.planar;
+        let use_p010 = is_hdr && !nc.eight_bit && options.planar && options.supports_p010;
 
         // NV12/P010 subsample chroma 2×2 — odd output dims fall back to software.
         let even = |w: u32, h: u32| w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2);
@@ -206,21 +209,33 @@ impl MfBackend {
             None => {
                 // Software path — reuse the probe reader. Prefer P010 for an HDR source
                 // (so it isn't SDR-clamped); fall back to RGB32 if P010 won't negotiate.
-                let p010 = if use_p010 {
+                let planar = if use_p010 || hdr_nv12 {
+                    let negotiate = if use_p010 {
+                        crate::mf_hw::negotiate_p010
+                    } else {
+                        crate::mf_hw::negotiate_nv12
+                    };
+                    let kind = if use_p010 {
+                        OutKind::P010
+                    } else {
+                        OutKind::Nv12
+                    };
                     unsafe {
                         match fitted {
-                            Some(dims) => crate::mf_hw::negotiate_p010(&reader, Some(dims))
-                                .or_else(|_| crate::mf_hw::negotiate_p010(&reader, None)),
-                            None => crate::mf_hw::negotiate_p010(&reader, None),
+                            Some(dims) => {
+                                negotiate(&reader, Some(dims)).or_else(|_| negotiate(&reader, None))
+                            }
+                            None => negotiate(&reader, None),
                         }
                     }
                     .ok()
                     .filter(|&(w, h)| even(w, h))
+                    .map(|(w, h)| (kind, w, h))
                 } else {
                     None
                 };
-                match p010 {
-                    Some((w, h)) => (reader, OutKind::P010, w, h),
+                match planar {
+                    Some((kind, w, h)) => (reader, kind, w, h),
                     None => {
                         let negotiated = unsafe {
                             match fitted {
@@ -246,18 +261,21 @@ impl MfBackend {
         }
         let format = kind.format();
         // The single-application contract, per output kind.
+        // P010: pixels arrive raw (PQ/HLG-encoded BT.2020 10-bit YUV) — the renderer
+        // applies matrix + range + EOTF + primaries in-shader exactly once (mirrors
+        // the FFmpeg planar path's `video_color_info_planar`). An 8-bit HDR stream's
+        // NV12 is just as raw, so it gets the same treatment.
+        let raw_hdr = || VideoColorInfo {
+            transform: crate::ColorTransform::from_cicp(nc.primaries, 8, 0, true),
+            cicp: None,
+            full_range: nc.full_range,
+            yuv_matrix: nc.yuv_matrix,
+            transfer: nc.transfer,
+            peak: HDR_DEFAULT_PEAK,
+        };
         let color = match kind {
-            // P010: pixels arrive raw (PQ/HLG-encoded BT.2020 10-bit YUV) — the renderer
-            // applies matrix + range + EOTF + primaries in-shader exactly once (mirrors
-            // the FFmpeg planar path's `video_color_info_planar`).
-            OutKind::P010 => VideoColorInfo {
-                transform: crate::ColorTransform::from_cicp(nc.primaries, 8, 0, true),
-                cicp: None,
-                full_range: nc.full_range,
-                yuv_matrix: nc.yuv_matrix,
-                transfer: nc.transfer,
-                peak: HDR_DEFAULT_PEAK,
-            },
+            OutKind::P010 => raw_hdr(),
+            OutKind::Nv12 if hdr_nv12 => raw_hdr(),
             // NV12: raw YUV, the renderer applies matrix + range once (SDR).
             OutKind::Nv12 => VideoColorInfo {
                 transform: info.color,

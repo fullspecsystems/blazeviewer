@@ -12,7 +12,7 @@ done
 for spec in pq:smpte2084 hlg:arib-std-b67; do
     IFS=: read -r name trc <<<"$spec"
     ffmpeg -hide_banner -loglevel error -y -loop 1 -framerate 8 -i "$cards/$name-card.png" \
-        -frames:v 256 -vf "$filters" -c:v libx265 \
+        -frames:v 256 -vf "$filters" -c:v libx265 -pix_fmt yuv420p10le \
         -x265-params "log-level=error:crf=4:colorprim=bt2020:transfer=$trc:colormatrix=bt2020nc:range=limited" \
         -color_primaries bt2020 -color_trc "$trc" -colorspace bt2020nc -color_range tv \
         -tag:v hvc1 "$name-motion.mp4"

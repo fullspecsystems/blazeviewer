@@ -243,13 +243,9 @@ fn the_cards_encode_the_intended_brightness() {
 /// macOS (Image I/O → `kCGColorSpaceExtendedLinearSRGB`): measured exactly on scale for
 /// PQ and HLG (2026-11-14) — Apple's extended-linear 1.0 *is* 203 nits, and its HLG uses
 /// the same 1000-nit reference OOTF as `hlg_to_scrgb`. Windows (WIC
-/// `128bppRGBAFloat`) is the open half of #146: scRGB's own convention is 1.0 = 80 nits.
+/// `128bppRGBAFloat`) returns scRGB, where 1.0 is 80 nits, and its own HLG curve:
+/// `wic::to_reference_white` rescales both (#146). Within 1% on x64, 2026-12-18.
 #[cfg(any(target_os = "macos", windows))]
-#[cfg_attr(
-    windows,
-    ignore = "task #146, the Windows half: run with --ignored; if it passes, drop this \
-              attribute, else normalize wic.rs (and record the factor in the plan)"
-)]
 #[test]
 fn hdr_avif_and_heic_stills_decode_on_the_203_nit_scale() {
     for name in STILLS.iter().filter(|n| !n.ends_with(".jxl")) {

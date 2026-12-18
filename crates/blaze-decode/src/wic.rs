@@ -41,9 +41,10 @@ impl ImageDecoder for WicDecoder {
         // **scRGB-linear** (linear, BT.709 primaries, extended range) — and carry it
         // as fp16 so the renderer can present real HDR to an scRGB swapchain (or
         // tone-map for SDR displays).
-        if colr_transfer(req.bytes).is_some_and(is_hdr_transfer) {
-            let (floats, w, h) = unsafe { wic_decode_hdr(req.bytes) }
+        if let Some(transfer) = colr_transfer(req.bytes).filter(|&t| is_hdr_transfer(t)) {
+            let (mut floats, w, h) = unsafe { wic_decode_hdr(req.bytes) }
                 .map_err(|e| DecodeError::Corrupt(wic_msg(e)))?;
+            to_reference_white(&mut floats, transfer);
             return common::finalize_hdr_scrgb(floats, w, h, codec, req.fit);
         }
 
@@ -215,6 +216,36 @@ unsafe fn wic_decode_hdr(bytes: &[u8]) -> windows::core::Result<(Vec<f32>, u32, 
     let byte_buf = std::slice::from_raw_parts_mut(floats.as_mut_ptr() as *mut u8, floats.len() * 4);
     converter.CopyPixels(ptr::null(), stride, byte_buf)?;
     Ok((floats, w, h))
+}
+
+/// Put WIC's HDR output on Blaze's scale, where 1.0 is the 203-nit reference white
+/// (`color::SDR_WHITE_NITS`, the PNG, FFmpeg and Mac paths). WIC's HEIF and AVIF
+/// decoders output half-float scRGB (1.0 = 80 nits) with the transfer already applied,
+/// and no raw signal: an integer format just clips it. Measured with the `hdr_audit`
+/// cards on Windows 11 26300, x64 and ARM64 (task #146):
+///  * PQ comes back in absolute nits, so scale by 80 / 203.
+///  * HLG comes back as 10,000 nits × Ys^1.1 (Ys = scene luminance). BT.2100 and our
+///    HLG PNGs use the 1,000-nit OOTF, 1,000 nits × Ys^1.2. Recover Ys from each pixel's
+///    luminance and rescale all three channels by the same factor, which keeps its hue.
+fn to_reference_white(px: &mut [f32], transfer: u8) {
+    const SCRGB_NITS: f32 = 80.0;
+    let white = crate::color::SDR_WHITE_NITS;
+    if transfer != 18 {
+        let k = SCRGB_NITS / white;
+        for p in px.chunks_exact_mut(4) {
+            p[..3].iter_mut().for_each(|c| *c *= k);
+        }
+        return;
+    }
+    // Ys = (Y·80 / 10,000)^(1/1.1); target Y = 1,000·Ys^1.2 / 203. So the factor is
+    // (1,000/203)·(80/10,000)^g · Y^(g−1), with g = 1.2/1.1.
+    const G: f32 = 1.2 / 1.1;
+    let base = 1000.0 / white * (SCRGB_NITS / 10_000.0).powf(G);
+    for p in px.chunks_exact_mut(4) {
+        let y = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        let k = base * y.max(1e-6).powf(G - 1.0);
+        p[..3].iter_mut().for_each(|c| *c *= k);
+    }
 }
 
 /// Read the frame's WIC color context into a [`ColorTransform`]. This is the

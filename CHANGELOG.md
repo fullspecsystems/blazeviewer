@@ -34,6 +34,9 @@ with any pre-release suffix carried only by the tag.
 - On Mac, HDR photos in HEIC and AVIF could appear too bright compared with the same image in PNG.
 - On Mac, saved form values and stamps that used to disappear from PDF pages now show up when you view or zoom in on the page.
 - On Windows, Blaze could crash when it drew several PDF pages at once.
+- On Windows, HDR photos in HEIC and AVIF show at the right brightness. They were about
+  2.5 times too bright, and HLG photos far brighter than that.
+- On Windows, 8-bit HDR videos play in color instead of green.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
   If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter
