@@ -6,6 +6,13 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Quick Sort and Delete · all platforms · `d9a24222`**
+
+For the Quick Sort and file changes guides, mention that after a Move or Delete,
+you should wait until the next photo appears before pressing another sort or
+delete key. Blaze ignores early presses. Copy leaves the photo on screen, so
+you can still copy it to several folders in succession.
+
 **0.8.1 · Mac brightness and test follow-up** — Mac HEIC and AVIF HDR
 stills now match the reference brightness of HDR PNGs. No new setting.
 

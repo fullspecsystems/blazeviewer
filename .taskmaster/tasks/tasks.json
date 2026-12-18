@@ -929,13 +929,13 @@
       {
         "id": 163,
         "title": "Quick Sort hardening: Codex findings 11-15",
-        "description": "Created by the 2026-11-29 triage from #136; none of these is fixed in code. #12 (filing a photo that was never shown) is the one most likely to bite.",
+        "description": "Follow-ups from #136. Finding #12, filing a photo before it appeared, was fixed in d9a24222. The other four findings remain open.",
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
         "details": null,
         "testStrategy": "",
-        "updatedAt": "2026-11-29",
+        "updatedAt": "2026-12-18",
         "subtasks": [
           {
             "id": 1,

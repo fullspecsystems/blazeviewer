@@ -202,7 +202,7 @@ case-insensitively, could not include a Live Photo's `.MOV`, and could not expre
 `movie.en.forced.srt`. They are now **discovered** from the directory listing
 (`companions_in`), with subtitles delegated to `sidecar::parse_sidecar`.
 
-**Accepted, not yet fixed** — ranked by how likely they are to bite this corpus:
+**Review findings** — ranked by how likely they are to affect this corpus.
 
 1. ~~**Live Photo + subtitle companions are dropped.**~~ **FIXED** — `IMG_1234.HEIC` + `IMG_1234.MOV` is a
    Live Photo; sorting the still orphans the motion and breaks it. `movie.mkv` +
@@ -215,10 +215,9 @@ case-insensitively, could not include a Live Photo's `.MOV`, and could not expre
 3. **In-flight sorts aren't scoped to their deck.** `SortJob` carries no deck generation, so a
    slow sort that lands after the user opens a different folder can push an undo entry — or
    reinsert an old path — into the *new* deck.
-4. **Rapid presses can sort a photo that was never shown.** `flush_pending_delete` advances
-   `displayed_item` logically while the previous frame is still on screen, so a second press
-   inside the 160 ms advance window files the *next* photo. Sharpest finding in the review;
-   it strikes exactly the hammering case the feature is for.
+4. **Fixed in `d9a24222` · Rapid presses could sort an unseen photo.** A second command used
+   to flush the pending removal and could act on a different file at the same index. Quick Sort
+   and Delete now ignore extra commands through the feedback delay and the next frame's arrival.
 5. **The worker doesn't keep the event loop awake and isn't drained at shutdown.**
    `work_pending()` doesn't include quick sort, so a slow SMB result can sit in the channel
    until an unrelated event wakes the app; teardown neither joins nor cancels, so a queued
@@ -242,6 +241,29 @@ section above). The review also flagged that failure paths `eprintln!` full file
 introduced, but it is worth a project-wide decision.
 
 ## Handoff
+
+**Rowan · 2026-12-18 · #163 finding 12 · `d9a24222`**
+
+The shared core now ignores extra Quick Sort and Delete commands while a file is
+leaving the deck, while its replacement is loading and after a dropped draw. The
+first displayed launch image is eligible immediately. During an ordinary
+navigation or resize, commands still act on the image that remains visible.
+
+- **macOS** — Format, Clippy, the core and Mac bridge suites passed. In the optimized
+  app with temporary settings, pressing `1 1 2 3` in a burst moved only A and its
+  label to slot 1. Once B appeared, Copy to slot 3, Move to slot 2 and Undo all
+  worked. B's label followed it and A stayed filed. The 14 focused core checks
+  also passed in 25 consecutive runs.
+- **Windows ARM64** — All 61 Quick Sort and deletion checks passed in the shared
+  core. In the native debug app in Parallels, the same four-key
+  burst sent directly to the window moved only A and its label. A deliberate
+  Copy then Move of B filed both files correctly. Used temporary APPDATA and
+  disposable fixtures. Undo checked on Mac only.
+- **Linux ARM64** — The app and core suites and Clippy passed with the AppImage
+  features. This covered the key and menu tests in the core. No interactive Linux run.
+- **Ember · Windows x64** — Include the shared tests in your next normal run after
+  pulling. No shell changes needed. The August notes about missing egui settings
+  and menu entries are historical. Both shells now have them.
 
 **Verified** (Mac session, 2026-08-02)
 
