@@ -29,6 +29,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows ARM64, Blaze could crash when it first drew several PDF pages at once.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
   If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter

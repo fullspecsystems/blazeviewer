@@ -120,6 +120,37 @@ impl PdfDoc for Native {
         src: Rect,
         out: (u32, u32),
     ) -> Result<(Vec<u8>, ColorTransform), PdfError> {
+        // On Windows 11 ARM64 concurrent first draws can corrupt the heap in
+        // the native rendering stack. Opening a document or creating a renderer
+        // alone doesn't prevent it. Let one real page finish successfully.
+        // No extra render, and later draws (including waiters) stay parallel.
+        #[cfg(target_arch = "aarch64")]
+        {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static READY: AtomicBool = AtomicBool::new(false);
+            static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            if !READY.load(Ordering::Acquire) {
+                let _guard = START
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !READY.load(Ordering::Acquire) {
+                    let page = self.draw_page(index, src, out)?;
+                    READY.store(true, Ordering::Release);
+                    return Ok(page);
+                }
+            }
+        }
+        self.draw_page(index, src, out)
+    }
+}
+
+impl Native {
+    fn draw_page(
+        &self,
+        index: u32,
+        src: Rect,
+        out: (u32, u32),
+    ) -> Result<(Vec<u8>, ColorTransform), PdfError> {
         let page = Page(self.doc.GetPage(index)?);
         // The stream renderer interprets destination sizes in display DIPs and
         // picks the display driver. Render to an exact-size WARP surface instead.
