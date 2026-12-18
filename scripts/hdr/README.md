@@ -86,7 +86,14 @@ Exit 0 means the requested checks passed. Exit 1 indicates a measured failure.
 Exit 2 means incomplete or unavailable, including a flat capture, unreadable
 frame counter, missing permission or SDR-only display. The runner records the
 display on every capture. On Mac the two EDR values are current and potential
-headroom. Screen Sharing can change both.
+headroom. Screen Sharing can change both. For a repeatable baseline, leave
+brightness fixed and disable any utility that boosts ordinary white into the
+HDR range. Record the utility and mode if you test with it on. A hardware
+brightness change may happen downstream of the captured pixels.
+
+If macOS starts a process without a visible window, use an active local
+desktop, open the app normally and retry. A visible window can also be sampled
+directly with `--pid`.
 
 The six numbers are linear RGB means in order of increasing source luminance.
 The PQ card has 0, 100, 203, 400, 1000 and 4000 nits. HLG has 0, 50, 100, 203,

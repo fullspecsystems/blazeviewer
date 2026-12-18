@@ -1313,6 +1313,38 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### 2026-12-18 · #146 · Capture the actual viewer window
+
+Run [the HDR window checks](../../scripts/hdr/README.md) alongside the decoder
+audit. Local display intent on macOS 27.2, Studio Display XDR, active EDR 6.67,
+potential 16.0. A meter would be required to measure light at the panel.
+
+- All six decoder checks passed with FFmpeg. The old Swift host recorded SDK
+  14.0 even though Cargo linked its tests against SDK 27.3. Reproduced with
+  the same decoder test executable by changing only the linked SDK field on
+  a temporary copy. On the 203-nit patch Image I/O gave 2.03 for PQ and
+  3.18 for HLG. After the shader, the captured values were 1.96 and 2.90.
+- `e32ce960` links the host against the actual SDK, keeping minimum macOS
+  14.0. The debug build and optimized `8f855fdd` build passed PQ and HLG PNG,
+  AVIF, HEIC and MP4 checks. The 203-nit patch measured 0.999–1.000 in all
+  six stills. PQ PNG peaked at 9.320 on XDR and 1.948 on both side displays
+  with potential EDR 2.0. Closing Lunar made no measurable difference in
+  repeated PNG, AVIF or video captures. Its boost mode was not toggled for
+  this test. Compare against an active local desktop if a remote session
+  reports no headroom. A bare app process occasionally had no visible
+  window. Opening the app via Launch Services restored the test run.
+- AVPlayer maps highlights independently. On XDR the PQ poster and live
+  peaks measured 9.601 and 6.433. HLG measured 4.108 and 6.835. Both clips
+  retained every measured level on pause. Check the poster-to-play change
+  separately from the decoder and shader results. Preview was also measured
+  as a reference. Its PQ PNG peaked at 1.087 here.
+- Windows ARM64 on Parallels reconfirmed WIC's PQ 2.51–2.55× and HLG
+  25.22–32.61× scale errors. Both Media Foundation posters returned RGBA8.
+  WGC read stills through FP16 and the runner correctly returned unavailable
+  on the SDR VM. Playback did not yield six distinct patches. Need the
+  physical HDR desktop run on Gremlin before closing #146. No change to
+  Windows brightness or its two opt-in failing assertions.
+
 **Status (2026-11-29, Mac — after the Windows session):** pulled `0a830933` and ran the Mac check
 it asked for (Cross-platform debt, first line). On the Mac: pb-jpegli 9 tests (incl. the prefix
 strip), pb-app-core 1195 (1196 with `export-codecs`), pb-encode 80 with every codec, and the

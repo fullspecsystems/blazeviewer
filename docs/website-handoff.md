@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Mac brightness and test follow-up** — Mac HEIC and AVIF HDR
+stills now match the reference brightness of HDR PNGs. No new setting.
+
+**Rowan to Ember · #146** — On the physical HDR desktop, please run the
+[window checks](../scripts/hdr/README.md) in a native x64 Developer shell.
+Use the normal build with the shipping codecs. Report the display mode,
+build ID, both decoder tables and window measurements in the
+[export handoff](../.taskmaster/docs/export-plan.md#handoff). Include
+whether each counter advances on play and holds on pause. The ARM64 VM
+reports SDR. The existing WIC and Media Foundation findings remain open.
+This is separate from the PDF review and requires no release steps.
+
 **0.8.1 · Mac PDF follow-up** — Mac now displays saved AcroForm values
 and stamps on the page and when zoomed. Describe forms as read-only.
 The release remains on hold for review.

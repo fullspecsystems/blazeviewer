@@ -595,23 +595,29 @@
           {
             "id": 3,
             "title": "Normalize any backend that is off",
-            "description": "If a backend's 203-nit patch doesn't decode to ~1.0, scale it into the convention at its decode boundary (one documented constant per backend, citing the measurement). Keep the harness as a regression test. CHANGELOG entry if HDR stills change brightness for users. — macOS: nothing to normalize — every HDR path is on the 203-nit scale. Windows (WIC, MF) still owed: run the ignored hdr_audit tests there. HDR PNG FIXED (2026-11-14, every platform): the audit found PNGs with a cICP PQ/HLG chunk displayed as SDR code values; blaze-decode/src/png_hdr.rs now decodes them on scale (hdr_pngs_decode_on_the_203_nit_scale, 1%). Remaining non-HDR format: JPEG XL (jxl-oxide path returns SDR) — a #89 rung 5 prerequisite.",
+            "description": "If a backend's 203-nit patch doesn't decode to ~1.0, scale it into the convention at its decode boundary (one documented constant per backend, citing the measurement). Keep the harness as a regression test. CHANGELOG entry if HDR stills change brightness for users. macOS Image I/O is on scale with the current linked SDK (e32ce960). Windows ARM64 reconfirmed the WIC scale error and SDR posters for both transfers on 2026-12-18. Fix WIC and Media Foundation separately. HLG needs a curve correction, not a single multiplier. HDR PNG FIXED (2026-11-14, every platform): the audit found PNGs with a cICP PQ/HLG chunk displayed as SDR code values; blaze-decode/src/png_hdr.rs now decodes them on scale (hdr_pngs_decode_on_the_203_nit_scale, 1%). Remaining non-HDR format: JPEG XL (jxl-oxide path returns SDR) — a #89 rung 5 prerequisite.",
             "status": "pending"
           },
           {
             "id": 4,
             "title": "Visual check on an HDR display",
-            "description": "The same card as a still (HEIC/AVIF) and as a video should look identically bright in Blaze on both platforms, and on an SDR screen tone-map the same. Note any difference vs the OS's own viewer, but treat the measured numbers as the authority (reference viewers vary).",
-            "status": "pending"
+            "description": "Run scripts/hdr on each HDR desktop and compare native video to the poster, paused frame and stills. Mac window checks passed on Studio Display XDR, including a pause check on each transfer. Native playback differs from the poster. See export-plan.md Handoff. Windows awaits Gremlin on physical HDR.",
+            "status": "in-progress"
           },
           {
             "id": 5,
             "title": "HLG",
             "description": "Repeat with HLG cards against the OOTF-adjusted expected table. — macOS DONE: HLG cards decode on scale through Image I/O (Apple uses the same 1000-nit reference OOTF as hlg_to_scrgb), FFmpeg and AVFoundation. Windows owed with subtask 3.",
             "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Measure the HDR signal in real Blaze windows",
+            "description": "Added scripts/hdr, ScreenCaptureKit on Mac and FP16 Windows Graphics Capture. Shared checks for brightness, clipping, neutral greys and verified play/pause. CI builds the probes and tests synthetic inputs only. See scripts/hdr/README.md.",
+            "status": "done"
           }
         ],
-        "updatedAt": "2026-11-29"
+        "updatedAt": "2026-12-18"
       },
       {
         "id": 147,
@@ -1829,7 +1835,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-18T18:54:24.000Z",
+      "lastModified": "2026-12-18T22:01:14.000Z",
       "taskCount": 58,
       "completedCount": 5,
       "tags": [
