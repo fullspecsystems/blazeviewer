@@ -177,15 +177,20 @@ fn report() {
         };
         out.push(line(&format!("{name} export"), &nits, export));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     for name in CLIPS {
+        let backend = if cfg!(windows) {
+            "Media Foundation"
+        } else {
+            "AVFoundation"
+        };
         let img = crate::decode_video_poster(
             &fixture_path(name),
             None,
             &std::sync::atomic::AtomicBool::new(false),
         );
         out.push(decoded_line(
-            &format!("{name} poster (AVFoundation)"),
+            &format!("{name} poster ({backend})"),
             &nits_for(name),
             img,
         ));

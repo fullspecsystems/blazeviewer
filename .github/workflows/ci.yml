@@ -101,6 +101,9 @@ jobs:
       - name: VS Developer environment (bindgen for jxl-sys + FFmpeg)
         shell: pwsh
         run: pwsh scripts/vs-dev-env.ps1 -Arch x64
+      - name: Build the HDR capture tool and test synthetic measurements (no screen access)
+        shell: pwsh
+        run: ./scripts/hdr/check.ps1 --self-test
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
@@ -264,6 +267,8 @@ jobs:
         # BlazeSeek is dependency-free, so this needs neither the xcframework nor FFmpeg —
         # it would run on a plain hosted macOS runner too (plan §T1).
         run: swift test --package-path mac/BlazeSeek
+      - name: Build the HDR capture tool and test synthetic measurements (no screen access)
+        run: ./scripts/hdr/check.sh --self-test
       - name: PDF text selection and placement tests
         run: swift test --package-path mac/BlazePDFText
       - name: Thumbnails breadcrumb and navigation boundary tests
