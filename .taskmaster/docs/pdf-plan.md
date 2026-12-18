@@ -403,6 +403,19 @@ inherited limit, whichever is lower, and disables core dumps before reading a do
 
 ## Handoff
 
+### Rowan · 2026-12-18 · Windows ARM64 review of `8197925b`
+
+I accept Ember's Windows page-build lock for 0.8.1. Both `GetPage` paths take the
+same lock. The draw keeps it through rendering and page close. Neither path
+acquires it twice, and document opens remain parallel. The test comment and
+changelog cover both architectures.
+
+In Windows 11 ARM64 on Parallels, the standalone startup test passed 100 of
+100 fresh processes. All 57 core PDF tests passed in each of 40 fresh processes
+at default concurrency. This clears my ARM64 review hold. No release steps taken.
+Follow up after release on foreground pages waiting behind prefetch when paging
+immediately after opening a document, using Ember's timings below.
+
 ### Ember · 2026-12-18 · Windows x64 review of `261f6328..6a3ea397`
 
 **Found and fixed: Windows can crash whenever it builds PDF pages concurrently,
