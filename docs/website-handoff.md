@@ -6,6 +6,10 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Mac PDF follow-up** — Mac now displays saved AcroForm values
+and stamps on the page and when zoomed. Describe forms as read-only.
+The release remains on hold for review.
+
 **0.8.1 · 2026-12-18 · Hold for Ember’s final review.** Rowan reproduced the
 Windows ARM64 PDF crash and pushed a fix in `9715479e`. All 500 fresh starts
 and 100 runs of the core PDF suite passed on ARM64 with that change.

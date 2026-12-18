@@ -15,8 +15,8 @@
 //!
 //!   * **`linux-pdf`** — use the pinned PDFium headers for the form callbacks.
 //!
-//! When these features are off this script only registers the cfgs and the crate
-//! stays pure Rust (ADR-015). Each backend uses the target OS and architecture
+//! macOS also compiles a PDFKit bridge for saved forms and annotations.
+//! Each backend uses the target OS and architecture
 //! from `CARGO_CFG_TARGET_*` so cross-compilation works.
 
 fn main() {
@@ -26,6 +26,18 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(av1_dav1d)");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+
+    if target_os == "macos" {
+        println!("cargo:rerun-if-changed=csrc/pdf_annotations.m");
+        cc::Build::new()
+            .file("csrc/pdf_annotations.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("blaze_pdf_annotations");
+        println!("cargo:rustc-link-lib=framework=PDFKit");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
 
     if target_os == "linux" && std::env::var_os("CARGO_FEATURE_LINUX_PDF").is_some() {
         println!("cargo:rerun-if-env-changed=PDFIUM_ROOT");

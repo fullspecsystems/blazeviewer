@@ -125,7 +125,7 @@ mod native {
             "<< /Title (Test) /Author (A) /CreationDate (D:20260101120000Z) >>".into(),
             "<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>".into(),
             "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Test) /V (Filled) /Rect [70 30 90 40] /AP << /N 8 0 R >> >>".into(),
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 10] /Length 24 >>\nstream\n0 0 1 rg 0 0 20 10 re f\nendstream".into(),
+            "<< /Type /XObject /Subtype /Form /Resources << >> /BBox [0 0 20 10] /Length 24 >>\nstream\n0 0 1 rg 0 0 20 10 re f\nendstream".into(),
             "<< /Type /Annot /Subtype /Stamp /Rect [70 50 90 60] /AP << /N 8 0 R >> >>".into(),
             "<< /Title (Here) /Parent 6 0 R /Dest [3 0 R /Fit] >>".into(),
         ] {
@@ -419,6 +419,7 @@ fn document_metadata_and_annotation_appearances() {
     };
     let img = doc.decode(0, Some(points)).unwrap();
     for (name, row) in [("stamp", 25), ("filled widget", 45)] {
+        #[cfg(not(target_os = "macos"))]
         let i = 4 * (row * 100 + 70);
         #[cfg(target_os = "linux")]
         assert_eq!(
@@ -426,12 +427,53 @@ fn document_metadata_and_annotation_appearances() {
             &[0, 0, 255, 255],
             "{name} appearance"
         );
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        // PDFKit can draw the field text across the middle of its background.
+        assert_blue_appearance(&img.pixels, 100, 70, row, name);
+        #[cfg(windows)]
         eprintln!("{name} appearance pixel {:?}", &img.pixels[i..i + 4]);
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "linux-pdf"))]
+#[cfg(target_os = "macos")]
+#[test]
+fn a_field_without_an_appearance_can_still_show_its_saved_value() {
+    // Keep the byte offsets of the original xref, but remove both /AP entries.
+    let key = "/AP << /N 8 0 R >>";
+    let pdf = String::from_utf8(native::fixture(0))
+        .unwrap()
+        .replace(key, &" ".repeat(key.len()));
+    let doc = Document::open(Arc::new(pdf.into_bytes()), None).unwrap();
+    let img = doc
+        .decode(
+            0,
+            Some(FitBox {
+                max_width: 400,
+                max_height: 240,
+            }),
+        )
+        .unwrap();
+    let ink = (160..200)
+        .flat_map(|y| (240..320).map(move |x| 4 * (y * 400 + x)))
+        .filter(|&i| img.pixels[i] < 150)
+        .count();
+    assert!(ink > 15, "missing field value ({ink} dark pixels)");
+}
+
+#[cfg(target_os = "macos")]
+fn assert_blue_appearance(pixels: &[u8], width: usize, x: usize, y: usize, name: &str) {
+    // Look around the sample, not in the rest of the page. The stamp and
+    // widget are ten points apart even at the smallest tested scale.
+    let blue = (y - 4..=y + 4).any(|row| {
+        (x - 8..=x + 8).any(|col| {
+            let i = 4 * (row * width + col);
+            pixels[i + 2] > 175 && pixels[i] < 64 && pixels[i + 1] < 64
+        })
+    });
+    assert!(blue, "missing {name}");
+}
+
+#[cfg(any(target_os = "macos", all(target_os = "linux", feature = "linux-pdf")))]
 #[test]
 fn form_appearance_follows_the_cropped_page_into_a_zoomed_tile() {
     for (rotation, x, y) in [
@@ -444,7 +486,17 @@ fn form_appearance_follows_the_cropped_page_into_a_zoomed_tile() {
         let tile = v
             .render_region((400, 400), [x - 0.2, y - 0.2, x + 0.2, y + 0.2], (160, 100))
             .unwrap();
+        #[cfg(target_os = "macos")]
+        assert_blue_appearance(
+            &tile.pixels,
+            160,
+            80,
+            50,
+            &format!("widget rotated {rotation}"),
+        );
+        #[cfg(target_os = "linux")]
         let center = 4 * (50 * 160 + 80);
+        #[cfg(target_os = "linux")]
         assert_eq!(
             &tile.pixels[center..center + 4],
             &[0, 0, 255, 255],

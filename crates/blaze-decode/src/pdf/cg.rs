@@ -26,16 +26,31 @@ extern "C" {
     fn CGPDFPageGetRotationAngle(page: Ref) -> i32;
     fn CGContextConcatCTM(ctx: *mut c_void, m: Transform);
     fn CGContextDrawPDFPage(ctx: *mut c_void, page: Ref);
+    fn blaze_pdf_annotations_open(
+        bytes: Ref,
+        length: usize,
+        owner: *mut c_void,
+        release: extern "C" fn(*mut c_void),
+        password: *const c_char,
+    ) -> Ref;
+    fn blaze_pdf_annotations_draw(doc: Ref, index: usize, ctx: *mut c_void) -> bool;
 }
 
 pub(super) struct Native {
     doc: Ref,
     count: u32,
     password_required: bool,
+    bytes: Arc<Vec<u8>>,
+    annotations: std::cell::OnceCell<Ref>,
 }
 
 impl Drop for Native {
     fn drop(&mut self) {
+        if let Some(&doc) = self.annotations.get() {
+            if !doc.is_null() {
+                unsafe { CFRelease(doc) }
+            }
+        }
         unsafe { CGPDFDocumentRelease(self.doc) }
     }
 }
@@ -48,6 +63,22 @@ extern "C" fn release_bytes(info: *mut c_void, _: Ref, _: usize) {
 }
 
 impl Native {
+    fn annotations(&self, password: *const c_char) -> Ref {
+        extern "C" fn release(owner: *mut c_void) {
+            // Balance the clone handed to the NSData deallocator.
+            unsafe { drop(Arc::from_raw(owner.cast::<Vec<u8>>())) }
+        }
+        *self.annotations.get_or_init(|| unsafe {
+            blaze_pdf_annotations_open(
+                self.bytes.as_ptr().cast(),
+                self.bytes.len(),
+                Arc::into_raw(Arc::clone(&self.bytes)).cast_mut().cast(),
+                release,
+                password,
+            )
+        })
+    }
+
     fn page_ref(&self, i: u32) -> Result<Ref, PdfError> {
         if i >= self.count {
             return Err(PdfError::Corrupt);
@@ -63,7 +94,7 @@ impl Native {
 impl PdfDoc for Native {
     fn open(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<Self, PdfError> {
         let (ptr, len) = (bytes.as_ptr().cast(), bytes.len());
-        let info = Arc::into_raw(bytes).cast_mut().cast();
+        let info = Arc::into_raw(Arc::clone(&bytes)).cast_mut().cast();
         unsafe {
             let p = CGDataProviderCreateWithData(info, ptr, len, release_bytes);
             if p.is_null() {
@@ -79,6 +110,8 @@ impl PdfDoc for Native {
                 doc,
                 count: 0,
                 password_required: false,
+                bytes,
+                annotations: Default::default(),
             };
             if !CGPDFDocumentIsUnlocked(doc) && !CGPDFDocumentUnlockWithPassword(doc, c"".as_ptr())
             {
@@ -86,6 +119,15 @@ impl PdfDoc for Native {
                 let pw = CString::new(password.ok_or(PdfError::Locked)?)
                     .map_err(|_| PdfError::Locked)?;
                 let ok = CGPDFDocumentUnlockWithPassword(doc, pw.as_ptr());
+                // Unlock a form while the password is available. Never retain a copy for zoom.
+                if ok
+                    && !Dict(CGPDFDocumentGetCatalog(doc))
+                        .dict(c"AcroForm")
+                        .0
+                        .is_null()
+                {
+                    native.annotations(pw.as_ptr());
+                }
                 let mut buf = pw.into_bytes_with_nul();
                 for b in &mut buf {
                     std::ptr::write_volatile(b, 0);
@@ -133,9 +175,23 @@ impl PdfDoc for Native {
     ) -> Result<(Vec<u8>, ColorTransform), PdfError> {
         let page = self.page_ref(index)?;
         let transform = Transform(g.transform(src, out));
+        let annots = Dict(unsafe { CGPDFPageGetDictionary(page) }).array(c"Annots");
+        // Skip link-only pages such as tables of contents. Reuse one PDFKit document
+        // for all zoom tiles on a worker. The ordinary page stays on Core Graphics.
+        let appearances = (0..annots.len().min(4096)).any(|i| {
+            annots
+                .dict(i)
+                .is_some_and(|a| !a.dict(c"AP").0.is_null() || a.name(c"Subtype") == b"Widget")
+        });
         let pixels = unsafe {
             crate::imageio::draw_p3(out.0 as usize, out.1 as usize, 255, |ctx| {
                 CGContextConcatCTM(ctx, transform);
+                if appearances {
+                    let doc = self.annotations(std::ptr::null());
+                    if !doc.is_null() && blaze_pdf_annotations_draw(doc, index as usize, ctx) {
+                        return;
+                    }
+                }
                 CGContextDrawPDFPage(ctx, page);
             })
         }

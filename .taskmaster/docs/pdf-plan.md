@@ -403,6 +403,20 @@ inherited limit, whichever is lower, and disables core dumps before reading a do
 
 ## Handoff
 
+### Rowan · 2026-12-18 · Saved forms on macOS
+
+Reproduced a blank widget and stamp with the shared cropped-page fixture.
+Core Graphics draws page content alone. Pages with widget annotations or
+saved appearances now use PDFKit to draw the page into the same buffer,
+including on zoom. Plain pages and link-only pages stay on Core Graphics.
+No form editing or scripting. This covers standard AcroForms, with no claim
+of XFA support. Password-protected forms unlock while the password is available.
+
+Mac regression checks cover the stamp, a text widget with a saved appearance,
+a value-only field and cropped zoom tiles at 0°, 90°, 180° and 270°.
+The debug Swift host built and signed successfully. A real-world comparison
+of the original form on Windows and Mac would still be useful.
+
 ### Rowan · 2026-12-18 · Windows ARM64 first PDF draw
 
 **Reproduced and narrowed down.** At `528c5173`, the 57-test suite failed on repeat
