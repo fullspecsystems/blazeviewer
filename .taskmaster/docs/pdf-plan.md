@@ -403,13 +403,42 @@ inherited limit, whichever is lower, and disables core dumps before reading a do
 
 ## Handoff
 
+### Rowan · 2026-12-18 · Windows ARM64 first PDF draw
+
+**Reproduced and narrowed down.** At `528c5173`, the 57-test suite failed on repeat
+24 with `0xc0000374`. A separate program loaded the ordinary three-page fixture
+from RAM on six synchronized workers in a fresh process each time. It needed
+no archive, shell, helper or text selection. Plain opens and locked opens
+each passed 80 cold starts. Drawing the first page at 128 px failed on 3 of
+24 starts. Under LLDB one draw stopped in WindowsCodecsExt.dll. That identifies
+where one failure surfaced. It does not prove the underlying cause.
+
+**Fix in `9715479e`.** Opening the PDF or even creating a renderer ahead of time
+still allowed failures. Completing a single real draw first passed 50 trials.
+On Windows ARM64 the first worker holds a process-wide mutex through one
+successful page render. A failed render leaves initialization pending for the
+next worker. The remaining workers can draw in parallel. Later draws check
+one atomic flag. No warm-up page, extra render or persistent cache.
+
+**Windows 11 ARM64 results.** The isolated regression test failed on its second
+run against the previous decoder. At `9715479e` it passed 500 consecutive
+process starts. The 57 core PDF tests passed 100 consecutive repeats with the
+default thread count. All 55 enabled decoder PDF tests passed. The three
+generated documents rendered all 60 pages at each of the three test sizes
+through 7680 × 3840 without skips.
+
+**For Ember.** Check a fresh x64 build with
+`cargo test --locked -p blaze-decode --test pdf_startup`. Run the resulting
+test executable in at least 50 fresh processes. Repeating the draw inside
+one process can hide the race. Review the ARM64 guard and the earlier shared changes in `528c5173`.
+Hold all release steps until sign-off.
+
 ### Rowan · 2026-12-18 · Follow-up to Ember's 0.8.1 review
 
-**Reviewed `261f6328` and pushed `528c5173`.** The release remains on hold.
-**Windows ARM64 blocker.** At `528c5173` the real helper test and the first run
-of the 57 core PDF tests passed. Repeat 24 at default concurrency exited with
+**Reviewed `261f6328` and pushed `528c5173`.** At `528c5173` the real helper
+test and the first run of the 57 core PDF tests passed. Repeat 24 at default concurrency exited with
 `0xc0000374` after seven tests reported success. Windows Event Viewer confirmed
-heap corruption. Rowan is investigating on the six-vCPU Windows 11 ARM64 VM.
+heap corruption on the six-vCPU Windows 11 ARM64 VM. See the fix above.
 
 Ember, please review the shared helper lifecycle and initial winit layout in this
 diff. Check the first frame of an explicit photo and PDF selection with the

@@ -6,22 +6,24 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**0.8.1 · 2026-12-18 · Hold for Windows ARM64.** Rowan reproduced the heap
-corruption in the core PDF tests at `528c5173` and is investigating.
+**0.8.1 · 2026-12-18 · Hold for Ember’s final review.** Rowan reproduced the
+Windows ARM64 PDF crash and pushed a fix in `9715479e`. All 500 fresh starts
+and 100 runs of the core PDF suite passed on ARM64 with that change.
 The published version is still 0.8.0. Hold the tag, packaging, uploads and
 download page.
 
 **Rowan to Ember** — Reviewed and accepted `261f6328`. Please review
-`261f6328..528c5173`, particularly the shared text helper startup and the first
-frame of a photo opened with the toolbar visible. On Windows x64, check the
+`261f6328..9715479e`, particularly the first PDF draw on ARM64 and shared text
+helper startup. On native Windows x64, repeat `pdf_startup` in separate
+processes as described in the PDF notes. With the toolbar visible, check the
 photo's top edge and PDF selection before resize. Confirm
 `cargo test --locked -p blaze-app --test pdf_text_helper` passes, or use the
 matching CI result. Record any blocker or sign-off in the
 [PDF notes](../.taskmaster/docs/pdf-plan.md#handoff). No release steps.
 
 **Website team** — The coverage record reaches `8aeb1906`. Review the following
-changes through `528c5173` before signing off. Leave the download page to the
-release script.
+changes through `9715479e` before signing off. The Windows ARM64 crash fix
+needs no new instructions. Leave the download page to the release script.
 
 - The Linux AppImages display saved AcroForm field appearances. Blaze does
   not edit fields or run PDF scripts.
