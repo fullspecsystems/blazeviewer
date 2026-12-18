@@ -1759,12 +1759,46 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 187,
+        "title": "Rename the internal pb- prefix to blaze- before v1.0",
+        "description": "Complete the PhotoBlaze naming cleanup before the Blaze Viewer 1.0 launch. Use blaze- for packages, blaze_ for Rust imports and Blaze for type and module names. Coordinate the directory moves with both platform maintainers and land the rename separately from feature work. Preserve existing installations, settings and update behavior.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Identify names that must remain compatible",
+            "description": "Keep app and installer identities, config paths, update feeds, saved toolbar IDs such as pb.navigation, existing PB_* environment variables and the photoblaze-notary profile working. Document intentional legacy spellings.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Rename the workspace crates and their references",
+            "description": "Move the 14 pb-* crates and update package names, imports, internal types such as PbKey, manifests, lockfiles, test and benchmark targets, CI, build and release scripts, and active documentation. Preserve historical records and third-party code.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Update the Swift modules and Quick Look bridge",
+            "description": "Rename the Swift packages and internal bridge symbols together. Regenerate the bindings and update the shared library name, linker paths, embedding and signing steps for both the Mac app and its Quick Look extension.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Verify clean builds and upgrades on every supported platform",
+            "description": "Build, test and check release packages from clean checkouts on macOS, Windows x64 and ARM64, and Linux. Verify Quick Look, signing, version detection and upgrades from the previous release, including saved settings and Mac toolbar customizations. Review remaining PhotoBlaze and pb references against the compatibility list.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-18T04:17:50.000Z",
-      "taskCount": 55,
+      "lastModified": "2026-12-18T16:25:14.000Z",
+      "taskCount": 56,
       "completedCount": 5,
       "tags": [
         "master"
