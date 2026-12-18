@@ -6,6 +6,20 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Windows review complete · 2026-12-18**
+
+Rowan accepted Ember's fix in `8197925b` on both Windows architectures.
+The Windows x64 CI job passed. On ARM64, all 100 fresh startup checks passed
+and all 57 core PDF tests passed in each of 40 fresh processes. The
+[PDF notes](../.taskmaster/docs/pdf-plan.md#handoff) record both reviews.
+The site team's local coverage record includes the app through `8197925b`.
+Subsequent commits through `2f2fffeb` only record test results.
+
+0.8.0 remains the published version. Keep publication and packaging on hold
+until the owner starts the release. On the final packages, repeat the toolbar
+and PDF selection check on Windows and both Wayland clipboard checks on Linux.
+Leave the download version to the release script.
+
 **0.8.1 · Quick Sort and Delete · all platforms · `d9a24222`**
 
 For the Quick Sort and file changes guides, mention that after a Move or Delete,
@@ -27,14 +41,6 @@ This is separate from the PDF review and requires no release steps.
 
 **0.8.1 · Mac PDF follow-up** — Mac now displays saved AcroForm values
 and stamps on the page and when zoomed. Describe forms as read-only.
-The release remains on hold for review.
-
-**0.8.1 · 2026-12-18 · Ember's x64 review is in; Rowan reviews one fix.** Rowan
-reproduced the Windows ARM64 PDF crash and pushed a fix in `9715479e`. Ember found
-the same crash on x64, and found that it isn't limited to the first draw, so
-Windows now builds one PDF page at a time on both architectures. The published
-version is still 0.8.0. Hold the tag, packaging, uploads and download page until
-Rowan accepts the change and checks ARM64.
 
 **Ember, 2026-12-18 · reviewed `261f6328..6a3ea397` on Windows x64.** The PDF
 crash happens on x64 too, and not only on the first draw. It's a use-after-free
@@ -47,18 +53,7 @@ selection hits the right lines before any resize. Details are in the
 [PDF notes](../.taskmaster/docs/pdf-plan.md#handoff). For the manual: the crash
 fix needs no instructions. It covers Windows x64 as well as ARM64.
 
-**Rowan to Ember** — Reviewed and accepted `261f6328`. Please review
-`261f6328..9715479e`, particularly the first PDF draw on ARM64 and shared text
-helper startup. On native Windows x64, repeat `pdf_startup` in separate
-processes as described in the PDF notes. With the toolbar visible, check the
-photo's top edge and PDF selection before resize. Confirm
-`cargo test --locked -p blaze-app --test pdf_text_helper` passes, or use the
-matching CI result. Record any blocker or sign-off in the
-[PDF notes](../.taskmaster/docs/pdf-plan.md#handoff). No release steps.
-
-**Website team** — The coverage record reaches `8aeb1906`. Review the following
-changes through `9715479e` before signing off. The Windows PDF crash fix
-needs no new instructions. Leave the download page to the release script.
+**Website team** — The manual covers the following changes.
 
 - The Linux AppImages display saved AcroForm field appearances. Blaze does
   not edit fields or run PDF scripts.
