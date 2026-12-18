@@ -3,12 +3,12 @@
 //! small, so the rasterizer sees hostile geometry too (NaN-adjacent extents, huge spans,
 //! degenerate triangles).
 //!
-//! `pb-decode` runs models under `catch_panics`, but a panic here is still a bug: the
+//! `blaze-decode` runs models under `catch_panics`, but a panic here is still a bug: the
 //! renderer runs on the decode pool, and `catch_unwind` is the backstop, not the design.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pb_mesh::{CpuRasterizer, Limits, MeshRasterizer, ModelFormat, RenderOptions};
+use blaze_mesh::{CpuRasterizer, Limits, MeshRasterizer, ModelFormat, RenderOptions};
 
 fuzz_target!(|data: &[u8]| {
     // Small caps keep each input fast and make the cap paths reachable.
@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
         max_parts: 64,
     };
     for format in [ModelFormat::Stl, ModelFormat::Obj, ModelFormat::ThreeMf] {
-        if let Ok(model) = pb_mesh::parse(format, data, &limits) {
+        if let Ok(model) = blaze_mesh::parse(format, data, &limits) {
             assert!(model.triangles.len() <= limits.max_triangles);
             assert!(model
                 .triangles
@@ -34,5 +34,5 @@ fuzz_target!(|data: &[u8]| {
             }
         }
     }
-    let _ = pb_mesh::threemf_thumbnail(data);
+    let _ = blaze_mesh::threemf_thumbnail(data);
 });

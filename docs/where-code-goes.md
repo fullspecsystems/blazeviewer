@@ -26,12 +26,12 @@ Ordered. **First match wins** — stop at the first "yes".
 
 ### 1. Is it pure logic — no I/O, no GPU, no platform, no clock?
 
-→ **`pb-core`**, if it is about navigation, playlist, shuffle, prefetch windows, ring residency
+→ **`blaze-core`**, if it is about navigation, playlist, shuffle, prefetch windows, ring residency
 or thumbs. That crate is 100% cfg-free and property-tested and **the purity bar is absolute**:
 no `std::fs`, no `cfg`, no `unsafe`. If your function would breach that, it does not go there —
 find it a home below rather than lowering the bar.
 
-→ Otherwise a **pure module in the owning crate** (`pb-decode`, `pb-source`, `pb-render`…).
+→ Otherwise a **pure module in the owning crate** (`blaze-decode`, `blaze-source`, `blaze-render`…).
 A function of its arguments should be a free function in a module, not a method on a god object.
 
 **Test:** could you unit-test it without constructing an `AppCore`? Then it does not want to be
@@ -39,7 +39,7 @@ an `AppCore` method.
 
 ### 2. Does it belong to a subsystem that already exists?
 
-`pb-app-core` has ~49 modules. The home very likely already exists — check before inventing.
+`blaze-app-core` has ~49 modules. The home very likely already exists — check before inventing.
 
 | you are working on | it lives in |
 |---|---|
@@ -56,11 +56,11 @@ an `AppCore` method.
 | settings, keymap, launch flags | `settings.rs`, `keymap.rs`, `launch.rs`, `config.rs` |
 | file edits (delete, rotation, sidecars) | `delete.rs`, `save_rotation.rs`, `sidecar.rs`, `undo.rs` |
 | AI description, OCR | `describe.rs`, `image_text.rs` |
-| 3D models: parsing, framing, the still render, the live camera (pure) | the `pb-mesh` crate; its decode entry is `pb-decode/src/model.rs` |
-| the live 3D model view (prepare on park, input → camera, teardown) | `live_model.rs` + `app_core_impl/live_model.rs`; the GPU pass is `pb-render/src/mesh.rs` |
-| OpenSCAD refresh: watch the design on screen and the files it reads, rebuild and swap it in on a change | `scad_watch.rs` + `app_core_impl/scad_watch.rs`; the stamps are `pb_decode::ScadDeps` |
-| sharp zoom for vector pictures (SVG, DXF, DWG): the region to redraw, the redraw worker, the settle | `vector_detail.rs` + `app_core_impl/vector_detail.rs`; drawing is `pb_decode::VectorPicture`, the overlay is the renderer's detail layer |
-| image export (save dialog, write worker) | `export.rs`, `export_worker.rs` (pixels: the `pb-encode` crate) |
+| 3D models: parsing, framing, the still render, the live camera (pure) | the `blaze-mesh` crate; its decode entry is `blaze-decode/src/model.rs` |
+| the live 3D model view (prepare on park, input → camera, teardown) | `live_model.rs` + `app_core_impl/live_model.rs`; the GPU pass is `blaze-render/src/mesh.rs` |
+| OpenSCAD refresh: watch the design on screen and the files it reads, rebuild and swap it in on a change | `scad_watch.rs` + `app_core_impl/scad_watch.rs`; the stamps are `blaze_decode::ScadDeps` |
+| sharp zoom for vector pictures (SVG, DXF, DWG): the region to redraw, the redraw worker, the settle | `vector_detail.rs` + `app_core_impl/vector_detail.rs`; drawing is `blaze_decode::VectorPicture`, the overlay is the renderer's detail layer |
+| image export (save dialog, write worker) | `export.rs`, `export_worker.rs` (pixels: the `blaze-encode` crate) |
 | Export mode (the panel's settings, prefs, view model, `[`/`]` key layer) | `export_panel.rs` |
 | Export mode's live preview (identity, the `Y` flick's spring, the preview worker) | `export_preview.rs` |
 | "which frame?" for Copy / OCR / Describe / Export of a video or animation | `frame_capture.rs` |
@@ -91,7 +91,7 @@ it doesn't go there.
 
 ### 5. Is it platform I/O — a window, a menu, a native dialog, an OS API?
 
-→ **The shell** (`pb-app` for winit, `pb-mac-ffi` + `mac/` for macOS).
+→ **The shell** (`blaze-app` for winit, `blaze-mac-ffi` + `mac/` for macOS).
 
 ⚠ **But split policy from mechanism first.** If the *other* shell will need the same behaviour,
 the decision-making belongs in the core and only the realization belongs in the shell. This is
@@ -100,7 +100,7 @@ the #126 lesson, and it is the difference between writing a feature once and wri
 - **Core:** when to show it, what it says, what cancels it, which operation it belongs to.
 - **Shell:** actually creating the window / menu item / sheet.
 
-If you are about to write a function in `pb-app` and can imagine `pb-mac-ffi` needing the same
+If you are about to write a function in `blaze-app` and can imagine `blaze-mac-ffi` needing the same
 one — stop and put its policy in the core.
 
 ---

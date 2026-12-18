@@ -1,5 +1,5 @@
 The Adobe Glyph List (glyphlist.txt) and its ITC Zapf Dingbats list (zapfdingbats.txt), compiled
-into Blaze Viewer's Windows PDF text reader (crates/pb-decode/vendor/pdftext). Their terms, as
+into Blaze Viewer's Windows PDF text reader (crates/blaze-decode/vendor/pdftext). Their terms, as
 stated in each file:
 
 -----------------------------------------------------------

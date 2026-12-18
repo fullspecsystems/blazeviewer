@@ -3,16 +3,16 @@
 # release-linux.sh; release-windows.ps1 carries the same logic inline (PowerShell can't
 # source this).
 #
-# WHY THIS EXISTS. `crates/pb-app/build.rs` stamps the build id `-dirty` on any
+# WHY THIS EXISTS. `crates/blaze-app/build.rs` stamps the build id `-dirty` on any
 # `git status --porcelain` output and that ships in the About dialog. Everyone knows to
 # check `git status` first — and that is **not enough**, which is how 0.2.1 shipped dirty
 # on its first attempt despite a tree verified clean minutes earlier:
 #
-#   1. bump crates/pb-app/Cargo.toml 0.2.0 -> 0.2.1, commit
+#   1. bump crates/blaze-app/Cargo.toml 0.2.0 -> 0.2.1, commit
 #   2. `git status` -> clean ✅
 #   3. run the release script
 #   4. the release build is the FIRST cargo command since the bump, so *it* rewrites
-#      pb-app's version entry in Cargo.lock
+#      blaze-app's version entry in Cargo.lock
 #   5. the tree is now dirty **mid-build**, and build.rs — which runs after that — stamps
 #      `0.2.1 (abc1234-dirty)` into the artifact
 #
@@ -60,7 +60,7 @@ release_preflight() {
 		echo "       included) and it ships in the About dialog."
 		echo
 		echo "       If that is only Cargo.lock, this gate just did its job: bumping the"
-		echo "       version changes pb-app's lockfile entry, and nothing rewrites it until"
+		echo "       version changes blaze-app's lockfile entry, and nothing rewrites it until"
 		echo "       cargo runs. Commit it together with the bump."
 		echo
 		echo "       Commit or .gitignore, then re-run. --allow-dirty overrides (dev only)."

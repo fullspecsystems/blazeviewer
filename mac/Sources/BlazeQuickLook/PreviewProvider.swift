@@ -1,6 +1,6 @@
 // Blaze Viewer's Quick Look previews (task #172; plan .taskmaster/docs/quicklook-plan.md): the
 // formats macOS shows nothing for, drawn by Blaze's own readers. Which files and how is
-// `PreviewKind` (PbQuickLookPages); this is the shell that reads the file, asks the core and
+// `PreviewKind` (BlazeQuickLookPages); this is the shell that reads the file, asks the core and
 // answers Quick Look. It writes nothing. It logs durations and result codes, never a name, and
 // only at debug level, which macOS doesn't keep unless someone turns it on. Every error it throws
 // is content-free (a result code, or cancellation).
@@ -8,7 +8,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
-import PbQuickLookPages
+import BlazeQuickLookPages
 import QuickLookUI
 import UniformTypeIdentifiers
 

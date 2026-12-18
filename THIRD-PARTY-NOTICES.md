@@ -25,13 +25,13 @@ missing rather than shipping a binary without them:
 | Sparkle (macOS only) | 2.9.4 | `mac/Package.resolved` (SwiftPM) |
 | libwebp (export) | 1.6.0 | vendored in the `libwebp-sys` 0.14.4 crate (`Cargo.lock`) |
 | libjxl (export) | 0.12.0 | vendored in the `jxl-sys` 0.1.12+libjxl-0.12.0 crate (`Cargo.lock`), with its Highway, Brotli and skcms |
-| jpegli (JPEG export) | libjxl v0.10.2 | vendored in `crates/pb-jpegli/vendor` (with libjpeg-turbo 2.1.5.1's API headers), built against the Highway above (`vendor/README.md`) |
+| jpegli (JPEG export) | libjxl v0.10.2 | vendored in `crates/blaze-jpegli/vendor` (with libjpeg-turbo 2.1.5.1's API headers), built against the Highway above (`vendor/README.md`) |
 | rav1e / ravif / avif-serialize (export) | 0.8.1 / 0.13.0 / 0.8.9 | `Cargo.lock` |
 | kamadak-exif / mutate_once (EXIF read + export metadata) | 0.6.1 / 0.1.2 | `Cargo.lock` |
-| acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/pb-decode/Cargo.toml` |
+| acadrust (DWG reading) | 0.6.9 | exact pin (`=0.6.9`) in `crates/blaze-decode/Cargo.toml` |
 | PDFium (Linux AppImage) | Chromium 8206, without V8 | SHA-256 pins for x86_64 and ARM64 in `scripts/setup-pdfium.sh` |
-| lopdf (PDF details on Windows and Linux, decryption on Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/pb-decode/Cargo.toml` |
-| pdftext (PDF text selection, Windows and Linux) | 0.3.0, modified | `crates/pb-decode/vendor/pdftext` |
+| lopdf (PDF details on Windows and Linux, decryption on Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/blaze-decode/Cargo.toml` |
+| pdftext (PDF text selection, Windows and Linux) | 0.3.0, modified | `crates/blaze-decode/vendor/pdftext` |
 
 Linux takes libheif/FFmpeg from the build distro and bundles the resulting shared objects, so
 its versions track that distro rather than the vcpkg pin.
@@ -49,7 +49,7 @@ relinks the application, which is exactly what the licenses require:
 | Platform | Mechanism |
 |---|---|
 | Windows | loose DLLs beside the exe, from vcpkg's **DLL** triplets (`x64-windows` / `arm64-windows`) |
-| macOS | shared dylibs in `Blaze Viewer.app/Contents/Frameworks`, loaded via `@rpath` (by Blaze Viewer's own core, `libpb_mac_ffi.dylib` in the same folder, since task #172) |
+| macOS | shared dylibs in `Blaze Viewer.app/Contents/Frameworks`, loaded via `@rpath` (by Blaze Viewer's own core, `libblaze_mac_ffi.dylib` in the same folder, since task #172) |
 | Linux | shared `.so` files in the AppImage's `usr/lib` |
 
 > **macOS: re-sign after replacing a library.** The released app is signed with Apple's
@@ -74,7 +74,7 @@ relinks the application, which is exactly what the licenses require:
 > `swscale` is deliberately absent — Windows only reads containers, so the scaler is never
 > imported. All of them are Authenticode-signed alongside the exe.
 >
-> ⚠ `pb-decode/build.rs` links these dynamically **by default**. `PB_VCPKG_STATIC=1` forces a
+> ⚠ `blaze-decode/build.rs` links these dynamically **by default**. `PB_VCPKG_STATIC=1` forces a
 > static link and exists for A/B measurement only — it is the non-compliant configuration by
 > definition and **must never ship**. The same applies to re-adding `features = ["static"]` to
 > the `ffmpeg-next` dependency, which silently returns FFmpeg to a static link.
@@ -154,7 +154,7 @@ linked** and all permissive — the house rule is that we encode only with permi
   Homepage: https://github.com/libjxl/libjxl
 - **jpegli** (JPEG, in the builds with the C codecs: the Mac, and Windows) — libjxl v0.10.2's
   JPEG encoder, BSD-3-Clause with the same patent grant (the `libjxl-*` texts; identical in
-  v0.10.2). Vendored in `crates/pb-jpegli` and built against the Highway above, so the app links
+  v0.10.2). Vendored in `crates/blaze-jpegli` and built against the Highway above, so the app links
   one Highway. It implements the libjpeg API, so it compiles against **libjpeg-turbo** 2.1.5.1's
   API headers (`jpeglib.h`, `jmorecfg.h`, `jerror.h`), which are under the IJG License
   (`libjpeg-turbo-README.ijg.txt`). As that license asks: *this software is based in part on
@@ -232,7 +232,7 @@ Apache-2.0, with Unicode-3.0 data).
 
 On **Windows and Linux**, a PDF page's own text, for selecting and copying it, is read by **pdftext** 0.3.0
 (© Ryan Sayer, MIT or Apache-2.0; we use it under MIT), **statically linked** and **modified**
-(task #182): Blaze maintains it as a fork in `crates/pb-decode/vendor/pdftext`, whose
+(task #182): Blaze maintains it as a fork in `crates/blaze-decode/vendor/pdftext`, whose
 `VENDORED.md` lists every change. Its license text ships in `licenses/` (`pdftext-LICENSE-MIT.txt`).
 Original source: https://github.com/Ryan-Sayer/pdftext (https://crates.io/crates/pdftext/0.3.0).
 
@@ -256,7 +256,7 @@ and grapheme boundaries, `unicode-segmentation` (MIT or Apache-2.0).
 ## Hershey stroke font (DXF text) — public domain
 
 DXF drawings' text is drawn in the **Hershey "simplex" font**, the single-stroke vector face CAD's
-own `txt` and `romans` fonts imitate, embedded as data in `crates/pb-decode/src/dxf/simplex.rs`
+own `txt` and `romans` fonts imitate, embedded as data in `crates/blaze-decode/src/dxf/simplex.rs`
 (task #169). The glyphs are Dr. A. V. Hershey's, made at the U.S. National Bureau of Standards
 and in the public domain, in the 95-character ASCII subset Paul Bourke compiled
 (https://paulbourke.net/dataformats/hershey/). No license text is required; this is

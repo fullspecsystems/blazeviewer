@@ -10,7 +10,7 @@
 # (the Dockerfile reads it), and the first step asserts `rustc --version` matches the pin.
 #
 # This is the gate that would have caught the Linux-only dead code + new-compiler lints fixed in
-# f71c0720 — CI never lints pb-app (or the full graph) on Linux otherwise.
+# f71c0720 — CI never lints blaze-app (or the full graph) on Linux otherwise.
 #
 # Usage:  scripts/check-linux.sh [amd64|arm64]   (default amd64 — runs under Rosetta on Apple Silicon)
 #         DOCKER=podman scripts/check-linux.sh
@@ -43,12 +43,12 @@ echo ">> Linux gate  ($PLATFORM, via $ENGINE)"
 "$ENGINE" build --platform "$PLATFORM" -t "$IMAGE" -f scripts/appimage.Dockerfile .
 
 # The full lint surface: every crate's OWN clippy runs (compiling a crate as a mere dependency does
-# not run its lints — pb-decode + pb-ui both had fixes in f71c0720). Features are package-qualified
-# to pb-app so the non-livephoto crates (pb-core, pb-ui, …) don't get asked for a feature they lack;
-# pb-app/livephoto + pb-app/libheif still pull the livephoto/libheif paths through pb-app-core/pb-decode.
-CLIPPY_PKGS="-p pb-app -p pb-app-core -p pb-core -p pb-decode -p pb-source -p pb-render -p pb-hud -p pb-ui"
-TEST_PKGS="-p pb-app -p pb-app-core -p pb-core -p pb-decode"
-FEATURES="pb-app/livephoto,pb-app/libheif,pb-app/linux-pdf"
+# not run its lints — blaze-decode + blaze-ui both had fixes in f71c0720). Features are package-qualified
+# to blaze-app so the non-livephoto crates (blaze-core, blaze-ui, …) don't get asked for a feature they lack;
+# blaze-app/livephoto + blaze-app/libheif still pull the livephoto/libheif paths through blaze-app-core/blaze-decode.
+CLIPPY_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-source -p blaze-render -p blaze-hud -p blaze-ui"
+TEST_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode"
+FEATURES="blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
 
 # A container-only target dir (cached volume) keeps it off the host's macOS `target/`; the shared
 # cargo registry volume is read-mostly. APPIMAGE_EXTRACT_AND_RUN isn't needed (no packaging here).
@@ -66,7 +66,7 @@ FEATURES="pb-app/livephoto,pb-app/libheif,pb-app/linux-pdf"
     echo '== tests =='
     cargo test --locked $TEST_PKGS --features $FEATURES
     echo '== release build =='
-    cargo build --release --locked -p pb-app --features livephoto,libheif,linux-pdf
+    cargo build --release --locked -p blaze-app --features livephoto,libheif,linux-pdf
   "
 
 echo ""

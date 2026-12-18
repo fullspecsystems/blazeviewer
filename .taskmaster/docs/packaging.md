@@ -42,17 +42,17 @@ default" button (Task 14) just deep-links `ms-settings:defaultapps`.
 ## Build the MSI locally
 
 ```sh
-cargo wix --package pb-app --nocapture
+cargo wix --package blaze-app --nocapture
 # -> target/wix/PhotoBlaze-<version>-x86_64.msi
 ```
 
 `cargo-wix` reads the version from `Cargo.toml` and compiles
-[`crates/pb-app/wix/main.wxs`](../../crates/pb-app/wix/main.wxs). To package an
+[`crates/blaze-app/wix/main.wxs`](../../crates/blaze-app/wix/main.wxs). To package an
 already-built (e.g. already-signed) binary without rebuilding:
 
 ```sh
-cargo build --release -p pb-app
-cargo wix --package pb-app --no-build --nocapture
+cargo build --release -p blaze-app
+cargo wix --package blaze-app --no-build --nocapture
 ```
 
 > A benign `ICE69` warning ("shortcut Target references a file in another
@@ -85,7 +85,7 @@ role on the account. If the secrets are absent the workflow still builds an
 
 `release.yml` triggers on a `v*` tag:
 
-1. `cargo build --release -p pb-app` (embeds the icon via `build.rs`).
+1. `cargo build --release -p blaze-app` (embeds the icon via `build.rs`).
 2. Sign `target/release/photoblaze.exe`.
 3. `cargo wix --no-build` → `target/wix/*.msi`.
 4. Sign the MSI.
@@ -97,8 +97,8 @@ git tag v0.1.0 && git push origin v0.1.0   # cuts a signed release
 
 ## The icon pipeline
 
-- Source art: `crates/pb-app/icons/photoblaze.png` (1024²).
-- `crates/pb-app/icons/photoblaze.ico` is a committed multi-size icon
+- Source art: `crates/blaze-app/icons/photoblaze.png` (1024²).
+- `crates/blaze-app/icons/photoblaze.ico` is a committed multi-size icon
   (16–256 px) generated from the PNG. Regenerate it with any PNG→ICO tool if the
   art changes (the one used was a tiny `image` + `ico` Rust helper).
 - `build.rs` embeds the `.ico` + version metadata into the `.exe` (Explorer /
@@ -109,7 +109,7 @@ git tag v0.1.0 && git push origin v0.1.0   # cuts a signed release
 
 ## macOS (future — Task 15)
 
-The same `pb-core::open` launch seam is reused; only delivery is new: a `.app`
+The same `blaze-core::open` launch seam is reused; only delivery is new: a `.app`
 bundle with `Info.plist` UTIs, the `openFiles` Apple Event, Developer-ID signing,
 notarization, and a `.dmg`. No renderer or playlist changes (wgpu already targets
 Metal — ADR-002a).

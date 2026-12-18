@@ -58,9 +58,9 @@ shows page 1).
 It is deliberately **not** an archive door, even though `P` behaves like one:
 
 - A door's face is folder artwork, because the whole point of a door is that browsing past it
-  never reads its bytes (`pb-app-core/CLAUDE.md`). A PDF's face *is* its first page, which
+  never reads its bytes (`blaze-app-core/CLAUDE.md`). A PDF's face *is* its first page, which
   takes reading the file. That's the image path, not the door path.
-- Staying `Image` means the trap in `pb-app-core/CLAUDE.md` ("a new `LibraryItemKind` must opt
+- Staying `Image` means the trap in `blaze-app-core/CLAUDE.md` ("a new `LibraryItemKind` must opt
   *out* of byte reads") never comes up.
 
 So only what `P` does is new (phase 2). Page count rides the decode (D9).
@@ -95,7 +95,7 @@ This has to be in phase 1, not later: if `pdf` were left out of `is_vector_exten
 
 ### D5. A shared core, and a thin backend per operating system
 
-This is what keeps the Windows port small. `pb-decode/src/pdf/`:
+This is what keeps the Windows port small. `blaze-decode/src/pdf/`:
 
 - **`mod.rs`, shared by every platform:** the decode entry, fit sizing, the page geometry (crop
   box and rotation → upright size; a UV region → a rectangle in page space), how errors read, the
@@ -156,7 +156,7 @@ searches. `pdf` stays out of `packaging/macos/Info-quicklook.plist` and `Preview
 - **Mac:** a `CFBundleDocumentTypes` entry in `packaging/macos/Info-swift-host.plist` for
   `com.adobe.pdf`, role `Viewer`, rank `Alternate` (like the Image and CAD Drawing entries), so
   Blaze shows up in Open With and accepts drops while Preview stays the default.
-- **Windows:** "Open with" only, like `DRAWING_EXTS` in `pb-app/src/default_app.rs`.
+- **Windows:** "Open with" only, like `DRAWING_EXTS` in `blaze-app/src/default_app.rs`.
 
 ### D9. The info line: the page count, front and centre
 
@@ -304,7 +304,7 @@ page's content stream walked (`CGPDFScanner`), so it's an idea for after phase 3
 8. **Check on the corpus:** annotations and filled-in forms. If Core Graphics' page draw leaves
    out annotation appearances (form field values, stamps, comments), write it down; drawing
    through PDFKit's `PDFPage` instead, which can include them, is the escalation.
-9. **Cross-check** the winit shell from the Mac before pushing (`pb-decode` and `pb-app-core` are
+9. **Cross-check** the winit shell from the Mac before pushing (`blaze-decode` and `blaze-app-core` are
    shared). Add a CHANGELOG line under Unreleased, such as "PDFs now show in the folder as their
    first page, with their page count (Mac)."
 
@@ -382,7 +382,7 @@ Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 4 is shared.
   weighs download size), fuzz it like our other parsers, and keep it behind the same `info()`
   method so nothing else changes. The same reader would serve Linux's Details later.
 - Add `pdf` to `is_supported_extension` under `cfg(windows)`, to `IMAGE_FILTER_EXTS`
-  (`pb-app/src/main.rs`), and as "Open with" only in `default_app.rs`. The winit shell's
+  (`blaze-app/src/main.rs`), and as "Open with" only in `default_app.rs`. The winit shell's
   Thumbnails pane is the egui one; check the phase 2 auto-open on it.
 - Built and checked on the Windows box: the corpus timings, the no-trace test, Open With, `P` and
   the Thumbnails pane.
@@ -391,7 +391,7 @@ Only `pdf/winrt.rs` and three lists. Everything from phases 1 to 4 is shared.
 
 The Linux gate and AppImage build source `scripts/setup-pdfium.sh` and enable `linux-pdf`.
 Plain Cargo builds still skip PDF files. The viewer never downloads a renderer.
-`pb-decode/src/pdf/pdfium.rs` opens the same in-memory buffer for disk files and archive
+`blaze-decode/src/pdf/pdfium.rs` opens the same in-memory buffer for disk files and archive
 entries. It serializes [PDFium calls](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/fpdfview.h)
 across workers. Cached draws and non-PDF decodes never take that lock.
 PDFium handles passwords and rendering. Linux shares Windows' `lopdf` metadata and labels,

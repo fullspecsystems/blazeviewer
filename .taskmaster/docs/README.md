@@ -30,8 +30,8 @@ whose only obsession is how fast you can flick through thousands of images.
 
 ```
 crates/
-  pb-core    pure nav / precomputed-random / prefetch / cache-residency  (no I/O, no GPU, fully tested)
-  pb-decode  decode abstraction: decode-to-fit + preview-first, swappable backends
-  pb-render  fit-to-screen geometry today; wgpu presenter later
-  pb-app     the binary: winit event loop wiring it all together
+  blaze-core    pure nav / precomputed-random / prefetch / cache-residency  (no I/O, no GPU, fully tested)
+  blaze-decode  decode abstraction: decode-to-fit + preview-first, swappable backends
+  blaze-render  fit-to-screen geometry today; wgpu presenter later
+  blaze-app     the binary: winit event loop wiring it all together
 ```

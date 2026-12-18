@@ -11,8 +11,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if sel & 4 == 0 {
-        pb_source::fuzz::tar_index(rest);
+        blaze_source::fuzz::tar_index(rest);
     } else {
-        pb_source::fuzz::tar_stream(sel, rest);
+        blaze_source::fuzz::tar_stream(sel, rest);
     }
 });

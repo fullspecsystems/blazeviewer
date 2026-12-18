@@ -42,7 +42,7 @@ quickview to show a file listing". `.scad` shows its source, highlighted (see be
   offered and declined. 3MF is the owner's main win; STEP's still is a bonus.
 - **No video playback, no archive listings.** Videos get a still and their facts (above).
 - **No Windows counterpart in this task** (§8). The Windows and Linux targets get no source or
-  dependency change beyond the shared, tested `pb-decode` module.
+  dependency change beyond the shared, tested `blaze-decode` module.
 
 ## 2. What is already known (measured 2026-12-09 unless dated)
 
@@ -56,12 +56,12 @@ quickview to show a file listing". `.scad` shows its source, highlighted (see be
 | Extension-only Rust as a standalone binary: **13.6 MB unpacked, ~5.9 MB on the DMG**; every pure-Rust reader: 15.3 MB / ~6.6 MB. acadrust alone ~3.5 MB of code. The shipped main binary is 42 MB; the next DMG ~31 MB. | arm64 release probes, UDZO |
 | The Mac app is **not sandboxed** (Developer ID, hardened runtime, no entitlements). An app extension **must** be. | `release-macos.sh` |
 | The Mac frame pump calls `core.tick()`, drains effects and may call `core.render()` **every display-link tick**: the Swift/Rust boundary *is* crossed per frame (a few calls). | `CoreModel.swift` `pump()` (rev 1 said otherwise; wrong) |
-| `pb-decode` dispatch: `decode_named_bytes` routes DXF/DWG and models by extension, but a `.psd` name falls through to the content-sniffing registry; a meshless 3MF falls back to its embedded thumbnail even with `allow_preview = false`; the Image I/O path yields premultiplied Display-P3. | `lib.rs:787`, `model.rs:91`, `imageio.rs:266` |
-| The readers' safety limits are sized for the app, not an extension: models 10 M triangles and 1 GiB per part (`pb-mesh` `Limits::default`), DWG 1 GiB decompression, STEP meshes parts before the triangle limit applies. | `pb-mesh/src/lib.rs:311`, `dwg.rs`, `step.rs:124` |
+| `blaze-decode` dispatch: `decode_named_bytes` routes DXF/DWG and models by extension, but a `.psd` name falls through to the content-sniffing registry; a meshless 3MF falls back to its embedded thumbnail even with `allow_preview = false`; the Image I/O path yields premultiplied Display-P3. | `lib.rs:787`, `model.rs:91`, `imageio.rs:266` |
+| The readers' safety limits are sized for the app, not an extension: models 10 M triangles and 1 GiB per part (`blaze-mesh` `Limits::default`), DWG 1 GiB decompression, STEP meshes parts before the triangle limit applies. | `blaze-mesh/src/lib.rs:311`, `dwg.rs`, `step.rs:124` |
 | `monstertruck-io` `eprintln!`s every refused STEP record (document-derived text); Rust's default panic hook prints before `catch_unwind` returns. | `monstertruck-io` `step/load/mod.rs:1055` |
 | `bundle-ffmpeg-macos.sh`'s audit checks that load commands resolve inside the bundle; it passes for Homebrew's GPL FFmpeg too (says so itself), and `ffmpeg-sys-next` honours `FFMPEG_DIR` before pkg-config. | `bundle-ffmpeg-macos.sh:20`, `ffmpeg-sys-next` `build.rs:1164` |
 | `release-macos.sh` runs `spctl … \|\| true`. | `release-macos.sh` |
-| Mac CI builds `build-swift-host.sh --debug --no-ffvideo`. `pb-app` embeds the git commit, so no Windows binary is ever byte-identical across commits. | `ci.yml`, `pb-app/build.rs` |
+| Mac CI builds `build-swift-host.sh --debug --no-ffvideo`. `blaze-app` embeds the git commit, so no Windows binary is ever byte-identical across commits. | `ci.yml`, `blaze-app/build.rs` |
 | The Rust config dir on macOS is `$HOME/Library/Application Support/…`, so running the executable with a scratch `HOME` gives a disposable profile. | `config.rs` |
 
 **Not yet known** (Phase 0): whether anything the OS does with a preview reply persists; which
@@ -74,7 +74,7 @@ real core loads and runs inside the sandboxed extension, signed both ways.
 Blaze Viewer.app/Contents/
   MacOS/Blaze Viewer                 Swift host; links the core dynamically; no Rust inside
   Frameworks/
-    libpb_mac_ffi.dylib              THE Rust core: AppCore, every reader, the preview entry point
+    libblaze_mac_ffi.dylib              THE Rust core: AppCore, every reader, the preview entry point
     libavcodec.*.dylib …             pinned LGPL FFmpeg, as today (now a dependency of the core)
     Sparkle.framework
   PlugIns/
@@ -85,16 +85,16 @@ Blaze Viewer.app/Contents/
 
 ## 4. Design
 
-### 4.1 The shared core: `pb-mac-ffi` as a dylib
+### 4.1 The shared core: `blaze-mac-ffi` as a dylib
 
-Today `pb-mac-ffi` builds as a `staticlib` (+ `rlib`); `create-package` (swift-bridge-build) wraps
-the `.a` in an xcframework-backed SwiftPM package `PbMacFfi`; `build-swift-host.sh` passes the
+Today `blaze-mac-ffi` builds as a `staticlib` (+ `rlib`); `create-package` (swift-bridge-build) wraps
+the `.a` in an xcframework-backed SwiftPM package `BlazeMacFfi`; `build-swift-host.sh` passes the
 FFmpeg link flags and the frameworks the Rust code needs (`mac/Package.swift`: Vision,
 AVFoundation, CoreMedia, ImageIO, …) at the Swift link, because a staticlib carries none.
 
-1. **Build the cdylib from the Mac script only:** `cargo rustc -p pb-mac-ffi --target
+1. **Build the cdylib from the Mac script only:** `cargo rustc -p blaze-mac-ffi --target
    aarch64-apple-darwin --crate-type cdylib $FEATURE_ARGS [--release] -- -C
-   link-arg=-Wl,-install_name,@rpath/libpb_mac_ffi.dylib -C link-arg=-Wl,-rpath,@loader_path -C
+   link-arg=-Wl,-install_name,@rpath/libblaze_mac_ffi.dylib -C link-arg=-Wl,-rpath,@loader_path -C
    link-arg=-Wl,-application_extension`. `Cargo.toml` doesn't change. Debug and release both;
    Mac CI's `--debug --no-ffvideo` exercises the dylib path.
 2. **The core declares its own link needs.** Every framework the Rust side calls (today supplied
@@ -112,13 +112,13 @@ AVFoundation, CoreMedia, ImageIO, …) at the Swift link, because a staticlib ca
      through to `xcodebuild -create-xcframework`, which accepts a bare dylib on macOS); change only
      the hard-coded `.a` path; keep the `@retroactive` patch.
    - **(A)** A C module target (swift-bridge's headers + modulemap) plus a Swift target for the
-     generated glue, linked with `-Xlinker -L<dir> -Xlinker -lpb_mac_ffi`.
+     generated glue, linked with `-Xlinker -L<dir> -Xlinker -lblaze_mac_ffi`.
    Either way, static and dynamic artifacts are staged in **separate directories** handed to the
    link, so a stale `.a` can never be picked (ld64 prefers `.dylib` within one directory).
 5. **Embed and guard.** Copy the dylib into `Contents/Frameworks` (the app already has
    `-rpath @executable_path/../Frameworks`). The Frameworks licence guard gains an "own code"
    case. Positive checks, failing the build: both Swift executables carry `LC_LOAD_DYLIB
-   @rpath/libpb_mac_ffi.dylib`; the dylib exports the bridge's symbols and `pb_preview_*`
+   @rpath/libblaze_mac_ffi.dylib`; the dylib exports the bridge's symbols and `blaze_preview_*`
    (`nm -gU`); neither Swift executable defines Rust symbols (one Rust runtime per process: two
    copies of `std` or of `MODEL_COLOR` would be a real bug).
 6. **FFmpeg bundling and audits follow the core** (review). `bundle-ffmpeg-macos.sh` rewrites and
@@ -143,9 +143,9 @@ for a cdylib; there was never cross-language LTO to lose. Real costs to measure:
 binding one more large image at launch, page-fault and resident-memory changes from the new layout,
 and exported entry points keeping code the executable's link used to dead-strip.
 
-### 4.2 Preview logic: `pb-decode/src/preview.rs`
+### 4.2 Preview logic: `blaze-decode/src/preview.rs`
 
-In `pb-decode` (review): it owns format dispatch, decode limits and pixel conversion; Swift owns the
+In `blaze-decode` (review): it owns format dispatch, decode limits and pixel conversion; Swift owns the
 file grant and the Quick Look reply. Shell-neutral (an Explorer preview handler would call it too).
 No `AppCore` involvement.
 
@@ -154,7 +154,7 @@ No `AppCore` involvement.
 pub enum PreviewFormat { Dxf = 1, Dwg = 2, ThreeMf = 3, Step = 4 }   // the whole allow-list
 
 pub struct PreviewLimits { pub max_input_bytes: usize, pub max_w: u32, pub max_h: u32,
-                           pub mesh: pb_mesh::Limits, pub dwg_max_inflate: usize }
+                           pub mesh: blaze_mesh::Limits, pub dwg_max_inflate: usize }
 
 pub struct PreviewImage {
     pub width: u32, pub height: u32,
@@ -176,7 +176,7 @@ pub fn render(format: PreviewFormat, bytes: &[u8], limits: &PreviewLimits)
   checks the file size before reading, too), and the readers take preview-sized limits threaded
   through: a lower DWG inflate cap, lower triangle and per-part caps, and STEP enforcing the
   triangle budget per part as it meshes instead of only at the end. This needs small API changes
-  in `dxf::dwg`, `model.rs` and `pb-mesh::step`; the app keeps its current limits. Starting values
+  in `dxf::dwg`, `model.rs` and `blaze-mesh::step`; the app keeps its current limits. Starting values
   are set in Phase 4 from the corpora and Phase 0's measured ceilings.
 - **Fallbacks:** a meshless 3MF may still show its embedded thumbnail (it's a real picture of the
   part), but through the same normalization as everything else.
@@ -190,36 +190,36 @@ pub fn render(format: PreviewFormat, bytes: &[u8], limits: &PreviewLimits)
 - **Model look:** default colours (the extension can't read the app's Settings). An App Group is
   §9.
 
-### 4.3 The C ABI: `pb-mac-ffi/src/preview.rs`
+### 4.3 The C ABI: `blaze-mac-ffi/src/preview.rs`
 
 Beside the swift-bridge surface; the extension uses only this.
 
 ```c
-typedef struct PbPreview PbPreview;                      // opaque; owns the pixels
+typedef struct BlazePreview BlazePreview;                      // opaque; owns the pixels
 
-void            pb_preview_init(void);                   // extension only: silent panic hook
-int32_t         pb_preview_render(uint32_t format, const uint8_t *bytes, size_t len,
-                                  uint32_t max_w, uint32_t max_h, PbPreview **out);
-const uint8_t  *pb_preview_pixels(const PbPreview *p, size_t *len);
-uint32_t        pb_preview_width(const PbPreview *p);
-uint32_t        pb_preview_height(const PbPreview *p);
-void            pb_preview_free(PbPreview *p);
+void            blaze_preview_init(void);                   // extension only: silent panic hook
+int32_t         blaze_preview_render(uint32_t format, const uint8_t *bytes, size_t len,
+                                  uint32_t max_w, uint32_t max_h, BlazePreview **out);
+const uint8_t  *blaze_preview_pixels(const BlazePreview *p, size_t *len);
+uint32_t        blaze_preview_width(const BlazePreview *p);
+uint32_t        blaze_preview_height(const BlazePreview *p);
+void            blaze_preview_free(BlazePreview *p);
 ```
 
 - `#[repr(C)]` where shared; `*out` is set to null on every error path before returning; the
   owner is a `Box<PreviewImage>` (boxed slice, so no `Vec` capacity to reconstruct); lengths are
   checked; every body runs under `catch_unwind` (unwinding out of `extern "C"` aborts).
-- `pb_preview_init` installs a **silent panic hook**. Process-global, so only the extension calls
+- `blaze_preview_init` installs a **silent panic hook**. Process-global, so only the extension calls
   it; the app never does.
 - Ownership across Quick Look's escaping draw closure (review): Swift wraps the handle in a final
-  class whose `deinit` calls `pb_preview_free`, and builds the `CGImage` from a `CGDataProvider`
+  class whose `deinit` calls `blaze_preview_free`, and builds the `CGImage` from a `CGDataProvider`
   whose release callback releases that wrapper. The pixels live exactly as long as CoreGraphics
   needs them, however late Quick Look draws. Tests: delayed draw, cancellation, partial failure.
 
 ### 4.4 The extension
 
-- **Target:** a SwiftPM `executableTarget` `BlazeQuickLook` plus a C module `PbPreviewC`
-  (`pb_preview.h` + modulemap); no dependency on `PbMacFfi`. Swift flag `-application-extension`;
+- **Target:** a SwiftPM `executableTarget` `BlazeQuickLook` plus a C module `BlazePreviewC`
+  (`blaze_preview.h` + modulemap); no dependency on `BlazeMacFfi`. Swift flag `-application-extension`;
   linker: `-e _NSExtensionMain`, `-rpath @executable_path/../../../../Frameworks`, the core's
   `-L`/`-l`. If SwiftPM's own `_main` alias conflicts with the `-e` entry, the extension gets its
   own link step in the build script (review). `build-swift-host.sh` already hand-assembles the app
@@ -242,7 +242,7 @@ void            pb_preview_free(PbPreview *p);
 - **Principal class:** `@objc(BlazeQuickLookPreviewProvider) final class PreviewProvider:
   QLPreviewProvider, QLPreviewingController`, and the plist names the literal runtime name
   `BlazeQuickLookPreviewProvider` (no module-qualified guessing).
-- **At start:** `pb_preview_init()`, and fd 2 is pointed at `/dev/null` (`dup2`) before any reader
+- **At start:** `blaze_preview_init()`, and fd 2 is pointed at `/dev/null` (`dup2`) before any reader
   runs: `monstertruck-io`'s `eprintln!` and any other stray diagnostic go nowhere (review).
 - **One request at a time, off the cooperative pool** (review): a serial `DispatchQueue` (not
   `Task.detached`, which still runs on Swift's cooperative pool) does stat → read → render, bridged
@@ -400,7 +400,7 @@ Sparkle-upgrade check, before the real release.
 
 | Layer | Tests |
 |---|---|
-| `pb-decode::preview` (all platforms) | dispatch, limits per reader, fit, normalization, corrupt input, fixed errors, no-trace |
+| `blaze-decode::preview` (all platforms) | dispatch, limits per reader, fit, normalization, corrupt input, fixed errors, no-trace |
 | C ABI | null/zero-length, null `*out` on error, free-after-error, panic containment, delayed-draw ownership |
 | Build guards | `LC_LOAD_DYLIB` of the core in both executables; expected exports; no Rust symbols in either Swift executable; `.appex` executable < 2 MB; every `Contents/Frameworks` item named; FFmpeg provenance + no-GPL configure string; FFmpeg present/absent per build kind; no `/opt/homebrew` anywhere in a release |
 | Extension | Phase 0/4 protocols; visual regression on synthetic fixtures (`qlmanage -p` + a window capture, §4.5) |
@@ -422,10 +422,10 @@ Sparkle-upgrade check, before the real release.
 
 ## 8. Windows
 
-No Windows/Linux source or dependency changes except `pb-decode/src/preview.rs`, which compiles
-and is tested everywhere; `pb-mac-ffi` is empty off macOS and its `Cargo.toml` doesn't change;
-`pb-app` stays one statically linked `.exe`. The criterion is "native builds and tests pass, runtime
-dependencies unchanged" (`pb-app` embeds its commit, so byte-identity was never the bar). A Windows
+No Windows/Linux source or dependency changes except `blaze-decode/src/preview.rs`, which compiles
+and is tested everywhere; `blaze-mac-ffi` is empty off macOS and its `Cargo.toml` doesn't change;
+`blaze-app` stays one statically linked `.exe`. The criterion is "native builds and tests pass, runtime
+dependencies unchanged" (`blaze-app` embeds its commit, so byte-identity was never the bar). A Windows
 counterpart would be an Explorer **preview handler** (a COM DLL in `prevhost.exe`) calling the
 same `preview::render`, and would raise the same one-copy-or-two question. Thumbnail providers are
 out for the same reason as on the Mac (`thumbcache_*.db`). Not in this task.
@@ -446,7 +446,7 @@ against the code before it was taken (the facts it cites are in §2); all ten we
 | # | Sev. | Finding | Where it went |
 |---|---|---|---|
 | 1 | blocker | The privacy gate could pass falsely: in-place DB/WAL changes, a missed cache parent, no proof the provider ran, no baseline, owner's own account. | §4.6 protocol |
-| 2 | blocker | STEP's `eprintln!` and the default panic hook emit document-derived text the stub never exercises. | §4.3 `pb_preview_init`, §4.4 stderr, §4.2 fixed errors, §4.6 step 6 |
+| 2 | blocker | STEP's `eprintln!` and the default panic hook emit document-derived text the stub never exercises. | §4.3 `blaze_preview_init`, §4.4 stderr, §4.2 fixed errors, §4.6 step 6 |
 | 3 | major | 2560 px bounds only the output; reader limits are app-sized; `Task.detached` is still the cooperative pool; Swift reads before admission. | §4.2 preview limits, §4.4 serial worker |
 | 4 | major | The FFmpeg audit passes for GPL Homebrew builds; `FFMPEG_DIR` beats pkg-config. | §4.1 steps 3 and 6 |
 | 5 | major | A toy dylib doesn't qualify the real core for an extension (frameworks, extension-safe APIs, minos, no Homebrew); signing and the release gate too loose. | Phase 0.3, §4.1 step 2, §4.5 |
@@ -458,7 +458,7 @@ against the code before it was taken (the facts it cites are in §2); all ten we
 
 Its answers to rev 1's open questions: precedence is undocumented (test it, drop PSD); try the
 xcframework-with-dylib route first; `_NSExtensionMain` entry, `-application-extension`, the literal
-runtime class name, Xcode's template entitlements; `pb-decode` is the home; the privacy gate was
+runtime class name, Xcode's template entitlements; `blaze-decode` is the home; the privacy gate was
 missing paths; the dylib can cost launch and memory in ways to measure. All adopted above. Not
 verified by it (its PlugInKit query failed in the read-only sandbox): provider selection, real
 preview persistence, notarization of the new bundle. Phase 0 is where those get answered.

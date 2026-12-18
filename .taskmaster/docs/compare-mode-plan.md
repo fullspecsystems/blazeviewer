@@ -57,13 +57,13 @@ compare_pin_name: Option<String> // source path/name snapshot, for rebuild re-re
 
 ## Residency (the one real engine change)
 
-`pb-core/src/cache.rs::plan_residency(resident, targets, capacity)` gains pin
+`blaze-core/src/cache.rs::plan_residency(resident, targets, capacity)` gains pin
 awareness: the pinned index is always in the plan (callers append it to
 `targets`, deduped), so the eviction pass never drops it as the prefetch window
 recenters far away. `request_prefetch` includes the pin so it re-decodes if it
 was ever lost (fallback: normal preview-first decode — degraded, not broken).
 
-**Property tests (pb-core, TDD-first):** pinned index always survives the plan;
+**Property tests (blaze-core, TDD-first):** pinned index always survives the plan;
 capacity never exceeded; capacity-1 edge prefers the *current* photo over the
 pin (the toggle then pays one decode — acceptable, and the ring is never that
 small in practice). Measure, don't argue: if flipping between distant
@@ -81,7 +81,7 @@ NOT carried (each photo keeps its own).
 
 - **Toasts:** "Pinned for compare" + thumbtack, "Unpinned" (+ thumbtack-slash
   if it reads better). Vendor FA **solid** `thumbtack.svg` into
-  `crates/pb-hud/icons/` + `icon::assets` per the codified icon workflow
+  `crates/blaze-hud/icons/` + `icon::assets` per the codified icon workflow
   (FA library on this Mac: `/Users/jdlien/Documents/FontAwesome`, `svgs/solid/`).
   No toast on the flip itself in v1 — the title bar names the file; add a small
   filename chip later only if the owner finds flips ambiguous in fullscreen.
@@ -112,7 +112,7 @@ NOT carried (each photo keeps its own).
    state fields, dispatch arms, delete-fixup + rebuild-resolve; unit tests via
    the headless `AppCore` (existing `handle()`/`dispatch_action` test pattern).
 2. **Residency** — `plan_residency` pin exemption + prefetch inclusion,
-   property tests (pb-core).
+   property tests (blaze-core).
 3. **View carry** on same-dimension toggles.
 4. **Toasts + icon** (thumbtack vendored).
 5. **Surfaces** — keymap defaults (Y/⇧Y) + EDITOR_GROUPS + help + menus

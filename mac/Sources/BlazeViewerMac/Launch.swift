@@ -2,13 +2,13 @@
 // `main()` order-of-ops: parse BEFORE any window exists, render help/version/usage
 // errors to the right place, and only let a clean parse proceed to the app proper.
 //
-// The parse itself is the shared Rust `pb-cli` clap surface, reached through the
+// The parse itself is the shared Rust `blaze-cli` clap surface, reached through the
 // `cli_preflight` FFI (one flag vocabulary across shells). This file owns the two
 // Mac-specific policies:
 //
 // 1. **When**: `BlazeViewerMacApp.init` runs the preflight before the `CoreModel`
 //    (and its decode-pool engine) is built, before SwiftUI materializes a window,
-//    and before Sparkle starts — a terminal `photoblaze --help` prints and exits
+//    and before Sparkle starts — a terminal `blazeviewer --help` prints and exits
 //    without flashing any GUI or doing unrelated startup work.
 // 2. **Where the text goes** (the output policy): help/version → stdout, errors →
 //    stderr, ALWAYS written when the process has those streams — a pipe
@@ -18,7 +18,7 @@
 //    version on a GUI launch exit silently. Exit codes are clap's own
 //    (0 help/version, 2 usage / bad path).
 import AppKit
-import PbMacFfi
+import BlazeMacFfi
 
 @MainActor
 enum Launch {
@@ -100,7 +100,7 @@ enum Launch {
         return vec
     }
 
-    /// Parse the command line through the shared `pb-cli` surface. Pure decision —
+    /// Parse the command line through the shared `blaze-cli` surface. Pure decision —
     /// [`act(on:)`] performs the emit/exit. The per-stream TTY-ness rides along so the
     /// Rust render styles help/errors with ANSI on a terminal (the color Windows shows)
     /// and stays plain into a pipe or redirect.
@@ -120,7 +120,7 @@ enum Launch {
     // MARK: - The bare-path double-delivery dedup (task #78.10)
 
     /// The argv launch paths (standardized), consumed as AppKit's document-open echo
-    /// arrives. A bare `photoblaze ~/Photos` delivers that path TWICE: once parsed from
+    /// arrives. A bare `blazeviewer ~/Photos` delivers that path TWICE: once parsed from
     /// argv (opened via `open_launch_paths`), and once as an odoc Apple Event
     /// (`application(_:open:)`) because AppKit treats a bare `argv[1]` path as a
     /// document launch. Without the filter, the echo's second open supersedes the

@@ -5,7 +5,7 @@
 # workspace clippy + tests + release build in the Ubuntu 26.04 appimage container
 # (task #71 — `scripts/check-linux.sh`), gating the Linux winit shell + the livephoto/
 # libheif build that the Windows lane can't see. The mac-swift lane (NS1, ADR-021) gates
-# the SwiftUI host: clippy over the shipped macOS graph, the pb-mac-ffi bridge tests, and
+# the SwiftUI host: clippy over the shipped macOS graph, the blaze-mac-ffi bridge tests, and
 # the full build-swift-host.sh chain (cargo staticlib → swift-bridge package → swift build
 # → .app). release.yml builds the Mac DMG. All three pin the toolchain via rust-toolchain.toml.
 #
@@ -56,7 +56,7 @@ jobs:
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 60
     env:
-      # Fixed vcpkg location so setup-libheif.ps1 and pb-decode/build.rs agree
+      # Fixed vcpkg location so setup-libheif.ps1 and blaze-decode/build.rs agree
       # (build.rs reads VCPKG_ROOT). The runner machine keeps this tree on disk.
       VCPKG_ROOT: C:\vcpkg-pb
     steps:
@@ -73,7 +73,7 @@ jobs:
       - name: Check PDF fixture line endings
         shell: bash
         run: |
-          fixtures='crates/pb-decode/tests/fixtures/*.pdf'
+          fixtures='crates/blaze-decode/tests/fixtures/*.pdf'
           if git ls-files --eol -- "$fixtures" | grep -E '^i/lf[[:space:]]+w/crlf'; then
             echo "Restoring the original PDF bytes from HEAD"
             git archive HEAD -- "$fixtures" | tar -xf -
@@ -93,7 +93,7 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
       # ⚠ Must precede EVERY cargo build step, not just the ffprobe ones (as on the ARM64 lane).
-      # The plain `--workspace` build includes pb-jpegli, which always builds jxl-sys (task #157
+      # The plain `--workspace` build includes blaze-jpegli, which always builds jxl-sys (task #157
       # links jpegli against its Highway), and jxl-sys runs bindgen: without the Developer shell's
       # LIBCLANG_PATH, "Clippy (deny warnings)" failed with "Unable to find libclang" (found
       # 2026-11-29). FFmpeg's bindgen (`ffprobe`, below) needs the same shell for INCLUDE. The
@@ -136,14 +136,14 @@ jobs:
       # (The Developer shell entered above also covers FFmpeg's bindgen, which runs its own clang
       # and reads INCLUDE to find stdint.h.)
       - name: Clippy with libheif + dav1d + ffprobe (deny warnings)
-        run: cargo clippy -p pb-decode -p pb-app --features libheif,dav1d,ffprobe --all-targets --locked -- -D warnings
+        run: cargo clippy -p blaze-decode -p blaze-app --features libheif,dav1d,ffprobe --all-targets --locked -- -D warnings
       - name: Test with libheif + dav1d + ffprobe
-        run: cargo test -p pb-decode --features libheif,dav1d,ffprobe --locked
-      # Separate step: pb-app-core defines `ffprobe` but not libheif/dav1d, and it's where
+        run: cargo test -p blaze-decode --features libheif,dav1d,ffprobe --locked
+      # Separate step: blaze-app-core defines `ffprobe` but not libheif/dav1d, and it's where
       # the Windows details wiring lives (MF video facts + FFmpeg track catalog) — the
       # tests that caught ff_probe_video_details failing on a demuxers-only build.
-      - name: Test pb-app-core with ffprobe
-        run: cargo test -p pb-app-core --features ffprobe --locked
+      - name: Test blaze-app-core with ffprobe
+        run: cargo test -p blaze-app-core --features ffprobe --locked
 
   # Windows ARM64 (the Fusion VM on the Mac, task #75): NATIVE aarch64 execution of the
   # workspace tests — the value is running on ARM64, not re-linting (fmt/clippy are
@@ -168,7 +168,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       # ⚠ This must precede EVERY cargo step on this lane, not just the ffprobe ones, and it is
       # the only step that puts clang.exe on PATH. `ring` — pulled in unconditionally via
-      # pb-app-core → ureq → rustls (the AI-description backend, task #44; NOT the Linux
+      # blaze-app-core → ureq → rustls (the AI-description backend, task #44; NOT the Linux
       # updater, which is correctly target-gated) — builds its aarch64 assembly with cc-rs,
       # and cc-rs SPAWNS clang.exe off PATH. LIBCLANG_PATH does not help: that is bindgen's
       # load-a-library knob, a different mechanism.
@@ -179,15 +179,15 @@ jobs:
       - name: VS Developer environment (clang for ring/cc-rs + FFmpeg bindgen)
         shell: pwsh
         run: pwsh scripts/vs-dev-env.ps1 -Arch arm64
-      # pb-render's GPU tests each create their own wgpu device, and this VM's GPU (Parallels
+      # blaze-render's GPU tests each create their own wgpu device, and this VM's GPU (Parallels
       # Display Adapter, 2 GiB shared) runs out with six at once: 31-32 of its 79 tests failed with
       # "Out of Memory" in parallel, and all 79 pass one at a time (~29 s; measured on the VM,
-      # interactively and in CI, 2026-11-29). So pb-render runs serially on this lane only; x64
+      # interactively and in CI, 2026-11-29). So blaze-render runs serially on this lane only; x64
       # and the Mac keep running it in parallel. Two steps, so one failing can't be masked.
-      - name: Test (native aarch64-pc-windows-msvc, all but pb-render)
-        run: cargo test --workspace --locked --exclude pb-render
-      - name: Test pb-render (native arm64, one test at a time for the VM's small GPU)
-        run: cargo test -p pb-render --locked -- --test-threads=1
+      - name: Test (native aarch64-pc-windows-msvc, all but blaze-render)
+        run: cargo test --workspace --locked --exclude blaze-render
+      - name: Test blaze-render (native arm64, one test at a time for the VM's small GPU)
+        run: cargo test -p blaze-render --locked -- --test-threads=1
       # The shipped native features must not rot on the ARM64 channel either
       # (task #76 / #100): ensure the arm64 vcpkg libs, then run the feature-on tests.
       # First run on a fresh VM pays the vcpkg C build; cached after that.
@@ -211,15 +211,15 @@ jobs:
             Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
           }
       - name: Test with libheif + dav1d + ffprobe (native arm64)
-        run: cargo test -p pb-decode --features libheif,dav1d,ffprobe --locked
-      - name: Test pb-app-core with ffprobe (native arm64)
-        run: cargo test -p pb-app-core --features ffprobe --locked
+        run: cargo test -p blaze-decode --features libheif,dav1d,ffprobe --locked
+      - name: Test blaze-app-core with ffprobe (native arm64)
+        run: cargo test -p blaze-app-core --features ffprobe --locked
 
   # The Linux gate (task #71): clippy -D warnings + tests + release build over the FULL crate
   # graph, inside the Ubuntu 26.04 appimage container (the only env with the FFmpeg 8 / libheif
   # 1.21 the livephoto+libheif build links — a stock ubuntu-latest can't do it, and hosted
   # billing is broken anyway). Runs on the self-hosted Mac via OrbStack/Docker. This is a REQUIRED
-  # gate — it replaces the old advisory `core-linux` (`cargo test -p pb-core`, which check-linux.sh
+  # gate — it replaces the old advisory `core-linux` (`cargo test -p blaze-core`, which check-linux.sh
   # subsumes) so Linux-only issues can't slip through like the ones fixed in f71c0720.
   linux-gate:
     runs-on: [self-hosted, macOS, ARM64]
@@ -242,15 +242,15 @@ jobs:
         with:
           components: clippy
       # Lint the actually-shipped macOS Rust graph -D warnings (task #71) — the SwiftUI host's
-      # staticlib + engine crates. Excludes the retired pb-app (it no longer builds on macOS) and
-      # pb-ui (egui chrome, not shipped on the native host).
-      - name: Clippy the shipped macOS graph (excl. pb-app)
-        run: cargo clippy --locked --all-targets -p pb-mac-ffi -p pb-app-core -p pb-core -p pb-decode -p pb-source -p pb-render -p pb-hud -- -D warnings
+      # staticlib + engine crates. Excludes the retired blaze-app (it no longer builds on macOS) and
+      # blaze-ui (egui chrome, not shipped on the native host).
+      - name: Clippy the shipped macOS graph (excl. blaze-app)
+        run: cargo clippy --locked --all-targets -p blaze-mac-ffi -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-source -p blaze-render -p blaze-hud -- -D warnings
       - name: Test the FFI bridge (round-trip + the open flow, no GPU needed)
-        # pb-decode is included for the macOS-gated decoder tests (Image I/O, the
+        # blaze-decode is included for the macOS-gated decoder tests (Image I/O, the
         # AVAssetReader Live Photo streaming path — its corpus tests self-skip without
         # PB_LIVE_TEST_MOV, but the CI-safe ones still run).
-        run: cargo test --locked -p pb-mac-ffi -p pb-app-core -p pb-decode
+        run: cargo test --locked -p blaze-mac-ffi -p blaze-app-core -p blaze-decode
       - name: Build the SwiftUI host (.app)
         # --no-ffvideo: keep CI's build video-less as it has always been. The dev script
         # now defaults --ffvideo ON (local convenience), and GitHub's macOS runners ship
@@ -261,20 +261,20 @@ jobs:
       # decision logic lived in a display-layer feed loop with no Swift test target. These
       # two steps are the guard so it can't rot the first time someone forgets to run it.
       - name: Seek policy unit tests (pure Swift, no FFI)
-        # PbSeek is dependency-free, so this needs neither the xcframework nor FFmpeg —
+        # BlazeSeek is dependency-free, so this needs neither the xcframework nor FFmpeg —
         # it would run on a plain hosted macOS runner too (plan §T1).
-        run: swift test --package-path mac/PbSeek
+        run: swift test --package-path mac/BlazeSeek
       - name: PDF text selection and placement tests
-        run: swift test --package-path mac/PbPDFText
+        run: swift test --package-path mac/BlazePDFText
       - name: Thumbnails breadcrumb and navigation boundary tests
-        run: swift test --package-path mac/PbBreadcrumb
+        run: swift test --package-path mac/BlazeBreadcrumb
       - name: Quick Look page tests (pure Swift, no FFI)
         # The extension's type table (checked against Info-quicklook.plist), the .scad and video
-        # pages' escaping and CSP (task #172). Dependency-free like PbSeek.
-        run: swift test --package-path mac/PbQuickLookPages
+        # pages' escaping and CSP (task #172). Dependency-free like BlazeSeek.
+        run: swift test --package-path mac/BlazeQuickLookPages
       - name: Demux seek-contract tests (--features ffvideo)
-        # The one place CI compiles pb-decode WITH the FFmpeg video backend (the swift host
+        # The one place CI compiles blaze-decode WITH the FFmpeg video backend (the swift host
         # above is --no-ffvideo). Exercises the demux seek contract the sample-buffer
         # presenter leans on (plan §T4) against the committed longgop/shortgop fixtures.
         # Needs Homebrew FFmpeg for pkg-config — present on this runner (it's the dev Mac).
-        run: cargo test --locked -p pb-decode --features ffvideo ffmpeg::demux
+        run: cargo test --locked -p blaze-decode --features ffvideo ffmpeg::demux

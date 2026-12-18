@@ -5,9 +5,9 @@ Task #125 splits `app_core_impl.rs` into concern-scoped `impl AppCore` blocks. R
 inherent impl span several modules in one crate, so methods can move with no change to call
 sites or types. This tool checks that nothing was dropped, invented or edited on the way.
 
-    python scripts/verify-pure-move.py snapshot crates/pb-app-core/src > before.json
+    python scripts/verify-pure-move.py snapshot crates/blaze-app-core/src > before.json
     # ...move code...
-    python scripts/verify-pure-move.py check crates/pb-app-core/src before.json
+    python scripts/verify-pure-move.py check crates/blaze-app-core/src before.json
     python scripts/verify-pure-move.py selftest      # the tool's own tests
 
 ## ⚠ What this does NOT prove (Codex review, 2026-07-20 — read before trusting it)

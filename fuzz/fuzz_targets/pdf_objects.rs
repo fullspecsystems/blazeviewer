@@ -4,12 +4,12 @@
 //! an encryption Windows can't read.
 //!
 //! `pdf/objects.rs` catches panics, and this target still reports them: a panic is a bug to send
-//! upstream. Seed the corpus with `crates/pb-decode/tests/fixtures/*.pdf`, so the fuzzer starts
+//! upstream. Seed the corpus with `crates/blaze-decode/tests/fixtures/*.pdf`, so the fuzzer starts
 //! from documents that parse, encrypted ones included.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    pb_decode::pdf::fuzz_objects(data);
+    blaze_decode::pdf::fuzz_objects(data);
 });

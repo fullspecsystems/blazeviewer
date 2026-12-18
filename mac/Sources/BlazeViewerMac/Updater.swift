@@ -6,12 +6,12 @@ import Sparkle
 /// Sparkle rides the existing notarized DMG on downloads.blazeviewer.app via an EdDSA-signed
 /// `appcast.xml` (see the `SU*` keys in Info-swift-host.plist). This is the macOS half of the
 /// same background-download / install-on-quit UX Windows already gets from Velopack
-/// (`crates/pb-app/src/update.rs`); the two are independent (different tooling, different feed).
+/// (`crates/blaze-app/src/update.rs`); the two are independent (different tooling, different feed).
 ///
 /// **Isolation.** Everything Sparkle touches lives in this one file plus the four Info.plist
 /// keys — the rest of the host (the FFI, the core config) never sees it. In particular the
 /// "Automatically check for updates" / "…download and install" preferences are owned by
-/// Sparkle (it persists them in the app's `UserDefaults`), NOT by pb-app-core's `settings.toml`:
+/// Sparkle (it persists them in the app's `UserDefaults`), NOT by blaze-app-core's `settings.toml`:
 /// this is a Mac-only concern with its own storage, so routing it through the cross-platform
 /// config would just create a second, conflicting source of truth.
 ///

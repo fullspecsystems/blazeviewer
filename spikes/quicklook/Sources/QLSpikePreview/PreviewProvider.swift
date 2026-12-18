@@ -142,14 +142,14 @@ private func sleepUntilCancelled(_ n: Int) async {
 private func loadCore(_ n: Int) {
     // A --frameworks build links the core at launch, which is the only load the sandbox allows
     // everywhere (see Core.swift); the dlopen below is the Phase 0 measurement, for /Applications.
-    if dlsym(rtldDefault, "pb_preview_render") != nil {
+    if dlsym(rtldDefault, "blaze_preview_render") != nil {
         log.notice("request \(n, privacy: .public): core linked at launch")
         return
     }
     let frameworks = Bundle.main.bundleURL          // …/Contents/PlugIns/QLSpikePreview.appex
         .deletingLastPathComponent()                // …/Contents/PlugIns
         .deletingLastPathComponent()                // …/Contents
-        .appendingPathComponent("Frameworks/libpb_mac_ffi.dylib")
+        .appendingPathComponent("Frameworks/libblaze_mac_ffi.dylib")
     let t0 = DispatchTime.now().uptimeNanoseconds
     let handle = dlopen(frameworks.path, RTLD_NOW | RTLD_LOCAL)
     let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6

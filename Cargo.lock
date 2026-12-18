@@ -820,6 +820,256 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze-app"
+version = "0.8.0"
+dependencies = [
+ "arboard",
+ "blaze-app-core",
+ "blaze-cli",
+ "blaze-core",
+ "blaze-decode",
+ "blaze-hud",
+ "blaze-render",
+ "blaze-source",
+ "blaze-ui",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "flate2",
+ "half",
+ "libc",
+ "muda",
+ "pollster",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2 0.10.9",
+ "tar",
+ "toml 0.8.2",
+ "ureq 3.3.0",
+ "velopack",
+ "walkdir",
+ "webbrowser",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "winit",
+ "winresource",
+ "zip 9.8.2",
+]
+
+[[package]]
+name = "blaze-app-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "blaze-color",
+ "blaze-core",
+ "blaze-decode",
+ "blaze-encode",
+ "blaze-hud",
+ "blaze-mesh",
+ "blaze-render",
+ "blaze-source",
+ "half",
+ "kamadak-exif",
+ "libc",
+ "little_exif",
+ "objc2 0.6.4",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-vision",
+ "png 0.17.16",
+ "qrcode",
+ "rqrr",
+ "serde",
+ "serde_json",
+ "ssimulacra2",
+ "tar",
+ "toml 0.8.2",
+ "toml_edit 0.20.2",
+ "trash",
+ "ureq 3.3.0",
+ "walkdir",
+ "windows 0.62.2",
+ "zeroize",
+ "zip 9.8.2",
+]
+
+[[package]]
+name = "blaze-cli"
+version = "0.1.0"
+dependencies = [
+ "blaze-app-core",
+ "clap",
+]
+
+[[package]]
+name = "blaze-color"
+version = "0.1.0"
+
+[[package]]
+name = "blaze-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "blaze-decode"
+version = "0.1.0"
+dependencies = [
+ "acadrust",
+ "blaze-color",
+ "blaze-encode",
+ "blaze-mesh",
+ "bytemuck",
+ "cc",
+ "chrono",
+ "fast_image_resize",
+ "ffmpeg-next",
+ "flate2",
+ "half",
+ "image 0.25.10",
+ "imagepipe",
+ "jxl-oxide",
+ "kamadak-exif",
+ "libc",
+ "lopdf",
+ "miniz_oxide",
+ "moxcms",
+ "pdftext",
+ "png 0.18.1",
+ "proptest",
+ "rawloader",
+ "resvg",
+ "unicode-bidi",
+ "unicode-segmentation",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "zeroize",
+ "zip 9.8.2",
+ "zune-jpeg 0.4.21",
+]
+
+[[package]]
+name = "blaze-encode"
+version = "0.1.0"
+dependencies = [
+ "avif-serialize",
+ "blaze-color",
+ "blaze-jpegli",
+ "bytemuck",
+ "fast_image_resize",
+ "image 0.25.10",
+ "jxl-sys",
+ "kamadak-exif",
+ "libwebp-sys",
+ "moxcms",
+ "png 0.18.1",
+ "proptest",
+ "ravif",
+ "rgb",
+ "tiff 0.11.3",
+]
+
+[[package]]
+name = "blaze-hud"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "fontdue",
+ "resvg",
+]
+
+[[package]]
+name = "blaze-jpegli"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "image 0.25.10",
+ "jxl-sys",
+]
+
+[[package]]
+name = "blaze-mac-ffi"
+version = "0.1.0"
+dependencies = [
+ "blaze-app-core",
+ "blaze-cli",
+ "blaze-core",
+ "blaze-decode",
+ "blaze-render",
+ "blaze-source",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "swift-bridge",
+ "swift-bridge-build",
+]
+
+[[package]]
+name = "blaze-mesh"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "monstertruck-assembly",
+ "monstertruck-io",
+ "monstertruck-meshing",
+ "monstertruck-topology",
+ "proptest",
+ "quick-xml 0.42.0",
+ "tobj",
+ "zip 9.8.2",
+]
+
+[[package]]
+name = "blaze-render"
+version = "0.1.0"
+dependencies = [
+ "blaze-color",
+ "blaze-core",
+ "blaze-mesh",
+ "bytemuck",
+ "fast_image_resize",
+ "half",
+ "nv-flip",
+ "objc2 0.6.4",
+ "pollster",
+ "wgpu",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "blaze-source"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.1",
+ "bzip2",
+ "cbc",
+ "compcol",
+ "crc32fast",
+ "flate2",
+ "hmac 0.12.1",
+ "lzma-rust2",
+ "ruzstd",
+ "sevenz-rust2",
+ "sha2 0.10.9",
+ "tar",
+ "zip 9.8.2",
+]
+
+[[package]]
+name = "blaze-ui"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "resvg",
+]
+
+[[package]]
 name = "block"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4863,256 +5113,6 @@ name = "pastey"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
-
-[[package]]
-name = "pb-app"
-version = "0.8.0"
-dependencies = [
- "arboard",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "flate2",
- "half",
- "libc",
- "muda",
- "pb-app-core",
- "pb-cli",
- "pb-core",
- "pb-decode",
- "pb-hud",
- "pb-render",
- "pb-source",
- "pb-ui",
- "pollster",
- "resvg",
- "rfd",
- "serde",
- "serde_json",
- "sevenz-rust2",
- "sha2 0.10.9",
- "tar",
- "toml 0.8.2",
- "ureq 3.3.0",
- "velopack",
- "walkdir",
- "webbrowser",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "winit",
- "winresource",
- "zip 9.8.2",
-]
-
-[[package]]
-name = "pb-app-core"
-version = "0.1.0"
-dependencies = [
- "base64",
- "half",
- "kamadak-exif",
- "libc",
- "little_exif",
- "objc2 0.6.4",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-vision",
- "pb-color",
- "pb-core",
- "pb-decode",
- "pb-encode",
- "pb-hud",
- "pb-mesh",
- "pb-render",
- "pb-source",
- "png 0.17.16",
- "qrcode",
- "rqrr",
- "serde",
- "serde_json",
- "ssimulacra2",
- "tar",
- "toml 0.8.2",
- "toml_edit 0.20.2",
- "trash",
- "ureq 3.3.0",
- "walkdir",
- "windows 0.62.2",
- "zeroize",
- "zip 9.8.2",
-]
-
-[[package]]
-name = "pb-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "pb-app-core",
-]
-
-[[package]]
-name = "pb-color"
-version = "0.1.0"
-
-[[package]]
-name = "pb-core"
-version = "0.1.0"
-dependencies = [
- "proptest",
-]
-
-[[package]]
-name = "pb-decode"
-version = "0.1.0"
-dependencies = [
- "acadrust",
- "bytemuck",
- "cc",
- "chrono",
- "fast_image_resize",
- "ffmpeg-next",
- "flate2",
- "half",
- "image 0.25.10",
- "imagepipe",
- "jxl-oxide",
- "kamadak-exif",
- "libc",
- "lopdf",
- "miniz_oxide",
- "moxcms",
- "pb-color",
- "pb-encode",
- "pb-mesh",
- "pdftext",
- "png 0.18.1",
- "proptest",
- "rawloader",
- "resvg",
- "unicode-bidi",
- "unicode-segmentation",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "zeroize",
- "zip 9.8.2",
- "zune-jpeg 0.4.21",
-]
-
-[[package]]
-name = "pb-encode"
-version = "0.1.0"
-dependencies = [
- "avif-serialize",
- "bytemuck",
- "fast_image_resize",
- "image 0.25.10",
- "jxl-sys",
- "kamadak-exif",
- "libwebp-sys",
- "moxcms",
- "pb-color",
- "pb-jpegli",
- "png 0.18.1",
- "proptest",
- "ravif",
- "rgb",
- "tiff 0.11.3",
-]
-
-[[package]]
-name = "pb-hud"
-version = "0.1.0"
-dependencies = [
- "cosmic-text",
- "fontdue",
- "resvg",
-]
-
-[[package]]
-name = "pb-jpegli"
-version = "0.1.0"
-dependencies = [
- "cc",
- "image 0.25.10",
- "jxl-sys",
-]
-
-[[package]]
-name = "pb-mac-ffi"
-version = "0.1.0"
-dependencies = [
- "objc2 0.6.4",
- "objc2-foundation 0.3.2",
- "pb-app-core",
- "pb-cli",
- "pb-core",
- "pb-decode",
- "pb-render",
- "pb-source",
- "swift-bridge",
- "swift-bridge-build",
-]
-
-[[package]]
-name = "pb-mesh"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "monstertruck-assembly",
- "monstertruck-io",
- "monstertruck-meshing",
- "monstertruck-topology",
- "proptest",
- "quick-xml 0.42.0",
- "tobj",
- "zip 9.8.2",
-]
-
-[[package]]
-name = "pb-render"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "fast_image_resize",
- "half",
- "nv-flip",
- "objc2 0.6.4",
- "pb-color",
- "pb-core",
- "pb-mesh",
- "pollster",
- "wgpu",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "pb-source"
-version = "0.1.0"
-dependencies = [
- "aes 0.9.1",
- "bzip2",
- "cbc",
- "compcol",
- "crc32fast",
- "flate2",
- "hmac 0.12.1",
- "lzma-rust2",
- "ruzstd",
- "sevenz-rust2",
- "sha2 0.10.9",
- "tar",
- "zip 9.8.2",
-]
-
-[[package]]
-name = "pb-ui"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "resvg",
-]
 
 [[package]]
 name = "pbkdf2"

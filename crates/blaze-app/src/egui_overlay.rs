@@ -1,0 +1,290 @@
+//! The **egui rich-panel overlay** for the winit shell (task #54 Phase 4).
+//!
+//! The viewer's ephemeral HUD (toasts, the `i` line, hints, scan chip) stays a CPU
+//! quad, but the *rich* panels — Help, the Inspector (Details/Text/Describe), and the
+//! folder tree — move to a real retained-mode UI so they can scroll, select, copy, and
+//! render Markdown, matching the native SwiftUI panels on macOS. On Windows/winit there
+//! is no native toolkit, so egui is that presenter (it already powers the dialog chrome
+//! via [`blaze_ui`]).
+//!
+//! Unlike the dialog window ([`crate::dialog`]) — which owns its own wgpu
+//! device/surface — this overlay **shares the main renderer's device/queue** and draws
+//! into an offscreen `Rgba8UnormSrgb` texture. `blaze-render` composites that texture into
+//! the fp16 scRGB intermediate (premultiplied, before the tone-map pass) via
+//! [`Renderer::set_egui_overlay`](blaze_render::Renderer::set_egui_overlay), so the panels
+//! are color-correct on both the SDR and HDR output paths and cost nothing per nav frame
+//! (the texture is retained; egui only re-renders on a real change).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use egui_wgpu::wgpu;
+use winit::window::Window;
+
+/// The offscreen texture format egui renders into. sRGB-aware, so `egui-wgpu` uses its
+/// linear-framebuffer path (premultiplied **linear** output, stored sRGB); `blaze-render`'s
+/// egui pass then samples it through this same sRGB format — one decode, no double
+/// conversion — and composites premultiplied into the linear intermediate.
+const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// egui state + renderer for the main window's rich-panel overlay. Holds the shared
+/// context, the winit input translator, an `egui-wgpu` renderer targeting the offscreen
+/// texture, and that texture. All GPU work uses the *main renderer's* device/queue,
+/// passed in per call.
+pub struct EguiOverlay {
+    ctx: egui::Context,
+    state: egui_winit::State,
+    renderer: egui_wgpu::Renderer,
+    target: wgpu::Texture,
+    target_view: wgpu::TextureView,
+    size: (u32, u32),
+    dark: bool,
+    /// When egui next wants a *timed* repaint (an animation in flight) — folded into the
+    /// event loop's wake `min`, exactly like the dialog's `repaint_at`.
+    next_repaint: Option<Instant>,
+    /// egui's desired cursor from the last rendered frame (pointer-hand over a tab/button,
+    /// resize over a handle, text over selectable text, …). The shell reads this to be the
+    /// **single** cursor writer — it composes egui's want with the core's photo cursor and the
+    /// live pointer geometry each frame, instead of egui and the core fighting over the window
+    /// cursor (which caused the resize-handle flicker crossing in from the photo).
+    cursor: egui::CursorIcon,
+}
+
+impl EguiOverlay {
+    /// Build the overlay for `window`, sharing the main renderer's `device`. `w`/`h` are
+    /// the surface's physical pixel size; the offscreen texture tracks it.
+    pub fn new(window: &Arc<Window>, device: &wgpu::Device, dark: bool, w: u32, h: u32) -> Self {
+        let ctx = egui::Context::default();
+        // Lock egui to the OS-resolved theme (explicit, not `System`) so `blaze_ui`'s
+        // palette isn't re-clobbered by egui's per-frame light/dark resolution.
+        ctx.set_theme(if dark {
+            egui::ThemePreference::Dark
+        } else {
+            egui::ThemePreference::Light
+        });
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, dark);
+        let state = egui_winit::State::new(
+            ctx.clone(),
+            egui::ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            None,
+        );
+        let renderer = egui_wgpu::Renderer::new(device, TARGET_FORMAT, None, 1, false);
+        let (target, target_view) = make_target(device, w.max(1), h.max(1));
+        Self {
+            ctx,
+            state,
+            renderer,
+            target,
+            target_view,
+            size: (w.max(1), h.max(1)),
+            dark,
+            next_repaint: None,
+            cursor: egui::CursorIcon::Default,
+        }
+    }
+
+    /// Feed a winit event to egui. Returns the response so the caller can gate
+    /// fall-through (`consumed`) and honor `repaint` — **but the caller must still let
+    /// key *releases* reach the core held-key tracker even when egui consumes them, or a
+    /// swallowed KeyUp on a held nav key strands a blaze** (see the plan's input-routing).
+    pub fn on_window_event(
+        &mut self,
+        window: &Window,
+        event: &winit::event::WindowEvent,
+    ) -> egui_winit::EventResponse {
+        self.state.on_window_event(window, event)
+    }
+
+    /// Use the clipboard already connected to this window's Wayland display.
+    #[cfg(target_os = "linux")]
+    pub fn set_clipboard_text(&mut self, text: String) {
+        self.state.set_clipboard_text(text);
+    }
+
+    /// Whether a **physical** window point is over an egui panel/area, tested against the last
+    /// frame's layout with the *live* position — so it's exact and lag-free (egui's own
+    /// `is_pointer_over_area` uses its stored pointer, which only updates on the next render and
+    /// caused the right-to-left edge flicker). Lets the shell flip cursor ownership the instant
+    /// the pointer crosses the pane edge from the photo side, not a frame later.
+    pub fn physical_point_over_area(&self, x: f64, y: f64) -> bool {
+        let ppp = self.ctx.pixels_per_point();
+        let pos = egui::pos2(x as f32 / ppp, y as f32 / ppp);
+        // A real panel/area (not the implicit background layer) — matches the semantics of
+        // `is_pointer_over_area`, so the photo area still reads as "not a panel".
+        self.ctx
+            .layer_id_at(pos)
+            .is_some_and(|id| id.order != egui::Order::Background)
+    }
+
+    /// Close an open popup (the path bar's overflow list, an export choice): `true` when one was
+    /// open. The overlay gets no keyboard input, so Esc reaches the shell, which closes the popup
+    /// with this rather than quitting the app under it.
+    pub fn close_popup(&self) -> bool {
+        let open = self.ctx.memory(|m| m.any_popup_open());
+        if open {
+            self.ctx.memory_mut(|m| m.close_popup());
+        }
+        open
+    }
+
+    /// egui's desired cursor from the last rendered frame — the shell composes it with the
+    /// core's photo cursor and the live pointer geometry to own the window cursor outright.
+    pub fn desired_cursor(&self) -> egui::CursorIcon {
+        self.cursor
+    }
+
+    /// The overlay context's pixels-per-point (physical / logical). The shell converts the
+    /// winit **physical** pointer into egui **points** with this to hit-test the panels'
+    /// reported (points) resize-zone rects in the same coordinate space egui laid them out.
+    pub fn pixels_per_point(&self) -> f32 {
+        self.ctx.pixels_per_point()
+    }
+
+    /// The offscreen texture the panels were rendered into — handed to
+    /// `Renderer::set_egui_overlay` for compositing.
+    pub fn target(&self) -> &wgpu::Texture {
+        &self.target
+    }
+
+    /// The pending timed-repaint deadline (an in-flight egui animation), for the wake calc.
+    pub fn repaint_at(&self) -> Option<Instant> {
+        self.next_repaint
+    }
+
+    /// Re-resolve the theme (OS light/dark change). Cheap; the next `run` re-applies it.
+    pub fn set_theme(&mut self, dark: bool) {
+        if dark != self.dark {
+            self.dark = dark;
+            self.ctx.set_theme(if dark {
+                egui::ThemePreference::Dark
+            } else {
+                egui::ThemePreference::Light
+            });
+        }
+    }
+
+    /// Recreate the offscreen texture on a surface resize. No-op if unchanged.
+    pub fn resize(&mut self, device: &wgpu::Device, w: u32, h: u32) {
+        let (w, h) = (w.max(1), h.max(1));
+        if (w, h) == self.size {
+            return;
+        }
+        let (target, target_view) = make_target(device, w, h);
+        self.target = target;
+        self.target_view = target_view;
+        self.size = (w, h);
+    }
+
+    /// Run one egui frame — `build` lays out the panels into the context — and render the
+    /// result into the offscreen texture (cleared transparent, so only the panels show).
+    /// Updates the timed-repaint deadline. The caller then composites [`target`](Self::target).
+    pub fn run(
+        &mut self,
+        window: &Window,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        build: impl FnMut(&egui::Context),
+    ) {
+        blaze_ui::apply_style(&self.ctx, self.dark);
+        // Belt: lay out and render at the *same* size. `take_egui_input` reads
+        // `window.inner_size()` live every frame (egui-winit 0.29), while `self.size` — the
+        // target texture and the render viewport — only moves when the shell calls
+        // [`resize`]. If those ever disagree, egui lays the panels out for the real window
+        // but paints them into a differently-sized texture, which `blaze-render`'s 1:1
+        // fullscreen-triangle compositor then stretches over the viewport (the ~10x,
+        // aspect-distorted toolbar bug). Re-asserting the live size here makes that class of
+        // desync unrepresentable regardless of which shell path drove the resize. No-ops when
+        // already in sync, which is every normal frame.
+        let live = window.inner_size();
+        self.resize(device, live.width, live.height);
+        let raw_input = self.state.take_egui_input(window);
+        let full_output = self.ctx.run(raw_input, build);
+        // Capture egui's desired cursor for the shell's single-writer cursor resolve (the
+        // shell overrides the window cursor authoritatively each frame, after this).
+        self.cursor = full_output.platform_output.cursor_icon;
+        self.state
+            .handle_platform_output(window, full_output.platform_output);
+
+        let repaint_delay = full_output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap_or(Duration::MAX);
+        self.next_repaint = if repaint_delay.is_zero() {
+            Some(Instant::now())
+        } else if repaint_delay < Duration::MAX {
+            Some(Instant::now() + repaint_delay)
+        } else {
+            None
+        };
+
+        let paint_jobs = self
+            .ctx
+            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        let desc = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.size.0, self.size.1],
+            pixels_per_point: full_output.pixels_per_point,
+        };
+        for (id, delta) in &full_output.textures_delta.set {
+            self.renderer.update_texture(device, queue, *id, delta);
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("egui-overlay"),
+        });
+        let cmd_bufs =
+            self.renderer
+                .update_buffers(device, queue, &mut encoder, &paint_jobs, &desc);
+        {
+            let mut rpass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui-overlay-to-texture"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.target_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            // Transparent so only the panels composite over the photo.
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                })
+                .forget_lifetime();
+            self.renderer.render(&mut rpass, &paint_jobs, &desc);
+        }
+        queue.submit(
+            cmd_bufs
+                .into_iter()
+                .chain(std::iter::once(encoder.finish())),
+        );
+        for id in &full_output.textures_delta.free {
+            self.renderer.free_texture(id);
+        }
+    }
+}
+
+/// Create the offscreen render target (+ a default view) egui paints into.
+fn make_target(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("egui-overlay-target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: TARGET_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    (target, view)
+}

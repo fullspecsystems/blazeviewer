@@ -24,7 +24,7 @@
 #     prevent, so it must be loud.
 #
 # Usage:
-#   scripts/update-site-version.sh                  # version from crates/pb-app/Cargo.toml
+#   scripts/update-site-version.sh                  # version from crates/blaze-app/Cargo.toml
 #   scripts/update-site-version.sh --version 0.3.1  # explicit
 #   scripts/update-site-version.sh --no-push        # commit locally, don't deploy
 #   scripts/update-site-version.sh --dry-run        # report what would change
@@ -49,8 +49,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 1) Version to publish.
 if [[ -z "$VERSION" ]]; then
-	VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO_ROOT/crates/pb-app/Cargo.toml" | head -1)"
-	[[ -n "$VERSION" ]] || { echo "error: no version in crates/pb-app/Cargo.toml (pass --version)" >&2; exit 1; }
+	VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO_ROOT/crates/blaze-app/Cargo.toml" | head -1)"
+	[[ -n "$VERSION" ]] || { echo "error: no version in crates/blaze-app/Cargo.toml (pass --version)" >&2; exit 1; }
 fi
 # Guard against a tag-shaped value ("v0.3.0") reaching the page, which reads "version v0.3.0".
 VERSION="${VERSION#v}"

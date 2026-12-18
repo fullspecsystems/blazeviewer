@@ -17,9 +17,9 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$repo/target/ql-corpus}
 cache=$repo/target/ql-corpus-cache
-fixtures_mesh=$repo/crates/pb-mesh/tests/fixtures
-fixtures_decode=$repo/crates/pb-decode/tests/fixtures
-fixtures_rar=$repo/crates/pb-source/tests/fixtures/rar
+fixtures_mesh=$repo/crates/blaze-mesh/tests/fixtures
+fixtures_decode=$repo/crates/blaze-decode/tests/fixtures
+fixtures_rar=$repo/crates/blaze-source/tests/fixtures/rar
 
 LIBREDWG_SHA=4de7c128d909b2a8f3e6d81d2b106e60232f1757 # LibreDWG master, 2026-12-10
 TMF_SHA=665e20dc4d7777fd4c9702bca86a2d4028440337      # 3mf-samples master, 2018-09-14
@@ -427,11 +427,11 @@ done
 py mini3mf "$out/ours/3mf-minimal-cube.3mf" "" 0
 row ours/3mf-minimal-cube.3mf "generated: one 20 mm cube with a base material colour" "$X_OURS"
 
-# --- STEP (pb-mesh fixtures) ---
+# --- STEP (blaze-mesh fixtures) ---
 cp "$fixtures_mesh/box.step" "$out/ours/step-box.step"
-row ours/step-box.step "pb-mesh fixture: B-rep box" "$X_OURS"
+row ours/step-box.step "blaze-mesh fixture: B-rep box" "$X_OURS"
 cp "$fixtures_mesh/cylinder.step" "$out/ours/step-cylinder.step"
-row ours/step-cylinder.step "pb-mesh fixture: B-rep cylinder (curved faces)" "$X_OURS"
+row ours/step-cylinder.step "blaze-mesh fixture: B-rep cylinder (curved faces)" "$X_OURS"
 cp "$fixtures_mesh/box.step" "$out/ours/stp-box.stp"
 row ours/stp-box.stp "the .stp extension (Blaze checks the first line, SystemTap shares it)" "$X_OURS"
 
@@ -552,11 +552,11 @@ zipin "$out/ours/comic-subfolder-natural-sort.cbz" "$d" \
 row ours/comic-subfolder-natural-sort.cbz "pages in a subfolder, stored p10, p11, p2: natural sort puts p2 first (plain sort gives p10)" "ours: p2"
 
 cp "$fixtures_rar/lz_nonsolid.rar" "$out/ours/comic-rar5.cbr"
-row ours/comic-rar5.cbr "pb-source fixture lz_nonsolid.rar: RAR5, a.jpg, b.png, notes.txt, sub/c.webp under picture names, but made-up bytes, not pictures" "ours: refused (no page decodes)"
+row ours/comic-rar5.cbr "blaze-source fixture lz_nonsolid.rar: RAR5, a.jpg, b.png, notes.txt, sub/c.webp under picture names, but made-up bytes, not pictures" "ours: refused (no page decodes)"
 cp "$fixtures_rar/lz_solid.rar" "$out/ours/comic-rar5-solid.cbr"
-row ours/comic-rar5-solid.cbr "pb-source fixture lz_solid.rar: solid RAR5 stored b.png, a.jpg, sub/c.webp (made-up bytes)" "ours: refused (no page decodes)"
+row ours/comic-rar5-solid.cbr "blaze-source fixture lz_solid.rar: solid RAR5 stored b.png, a.jpg, sub/c.webp (made-up bytes)" "ours: refused (no page decodes)"
 cp "$fixtures_rar/rar4_lz_nonsolid.rar" "$out/ours/comic-rar4.cbr"
-row ours/comic-rar4.cbr "pb-source fixture rar4_lz_nonsolid.rar: RAR4, photo.jpg, gradient.bmp among non-images" "ours: gradient.bmp"
+row ours/comic-rar4.cbr "blaze-source fixture rar4_lz_nonsolid.rar: RAR4, photo.jpg, gradient.bmp among non-images" "ours: gradient.bmp"
 
 # =================================================================================================
 say "ours/: videos"
@@ -670,11 +670,11 @@ else
   skip $N/avif.avif "ImageMagick here cannot write AVIF"
 fi
 cp "$fixtures_decode/hdr/pq-card.heic" "$out/$N/heic-hdr-pq.heic"
-row $N/heic-hdr-pq.heic "pb-decode fixture hdr/pq-card.heic: HDR, PQ" "$X_MAC"
+row $N/heic-hdr-pq.heic "blaze-decode fixture hdr/pq-card.heic: HDR, PQ" "$X_MAC"
 cp "$fixtures_decode/hdr/pq-card.avif" "$out/$N/avif-hdr-pq.avif"
-row $N/avif-hdr-pq.avif "pb-decode fixture hdr/pq-card.avif: HDR, PQ" "$X_MAC"
+row $N/avif-hdr-pq.avif "blaze-decode fixture hdr/pq-card.avif: HDR, PQ" "$X_MAC"
 cp "$fixtures_decode/avis/vardur_64x64.avif" "$out/$N/avif-animated.avif"
-row $N/avif-animated.avif "pb-decode fixture avis/vardur_64x64.avif: animated AVIF, sequence only (no still item), 64 px" "macOS (unverified: sips can't read it)"
+row $N/avif-animated.avif "blaze-decode fixture avis/vardur_64x64.avif: animated AVIF, sequence only (no still item), 64 px" "macOS (unverified: sips can't read it)"
 if command -v cjxl >/dev/null 2>&1; then
   lab "$work/base1280.png" 64 "JPEG XL" "$work/jxl-src.png"
   cjxl -q 85 "$work/jxl-src.png" "$out/$N/jxl.jxl" >/dev/null 2>&1
@@ -683,13 +683,13 @@ else
   skip $N/jxl.jxl "no cjxl here; the two fixture JXLs below still cover the format"
 fi
 cp "$fixtures_decode/jxl/p3-lossless.jxl" "$out/$N/jxl-p3-lossless.jxl"
-row $N/jxl-p3-lossless.jxl "pb-decode fixture jxl/p3-lossless.jxl: Display P3" "$X_MAC"
+row $N/jxl-p3-lossless.jxl "blaze-decode fixture jxl/p3-lossless.jxl: Display P3" "$X_MAC"
 cp "$fixtures_decode/hdr/pq-card.jxl" "$out/$N/jxl-hdr-pq.jxl"
-row $N/jxl-hdr-pq.jxl "pb-decode fixture hdr/pq-card.jxl: HDR, PQ" "$X_MAC"
+row $N/jxl-hdr-pq.jxl "blaze-decode fixture hdr/pq-card.jxl: HDR, PQ" "$X_MAC"
 lab "$work/base1280.png" 64 "PSD" "$out/$N/psd.psd"
 row $N/psd.psd "Photoshop, flattened RGB" "$X_MAC"
 cp "$fixtures_decode/solid_3x2_16_rle.psd" "$out/$N/psd-16bit-rle.psd"
-row $N/psd-16bit-rle.psd "pb-decode fixture solid_3x2_16_rle.psd: 16-bit, RLE, 3x2 px" "$X_MAC"
+row $N/psd-16bit-rle.psd "blaze-decode fixture solid_3x2_16_rle.psd: 16-bit, RLE, 3x2 px" "$X_MAC"
 if [ -z "$(missing_enc exr)" ]; then
   lab "$work/base1280.png" 64 "EXR" "$work/exr-src.png"
   ff -i "$work/exr-src.png" -frames:v 1 -pix_fmt gbrpf32le -c:v exr "$out/$N/exr.exr"
@@ -701,7 +701,7 @@ lab "$work/base1280.png" 64 "Radiance HDR" "$out/$N/radiance.hdr"
 row $N/radiance.hdr "Radiance RGBE" "$X_MAC"
 lab "$work/base1280.png" 64 "DDS" "$out/$N/dds.dds" -define dds:compression=dxt1
 row $N/dds.dds "DirectDraw Surface, DXT1" "$X_MAC"
-cp "$repo/crates/pb-app/icons/blazeviewer.ico" "$out/$N/ico.ico"
+cp "$repo/crates/blaze-app/icons/blazeviewer.ico" "$out/$N/ico.ico"
 row $N/ico.ico "Blaze Viewer's own icon (multi-size ICO)" "$X_MAC"
 svg() {
   cat <<SVG
@@ -765,7 +765,7 @@ row $U/archive.zip "ZIP with two JPEGs and a text file" "$X_NOBODY"
 (cd "$d" && 7z a -bd -bso0 -bsp0 "$out/$U/archive.7z" images readme.txt)
 row $U/archive.7z "7z, same contents" "$X_NOBODY"
 cp "$fixtures_rar/lz_nonsolid.rar" "$out/$U/archive.rar"
-row $U/archive.rar "RAR5 (pb-source fixture lz_nonsolid.rar)" "$X_NOBODY"
+row $U/archive.rar "RAR5 (blaze-source fixture lz_nonsolid.rar)" "$X_NOBODY"
 find "$d" -exec touch -t 202601010000 {} +
 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
   -cf "$work/a.tar" -C "$d" images readme.txt
@@ -879,9 +879,9 @@ cp "$work/pages/page2.jpg" "$d/02.jpg"
 (cd "$d" && touch -t 202601010000 01.jpg 02.jpg && zip -q -X -D -P test "$out/$M/cbz-encrypted.cbz" 01.jpg 02.jpg)
 row $M/cbz-encrypted.cbz "ZIP encrypted with password 'test' (ZipCrypto), renamed .cbz" "ours: refused (no password prompt)"
 cp "$fixtures_rar/encrypted.rar" "$out/$M/cbr-encrypted.cbr"
-row $M/cbr-encrypted.cbr "pb-source fixture encrypted.rar: RAR5, encrypted entries" "ours: refused"
+row $M/cbr-encrypted.cbr "blaze-source fixture encrypted.rar: RAR5, encrypted entries" "ours: refused"
 cp "$fixtures_rar/hdr_encrypted.rar" "$out/$M/cbr-header-encrypted.cbr"
-row $M/cbr-header-encrypted.cbr "pb-source fixture hdr_encrypted.rar: RAR5, encrypted headers (-hp)" "ours: refused"
+row $M/cbr-header-encrypted.cbr "blaze-source fixture hdr_encrypted.rar: RAR5, encrypted headers (-hp)" "ours: refused"
 mkv_src=$(first_of ours/mkv-h264-aac.mkv ours/mkv-vp9-opus.mkv || true)
 if [ -n "$mkv_src" ]; then
   py mkv_header_only "$out/$mkv_src" "$out/$M/mkv-header-only.mkv"
@@ -1090,9 +1090,9 @@ EOF
   (https://github.com/LibreDWG/libredwg, test/test-data). Test data only, never shipped.
 - 3MF Consortium samples, commit $TMF_SHA
   (https://github.com/3MFConsortium/3mf-samples, BSD-2-Clause).
-- Repo fixtures: crates/pb-mesh/tests/fixtures (STEP), crates/pb-decode/tests/fixtures (HDR
-  HEIC/AVIF/JXL, animated AVIF, PSD), crates/pb-source/tests/fixtures/rar (CBR/RAR),
-  crates/pb-app/icons/blazeviewer.ico.
+- Repo fixtures: crates/blaze-mesh/tests/fixtures (STEP), crates/blaze-decode/tests/fixtures (HDR
+  HEIC/AVIF/JXL, animated AVIF, PSD), crates/blaze-source/tests/fixtures/rar (CBR/RAR),
+  crates/blaze-app/icons/blazeviewer.ico.
 - Everything else is generated by the script (ffmpeg testsrc2 and sine, ImageMagick, python3).
 EOF
 } >"$out/README.md"

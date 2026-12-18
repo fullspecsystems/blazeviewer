@@ -4,7 +4,7 @@ A throwaway evaluation of [pdftext 0.3.0](https://docs.rs/crate/pdftext/0.3.0) a
 source of a PDF page's text and glyph boxes. Nothing here ships; results are in
 `.taskmaster/docs/pdf-plan.md` under "Windows x64 pdftext evaluation". Outside the workspace
 (`exclude = ["spikes"]`), so it builds on its own. Since the evaluation it builds against the copy Blaze
-ships, `crates/pb-decode/vendor/pdftext` (`[patch.crates-io]`), so its fuzz loop tests that
+ships, `crates/blaze-decode/vendor/pdftext` (`[patch.crates-io]`), so its fuzz loop tests that
 patch: 100,000 mutations of 38 seeds, no panics (upstream: 2 in 20,000).
 
 - `src/text.rs`: a page's text layer from pdftext's letters, as the Mac's `PageText` has it: text

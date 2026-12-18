@@ -1,4 +1,4 @@
-import PbMacFfi
+import BlazeMacFfi
 import SwiftUI
 
 /// The app and both menus share the same fixed destinations. Resolve them

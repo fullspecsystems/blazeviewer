@@ -35,7 +35,7 @@ Target: ≤ one refresh interval (~8.3 ms @ 120 Hz) for a cache hit.
 
 ```
 keypress ─► sample input ─► advance index ─► rebind resident texture ─► encode draw ─► present ─► scanout
-            (top of loop)    (pb-core, ns)    (cache hit, no upload)     (µs)          (flip)     (photon)
+            (top of loop)    (blaze-core, ns)    (cache hit, no upload)     (µs)          (flip)     (photon)
 ```
 
 The entire steady-state hot path is a **cache lookup + rebind + draw**. There is
@@ -55,7 +55,7 @@ If a keypress ever triggers a decode/upload, the prefetch window was wrong.
               direction ▼                                │
                     ┌──────────────────────┐             │
                     │ Prefetch scheduler    │             │
-                    │ pb-core: targets +    │             │
+                    │ blaze-core: targets +    │             │
                     │ residency plan        │             │
                     └───┬──────────────────┘             │
               decode    │ prioritized jobs (+cancel)      │ upload done
@@ -77,7 +77,7 @@ If a keypress ever triggers a decode/upload, the prefetch window was wrong.
 - **Event loop (1 thread):** owns the window + swapchain. Input, advance, draw,
   present. Tracks held physical keys (ignores OS key-repeat) and advances to the
   newest ready frame each vsync, capped at refresh rate.
-- **Prefetch scheduler:** pure `pb-core`. From `(current, direction)` computes a
+- **Prefetch scheduler:** pure `blaze-core`. From `(current, direction)` computes a
   prioritized target window (`prefetch_targets`) and a load/evict plan
   (`plan_residency`) against the VRAM budget. Issues decode jobs; cancels jobs
   that fall outside the window (direction reversal).
@@ -126,7 +126,7 @@ Three tiers per image:
 Decode-to-fit value ranking: **JPEG ≫ WebP > JXL(C) ≫ rest.** JPEG (the bulk of
 real libraries) is where the scaled-decode win is largest, so it's first to land.
 
-Format backends live behind `pb-decode::ImageDecoder` (decode-to-fit +
+Format backends live behind `blaze-decode::ImageDecoder` (decode-to-fit +
 preview-first are part of the trait) so any codec is swappable and A/B-benchmarkable.
 
 ## 6. GPU API & presentation
@@ -189,8 +189,8 @@ acceleration backend if pursued.
 Each is a trait with interchangeable implementations and a benchmarked default:
 
 - **Decode backend** — e.g. `turbojpeg` vs `zune-jpeg`.
-- **Cache/eviction policy** — `pb-core::plan_residency` variants.
-- **Prefetch policy** — `pb-core::prefetch_targets` window shapes/sizes.
+- **Cache/eviction policy** — `blaze-core::plan_residency` variants.
+- **Prefetch policy** — `blaze-core::prefetch_targets` window shapes/sizes.
 - **Present mode** — Mailbox vs Immediate vs raw-D3D12.
 - **Upload strategy** — StagingBelt vs persistent-mapped pool vs (later) zero-copy.
 

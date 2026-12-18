@@ -1,10 +1,10 @@
-# PhotoBlaze — a photo viewer obsessed with display speed.
+# Blaze Viewer — a photo viewer obsessed with display speed.
 #
 # Workspace layout encodes the architectural seams we want to A/B test:
-#   pb-core    pure navigation/prefetch/cache logic — no I/O, no GPU, 100% testable
-#   pb-decode  image-decode abstraction + swappable backends (decode-to-fit, preview-first)
-#   pb-render  GPU presentation (wgpu) + fit-to-screen math
-#   pb-app     the binary: winit event loop wiring everything together
+#   blaze-core    pure navigation/prefetch/cache logic — no I/O, no GPU, 100% testable
+#   blaze-decode  image-decode abstraction + swappable backends (decode-to-fit, preview-first)
+#   blaze-render  GPU presentation (wgpu) + fit-to-screen math
+#   blaze-app     the binary: winit event loop wiring everything together
 #
 # Heavy dependencies (wgpu, winit, zune-jpeg/turbojpeg, ...) are added per-crate as
 # each roadmap phase lands.
@@ -12,27 +12,27 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/pb-core",
-    "crates/pb-color",
-    "crates/pb-decode",
-    "crates/pb-encode",
-    "crates/pb-jpegli",
-    "crates/pb-mesh",
-    "crates/pb-source",
-    "crates/pb-render",
-    "crates/pb-ui",
-    "crates/pb-hud",
-    "crates/pb-app-core",
-    "crates/pb-cli",
-    "crates/pb-app",
+    "crates/blaze-core",
+    "crates/blaze-color",
+    "crates/blaze-decode",
+    "crates/blaze-encode",
+    "crates/blaze-jpegli",
+    "crates/blaze-mesh",
+    "crates/blaze-source",
+    "crates/blaze-render",
+    "crates/blaze-ui",
+    "crates/blaze-hud",
+    "crates/blaze-app-core",
+    "crates/blaze-cli",
+    "crates/blaze-app",
     # macOS-only FFI staticlib for the SwiftUI/AppKit host (NS1). Its swift-bridge deps
     # are target-gated to macOS, so on Windows/Linux CI (`--workspace`) it builds an empty
-    # staticlib — the winit `pb-app` build is untouched.
-    "crates/pb-mac-ffi",
+    # staticlib — the winit `blaze-app` build is untouched.
+    "crates/blaze-mac-ffi",
 ]
 # Throwaway measurement spikes have their own heavy deps; keep them out of the
 # clean core workspace.
-exclude = ["spikes", "crates/pb-decode/vendor/pdftext"]
+exclude = ["spikes", "crates/blaze-decode/vendor/pdftext"]
 
 [workspace.package]
 edition = "2021"
@@ -48,17 +48,17 @@ repository = ""
 
 [workspace.dependencies]
 # Internal crates.
-pb-core = { path = "crates/pb-core" }
-pb-color = { path = "crates/pb-color" }
-pb-decode = { path = "crates/pb-decode" }
-pb-encode = { path = "crates/pb-encode" }
-pb-mesh = { path = "crates/pb-mesh" }
-pb-source = { path = "crates/pb-source" }
-pb-render = { path = "crates/pb-render" }
-pb-ui = { path = "crates/pb-ui" }
-pb-hud = { path = "crates/pb-hud" }
-pb-app-core = { path = "crates/pb-app-core" }
-pb-cli = { path = "crates/pb-cli" }
+blaze-core = { path = "crates/blaze-core" }
+blaze-color = { path = "crates/blaze-color" }
+blaze-decode = { path = "crates/blaze-decode" }
+blaze-encode = { path = "crates/blaze-encode" }
+blaze-mesh = { path = "crates/blaze-mesh" }
+blaze-source = { path = "crates/blaze-source" }
+blaze-render = { path = "crates/blaze-render" }
+blaze-ui = { path = "crates/blaze-ui" }
+blaze-hud = { path = "crates/blaze-hud" }
+blaze-app-core = { path = "crates/blaze-app-core" }
+blaze-cli = { path = "crates/blaze-cli" }
 
 
 # Dev profile: keep OUR crates at a light opt-level (fast incremental compiles,
@@ -83,7 +83,7 @@ opt-level = 0
 # single codegen unit. `panic = "unwind"` (not abort) so the decode layer can
 # `catch_unwind` a panicking third-party decoder and skip the bad file instead of
 # killing the viewer — the GPU present hot path never panics, so the unwind-table
-# cost doesn't touch it (see pb-decode `catch_panics`).
+# cost doesn't touch it (see blaze-decode `catch_panics`).
 [profile.release]
 opt-level = 3
 lto = "thin"

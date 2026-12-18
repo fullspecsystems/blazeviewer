@@ -1,8 +1,8 @@
 import AVFoundation
 import AppKit
 import CoreMedia
-import PbMacFfi
-import PbSeek
+import BlazeMacFfi
+import BlazeSeek
 import VideoToolbox
 
 /// The macOS **sample-buffer video presenter** (video-overhaul Phase 3): plays a
@@ -115,13 +115,13 @@ final class SampleBufferPresenter {
             let status = layer.status
             let err = layer.error?.localizedDescription
             let sid = self?.sessionId ?? 0
-            pbTrace("sample-buffer video \(sid): display status=\(status.rawValue) err=\(err ?? "-")")
+            blazeTrace("sample-buffer video \(sid): display status=\(status.rawValue) err=\(err ?? "-")")
             guard status == .failed else { return }
             let msg = err ?? "Sample-buffer decode failed"
             DispatchQueue.main.async {
                 guard let self, !self.failedOut else { return }
                 self.failedOut = true
-                pbTrace("sample-buffer video \(self.sessionId): display layer FAILED — \(msg)")
+                blazeTrace("sample-buffer video \(self.sessionId): display layer FAILED — \(msg)")
                 self.model?.nativeVideoFailed(self.sessionId, error: msg, recoverable: true)
             }
         }
@@ -136,14 +136,14 @@ final class SampleBufferPresenter {
 
         // Playback-smoothness poll (PB_TRACE only): once a second, read VideoToolbox's
         // dropped-frame count and log the per-second delta. Off entirely in a normal run.
-        if pbTraceEnabled {
+        if blazeTraceEnabled {
             metricsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
                 [weak self] _ in
                 MainActor.assumeIsolated { self?.pollVideoMetrics() }
             }
         }
 
-        pbTrace("sample-buffer video \(sessionId): opening")
+        blazeTrace("sample-buffer video \(sessionId): opening")
         // Open the demuxer off the main actor; on success it has built the format
         // description and can start feeding the layer.
         reader.open(sessionId: sessionId) { [weak self] result in
@@ -159,7 +159,7 @@ final class SampleBufferPresenter {
     private func onOpened(_ result: DemuxOpen?) {
         guard let result, result.ok else {
             let msg = "This video can't be played by the sample-buffer decoder"
-            pbTrace("sample-buffer video \(sessionId): open FAILED — falling back")
+            blazeTrace("sample-buffer video \(sessionId): open FAILED — falling back")
             model?.nativeVideoFailed(sessionId, error: msg, recoverable: true)
             return
         }
@@ -172,7 +172,7 @@ final class SampleBufferPresenter {
             model?.nativeVideoOpened(sessionId, durationMs: durationMs, hasAudio: result.hasAudio)
         }
         relayout() // dimensions known → Original can size 1:1
-        pbTrace(
+        blazeTrace(
             "sample-buffer video \(sessionId): opened \(result.width)x\(result.height) "
                 + "dovi=\(result.doviProfile)")
 
@@ -244,7 +244,7 @@ final class SampleBufferPresenter {
         // feed's, epoch 0) is the only one allowed through; it does the reveal, so gating
         // never strands the poster — it just defers the reveal to the settled seek.
         guard epoch == seek.epoch else {
-            pbTrace(
+            blazeTrace(
                 "sample-buffer video \(sessionId): stale anchor epoch=\(epoch) (current \(seek.epoch)) — ignored")
             return
         }
@@ -260,7 +260,7 @@ final class SampleBufferPresenter {
             // The display's refresh vs the content fps decides whether 24 fps judders/drops:
             // 24-on-60 is a 2.5×/frame cadence (drop-prone); 120 Hz ProMotion is ~exact.
             let hz = canvas?.window?.screen?.maximumFramesPerSecond ?? -1
-            pbTrace(
+            blazeTrace(
                 "sample-buffer video \(sessionId): revealed — content \(fps) fps, display \(hz) Hz")
         }
         // Restore the user's LIVE intent, not a value captured at seek-issue time — so a
@@ -276,7 +276,7 @@ final class SampleBufferPresenter {
         ended = true
         desiredPlaybackRate = 0 // EOS parks; a scrub-back stays paused, replay (resume) restores
         synchronizer.rate = 0 // park the last frame (AVSampleBufferDisplayLayer holds it)
-        pbTrace("sample-buffer video \(sessionId): EOS — parking last frame")
+        blazeTrace("sample-buffer video \(sessionId): EOS — parking last frame")
         model?.nativeVideoEnded(sessionId)
     }
 
@@ -318,7 +318,7 @@ final class SampleBufferPresenter {
                     self.lastOptimizedFrames = optimized
                     guard dTotal > 0 || dDrop > 0 else { return }
                     let pct = dTotal > 0 ? 100.0 * Double(dDrop) / Double(dTotal) : 0
-                    pbTrace(
+                    blazeTrace(
                         String(
                             format:
                                 "sb-play diag: +%d frames +%d dropped (%.1f%%/s), +%d optimized-composite, %d dropped total, delay %.1fms",
@@ -404,7 +404,7 @@ final class SampleBufferPresenter {
         seek = SeekContext(
             epoch: epoch, target: target, desiredRateAfterSeek: desired, source: source)
         synchronizer.rate = 0 // hold the clock while both renderers reflush
-        pbTrace(
+        blazeTrace(
             "sample-buffer video \(sessionId): seek epoch=\(epoch) → \(target)s source=\(source.rawValue) desiredRate=\(desired)")
         // Audio: epoch-tagged, and NOT dropped if the decoder is still opening (held +
         // applied at open). `applied == false` means "held for open" here, not a failure.
@@ -412,7 +412,7 @@ final class SampleBufferPresenter {
             [weak self] applied in
             MainActor.assumeIsolated {
                 guard let self, epoch == self.seek.epoch else { return }
-                pbTrace(
+                blazeTrace(
                     "sample-buffer video \(self.sessionId): audio seek epoch=\(epoch) applied=\(applied)")
             }
         }
@@ -564,7 +564,7 @@ final class SampleBufferPresenter {
             self.timeObserver = nil
         }
         canvas?.detachVideoLayer()
-        pbTrace("sample-buffer video \(sessionId): stopped + torn down")
+        blazeTrace("sample-buffer video \(sessionId): stopped + torn down")
     }
 
     deinit {

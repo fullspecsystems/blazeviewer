@@ -33,7 +33,7 @@ done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
-VERSION="$(grep -m1 '^version' crates/pb-app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+VERSION="$(grep -m1 '^version' crates/blaze-app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
 SRC_DIR="$(cd "$SOURCE" && pwd)"
 
 # 1) Locate the versioned AppImage(s) for this version — never the 'latest' aliases.

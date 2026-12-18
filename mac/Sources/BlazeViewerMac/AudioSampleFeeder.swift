@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import PbMacFfi
+import BlazeMacFfi
 
 /// Feeds decoded audio into an `AVSampleBufferAudioRenderer` on the sample-buffer
 /// presenter's synchronizer (video-overhaul Phase 3, §3C) — the audio twin of

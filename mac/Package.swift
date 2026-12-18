@@ -3,8 +3,8 @@
 // so the whole target is CLI/CI-drivable (scripts/build-swift-host.sh) and still opens in
 // Xcode (`open mac/Package.swift`) with the full IDE + debugger. arm64-only, macOS 14+.
 //
-// Build order matters: the PbMacFfi path dependency is a *generated* package
-// (crates/pb-mac-ffi/PbMacFfi — the swift-bridge glue + the Rust core in an xcframework: a
+// Build order matters: the BlazeMacFfi path dependency is a *generated* package
+// (crates/blaze-mac-ffi/BlazeMacFfi — the swift-bridge glue + the Rust core in an xcframework: a
 // dylib by default, the staticlib under `--static-core`), produced by
 // `scripts/build-swift-host.sh` steps 1–2. Run that script (or its first two steps) before the
 // first `swift build`.
@@ -18,19 +18,19 @@ let package = Package(
     name: "BlazeViewerMac",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(path: "../crates/pb-mac-ffi/PbMacFfi"),
-        // PbSeek: the pure, FFI-free seek-decision logic (seek-robustness plan §T1). A
-        // nested SwiftPM package so `cd mac/PbSeek && swift test` runs the seek unit tests
+        .package(path: "../crates/blaze-mac-ffi/BlazeMacFfi"),
+        // BlazeSeek: the pure, FFI-free seek-decision logic (seek-robustness plan §T1). A
+        // nested SwiftPM package so `cd mac/BlazeSeek && swift test` runs the seek unit tests
         // with zero native deps — including on a hosted CI runner without the xcframework.
-        .package(path: "PbSeek"),
-        // PbBreadcrumb: the pure folder-breadcrumb model (task #129) — path → ancestry crumbs +
-        // the boundary rule. A nested SwiftPM package so `cd mac/PbBreadcrumb && swift test` runs
-        // its unit tests with zero native deps (the PbSeek pattern).
-        .package(path: "PbBreadcrumb"),
-        .package(path: "PbPDFText"),
-        // PbQuickLookPages: the Quick Look extension's pure half (task #172) — which files it
+        .package(path: "BlazeSeek"),
+        // BlazeBreadcrumb: the pure folder-breadcrumb model (task #129) — path → ancestry crumbs +
+        // the boundary rule. A nested SwiftPM package so `cd mac/BlazeBreadcrumb && swift test` runs
+        // its unit tests with zero native deps (the BlazeSeek pattern).
+        .package(path: "BlazeBreadcrumb"),
+        .package(path: "BlazePDFText"),
+        // BlazeQuickLookPages: the Quick Look extension's pure half (task #172) — which files it
         // takes and the HTML pages for OpenSCAD source and videos; `swift test`s alone.
-        .package(path: "PbQuickLookPages"),
+        .package(path: "BlazeQuickLookPages"),
         // Sparkle: the Mac-native auto-updater (task #65). Binary-target XCFramework — a
         // *link* dependency only; `swift build` produces a bare executable and does NOT
         // embed Sparkle.framework into the .app (no Xcode "Embed Frameworks" phase), so
@@ -42,20 +42,20 @@ let package = Package(
         // Objective-C exception-catch shim (task #84 §7): AVFoundation's audio
         // engine throws NSExceptions Swift can't catch — this wraps them into
         // NSErrors so a format/device failure degrades instead of abort()ing.
-        .target(name: "PBCatch"),
+        .target(name: "BlazeCatch"),
         .executableTarget(
             name: "BlazeViewerMac",
             dependencies: [
-                "PBCatch",
-                .product(name: "PbMacFfi", package: "PbMacFfi"),
-                .product(name: "PbSeek", package: "PbSeek"),
-                .product(name: "PbBreadcrumb", package: "PbBreadcrumb"),
-                .product(name: "PbPDFText", package: "PbPDFText"),
+                "BlazeCatch",
+                .product(name: "BlazeMacFfi", package: "BlazeMacFfi"),
+                .product(name: "BlazeSeek", package: "BlazeSeek"),
+                .product(name: "BlazeBreadcrumb", package: "BlazeBreadcrumb"),
+                .product(name: "BlazePDFText", package: "BlazePDFText"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             // A staticlib carries no framework references, so the frameworks the Rust
-            // graph `#[link]`s (pb-decode's Image I/O + Live Photo paths, the trash crate,
-            // …) must be linked by the consumer. Mirror crates/pb-decode/src/{imageio,
+            // graph `#[link]`s (blaze-decode's Image I/O + Live Photo paths, the trash crate,
+            // …) must be linked by the consumer. Mirror crates/blaze-decode/src/{imageio,
             // livephoto}.rs when these change.
             linkerSettings: [
                 .linkedFramework("CoreFoundation"),
@@ -64,7 +64,7 @@ let package = Package(
                 .linkedFramework("Foundation"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreMedia"),
-                // On-device OCR: pb-app-core's Apple Vision text-recognition backend
+                // On-device OCR: blaze-app-core's Apple Vision text-recognition backend
                 // (image_text.rs, task #45) references VNImageRequestHandler /
                 // VNRecognizeTextRequest — the class symbols live in Vision.framework.
                 .linkedFramework("Vision"),
@@ -83,7 +83,7 @@ let package = Package(
             ]
         ),
         // The Quick Look preview extension (task #172; plan .taskmaster/docs/quicklook-plan.md
-        // §4.4). Links the core through `PbCore` (the Rust library alone, with pb_preview.h in
+        // §4.4). Links the core through `BlazeCore` (the Rust library alone, with blaze_preview.h in
         // its module), never the app's bridge glue. App-extension-safe APIs only, and the core
         // resolves from the container app's Frameworks: an .appex's executable sits at
         // Contents/PlugIns/X.appex/Contents/MacOS, four levels below Contents. Linked at launch,
@@ -91,8 +91,8 @@ let package = Package(
         .executableTarget(
             name: "BlazeQuickLook",
             dependencies: [
-                .product(name: "PbCore", package: "PbMacFfi"),
-                .product(name: "PbQuickLookPages", package: "PbQuickLookPages"),
+                .product(name: "BlazeCore", package: "BlazeMacFfi"),
+                .product(name: "BlazeQuickLookPages", package: "BlazeQuickLookPages"),
             ],
             swiftSettings: [.unsafeFlags(["-application-extension"])],
             linkerSettings: [

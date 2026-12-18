@@ -59,7 +59,7 @@ ENGINE="${DOCKER:-docker}"   # OrbStack provides the `docker` CLI; override for 
 source "$ROOT/scripts/docker-preflight.sh"
 docker_preflight "$ENGINE" || exit 1
 
-VERSION="$(grep -m1 '^version' crates/pb-app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+VERSION="$(grep -m1 '^version' crates/blaze-app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
 
 build_arch() {
   local arch="$1" platform="linux/$1" image="blazeviewer-appimage-builder:$1"

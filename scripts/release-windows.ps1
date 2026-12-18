@@ -8,9 +8,9 @@
   app exe + Setup.exe + Update.exe; bundles the icon, install splash, and the VC++ redist check) →
   the flat feed lands in dist\feed (releases.win.json + .nupkg packages + BlazeViewer-win-Setup.exe).
   Pass -Upload to rsync that feed to the downloads.blazeviewer.app web root, which the app reads over
-  HTTP for auto-update (see crates/pb-app/src/update.rs FEED_URL).
+  HTTP for auto-update (see crates/blaze-app/src/update.rs FEED_URL).
 
-  Version comes from Cargo.toml (pb-app), so the package always matches the app. Velopack packs a
+  Version comes from Cargo.toml (blaze-app), so the package always matches the app. Velopack packs a
   full release each time and auto-generates deltas; the flat feed serves whichever is smaller.
 
   Signing = Azure Trusted Signing (the same account/profile the old MSI used). vpk bundles a
@@ -38,7 +38,7 @@ param(
     # ARM64 build must run on an ARM64 box, an x64 build on x64; there's no cross-compile here).
     # Each arch ships as its OWN Velopack channel (x64 = `win`, arm64 = `win-arm64`) into the SAME
     # flat feed dir, so an install only ever auto-updates within its own arch (Velopack tracks the
-    # channel the app was installed from — see crates/pb-app/src/update.rs). The native decode libs must
+    # channel the app was installed from — see crates/blaze-app/src/update.rs). The native decode libs must
     # be built for the matching vcpkg triplet first: `scripts/setup-libheif.ps1 -Triplet <arch>-windows`
     # — the DLL triplet, NOT `-static-md` (task #77: LGPL relink; step 2 below throws without it).
     [ValidateSet("x64", "arm64")]
@@ -75,13 +75,13 @@ if (Test-Path .env.release) {
     }
 }
 
-# ── 1. Version from Cargo.toml (pb-app) — the package and the app always agree.
+# ── 1. Version from Cargo.toml (blaze-app) — the package and the app always agree.
 #      `cargo metadata` also SETTLES Cargo.lock, which matters for the gate below: a version
-#      bump changes pb-app's lockfile entry, and nothing rewrites it until cargo runs.
+#      bump changes blaze-app's lockfile entry, and nothing rewrites it until cargo runs.
 $Version = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
-    Where-Object { $_.name -eq 'pb-app' }).version
+    Where-Object { $_.name -eq 'blaze-app' }).version
 
-# ── 1b. Gate 1 of 2: refuse a dirty tree. crates/pb-app/build.rs stamps the build id -dirty
+# ── 1b. Gate 1 of 2: refuse a dirty tree. crates/blaze-app/build.rs stamps the build id -dirty
 #       on ANY git status output (untracked included) and it ships in the About dialog.
 #       Deliberately AFTER cargo metadata: checking first would sail past a pending Cargo.lock
 #       rewrite, which is exactly how 0.2.1 shipped dirty on its first attempt despite a tree
@@ -95,12 +95,12 @@ if ($Dirty) {
         Write-Host $Dirty
         throw ("Refusing to release from a dirty working tree (above). build.rs stamps the build id " +
                "-dirty and it ships in the About dialog. If that is only Cargo.lock, this gate just " +
-               "did its job: the version bump changes pb-app's lockfile entry — commit it with the " +
+               "did its job: the version bump changes blaze-app's lockfile entry — commit it with the " +
                "bump. Commit or .gitignore, then re-run. -AllowDirty overrides (dev only).")
     }
 }
 
-# Per-arch knobs: the vcpkg triplet pb-decode/build.rs links, the Rust target triple, the Velopack
+# Per-arch knobs: the vcpkg triplet blaze-decode/build.rs links, the Rust target triple, the Velopack
 # VC++ redist framework that Setup installs if missing, and the Velopack channel. x64 keeps the
 # historical `win` channel so existing x64 installs keep updating; arm64 gets its own `win-arm64`.
 $ArchCfg = @{
@@ -119,7 +119,7 @@ if ($Arch -ne $HostArch) {
     throw "Requested -Arch $Arch on a $HostArch host. This script builds for the host arch only — run it on a $Arch machine."
 }
 
-# ── 2. libheif + dav1d + FFmpeg are the ship config — locate the vcpkg tree pb-decode/build.rs
+# ── 2. libheif + dav1d + FFmpeg are the ship config — locate the vcpkg tree blaze-decode/build.rs
 #      links (this arch's triplet). All three come from the same pinned tree (tasks #76 / #100).
 $Triplet = $ArchCfg.Triplet
 if (-not $env:VCPKG_ROOT) {
@@ -190,8 +190,8 @@ $FeatureList = $Features -join ","
 
 # ── 3. Always build fresh — a stale exe must never be silently signed/packaged. Building for the
 #      host arch, so no --target (keeps the output in target\release and avoids a full rebuild).
-Write-Host "==> cargo build --release -p pb-app --features $FeatureList" -ForegroundColor Cyan
-cargo build --release -p pb-app --features $FeatureList
+Write-Host "==> cargo build --release -p blaze-app --features $FeatureList" -ForegroundColor Cyan
+cargo build --release -p blaze-app --features $FeatureList
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $Exe = "target\release\blazeviewer.exe"
 if (-not (Test-Path $Exe)) { throw "$Exe not found after build" }
@@ -201,7 +201,7 @@ if (-not (Test-Path $Exe)) { throw "$Exe not found after build" }
 #       into the exe above. Abort before Azure Trusted Signing rather than sign a dead build.
 #       The mac script asserts the id the artifact actually carries (read from Info.plist);
 #       here we re-check the tree instead, because a release exe is GUI-subsystem
-#       (windows_subsystem = "windows" — crates/pb-app/src/main.rs:1) and its `--version`
+#       (windows_subsystem = "windows" — crates/blaze-app/src/main.rs:1) and its `--version`
 #       goes to the attached console, not a pipe pwsh can capture.
 $Dirty = (git status --porcelain 2>$null | Out-String).Trim()
 if ($Dirty) {
@@ -238,7 +238,7 @@ if (-not $HaveEnvCreds -and (Get-Command az -ErrorAction SilentlyContinue)) {
 }
 $SignArgs = @()
 if ($HaveEnvCreds -or $HaveAzLogin) {
-    $meta = Join-Path $env:TEMP "pb-trusted-signing.json"
+    $meta = Join-Path $env:TEMP "blaze-trusted-signing.json"
     @{ Endpoint = $Endpoint; CodeSigningAccountName = $AccountName; CertificateProfileName = $ProfileName } |
         ConvertTo-Json | Set-Content $meta -Encoding ascii
     $SignArgs = @("--azureTrustedSignFile", $meta)
@@ -318,8 +318,8 @@ $packArgs = @(
     "--mainExe", "blazeviewer.exe",
     "--packTitle", "Blaze Viewer",
     "--packAuthors", "FullSpec Systems",
-    "--icon", "crates\pb-app\icons\blazeviewer.ico",
-    "--splashImage", "crates\pb-app\icons\blazeviewer-splash.jpg",
+    "--icon", "crates\blaze-app\icons\blazeviewer.ico",
+    "--splashImage", "crates\blaze-app\icons\blazeviewer-splash.jpg",
     "--splashProgressColor", "#FF4915",
     "--framework", $ArchCfg.Framework,
     "--channel", $ArchCfg.Channel,

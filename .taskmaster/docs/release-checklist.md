@@ -20,7 +20,7 @@ Companion docs: signing setup → `release-signing.md`; runner/box provisioning 
 
 ## 0. Pre-flight — once, on the Mac (the hub)
 
-- [ ] **Decide the version.** Set the version in `crates/pb-app/Cargo.toml` to the
+- [ ] **Decide the version.** Set the version in `crates/blaze-app/Cargo.toml` to the
       numeric part of the release tag. Keep any `-beta.N` suffix **only on the git tag**.
 - [ ] **Roll `CHANGELOG.md`.** Move `## [Unreleased]` → `## [<version>] - YYYY-MM-DD`,
       leave a fresh empty `[Unreleased]`, update the compare links at the bottom. Write
@@ -72,7 +72,7 @@ Needs: OrbStack running; your ssh keys (the scp step runs host-side). Unsigned, 
 self-updates via `latest.json`.
 
 - [ ] `./scripts/release-linux-docker.sh both --upload`
-      — runs the Linux gate first (clippy + tests + release build; stops the release on failure), then builds both AppImages in an Ubuntu 26.04 container (`--features livephoto,pb-decode/libheif`),
+      — runs the Linux gate first (clippy + tests + release build; stops the release on failure), then builds both AppImages in an Ubuntu 26.04 container (`--features livephoto,blaze-decode/libheif`),
       then publishes both + `.sha256` sidecars + shared `latest.json`, repoints
       `PhotoBlaze-latest-<arch>.AppImage` symlinks.
 - [ ] **Verify:** `curl -sSL https://downloads.fullspec.ca/photoblaze/latest/linux` (x86_64)

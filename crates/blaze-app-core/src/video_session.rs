@@ -1,0 +1,2270 @@
+//! The `VideoSession` — silent bounded video playback (task #79, phase 4).
+//!
+//! A forward-only streaming player with constant memory: a demand-driven producer
+//! (one credit = one frame), a byte/frame-budgeted decoded-frame queue, real-PTS
+//! pacing on an injected monotonic clock, preroll, and the locked
+//! **rebuffer-don't-drift** underrun policy. Duration-independent by construction —
+//! the queue never holds more than [`crate::video::VIDEO_QUEUE_MAX_FRAMES`] frames
+//! within the byte budget, whether the clip is 10 s or 2 h.
+//!
+//! Deliberately separate from `Playback` (Live Photos / GIF / avis keep their
+//! retained-frames path untouched). Audio joins in phase 5 (the clock master swaps
+//! from monotonic to [`crate::video::AudioClockSample`]s); seeking in phase 6 (the
+//! `seek_generation` plumbing is already honored on the discard side).
+//!
+//! Shell-neutral and codec-free: producers are anything that speaks
+//! [`VideoProducerEvent`]/[`VideoProducerMsg`] over channels — fakes in the unit
+//! tests, the Media Foundation reader thread (`blaze_decode::run_video_producer`) in
+//! the real app. Time is always passed in (`now: Instant`), never sampled here, so
+//! every timing behavior is deterministic under test.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::video::{
+    AudioClockSample, AudioClockState, SeekGeneration, VideoProducerEvent, VideoProducerMsg,
+    VideoQueueBudget, VideoSessionId, VideoSessionState,
+};
+use blaze_decode::VideoFrame;
+
+/// Frames that must be queued (or EOS known) before `Buffering` promotes to
+/// `Playing` — half of the preroll; the other half is audio **ready-or-absent**.
+/// This is a *ceiling*: preroll clamps to what the byte/frame budget can
+/// actually admit (overhaul plan 1A) — a frame size the budget admits only once
+/// (4K RGBA16F, oversized 8K) prerolls from one frame instead of deadlocking.
+pub const PREROLL_FRAMES: usize = 2;
+
+/// How long preroll waits for the shell's audio player to report ready before
+/// degrading to silent playback (audio can still join later — the clock bridge
+/// re-syncs). Bounds the damage of a wedged/slow audio path: never a hang.
+pub const AUDIO_READY_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How long a mid-play empty queue may starve before it becomes a true rebuffer
+/// (freeze + `Buffering` + the shell pauses audio). Inside the window the
+/// session holds the displayed frame, stays `Playing`, and the clock keeps
+/// running against the master — a transient decode spike must never produce an
+/// audible pause/resume (R2, overhaul plan 1B). EOS, decoder failure, and
+/// paused playback never accrue starvation. Initial value per the plan; tune
+/// from corpus traces (Phase 0B).
+pub const STARVATION_REBUFFER: Duration = Duration::from_millis(300);
+
+/// The bounded per-sample clock correction while audio is master (~4 Hz samples ⇒
+/// up to ~200 ms/s of gentle convergence — far beyond any real clock drift).
+const MAX_AUDIO_CORRECTION: Duration = Duration::from_millis(50);
+
+/// An audio-vs-video clock gap past this is a discontinuity (audio started late,
+/// device hiccup): hard re-anchor to the audio position — never smooth across it.
+const AUDIO_HARD_REANCHOR: Duration = Duration::from_millis(500);
+
+/// Fallback inter-frame gap for a back-step before playback has taught us the real
+/// one (30 fps). Presented-frame PTS deltas replace it as soon as they're observed.
+const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_millis(33);
+
+/// A back-step seek lands on "the first frame ≥ target", so it aims slightly
+/// *past* one interval back to absorb VFR jitter/rounding. Must stay under the
+/// shortest real frame interval (120 fps ≈ 8.3 ms) or it would skip a frame.
+const STEP_BACK_GUARD: Duration = Duration::from_millis(5);
+
+/// PTS deltas above this are a hold or discontinuity (a VFR long hold, a seek
+/// landing), not an inter-frame gap worth learning.
+const MAX_FRAME_INTERVAL: Duration = Duration::from_millis(500);
+
+/// What a [`VideoSession::step_frame`] did (task #79 follow-up: `,`/`.` on video).
+#[derive(Debug)]
+pub enum FrameStep {
+    /// A forward step served straight from the decoded queue — present this now.
+    Present(VideoFrame),
+    /// A backward step launched as a paused seek to this target; the landing
+    /// frame presents through `poll` like any paused seek.
+    Seeking(Duration),
+    /// Nothing to step: mid-seek, no decoded frame yet, or at a clip edge.
+    None,
+}
+
+/// The producer's ends of the session channels. Handed to the platform producer
+/// thread (or a test fake). Dropping it fails the session cleanly (disconnect ⇒
+/// `Failed` unless EOS already arrived).
+pub struct VideoSessionIo {
+    pub events: Sender<VideoProducerEvent>,
+    pub msgs: Receiver<VideoProducerMsg>,
+    /// The producer's clone of the session's cancel flag (plan 1F): the session
+    /// flips it on [`VideoSession::stop`] and the FFmpeg reader's interrupt callback
+    /// aborts a blocking read, so a stuck network read retires the producer thread
+    /// promptly instead of lingering on the per-op watchdog. Hand it to the
+    /// producer (`run_ff_video_producer`'s `cancel`).
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// What one [`VideoSession::poll`] asks the shell to do.
+#[derive(Debug, Default)]
+pub struct SessionUpdate {
+    /// Present this frame now (upload via the reusable present path, then drop —
+    /// the CPU pixels' lifetime ends at upload). At most one per poll.
+    pub present: Option<VideoFrame>,
+    /// The state changed this poll (HUD/menu refresh hint).
+    pub state_changed: bool,
+    /// A seek landed this poll at this position (the landed frame's PTS) — and
+    /// because only the *current* generation's landing clears the in-flight
+    /// target, this fires exactly once per superseding seek run (plan 1D). The
+    /// caller commits the platform audio seek from it, never from intermediate
+    /// targets.
+    pub seek_landed: Option<Duration>,
+}
+
+/// Monotonic session clock (phase 4: no audio, so this *is* the master clock).
+/// `position` is media time; it advances only while anchored (Playing), freezes on
+/// pause/rebuffer, and re-anchors **hard** on resume — never smoothed, so paused or
+/// rebuffered wall time can never leak into media position (no drift).
+#[derive(Debug)]
+struct SessionClock {
+    position: Duration,
+    /// `Some(at)` while running: position was `self.position` at instant `at`.
+    anchor: Option<Instant>,
+}
+
+impl SessionClock {
+    fn new() -> Self {
+        SessionClock {
+            position: Duration::ZERO,
+            anchor: None,
+        }
+    }
+
+    fn position(&self, now: Instant) -> Duration {
+        match self.anchor {
+            Some(at) => self.position + now.saturating_duration_since(at),
+            None => self.position,
+        }
+    }
+
+    /// Freeze at the current position (pause / rebuffer entry).
+    fn freeze(&mut self, now: Instant) {
+        self.position = self.position(now);
+        self.anchor = None;
+    }
+
+    /// Hard re-anchor and run from `position` (resume / first play / post-rebuffer).
+    fn run_from(&mut self, position: Duration, now: Instant) {
+        self.position = position;
+        self.anchor = Some(now);
+    }
+}
+
+/// An in-app video playback: the session plus the item it plays (`AppCore::video`).
+pub struct ActiveVideo {
+    pub session: VideoSession,
+    pub item: usize,
+    /// Whether the shell audio player has been started for this session (set once
+    /// the producer's `Opened` reports a track; silent clips never start one).
+    pub audio_started: bool,
+    /// The container the producer reads — filled synchronously for a path-backed
+    /// item, and by the producer thread for an archive entry (its bytes fetch runs
+    /// off the event loop; the slot is set *before* the producer can report
+    /// `Opened`, so the audio start below always finds it). The audio player opens
+    /// the same `Arc`-shared bytes: one resident copy per playing clip.
+    pub media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>>,
+    /// The shell audio player was paused for an in-flight seek run (plan 1D):
+    /// set once per run at the first seek intent; cleared by the audio commit.
+    /// While set, session `Playing` promotions do NOT resume audio — the commit
+    /// owns the resume, so intermediate landings stay silent.
+    pub scrub_audio_paused: bool,
+    /// A landed seek position awaiting its ONE audio commit (plan 1D). Emitted
+    /// as `SeekVideoAudio` only once the seek intent has settled; superseded by
+    /// any newer seek intent.
+    pub pending_audio_commit: Option<Duration>,
+    /// When the last seek intent was issued — the commit waits until no new
+    /// intent has arrived for the settle window, which coalesces held-key
+    /// repeats and scrubber drags into one audio seek.
+    pub last_seek_intent: Option<Instant>,
+    /// Diagnostic only (`PB_AV_SYNC`): when the latest seek landed a frame, so the
+    /// audio commit can report how far behind the picture it fired — the A/V-gap
+    /// measurement (task #4 follow-up). Never read outside the trace.
+    pub dbg_seek_land_at: Option<Instant>,
+    /// A one-shot resume position to seek to as soon as the fresh session can
+    /// accept a seek (task #94.2): set at start from the RAM-only resume map,
+    /// consumed by `poll_video` once the session leaves `Opening`. The poster is
+    /// held until it lands (the seek flushes the pre-resume frames by generation),
+    /// so returning to a video jumps straight to where you left off with no
+    /// start-flash. `None` = play from the beginning.
+    pub resume_to: Option<Duration>,
+}
+
+impl ActiveVideo {
+    /// Bundle a session with its item; the media slot starts empty (the starter
+    /// fills it — synchronously for a path, from the fetch thread for bytes).
+    pub fn new(session: VideoSession, item: usize) -> Self {
+        ActiveVideo {
+            session,
+            item,
+            audio_started: false,
+            media: std::sync::Arc::new(std::sync::OnceLock::new()),
+            scrub_audio_paused: false,
+            pending_audio_commit: None,
+            last_seek_intent: None,
+            dbg_seek_land_at: None,
+            resume_to: None,
+        }
+    }
+}
+
+/// See the module docs. Construct with [`VideoSession::new`], hand the returned
+/// [`VideoSessionIo`] to a producer, then drive `poll` every tick and the command
+/// methods from user input.
+pub struct VideoSession {
+    pub id: VideoSessionId,
+    generation: SeekGeneration,
+    state: VideoSessionState,
+    budget: VideoQueueBudget,
+    /// Expected bytes of one fitted frame — the credit-granting estimate (the
+    /// session fixes output geometry, so this is constant and accurate).
+    frame_bytes: u64,
+    events: Receiver<VideoProducerEvent>,
+    to_producer: Sender<VideoProducerMsg>,
+    /// Cancel flag shared with the producer (plan 1F): set in [`Self::stop`] to abort
+    /// a blocking reader read promptly (in addition to the `Stop` message, which a
+    /// blocked read can't hear until the watchdog fires).
+    cancel: Arc<AtomicBool>,
+    queue: VecDeque<VideoFrame>,
+    queued_bytes: u64,
+    /// Credits granted whose frames haven't arrived yet. They count against the
+    /// budget as `frame_bytes` each, so credits + queue can never overshoot it.
+    credits_out: usize,
+    clock: SessionClock,
+    /// PTS of the frame currently on screen (parked frame at EOS/pause).
+    pub current_pts: Option<Duration>,
+    /// Stream facts from `Opened` (duration drives the phase-6 HUD/seek clamp).
+    pub duration: Option<Duration>,
+    eos: bool,
+    /// Why the session failed, for the shell's error surface.
+    pub error: Option<String>,
+    /// True once playback ever started — distinguishes an initial fill from a
+    /// mid-play rebuffer when leaving `Buffering`.
+    started: bool,
+    /// Whether the stream has an audio track (from `Opened`; `None` until then).
+    has_audio: Option<bool>,
+    /// The latest shell audio-clock sample and when it arrived here.
+    audio_last: Option<(AudioClockSample, Instant)>,
+    /// Audio is broken (player failed): playback continues silently on the
+    /// monotonic clock — never a session failure.
+    audio_failed: bool,
+    /// When preroll first started waiting on audio readiness (bounds the wait).
+    audio_wait_since: Option<Instant>,
+    /// Whether the landing of the in-flight seek resumes playback (`false` = the
+    /// pre-seek state was paused: land, present one frame, stay paused). `true`
+    /// outside of seeks (the normal fill promotes to Playing).
+    resume_after_seek: bool,
+    /// The **desired** seek target while one is in flight — held keys scrub
+    /// relative to this (the intent), not to whatever last landed. Cleared on
+    /// landing.
+    desired_seek: Option<Duration>,
+    /// Ignore audio-clock corrections until a sample lands near this target: a
+    /// straggler sample carrying the pre-seek position must not yank the clock
+    /// back (the audio "ack" of the plan's seek step 6).
+    audio_seek_ack: Option<Duration>,
+    /// The learned inter-frame gap (the last consecutive presented-PTS delta) —
+    /// what a one-frame back-step subtracts. `None` until two frames have shown.
+    frame_interval: Option<Duration>,
+    /// When the mid-play queue first polled empty (plan 1B): the short-starvation
+    /// clock. `None` whenever a frame is queued, paused, seeking, or rebuffering.
+    starved_since: Option<Instant>,
+    /// Late frames discarded by the catch-up drain (plan 1C) — a session-lifetime
+    /// counter for the 0B diagnostics; presented frames are not counted.
+    dropped_frames: u64,
+    /// Mid-play starvation **rebuffers** (the freeze-don't-drift path) — the
+    /// other stutter flavor the `PB_TRACE` session diag reports: a network read
+    /// spike that empties the queue freezes rather than drops, so a diag with
+    /// `dropped=0` alone can't prove smoothness. Initial preroll and seeks are
+    /// not counted; only a sustained underrun while playing is.
+    rebuffers: u64,
+}
+
+impl VideoSession {
+    /// A session plus the producer-side channel ends. `frame_bytes` is the fitted
+    /// output frame size (w×h×4 for RGBA8).
+    pub fn new(id: VideoSessionId, frame_bytes: u64) -> (VideoSession, VideoSessionIo) {
+        Self::with_budget(id, frame_bytes, VideoQueueBudget::default())
+    }
+
+    /// Test/tuning constructor with an explicit budget.
+    pub fn with_budget(
+        id: VideoSessionId,
+        frame_bytes: u64,
+        budget: VideoQueueBudget,
+    ) -> (VideoSession, VideoSessionIo) {
+        let (events_tx, events_rx) = channel();
+        let (msgs_tx, msgs_rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = VideoSession {
+            id,
+            generation: SeekGeneration::FIRST,
+            state: VideoSessionState::Opening,
+            budget,
+            frame_bytes: frame_bytes.max(1),
+            events: events_rx,
+            to_producer: msgs_tx,
+            cancel: cancel.clone(),
+            queue: VecDeque::new(),
+            queued_bytes: 0,
+            credits_out: 0,
+            clock: SessionClock::new(),
+            current_pts: None,
+            duration: None,
+            eos: false,
+            error: None,
+            started: false,
+            has_audio: None,
+            audio_last: None,
+            audio_failed: false,
+            audio_wait_since: None,
+            resume_after_seek: true,
+            desired_seek: None,
+            audio_seek_ack: None,
+            frame_interval: None,
+            starved_since: None,
+            dropped_frames: 0,
+            rebuffers: 0,
+        };
+        (
+            session,
+            VideoSessionIo {
+                events: events_tx,
+                msgs: msgs_rx,
+                cancel,
+            },
+        )
+    }
+
+    pub fn state(&self) -> VideoSessionState {
+        self.state
+    }
+
+    /// Media position right now (frozen while paused/buffering/ended).
+    pub fn position(&self, now: Instant) -> Duration {
+        self.clock.position(now)
+    }
+
+    /// Whether the tick loop must keep polling (any non-terminal, non-parked state).
+    pub fn is_active(&self) -> bool {
+        !matches!(
+            self.state,
+            VideoSessionState::Failed | VideoSessionState::Stopped | VideoSessionState::Ended
+        ) || !self.queue.is_empty()
+    }
+
+    /// The per-tick drive: absorb producer events, run the state machine, grant
+    /// credits, and return at most one frame to present.
+    pub fn poll(&mut self, now: Instant) -> SessionUpdate {
+        let mut update = SessionUpdate::default();
+        if self.state.is_terminal() {
+            return update;
+        }
+        self.drain_events(&mut update);
+        if self.state.is_terminal() {
+            return update;
+        }
+
+        use VideoSessionState::*;
+        // A bounded fall-through loop so a promotion chains into its consequence
+        // within ONE poll (Opening→Buffering when events arrived before the first
+        // poll; Buffering→Playing presents the first frame immediately instead of
+        // one tick late). At most one frame presents per poll either way.
+        for _ in 0..3 {
+            match self.state {
+                Opening => {
+                    // First signs of life move us into the fill; `Opened` alone is
+                    // enough (facts arrived, decode underway).
+                    if self.duration.is_some() || !self.queue.is_empty() || self.eos {
+                        self.transition(Buffering, &mut update);
+                        continue;
+                    }
+                }
+                Buffering => {
+                    // A paused seek needs only its landing frame: present it once
+                    // and hold (the plan: "a seek while paused stays paused but
+                    // updates the displayed frame").
+                    if !self.resume_after_seek && !self.queue.is_empty() {
+                        let frame = self.queue.pop_front().expect("checked non-empty");
+                        self.queued_bytes = self.queued_bytes.saturating_sub(frame.byte_len());
+                        self.clock.position = frame.pts;
+                        self.clock.anchor = None;
+                        self.current_pts = Some(frame.pts);
+                        if self.desired_seek.take().is_some() {
+                            update.seek_landed = Some(frame.pts);
+                        }
+                        self.started = true;
+                        self.resume_after_seek = true; // one-shot; back to default
+                        update.present = Some(frame);
+                        self.transition(Paused, &mut update);
+                    } else if self.preroll_satisfied(now) {
+                        if let Some(front_pts) = self.queue.front().map(|f| f.pts) {
+                            // Initial fill and seek landings anchor at the landed
+                            // frame's PTS (within one frame interval of the seek
+                            // target — the documented tolerance); a plain rebuffer
+                            // resumes from the frozen position. Hard re-anchor in
+                            // every case — the stall never advances media time.
+                            let landing = self.desired_seek.take().is_some();
+                            if landing {
+                                update.seek_landed = Some(front_pts);
+                            }
+                            let from = if self.started && !landing {
+                                self.clock.position
+                            } else {
+                                front_pts
+                            };
+                            self.clock.run_from(from, now);
+                            self.started = true;
+                            self.transition(Playing, &mut update);
+                            continue;
+                        } else if self.eos {
+                            // EOS with nothing queued: an empty stream, a rebuffer
+                            // that drained into EOS, or a seek landing at the very
+                            // end — park where the clock froze.
+                            self.desired_seek = None;
+                            self.clock.freeze(now);
+                            self.transition(Ended, &mut update);
+                        }
+                    }
+                }
+                Seeking => {
+                    // The landing frame (new generation — stale ones were discarded
+                    // in the drain) or the stream's end moves us into the refill.
+                    if !self.queue.is_empty() || self.eos {
+                        self.transition(Buffering, &mut update);
+                        continue;
+                    }
+                }
+                Playing => {
+                    // Drain the whole due run against ONE authoritative position
+                    // read, present only the newest due frame, and account the
+                    // older ones as drops (plan 1C) — once behind, playback
+                    // catches up in a single tick instead of a late one-per-tick
+                    // crawl. At most one upload/draw still happens per poll.
+                    // Future frames, paused-seek landings, frame-step results,
+                    // and the EOS parked frame are never dropped (the first is
+                    // never due; the rest never pass through this arm).
+                    let pos = self.clock.position(now);
+                    let mut newest_due: Option<VideoFrame> = None;
+                    while self.queue.front().is_some_and(|f| f.pts <= pos) {
+                        let frame = self.queue.pop_front().expect("front checked");
+                        self.queued_bytes = self.queued_bytes.saturating_sub(frame.byte_len());
+                        // Interval learning stays per-frame (dropped frames
+                        // included): a presented-only delta would span the
+                        // dropped run and teach a multiple of the real gap.
+                        self.note_interval(frame.pts);
+                        self.current_pts = Some(frame.pts);
+                        if newest_due.replace(frame).is_some() {
+                            self.dropped_frames += 1;
+                        }
+                    }
+                    if let Some(frame) = newest_due {
+                        self.starved_since = None;
+                        update.present = Some(frame);
+                    } else if self.queue.is_empty() {
+                        if self.eos {
+                            // True end: park on the last presented frame.
+                            self.starved_since = None;
+                            self.clock.freeze(now);
+                            self.transition(Ended, &mut update);
+                        } else {
+                            // Short starvation (plan 1B): hold the displayed
+                            // frame, stay Playing, keep the clock running with
+                            // the master — the shell pauses audio only on a
+                            // Buffering transition, so a transient decode
+                            // spike stays inaudible. Sustained starvation is a
+                            // real underrun: rebuffer, don't drift — freeze,
+                            // refill to preroll, hard re-anchor on resume.
+                            let since = *self.starved_since.get_or_insert(now);
+                            if now.saturating_duration_since(since) >= STARVATION_REBUFFER {
+                                self.starved_since = None;
+                                self.rebuffers += 1; // the diag's freeze counter
+                                self.clock.freeze(now);
+                                self.transition(Buffering, &mut update);
+                            }
+                        }
+                    } else {
+                        // A future frame is queued — not starving, just early.
+                        self.starved_since = None;
+                    }
+                }
+                Paused | Ended | Failed | Stopped => {}
+            }
+            break;
+        }
+
+        self.grant_credits();
+        update
+    }
+
+    /// Seek by a signed step from the **desired** position (task #79 phase 6) —
+    /// the in-flight seek target when one exists, else the current position — so
+    /// a held key scrubs the intent even while landings lag behind. Returns the
+    /// clamped target (for the shell's audio seek + OSD).
+    pub fn seek_by(&mut self, back: bool, step: Duration, now: Instant) -> Option<Duration> {
+        let base = self.desired_seek.unwrap_or_else(|| self.position(now));
+        let target = if back {
+            base.saturating_sub(step)
+        } else {
+            base + step
+        };
+        self.seek_to(target, now, None)
+    }
+
+    /// Replay from the top (P on an ended clip): a seek to 0 that resumes.
+    pub fn replay(&mut self, now: Instant) -> Option<Duration> {
+        self.seek_to(Duration::ZERO, now, Some(true))
+    }
+
+    /// Land a seek per the plan's 8-step spec (task #79 phase 6): clamp, bump the
+    /// generation + flush, tell the producer (it recreates its reader positioned
+    /// at the target and decodes forward), then the landing frame arrives under
+    /// the new generation and `poll` re-anchors — resuming only if playing before
+    /// (`resume`: `None` derives from the current state; `Some` overrides, for
+    /// replay). Latest-value: calling again supersedes every stage of the last.
+    /// Returns the clamped target, `None` if the session can't seek right now.
+    pub fn seek_to(
+        &mut self,
+        target: Duration,
+        _now: Instant,
+        resume: Option<bool>,
+    ) -> Option<Duration> {
+        use VideoSessionState::*;
+        if matches!(self.state, Opening | Failed | Stopped) {
+            return None;
+        }
+        // Clamp inside the end: MF errors (0xC00D36E5) on a past-EOS position
+        // rather than clamping, so the session clamps FIRST (spike-verified).
+        let target = match self.duration {
+            Some(d) => target.min(d.saturating_sub(Duration::from_millis(100))),
+            None => target,
+        };
+        // Resume intent: keep a playing clip playing; a paused seek stays paused
+        // but shows its landing frame. Chained seeks keep the original intent.
+        self.resume_after_seek = resume.unwrap_or(match self.state {
+            Playing => true,
+            Paused | Ended => false,
+            Buffering | Seeking => self.resume_after_seek,
+            Opening | Failed | Stopped => unreachable!("filtered above"),
+        });
+        // Flush: a bumped generation makes every in-flight frame stale (the
+        // consumer-side discard), and the queue empties now. Credits reset —
+        // the SeekTo zeroes the producer's balance, so only the fresh grants
+        // (sent after it, in channel order) count.
+        self.generation = self.generation.next();
+        self.queue.clear();
+        self.queued_bytes = 0;
+        self.credits_out = 0;
+        self.eos = false;
+        self.starved_since = None;
+        self.desired_seek = Some(target);
+        self.audio_seek_ack = Some(target);
+        // Freeze the clock AT the target: the HUD shows where we're going while
+        // the landing is in flight; the landing frame re-anchors precisely.
+        self.clock.position = target;
+        self.clock.anchor = None;
+        let _ = self.to_producer.send(VideoProducerMsg::SeekTo {
+            target,
+            generation: self.generation,
+        });
+        if self.state != VideoSessionState::Seeking {
+            self.state = VideoSessionState::Seeking;
+        }
+        // Fresh credits follow the SeekTo immediately so the landing frame (which
+        // consumes one) never waits a tick.
+        self.grant_credits();
+        Some(target)
+    }
+
+    /// The desired seek target if one is in flight, else the current position —
+    /// what the OSD shows and what the next relative seek steps from.
+    pub fn desired_position(&self, now: Instant) -> Duration {
+        self.desired_seek.unwrap_or_else(|| self.position(now))
+    }
+
+    /// One-frame step (task #79 follow-up: `,`/`.` on a video). The caller pauses
+    /// a playing session first (stepping is scrubbing, not playback). Forward pops
+    /// the next decoded frame off the queue and freezes the clock at its PTS —
+    /// instant, no reader work. Backward is a paused seek to one frame interval
+    /// before the desired position (the learned PTS delta, 30 fps before any
+    /// playback): the landing presents once and stays paused, like any paused seek.
+    pub fn step_frame(&mut self, forward: bool, now: Instant) -> FrameStep {
+        use VideoSessionState::*;
+        debug_assert_ne!(self.state, Playing, "pause before stepping");
+        if forward {
+            // Only a settled session can serve from its queue — mid-seek/rebuffer
+            // the queue belongs to an in-flight landing; let it land first.
+            if !matches!(self.state, Paused | Ended) {
+                return FrameStep::None;
+            }
+            let Some(frame) = self.queue.pop_front() else {
+                // Ended (nothing past the last frame) or the producer hasn't
+                // caught up yet — a held key simply retries next repeat.
+                return FrameStep::None;
+            };
+            self.queued_bytes = self.queued_bytes.saturating_sub(frame.byte_len());
+            self.note_interval(frame.pts);
+            self.current_pts = Some(frame.pts);
+            self.clock.position = frame.pts;
+            self.clock.anchor = None;
+            self.grant_credits();
+            FrameStep::Present(frame)
+        } else {
+            let base = self.desired_position(now);
+            if base.is_zero() {
+                return FrameStep::None; // already at the first frame
+            }
+            let step = self.frame_interval.unwrap_or(DEFAULT_FRAME_INTERVAL) + STEP_BACK_GUARD;
+            match self.seek_to(base.saturating_sub(step), now, Some(false)) {
+                Some(target) => FrameStep::Seeking(target),
+                None => FrameStep::None,
+            }
+        }
+    }
+
+    /// Learn the inter-frame gap from a consecutive presented-PTS delta. Guarded:
+    /// a backward jump (a seek landing) or a long hold/discontinuity teaches nothing.
+    fn note_interval(&mut self, pts: Duration) {
+        if let Some(prev) = self.current_pts {
+            if let Some(d) = pts.checked_sub(prev) {
+                if d > Duration::ZERO && d <= MAX_FRAME_INTERVAL {
+                    self.frame_interval = Some(d);
+                }
+            }
+        }
+    }
+
+    /// Pause (freeze the clock; the current frame holds). Paused playback never
+    /// accrues starvation (plan 1B) — the window restarts fresh after resume.
+    pub fn pause(&mut self, now: Instant) {
+        if self.state == VideoSessionState::Playing {
+            self.starved_since = None;
+            self.clock.freeze(now);
+            self.state = VideoSessionState::Paused;
+        }
+    }
+
+    /// Resume from pause (hard re-anchor at the frozen position).
+    pub fn resume(&mut self, now: Instant) {
+        if self.state == VideoSessionState::Paused {
+            let pos = self.clock.position;
+            self.clock.run_from(pos, now);
+            self.state = VideoSessionState::Playing;
+        }
+    }
+
+    /// Tear down: tell the producer to stop and go terminal. The producer also
+    /// treats channel disconnect (this session being dropped) as `Stop`, so
+    /// resources retire even without this being called.
+    pub fn stop(&mut self) {
+        if !self.state.is_terminal() {
+            // Flip the shared cancel flag BEFORE the Stop message (plan 1F): a
+            // producer blocked in a network read can't hear Stop, but the interrupt
+            // callback aborts the read at once, so the thread retires promptly.
+            self.cancel.store(true, Ordering::Relaxed);
+            let _ = self.to_producer.send(VideoProducerMsg::Stop);
+            self.state = VideoSessionState::Stopped;
+            self.queue.clear();
+            self.queued_bytes = 0;
+        }
+    }
+
+    /// [`PREROLL_FRAMES`] clamped to what the budget can actually admit at the
+    /// current negotiated frame size (plan 1A): a frame in (budget/2, budget]
+    /// fits only once, and an oversized frame (one-frame exception) computes to
+    /// zero — both preroll from one frame rather than deadlock in `Buffering`.
+    fn effective_preroll(&self) -> usize {
+        let by_bytes =
+            usize::try_from(self.budget.max_bytes / self.frame_bytes.max(1)).unwrap_or(usize::MAX);
+        PREROLL_FRAMES
+            .min(by_bytes.min(self.budget.max_frames))
+            .max(1)
+    }
+
+    fn preroll_satisfied(&mut self, now: Instant) -> bool {
+        let frames_ready = self.queue.len() >= self.effective_preroll() || self.eos;
+        frames_ready && self.audio_ready_or_absent(now)
+    }
+
+    /// The audio half of preroll (plan: "2 frames + audio **ready-or-absent**").
+    /// Absent, failed, or unknown-yet audio never gates; present audio gets
+    /// [`AUDIO_READY_TIMEOUT`] to report ready before playback degrades to silent
+    /// (a late-joining player still re-syncs through the clock bridge).
+    fn audio_ready_or_absent(&mut self, now: Instant) -> bool {
+        if self.audio_failed || !matches!(self.has_audio, Some(true)) {
+            return true;
+        }
+        let ready = self.audio_last.as_ref().is_some_and(|(s, _)| {
+            matches!(
+                s.state,
+                AudioClockState::Paused | AudioClockState::Playing | AudioClockState::Ended
+            )
+        });
+        if ready {
+            return true;
+        }
+        let since = *self.audio_wait_since.get_or_insert(now);
+        now.saturating_duration_since(since) >= AUDIO_READY_TIMEOUT
+    }
+
+    /// Shell → session: the platform audio player's latest clock sample. While
+    /// both sides play, audio is the **master clock**: small gaps converge via
+    /// bounded corrections (never a visible jump); a large gap is a discontinuity
+    /// and re-anchors hard. `Failed` flips to permanent silent fallback (the
+    /// monotonic clock — playback never dies with the audio).
+    pub fn on_audio_clock(&mut self, sample: AudioClockSample, now: Instant) {
+        if sample.session_id != self.id {
+            return; // a straggler from a replaced player must not re-anchor us
+        }
+        if sample.state == AudioClockState::Failed {
+            self.audio_failed = true;
+            self.audio_last = None;
+            return;
+        }
+        // The audio "ack" after a seek (plan step 6): until a sample lands near
+        // the target, its position is the stale pre-seek one — record readiness
+        // but apply no correction (a stale sample must not yank the clock back).
+        if let Some(target) = self.audio_seek_ack {
+            let gap = sample.position.abs_diff(target);
+            if gap <= Duration::from_secs(1) {
+                self.audio_seek_ack = None; // acked — corrections resume below
+            } else {
+                self.audio_last = Some((sample, now));
+                return;
+            }
+        }
+        if self.state == VideoSessionState::Playing && sample.state == AudioClockState::Playing {
+            let target = sample.position;
+            let current = self.clock.position(now);
+            let ahead = target > current;
+            let gap = if ahead {
+                target - current
+            } else {
+                current - target
+            };
+            if gap >= AUDIO_HARD_REANCHOR {
+                self.clock.run_from(target, now);
+            } else if gap > Duration::ZERO {
+                let step = gap.min(MAX_AUDIO_CORRECTION);
+                let corrected = if ahead {
+                    current + step
+                } else {
+                    current.saturating_sub(step)
+                };
+                self.clock.run_from(corrected, now);
+            }
+        }
+        self.audio_last = Some((sample, now));
+    }
+
+    /// Whether the stream has an audio track (from `Opened`; `None` = unknown yet).
+    pub fn has_audio(&self) -> Option<bool> {
+        if self.audio_failed {
+            return Some(false);
+        }
+        self.has_audio
+    }
+
+    /// True once playback has ever started (distinguishes the initial fill from a
+    /// mid-play rebuffer — the caller pauses audio only for the latter).
+    pub fn has_started(&self) -> bool {
+        self.started
+    }
+
+    /// Late frames dropped by the catch-up drain so far (plan 1C/0B metric).
+    pub fn dropped_frames(&self) -> u64 {
+        self.dropped_frames
+    }
+
+    /// Mid-play starvation rebuffers so far (the freeze flavor of a stutter —
+    /// see the field doc; the `PB_TRACE` session diag prints both counters).
+    pub fn rebuffers(&self) -> u64 {
+        self.rebuffers
+    }
+
+    fn transition(&mut self, to: VideoSessionState, update: &mut SessionUpdate) {
+        debug_assert!(
+            self.state.can_transition_to(to),
+            "illegal video session transition {:?} → {to:?}",
+            self.state
+        );
+        self.state = to;
+        update.state_changed = true;
+        // A terminal session drains its queue so `is_active` goes false and the
+        // tick loop stops polling. Otherwise a Failed session that still had frames
+        // queued (or any terminal state with a non-empty queue) spins forever —
+        // `poll` early-returns on terminal without ever draining it. The parked
+        // last frame lives in the renderer, not the queue, so this is safe; `stop`
+        // already clears the same way for the Stopped path.
+        if to.is_terminal() {
+            self.queue.clear();
+            self.queued_bytes = 0;
+        }
+    }
+
+    fn drain_events(&mut self, update: &mut SessionUpdate) {
+        loop {
+            match self.events.try_recv() {
+                Ok(VideoProducerEvent::Opened {
+                    session_id,
+                    duration,
+                    has_audio,
+                    frame_bytes,
+                    ..
+                }) => {
+                    if session_id == self.id {
+                        self.duration = duration;
+                        self.has_audio = Some(has_audio);
+                        // Correct the credit-granting frame size to the producer's
+                        // REAL negotiated output (format-aware — task 79.10: an
+                        // NV12 frame is 2.67× smaller than the w·h·4 this used to
+                        // assume). The construction-time value is a ceiling from
+                        // the fit box (the window), which can be ~2× the fitted
+                        // frame — left uncorrected it starves credits and
+                        // serializes decode (measured: 4K60 playing at 2/3×).
+                        if frame_bytes > 0 {
+                            self.frame_bytes = frame_bytes;
+                        }
+                    }
+                }
+                Ok(VideoProducerEvent::Frame(frame)) => {
+                    // Identity gate: a stale session or superseded seek generation
+                    // must never present, even if it raced a flush.
+                    if frame.session_id != self.id || frame.seek_generation != self.generation {
+                        continue;
+                    }
+                    // Structural gate (task #91 Phase 2): a malformed frame (buffer
+                    // length ≠ declared geometry/format, odd planar dims, or a
+                    // geometry that overflows) must never reach presentation, where
+                    // the plane split would panic on hostile media. A credit was
+                    // spent producing it, so still refund the credit; just drop the
+                    // frame rather than queueing it.
+                    if !frame.is_well_formed() {
+                        self.credits_out = self.credits_out.saturating_sub(1);
+                        continue;
+                    }
+                    self.credits_out = self.credits_out.saturating_sub(1);
+                    self.queued_bytes += frame.byte_len();
+                    self.queue.push_back(frame);
+                }
+                Ok(VideoProducerEvent::EndOfStream {
+                    session_id,
+                    seek_generation,
+                }) => {
+                    if session_id == self.id && seek_generation == self.generation {
+                        self.eos = true;
+                    }
+                }
+                Ok(VideoProducerEvent::Failed { session_id, error }) => {
+                    if session_id == self.id {
+                        self.error = Some(error);
+                        self.transition(VideoSessionState::Failed, update);
+                        return;
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    // Producer died without a terminal event. EOS already seen is
+                    // fine (it just exited); otherwise that's a failure.
+                    if !self.eos && !self.state.is_terminal() {
+                        self.error = Some("video decoder stopped unexpectedly".into());
+                        self.transition(VideoSessionState::Failed, update);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Grant one credit per admissible future frame. Credits count against the
+    /// budget at the expected frame size, so `queued + in-flight` respects the
+    /// byte/frame invariant at all times.
+    fn grant_credits(&mut self) {
+        if self.eos || self.state.is_terminal() {
+            return;
+        }
+        loop {
+            let effective_bytes = self.queued_bytes + self.credits_out as u64 * self.frame_bytes;
+            let effective_frames = self.queue.len() + self.credits_out;
+            if !self
+                .budget
+                .admits(effective_bytes, effective_frames, self.frame_bytes)
+            {
+                return;
+            }
+            if self.to_producer.send(VideoProducerMsg::Credit).is_err() {
+                return; // producer gone; the disconnect path reports it
+            }
+            self.credits_out += 1;
+        }
+    }
+
+    /// Structural invariant, asserted by tests after every step: CPU-queued bytes
+    /// (including granted credits) within `max(budget, one frame)`, frame count
+    /// (including credits) within the frame cap.
+    #[cfg(test)]
+    fn assert_budget_invariant(&self) {
+        let bytes = self.queued_bytes + self.credits_out as u64 * self.frame_bytes;
+        let frames = self.queue.len() + self.credits_out;
+        assert!(
+            bytes <= self.budget.max_bytes.max(self.frame_bytes),
+            "byte invariant broken: {bytes}"
+        );
+        assert!(
+            frames <= self.budget.max_frames,
+            "frame invariant: {frames}"
+        );
+    }
+}
+
+/// A dropped-without-`stop()` session still cancels the producer promptly
+/// (task #133 hardening, Codex disposition 8): channel disconnect alone is
+/// heard only *after* the producer's current blocking read returns — on a
+/// stalled network read that's a whole op-deadline away, and the read-ahead
+/// filler idles behind the same flag. Idempotent with [`VideoSession::stop`].
+impl Drop for VideoSession {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blaze_decode::video::VideoColorInfo;
+    use blaze_decode::PixelFormat;
+
+    const SID: VideoSessionId = VideoSessionId(7);
+    /// 2×2 RGBA8 test frames.
+    const FRAME_BYTES: u64 = 2 * 2 * 4;
+
+    fn frame(pts_ms: u64) -> VideoFrame {
+        VideoFrame {
+            session_id: SID,
+            seek_generation: SeekGeneration::FIRST,
+            pts: Duration::from_millis(pts_ms),
+            width: 2,
+            height: 2,
+            format: PixelFormat::Rgba8,
+            pixels: vec![0; FRAME_BYTES as usize],
+            color: VideoColorInfo::srgb(),
+        }
+    }
+
+    fn opened(io: &VideoSessionIo, dur_ms: u64) {
+        opened_audio(io, dur_ms, false);
+    }
+
+    fn opened_audio(io: &VideoSessionIo, dur_ms: u64, has_audio: bool) {
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: SID,
+                duration: Some(Duration::from_millis(dur_ms)),
+                width: 2,
+                height: 2,
+                has_audio,
+                frame_bytes: FRAME_BYTES,
+            })
+            .unwrap();
+    }
+
+    fn audio_sample(pos_ms: u64, state: AudioClockState) -> AudioClockSample {
+        AudioClockSample {
+            session_id: SID,
+            state,
+            position: Duration::from_millis(pos_ms),
+            sampled_at_monotonic: Duration::ZERO,
+        }
+    }
+
+    fn eos(io: &VideoSessionIo) {
+        io.events
+            .send(VideoProducerEvent::EndOfStream {
+                session_id: SID,
+                seek_generation: SeekGeneration::FIRST,
+            })
+            .unwrap();
+    }
+
+    /// Count credits currently sitting in the producer's inbox (drains them).
+    fn drain_credits(io: &VideoSessionIo) -> usize {
+        let mut n = 0;
+        while let Ok(msg) = io.msgs.try_recv() {
+            if msg == VideoProducerMsg::Credit {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn preroll_then_paced_playback_then_eos_parks_the_last_frame() {
+        // Exact-credit mechanics: pin a 4-frame budget so the arithmetic below
+        // stays legible and independent of the (tunable) default frame cap.
+        let budget = crate::video::VideoQueueBudget {
+            max_bytes: u64::MAX,
+            max_frames: 4,
+        };
+        let (mut s, io) = VideoSession::with_budget(SID, FRAME_BYTES, budget);
+        let t0 = Instant::now();
+        opened(&io, 100);
+
+        // Opening → Buffering; credits flow immediately, up to the frame cap.
+        let u = s.poll(t0);
+        assert!(u.state_changed);
+        assert_eq!(s.state(), VideoSessionState::Buffering);
+        s.assert_budget_invariant();
+        assert_eq!(drain_credits(&io), 4, "initial credits up to the frame cap");
+
+        // One frame is not preroll.
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        let u = s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Buffering);
+        assert!(u.present.is_none());
+
+        // Second frame satisfies preroll → Playing, first frame presents at once.
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        let u = s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        let f = s.poll(t0).present.or(u.present).expect("first frame");
+        assert_eq!(f.pts, Duration::ZERO);
+        s.assert_budget_invariant();
+
+        // The 33 ms frame is not due yet…
+        assert!(s.poll(t0 + Duration::from_millis(10)).present.is_none());
+        // …and presents once the clock passes its PTS.
+        let f = s
+            .poll(t0 + Duration::from_millis(34))
+            .present
+            .expect("second frame due");
+        assert_eq!(f.pts, Duration::from_millis(33));
+
+        // EOS with the queue drained → Ended, parked on the last frame.
+        eos(&io);
+        let u = s.poll(t0 + Duration::from_millis(40));
+        assert_eq!(s.state(), VideoSessionState::Ended);
+        assert!(u.state_changed);
+        assert!(u.present.is_none());
+        assert_eq!(s.current_pts, Some(Duration::from_millis(33)));
+    }
+
+    #[test]
+    fn credits_never_exceed_the_budget_and_replenish_as_frames_present() {
+        // Exact-credit mechanics: pinned 4-frame budget, as above.
+        let budget = crate::video::VideoQueueBudget {
+            max_bytes: u64::MAX,
+            max_frames: 4,
+        };
+        let (mut s, io) = VideoSession::with_budget(SID, FRAME_BYTES, budget);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 4);
+
+        // Producer honors 3 of the credits. The fill poll goes straight to Playing
+        // and presents the first frame — which frees exactly one slot.
+        for pts in [0u64, 33, 66] {
+            io.events
+                .send(VideoProducerEvent::Frame(frame(pts)))
+                .unwrap();
+        }
+        let u = s.poll(t0);
+        assert!(u.present.is_some(), "first frame presents in the fill poll");
+        s.assert_budget_invariant();
+        assert_eq!(drain_credits(&io), 1, "one slot freed → one credit");
+
+        // Each later present frees exactly one more credit.
+        let f = s
+            .poll(t0 + Duration::from_millis(34))
+            .present
+            .expect("pts 33 due");
+        assert_eq!(f.pts, Duration::from_millis(33));
+        s.assert_budget_invariant();
+        assert_eq!(drain_credits(&io), 1);
+        let f = s
+            .poll(t0 + Duration::from_millis(67))
+            .present
+            .expect("pts 66 due");
+        assert_eq!(f.pts, Duration::from_millis(66));
+        assert_eq!(drain_credits(&io), 1);
+    }
+
+    /// The owner-reported 2/3×-speed bug: the construction-time frame-size estimate
+    /// comes from the fit box (the window), which can be ~2× the real fitted frame —
+    /// credits must re-derive from `Opened`'s negotiated output or decode serializes.
+    #[test]
+    fn opened_corrects_the_credit_frame_size_to_the_negotiated_output() {
+        let budget = VideoQueueBudget {
+            max_bytes: 100,
+            max_frames: 4,
+        };
+        // Ceiling estimate = the whole budget → exactly one credit flows.
+        let (mut s, io) = VideoSession::with_budget(SID, 100, budget);
+        let t0 = Instant::now();
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 1, "ceiling estimate serializes decode");
+
+        // Opened reports the real output (2×2 RGBA8 = 16 bytes): credits jump to
+        // the frame cap and the pipeline parallelizes.
+        opened(&io, 10_000);
+        s.poll(t0);
+        assert_eq!(
+            drain_credits(&io),
+            3,
+            "corrected size fills the pipeline (4 total)"
+        );
+    }
+
+    #[test]
+    fn oversized_frames_use_the_one_frame_exception() {
+        // A frame bigger than the whole budget: exactly one credit at a time. The
+        // Opened dims must AGREE with the oversize (25×10×4 = 1000 bytes) — the
+        // session re-derives the credit size from them.
+        let budget = VideoQueueBudget {
+            max_bytes: 100,
+            max_frames: 3,
+        };
+        let (mut s, io) = VideoSession::with_budget(SID, 1000, budget);
+        let t0 = Instant::now();
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: SID,
+                duration: Some(Duration::from_secs(1)),
+                width: 25,
+                height: 10,
+                has_audio: false,
+                frame_bytes: 1000,
+            })
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 1, "one-frame exception: single credit");
+    }
+
+    /// A frame with a custom byte size (the queue charges `pixels.len()`). Kept
+    /// **well-formed** (task #91 Phase 2 rejects malformed frames at ingestion):
+    /// declared as a `bytes/4 × 1` RGBA8 frame so `frame_bytes` equals `bytes`.
+    /// `bytes` must be a multiple of 4 (all call sites are).
+    fn sized_frame(pts_ms: u64, bytes: usize) -> VideoFrame {
+        assert_eq!(bytes % 4, 0, "sized_frame needs a multiple of 4 (RGBA8)");
+        let mut f = frame(pts_ms);
+        f.width = (bytes / 4) as u32;
+        f.height = 1;
+        f.pixels = vec![0; bytes];
+        f
+    }
+
+    /// Task #91 Phase 2: a structurally malformed frame (buffer length ≠ the
+    /// declared geometry/format — e.g. a short planar buffer that would panic the
+    /// present-time plane split) is dropped at ingestion, never queued or
+    /// presented. The credit it consumed is still refunded so decode keeps flowing.
+    #[test]
+    fn malformed_frame_is_rejected_not_queued() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        assert!(
+            drain_credits(&io) >= 1,
+            "session grants credits after Opened"
+        );
+        // Claim to be a 2×2 NV12 frame (needs 6 bytes) but ship only 3.
+        let mut bad = frame(0);
+        bad.format = PixelFormat::Nv12;
+        bad.pixels = vec![0u8; 3];
+        assert!(!bad.is_well_formed());
+        io.events.send(VideoProducerEvent::Frame(bad)).unwrap();
+        let u = s.poll(t0 + Duration::from_millis(1));
+        assert!(u.present.is_none(), "malformed frame must not present");
+        assert_eq!(s.queue.len(), 0, "malformed frame must not be queued");
+    }
+
+    /// R1 (overhaul plan 1A): when the budget admits only ONE frame (frame size
+    /// in (budget/2, budget], e.g. 4K RGBA16F vs the old ~95 MiB budget), the
+    /// fixed 2-frame preroll could never be satisfied and the session sat in
+    /// `Buffering` forever. Preroll must clamp to the queue's real capacity and
+    /// start playback from a single frame.
+    #[test]
+    fn preroll_clamps_to_queue_capacity_instead_of_deadlocking() {
+        let budget = VideoQueueBudget {
+            max_bytes: 24, // fits one 16-byte frame, never two
+            max_frames: 4,
+        };
+        let (mut s, io) = VideoSession::with_budget(SID, FRAME_BYTES, budget);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 1, "only one frame fits the budget");
+
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        let u = s.poll(t0);
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Playing,
+            "a full-to-capacity queue must satisfy preroll"
+        );
+        assert_eq!(u.present.expect("first frame presents").pts, Duration::ZERO);
+        s.assert_budget_invariant();
+    }
+
+    /// Locks the budget sizing decision from the overhaul plan (1A): the default
+    /// budget must keep two real 4K RGBA16F frames queued plus one in-flight
+    /// credit, so HDR playback neither deadlocks (R1) nor serializes decode.
+    #[test]
+    fn default_budget_fits_two_4k_fp16_frames_plus_one_in_flight() {
+        let fp16_4k: u64 = 3840 * 2076 * 8; // the corpus geometry, 8 B/px
+        let (mut s, io) = VideoSession::new(SID, fp16_4k);
+        let t0 = Instant::now();
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: SID,
+                duration: Some(Duration::from_secs(10)),
+                width: 3840,
+                height: 2076,
+                has_audio: false,
+                frame_bytes: fp16_4k,
+            })
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(
+            drain_credits(&io),
+            3,
+            "two queueable frames + one in-flight decode"
+        );
+
+        // Two queued frames satisfy preroll → Playing (this was the R1 deadlock).
+        io.events
+            .send(VideoProducerEvent::Frame(sized_frame(0, fp16_4k as usize)))
+            .unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(sized_frame(33, fp16_4k as usize)))
+            .unwrap();
+        let u = s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        assert!(u.present.is_some());
+        s.assert_budget_invariant();
+    }
+
+    /// Upward frame-size renegotiation (plan 1A): construction underestimated
+    /// (e.g. the fit-box RGBA8 guess vs the negotiated fp16 output). Credits
+    /// already granted can't be revoked, but granting must STOP until the
+    /// pipeline drains back inside the budget — never compound the overshoot.
+    #[test]
+    fn upward_frame_size_renegotiation_stops_granting_until_drained() {
+        let budget = VideoQueueBudget {
+            max_bytes: 48,
+            max_frames: 4,
+        };
+        // Estimate 16 → three credits flow (16, 32, 48 ≤ 48).
+        let (mut s, io) = VideoSession::with_budget(SID, 16, budget);
+        let t0 = Instant::now();
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 3, "estimate grants up the byte budget");
+
+        // Opened corrects the frame size UP to 32: 3 credits × 32 = 96 > 48.
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: SID,
+                duration: Some(Duration::from_secs(10)),
+                width: 2,
+                height: 4,
+                has_audio: false,
+                frame_bytes: 32,
+            })
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(
+            drain_credits(&io),
+            0,
+            "no new credits while the outstanding estimate exceeds the budget"
+        );
+
+        // The producer honors all three credits at the REAL 32-byte size.
+        for pts in [0u64, 33, 66] {
+            io.events
+                .send(VideoProducerEvent::Frame(sized_frame(pts, 32)))
+                .unwrap();
+        }
+        // Fill poll presents pts 0 (queue 96 → 64 bytes): still over budget.
+        let u = s.poll(t0);
+        assert!(u.present.is_some());
+        assert_eq!(drain_credits(&io), 0, "64 > 48: still draining");
+        // pts 33 presents (64 → 32 bytes): 32 + 32 > 48, still none.
+        assert!(s.poll(t0 + Duration::from_millis(34)).present.is_some());
+        assert_eq!(drain_credits(&io), 0, "one queued frame already fills it");
+        // pts 66 presents (32 → 0 bytes): back inside the budget → exactly one.
+        assert!(s.poll(t0 + Duration::from_millis(67)).present.is_some());
+        assert_eq!(drain_credits(&io), 1, "granting resumes once drained");
+        s.assert_budget_invariant();
+    }
+
+    #[test]
+    fn underrun_rebuffers_without_drift_and_resumes_on_refill() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0); // → Playing, presents pts 0
+        let _ = s.poll(t0 + Duration::from_millis(34)); // presents pts 33
+
+        // Queue empty, no EOS: a short-starvation window first (plan 1B), then
+        // a true rebuffer once it sustains past the threshold.
+        let starve_at = t0 + Duration::from_millis(40);
+        let u = s.poll(starve_at);
+        assert_eq!(s.state(), VideoSessionState::Playing, "short miss holds");
+        assert!(!u.state_changed);
+        let rebuffer_at = starve_at + STARVATION_REBUFFER;
+        let u = s.poll(rebuffer_at);
+        assert_eq!(s.state(), VideoSessionState::Buffering);
+        assert!(u.state_changed);
+        assert_eq!(s.rebuffers(), 1, "the diag counts the freeze");
+        let frozen = s.position(rebuffer_at + Duration::from_millis(500));
+        assert_eq!(
+            frozen,
+            s.position(rebuffer_at),
+            "clock must freeze during rebuffer"
+        );
+
+        // A long stall later, two frames arrive → resume from the frozen
+        // position; the buffering wall time added zero media time (rebuffer,
+        // don't drift). The starvation window ran the clock past both queued
+        // PTS, so the catch-up drain (plan 1C) drops the older one and
+        // presents the newest due frame immediately.
+        io.events
+            .send(VideoProducerEvent::Frame(frame(66)))
+            .unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(100)))
+            .unwrap();
+        let resume_at = t0 + Duration::from_secs(5);
+        let u = s.poll(resume_at);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        assert!(u.state_changed);
+        assert_eq!(
+            u.present.expect("catch-up presents the newest due").pts,
+            Duration::from_millis(100)
+        );
+        assert_eq!(s.dropped_frames(), 1, "the older due frame was dropped");
+    }
+
+    // --- 1B: audio-continuous short-starvation policy ----------------------
+
+    /// R2 (overhaul plan 1B): one empty poll is NOT a rebuffer. A transient
+    /// decode spike holds the displayed frame and stays `Playing` — the shell
+    /// only pauses audio on a `Buffering` transition, so audio keeps running.
+    #[test]
+    fn transient_starvation_stays_playing_and_recovers_silently() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+        let _ = s.poll(t0 + Duration::from_millis(34));
+
+        // Empty polls inside the threshold: still Playing, no state churn.
+        let starve_at = t0 + Duration::from_millis(40);
+        assert!(!s.poll(starve_at).state_changed);
+        let just_short = starve_at + STARVATION_REBUFFER - Duration::from_millis(10);
+        assert!(!s.poll(just_short).state_changed);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+
+        // A frame arrives before the threshold → presents; never buffered, so
+        // no audio pause/resume command was ever triggered.
+        io.events
+            .send(VideoProducerEvent::Frame(frame(66)))
+            .unwrap();
+        let u = s.poll(just_short + Duration::from_millis(5));
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        assert_eq!(
+            u.present.expect("late frame presents").pts,
+            Duration::from_millis(66)
+        );
+        assert_eq!(s.rebuffers(), 0, "a transient miss is not a rebuffer");
+
+        // Recovery cleared the accrual: the next empty poll starts a FRESH
+        // starvation window instead of instantly rebuffering.
+        let much_later = just_short + Duration::from_secs(2);
+        assert!(!s.poll(much_later).state_changed);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+    }
+
+    // --- 1C: deterministic late-frame drop ----------------------------------
+
+    /// R3 (overhaul plan 1C): a whole backlog of due frames resolves in ONE
+    /// tick — drop the older due frames, present the newest, and keep the
+    /// per-frame interval learning intact across the dropped run.
+    #[test]
+    fn catch_up_drops_older_due_frames_and_presents_the_newest() {
+        let budget = VideoQueueBudget {
+            max_bytes: 1024,
+            max_frames: 8,
+        };
+        let (mut s, io) = VideoSession::with_budget(SID, FRAME_BYTES, budget);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0); // Playing, presents 0
+        let _ = s.poll(t0 + Duration::from_millis(34)); // presents 33
+
+        // Three more frames arrive, but the tick loop stalled: by the next
+        // poll they are ALL due. Only the newest presents; two drop.
+        for pts in [66u64, 100, 133] {
+            io.events
+                .send(VideoProducerEvent::Frame(frame(pts)))
+                .unwrap();
+        }
+        let u = s.poll(t0 + Duration::from_millis(200));
+        assert_eq!(
+            u.present.expect("newest due frame presents").pts,
+            Duration::from_millis(133)
+        );
+        assert_eq!(s.dropped_frames(), 2);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        // The learned interval is the true per-frame delta (33 ms), not the
+        // presented-to-presented span across the dropped run (100 ms).
+        assert_eq!(s.frame_interval, Some(Duration::from_millis(33)));
+        s.assert_budget_invariant();
+    }
+
+    /// The newest due frame is never dropped, even at the end of the stream —
+    /// it is the EOS parked frame.
+    #[test]
+    fn catch_up_at_eos_presents_the_final_frame_then_parks() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+        let _ = s.poll(t0 + Duration::from_millis(34));
+
+        // The clip's last two frames arrive late, followed by EOS.
+        io.events
+            .send(VideoProducerEvent::Frame(frame(66)))
+            .unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(100)))
+            .unwrap();
+        eos(&io);
+        let u = s.poll(t0 + Duration::from_millis(250));
+        assert_eq!(
+            u.present.expect("final frame presents").pts,
+            Duration::from_millis(100)
+        );
+        assert_eq!(s.dropped_frames(), 1);
+
+        // Next poll parks on it.
+        let _ = s.poll(t0 + Duration::from_millis(260));
+        assert_eq!(s.state(), VideoSessionState::Ended);
+        assert_eq!(s.current_pts, Some(Duration::from_millis(100)));
+    }
+
+    /// Pausing during a short starvation clears the accrual: paused playback
+    /// never accrues starvation (plan 1B), and resume starts a fresh window.
+    #[test]
+    fn pause_clears_starvation_accrual() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+        let _ = s.poll(t0 + Duration::from_millis(34));
+
+        // Start starving, then pause inside the window and hold it for ages.
+        s.poll(t0 + Duration::from_millis(40));
+        s.pause(t0 + Duration::from_millis(100));
+        s.resume(t0 + Duration::from_secs(30));
+
+        // The long pause contributed nothing: still Playing after resume, and
+        // the threshold measures from the fresh post-resume window.
+        let after = t0 + Duration::from_secs(30) + Duration::from_millis(5);
+        assert!(!s.poll(after).state_changed);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        let u = s.poll(after + STARVATION_REBUFFER);
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Buffering,
+            "fresh window still rebuffers"
+        );
+        assert!(u.state_changed);
+    }
+
+    #[test]
+    fn pause_freezes_and_resume_reanchors_hard() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+
+        s.pause(t0 + Duration::from_millis(5));
+        assert_eq!(s.state(), VideoSessionState::Paused);
+        let held = s.position(t0 + Duration::from_millis(5));
+        assert_eq!(
+            s.position(t0 + Duration::from_secs(60)),
+            held,
+            "a minute of pause adds no media time"
+        );
+        assert!(s.poll(t0 + Duration::from_secs(60)).present.is_none());
+
+        // Resume 60 s later: pts 33 presents ~28 ms after resume, not instantly-late.
+        let resume = t0 + Duration::from_secs(60);
+        s.resume(resume);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        assert!(s.poll(resume + Duration::from_millis(10)).present.is_none());
+        assert!(s.poll(resume + Duration::from_millis(30)).present.is_some());
+    }
+
+    #[test]
+    fn vfr_deltas_pace_correctly() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        // VFR: 0, 20, 120 (a long hold), 130.
+        for pts in [0u64, 20, 120, 130] {
+            // budget is 3 frames — feed as space allows below instead.
+            let _ = pts;
+        }
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(20)))
+            .unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(120)))
+            .unwrap();
+        s.poll(t0); // presents 0
+        assert!(s.poll(t0 + Duration::from_millis(21)).present.is_some());
+        // The 120 ms frame must NOT present early during the long hold…
+        assert!(s.poll(t0 + Duration::from_millis(80)).present.is_none());
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Playing,
+            "a hold is not an underrun"
+        );
+        // …and lands on time.
+        assert!(s.poll(t0 + Duration::from_millis(121)).present.is_some());
+    }
+
+    #[test]
+    fn stale_generation_and_foreign_session_frames_are_discarded() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+
+        let mut foreign = frame(0);
+        foreign.session_id = VideoSessionId(999);
+        io.events.send(VideoProducerEvent::Frame(foreign)).unwrap();
+        let mut stale = frame(0);
+        stale.seek_generation = SeekGeneration(5);
+        io.events.send(VideoProducerEvent::Frame(stale)).unwrap();
+
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Buffering, "nothing counted");
+        assert_eq!(
+            s.queue.len(),
+            0,
+            "stale/foreign frames never enter the queue"
+        );
+    }
+
+    #[test]
+    fn stop_notifies_the_producer_and_goes_terminal() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        s.poll(t0);
+        drain_credits(&io);
+        s.stop();
+        assert_eq!(s.state(), VideoSessionState::Stopped);
+        // The Stop rides the same channel as credits — it can't be deafened.
+        let got_stop =
+            std::iter::from_fn(|| io.msgs.try_recv().ok()).any(|m| m == VideoProducerMsg::Stop);
+        assert!(got_stop, "producer must be told to stop");
+        assert!(s.poll(t0).present.is_none(), "terminal: polls are inert");
+    }
+
+    /// #133 hardening: dropping the session WITHOUT calling `stop()` still
+    /// flips the shared cancel flag, so a producer blocked in a network read
+    /// (and the read-ahead filler behind the same flag) retires promptly
+    /// instead of waiting out the op-deadline on channel disconnect.
+    #[test]
+    fn dropping_the_session_cancels_the_producer() {
+        let (s, io) = VideoSession::new(SID, FRAME_BYTES);
+        assert!(!io.cancel.load(Ordering::Relaxed));
+        drop(s);
+        assert!(io.cancel.load(Ordering::Relaxed), "drop must cancel");
+    }
+
+    #[test]
+    fn producer_failure_and_silent_death_both_fail_the_session() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        io.events
+            .send(VideoProducerEvent::Failed {
+                session_id: SID,
+                error: "no codec".into(),
+            })
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Failed);
+        assert!(s.error.as_deref().unwrap().contains("no codec"));
+
+        // Silent death: channel dropped with no EOS.
+        let (mut s2, io2) = VideoSession::new(SID, FRAME_BYTES);
+        opened(&io2, 100);
+        s2.poll(t0);
+        drop(io2);
+        s2.poll(t0);
+        assert_eq!(s2.state(), VideoSessionState::Failed);
+    }
+
+    /// 1G lifecycle: a session that fails with frames still queued must go
+    /// INACTIVE, so the tick loop stops polling. Before the terminal-drain fix,
+    /// `is_active` (`!terminal || !queue.is_empty()`) stayed true forever while
+    /// `poll` early-returned on terminal — the loop spun until the backend dropped.
+    #[test]
+    fn a_terminal_session_drains_its_queue_and_goes_inactive() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        // Two frames queue, then the producer fails mid-stream.
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        io.events
+            .send(VideoProducerEvent::Failed {
+                session_id: SID,
+                error: "boom".into(),
+            })
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Failed);
+        assert!(
+            !s.is_active(),
+            "a terminal session must not keep the tick loop spinning"
+        );
+        // And a second poll is inert (no work, no present).
+        assert!(s.poll(t0).present.is_none());
+    }
+
+    /// Phase 5: preroll waits for audio readiness when the stream has a track —
+    /// and degrades to silent playback after the bounded timeout.
+    #[test]
+    fn preroll_waits_for_audio_ready_or_times_out_to_silent() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened_audio(&io, 10_000, true);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+
+        // Frames are ready but audio isn't: stay in Buffering.
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Buffering, "waits for audio");
+        assert_eq!(s.has_audio(), Some(true));
+
+        // Audio reports ready (opened paused) → play immediately.
+        s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
+        let u = s.poll(t0 + Duration::from_millis(10));
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        assert!(u.present.is_some(), "first frame presents on promotion");
+
+        // A second session whose audio never reports: the timeout unblocks it.
+        let (mut s2, io2) = VideoSession::new(SID, FRAME_BYTES);
+        opened_audio(&io2, 10_000, true);
+        io2.events
+            .send(VideoProducerEvent::Frame(frame(0)))
+            .unwrap();
+        io2.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s2.poll(t0);
+        assert_eq!(s2.state(), VideoSessionState::Buffering);
+        s2.poll(t0 + Duration::from_millis(500));
+        assert_eq!(s2.state(), VideoSessionState::Buffering, "still waiting");
+        s2.poll(t0 + AUDIO_READY_TIMEOUT + Duration::from_millis(1));
+        assert_eq!(
+            s2.state(),
+            VideoSessionState::Playing,
+            "timeout degrades to silent playback"
+        );
+    }
+
+    /// Phase 5: while both sides play, audio is master — small gaps converge via
+    /// bounded steps, large gaps hard re-anchor, and a foreign session's sample
+    /// is ignored entirely.
+    #[test]
+    fn audio_clock_corrections_are_bounded_and_reanchor_hard_on_discontinuity() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened_audio(&io, 60_000, true);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
+        s.poll(t0); // → Playing at position 0
+
+        // Audio 200 ms ahead: within the smooth band → one bounded step (50 ms).
+        s.on_audio_clock(audio_sample(200, AudioClockState::Playing), t0);
+        let pos = s.position(t0);
+        assert_eq!(
+            pos,
+            Duration::from_millis(50),
+            "bounded correction, got {pos:?}"
+        );
+
+        // Audio 2 s ahead: discontinuity → hard re-anchor to the audio position.
+        s.on_audio_clock(audio_sample(2_050, AudioClockState::Playing), t0);
+        assert_eq!(
+            s.position(t0),
+            Duration::from_millis(2_050),
+            "hard re-anchor"
+        );
+
+        // A foreign session's straggler sample must not touch the clock.
+        let mut foreign = audio_sample(30_000, AudioClockState::Playing);
+        foreign.session_id = VideoSessionId(999);
+        s.on_audio_clock(foreign, t0);
+        assert_eq!(s.position(t0), Duration::from_millis(2_050));
+
+        // Audio behind: bounded step backward (never a big visible jump).
+        s.on_audio_clock(audio_sample(1_900, AudioClockState::Playing), t0);
+        assert_eq!(s.position(t0), Duration::from_millis(2_000));
+    }
+
+    /// Phase 5: an audio failure flips to permanent silent fallback — playback
+    /// survives on the monotonic clock and later samples are ignored.
+    #[test]
+    fn audio_failure_degrades_to_silent_and_never_kills_playback() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened_audio(&io, 10_000, true);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.on_audio_clock(audio_sample(0, AudioClockState::Failed), t0);
+        assert_eq!(s.has_audio(), Some(false), "failed audio reads as absent");
+        s.poll(t0);
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Playing,
+            "no audio wait after failure"
+        );
+        // Frames still pace on the monotonic clock.
+        assert!(s.poll(t0 + Duration::from_millis(34)).present.is_some());
+    }
+
+    /// Phase 6: a seek while playing flushes, bumps the generation (stale frames
+    /// can never present), lands on the new-generation frame, and resumes.
+    #[test]
+    fn seek_while_playing_flushes_lands_and_resumes() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 60_000);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0); // Playing, presents 0
+        drain_credits(&io);
+
+        let target = s
+            .seek_to(Duration::from_secs(10), t0, None)
+            .expect("seekable");
+        assert_eq!(target, Duration::from_secs(10));
+        assert_eq!(s.state(), VideoSessionState::Seeking);
+        assert_eq!(
+            s.position(t0),
+            Duration::from_secs(10),
+            "HUD shows the target"
+        );
+        // The producer got the SeekTo followed by fresh credits.
+        let mut saw_seek = false;
+        let mut fresh = 0;
+        while let Ok(m) = io.msgs.try_recv() {
+            match m {
+                VideoProducerMsg::SeekTo { target, generation } => {
+                    assert_eq!(target, Duration::from_secs(10));
+                    assert_eq!(generation, SeekGeneration(1));
+                    saw_seek = true;
+                }
+                VideoProducerMsg::Credit => {
+                    assert!(saw_seek, "credits must follow the SeekTo");
+                    fresh += 1;
+                }
+                VideoProducerMsg::Stop => panic!("no stop"),
+            }
+        }
+        assert!(saw_seek);
+        assert!(fresh >= 2, "fresh credits for the landing, got {fresh}");
+
+        // A stale (old-generation) frame that raced the flush is discarded.
+        io.events
+            .send(VideoProducerEvent::Frame(frame(66)))
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Seeking, "stale frame ignored");
+
+        // The landing frames (new generation, ≥ target) arrive → refill → resume.
+        let mut land = frame(10_005);
+        land.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        let mut next = frame(10_038);
+        next.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(next)).unwrap();
+        let u = s.poll(t0 + Duration::from_millis(400));
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Playing,
+            "was playing → resumes"
+        );
+        let f = u.present.expect("landing frame presents");
+        assert_eq!(f.pts, Duration::from_millis(10_005));
+        assert_eq!(
+            s.position(t0 + Duration::from_millis(400)),
+            Duration::from_millis(10_005),
+            "re-anchored at the landed frame"
+        );
+    }
+
+    /// Phase 6: a paused seek stays paused but shows its landing frame; relative
+    /// seeks step from the desired target (the intent), and targets clamp inside
+    /// the duration.
+    #[test]
+    fn paused_seek_presents_once_and_relative_seeks_scrub_the_intent() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0);
+        s.pause(t0);
+        assert_eq!(s.state(), VideoSessionState::Paused);
+
+        // Two quick relative steps: the second steps from the first's DESIRED
+        // target, not from the (unmoved) landed position.
+        let t1 = s.seek_by(false, Duration::from_secs(2), t0).unwrap();
+        assert_eq!(t1, Duration::from_secs(2));
+        let t2 = s.seek_by(false, Duration::from_secs(2), t0).unwrap();
+        assert_eq!(t2, Duration::from_secs(4), "scrubs the intent");
+        // And clamping: +15 s from 4 s in a 10 s clip pins inside the end.
+        let t3 = s.seek_by(false, Duration::from_secs(15), t0).unwrap();
+        assert_eq!(t3, Duration::from_millis(9_900), "clamped inside EOS");
+
+        // Landing (newest generation = 3 after three seeks) presents ONE frame
+        // and stays paused.
+        let mut land = frame(9_900);
+        land.seek_generation = SeekGeneration(3);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        let u = s.poll(t0 + Duration::from_millis(100));
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Paused,
+            "paused seek stays paused"
+        );
+        assert_eq!(
+            u.present.expect("landing frame shows").pts,
+            Duration::from_millis(9_900)
+        );
+        // Frozen there — no drift while paused.
+        assert_eq!(
+            s.position(t0 + Duration::from_secs(60)),
+            Duration::from_millis(9_900)
+        );
+    }
+
+    /// Phase 6: after a seek, a stale audio sample (pre-seek position) is ignored
+    /// until audio acks near the target — then corrections resume.
+    #[test]
+    fn audio_ack_gates_corrections_after_a_seek() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened_audio(&io, 60_000, true);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
+        s.poll(t0); // Playing
+
+        s.seek_to(Duration::from_secs(30), t0, None);
+        let mut land = frame(30_000);
+        land.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        let mut next = frame(30_033);
+        next.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(next)).unwrap();
+        s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+
+        // A straggler sample still at the PRE-seek position must not yank the
+        // clock back 30 s.
+        s.on_audio_clock(audio_sample(1_000, AudioClockState::Playing), t0);
+        assert!(
+            s.position(t0) >= Duration::from_secs(30),
+            "stale audio ignored, got {:?}",
+            s.position(t0)
+        );
+        // Once audio lands near the target, corrections resume (hard band).
+        s.on_audio_clock(audio_sample(30_400, AudioClockState::Playing), t0);
+        s.on_audio_clock(audio_sample(31_000, AudioClockState::Playing), t0);
+        assert_eq!(
+            s.position(t0),
+            Duration::from_secs(31),
+            "post-ack discontinuity re-anchors to audio"
+        );
+    }
+
+    /// Phase 6: P on an ended clip replays via a seek to zero on the SAME session.
+    #[test]
+    fn replay_after_ended_seeks_to_zero_and_resumes() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 100);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        eos(&io);
+        s.poll(t0); // 1 frame + EOS → plays it…
+        let _ = s.poll(t0 + Duration::from_millis(5));
+        let u = s.poll(t0 + Duration::from_millis(10));
+        assert_eq!(s.state(), VideoSessionState::Ended);
+        let _ = u;
+
+        assert_eq!(s.replay(t0), Some(Duration::ZERO));
+        assert_eq!(s.state(), VideoSessionState::Seeking);
+        let mut land = frame(0);
+        land.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        let mut next = frame(33);
+        next.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(next)).unwrap();
+        let u = s.poll(t0 + Duration::from_millis(20));
+        assert_eq!(s.state(), VideoSessionState::Playing, "replay resumes");
+        assert_eq!(u.present.expect("frame 0 presents").pts, Duration::ZERO);
+    }
+
+    /// Task 79.10: an NV12 producer's frames flow with **format-aware** credit
+    /// sizing — `Opened.frame_bytes` (w·h·3/2) replaces the old w·h·4 assumption,
+    /// so the same byte budget admits 2.67× more lookahead, and the budget
+    /// invariant holds against the real (smaller) frames.
+    #[test]
+    fn nv12_frames_credit_at_their_real_size() {
+        // Budget: exactly two 4×4 NV12 frames (24 B each) + frame cap 4.
+        let budget = VideoQueueBudget {
+            max_bytes: 48,
+            max_frames: 4,
+        };
+        // Construction-time ceiling: the RGBA-sized guess (64 B) — over budget,
+        // so only the one-frame exception credit flows until Opened corrects it.
+        let (mut s, io) = VideoSession::with_budget(SID, 64, budget);
+        let t0 = Instant::now();
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 1, "RGBA-sized guess over-throttles");
+
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: SID,
+                duration: Some(Duration::from_secs(10)),
+                width: 4,
+                height: 4,
+                has_audio: false,
+                frame_bytes: 24, // 4·4·3/2 — the NV12 truth
+            })
+            .unwrap();
+        s.poll(t0);
+        assert_eq!(drain_credits(&io), 1, "corrected size admits the 2nd frame");
+
+        let nv12_frame = |pts_ms: u64| VideoFrame {
+            session_id: SID,
+            seek_generation: SeekGeneration::FIRST,
+            pts: Duration::from_millis(pts_ms),
+            width: 4,
+            height: 4,
+            format: PixelFormat::Nv12,
+            pixels: vec![0; 24],
+            color: VideoColorInfo::srgb(),
+        };
+        io.events
+            .send(VideoProducerEvent::Frame(nv12_frame(0)))
+            .unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(nv12_frame(33)))
+            .unwrap();
+        let u = s.poll(t0);
+        assert_eq!(s.state(), VideoSessionState::Playing);
+        let f = u.present.expect("NV12 frames present like any other");
+        assert_eq!(f.format, PixelFormat::Nv12);
+        assert!(f.is_well_formed());
+        s.assert_budget_invariant();
+    }
+
+    /// Frame stepping (task #79 follow-up): a forward step while paused serves the
+    /// next decoded frame straight from the queue, freezes the clock at its PTS,
+    /// and stays paused; at the end of the queue it's a no-op.
+    #[test]
+    fn step_forward_pops_the_queue_and_freezes_at_its_pts() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0); // → Playing, presents pts 0
+        s.pause(t0);
+
+        let stepped = match s.step_frame(true, t0) {
+            FrameStep::Present(f) => f,
+            other => panic!("expected a queued frame, got {other:?}"),
+        };
+        assert_eq!(stepped.pts, Duration::from_millis(33));
+        assert_eq!(
+            s.state(),
+            VideoSessionState::Paused,
+            "stepping stays paused"
+        );
+        assert_eq!(
+            s.position(t0 + Duration::from_secs(60)),
+            Duration::from_millis(33),
+            "clock frozen at the stepped frame"
+        );
+        s.assert_budget_invariant();
+
+        // Queue drained: the next forward step is a no-op until frames arrive.
+        assert!(matches!(s.step_frame(true, t0), FrameStep::None));
+    }
+
+    /// A backward step is a paused seek to one learned frame interval back — it
+    /// lands exactly on the previous frame for CFR content and stays paused.
+    #[test]
+    fn step_backward_seeks_one_interval_back_and_stays_paused() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, 10_000);
+        io.events.send(VideoProducerEvent::Frame(frame(0))).unwrap();
+        io.events
+            .send(VideoProducerEvent::Frame(frame(33)))
+            .unwrap();
+        s.poll(t0); // presents pts 0
+        let _ = s.poll(t0 + Duration::from_millis(34)); // presents pts 33 (interval learned)
+        s.pause(t0 + Duration::from_millis(35));
+
+        let target = match s.step_frame(false, t0 + Duration::from_millis(35)) {
+            FrameStep::Seeking(t) => t,
+            other => panic!("expected a paused seek, got {other:?}"),
+        };
+        // Position froze ~35 ms; one 33 ms interval + the guard back ⇒ the first
+        // frame ≥ target is pts 0 — the previous frame.
+        assert!(target < Duration::from_millis(33), "target {target:?}");
+        assert_eq!(s.state(), VideoSessionState::Seeking);
+        let mut land = frame(0);
+        land.seek_generation = SeekGeneration(1);
+        io.events.send(VideoProducerEvent::Frame(land)).unwrap();
+        let u = s.poll(t0 + Duration::from_millis(100));
+        assert_eq!(u.present.expect("landing frame shows").pts, Duration::ZERO);
+        assert_eq!(s.state(), VideoSessionState::Paused, "stays paused");
+
+        // At the first frame, stepping back again is a no-op.
+        assert!(matches!(
+            s.step_frame(false, t0 + Duration::from_millis(101)),
+            FrameStep::None
+        ));
+    }
+
+    /// End to end on Windows: the real MF producer streaming the committed H.264
+    /// fixture (~1 s, 30 fps, black lead-in) into a real session, in real time.
+    /// The CFR acceptance in miniature: all frames present in order and the clip
+    /// completes at roughly wall duration, with the budget invariant held on
+    /// every poll.
+    #[cfg(windows)]
+    #[test]
+    fn real_producer_plays_the_fixture_to_ended_at_wall_duration() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/black_then_color.mp4");
+        let (mut s, io) = VideoSession::new(SID, 64 * 64 * 4);
+        let input = blaze_decode::VideoInput::Path(fixture.clone());
+        std::thread::spawn(move || {
+            blaze_decode::run_video_producer(
+                &input,
+                None,
+                SID,
+                SeekGeneration::FIRST,
+                io.events,
+                io.msgs,
+                blaze_decode::VideoProducerOptions::default(),
+            );
+        });
+
+        let t0 = Instant::now();
+        let mut presented = 0usize;
+        let mut last_pts = None::<Duration>;
+        loop {
+            let now = Instant::now();
+            let u = s.poll(now);
+            s.assert_budget_invariant();
+            if let Some(f) = u.present {
+                if let Some(prev) = last_pts {
+                    assert!(f.pts > prev, "frames present in PTS order");
+                }
+                last_pts = Some(f.pts);
+                presented += 1;
+            }
+            match s.state() {
+                VideoSessionState::Ended => break,
+                VideoSessionState::Failed => panic!("failed: {:?}", s.error),
+                _ => {}
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(15),
+                "fixture must finish (presented {presented})"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let wall = t0.elapsed();
+        assert!(
+            (25..=35).contains(&presented),
+            "~30 fixture frames, got {presented}"
+        );
+        // ~1 s of media completes in roughly wall duration (pacing is real).
+        assert!(
+            wall >= Duration::from_millis(800) && wall < Duration::from_secs(5),
+            "wall {wall:?}"
+        );
+        assert!(s.duration.is_some(), "Opened carried the duration");
+    }
+
+    /// Opt-in perf measurement (task #79 phase 7 acceptance): `P` → first
+    /// presented frame, over several fresh sessions against a real clip.
+    /// `PB_VIDEO_PERF_CLIP=<path> cargo test -p blaze-app-core --release
+    ///  opt_in_p_to_first_frame -- --nocapture`
+    #[cfg(windows)]
+    #[test]
+    fn opt_in_p_to_first_frame_latency() {
+        let Ok(clip) = std::env::var("PB_VIDEO_PERF_CLIP") else {
+            eprintln!("PB_VIDEO_PERF_CLIP not set — skipping");
+            return;
+        };
+        let path = std::path::PathBuf::from(clip);
+        const RUNS: usize = 8;
+        let mut ms: Vec<f64> = Vec::new();
+        for i in 0..RUNS {
+            let sid = VideoSessionId(100 + i as u64);
+            let (mut s, io) = VideoSession::new(sid, 3840 * 2160 * 4);
+            // No shell audio player in this harness: report it failed up front so
+            // the measurement is the VIDEO pipeline, not the audio-ready timeout.
+            s.on_audio_clock(
+                AudioClockSample {
+                    session_id: sid,
+                    state: AudioClockState::Failed,
+                    position: Duration::ZERO,
+                    sampled_at_monotonic: Duration::ZERO,
+                },
+                Instant::now(),
+            );
+            let p = blaze_decode::VideoInput::Path(path.clone());
+            std::thread::spawn(move || {
+                blaze_decode::run_video_producer(
+                    &p,
+                    None,
+                    sid,
+                    SeekGeneration::FIRST,
+                    io.events,
+                    io.msgs,
+                    blaze_decode::VideoProducerOptions::default(),
+                );
+            });
+            let t0 = Instant::now();
+            loop {
+                if s.poll(Instant::now()).present.is_some() {
+                    ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                    break;
+                }
+                assert!(
+                    t0.elapsed() < Duration::from_secs(20),
+                    "first frame must arrive"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            s.stop();
+            // Give the retiring reader a beat so runs don't contend.
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        ms.sort_by(f64::total_cmp);
+        let pct = |p: f64| ms[((ms.len() - 1) as f64 * p).round() as usize];
+        eprintln!(
+            "P → first frame over {RUNS} runs: p50={:.0}ms p95={:.0}ms ({})",
+            pct(0.5),
+            pct(0.95),
+            path.display(),
+        );
+    }
+
+    /// Duration independence as a structural property: stream 10 000 frames
+    /// through and assert the queue + credit budget invariant after every poll —
+    /// the plateau, not a fixed delta.
+    #[test]
+    fn ten_thousand_frames_hold_the_plateau() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened(&io, u64::MAX / 2);
+        s.poll(t0);
+
+        let mut sent = 0u64;
+        let mut presented = 0u64;
+        let mut credits = drain_credits(&io);
+        let mut now = t0;
+        while presented < 10_000 {
+            // Producer: honor every credit immediately (fastest producer).
+            while credits > 0 {
+                io.events
+                    .send(VideoProducerEvent::Frame(frame(sent * 10)))
+                    .unwrap();
+                sent += 1;
+                credits -= 1;
+            }
+            // Consumer: tick 10 ms (frames are 10 ms apart → one due per tick).
+            now += Duration::from_millis(10);
+            if s.poll(now).present.is_some() {
+                presented += 1;
+            }
+            s.assert_budget_invariant();
+            credits += drain_credits(&io);
+        }
+        assert!(
+            sent - presented <= crate::video::VIDEO_QUEUE_MAX_FRAMES as u64,
+            "lookahead stays within the cap"
+        );
+    }
+}

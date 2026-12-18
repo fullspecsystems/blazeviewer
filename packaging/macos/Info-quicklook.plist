@@ -33,7 +33,7 @@
 			<true/>
 			<!-- Only what macOS shows nothing for: claiming a type Apple previews (MP4, JPEG,
 			     PBM/PGM/PPM, ZIP, STL, OBJ…) would replace its preview. Kept in step with
-			     mac/PbQuickLookPages PreviewKind.table by a test. The dyn.* entries are the
+			     mac/BlazeQuickLookPages PreviewKind.table by a test. The dyn.* entries are the
 			     types macOS derives for an extension no app declares (deterministic, the same on
 			     every Mac); claiming one retypes nothing, unlike importing a UTI. -->
 			<key>QLSupportedContentTypes</key>

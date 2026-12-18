@@ -1,4 +1,4 @@
-# Build, sign, and publish the PhotoBlaze macOS release: a signed, notarized DMG attached
+# Build, sign, and publish the Blaze Viewer macOS release: a signed, notarized DMG attached
 # to a GitHub Release.
 #
 # Windows is no longer built here — it ships via **Velopack** (per-user installer + auto-update),
@@ -55,15 +55,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           tag_core="${GITHUB_REF_NAME#v}"; tag_core="${tag_core%%-*}"
-          crate_ver="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pb-app/Cargo.toml | head -1)"
+          crate_ver="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/blaze-app/Cargo.toml | head -1)"
           if [ "$tag_core" != "$crate_ver" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME (core $tag_core) != pb-app crate version $crate_ver"
+            echo "::error::Tag $GITHUB_REF_NAME (core $tag_core) != blaze-app crate version $crate_ver"
             exit 1
           fi
           echo "Tag core matches crate version: $crate_ver"
 
       # No Xcode 26 / ImageMagick step: the icons (packaging/macos/{Assets.car,
-      # PhotoBlaze.icns}) are prebuilt + committed (scripts/build-macos-icons.sh), so
+      # BlazeViewer.icns}) are prebuilt + committed (scripts/build-macos-icons.sh), so
       # build-swift-host.sh just copies them. The runner's default Xcode supplies swift,
       # codesign + notarytool, which is all the release script needs (the mac-swift CI
       # lane already proves the same build-swift-host.sh chain on macos-15).
@@ -88,7 +88,7 @@ jobs:
       - name: Upload DMG as a build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: photoblaze-dmg
+          name: blazeviewer-dmg
           path: |
             dist/*.dmg
             dist/*.dmg.sha256

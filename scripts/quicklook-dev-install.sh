@@ -63,7 +63,7 @@ $PB -c "Add :SUEnableAutomaticChecks bool false" "$INFO"
 $PB -c "Set :CFBundleIdentifier $ID.QuickLook" "$APPEX/Contents/Info.plist"
 
 echo "==> Signing ad-hoc (core, extension with its sandbox, app)"
-codesign --force --sign - "$DEST/Contents/Frameworks/libpb_mac_ffi.dylib"
+codesign --force --sign - "$DEST/Contents/Frameworks/libblaze_mac_ffi.dylib"
 codesign --force --sign - --entitlements "$REPO/packaging/macos/BlazeQuickLook.entitlements" "$APPEX"
 codesign --force --sign - "$DEST"
 codesign --verify --deep --strict "$DEST"

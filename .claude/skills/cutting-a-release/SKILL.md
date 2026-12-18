@@ -16,7 +16,7 @@ platform section you're releasing, then the numbered procedure at the end.
 `Update.exe` via Azure Trusted Signing, `vpk pack`s a full release, and rsyncs the flat feed to
 `downloads.blazeviewer.app/win`. The app reads that feed over HTTP (`update.rs` `FEED_URL`) and
 self-updates — downloads in the background, installs on quit. Version comes from
-`crates/pb-app/Cargo.toml`, so it always matches the app; the Windows *feed* needs **no tag and no
+`crates/blaze-app/Cargo.toml`, so it always matches the app; the Windows *feed* needs **no tag and no
 GitHub Release** to work. (We still tag every release — step 2 — but as a record of what was built,
 not because Velopack reads it.)
 
@@ -29,7 +29,7 @@ own **native** box (no cross toolchain wired up), after building that arch's nat
 <arch>-windows` — the **DLL** triplet, *not* `-static-md` (task #77: LGPL relink; a static build
 cannot ship, and `release-windows.ps1` throws if it can't find `installed\<triplet>\bin\heif.dll`).
 The script pins the vcpkg tree to a recorded commit (`-VcpkgRef`) and installs all three ports;
-`pb-decode/build.rs` picks the vcpkg triplet from the target arch. The ship
+`blaze-decode/build.rs` picks the vcpkg triplet from the target arch. The ship
 feature set is `--features libheif,dav1d,ffprobe`. ARM64 uses the `vcredist143-arm64` redist framework.
 
 > **`ffprobe` needs a VS Developer shell — it's the first feature that does.** FFmpeg's
@@ -71,7 +71,7 @@ auto-update without shipping a new public key via a stopgap manual update.
 **Linux** ships a self-contained **AppImage** — one executable the user downloads, `chmod +x`es, and
 runs; **no `apt install`, no dependency hunt.** Built locally with `scripts/release-linux.sh` (→
 `dist/BlazeViewer-<version>-<arch>.AppImage`). It builds the full-feature release binary
-(`--features livephoto,pb-decode/libheif`) and uses **linuxdeploy** (fetched to `dist/appimage-tools`)
+(`--features livephoto,blaze-decode/libheif`) and uses **linuxdeploy** (fetched to `dist/appimage-tools`)
 to bundle the *specialized* decode libraries — libheif, FFmpeg, and the AV1/HEVC codecs — while
 leaving the ~universal system stack (glibc, GTK, Mesa/GL, X11, Wayland) to the host, per the AppImage
 excludelist. Two things linuxdeploy/`ldd` can't see are handled by the script: **libheif's dlopen'd
@@ -110,13 +110,13 @@ binary) or the AppImage's directory isn't writable (installed read-only) — the
 
 ## The clean-tree gate (enforced, not remembered)
 
-> `crates/pb-app/build.rs` stamps the build id `-dirty` on **any** `git status --porcelain`
+> `crates/blaze-app/build.rs` stamps the build id `-dirty` on **any** `git status --porcelain`
 > output — **untracked files included** — and that ships in the About dialog. Every release
 > script refuses to run from a dirty tree; `scripts/release-preflight.sh` is the shared bash
 > gate (release-windows.ps1 mirrors it inline — PowerShell can't source bash).
 >
 > ⚠️ **Why the gate is two-sided — a pre-flight `git status` is NOT enough.** Bumping
-> `crates/pb-app/Cargo.toml` changes `pb-app`'s entry in `Cargo.lock`, but *nothing rewrites
+> `crates/blaze-app/Cargo.toml` changes `blaze-app`'s entry in `Cargo.lock`, but *nothing rewrites
 > the lockfile until a cargo command runs* — which is the release build itself. So a tree that
 > is genuinely clean when checked goes dirty **mid-build**, and the DMG ships
 > `0.2.1 (abc1234-dirty)` having been verified clean minutes earlier (hit on 0.2.1,
@@ -171,7 +171,7 @@ is for.
 
 1. **Roll the `CHANGELOG.md`.** Move `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>`,
    leave a fresh empty `[Unreleased]`, and update the compare links at the bottom. The crate
-   version (`crates/pb-app/Cargo.toml`) must match the tag's numeric core (a `-beta.N` suffix
+   version (`crates/blaze-app/Cargo.toml`) must match the tag's numeric core (a `-beta.N` suffix
    lives only on the tag). **Write a `### Highlights` block** (a ~7-line, plain-English "what's
    new" — regular users, not contributors) as the first subsection of the version, above
    `### Added` — the macOS **Sparkle** update dialog shows *only* that block
@@ -179,11 +179,11 @@ is for.
    full `Added/Changed/Fixed` detail stays in the file for the curious and the GitHub release body.
 2. **Commit the bump, then tag it — before any build.** Run `cargo metadata` first so the
    lockfile settles into the *same* commit (see the clean-tree gate above), then commit
-   `crates/pb-app/Cargo.toml` + `Cargo.lock` + `CHANGELOG.md` together and tag that commit:
+   `crates/blaze-app/Cargo.toml` + `Cargo.lock` + `CHANGELOG.md` together and tag that commit:
 
    ```sh
    cargo metadata --format-version 1 >/dev/null      # settle Cargo.lock
-   git add crates/pb-app/Cargo.toml Cargo.lock CHANGELOG.md
+   git add crates/blaze-app/Cargo.toml Cargo.lock CHANGELOG.md
    git commit -m "release: <version> — <one-line theme>"
    git tag -a v<version> -m "Blaze Viewer <version>"
    git push origin main v<version>
@@ -278,7 +278,7 @@ is for.
    pass `--skip-gate` for a release. Needs your ssh keys for the scp step (it runs host-side, after
    the container work). A launched older AppImage then self-updates on next quit.
    > **macOS since task #172 (the shared core + Quick Look):** the Rust core is
-   > `Contents/Frameworks/libpb_mac_ffi.dylib`, loaded by the app and by
+   > `Contents/Frameworks/libblaze_mac_ffi.dylib`, loaded by the app and by
    > `Contents/PlugIns/BlazeQuickLook.appex`. FFmpeg is the **core's** dependency now, so the
    > Homebrew audit is `scripts/bundle-ffmpeg-macos.sh "<app>" --audit-only` over every Mach-O
    > (`release-macos.sh` runs it after signing, plus a check that no Mach-O loads from or

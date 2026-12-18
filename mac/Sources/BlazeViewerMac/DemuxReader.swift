@@ -1,8 +1,8 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import PbMacFfi
-import PbSeek
+import BlazeMacFfi
+import BlazeSeek
 import VideoToolbox
 
 /// Facts read once when the demuxer opens, handed back to the main actor.
@@ -46,7 +46,7 @@ final class DemuxReader: @unchecked Sendable {
     private var origin: Int64 = Int64.min
     /// The pure seek-frame classification (plan §T1). Every "is this pre-roll? does this
     /// frame anchor, at what time?" decision goes through this, so it is unit-tested in
-    /// `PbSeek` rather than buried in the feed loop untestable, which is how `97f80bb4`
+    /// `BlazeSeek` rather than buried in the feed loop untestable, which is how `97f80bb4`
     /// shipped a backwards forward-seek.
     private let seekPolicy = SeekFramePolicy()
 
@@ -83,7 +83,7 @@ final class DemuxReader: @unchecked Sendable {
     // §0 seek-scoped diagnostics — reset per seek so the trace reads one seek, not a
     // lifetime tally. (v1's §0 could not work: `framesFed` is a lifetime counter, so
     // "look for a run of preroll=true" printed almost nothing.) All touched only on
-    // `queue`; emitted behind `pbTrace` (PB_TRACE), so they compile to nothing hot.
+    // `queue`; emitted behind `blazeTrace` (PB_TRACE), so they compile to nothing hot.
     private var diagPrerollCount = 0
     private var diagLastPrerollPtsSecs = Double.nan
     private var diagFirstPacketLogged = false
@@ -108,38 +108,38 @@ final class DemuxReader: @unchecked Sendable {
     // buffered); a cache miss that must fetch over the network blocks the reader thread, and
     // with only the layer's queue as a buffer, a block longer than the queue depth drops a
     // frame. Reset each window; emitted ~every 2 s of feeding. Touched only on `queue`.
-    private var pbWinStart = DispatchTime.now()
-    private var pbWinReads = 0
-    private var pbWinReadNanos: UInt64 = 0
-    private var pbWinMaxReadNanos: UInt64 = 0
-    private var pbWinSlow20 = 0 // reads > 20 ms
-    private var pbWinSlow40 = 0 // reads > 40 ms (≈ a 24 fps frame interval — a missed deadline)
+    private var blazeWinStart = DispatchTime.now()
+    private var blazeWinReads = 0
+    private var blazeWinReadNanos: UInt64 = 0
+    private var blazeWinMaxReadNanos: UInt64 = 0
+    private var blazeWinSlow20 = 0 // reads > 20 ms
+    private var blazeWinSlow40 = 0 // reads > 40 ms (≈ a 24 fps frame interval — a missed deadline)
 
     /// Fold one `demux_read_packet` wall-time into the current window; emit + reset ~every 2 s.
-    /// Called only when `pbTraceEnabled`.
+    /// Called only when `blazeTraceEnabled`.
     private func recordReadLatency(_ nanos: UInt64) {
-        pbWinReads += 1
-        pbWinReadNanos &+= nanos
-        if nanos > pbWinMaxReadNanos { pbWinMaxReadNanos = nanos }
+        blazeWinReads += 1
+        blazeWinReadNanos &+= nanos
+        if nanos > blazeWinMaxReadNanos { blazeWinMaxReadNanos = nanos }
         let ms = Double(nanos) / 1e6
-        if ms > 20 { pbWinSlow20 += 1 }
-        if ms > 40 { pbWinSlow40 += 1 }
+        if ms > 20 { blazeWinSlow20 += 1 }
+        if ms > 40 { blazeWinSlow40 += 1 }
         let elapsed =
-            Double(DispatchTime.now().uptimeNanoseconds &- pbWinStart.uptimeNanoseconds) / 1e9
+            Double(DispatchTime.now().uptimeNanoseconds &- blazeWinStart.uptimeNanoseconds) / 1e9
         guard elapsed >= 2.0 else { return }
-        let avgMs = Double(pbWinReadNanos) / Double(pbWinReads) / 1e6
-        pbTrace(
+        let avgMs = Double(blazeWinReadNanos) / Double(blazeWinReads) / 1e6
+        blazeTrace(
             String(
                 format:
                     "sb-read diag: %.1fs — %d reads (feed %.1f/s), avg %.1fms max %.1fms, slow>20ms=%d slow>40ms=%d",
-                elapsed, pbWinReads, Double(pbWinReads) / elapsed, avgMs,
-                Double(pbWinMaxReadNanos) / 1e6, pbWinSlow20, pbWinSlow40))
-        pbWinStart = DispatchTime.now()
-        pbWinReads = 0
-        pbWinReadNanos = 0
-        pbWinMaxReadNanos = 0
-        pbWinSlow20 = 0
-        pbWinSlow40 = 0
+                elapsed, blazeWinReads, Double(blazeWinReads) / elapsed, avgMs,
+                Double(blazeWinMaxReadNanos) / 1e6, blazeWinSlow20, blazeWinSlow40))
+        blazeWinStart = DispatchTime.now()
+        blazeWinReads = 0
+        blazeWinReadNanos = 0
+        blazeWinMaxReadNanos = 0
+        blazeWinSlow20 = 0
+        blazeWinSlow40 = 0
     }
 
     /// Open the demuxer for `sessionId` over the container `PlaySampleBuffer`
@@ -170,7 +170,7 @@ final class DemuxReader: @unchecked Sendable {
                 fps: demux_fps(p),
                 hasAudio: demux_has_audio(p),
                 doviProfile: demux_dovi_profile(p))
-            pbTrace(
+            blazeTrace(
                 "sb-demux opened: codec=\(demux_codec(p)) \(out.width)x\(out.height) "
                     + "nal=\(demux_nal_length_size(p)) lp=\(demux_length_prefixed(p)) "
                     + "audio=\(out.hasAudio) fps=\(out.fps) tb=\(self.tbNum)/\(self.tbDen)")
@@ -293,7 +293,7 @@ final class DemuxReader: @unchecked Sendable {
             // provide after the queue reported full — the layer is draining, i.e. NOT
             // starved. If this line never appears after the "not-ready" line below while a
             // seek is still held with no anchor, that is the starvation signature.
-            pbTrace(
+            blazeTrace(
                 "sb-seek diag epoch=\(feedEpoch): provide re-invoked (#\(diagProvideCalls)) after not-ready")
         }
         while layer.isReadyForMoreMediaData {
@@ -302,9 +302,9 @@ final class DemuxReader: @unchecked Sendable {
                 requesting = false
                 return
             }
-            let t0 = pbTraceEnabled ? DispatchTime.now().uptimeNanoseconds : 0
+            let t0 = blazeTraceEnabled ? DispatchTime.now().uptimeNanoseconds : 0
             let rv = demux_read_packet(ptr)
-            if pbTraceEnabled { recordReadLatency(DispatchTime.now().uptimeNanoseconds &- t0) }
+            if blazeTraceEnabled { recordReadLatency(DispatchTime.now().uptimeNanoseconds &- t0) }
             let n = Int(rv.len())
             if n == 0 {
                 let state = demux_state(ptr)
@@ -322,7 +322,7 @@ final class DemuxReader: @unchecked Sendable {
                     seekTargetSecs = nil
                     let anchor = CMTime(seconds: t, preferredTimescale: 600)
                     let ep = feedEpoch
-                    pbTrace("sb-seek diag epoch=\(ep): EOS before target — forcing anchor at \(t)s")
+                    blazeTrace("sb-seek diag epoch=\(ep): EOS before target — forcing anchor at \(t)s")
                     onFirstFrame.map { cb in DispatchQueue.main.async { cb(anchor, ep) } }
                 }
                 if state == 1 {
@@ -343,13 +343,13 @@ final class DemuxReader: @unchecked Sendable {
                 // The real first post-seek packet timestamp (the landed keyframe) — recorded
                 // rather than fabricated (plan §T4), so a human can see whether the demuxer
                 // took the normal (≤ target) or fallback (> target) branch.
-                pbTrace(
+                blazeTrace(
                     "sb-seek diag epoch=\(feedEpoch): first post-seek packet pts=\(pts) dts=\(dts) "
                         + "key=\(demux_packet_is_key(ptr)) target=\(seekTargetSecs.map { String($0) } ?? "nil")")
             }
             guard let sb = makeSampleBuffer(rv, count: n, fmt: fmt, pts: pts, dts: dts, dur: dur)
             else {
-                pbTrace("sb-demux: makeSampleBuffer FAILED (\(n) bytes, pts=\(pts) dts=\(dts))")
+                blazeTrace("sb-demux: makeSampleBuffer FAILED (\(n) bytes, pts=\(pts) dts=\(dts))")
                 continue
             }
             let ptsSecs = CMTimeGetSeconds(cmTime(pts))
@@ -367,7 +367,7 @@ final class DemuxReader: @unchecked Sendable {
             layer.enqueue(sb)
             framesFed += 1
             if framesFed <= 3 || framesFed % 300 == 0 {
-                pbTrace(
+                blazeTrace(
                     "sb-demux fed #\(framesFed) pts=\(pts) dts=\(dts) key=\(demux_packet_is_key(ptr)) preroll=\(decision.doNotDisplay) status=\(layer.status.rawValue)")
             }
             // Anchor on the first frame that will actually be SEEN — so the pre-roll is
@@ -387,7 +387,7 @@ final class DemuxReader: @unchecked Sendable {
                 let elapsedMs =
                     Double(DispatchTime.now().uptimeNanoseconds &- diagSeekStart.uptimeNanoseconds)
                     / 1e6
-                pbTrace(
+                blazeTrace(
                     "sb-seek diag epoch=\(ep): ANCHOR at \(anchorSecs)s (wasSeek=\(wasSeek) landed pts=\(ptsSecs)) "
                         + "preroll=\(diagPrerollCount) lastPrerollPts=\(diagLastPrerollPtsSecs) "
                         + "elapsed=\(String(format: "%.1f", elapsedMs))ms")
@@ -401,7 +401,7 @@ final class DemuxReader: @unchecked Sendable {
         // (top of this function) tells starvation (never re-invoked) from a normal refill.
         if !firstFrameSent, seekTargetSecs != nil, !diagSawNotReady {
             diagSawNotReady = true
-            pbTrace(
+            blazeTrace(
                 "sb-seek diag epoch=\(feedEpoch): isReadyForMoreMediaData=false, preroll=\(diagPrerollCount), "
                     + "NO anchor yet — H1 starvation if provide does not re-fire")
         }
@@ -482,7 +482,7 @@ final class DemuxReader: @unchecked Sendable {
             layer.flush()
             self.feedEpoch = epoch
             self.resetSeekDiag()
-            pbTrace("sb-seek diag epoch=\(epoch): seek→\(max(0, seconds))s (demux command issued)")
+            blazeTrace("sb-seek diag epoch=\(epoch): seek→\(max(0, seconds))s (demux command issued)")
             demux_seek(self.ptr, seconds)
             if demux_state(self.ptr) == 2 {
                 DispatchQueue.main.async { then(false) }

@@ -278,7 +278,7 @@ mod tests {
 mod passwords {
     use std::path::Path;
     fn fixture(name: &str) -> Vec<u8> {
-        std::fs::read(Path::new("../../crates/pb-decode/tests/fixtures").join(name)).unwrap()
+        std::fs::read(Path::new("../../crates/blaze-decode/tests/fixtures").join(name)).unwrap()
     }
     fn letters(name: &str, pw: &[&str]) -> Result<usize, String> {
         let doc = pdftext::Document::open_with_passwords(fixture(name), pw).map_err(|e| e.to_string())?;

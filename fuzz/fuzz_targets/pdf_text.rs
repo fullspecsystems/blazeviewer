@@ -3,7 +3,7 @@
 //! hang or allocate far past the budget. The fork is platform-independent, so this runs where
 //! libFuzzer runs best (the Mac, Linux), although the app reads it only on Windows.
 //!
-//! Seed the corpus with `crates/pb-decode/tests/fixtures/text/*.pdf`. A panic is a bug even though
+//! Seed the corpus with `crates/blaze-decode/tests/fixtures/text/*.pdf`. A panic is a bug even though
 //! the app catches it; a stack overflow or an aborted allocation would end the app. Run with
 //! `-rss_limit_mb=1536 -timeout=20`: the read's own budget is 384 MiB and five seconds.
 #![no_main]

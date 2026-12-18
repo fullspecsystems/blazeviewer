@@ -14,7 +14,7 @@ import SwiftUI
 /// suppresses the initial `WindowGroup` window (windowless app, live menu bar).
 /// **Resolved** (task #78.10): `BlazeViewerMacApp.init` registers
 /// `NSTreatUnknownArgumentsAsOpen = NO`, so AppKit never converts argv paths to
-/// document-opens — the shared pb-cli parser owns argv, and `blaze ~/Photos`
+/// document-opens — the shared blaze-cli parser owns argv, and `blaze ~/Photos`
 /// works bare. `--pb-open <path>` survives as a hidden compat alias.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Finder / Dock / "Open with" URLs. May fire before the model installs its handler
@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.startIfEnabled()
     }
 
-    /// PhotoBlaze is a single-window app by design (task #48, owner call): once the last
+    /// Blaze Viewer is a single-window app by design (task #48, owner call): once the last
     /// window closes there is nothing left to interact with — ContentView's `.onAppear`
     /// wiring (menu bar, FFI bridge, open handlers) never re-runs, so the alternative is
     /// a dead windowless process where File ▸ Open silently does nothing. Quitting routes
@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 ///
 /// Read from the bundle (`CFBundleName`, set in `packaging/macos/Info-swift-host.plist`)
 /// rather than hardcoded, so it can never drift from the bundle's own identity. Mirrors
-/// `pb_app_core::APP_NAME` on the Rust side; the fallback covers a bare `swift run` with
+/// `blaze_app_core::APP_NAME` on the Rust side; the fallback covers a bare `swift run` with
 /// no assembled bundle. The rename (task #101) found this hardcoded in eight places,
 /// including the macOS app menu — hence the single source.
 let appName: String =
@@ -89,7 +89,7 @@ struct BlazeViewerMacApp: App {
         // that BOTH re-delivers the path as an odoc Apple Event AND — racily —
         // suppresses the initial WindowGroup window (release builds usually win that
         // race; debug builds reliably lose it: windowless app, live menu bar —
-        // measured 2026-07-12). We parse argv ourselves (the shared pb-cli surface),
+        // measured 2026-07-12). We parse argv ourselves (the shared blaze-cli surface),
         // so the AppKit scan is pure hazard. Finder / Dock / `open` launches arrive
         // as Apple Events, not argv — unaffected. Registered before NSApplication
         // finishes launching, which is when the scan reads it.

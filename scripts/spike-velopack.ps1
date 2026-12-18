@@ -55,8 +55,8 @@ Write-Host "==> vpk: $((Get-Command vpk).Source)"
 
 # ── 2. Build (unsigned local harness; no libheif so no vcpkg is needed). velopack is a normal
 #      always-on dep now, so there's no feature flag — the lifecycle hooks are always compiled in.
-Write-Host "==> cargo build --release -p pb-app (feed v$Version)" -ForegroundColor Cyan
-cargo build --release -p pb-app
+Write-Host "==> cargo build --release -p blaze-app (feed v$Version)" -ForegroundColor Cyan
+cargo build --release -p blaze-app
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 $Exe = "target\release\blazeviewer.exe"
 if (-not (Test-Path $Exe)) { throw "$Exe not found after build" }
@@ -79,8 +79,8 @@ vpk pack `
     --mainExe blazeviewer.exe `
     --packTitle "Blaze Viewer" `
     --packAuthors "FullSpec Systems" `
-    --icon "crates\pb-app\icons\blazeviewer.ico" `
-    --splashImage "crates\pb-app\icons\blazeviewer-splash.jpg" `
+    --icon "crates\blaze-app\icons\blazeviewer.ico" `
+    --splashImage "crates\blaze-app\icons\blazeviewer-splash.jpg" `
     --splashProgressColor "#FF4915" `
     --outputDir $FeedDir
 if ($LASTEXITCODE -ne 0) { throw "vpk pack failed" }

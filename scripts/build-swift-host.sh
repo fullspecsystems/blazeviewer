@@ -2,10 +2,10 @@
 # Build the NS1 SwiftUI/AppKit host (ADR-021, macos-native-ui-plan §NS1): the Rust engine
 # behind swift-bridge, a SwiftPM executable, and its Quick Look extension, assembled into a .app.
 #
-#   1. the Rust core: `cargo rustc -p pb-mac-ffi --crate-type cdylib` (task #172: ONE core,
-#      Contents/Frameworks/libpb_mac_ffi.dylib, loaded by the app and by the Quick Look
+#   1. the Rust core: `cargo rustc -p blaze-mac-ffi --crate-type cdylib` (task #172: ONE core,
+#      Contents/Frameworks/libblaze_mac_ffi.dylib, loaded by the app and by the Quick Look
 #      extension), or the staticlib under --static-core (the old layout, kept as a revert lever)
-#   2. create-package                   → crates/pb-mac-ffi/PbMacFfi (xcframework Swift pkg)
+#   2. create-package                   → crates/blaze-mac-ffi/BlazeMacFfi (xcframework Swift pkg)
 #   3. swift build --package-path mac   (the SwiftUI app + the extension's executable)
 #   4. assemble "target/swift-host/<profile>/Blaze Viewer.app", with
 #      Contents/PlugIns/BlazeQuickLook.appex (the official Mac app since the 2026-07-02 cutover;
@@ -40,7 +40,7 @@
 # notarizing (pass release-macos.sh --no-video to opt out).
 #
 # This is the only macOS build now — the old egui/winit "strangler-fig" bundle was retired
-# in task #70 (pb-app no longer compiles on macOS; the guard lives in crates/pb-app/build.rs).
+# in task #70 (blaze-app no longer compiles on macOS; the guard lives in crates/blaze-app/build.rs).
 # `--run` quits any running instance first: `open` never relaunches a live app
 # (LaunchServices activates the existing instance by bundle id — even an installed
 # /Applications copy), which otherwise silently tests a stale build.
@@ -79,9 +79,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 if [[ "$STATIC_CORE" == "1" ]]; then
-	echo "==> cargo build -p pb-mac-ffi ($PROFILE, aarch64-apple-darwin, staticlib: --static-core)"
+	echo "==> cargo build -p blaze-mac-ffi ($PROFILE, aarch64-apple-darwin, staticlib: --static-core)"
 else
-	echo "==> cargo rustc -p pb-mac-ffi ($PROFILE, aarch64-apple-darwin, the shared core dylib)"
+	echo "==> cargo rustc -p blaze-mac-ffi ($PROFILE, aarch64-apple-darwin, the shared core dylib)"
 fi
 # Deployment target 14.0 (ADR-021) so the Rust objects match the Swift target's floor
 # (otherwise ld warns: object built for newer macOS than being linked). No flag array:
@@ -158,19 +158,19 @@ CARGO_PROFILE_FLAG=""
 # can never pick up a stale library of the other kind (ld prefers a .dylib within a directory).
 if [[ "$STATIC_CORE" == "1" ]]; then
 	CORE_STAGE="target/swift-host/core-static/$PROFILE"
-	MACOSX_DEPLOYMENT_TARGET=14.0 cargo build -p pb-mac-ffi $CARGO_PROFILE_FLAG --target aarch64-apple-darwin $FEATURE_ARGS
-	CORE_BUILT="target/aarch64-apple-darwin/$PROFILE/libpb_mac_ffi.a"
+	MACOSX_DEPLOYMENT_TARGET=14.0 cargo build -p blaze-mac-ffi $CARGO_PROFILE_FLAG --target aarch64-apple-darwin $FEATURE_ARGS
+	CORE_BUILT="target/aarch64-apple-darwin/$PROFILE/libblaze_mac_ffi.a"
 else
 	CORE_STAGE="target/swift-host/core-dylib/$PROFILE"
 	# The core declares its own link needs (frameworks via the crates' #[link]s, FFmpeg via
 	# ffmpeg-sys-next), loads its FFmpeg from beside itself (@loader_path), and uses only
 	# app-extension-safe APIs, because the Quick Look extension loads it too.
-	MACOSX_DEPLOYMENT_TARGET=14.0 cargo rustc -p pb-mac-ffi --lib $CARGO_PROFILE_FLAG --target aarch64-apple-darwin \
+	MACOSX_DEPLOYMENT_TARGET=14.0 cargo rustc -p blaze-mac-ffi --lib $CARGO_PROFILE_FLAG --target aarch64-apple-darwin \
 		--crate-type cdylib $FEATURE_ARGS -- \
-		-C link-arg=-Wl,-install_name,@rpath/libpb_mac_ffi.dylib \
+		-C link-arg=-Wl,-install_name,@rpath/libblaze_mac_ffi.dylib \
 		-C link-arg=-Wl,-rpath,@loader_path \
 		-C link-arg=-Wl,-application_extension
-	CORE_BUILT="target/aarch64-apple-darwin/$PROFILE/libpb_mac_ffi.dylib"
+	CORE_BUILT="target/aarch64-apple-darwin/$PROFILE/libblaze_mac_ffi.dylib"
 fi
 rm -rf "$CORE_STAGE"
 mkdir -p "$CORE_STAGE"
@@ -178,7 +178,7 @@ cp "$CORE_BUILT" "$CORE_STAGE/"
 CORE_LIB="$REPO_ROOT/$CORE_STAGE/$(basename "$CORE_BUILT")"
 
 echo "==> create-package (swift-bridge glue + the core → Swift package)"
-cargo run -q -p pb-mac-ffi --features package --bin create-package -- "--$PROFILE" --lib "$CORE_LIB"
+cargo run -q -p blaze-mac-ffi --features package --bin create-package -- "--$PROFILE" --lib "$CORE_LIB"
 
 echo "==> swift build ($PROFILE)"
 # Homebrew's FFmpeg is built for a much newer macOS than our 14.0 floor (ADR-021), so the
@@ -209,9 +209,9 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 	[[ -x "$BIN_DIR/BlazeQuickLook" ]] || { echo "error: $BIN_DIR/BlazeQuickLook not found" >&2; exit 1; }
 fi
 
-# Version in lockstep with the app crate (crates/pb-app/Cargo.toml).
-SHORT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pb-app/Cargo.toml | head -1)"
-# Build stamp for the About panel (PBBuildID) — same format as pb-app's PB_BUILD_ID
+# Version in lockstep with the app crate (crates/blaze-app/Cargo.toml).
+SHORT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/blaze-app/Cargo.toml | head -1)"
+# Build stamp for the About panel (PBBuildID) — same format as blaze-app's PB_BUILD_ID
 # (build.rs): short commit hash, "-dirty" when the tree has changes. Empty outside git.
 BUILD_ID="$(git rev-parse --short HEAD 2>/dev/null || true)"
 if [[ -n "$BUILD_ID" ]] && [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
@@ -269,11 +269,11 @@ mkdir -p "$APP_DIR/Contents/Frameworks"
 cp -R "$SPARKLE_FW" "$APP_DIR/Contents/Frameworks/"
 
 # The shared core and the Quick Look extension (task #172). The executable loads the core as
-# @rpath/libpb_mac_ffi.dylib from Contents/Frameworks (Package.swift's rpath); the extension's
+# @rpath/libblaze_mac_ffi.dylib from Contents/Frameworks (Package.swift's rpath); the extension's
 # executable reaches the same file through its own rpath, four levels up.
 APPEX_DIR="$APP_DIR/Contents/PlugIns/BlazeQuickLook.appex"
 if [[ "$STATIC_CORE" != "1" ]]; then
-	echo "==> Embedding the core (libpb_mac_ffi.dylib) and BlazeQuickLook.appex"
+	echo "==> Embedding the core (libblaze_mac_ffi.dylib) and BlazeQuickLook.appex"
 	cp "$CORE_LIB" "$APP_DIR/Contents/Frameworks/"
 	mkdir -p "$APPEX_DIR/Contents/MacOS"
 	sed -e "s/__SHORT_VERSION__/$SHORT_VERSION/g" \
@@ -315,7 +315,7 @@ if [[ "$BUNDLE_FFMPEG" == "1" ]]; then
 fi
 
 # Attribution drift guard (task #77). The obligation is PER-ARTIFACT, but it used to be
-# enforced only by a unit test in crates/pb-app — the winit shell, which macOS never
+# enforced only by a unit test in crates/blaze-app — the winit shell, which macOS never
 # builds. A green test suite therefore "proved" a notice the Mac never showed, and every
 # DMG through 0.3.0 shipped without it. So check the thing that actually ships: walk
 # Contents/Frameworks and hold every bundled third-party binary to its license's terms.
@@ -338,7 +338,7 @@ for item in "$APP_DIR/Contents/Frameworks"/*; do
 	base="$(basename "$item")"
 	case "$base" in
 		# Our own code (task #172): the Rust core, Blaze Viewer's licence, no notice owed.
-		libpb_mac_ffi.dylib) continue ;;
+		libblaze_mac_ffi.dylib) continue ;;
 		# name-in-credits | license file that must be present
 		libav*|libsw*|libpostproc*) need_credit="FFmpeg";  need_lic="ffmpeg-COPYING.LGPLv2.1.txt" ;;
 		libheif*|libde265*)         need_credit="libheif"; need_lic="libheif-COPYING.txt" ;;
@@ -360,12 +360,12 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 	echo "==> Checking the shared core"
 	# Each tool's output is captured first and grepped after: under `pipefail`, `tool | grep -q`
 	# fails whenever grep matches early, because the tool then dies writing into a closed pipe.
-	CORE_IN_APP="$APP_DIR/Contents/Frameworks/libpb_mac_ffi.dylib"
+	CORE_IN_APP="$APP_DIR/Contents/Frameworks/libblaze_mac_ffi.dylib"
 	APPEX_BIN="$APPEX_DIR/Contents/MacOS/BlazeQuickLook"
 	for exe in "$APP_DIR/Contents/MacOS/$APP_NAME" "$APPEX_BIN"; do
 		LOADS="$(otool -L "$exe")"
-		grep -q '@rpath/libpb_mac_ffi.dylib' <<<"$LOADS" ||
-			{ echo "error: $(basename "$exe") does not load @rpath/libpb_mac_ffi.dylib" >&2; exit 1; }
+		grep -q '@rpath/libblaze_mac_ffi.dylib' <<<"$LOADS" ||
+			{ echo "error: $(basename "$exe") does not load @rpath/libblaze_mac_ffi.dylib" >&2; exit 1; }
 		# One Rust runtime per process: an executable that defines Rust's own symbols carries a
 		# second copy of the core (two `std`s, two sets of statics).
 		DEFINED="$(nm -U "$exe" 2>/dev/null || true)"
@@ -375,7 +375,7 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 		fi
 	done
 	EXPORTS="$(nm -gU "$CORE_IN_APP")"
-	for sym in '_pb_preview_render' '_pb_preview_render_file' '_pb_preview_video_facts' '___swift_bridge__$AppCoreHandle$_free'; do
+	for sym in '_blaze_preview_render' '_blaze_preview_render_file' '_blaze_preview_video_facts' '___swift_bridge__$AppCoreHandle$_free'; do
 		grep -qF " $sym" <<<"$EXPORTS" ||
 			{ echo "error: the core does not export $sym" >&2; exit 1; }
 	done

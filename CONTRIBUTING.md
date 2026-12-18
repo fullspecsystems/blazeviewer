@@ -53,11 +53,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```
 
-All three must pass. Tests follow TDD: the pure logic in `pb-core` is unit-tested
+All three must pass. Tests follow TDD: the pure logic in `blaze-core` is unit-tested
 and the GPU path is covered by headless golden-image tests.
 
-> **Note on crate names:** the crates are prefixed `pb-` (`pb-app`, `pb-decode`,
-> `pb-render`, …) — a holdover from the project's original name. They're internal
+> **Note on crate names:** the crates are prefixed `blaze-` (`blaze-app`, `blaze-decode`,
+> `blaze-render`, …) — a holdover from the project's original name. They're internal
 > identifiers, they aren't user-visible, and renaming them is churn with no
 > payoff. They're staying. Don't "fix" them.
 

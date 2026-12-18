@@ -1,5 +1,5 @@
 // The real preview path for the spike (task #172 Phase 2 → 3): the Rust core's C ABI
-// (crates/pb-mac-ffi/include/pb_preview.h), from the container app's Contents/Frameworks. It is
+// (crates/blaze-mac-ffi/include/blaze_preview.h), from the container app's Contents/Frameworks. It is
 // weakly linked and its symbols are looked up by name, so the spike still builds and runs without
 // the core (the placeholder pattern); the shipping extension links it the ordinary way.
 import CoreGraphics
@@ -53,19 +53,19 @@ final class Core {
         func sym<T>(_ name: String, _: T.Type) -> T? {
             dlsym(rtldDefault, name).map { unsafeBitCast($0, to: T.self) }
         }
-        guard sym("pb_preview_render", RenderFn.self) != nil else {
-            log.error("core not linked: this build has no Contents/Frameworks/libpb_mac_ffi.dylib")
+        guard sym("blaze_preview_render", RenderFn.self) != nil else {
+            log.error("core not linked: this build has no Contents/Frameworks/libblaze_mac_ffi.dylib")
             return nil
         }
         // Before any reader runs: stray diagnostics (a reader's eprintln!) go nowhere.
         let devnull = open("/dev/null", O_WRONLY)
         if devnull >= 0 { dup2(devnull, STDERR_FILENO); close(devnull) }
-        guard let initFn = sym("pb_preview_init", InitFn.self),
-              let render = sym("pb_preview_render", RenderFn.self),
-              let pixels = sym("pb_preview_pixels", PixelsFn.self),
-              let width = sym("pb_preview_width", SizeFn.self),
-              let height = sym("pb_preview_height", SizeFn.self),
-              let free = sym("pb_preview_free", FreeFn.self)
+        guard let initFn = sym("blaze_preview_init", InitFn.self),
+              let render = sym("blaze_preview_render", RenderFn.self),
+              let pixels = sym("blaze_preview_pixels", PixelsFn.self),
+              let width = sym("blaze_preview_width", SizeFn.self),
+              let height = sym("blaze_preview_height", SizeFn.self),
+              let free = sym("blaze_preview_free", FreeFn.self)
         else {
             log.error("core is missing the preview ABI")
             return nil

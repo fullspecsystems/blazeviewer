@@ -1,5 +1,5 @@
 import AppKit
-import PbMacFfi
+import BlazeMacFfi
 import SwiftUI
 
 /// The **Subtitles** settings tab (task #90.4) — the owner's eight axes, over a live
@@ -18,7 +18,7 @@ import SwiftUI
 ///   scale: stored as a fraction of the real text size (so they hold their proportions as
 ///   you resize, instead of every size change demanding a re-tune of everything else) and
 ///   shown as the px they'd be at the default size, because "0.06" is not a quantity
-///   anyone can picture. The Rust side owns both halves; see `pb_app_core::subtitle`.
+///   anyone can picture. The Rust side owns both halves; see `blaze_app_core::subtitle`.
 ///
 /// ## Why opacity is a slider and not the colour picker's alpha
 ///

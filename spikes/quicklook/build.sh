@@ -27,7 +27,7 @@ swift build --package-path "$HERE" -c release --product QLSpikeHost
 # on macOS 27 (2026-12-10).
 LINK=()
 if [[ -n "$FRAMEWORKS" ]]; then
-	LINK=(-Xlinker -weak_library -Xlinker "$FRAMEWORKS/libpb_mac_ffi.dylib"
+	LINK=(-Xlinker -weak_library -Xlinker "$FRAMEWORKS/libblaze_mac_ffi.dylib"
 		-Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks)
 fi
 swift build --package-path "$HERE" -c release --product QLSpikePreview ${LINK[@]+"${LINK[@]}"}

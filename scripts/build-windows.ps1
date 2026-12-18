@@ -4,7 +4,7 @@
   scripts/release-windows.ps1, without the sign/pack/upload steps.
 
 .DESCRIPTION
-  Locates the vcpkg tree pb-decode/build.rs links (so HEIC/HEIF decode and animated AVIF match a
+  Locates the vcpkg tree blaze-decode/build.rs links (so HEIC/HEIF decode and animated AVIF match a
   real release build), then runs the cargo command with the **ship feature set**,
   `--features libheif,dav1d,ffprobe`. `ffprobe` is what links FFmpeg, which is what decodes the
   audio codecs Media Foundation refuses (AC-3 / E-AC-3 / DTS — most films). WITHOUT it a build is
@@ -17,12 +17,12 @@
   paths + libclang) and `VCPKG_ROOT` exported — this script enters one for you when you aren't
   already inside it, so a plain pwsh prompt works. Pass -NoFfmpeg to drop back to
   `libheif,dav1d` (no FFmpeg, no Developer shell needed — films will be silent). Skip the native
-  decode libs with -NoNative (add -NoCodecs for a plain `cargo build -p pb-app`) when you don't need HEIC /
+  decode libs with -NoNative (add -NoCodecs for a plain `cargo build -p blaze-app`) when you don't need HEIC /
   animated AVIF / film audio and don't have vcpkg set up. (-NoHeif is the old alias for -NoNative.)
 
   Export's C/C++ codecs (task #89 rung 4) are on too: `export-codecs` = WebP (libwebp, built with
   cc) + JPEG XL (libjxl, built with CMake; its bindings need libclang, so the Developer shell is
-  entered for it as for FFmpeg) + jpegli for JPEG (crates/pb-jpegli, built with cc against
+  entered for it as for FFmpeg) + jpegli for JPEG (crates/blaze-jpegli, built with cc against
   libjxl's Highway; task #157). CMake must be on PATH (Visual Studio's "C++ CMake tools", or
   `winget install Kitware.CMake`). With NASM 2.15 or newer on PATH (x64), `avif-asm` adds rav1e's
   assembly — AVIF exports several times faster. The codecs build from source (no vcpkg), so
@@ -50,12 +50,12 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
-# ── libheif + dav1d + FFmpeg are the ship config — locate the vcpkg tree pb-decode/build.rs links
+# ── libheif + dav1d + FFmpeg are the ship config — locate the vcpkg tree blaze-decode/build.rs links
 #    (same detection as release-windows.ps1). Skipped entirely with -NoNative (or legacy -NoHeif).
 $features = @()
 $withFfmpeg = $false
 if (-not ($NoNative -or $NoHeif)) {
-    # The vcpkg triplet pb-decode/build.rs links: the host arch's DLL triplet (what ships, task
+    # The vcpkg triplet blaze-decode/build.rs links: the host arch's DLL triplet (what ships, task
     # #77), or its -static-md twin under the PB_VCPKG_STATIC=1 A/B hatch. This used to be
     # hardcoded to x64-windows-static-md, which broke an ARM64 build and checked a tree a normal
     # build no longer links (found cutting 0.5.0 on the ARM64 VM).
@@ -130,7 +130,7 @@ $profileArgs = if ($Release) { @("--release") } else { @() }
 $profileName = if ($Release) { "release" } else { "debug" }
 $featureArgs = if ($features) { @("--features", ($features -join ",")) } else { @() }
 
-$buildArgs = @("build", "-p", "pb-app") + $profileArgs + $featureArgs
+$buildArgs = @("build", "-p", "blaze-app") + $profileArgs + $featureArgs
 Write-Host "==> cargo $($buildArgs -join ' ')" -ForegroundColor Cyan
 cargo @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "build failed" }

@@ -4,7 +4,7 @@
 # (nightly + `cargo fuzz run probe_avis`); the target compiles on MSVC too but
 # libFuzzer runs best under the appimage container / WSL.
 [package]
-name = "pb-decode-fuzz"
+name = "blaze-decode-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
@@ -14,11 +14,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-pb-decode = { path = "../crates/pb-decode", features = ["fuzz-internals"] }
-pb-source = { path = "../crates/pb-source", features = ["fuzz-internals"] }
-pb-mesh = { path = "../crates/pb-mesh" }
+blaze-decode = { path = "../crates/blaze-decode", features = ["fuzz-internals"] }
+blaze-source = { path = "../crates/blaze-source", features = ["fuzz-internals"] }
+blaze-mesh = { path = "../crates/blaze-mesh" }
 # Blaze's fork of pdftext (task #182), fuzzed directly: it is platform-independent.
-pdftext = { path = "../crates/pb-decode/vendor/pdftext" }
+pdftext = { path = "../crates/blaze-decode/vendor/pdftext" }
 
 [[bin]]
 name = "probe_avis"

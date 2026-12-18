@@ -1,8 +1,8 @@
 import AppKit
-import PbMacFfi
+import BlazeMacFfi
 
 /// The native menu bar (NS1 item 8) — the same structure and Action ids as the winit
-/// shell's muda menu (`crates/pb-app/src/menu.rs`, the macOS `build_menu`): every item
+/// shell's muda menu (`crates/blaze-app/src/menu.rs`, the macOS `build_menu`): every item
 /// fires a stable Action id over the FFI (the same dispatch path as the keyboard), and
 /// `CoreEffect::SetMenuState` keeps the checks/enables in sync via `sync(_:)`.
 ///
@@ -472,7 +472,7 @@ final class MenuBar: NSObject {
         ]))
 
         // Go — folder navigation (Finder's chords: ⌘↑ Enclosing Folder; ⌘←/⌘→ step
-        // between sibling folders — PhotoBlaze has no back/forward history to shadow).
+        // between sibling folders — Blaze Viewer has no back/forward history to shadow).
         main.addItem(submenu("Go", [
             {
                 let up = item("open_parent", "Enclosing Folder", key: "\u{F700}")

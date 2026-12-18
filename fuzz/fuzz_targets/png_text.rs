@@ -3,7 +3,7 @@
 //! partial `Vec`.
 //!
 //! This target matters more than most: `read_png_text` is called **directly**
-//! from the metadata path, so it does not sit under `pb-decode`'s private
+//! from the metadata path, so it does not sit under `blaze-decode`'s private
 //! `catch_panics` wrapper the image decoders enjoy. Its panic-freedom is its
 //! own responsibility, and this is what checks it.
 #![no_main]
@@ -11,7 +11,7 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let chunks = pb_decode::read_png_text(data);
+    let chunks = blaze_decode::read_png_text(data);
     // Bound-check the caps the parser promises, so a regression that lets a
     // zlib bomb through is a fuzz failure rather than a silent OOM later.
     for (keyword, text) in &chunks {

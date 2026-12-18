@@ -1,8 +1,8 @@
 import AppKit
 import AVFoundation
 import Observation
-import PbMacFfi
-import PbPDFText
+import BlazeMacFfi
+import BlazePDFText
 import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -336,7 +336,7 @@ final class CoreModel {
     /// a document-open launch and *suppresses the initial WindowGroup window entirely* —
     /// the app runs windowless with a live menu bar. A `-`-prefixed first argument is
     /// ignored by that machinery, so flag-first invocations (and the hidden `--pb-open
-    /// <path>` alias, now parsed by the shared pb-cli surface) work today; forcing the
+    /// <path>` alias, now parsed by the shared blaze-cli surface) work today; forcing the
     /// window for bare-path launches is task #78.10. Finder-drop +
     /// `application:openURLs:` land via the open handler as before.
     func openLaunchPathIfAny() {
@@ -363,7 +363,7 @@ final class CoreModel {
         // falls through to the bare key — the contract's logo rule) but ALSO passed on to
         // AppKit, so the standard menu shortcuts (⌘Q, ⌘W, ⌘M, …) keep working.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard let self, let name = KeyMap.pbKeyName(for: event.keyCode) else { return event }
+            guard let self, let name = KeyMap.blazeKeyName(for: event.keyCode) else { return event }
             // Escape tracing for the owner-reported "second Esc quits, first is ignored"
             // — shows exactly which gate (panel/alert/sheet) or state ate the press.
             if name == "Escape" {
@@ -838,7 +838,7 @@ final class CoreModel {
 
     /// Split the core's `name (idx/n)` window title into a clean filename title + an
     /// "N of M" subtitle (the Preview-on-Tahoe unified-toolbar look). A title that doesn't
-    /// carry the trailing counter (the "PhotoBlaze" empty state) just sets the title and
+    /// carry the trailing counter (the "Blaze Viewer" empty state) just sets the title and
     /// clears the subtitle. The counter is matched only at the very end, so a filename that
     /// itself contains " (…)" isn't mis-split.
     ///
@@ -846,7 +846,7 @@ final class CoreModel {
     /// properties), NOT a direct `window.title`/`window.subtitle` write. SwiftUI owns the
     /// `WindowGroup` titlebar and repaints over AppKit-side title writes on its update passes —
     /// an AppKit `window.subtitle` set gets silently cleared (and the title races back to the
-    /// WindowGroup's "PhotoBlaze"). Letting SwiftUI own it makes both stick.
+    /// WindowGroup's "Blaze Viewer"). Letting SwiftUI own it makes both stick.
     private func applyWindowTitle(_ full: String) {
         if let m = Self.titleCounter.firstMatch(
             in: full, range: NSRange(full.startIndex..., in: full)),
@@ -1644,10 +1644,10 @@ final class CoreModel {
     /// asks for a prominent notice naming the Library plus a reference to the licence
     /// copies, and this panel prints a copyright line, so it is the work that carries
     /// it. The winit shell satisfies the same obligation in
-    /// `crates/pb-app/src/dialog.rs` (`bundled_libraries` / `LICENSE_DIR_HINT`) — keep
+    /// `crates/blaze-app/src/dialog.rs` (`bundled_libraries` / `LICENSE_DIR_HINT`) — keep
     /// the two in step, but **not** by copying that list: it is feature-derived for
     /// Windows and names libheif, libde265, and dav1d, none of which macOS links.
-    /// `pb-decode/build.rs` excludes macOS from libheif (HEIC decodes via Image I/O)
+    /// `blaze-decode/build.rs` excludes macOS from libheif (HEIC decodes via Image I/O)
     /// and gates dav1d on Windows alone (AVIF likewise goes through Image I/O here),
     /// so FFmpeg is the only attributable native library in `Contents/Frameworks`.
     /// Naming any of the others would be a false attribution, which is its own
@@ -2211,7 +2211,7 @@ final class CoreModel {
     /// Open dropped / Finder-opened paths (multi-select aware — the launch policy classifies).
     func openPaths(_ paths: [String]) {
         guard !paths.isEmpty else { return }
-        // Take focus. A drag-drop or Finder "Open With" targets PhotoBlaze, but macOS does
+        // Take focus. A drag-drop or Finder "Open With" targets Blaze Viewer, but macOS does
         // NOT auto-activate a background app that only receives a drag/open — so without
         // this the user lands on an unfocused window and has to click before interacting.
         // Bring ourselves forward + make the window key; a no-op when already active (the
@@ -2486,7 +2486,7 @@ final class CoreModel {
     @ObservationIgnored private var pumpWinMaxNanos: UInt64 = 0
 
     /// Fold one `pump()` wall-time into the current window; emit + reset ~every 2 s. Called
-    /// from `FramePump.fire` only when `pbTraceEnabled`.
+    /// from `FramePump.fire` only when `blazeTraceEnabled`.
     func recordPumpTick(_ nanos: UInt64) {
         pumpWinTicks += 1
         pumpWinNanos &+= nanos
@@ -2495,7 +2495,7 @@ final class CoreModel {
             Double(DispatchTime.now().uptimeNanoseconds &- pumpWinStart.uptimeNanoseconds) / 1e9
         guard elapsed >= 2.0 else { return }
         let busyPct = Double(pumpWinNanos) / 1e9 / elapsed * 100
-        pbTrace(
+        blazeTrace(
             String(
                 format: "pump diag: %.1fs — %d ticks (%.0f/s), %.1f%% main busy, avg %.2fms max %.2fms",
                 elapsed, pumpWinTicks, Double(pumpWinTicks) / elapsed, busyPct,
@@ -2699,7 +2699,7 @@ final class CoreModel {
     }
 
     func canvasResized(pixelSize: CGSize, scale: CGFloat) {
-        pbTrace("canvasResized px=\(Int(pixelSize.width))x\(Int(pixelSize.height)) scale=\(scale)")
+        blazeTrace("canvasResized px=\(Int(pixelSize.width))x\(Int(pixelSize.height)) scale=\(scale)")
         core.resized(UInt32(pixelSize.width), UInt32(pixelSize.height), Float(scale))
         if let layer = canvasLayer {
             // A surface reconfigure can reset the layer's colorspace — re-assert, exactly
@@ -2720,7 +2720,7 @@ final class CoreModel {
         core.detach_layer()
     }
 
-    /// The layer poke `pb-app/src/hdr_surface.rs` does on the winit target — here the host
+    /// The layer poke `blaze-app/src/hdr_surface.rs` does on the winit target — here the host
     /// owns the layer, so it's plain Swift: an fp16 scRGB surface needs the layer tagged
     /// extended-linear-sRGB (+ EDR on), and the roll-off needs the panel's real headroom
     /// (macOS hard-clips above it; Windows' DWM tone-maps for you).
@@ -2800,7 +2800,7 @@ final class CoreModel {
         case .SetTitle(let title):
             let t = title.toString()
             // Split `name (idx/n)` into a filename title + an "N of M" subtitle for the
-            // unified toolbar (the empty-state "PhotoBlaze" just sets the title).
+            // unified toolbar (the empty-state "Blaze Viewer" just sets the title).
             applyWindowTitle(t)
             showPDFGuide = core.pdf_presented()
             pdfText.update(core)
@@ -3041,7 +3041,7 @@ final class CoreModel {
         panel.directoryURL = URL(fileURLWithPath: startDir, isDirectory: true)
         if !choosingFolders {
             // Images + video + 3D models + archives — mirror IMAGE_FILTER_EXTS + VIDEO_FILTER_EXTS
-            // (+zip/7z) in pb-app/src/main.rs. A container AVFoundation can't play still
+            // (+zip/7z) in blaze-app/src/main.rs. A container AVFoundation can't play still
             // shows here but fails gracefully on open (nativeVideoFailed → Message dialog),
             // same as an unreadable archive. (No "All files" escape hatch — NSOpenPanel has
             // no filter popup like Windows'; anything exotic comes in via a folder or a drop.)
@@ -3557,7 +3557,7 @@ final class CoreModel {
     }
 
     /// Mean luma (0…1) of an RGBA8 buffer, sampled every 8th pixel — the black-lead-in
-    /// gate for the poster walk (matches `pb_decode`'s `mean_luma_rgba8` stride + range).
+    /// gate for the poster walk (matches `blaze_decode`'s `mean_luma_rgba8` stride + range).
     nonisolated private static func meanLuma(_ data: Data) -> Double {
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Double in
             let p = raw.bindMemory(to: UInt8.self)
@@ -4025,7 +4025,7 @@ final class CoreModel {
     /// bespoke window treatment.
     private func setWindowMode(fullscreen: Bool) {
         guard let window = hostWindow else { return }
-        pbTrace("setWindowMode fullscreen=\(fullscreen) frame=\(window.frame)")
+        blazeTrace("setWindowMode fullscreen=\(fullscreen) frame=\(window.frame)")
         speedModeFullscreen = fullscreen
         refreshProxyIcon() // no title bar in the speed mode → clear; restore on exit
         if fullscreen {

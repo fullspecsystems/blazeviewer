@@ -1,8 +1,8 @@
 import AVFoundation
 import AppKit
-import PBCatch
-import PbMacFfi
-import PbSeek
+import BlazeCatch
+import BlazeMacFfi
+import BlazeSeek
 
 /// Exclusive owner of the Rust session-audio decoder pointer (plan §7/1E). Every
 /// decoder operation — open, read, seek, free — runs on `queue`, a dedicated
@@ -130,7 +130,7 @@ final class OwnedAudioDecoder: @unchecked Sendable {
 /// reports `Opening`; an open/graph failure reports `Failed` and playback degrades
 /// to silent. Every AVAudioEngine call that can throw an *Objective-C* exception
 /// (connect, start, play, scheduleBuffer — Swift `catch` can't see those) runs
-/// inside the `PBCatchException` shim.
+/// inside the `BlazeCatchException` shim.
 ///
 /// The clock: `playerNode.playerTime(forNodeTime:)` gives the sample time actually
 /// **rendered** (it freezes on pause and resets on `stop()`, i.e. on seek), minus
@@ -238,13 +238,13 @@ final class SessionAudioPlayer {
         node.volume = muted ? 0 : 1
         // Graph assembly + start, shielded: AVFAudio reports failure by NSException
         // (device in flux, aggregate-device weirdness, format refusal).
-        let graphError = PBCatchException { [engine, node, format] in
+        let graphError = BlazeCatchException { [engine, node, format] in
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
             try? engine.start()
         }
         if graphError != nil || !engine.isRunning {
-            pbTrace("session audio \(sessionId): graph failed")
+            blazeTrace("session audio \(sessionId): graph failed")
             failed = true
             return
         }
@@ -281,14 +281,14 @@ final class SessionAudioPlayer {
     private func reprimeAudio(reason: String) {
         guard opened, !failed else { return }
         if !engine.isRunning {
-            let err = PBCatchException { [engine] in try? engine.start() }
+            let err = BlazeCatchException { [engine] in try? engine.start() }
             if err != nil || !engine.isRunning {
-                pbTrace("session audio \(sessionId): engine restart failed after \(reason)")
+                blazeTrace("session audio \(sessionId): engine restart failed after \(reason)")
                 failed = true
                 return
             }
         }
-        pbTrace("session audio \(sessionId): repriming after \(reason)")
+        blazeTrace("session audio \(sessionId): repriming after \(reason)")
         // Re-anchor + refill at the current spot (scheduled buffers were flushed).
         applySeek(sample().positionSecs)
     }
@@ -352,7 +352,7 @@ final class SessionAudioPlayer {
             }
         }
         buf.frameLength = AVAudioFrameCount(frames)
-        let scheduleError = PBCatchException { [node] in
+        let scheduleError = BlazeCatchException { [node] in
             node.scheduleBuffer(buf) { [weak self] in
                 // The node's completion fires on an AVAudioEngine thread, NOT main.
                 Task { @MainActor [weak self] in
@@ -379,7 +379,7 @@ final class SessionAudioPlayer {
     }
 
     private func startNode() {
-        if PBCatchException({ [node] in node.play() }) != nil { failed = true }
+        if BlazeCatchException({ [node] in node.play() }) != nil { failed = true }
     }
 
     /// Session paused / rebuffering — freeze (keeps position; the clock freezes
@@ -486,7 +486,7 @@ final class SessionAudioPlayer {
 
     /// The main-actor commit half of [`switchTrack`]: attempt the format
     /// reconcile, then act on the [`AudioSwitchPolicy`] decision (the pure,
-    /// PbSeek-tested table — supersession, rollback, and reporting rules live
+    /// BlazeSeek-tested table — supersession, rollback, and reporting rules live
     /// there, not here).
     private func commitSwitch(
         ok: Bool, rate: UInt32, channels: UInt32, stream: Int,
@@ -498,9 +498,9 @@ final class SessionAudioPlayer {
             setTrackOk: ok, reconciled: reconciled, genCurrent: gen == seekGen,
             actualStream: stream >= 0 ? stream : nil)
         if !ok {
-            pbTrace("session audio \(sessionId): track switch refused — keeping the old track")
+            blazeTrace("session audio \(sessionId): track switch refused — keeping the old track")
         } else if reconciled {
-            pbTrace("session audio \(sessionId): switched to stream \(stream) @ \(rate) Hz")
+            blazeTrace("session audio \(sessionId): switched to stream \(stream) @ \(rate) Hz")
         }
         applySwitchDecision(d, playhead: playhead, gen: gen, oldStream: oldStream, then: then)
     }
@@ -537,7 +537,7 @@ final class SessionAudioPlayer {
         playhead: Double, gen: UInt64, oldStream: Int?,
         then: @escaping @Sendable (Bool) -> Void
     ) {
-        pbTrace("session audio \(sessionId): switch format rebuild failed — rolling back")
+        blazeTrace("session audio \(sessionId): switch format rebuild failed — rolling back")
         guard let oldStream else {
             let d = AudioSwitchPolicy.rollback(
                 canRollBack: false, setTrackOk: false, reconciled: false,
@@ -572,7 +572,7 @@ final class SessionAudioPlayer {
                 standardFormatWithSampleRate: Double(rate),
                 channels: AVAudioChannelCount(channels))
         else { return false }
-        let err = PBCatchException { [engine, node] in
+        let err = BlazeCatchException { [engine, node] in
             engine.disconnectNodeOutput(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
         }

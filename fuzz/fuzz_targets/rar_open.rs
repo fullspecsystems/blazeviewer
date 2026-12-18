@@ -8,5 +8,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    pb_source::rar_fuzz::rar_open(data);
+    blaze_source::rar_fuzz::rar_open(data);
 });

@@ -135,7 +135,7 @@ if ($env:GITHUB_ENV) {
     Write-Host "==> exported $env:LIBCLANG_PATH to GITHUB_PATH (clang.exe for cc-rs/ring)"
 
     # Same trap for CMake, which jxl-sys's build script (the cmake crate) SPAWNS to build libjxl
-    # (export-codecs, task #89; pb-jpegli always pulls it in). On a box with no standalone CMake,
+    # (export-codecs, task #89; blaze-jpegli always pulls it in). On a box with no standalone CMake,
     # the only cmake.exe is VS's bundled one, which Enter-VsDevShell puts on PATH for this step
     # alone, so later steps failed "program not found" (the ARM64 runner's first run after the
     # export codecs landed, 2026-11-29). A box with CMake on its machine PATH (GREMLIN) never

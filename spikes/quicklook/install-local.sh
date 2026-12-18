@@ -34,14 +34,14 @@ FF="$REPO/third_party/ffmpeg/$(uname -m)"
 (
 	unset FFMPEG_DIR PKG_CONFIG_PATH
 	export PKG_CONFIG_LIBDIR="$FF/lib/pkgconfig" MACOSX_DEPLOYMENT_TARGET=14.0 CARGO_TARGET_DIR="$REPO/target/qlspike-core"
-	cargo rustc -p pb-mac-ffi --release --target aarch64-apple-darwin --crate-type cdylib \
+	cargo rustc -p blaze-mac-ffi --release --target aarch64-apple-darwin --crate-type cdylib \
 		--features export-codecs,avif-asm,ffvideo -- \
-		-C link-arg=-Wl,-install_name,@rpath/libpb_mac_ffi.dylib -C link-arg=-Wl,-rpath,@loader_path \
+		-C link-arg=-Wl,-install_name,@rpath/libblaze_mac_ffi.dylib -C link-arg=-Wl,-rpath,@loader_path \
 		-C link-arg=-Wl,-application_extension
 )
 FW="$REPO/target/qlspike-frameworks"
 rm -rf "$FW"; mkdir -p "$FW"
-cp "$REPO/target/qlspike-core/aarch64-apple-darwin/release/libpb_mac_ffi.dylib" "$FW/"
+cp "$REPO/target/qlspike-core/aarch64-apple-darwin/release/libblaze_mac_ffi.dylib" "$FW/"
 for n in libavcodec.62 libavformat.62 libavutil.60 libswscale.9 libswresample.6; do cp "$FF/lib/$n.dylib" "$FW/"; done
 
 echo "==> Building the spike"

@@ -34,13 +34,13 @@ The codebase is a Cargo workspace split into crates:
 
 | Crate         | Responsibility                                                                          |
 | ------------- | --------------------------------------------------------------------------------------- |
-| `pb-core`     | Navigation, prefetch, and cache-residency logic. Fully unit-tested                      |
-| `pb-decode`   | Multi-codec decode behind a trait (decode-to-fit, preview-first, swappable backends)    |
-| `pb-source`   | The item-source seam: encoded bytes for items over a folder or an archive.              |
-| `pb-render`   | wgpu presentation and fit-to-screen geometry                                            |
-| `pb-ui`       | The egui design system (tokens + components) powering the chrome                        |
-| `pb-app-core` | Platform-neutral orchestration: actions, keymap, timing — no windowing or GPU           |
-| `pb-app`      | The winit shell binary (Windows/Linux); macOS drives the same engine via a SwiftUI host |
+| `blaze-core`     | Navigation, prefetch, and cache-residency logic. Fully unit-tested                      |
+| `blaze-decode`   | Multi-codec decode behind a trait (decode-to-fit, preview-first, swappable backends)    |
+| `blaze-source`   | The item-source seam: encoded bytes for items over a folder or an archive.              |
+| `blaze-render`   | wgpu presentation and fit-to-screen geometry                                            |
+| `blaze-ui`       | The egui design system (tokens + components) powering the chrome                        |
+| `blaze-app-core` | Platform-neutral orchestration: actions, keymap, timing — no windowing or GPU           |
+| `blaze-app`      | The winit shell binary (Windows/Linux); macOS drives the same engine via a SwiftUI host |
 
 Video support covers modern codecs — using the OS decoders where they suffice and [FFmpeg](https://github.com/FFmpeg/FFmpeg) where they don't — with customizable subtitle support built in.
 
@@ -65,7 +65,7 @@ cd blazeviewer
 
 ```sh
 source scripts/setup-pdfium.sh
-cargo run -p pb-app --release --features livephoto,pb-decode/libheif,linux-pdf
+cargo run -p blaze-app --release --features livephoto,blaze-decode/libheif,linux-pdf
 ```
 
 **Windows** — use the build script, not a bare `cargo run`. It enters the VS Developer shell FFmpeg needs and builds with the ship feature set (`libheif,dav1d,ffprobe`):
@@ -75,7 +75,7 @@ pwsh scripts/build-windows.ps1 -Run          # add -Release for an optimized bui
 pwsh scripts/build-windows.ps1 -NoNative -Run # skip the native libs (no vcpkg needed)
 ```
 
-**macOS** — `pb-app` doesn't build here; the Mac app is the SwiftUI host over the Rust engine:
+**macOS** — `blaze-app` doesn't build here; the Mac app is the SwiftUI host over the Rust engine:
 
 ```sh
 scripts/build-swift-host.sh --debug --run   # dev video needs `brew install ffmpeg`
@@ -88,5 +88,5 @@ cargo test                              # unit, property, and golden-image tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all
 cargo bench                             # Criterion microbenchmarks over the corpus
-cargo run -p pb-ui --example gallery    # preview the design system (light/dark/both)
+cargo run -p blaze-ui --example gallery    # preview the design system (light/dark/both)
 ```

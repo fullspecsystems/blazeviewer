@@ -198,6 +198,96 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze-color"
+version = "0.1.0"
+
+[[package]]
+name = "blaze-decode"
+version = "0.1.0"
+dependencies = [
+ "acadrust",
+ "blaze-color",
+ "blaze-encode",
+ "blaze-mesh",
+ "bytemuck",
+ "cc",
+ "chrono",
+ "fast_image_resize",
+ "flate2",
+ "half",
+ "image 0.25.10",
+ "imagepipe",
+ "jxl-oxide",
+ "kamadak-exif",
+ "lopdf",
+ "moxcms",
+ "pdftext",
+ "rawloader",
+ "resvg",
+ "unicode-bidi",
+ "unicode-segmentation",
+ "windows",
+ "windows-core",
+ "zeroize",
+ "zune-jpeg 0.4.21",
+]
+
+[[package]]
+name = "blaze-decode-fuzz"
+version = "0.0.0"
+dependencies = [
+ "blaze-decode",
+ "blaze-mesh",
+ "blaze-source",
+ "libfuzzer-sys",
+ "pdftext",
+]
+
+[[package]]
+name = "blaze-encode"
+version = "0.1.0"
+dependencies = [
+ "blaze-color",
+ "bytemuck",
+ "fast_image_resize",
+ "kamadak-exif",
+ "moxcms",
+]
+
+[[package]]
+name = "blaze-mesh"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "monstertruck-assembly",
+ "monstertruck-io",
+ "monstertruck-meshing",
+ "monstertruck-topology",
+ "quick-xml",
+ "tobj",
+ "zip",
+]
+
+[[package]]
+name = "blaze-source"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.1",
+ "bzip2",
+ "cbc",
+ "compcol",
+ "crc32fast",
+ "flate2",
+ "hmac 0.12.1",
+ "lzma-rust2",
+ "ruzstd",
+ "sevenz-rust2",
+ "sha2 0.10.9",
+ "tar",
+ "zip",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1730,96 +1820,6 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
-[[package]]
-name = "pb-color"
-version = "0.1.0"
-
-[[package]]
-name = "pb-decode"
-version = "0.1.0"
-dependencies = [
- "acadrust",
- "bytemuck",
- "cc",
- "chrono",
- "fast_image_resize",
- "flate2",
- "half",
- "image 0.25.10",
- "imagepipe",
- "jxl-oxide",
- "kamadak-exif",
- "lopdf",
- "moxcms",
- "pb-color",
- "pb-encode",
- "pb-mesh",
- "pdftext",
- "rawloader",
- "resvg",
- "unicode-bidi",
- "unicode-segmentation",
- "windows",
- "windows-core",
- "zeroize",
- "zune-jpeg 0.4.21",
-]
-
-[[package]]
-name = "pb-decode-fuzz"
-version = "0.0.0"
-dependencies = [
- "libfuzzer-sys",
- "pb-decode",
- "pb-mesh",
- "pb-source",
- "pdftext",
-]
-
-[[package]]
-name = "pb-encode"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "fast_image_resize",
- "kamadak-exif",
- "moxcms",
- "pb-color",
-]
-
-[[package]]
-name = "pb-mesh"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "monstertruck-assembly",
- "monstertruck-io",
- "monstertruck-meshing",
- "monstertruck-topology",
- "quick-xml",
- "tobj",
- "zip",
-]
-
-[[package]]
-name = "pb-source"
-version = "0.1.0"
-dependencies = [
- "aes 0.9.1",
- "bzip2",
- "cbc",
- "compcol",
- "crc32fast",
- "flate2",
- "hmac 0.12.1",
- "lzma-rust2",
- "ruzstd",
- "sevenz-rust2",
- "sha2 0.10.9",
- "tar",
- "zip",
-]
 
 [[package]]
 name = "pbkdf2"

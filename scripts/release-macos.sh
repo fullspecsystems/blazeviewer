@@ -59,7 +59,7 @@ source "$REPO_ROOT/scripts/release-preflight.sh"
 release_preflight "$ALLOW_DIRTY"
 
 DIST="dist"
-SHORT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pb-app/Cargo.toml | head -1)"
+SHORT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/blaze-app/Cargo.toml | head -1)"
 # The SwiftUI host is the Mac app (the egui/winit bundle was retired in task #70).
 #
 # APP_NAME carries a space; DMG_BASE deliberately does NOT. That split is load-bearing:
@@ -143,8 +143,8 @@ rm -f "$DMG" "$DMG.sha256"
 IDENTITY=""
 if [[ -n "$CSC_LINK" ]]; then
 	echo "==> Importing Developer ID certificate into a temporary keychain"
-	KEYCHAIN="${RUNNER_TEMP:-$TMP}/pb-signing.keychain-db"
-	KPW="pb-$(date +%s)-$$"
+	KEYCHAIN="${RUNNER_TEMP:-$TMP}/blaze-signing.keychain-db"
+	KPW="blaze-$(date +%s)-$$"
 	security create-keychain -p "$KPW" "$KEYCHAIN"
 	security set-keychain-settings -lut 21600 "$KEYCHAIN"
 	security unlock-keychain -p "$KPW" "$KEYCHAIN"
@@ -198,9 +198,9 @@ if [[ -n "$IDENTITY" ]]; then
 
 	# The shared Rust core (task #172): FFmpeg's consumer, loaded by the app and by the Quick
 	# Look extension, so it is signed after FFmpeg and before both of them.
-	CORE="$APP/Contents/Frameworks/libpb_mac_ffi.dylib"
+	CORE="$APP/Contents/Frameworks/libblaze_mac_ffi.dylib"
 	if [[ -f "$CORE" ]]; then
-		echo "==> Signing the core (libpb_mac_ffi.dylib)"
+		echo "==> Signing the core (libblaze_mac_ffi.dylib)"
 		codesign --force --options runtime --timestamp --sign "$IDENTITY" "$CORE"
 	fi
 	# The Quick Look extension (task #172), with its entitlements: an app extension must be

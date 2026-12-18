@@ -1,5 +1,5 @@
 import AppKit
-import PbMacFfi
+import BlazeMacFfi
 
 /// The window toolbar (task #55) — the mouse-driven discoverability layer over the
 /// keyboard-first core. AppKit sibling of `MenuBar.swift`: every control fires a stable

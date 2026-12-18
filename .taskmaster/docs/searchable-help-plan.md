@@ -10,7 +10,7 @@ In **0.8**, press `?` to see the shortcuts set on this computer. Choose **Help â
 
 ## 1. Links and the 0.8 release
 
-The shared list lives in [documentation.rs](../../crates/pb-app-core/src/documentation.rs). Both shells use these URLs. The `documentation` action starts unbound so it can be assigned in Shortcuts. The `help` action keeps its local behavior. Help opens the default browser only on request. It sends no file, OCR text, settings, query or tracking parameters and makes no availability checks.
+The shared list lives in [documentation.rs](../../crates/blaze-app-core/src/documentation.rs). Both shells use these URLs. The `documentation` action starts unbound so it can be assigned in Shortcuts. The `help` action keeps its local behavior. Help opens the default browser only on request. It sends no file, OCR text, settings, query or tracking parameters and makes no availability checks.
 
 | Entry point | Destination under `https://blazeviewer.app/docs/` |
 | --- | --- |
@@ -86,7 +86,7 @@ Build a small vertical slice with a fixture first. Use [AppKitâ€™s NSUserInterfa
 2. Have `searchForItems(withSearch:resultLimit:matchedItemHandler:)` call a pure local matcher. AppKit can call from a background thread. Load the resource once on demand off the main thread, coalesce concurrent loads, and search an immutable snapshot. Return empty results for blank queries, nonpositive limits or an unreadable index. Cancel superseded work, drop stale callbacks and return at most the requested number in rank order. Do not read mutable viewer state on this thread.
 3. Pass immutable topic objects through AppKit. Return `[guide, heading]` from `localizedTitles(forItem:)`, or the guide title alone for an introduction. Let AppKit draw the hierarchy. Do not invent an extra menu or duplicate existing menu commands.
 4. In `performAction(forItem:)`, validate the topic and open its fixed destination through `NSWorkspace` on the main thread. Choosing a topic must never execute the command it describes. Leave `showAllHelpTopics(forSearch:)` unimplemented until a local results view exists. Sending a query to a web search URL would leak it.
-5. Start with the shared matcher below. Expose only a narrow search interface through `pb-mac-ffi` if implemented in Rust. Keep the matcher independent of the event pump, renderer and per-file state. A small Swift package can exercise AppKit integration with a fake matcher and URL opener.
+5. Start with the shared matcher below. Expose only a narrow search interface through `blaze-mac-ffi` if implemented in Rust. Keep the matcher independent of the event pump, renderer and per-file state. A small Swift package can exercise AppKit integration with a fake matcher and URL opener.
 
 ### Ranking and acceptance tests
 

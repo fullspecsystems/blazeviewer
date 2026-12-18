@@ -6,5 +6,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    pb_decode::fuzz_probe_avis(data);
+    blaze_decode::fuzz_probe_avis(data);
 });

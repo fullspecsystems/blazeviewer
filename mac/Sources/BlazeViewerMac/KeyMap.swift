@@ -1,14 +1,14 @@
 import AppKit
 
-/// macOS virtual key code (Carbon `kVK_*`) → the `PbKey` **name** the Rust core parses
-/// (`PbKey::from_name` spellings: `"Space"`, `"Escape"`, `"Left"`, `"C"`, `"F5"`, … — NOT
+/// macOS virtual key code (Carbon `kVK_*`) → the `BlazeKey` **name** the Rust core parses
+/// (`BlazeKey::from_name` spellings: `"Space"`, `"Escape"`, `"Left"`, `"C"`, `"F5"`, … — NOT
 /// winit's `"ArrowRight"`/`"KeyC"`). Virtual key codes are *positional* (layout-independent
-/// for the ANSI block), matching `PbKey`'s physical-key model. The full NS1 item-4 map —
+/// for the ANSI block), matching `BlazeKey`'s physical-key model. The full NS1 item-4 map —
 /// every key the keymap can bind. Modifier keys are absent by design (they ride as the
 /// chord's flags, never as the key itself); numpad digits are unmapped for now
-/// (`PbKey::from_name` has no spelling for them — parity with unbound winit numpad digits).
+/// (`BlazeKey::from_name` has no spelling for them — parity with unbound winit numpad digits).
 enum KeyMap {
-    static func pbKeyName(for keyCode: UInt16) -> String? {
+    static func blazeKeyName(for keyCode: UInt16) -> String? {
         switch keyCode {
         // Letters (ANSI positions).
         case 0x00: return "A"

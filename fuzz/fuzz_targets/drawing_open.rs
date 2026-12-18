@@ -3,7 +3,7 @@
 //! over-allocate. Whatever opens is laid out and drawn small, and a DWG's saved picture is
 //! decoded too.
 //!
-//! `pb-decode` runs drawings under `catch_panics`, but a panic here is still a bug: acadrust is
+//! `blaze-decode` runs drawings under `catch_panics`, but a panic here is still a bug: acadrust is
 //! a young third-party parser of a hostile binary format, and `catch_unwind` is the backstop,
 //! not the design. Seed the corpus with real DWGs (spikes/dwg-reader/fetch-corpus.sh) so the
 //! fuzzer starts past the header checks.
@@ -12,5 +12,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    pb_decode::fuzz_drawing(data);
+    blaze_decode::fuzz_drawing(data);
 });

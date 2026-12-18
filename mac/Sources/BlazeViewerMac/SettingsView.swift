@@ -1,5 +1,5 @@
 import AppKit
-import PbMacFfi
+import BlazeMacFfi
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -32,7 +32,7 @@ struct SettingsView: View {
     /// once this Settings-window session — a single follow-up attempt, not a poll.
     @State private var retriedModelsOnActivate = false
     /// File-associations section: how many of `defaultTargetTypes` currently open in
-    /// PhotoBlaze (drives the status line), whether a Set is in flight, and whether the
+    /// Blaze Viewer (drives the status line), whether a Set is in flight, and whether the
     /// app is running App-Translocated — a read-only Gatekeeper copy where setting a
     /// default is a silent no-op, so we steer the user to move it to Applications first.
     @State private var defaultTypeCount = 0
@@ -257,7 +257,7 @@ struct SettingsView: View {
                 .disabled(!autoUpdateCheck)
             }
             // "Set as default" — the one affordance that spares the user a manual
-            // Get Info ▸ "Change All…" per file type. One click sets PhotoBlaze as the
+            // Get Info ▸ "Change All…" per file type. One click sets Blaze Viewer as the
             // default handler for every supported image type at once (which also flips
             // the Quick Look "Open with" button — same LaunchServices setting). The row
             // count never changes (fixed pane height): the button just disables and the
@@ -601,7 +601,7 @@ struct SettingsView: View {
 
     // MARK: - Default image viewer (file associations)
 
-    /// The image content types PhotoBlaze offers to become the default handler for.
+    /// The image content types Blaze Viewer offers to become the default handler for.
     /// Resolved from the file extensions it decodes (mirrors the Info.plist associations)
     /// so each **concrete** type is set individually — crucially the per-vendor RAW UTIs
     /// (`com.sony.arw-raw-image`, …), which the `public.camera-raw-image` umbrella in the
@@ -626,7 +626,7 @@ struct SettingsView: View {
         return types
     }()
 
-    /// True once every supported image type opens in PhotoBlaze.
+    /// True once every supported image type opens in Blaze Viewer.
     private var isDefaultViewer: Bool {
         !Self.defaultTargetTypes.isEmpty && defaultTypeCount == Self.defaultTargetTypes.count
     }
@@ -634,7 +634,7 @@ struct SettingsView: View {
     /// Re-read, from LaunchServices, how many of the target types currently point at this
     /// app, plus whether we're running App-Translocated. Cheap (one lookup per type);
     /// called on open and after a Set. Identity is by bundle id, so a second copy of
-    /// PhotoBlaze elsewhere on disk isn't mistaken for us.
+    /// Blaze Viewer elsewhere on disk isn't mistaken for us.
     private func refreshDefaultViewerState() {
         isAppTranslocated = Bundle.main.bundleURL.path.contains("/AppTranslocation/")
         let myID = Bundle.main.bundleIdentifier
@@ -661,7 +661,7 @@ struct SettingsView: View {
         return "\(appName) opens \(defaultTypeCount) of \(Self.defaultTargetTypes.count) image types."
     }
 
-    /// One click → PhotoBlaze becomes the default for every supported image type. Setting
+    /// One click → Blaze Viewer becomes the default for every supported image type. Setting
     /// a *document*-type default (unlike the default browser/mail role) is silent, so this
     /// flips both Finder double-click and the Quick Look "Open with" button with no system
     /// prompt. Each type is set individually (see `defaultTargetTypes`); a per-type failure
@@ -698,7 +698,7 @@ struct SettingsView: View {
 /// The NS2.6 keybinding editor: every command with a Primary and Secondary chord slot.
 /// Clicking a slot arms capture — an app-local `NSEvent` monitor swallows the next key
 /// (so a captured ⌘Q can't quit the app and Space can't advance the photo), maps it
-/// through the same Carbon→`PbKey` table the viewer uses, and lands the edit on the
+/// through the same Carbon→`BlazeKey` table the viewer uses, and lands the edit on the
 /// Rust-side draft (which owns the steal-from-prior-owner semantics) — then commits it
 /// live (`keymapCommit`, auto-save). Esc cancels the capture; a
 /// bare-modifier press waits for a real key (modifiers arrive as `flagsChanged`, not
@@ -851,7 +851,7 @@ struct ShortcutsPane: View {
         guard let a = armed else { return event }
         // A key the Carbon table can't name can't form a persistable binding — swallow
         // it and stay armed for one the keymap can express (egui parity).
-        guard let name = KeyMap.pbKeyName(for: event.keyCode) else { return nil }
+        guard let name = KeyMap.blazeKeyName(for: event.keyCode) else { return nil }
         if name == "Escape" {
             disarm() // cancel, leave the binding unchanged
             return nil
@@ -1001,7 +1001,7 @@ struct SettingsDraft: Equatable {
     }
 
     /// Response-length presets (max_tokens) shown as Brief / Standard / Detailed — mirrors
-    /// `pb_app_core::prompt::LENGTH_PRESETS`.
+    /// `blaze_app_core::prompt::LENGTH_PRESETS`.
     static let describeLengthPresets: [UInt32] = [256, 512, 1024]
 
     var describeMaxTokens: UInt32 {

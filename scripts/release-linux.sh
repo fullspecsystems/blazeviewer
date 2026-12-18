@@ -33,7 +33,7 @@ source "$ROOT/scripts/release-preflight.sh"
 ALLOW_DIRTY="${PB_ALLOW_DIRTY:-0}"
 release_preflight "$ALLOW_DIRTY"
 
-VERSION="$(grep -m1 '^version' crates/pb-app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+VERSION="$(grep -m1 '^version' crates/blaze-app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
 ARCH="$(uname -m)"
 DIST="$ROOT/dist"
 APPDIR="$DIST/BlazeViewer.AppDir"
@@ -49,7 +49,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 # ── 1. Build the full-feature release binary ─────────────────────────────────────────
 # shellcheck source=scripts/setup-pdfium.sh
 source "$ROOT/scripts/setup-pdfium.sh"
-cargo build --release -p pb-app --features livephoto,pb-decode/libheif,linux-pdf
+cargo build --release -p blaze-app --features livephoto,blaze-decode/libheif,linux-pdf
 # Gate 2 of 2: this build is what rewrites Cargo.lock after a version bump, so a tree that
 # passed the preflight can be dirty NOW — and build.rs already stamped that into the binary
 # above. Check before we spend minutes on linuxdeploy + AppImage packaging.

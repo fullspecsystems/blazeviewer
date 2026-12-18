@@ -1,0 +1,195 @@
+[package]
+name = "blaze-app-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Platform-neutral orchestration model for Blaze Viewer: actions, the physical-key model, and the keymap — no winit/egui/Swift, so every shell (winit on Windows, AppKit on macOS) drives the same core (NS0/ADR-021)."
+
+# Deliberately shell-free: no winit/egui/wgpu. Config I/O (the keymap loader and
+# the per-user config dir) is allowed here — that is platform code, not *shell*
+# code — but UI toolkits never are. This is the crate the macOS Swift bridge links.
+[dependencies]
+# The hue-keeping HDR → SDR tone map (Copy / OCR / Describe), shared with export + the shader.
+blaze-color = { path = "../blaze-color" }
+# Keymap + settings config parse/format (keymap.toml / settings.toml). Same version +
+# features as blaze-app so the lockfile is unchanged by the split.
+toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
+# Remove obsolete picker history without rewriting unrelated user preferences.
+# Already used by toml above.
+toml_edit = "0.20"
+# Typed (de)serialization for the persisted Settings model (NS0 5.5 / Phase 0.5).
+serde = { version = "1", features = ["derive"] }
+# fp16 → sRGB8 conversion for the clipboard copy prep (`engine::to_clipboard_rgba8`),
+# migrated with `copy_image` off the winit shell (NS0 5.5 / Phase B). Same pin as blaze-decode.
+half = "2"
+# Engine crates the orchestration state (`AppCore`) references as step 5 relocates it
+# off the winit shell: the view transform + rotation (blaze-render), the decode-to-fit box
+# (blaze-decode), the pure nav / residency mirror (blaze-core), and the PhotoSource seam +
+# decode pool (blaze-source). Still no winit/egui/Swift here; blaze-render pulls wgpu
+# transitively, which is expected — the `AppCore` the macOS Swift bridge links owns the
+# renderer + decode engine.
+blaze-core = { workspace = true }
+blaze-render = { workspace = true }
+blaze-decode = { workspace = true }
+# The live 3D model view's camera + mesh (task #153). Pure.
+blaze-mesh = { workspace = true }
+blaze-encode = { workspace = true }
+blaze-source = { workspace = true }
+# The HUD CPU compositor — AppCore owns `hud: Option<Hud>` so it drives the overlay
+# render path. Shell-neutral pure compute (fontdue + resvg), no UI toolkit, so the
+# "no winit/egui" invariant holds.
+blaze-hud = { workspace = true }
+# EXIF Orientation read/write for the save-rotation / undo commands (NS0 5.6 — moved off the
+# shell so those flow actions are pure core arms). Pure Rust, no C build risk.
+little_exif = "0.6"
+# Send a deleted photo to the OS Recycle Bin / Trash on the Delete command (NS0 5.6 — the
+# delete op moved off the shell so it's a core arm). Cross-platform; the delete runs on the
+# host's main thread (STA on Windows for OLE), so `coinit_apartmentthreaded` matches.
+trash = { version = "5", default-features = false, features = [
+    "coinit_apartmentthreaded",
+] }
+# Iterative, symlink-safe directory walk for the scan resolvers migrated off the shell (NS0 5.6
+# Step 2b). Same crate the shell used; already in the lockfile.
+walkdir = "2"
+# QR-code payload decode for "text in image" (task #45) — pure Rust (no OS barcode API on
+# Windows; one shared backend on every platform, testable with generated QR bitmaps).
+rqrr = "0.10"
+# AI image-description local-endpoint backend (task #44, subtask 4): a blocking POST to an
+# OpenAI-compatible /v1/chat/completions on a worker thread (decode-pool discipline — never
+# tokio, never the event loop). `json` pulls serde_json integration; TLS ships by default so
+# a user-configured https endpoint works, though the LM Studio / Ollama default is localhost
+# http. The request/response building + parsing are pure fns (unit-tested without live HTTP).
+ureq = { version = "3", features = ["json"] }
+serde_json = "1"
+# base64 the JPEG-encoded, downscaled image into the endpoint's data URI (already in the lock).
+base64 = "0.22"
+# Zeroize the session archive-password cache on drop (SecretString) — passwords must not linger
+# in freed memory (session-archive-password-cache). Pure Rust, already in the lockfile
+# transitively, so this adds no new crate to the tree.
+zeroize = "1"
+
+[features]
+# Linux AppImage builds link the pinned PDFium shared library.
+linux-pdf = ["blaze-decode/linux-pdf"]
+# Linux Live Photo motion + audio: forwards to blaze-decode's FFmpeg backend and flips on the
+# Linux motion-decode + pairing paths in engine.rs / app_core_impl.rs. Off by default (macOS
+# and Windows have their own backends, always on). See blaze-decode's `livephoto` feature.
+livephoto = ["blaze-decode/livephoto"]
+# Cross-platform FFmpeg video (task #84): routes Linux video playback through the
+# shared VideoSession fed by blaze-decode's FFmpeg producer, and flips on the FFmpeg
+# poster/probe paths for items the OS backends can't open. Off by default (links
+# native C, ADR-015). On macOS it (later) backs the dual-backend fallback (plan §8);
+# on Windows it's inert (Media Foundation covers tier 2).
+# FFmpeg container reading WITHOUT decoding (task #100) — the Windows track catalog.
+# MF keeps poster/playback; FFmpeg only reads the stream table, because MF's media
+# sources cannot see subtitle tracks at all. Implied by `ffvideo`.
+ffprobe = ["blaze-decode/ffprobe"]
+ffvideo = ["blaze-decode/ffvideo", "ffprobe"]
+# Export's C/C++ codecs (task #89 rung 4): WebP (libwebp, built with cc), JPEG XL (libjxl,
+# built with cmake) and jpegli for JPEG (built with cc against libjxl's Highway, task #157;
+# without it JPEG export uses the `image` crate's encoder). Off by default so a plain build —
+# and the Mac → Windows cross-check — needs no native toolchain; the shells' build scripts turn
+# them on. PNG, JPEG, TIFF, AVIF and (on the Mac) HEIC need nothing extra.
+export-codecs = ["blaze-encode/webp", "blaze-encode/jxl", "blaze-encode/jpegli"]
+# rav1e's hand-written assembly for AVIF: NEON via cc on Apple Silicon, nasm on x86-64. Several
+# times faster; the build scripts turn it on where the assembler is there.
+avif-asm = ["blaze-encode/avif-asm"]
+
+[dev-dependencies]
+# Score exports against their source in `examples/codec_bench.rs` (rung 4's default qualities;
+# never shipped). BSD-2-Clause.
+ssimulacra2 = "0.5"
+# Builds EXIF for the metadata tests (already in the tree through blaze-decode).
+kamadak-exif = "0.6"
+# Dump subtitle-preview frames to look at (the `dump_preview` diagnostic; never shipped).
+# Same version blaze-decode already links, so the lockfile is unchanged.
+png = "0.17"
+# Generate QR bitmaps for the image_text decode tests (never shipped). Default features
+# pull the `image` crate; we only need the raw module colors.
+qrcode = { version = "0.14", default-features = false }
+# Build tiny ZIPs for the archive-open tests (video-only archives must open —
+# scan.rs; encrypted archives for the password-cache auto-try tests). `aes-crypto`
+# lets the tests WRITE AES-encrypted entries; blaze-source already links it to read them.
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2", "aes-crypto"] }
+# Build tiny tars for the archive-open dispatch tests (#102). Same version as
+# blaze-source, so the lockfile is unchanged.
+tar = { version = "0.4.46", default-features = false }
+
+# Physical-RAM query for the 7z eager-decompress pre-flight (archive.rs), migrated off the shell
+# (NS0 5.6 Step 2c). Platform syscalls isolated in that one module; already in the workspace lock.
+# The WinRT features (Media_Ocr + SoftwareBitmap plumbing) drive the on-device OCR backend
+# (image_text.rs, task #45) — the same OS-codec posture as WIC: no model shipped, no network.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Com",
+    # The export worker runs at background priority (task #89, export-plan.md § 3.3).
+    "Win32_System_Threading",
+    # Recycle-Bin policy probe for the Delete command (task #86): resolve a path's volume
+    # GUID (Storage_FileSystem) and read the per-volume `NukeOnDelete` / group-policy
+    # `NoRecycleFiles` values (System_Registry) so Del on a bypass-the-bin drive routes to
+    # the permanent-delete confirmation instead of silently nuking with no undo.
+    "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Security_Cryptography",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+# On-device OCR via Apple **Vision** (task #45.2) — the macOS twin of the Windows.Media.Ocr
+# backend (image_text.rs). Typed `objc2` bindings, the same OS-codec posture as the `windows`
+# crate above: no model shipped, no network, fully on-device. `VNRecognizeTextRequest` runs
+# over a `CGImage` built from the displayed pixels; `performRequests:` blocks on the scan
+# worker thread (never the event loop). `default-features = false` because every objc2
+# framework crate's default set enables its ENTIRE API surface (62 Vision requests, all of
+# Foundation, all of CoreGraphics) — we opt into just the handful of gated types we touch.
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "std",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNRecognizeTextRequest",
+    "VNObservation",
+    "objc2-core-graphics",
+    # Gates `VNDetectedObjectObservation::boundingBox` (a `CGRect`), which we read per line to
+    # group the recognized lines into paragraphs (image_text::group_paragraphs).
+    "objc2-core-foundation",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSString",
+    "NSDictionary",
+    "NSEnumerator",
+    # In-app Undo of a delete (macOS parity, task #86): move a photo to the Trash via
+    # `NSFileManager trashItemAtURL:resultingItemURL:` and keep the resulting Trash URL so a
+    # later Undo moves it straight back. The `trash` crate discards that URL and has no restore
+    # on macOS (its `os_limited` list/restore is Windows/Linux only), so we call Foundation
+    # directly in `delete::macos`. `NSError` gates the `trashItemAtURL…` binding + its error text.
+    "NSFileManager",
+    "NSURL",
+    "NSError",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGImage",
+    "CGColorSpace",
+    "CGDataProvider",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFBase",
+    "CFData",
+] }
+
+# Rung 4's codec measurements: needs the C codecs (WebP / JPEG XL) built in.
+[[example]]
+name = "codec_bench"
+required-features = ["export-codecs"]

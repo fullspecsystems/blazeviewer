@@ -290,7 +290,7 @@ class.
 
 ## Cutting a release locally (both installers)
 
-1. Roll `CHANGELOG.md`, bump `crates/pb-app/Cargo.toml`, tag + push as usual
+1. Roll `CHANGELOG.md`, bump `crates/blaze-app/Cargo.toml`, tag + push as usual
    (CLAUDE.md → "Cutting a release"). The tag still fires release.yml, which fails
    while hosted billing is down — ignore it, or delete the workflow runs.
 2. **Windows box:** `pwsh scripts/release-windows.ps1` → `dist\PhotoBlaze-<v>-x86_64.msi`

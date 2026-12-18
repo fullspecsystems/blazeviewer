@@ -2,7 +2,7 @@
 <!--
   Bundle metadata for the SwiftUI host (ADR-021) — it IS the Mac app (cutover 2026-07-02).
   Assembled into "Blaze Viewer.app" by scripts/build-swift-host.sh (version placeholders
-  from the pb-app crate version; icon assets copied into Resources).
+  from the blaze-app crate version; icon assets copied into Resources).
 
   RENAMED 2026-07-14 (task #101): PhotoBlaze → Blaze Viewer, and the bundle id moved from
   com.jdlien.PhotoBlaze to ca.fullspec.BlazeViewer (reverse-DNS of the company domain
@@ -13,7 +13,7 @@
   PhotoBlaze.app and run `lsregister -kill -r -domain local -domain user` to flush its
   stale LaunchServices associations.
 
-  The name appears in three forms on purpose (see pb_app_core::APP_NAME/APP_IDENT):
+  The name appears in three forms on purpose (see blaze_app_core::APP_NAME/APP_IDENT):
   "Blaze Viewer" displays (spaces are the Mac convention — Visual Studio Code.app), while
   "BlazeViewer" is the space-free identifier used for the bundle id leaf and the DMG name.
 -->
@@ -91,7 +91,7 @@
 	<!-- File associations — the same Viewer/Alternate stance as the egui bundle (a
 	     candidate "Open With" handler, never silently the default). Delivered via
 	     application:open: (AppDelegate) → the classify-and-open path. JPEG-2000 is
-	     deliberately absent (pb-decode doesn't support it). -->
+	     deliberately absent (blaze-decode doesn't support it). -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -138,7 +138,7 @@
 		</dict>
 		<!-- Video containers the library lists (task #79) — same Viewer/Alternate
 		     candidacy, never the default video player. One cross-platform recognition
-		     list (pb_app_core::video::VideoContainer); playability is a runtime
+		     list (blaze_app_core::video::VideoContainer); playability is a runtime
 		     property of the OS decoder set. -->
 		<dict>
 			<key>CFBundleTypeName</key>

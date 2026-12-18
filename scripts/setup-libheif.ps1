@@ -2,7 +2,7 @@
 .SYNOPSIS
   Phase 0 for the libheif HEIC decode backend (see .taskmaster/docs/heic-decode-plan.md).
   Bootstraps vcpkg (if needed) and builds a decode-only, plugin-loader-free static
-  libheif that `pb-decode/build.rs` links when built with `--features libheif`.
+  libheif that `blaze-decode/build.rs` links when built with `--features libheif`.
 
 .DESCRIPTION
   Idempotent — safe to re-run (e.g. after a `git pull` in the vcpkg tree, which
@@ -25,13 +25,13 @@
   Prerequisite: MSVC C++ build tools (VS 2022 / Build Tools with the C++ workload).
 
   Architecture: -Triplet selects the vcpkg triplet, which must match the build target
-  (pb-decode/build.rs derives it from CARGO_CFG_TARGET_ARCH). Build each arch you ship on
+  (blaze-decode/build.rs derives it from CARGO_CFG_TARGET_ARCH). Build each arch you ship on
   its own native box: x64-windows-static-md (default) on x64, arm64-windows-static-md on ARM64.
 
 .EXAMPLE
   pwsh scripts/setup-libheif.ps1                                # x64 (default)
   pwsh scripts/setup-libheif.ps1 -Triplet arm64-windows-static-md   # native ARM64
-  # then:  cargo run -p pb-app --release --features libheif -- "<folder>" -r
+  # then:  cargo run -p blaze-app --release --features libheif -- "<folder>" -r
 #>
 [CmdletBinding()]
 param(
@@ -98,7 +98,7 @@ if ($content -match 'ENABLE_PLUGIN_LOADING') {
 Write-Host "Installing libheif[core]:$Triplet ..." -ForegroundColor Cyan
 & "$VcpkgRoot\vcpkg.exe" install "libheif[core]:$Triplet" --disable-metrics
 
-# 4. dav1d — the AV1 decoder for animated AVIF playback (task #76; pb-decode's
+# 4. dav1d — the AV1 decoder for animated AVIF playback (task #76; blaze-decode's
 # `dav1d` feature links it and compiles the C shim against this tree's headers).
 Write-Host "Installing dav1d:$Triplet ..." -ForegroundColor Cyan
 & "$VcpkgRoot\vcpkg.exe" install "dav1d:$Triplet" --disable-metrics
@@ -153,11 +153,11 @@ if ($ffContent -match 'PhotoBlaze task #100') {
         throw "Could not find the base OPTIONS anchor in $ffPortfile; upstream layout changed. Re-derive the trim from task #100.5 and apply it to the configure OPTIONS manually."
     }
     # The audio decoders are load-bearing twice. Playback decodes audio FFmpeg-first (the
-    # WASAPI engine, pb_decode::ffmpeg::audio_decoder), because MF cannot decode AC-3 /
+    # WASAPI engine, blaze_decode::ffmpeg::audio_decoder), because MF cannot decode AC-3 /
     # E-AC-3 / DTS at all: drop them and most films play silent. And avformat_find_stream_info
     # opens each audio codec to read its config, which is the only source of a NAMED channel
     # layout; without them a 5.1 track reads "6 channels". They are keyed to the codecs
-    # pb_decode::tracks::audio_codec_display already knows how to name.
+    # blaze_decode::tracks::audio_codec_display already knows how to name.
     #
     # SUBTITLES ARE ASYMMETRIC ON PURPOSE (task #100.8): the subtitle DECODERS are enabled but
     # the subtitle DEMUXERS (srt/webvtt/ass) are not. Cues inside a container therefore work

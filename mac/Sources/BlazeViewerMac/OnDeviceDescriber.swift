@@ -4,12 +4,12 @@ import FoundationModels
 import ImageIO
 
 /// Apple's on-device Foundation Model for AI descriptions and Ask (task #44.5) — the Swift
-/// half of `pb-mac-ffi`'s `on_device::AppleOnDevice`, the core's `HostDescriber`.
+/// half of `blaze-mac-ffi`'s `on_device::AppleOnDevice`, the core's `HostDescriber`.
 ///
 /// Foundation Models is Swift-only, so this `@objc` shim is what the Rust describe worker
 /// calls, **by class name through the Objective-C runtime** (the way the core's OCR calls
 /// Vision). ⚠ Keep the class name and both selectors in step with
-/// `crates/pb-mac-ffi/src/on_device.rs`: `unavailableReason` and
+/// `crates/blaze-mac-ffi/src/on_device.rs`: `unavailableReason` and
 /// `describeJPEG:prompt:maxTokens:error:`.
 ///
 /// The core hands over the same prepared image the LM Studio path gets (the frame on screen,
@@ -19,7 +19,7 @@ import ImageIO
 /// Privacy (ADR-018): `SystemLanguageModel.default` runs **on this Mac**. Apple's Private
 /// Cloud Compute model is deliberately not used here — if it is ever offered, it must be its
 /// own opt-in backend behind a warning, never a fallback.
-@objc(PBOnDeviceDescriber)
+@objc(BlazeOnDeviceDescriber)
 final class OnDeviceDescriber: NSObject {
     /// `nil` when the on-device model can describe images right now; otherwise why not, as
     /// one user-facing sentence. Cheap — the core asks each time a describe starts, so turning

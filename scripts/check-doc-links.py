@@ -8,7 +8,7 @@ import re
 import sys
 from urllib.request import Request, urlopen
 
-SOURCE = Path(__file__).resolve().parents[1] / "crates/pb-app-core/src/documentation.rs"
+SOURCE = Path(__file__).resolve().parents[1] / "crates/blaze-app-core/src/documentation.rs"
 DESTINATION = re.compile(
     r"https://blazeviewer\.app(/docs/(?:[a-z0-9-]+/)*)(?:#([a-z0-9-]+))?"
 )

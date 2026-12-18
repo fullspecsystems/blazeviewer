@@ -1,5 +1,5 @@
 Glyph widths and boxes from Adobe's Core 14 AFM files are compiled into Blaze Viewer's Windows
-PDF text reader (crates/pb-decode/vendor/pdftext). The files' copyright notices, as they state
+PDF text reader (crates/blaze-decode/vendor/pdftext). The files' copyright notices, as they state
 them:
 
   Copyright (c) 1985, 1987, 1988, 1989, 1997 Adobe Systems Incorporated. All Rights Reserved.ITC Zapf Dingbats is a registered trademark of International Typeface Corporation.

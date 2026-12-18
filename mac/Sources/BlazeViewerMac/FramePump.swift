@@ -25,7 +25,7 @@ final class FramePump: NSObject {
     @objc private func fire(_ link: CADisplayLink) {
         MainActor.assumeIsolated {
             guard let model else { return }
-            guard pbTraceEnabled else {
+            guard blazeTraceEnabled else {
                 model.pump()
                 return
             }

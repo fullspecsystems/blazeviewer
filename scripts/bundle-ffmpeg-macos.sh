@@ -7,7 +7,7 @@
 #      each under its soname (the LC_ID_DYLIB basename the app binary loads).
 #   2. Rewrite install names to `@rpath`: each dylib's own id, its inter-lib
 #      dependencies, and every FFmpeg reference in the load commands of whatever loads FFmpeg:
-#      the shared core, Contents/Frameworks/libpb_mac_ffi.dylib (task #172), or under
+#      the shared core, Contents/Frameworks/libblaze_mac_ffi.dylib (task #172), or under
 #      build-swift-host.sh --static-core the app binary itself.
 #   3. Ensure each of them can find Frameworks: the binary an `@executable_path/../Frameworks`
 #      rpath (Package.swift already adds one for Sparkle — this is a guard), the core
@@ -56,7 +56,7 @@ BIN="$APP/Contents/MacOS/$BIN_NAME"
 FRAMEWORKS="$APP/Contents/Frameworks"
 [[ -x "$BIN" ]] || { echo "error: $BIN not found" >&2; exit 1; }
 # The shared core (task #172), when the app was built with it: FFmpeg's real consumer then.
-CORE="$FRAMEWORKS/libpb_mac_ffi.dylib"
+CORE="$FRAMEWORKS/libblaze_mac_ffi.dylib"
 CONSUMERS=("$BIN")
 [[ -f "$CORE" ]] && CONSUMERS+=("$CORE")
 

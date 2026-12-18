@@ -5,14 +5,14 @@ import SwiftUI
 
 /// `PB_TRACE=1` → size/present diagnostics to stderr (dev-only; zero-ish cost when
 /// off). stderr rather than NSLog: it's visible when launching the executable
-/// directly (`.app/Contents/MacOS/PhotoBlaze 2> trace.log`), and cheap enough not
+/// directly (`.app/Contents/MacOS/Blaze Viewer 2> trace.log`), and cheap enough not
 /// to perturb the resize-race timing it exists to observe — NSLog's latency masked
 /// exactly the race we were chasing (2026-07-04).
-let pbTraceEnabled = ProcessInfo.processInfo.environment["PB_TRACE"] != nil
+let blazeTraceEnabled = ProcessInfo.processInfo.environment["PB_TRACE"] != nil
 
 @inline(__always)
-func pbTrace(_ message: @autoclosure () -> String) {
-    guard pbTraceEnabled else { return }
+func blazeTrace(_ message: @autoclosure () -> String) {
+    guard blazeTraceEnabled else { return }
     let t = String(format: "%.3f", ProcessInfo.processInfo.systemUptime)
     FileHandle.standardError.write(Data("PB[\(t)] \(message())\n".utf8))
 }
@@ -268,7 +268,7 @@ final class MetalCanvasNSView: NSView {
         if let host = model?.hostWindow, host !== ownWindow,
             host.isVisible || host.isMiniaturized
         {
-            pbTrace("extra window: closing it, keeping the viewer window")
+            blazeTrace("extra window: closing it, keeping the viewer window")
             DispatchQueue.main.async {
                 ownWindow.close()
                 if host.isMiniaturized { host.deminiaturize(nil) }
@@ -289,7 +289,7 @@ final class MetalCanvasNSView: NSView {
         // frame's letterbox + HUD already resolve `Appearance: System` correctly (#46).
         model?.osThemeChanged(dark: effectiveAppearance.isDarkAppearance)
         lastReported = (pixelSize(at: scale), scale) // attach reports this same geometry
-        pbTrace("attach px=\(Int(lastReported.size.width))x\(Int(lastReported.size.height)) scale=\(scale)")
+        blazeTrace("attach px=\(Int(lastReported.size.width))x\(Int(lastReported.size.height)) scale=\(scale)")
         onAttach?(metalLayer, pixelSize(at: scale), scale)
         // Stand the display-synchronized frame pump up on this view (it tracks the view's
         // display for the refresh rate); the model paces it, we own its lifetime.
@@ -316,7 +316,7 @@ final class MetalCanvasNSView: NSView {
         layer?.contentsScale = scale
         let size = pixelSize(at: scale)
         lastReported = (size, scale)
-        pbTrace("report px=\(Int(size.width))x\(Int(size.height)) scale=\(scale) bounds=\(Int(bounds.width))x\(Int(bounds.height)) onResize=\(onResize != nil)")
+        blazeTrace("report px=\(Int(size.width))x\(Int(size.height)) scale=\(scale) bounds=\(Int(bounds.width))x\(Int(bounds.height)) onResize=\(onResize != nil)")
         onResize?(size, scale)
         syncVideoLayerFrame()
     }

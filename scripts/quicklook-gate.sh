@@ -69,7 +69,7 @@ fetch() {
 
 push() {
 	[[ -d "$APP/Contents/PlugIns/BlazeQuickLook.appex" ]] || { echo "error: no extension in $APP" >&2; exit 1; }
-	if otool -L "$APP/Contents/Frameworks/libpb_mac_ffi.dylib" | grep -q /opt/homebrew; then
+	if otool -L "$APP/Contents/Frameworks/libblaze_mac_ffi.dylib" | grep -q /opt/homebrew; then
 		echo "error: $APP links Homebrew FFmpeg; build it with --bundle-ffmpeg for the VM" >&2
 		exit 1
 	fi

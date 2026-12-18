@@ -1,9 +1,9 @@
 import AppKit
 import Observation
-import PBCatch
+import BlazeCatch
 import PDFKit
-import PbMacFfi
-import PbPDFText
+import BlazeMacFfi
+import BlazePDFText
 
 // The generated binding cannot express Rust's Send. The job owns a detached
 // Arc<dyn ItemSource + Send + Sync> and only the serial worker calls its methods.
@@ -20,7 +20,7 @@ private func readPage(_ input: PdfTextInput, page: Int) -> PageText? {
         let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: bytes.count,
                         deallocator: .custom { [input] _, _ in withExtendedLifetime(input) {} })
         var result: PageText?
-        let error = PBCatchException {
+        let error = BlazeCatchException {
             guard let doc = PDFDocument(data: data) else { return }
             if doc.isLocked {
                 let password = input.pdf_password().toString()

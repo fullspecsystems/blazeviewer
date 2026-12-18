@@ -96,7 +96,7 @@ affordable.
 Two consequences that are easy to get wrong:
 
 - **Decode-to-purpose.** Each rung decodes only what its job needs: a blaze
-  frame needs display-fit pixels (`pb-decode::FitBox`; native scaled decode
+  frame needs display-fit pixels (`blaze-decode::FitBox`; native scaled decode
   like JPEG DCT scaling is the lever, though measured inert for ≤24 MP photos
   on the 7680-wide target — full-decode throughput dominates there); a parked
   1:1 view needs the original. Neither over-decodes for its purpose.
@@ -117,53 +117,53 @@ degrade gracefully; nobody crashes or swaps.
 
 ```
 crates/
-  pb-core     pure nav: playlist, precomputed-random shuffle, prefetch window, ring
+  blaze-core     pure nav: playlist, precomputed-random shuffle, prefetch window, ring
               residency, thumbs — no I/O, no GPU, deterministic, fully unit-testable
-  pb-decode   the refinement ladder (preview → fit → full) behind swappable backends:
+  blaze-decode   the refinement ladder (preview → fit → full) behind swappable backends:
               stills (image / zune / jxl-oxide / resvg / raw / WIC / libheif / dav1d / our DXF,
               and DWG through acadrust into it /
               the user's own OpenSCAD, run headless for `.scad`),
               video + posters + metadata (Media Foundation + FFmpeg demux), subtitle cues
-  pb-source   ItemSource seam ("encoded bytes + name for item i"): FsSource or an
+  blaze-source   ItemSource seam ("encoded bytes + name for item i"): FsSource or an
               archive — ZIP / 7z / tar family / RAR4 / RAR5, lazy random-access vs
               eager-to-RAM per kind; `archive_kind` is the one classifier. RAM-only,
               read-only on the view path
-  pb-encode   the export pipeline (task #89): ExportSource/ExportImage types, `prepare`
+  blaze-encode   the export pipeline (task #89): ExportSource/ExportImage types, `prepare`
               (rotation, HDR→P3 tone-map, colour resolution), the ICC sanitizer behind
               "Strip metadata", and the encoders behind features: PNG, JPEG, TIFF, AVIF
               (rav1e), WebP + JPEG XL + jpegli for JPEG (C libs, `export-codecs`), HEIC (macOS
-              Image I/O). Pure apart from HEIC; pb-decode uses it for types only
-  pb-jpegli   jpegli's encoder (vendored libjxl v0.10.2) + a C++ shim, built with cc against
+              Image I/O). Pure apart from HEIC; blaze-decode uses it for types only
+  blaze-jpegli   jpegli's encoder (vendored libjxl v0.10.2) + a C++ shim, built with cc against
               jxl-sys's Highway so the app links one Highway (task #157; vendor/README.md)
-  pb-mesh     3D models (tasks #151/#153): STL / OBJ / 3MF parsed from bytes into one Z-up
+  blaze-mesh     3D models (tasks #151/#153): STL / OBJ / 3MF parsed from bytes into one Z-up
               mesh, auto-framed, rendered to a still on the CPU (`MeshRasterizer` seam), plus
-              the live view's camera (`LiveView`); pure, no I/O or GPU. pb-decode::model
-              routes models to it by extension; pb-render::mesh draws the live view
-  pb-render   the wgpu presenter: swapchain + resident texture ring, view transforms
+              the live view's camera (`LiveView`); pure, no I/O or GPU. blaze-decode::model
+              routes models to it by extension; blaze-render::mesh draws the live view
+  blaze-render   the wgpu presenter: swapchain + resident texture ring, view transforms
               (fit/fill/1:1, zoom/pan/rotate), staging-ring uploads, GPU Lanczos
               resample, fp16 scRGB color + HDR output, NV12/P010 video planes,
               headless golden-image rendering
-  pb-hud      CPU overlay compositor (panels, toasts, pie, chips; fontdue text +
-              resvg FA icons) — shell-neutral, split from pb-app in NS0
-  pb-ui       the chrome design system: egui tokens + components + light/dark theme.
+  blaze-hud      CPU overlay compositor (panels, toasts, pie, chips; fontdue text +
+              resvg FA icons) — shell-neutral, split from blaze-app in NS0
+  blaze-ui       the chrome design system: egui tokens + components + light/dark theme.
               egui-only, no app deps; powers the dialogs and the gallery example
-  pb-app-core the orchestration core (NS0/ADR-021): AppCore + the engine turning
+  blaze-app-core the orchestration core (NS0/ADR-021): AppCore + the engine turning
               CoreEvents into CoreEffects — decode pool, scan, archive opens,
               settings/keymap/config, slideshow + hold-to-blaze timing, the video
               session, subtitles, poster selection, panels/undo/delete/save-rotation.
               No UI toolkit (winit/egui/wgpu-free); filesystem allowed (config, scan)
-              — the boundary is "no shell," unlike strictly-pure pb-core
-  pb-cli      the clap flag surface as a library (→ LaunchOverrides), shared by every
+              — the boundary is "no shell," unlike strictly-pure blaze-core
+  blaze-cli      the clap flag surface as a library (→ LaunchOverrides), shared by every
               shell; never calls process::exit (FFI-safe)
-  pb-app      the Windows/Linux winit shell binary: event loop, wgpu surface, egui
+  blaze-app      the Windows/Linux winit shell binary: event loop, wgpu surface, egui
               dialogs + overlay, muda menus, WASAPI audio, clipboard, self-update
-  pb-mac-ffi  THE Rust core on macOS, built as a dylib (Contents/Frameworks/
-              libpb_mac_ffi.dylib, task #172) that both the SwiftUI/AppKit host in mac/
+  blaze-mac-ffi  THE Rust core on macOS, built as a dylib (Contents/Frameworks/
+              libblaze_mac_ffi.dylib, task #172) that both the SwiftUI/AppKit host in mac/
               and its Quick Look extension (Contents/PlugIns/BlazeQuickLook.appex) load:
               swift-bridge exposes AppCore to the host (events in via AppCoreHandle,
-              CoreEffects drained on the main actor), a small C ABI (pb_preview_*) the
+              CoreEffects drained on the main actor), a small C ABI (blaze_preview_*) the
               extension. `build-swift-host.sh --static-core` is the old staticlib layout,
-              kept as a revert lever. macOS ships the mac/ host and never links pb-app
+              kept as a revert lever. macOS ships the mac/ host and never links blaze-app
 ```
 
 The crate boundaries *are* the A/B seams. Anything whose "is this faster?" answer
@@ -173,7 +173,7 @@ backend, cache/eviction policy, present mode, upload strategy.
 ### Threading
 - **Event-loop thread (winit):** input, swapchain, draw. Never blocks on I/O or
   decode. On keypress: advance index → rebind resident texture → present.
-- **Decode pool (`pb-app-core::decode_pool`):** a dedicated worker pool with
+- **Decode pool (`blaze-app-core::decode_pool`):** a dedicated worker pool with
   **priorities + cancellation** (not bare rayon — work-stealing reorders prefetch
   and there are no priorities). Pulls jobs from the prefetch scheduler,
   decodes-to-fit, hands off for upload. Non-image work kinds (posters, poster
@@ -190,7 +190,7 @@ backend, cache/eviction policy, present mode, upload strategy.
 
 ## Test-Driven Development (required)
 
-- **Write the test first.** Especially for `pb-core` logic (nav, random walk,
+- **Write the test first.** Especially for `blaze-core` logic (nav, random walk,
   prefetch window, eviction) — it's pure, so there is no excuse.
 - **Coverage target: >80%**, measured with **`cargo-llvm-cov`** (Windows-native;
   tarpaulin is Linux-only). The hard-to-test GPU/present shell is marked
@@ -202,24 +202,24 @@ backend, cache/eviction policy, present mode, upload strategy.
   a tolerance. Run in CI on a software adapter (**WARP**/lavapipe, no GPU required).
 - **Fuzz** the decoders (`cargo-fuzz`) — they parse hostile bytes.
 - Keep logic testable by isolating it from I/O and GPU (the whole point of
-  `pb-core`). If something is hard to test, that's usually a design smell.
+  `blaze-core`). If something is hard to test, that's usually a design smell.
 
 ## Instrumentation & A/B methodology (first-class, not an afterthought)
 
 Wired today (all opt-in, RAM-only, privacy-clean — durations, never paths or
 pixels):
 
-- **Per-stage timing** (`pb-app-core::metrics`, the `--metrics` flag):
+- **Per-stage timing** (`blaze-app-core::metrics`, the `--metrics` flag):
   scan / read / decode / upload / render durations summarized as
   **p50/p95/p99 — never means**.
-- **Episodic latency timers** (`pb-app-core::perf`, gated by `PB_PERF`):
+- **Episodic latency timers** (`blaze-app-core::perf`, gated by `PB_PERF`):
   whole user-visible operations — open → first photo on screen, open → every
   photo cached, a Fit↔1:1 or resize switch → back on screen. These measure
   the Prime Directive directly; add a new episode when a new interaction is
   supposed to feel instant.
 - **A/B at the seams:** `Box<dyn Trait>` at the swap seam (decode backend,
   cache policy, present mode), generics in the hot inner loop, cargo features
-  only for whole-program toggles. `pb-render`'s `ab_report` (an `--ignored`
+  only for whole-program toggles. `blaze-render`'s `ab_report` (an `--ignored`
   test run with `--nocapture`) prints the full A/B/X resample-quality matrix —
   the GPU-Lanczos decision (#110) came from it.
 - **Targeted diag env vars** (`PB_TRACE`, `PB_DOOR_DIAG`, …): cheap stderr
@@ -255,42 +255,42 @@ window. What survived the growth is the philosophy:
   each dismissible.
 - **Keyboard-first, fully remappable** (`keymap.toml`), and every surface —
   menu, toolbar, mouse — dispatches the same `Action` vocabulary
-  (`pb-app-core::action`), so the keymap, menus, and toolbar can't drift
+  (`blaze-app-core::action`), so the keymap, menus, and toolbar can't drift
   apart. The canonical spine: `space`/`backspace` next/prev, `enter` random
   (precomputed shuffle, reversible), `P` play / enter a door, `Esc` quit.
   Bindings are contextual where that reads naturally (arrows pan; over a
   playing video with no horizontal overflow `←`/`→` seek). **`keymap.rs` is
   the source of truth — don't restate the full map here; it drifts.**
 - Image fit to screen, centered, never cropped **by default**
-  (`pb-render::fit_rect`); fill and 1:1 are a keypress away, all prefetched.
+  (`blaze-render::fit_rect`); fill and 1:1 are a keypress away, all prefetched.
 - Hold any nav key to blaze — advance as fast as frames become ready.
 - Key handling tracks **held physical keys** (`Pressed`/`Released`), ignoring
   OS key-repeat events, plus a focus-loss release net (avoids known winit
   repeat/lost key-up bugs).
 
-**Platform scope:** this section and the two below (HUD icons, the `pb-ui`
+**Platform scope:** this section and the two below (HUD icons, the `blaze-ui`
 chrome) describe the **winit shell — Windows and Linux**. They apply to macOS
 almost not at all: the Mac ships a **native SwiftUI/AppKit chrome**
 (`mac/Sources/BlazeViewerMac/` — dialogs, inspector, folder tree, help are
 native views, not egui) held to the "Mac-assed Mac app" bar — see
 *Cross-platform discipline* below. The *behavior* (actions, keymap, session
-logic) is still shared via `pb-app-core`; only the presentation is
+logic) is still shared via `blaze-app-core`; only the presentation is
 per-platform.
 
 ### HUD / toast icons — Font Awesome solid
 
-HUD overlays (the `pb-hud` crate — shell-neutral since NS0) composite text +
+HUD overlays (the `blaze-hud` crate — shell-neutral since NS0) composite text +
 icons into one software RGBA8 pill, drawn as a single quad, rebuilt only on
 change — off the photo hot path. Icons are **Font Awesome `solid`** (the house
 style — duotone was tried and rejected 2026-06-28: muddy at toast size; don't
 reintroduce it without a reason). The add-an-icon workflow lives in
-`crates/pb-hud/CLAUDE.md`.
+`crates/blaze-hud/CLAUDE.md`.
 
 **Licensing:** FA **Pro** assets are licensed to the owner but **not
 redistributable** — fine while the repo is private; any FA Pro glyph baked into
 a *shipped artifact* is a compliance defect (see *Licensing*).
 
-## Chrome design system — the `pb-ui` crate (don't reinvent components)
+## Chrome design system — the `blaze-ui` crate (don't reinvent components)
 
 The viewer hot path is custom wgpu (above). The **chrome** — the tabbed Settings
 window (General / Display / Subtitles / AI / Shortcuts; the Shortcuts tab *is* the
@@ -298,16 +298,16 @@ keymap editor, and edits auto-save live), About, the Confirm / Message / Passwor
 dialogs, the Loading / Scanning progress views (determinate bar + Cancel; a
 Password dialog turns into Loading in place once accepted), and Ask About Image —
 is **egui**, in a second winit window
-(`pb-app/src/dialog.rs`), and it is **component-based on `crates/pb-ui`**. The rule:
-**when you need a button / field / toggle / card / section, reach for the `pb-ui`
+(`blaze-app/src/dialog.rs`), and it is **component-based on `crates/blaze-ui`**. The rule:
+**when you need a button / field / toggle / card / section, reach for the `blaze-ui`
 component — never hand-roll one in a dialog.** That's the whole point of the crate; a
 one-off `egui::Button` in `dialog.rs` is a bug (it will drift in size/color/radius).
 
-`pb-ui` is egui-only (no app deps), so it stays reusable and testable, and it powers
+`blaze-ui` is egui-only (no app deps), so it stays reusable and testable, and it powers
 the **gallery** — the egui equivalent of a Storybook page:
 
 ```sh
-cargo run -p pb-ui --example gallery   # every token + component, Light/Dark/Both
+cargo run -p blaze-ui --example gallery   # every token + component, Light/Dark/Both
 ```
 
 The gallery is dev-only (eframe dev-dependency; never shipped) and is the place to
@@ -323,13 +323,13 @@ rows, toggles, buttons, fields, sliders, tabs, progress), and the semantic
 `lead_row`/`inline` bake alignment so there's no per-call nudging). Section
 headings are Title Case; setting labels stay sentence case. **The full
 token/component/icon inventory + the add-a-component and add-an-icon workflows
-live in `crates/pb-ui/CLAUDE.md`; `lib.rs`/`icon.rs` are the source of truth.**
+live in `crates/blaze-ui/CLAUDE.md`; `lib.rs`/`icon.rs` are the source of truth.**
 
 **Conventions:** primary = accent default action (Save/OK/Unlock); secondary = neutral
 (Cancel); danger = red (Delete). Dialog status icons: Password = `Lock`/`Neutral`,
 Message = `Warning`/`Warning`, Confirm-delete = `Trash`/`Danger`. `dialog.rs` keeps only
 the *scaffold* (the second window + `button_bar` / `dialog_frame` panels) and **composes
-pb-ui atoms** inside it. Theme is locked to the OS-resolved light/dark at open (explicit
+blaze-ui atoms** inside it. Theme is locked to the OS-resolved light/dark at open (explicit
 `ThemePreference`, not `System`, so `apply_style` isn't re-clobbered).
 
 > **Accent (resolved — brand-first):** the accent defaults to the logo orange
@@ -366,12 +366,12 @@ is *involuntary traces of viewing*, not *the user editing their own files*; noth
 is persisted unless the user deliberately invokes the action.
 
 - **Every runtime cache is RAM-only and dropped on exit.** Inventory: the resident
-  GPU texture ring + its `pb-core::ResidentRing` mirror, the decode pool's in-flight
+  GPU texture ring + its `blaze-core::ResidentRing` mirror, the decode pool's in-flight
   buffers + `pending_uploads`, `meta_cache` (per-photo panel data), per-image
   `rotations`, the `failed` set, the transient `toast`, on-demand EXIF reads
   (`Shift+I`), Export mode's preview (the worker's decoded source and encoded preview files,
   and the two aux textures — freed when the mode closes), and the **session archive-password
-  cache** (`AppCore::archive_passwords`) — all in memory, never serialized. `pb-core` is pure (no `std::fs`).
+  cache** (`AppCore::archive_passwords`) — all in memory, never serialized. `blaze-core` is pure (no `std::fs`).
   - The password cache (session-archive-password-cache) auto-tries passwords the user has
     successfully used this session on later encrypted archives, so a same-password folder
     asks once. It holds `SecretString`s — **zeroized on drop, redacted `Debug`, never
@@ -389,7 +389,7 @@ is persisted unless the user deliberately invokes the action.
   are still in beta) it becomes **opt-in behind a warning** like any other
   egress, never a default. Everywhere else the image goes **only to the
   user-configured OpenAI-compatible endpoint URL** (LM Studio / Ollama —
-  `pb-app-core::describe`), only on an explicit command or the opt-in
+  `blaze-app-core::describe`), only on an explicit command or the opt-in
   auto-describe toggle, downscaled + JPEG-re-encoded first (the original
   HEIC/RAW bytes never leave). Results are RAM-only like every other cache,
   and the AI settings tab carries the privacy blurb (a custom endpoint means
@@ -426,11 +426,11 @@ is persisted unless the user deliberately invokes the action.
 on Windows; keep Linux cheap.** In practice:
 
 1. **Cross-platform first.** Behavior — actions, keymap, session logic, timing
-   — lands in the shell-neutral core (`pb-app-core` + the trait seams), never
+   — lands in the shell-neutral core (`blaze-app-core` + the trait seams), never
    in a shell. A feature designed inside one shell is a design bug even if it
    works.
 2. **Idiomatic on the Mac.** macOS is not a port of the winit shell — it's a
-   **native SwiftUI/AppKit host** (`mac/`, over `pb-mac-ffi`) held to John
+   **native SwiftUI/AppKit host** (`mac/`, over `blaze-mac-ffi`) held to John
    Siracusa's **"Mac-assed Mac app"** bar: platform conventions, native
    controls and feel, wherever possible. The house definition + concrete
    checklist is `.taskmaster/docs/macos-native-ui-plan.md` (§ *North star —
@@ -496,7 +496,7 @@ has a licensing problem, check the artifact that actually ships:
 # task #172, so an otool -L of the app executable alone passes vacuously: audit them all.
 hdiutil attach dist/BlazeViewer-*.dmg -nobrowse -readonly -mountpoint /tmp/pb
 scripts/bundle-ffmpeg-macos.sh "/tmp/pb/Blaze Viewer.app" --audit-only             # must pass
-otool -L "/tmp/pb/Blaze Viewer.app/Contents/Frameworks/libpb_mac_ffi.dylib" | grep -i homebrew  # must be EMPTY
+otool -L "/tmp/pb/Blaze Viewer.app/Contents/Frameworks/libblaze_mac_ffi.dylib" | grep -i homebrew  # must be EMPTY
 ls  "/tmp/pb/Blaze Viewer.app/Contents/Frameworks/"                                # the core + bundled LGPL dylibs
 hdiutil detach /tmp/pb
 ```
@@ -518,13 +518,13 @@ signing. (A plain string search for `/opt/homebrew` is the wrong test: the core 
   executable's) FFmpeg load commands at them, and refuses any library whose configure line
   says `--enable-gpl`/`--enable-nonfree`; `release-macos.sh` re-signs them with our
   Developer ID. HEIC on macOS uses **Apple Image I/O** — libheif is deliberately
-  *not* linked here (see `crates/pb-decode/build.rs`), so macOS has no libheif
+  *not* linked here (see `crates/blaze-decode/build.rs`), so macOS has no libheif
   exposure at all.
 - **Linux** — system/AppImage-bundled shared libheif + FFmpeg via `linuxdeploy`;
   dynamic linkage, so LGPL §4 is satisfied by construction.
 - **Windows** — covers **three** LGPL libraries as of task #100: libheif + libde265
   (LGPL-3.0, §4) and **FFmpeg** (LGPL-2.1, §6 — demux/metadata only, but LGPL attaches to
-  *linkage*, not to how much of the library you call). **`pb-decode/build.rs` now links all
+  *linkage*, not to how much of the library you call). **`blaze-decode/build.rs` now links all
   three as DLLs** (the `x64-windows` / `arm64-windows` vcpkg triplets, *not* `-static-md`),
   which is what satisfies the relink obligation — attribution alone never would. Measured
   cost of the switch: **+0.8 MB**. `PB_VCPKG_STATIC=1` forces static linkage but is an A/B
@@ -534,7 +534,7 @@ signing. (A plain string search for `/opt/homebrew` is the wrong test: the core 
   > 0.2.1 packages on both x64 and ARM64** (dumpbin-verified import tables; licenses/ +
   > the written offer ship in the payload). The one remaining item is the
   > `cargo license`/`cargo about` sweep of the Rust dependency tree. Trust
-  > `pb-decode/build.rs` over this paragraph — it was stale once already.
+  > `blaze-decode/build.rs` over this paragraph — it was stale once already.
 
 ### Distribution model
 
@@ -553,18 +553,18 @@ compliance defect regardless of platform.
 
 1. `scripts/build-ffmpeg-macos.sh` — the authoritative configure flags + the *why*
 2. `THIRD-PARTY-NOTICES.md` — the shipped compliance manifest
-3. `crates/pb-decode/build.rs` — per-target linkage (static vs shared, which cfgs)
+3. `crates/blaze-decode/build.rs` — per-target linkage (static vs shared, which cfgs)
 
 If those three disagree with this section, **they win** — and fix this section.
 
 ## The decode & source stack (summary)
 
 The deep detail lives with the code and auto-loads when you work there:
-`crates/pb-decode/CLAUDE.md` (library picks, per-format backends, color/HDR,
-video decode), `crates/pb-source/CLAUDE.md` (archive internals),
-`crates/pb-app-core/CLAUDE.md` (item kinds / doors). The always-relevant map:
+`crates/blaze-decode/CLAUDE.md` (library picks, per-format backends, color/HDR,
+video decode), `crates/blaze-source/CLAUDE.md` (archive internals),
+`crates/blaze-app-core/CLAUDE.md` (item kinds / doors). The always-relevant map:
 
-- **Dispatch** (`pb-decode`): sniff-registry + extension routing behind the
+- **Dispatch** (`blaze-decode`): sniff-registry + extension routing behind the
   `ImageDecoder` seam; every backend funnels through shared
   `finalize`/`finalize_oriented` (orientation + Lanczos decode-to-fit).
   Decoders are wrapped in `catch_panics` — a hostile file becomes a
@@ -595,7 +595,7 @@ video decode), `crates/pb-source/CLAUDE.md` (archive internals),
   sequences (`msf1`, rare — *not* Live Photos) stay a still on Windows; exotic
   ICC → sRGB passthrough. (Animated GIF / APNG /
   WebP / AVIF and Live Photo motion are *not* limits — they play on `P`, see
-  `pb-decode::animation`.) ⚠ On an HDR desktop, GDI capture of the flip swapchain is
+  `blaze-decode::animation`.) ⚠ On an HDR desktop, GDI capture of the flip swapchain is
   all-white — a Windows limit, not a render bug (`offscreen_png` verifies).
 ## Build, test, bench
 
@@ -614,16 +614,16 @@ cargo fmt --all
 **Running the viewer on Windows — use the build script, not a bare `cargo run`.**
 `pwsh scripts/build-windows.ps1 -Run` builds with the **ship feature set**
 (`libheif,dav1d,ffprobe`) and enters the VS Developer shell FFmpeg's bindgen needs.
-A plain `cargo run -p pb-app` omits `ffprobe`, so **FFmpeg isn't linked and every film
+A plain `cargo run -p blaze-app` omits `ffprobe`, so **FFmpeg isn't linked and every film
 with AC-3 / E-AC-3 / DTS audio plays SILENT** (Media Foundation can't decode them —
 `0xC00D36B4`; it is the #1 "no sound" trap). `-NoFfmpeg` drops FFmpeg for a quick
 build (films silent, no Developer shell); `-NoNative` skips every native lib. On
-macOS/Linux a bare `cargo run -p pb-app --features …` is fine — this is a Windows
+macOS/Linux a bare `cargo run -p blaze-app --features …` is fine — this is a Windows
 build-config footgun specifically.
 
 ### Working across two machines (the cross-machine handoff)
 
-The native Mac shell uses `pb-mac-ffi` and `mac/`. Windows and Linux use `pb-app`.
+The native Mac shell uses `blaze-mac-ffi` and `mac/`. Windows and Linux use `blaze-app`.
 Test changes to shared code on both shells. Rowan covers macOS and Ember covers
 Windows. Rowan can also run Windows ARM64 tests in the VM. Use the task plan's
 **Handoff** for routine coordination, including the commit tested on each platform.
@@ -667,8 +667,8 @@ a formality and found it was a **real bug in both shells**, needing a folder slo
 cancel pre-bootstrap — something neither owner nor agent would plausibly hit by hand. It is a
 regression test now. An honest "I could not check this" is worth more than a confident green.
 
-**⚠ The trap that has actually bitten (2026-07-20):** `pb-app` builds `AppCore` as a **struct
-literal** while `pb-mac-ffi` goes through `AppCore::new_host`. So **adding a field to
+**⚠ The trap that has actually bitten (2026-07-20):** `blaze-app` builds `AppCore` as a **struct
+literal** while `blaze-mac-ffi` goes through `AppCore::new_host`. So **adding a field to
 `AppCore` breaks the winit build and not the Mac one** — and a Mac session gets no warning.
 Adding shared state is exactly the case where the cross-check below is not optional.
 
@@ -677,12 +677,12 @@ tree:
 
 ```sh
 # From the Mac, for the winit shell (needs the temporary Cargo.toml edits, then revert them):
-cargo clippy -p pb-app --all-targets --target x86_64-pc-windows-msvc -- -D warnings
-# ureq must be default-features = false PLUS features = ["json"], or pb-app-core
-# fails on `send_json` before pb-app is even reached.
+cargo clippy -p blaze-app --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+# ureq must be default-features = false PLUS features = ["json"], or blaze-app-core
+# fails on `send_json` before blaze-app is even reached.
 ```
 
-There is no equivalent from Windows: `pb-mac-ffi` is `#![cfg(target_os = "macos")]`, so on a
+There is no equivalent from Windows: `blaze-mac-ffi` is `#![cfg(target_os = "macos")]`, so on a
 non-Mac it compiles to an **empty staticlib** and a syntax error in it produces *zero*
 errors. Windows sessions must therefore treat every mac-shell edit as unverifiable and leave
 it to the Mac — not attempt it blind.
@@ -699,7 +699,7 @@ it to the Mac — not attempt it blind.
   `app_core_impl.rs` reached 22k lines: task #126 created three new modules and
   *still* added ~1,170 lines to it, because the logic had a home and the
   `impl AppCore` methods didn't.
-- **Test first.** New `pb-core` logic without a failing-then-passing test is not
+- **Test first.** New `blaze-core` logic without a failing-then-passing test is not
   done.
 - **No per-frame heap allocations on the hot path.** Pre-allocate pools; reuse.
 - **Never block the event loop.** Decode and I/O are always off-thread.
@@ -728,7 +728,7 @@ isn't localized yet; strings are inline literals in each shell.
 
 Internal prose keeps the Canadian convention: code comments, doc comments, plans, commit
 messages, and the developer docs under `docs/` and `.taskmaster/`. Strings the code matches on
-are not copy either: pb-decode's `"cancelled"` decode-error tag is checked with
+are not copy either: blaze-decode's `"cancelled"` decode-error tag is checked with
 `ends_with("cancelled")`, so never respell it. Test messages don't matter.
 
 House style for in-app copy: plain words that say what the thing does, no em-dashes, Title Case

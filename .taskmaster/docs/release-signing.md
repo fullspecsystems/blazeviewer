@@ -89,7 +89,7 @@ Repo → **Settings → Secrets and variables → Actions → Secrets**:
 1. **Unsigned dry run** — Actions → **release** → **Run workflow**
    (`workflow_dispatch`). Confirms the build + WiX + MSI path end to end; download
    the `photoblaze-msi` artifact (it logs an "UNSIGNED" warning).
-2. **Signed tagged release** — make sure `crates/pb-app/Cargo.toml` `version`
+2. **Signed tagged release** — make sure `crates/blaze-app/Cargo.toml` `version`
    equals the tag, then:
    ```sh
    git tag v0.1.0

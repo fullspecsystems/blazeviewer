@@ -1,5 +1,5 @@
-// The Rust core's preview ABI (crates/pb-mac-ffi/include/pb_preview.h), linked at launch from the
-// container app's Contents/Frameworks/libpb_mac_ffi.dylib. Never dlopen it: after launch the App
+// The Rust core's preview ABI (crates/blaze-mac-ffi/include/blaze_preview.h), linked at launch from the
+// container app's Contents/Frameworks/libblaze_mac_ffi.dylib. Never dlopen it: after launch the App
 // Sandbox blocks reading the app bundle outside this .appex wherever the app lives somewhere the
 // sandbox can't read, such as ~/Applications (measured on macOS 27.2, plan § Handoff).
 import CoreGraphics
@@ -9,23 +9,23 @@ import os
 
 let log = Logger(subsystem: "ca.fullspec.BlazeViewer.QuickLook", category: "preview")
 
-/// A preview that failed, as a core result code (`PB_PREVIEW_*`) and nothing else. Apart from
+/// A preview that failed, as a core result code (`BLAZE_PREVIEW_*`) and nothing else. Apart from
 /// cancellation, it is the only error that leaves the extension (`PreviewProvider`): Foundation's
 /// file errors carry the file's path, and Quick Look may log what it is handed.
 struct PreviewFailure: Error, CustomStringConvertible {
     let code: Int32
     var description: String { "preview failed (\(code))" }
 
-    static let unsupported = PreviewFailure(code: Int32(PB_PREVIEW_UNSUPPORTED))
-    static let tooLarge = PreviewFailure(code: Int32(PB_PREVIEW_TOO_LARGE))
-    static let unreadable = PreviewFailure(code: Int32(PB_PREVIEW_UNREADABLE))
+    static let unsupported = PreviewFailure(code: Int32(BLAZE_PREVIEW_UNSUPPORTED))
+    static let tooLarge = PreviewFailure(code: Int32(BLAZE_PREVIEW_TOO_LARGE))
+    static let unreadable = PreviewFailure(code: Int32(BLAZE_PREVIEW_UNREADABLE))
 }
 
 /// One rendered preview, owning the Rust allocation until CoreGraphics lets go of it.
 final class OwnedPreview: @unchecked Sendable {
     let handle: OpaquePointer
     init(_ handle: OpaquePointer) { self.handle = handle }
-    deinit { pb_preview_free(handle) }
+    deinit { blaze_preview_free(handle) }
 }
 
 /// Set when a request's task is cancelled; the worker reads it before it starts, after it reads
@@ -55,7 +55,7 @@ enum Core {
             dup2(devnull, STDERR_FILENO)
             close(devnull)
         }
-        pb_preview_init()
+        blaze_preview_init()
     }()
 
     /// Render `url` as `format` on the worker, from its bytes or from its path.
@@ -66,13 +66,13 @@ enum Core {
             let code: Int32
             if byPath {
                 code = url.withUnsafeFileSystemRepresentation { path in
-                    pb_preview_render_file(format, path, maxWidth, maxHeight, &out)
+                    blaze_preview_render_file(format, path, maxWidth, maxHeight, &out)
                 }
             } else {
                 let data = try read(url, atMost: maxInputBytes)
                 if flag.isSet { throw CancellationError() }
                 code = data.withUnsafeBytes { raw in
-                    pb_preview_render(format, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, maxWidth, maxHeight, &out)
+                    blaze_preview_render(format, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, maxWidth, maxHeight, &out)
                 }
             }
             let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
@@ -80,7 +80,7 @@ enum Core {
             // subsystem (the privacy gate does, in its VM). A persisted line per preview would
             // be a dated record of viewing, which Blaze never keeps.
             log.debug("format \(format, privacy: .public): render \(ms, format: .fixed(precision: 1), privacy: .public) ms, code \(code, privacy: .public)")
-            guard code == Int32(PB_PREVIEW_OK), let handle = out else { throw PreviewFailure(code: code) }
+            guard code == Int32(BLAZE_PREVIEW_OK), let handle = out else { throw PreviewFailure(code: code) }
             let owned = OwnedPreview(handle)
             if flag.isSet { throw CancellationError() }  // `owned` frees the pixels
             return owned
@@ -92,8 +92,8 @@ enum Core {
     static func videoFacts(_ url: URL) async throws -> String {
         try await onWorker { _ in
             url.withUnsafeFileSystemRepresentation { path -> String in
-                guard let text = pb_preview_video_facts(path) else { return "" }
-                defer { pb_preview_text_free(text) }
+                guard let text = blaze_preview_video_facts(path) else { return "" }
+                defer { blaze_preview_text_free(text) }
                 return String(cString: text)
             }
         }
@@ -135,15 +135,15 @@ enum Core {
     /// CoreGraphics releases it, however late Quick Look draws.
     private static func makeImage(_ owned: OwnedPreview) throws -> CGImage {
         var len = 0
-        guard let px = pb_preview_pixels(owned.handle, &len) else { throw PreviewFailure(code: Int32(PB_PREVIEW_UNREADABLE)) }
-        let w = Int(pb_preview_width(owned.handle)), h = Int(pb_preview_height(owned.handle))
+        guard let px = blaze_preview_pixels(owned.handle, &len) else { throw PreviewFailure(code: Int32(BLAZE_PREVIEW_UNREADABLE)) }
+        let w = Int(blaze_preview_width(owned.handle)), h = Int(blaze_preview_height(owned.handle))
         let info = Unmanaged.passRetained(owned).toOpaque()
         guard let provider = CGDataProvider(dataInfo: info, data: px, size: len, releaseData: { info, _, _ in
             if let info { Unmanaged<OwnedPreview>.fromOpaque(info).release() }
         }) else {
             // No provider took the retain, so give it back here.
             Unmanaged<OwnedPreview>.fromOpaque(info).release()
-            throw PreviewFailure(code: Int32(PB_PREVIEW_UNREADABLE))
+            throw PreviewFailure(code: Int32(BLAZE_PREVIEW_UNREADABLE))
         }
         // From here the provider owns the retain: if the image fails, dropping the provider
         // releases it, exactly once.
@@ -153,7 +153,7 @@ enum Core {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else {
-            throw PreviewFailure(code: Int32(PB_PREVIEW_UNREADABLE))
+            throw PreviewFailure(code: Int32(BLAZE_PREVIEW_UNREADABLE))
         }
         return image
     }

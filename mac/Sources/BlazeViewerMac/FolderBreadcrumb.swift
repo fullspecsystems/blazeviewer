@@ -15,11 +15,11 @@
 // expensive case — see `isInteractive`).
 
 import AppKit
-import PbBreadcrumb
+import BlazeBreadcrumb
 import SwiftUI
 
 // `Crumb` + `FolderBreadcrumbModel` (the pure path→crumbs derivation and the boundary rule) live
-// in the FFI-free `PbBreadcrumb` package so they `swift test` in isolation; the fitting/measurement
+// in the FFI-free `BlazeBreadcrumb` package so they `swift test` in isolation; the fitting/measurement
 // and presentation below stay here because they need AppKit text metrics + SwiftUI.
 
 /// The breadcrumb strip: an optional leading overflow menu (the ancestors that don't fit) + the

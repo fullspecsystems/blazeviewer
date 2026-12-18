@@ -26,7 +26,7 @@ real wall is **decode throughput**, and the architecture exists to hide it:
    DCT scaling 1/2, 1/4, 1/8), often cutting decode several-fold. A major lever
    in general — but **measured inert on this 7680-wide display for ≤24 MP photos**
    (decode-spike: 0/200 triggered scaling), where full-decode throughput dominates
-   instead. Encoded in `pb-decode::FitBox`.
+   instead. Encoded in `blaze-decode::FitBox`.
 2. **Preview-first, then refine.** Show the embedded thumbnail/preview (EXIF,
    HEIC, RAW) instantly, swap in the scaled full decode when ready. Makes fast
    scrubbing feel instant even when full decode lags.
@@ -46,24 +46,24 @@ fallback," not "infinite fps."
 
 ```
 crates/
-  pb-core    pure nav / precomputed-random / prefetch / cache-residency
+  blaze-core    pure nav / precomputed-random / prefetch / cache-residency
              — no I/O, no GPU, deterministic, 100% unit-testable
-  pb-decode  decode abstraction (decode-to-fit + preview-first) + swappable backends
-  pb-source  ItemSource seam: "encoded bytes + name for item i" over a filesystem
+  blaze-decode  decode abstraction (decode-to-fit + preview-first) + swappable backends
+  blaze-source  ItemSource seam: "encoded bytes + name for item i" over a filesystem
              listing (FsSource), a ZIP (ZipSource), or a 7z (SevenZSource) — RAM-only,
              read-only on the view path; archive viewing lives here
-  pb-render  fit-to-screen geometry now; wgpu presenter (swapchain, ring, draw) later
-  pb-ui      the chrome design system: egui tokens + components (cards, toggle,
+  blaze-render  fit-to-screen geometry now; wgpu presenter (swapchain, ring, draw) later
+  blaze-ui      the chrome design system: egui tokens + components (cards, toggle,
              buttons, text fields) + a Windows-tracking light/dark theme. egui-only,
              no app deps; powers the dialogs and the standalone component gallery
-  pb-app-core platform-neutral orchestration model (NS0/ADR-021): the action vocabulary,
-             the PbKey key model + keymap, slideshow + hold-to-blaze timing, the shared
+  blaze-app-core platform-neutral orchestration model (NS0/ADR-021): the action vocabulary,
+             the BlazeKey key model + keymap, slideshow + hold-to-blaze timing, the shared
              config dir, and the CoreEvent/CoreEffect/MenuState/Modifiers/KeyResolution
              contract. toml-only — no winit/egui/GPU — so the macOS SwiftUI shell and the
              winit shell can drive the same core. The winit App re-exports its modules.
-  pb-app     the winit shell binary: event loop, decode thread pool, egui dialogs, wiring
-             over pb-app-core (still holds most orchestration until the NS0 AppCore-struct
-             inversion; the shell-neutral seams already live in pb-app-core)
+  blaze-app     the winit shell binary: event loop, decode thread pool, egui dialogs, wiring
+             over blaze-app-core (still holds most orchestration until the NS0 AppCore-struct
+             inversion; the shell-neutral seams already live in blaze-app-core)
 ```
 
 The crate boundaries *are* the A/B seams. Anything whose "is this faster?" answer
@@ -84,7 +84,7 @@ backend, cache/eviction policy, present mode, upload strategy.
 
 ## Test-Driven Development (required)
 
-- **Write the test first.** Especially for `pb-core` logic (nav, random walk,
+- **Write the test first.** Especially for `blaze-core` logic (nav, random walk,
   prefetch window, eviction) — it's pure, so there is no excuse.
 - **Coverage target: >80%**, measured with **`cargo-llvm-cov`** (Windows-native;
   tarpaulin is Linux-only). The hard-to-test GPU/present shell is marked
@@ -96,7 +96,7 @@ backend, cache/eviction policy, present mode, upload strategy.
   a tolerance. Run in CI on a software adapter (**WARP**/lavapipe, no GPU required).
 - **Fuzz** the decoders (`cargo-fuzz`) — they parse hostile bytes.
 - Keep logic testable by isolating it from I/O and GPU (the whole point of
-  `pb-core`). If something is hard to test, that's usually a design smell.
+  `blaze-core`). If something is hard to test, that's usually a design smell.
 
 ## Instrumentation & A/B methodology (first-class, not an afterthought)
 
@@ -121,7 +121,7 @@ backend, cache/eviction policy, present mode, upload strategy.
 
 - Borderless, chrome-less window; borderless-fullscreen at native res (enables
   DXGI Independent Flip for lowest latency).
-- Image fit to screen, centered, **never cropped** (`pb-render::fit_rect`).
+- Image fit to screen, centered, **never cropped** (`blaze-render::fit_rect`).
 - Keymap:
   - `space` / `→` — next photo
   - `backspace` / `←` — previous photo
@@ -139,7 +139,7 @@ one software RGBA8 pill, drawn as a single alpha-blended quad — rebuilt only o
 change, never per frame (off the photo hot path). Icons are **Font Awesome `solid`**
 SVGs (the house style): a single `currentColor` path tinted white, with the text's
 black-outline pass for legibility. They're vendored into the repo and rasterized via
-the same `resvg`/`usvg`/`tiny-skia` stack `pb-decode` uses (`icon::rasterize`).
+the same `resvg`/`usvg`/`tiny-skia` stack `blaze-decode` uses (`icon::rasterize`).
 
 > **Style decision (2026-06-28, owner):** we tried `duotone` first but switched to
 > **solid** — "boring but reliable and effective." Duotone's 40%-opacity secondary
@@ -150,9 +150,9 @@ the same `resvg`/`usvg`/`tiny-skia` stack `pb-decode` uses (`icon::rasterize`).
 1. Find it in the local FA library:
    `D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\solid\<name>.svg`
    (`ls svgs/solid | grep <kw>` to search; always the `solid` weight).
-2. Copy it **verbatim** into `crates/pb-app/icons/<name>.svg`.
+2. Copy it **verbatim** into `crates/blaze-app/icons/<name>.svg`.
 3. Add `pub const <NAME>: &str = include_str!("../icons/<name>.svg");` to
-   `icon::assets` (`crates/pb-app/src/icon.rs`).
+   `icon::assets` (`crates/blaze-app/src/icon.rs`).
 4. Show it: `show_toast_icon(msg, Some(icon::assets::<NAME>), ..)` for icon+text, or
    `show_toast_icon("", Some(..), ..)` for an icon-only square pill (e.g. rotate).
 
@@ -162,27 +162,27 @@ git-ignore `icons/` and load from the local FA path at build, or swap to the fre
 solid set (most of these icons, including the ones used here, are in FA Free).
 (Privacy task #2 is unaffected — the SVGs are compile-time assets, not a viewing trace.)
 
-## Chrome design system — the `pb-ui` crate (don't reinvent components)
+## Chrome design system — the `blaze-ui` crate (don't reinvent components)
 
 The viewer hot path is custom wgpu (above). The **chrome** — Settings, About, and
 the Confirm / Message / Password dialogs — is **egui**, in a second winit window
-(`pb-app/src/dialog.rs`), and it is **component-based on `crates/pb-ui`**. The rule:
-**when you need a button / field / toggle / card / section, reach for the `pb-ui`
+(`blaze-app/src/dialog.rs`), and it is **component-based on `crates/blaze-ui`**. The rule:
+**when you need a button / field / toggle / card / section, reach for the `blaze-ui`
 component — never hand-roll one in a dialog.** That's the whole point of the crate; a
 one-off `egui::Button` in `dialog.rs` is a bug (it will drift in size/color/radius).
 
-`pb-ui` is egui-only (no app deps), so it stays reusable and testable, and it powers
+`blaze-ui` is egui-only (no app deps), so it stays reusable and testable, and it powers
 the **gallery** — the egui equivalent of a Storybook page:
 
 ```sh
-cargo run -p pb-ui --example gallery   # every token + component, Light/Dark/Both
+cargo run -p blaze-ui --example gallery   # every token + component, Light/Dark/Both
 ```
 
 The gallery is dev-only (eframe dev-dependency; never shipped) and is the place to
 **preview and A/B the system** — including light vs dark side by side, which a real
 single-theme dialog can't show.
 
-**What's there (`pb-ui/src/lib.rs`):**
+**What's there (`blaze-ui/src/lib.rs`):**
 - **Tokens:** `SPACE_1..6` (4px scale), `GAP` (**the** standard gap — between rows, between
   cards, and the dialog button gap/inset; one knob), `RADIUS_CONTROL`/`RADIUS_CARD`,
   `CONTROL_H` (32px — set once, kills "every control a different size"), `FIELD_MARGIN`,
@@ -200,7 +200,7 @@ single-theme dialog can't show.
   / description 12.5), `primary_button` / `secondary_button` / `danger_button`,
   `text_field`, `slider` (stable-width value box + solid-accent fill — no jitter),
   `icon_sized`. Section headings are Title Case; setting labels stay sentence case.
-- **Icons (`pb-ui/src/icon.rs`):** Font Awesome SVGs **vendored per family**
+- **Icons (`blaze-ui/src/icon.rs`):** Font Awesome SVGs **vendored per family**
   (`icons/<family>/<name>.svg`), rasterized to a **white square sprite** and **tinted at
   draw time** — one texture serves every tone and theme (cached in the egui ctx). A
   semantic `Icon` enum (`Lock`, `Warning`, `Trash`, …) names *meaning* not glyph; `Tone`
@@ -210,26 +210,26 @@ single-theme dialog can't show.
   **no per-call nudging or top-clipping** (the old pain). The square render is our own
   `fa-fw` — FA glyphs aren't all square (lock is 384×512), so we center every glyph in a
   square box. **Switch families** by flipping `icon::ACTIVE_FAMILY` (vendor that family
-  first). The HUD toasts keep their own CPU-composite rasterizer (`pb-app/src/icon.rs`);
-  only the egui chrome uses `pb-ui::icon`.
+  first). The HUD toasts keep their own CPU-composite rasterizer (`blaze-app/src/icon.rs`);
+  only the egui chrome uses `blaze-ui::icon`.
 
 **Conventions:** primary = accent default action (Save/OK/Unlock); secondary = neutral
 (Cancel); danger = red (Delete). Dialog status icons: Password = `Lock`/`Neutral`,
 Message = `Warning`/`Warning`, Confirm-delete = `Trash`/`Danger`. `dialog.rs` keeps only
 the *scaffold* (the second window + `button_bar` / `dialog_frame` panels) and **composes
-pb-ui atoms** inside it. Theme is locked to the OS-resolved light/dark at open (explicit
+blaze-ui atoms** inside it. Theme is locked to the OS-resolved light/dark at open (explicit
 `ThemePreference`, not `System`, so `apply_style` isn't re-clobbered).
 
-**To add a component:** put it in `pb-ui` (drive it from tokens/`Palette`, take a
+**To add a component:** put it in `blaze-ui` (drive it from tokens/`Palette`, take a
 `&mut egui::Ui`, return the `Response`), add it to the gallery `catalog`, then use it.
-Don't add UI primitives to `pb-app`. **To add an icon:** copy the glyph for each vendored
+Don't add UI primitives to `blaze-app`. **To add an icon:** copy the glyph for each vendored
 family from the FA library (`D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\<family>\`) into
-`pb-ui/icons/<family>/`, add a variant to `icon::Icon` + a `glyph!` arm, show it in the
+`blaze-ui/icons/<family>/`, add a variant to `icon::Icon` + a `glyph!` arm, show it in the
 gallery's Icons row.
 
 > **Provisional (2026-06-28):** the theme currently leans *native-Windows*
 > (Segoe UI + an OS-ish accent). An *own-brand* identity (a tuned palette + Inter,
-> Rerun-`re_ui` style) is on the table; it's a one-file token+font swap in `pb-ui`.
+> Rerun-`re_ui` style) is on the table; it's a one-file token+font swap in `blaze-ui`.
 > Accent colors are explicitly flagged for a later revisit.
 
 ## Privacy guarantee (no record of viewed photos) — tasks.json #2
@@ -250,10 +250,10 @@ is *involuntary traces of viewing*, not *the user editing their own files*; noth
 is persisted unless the user deliberately invokes the action.
 
 - **Every runtime cache is RAM-only and dropped on exit.** Inventory: the resident
-  GPU texture ring + its `pb-core::ResidentRing` mirror, the decode pool's in-flight
+  GPU texture ring + its `blaze-core::ResidentRing` mirror, the decode pool's in-flight
   buffers + `pending_uploads`, `meta_cache` (per-photo panel data), per-image
   `rotations`, the `failed` set, the transient `toast`, and on-demand EXIF reads
-  (`Shift+I`) — all in memory, never serialized. `pb-core` is pure (no `std::fs`).
+  (`Shift+I`) — all in memory, never serialized. `blaze-core` is pure (no `std::fs`).
 - **On-disk I/O is read-only on every view/cache hot path.** The only files
   Blaze Viewer opens *while viewing* are the photos themselves, and only to *read*:
   directory scan (`read_dir`), decode (`fs::read`), and the panel's
@@ -325,7 +325,7 @@ JPEG ≫ WebP > JXL(C) ≫ everything else. Prioritize the scaled-decode path wh
 it pays.
 
 ### What's actually wired (2026-06-27) — deviations from the provisional table
-Multi-codec dispatch is implemented in `pb-decode` behind the `ImageDecoder` seam
+Multi-codec dispatch is implemented in `blaze-decode` behind the `ImageDecoder` seam
 (`decode_bytes` sniff-registry + extension routing for the ambiguous ones). The
 pragmatic crate choices differ from the table above and are the current baseline:
 - **`image` crate** (one dep, `default-features` curated) covers PNG/GIF/BMP/TIFF/
@@ -360,23 +360,23 @@ pragmatic crate choices differ from the table above and are the current baseline
 - **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
   `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.
 - **Color management + wide-gamut + HDR output are wired** (tasks.json #11). Three layers:
-  1. **In-shader ICC CMS.** `pb_decode::color` parses the source profile (`moxcms`) to a
+  1. **In-shader ICC CMS.** `blaze_decode::color` parses the source profile (`moxcms`) to a
      3×3 (source primaries → BT.709) + a 7-param TRC, carried on `DecodedImage::color`.
      Read per backend: JPEG APP2 (zune `icc_profile`), PNG/TIFF/WebP (`image` `icc_profile`),
      JXL `rendered_icc`, and — because the Windows HEIF decoder returns **no** WIC color
      contexts — the ISOBMFF `colr` box parsed directly (`prof`/`rICC` ICC or `nclx` CICP) in
      `wic.rs`. sRGB / ~2.2-gamma-sRGB-primaries → passthrough. Fixes oversaturated P3 HEICs.
-  2. **fp16 scRGB render path.** `pb-render` renders to an `Rgba16Float` scRGB-linear
+  2. **fp16 scRGB render path.** `blaze-render` renders to an `Rgba16Float` scRGB-linear
      intermediate (no gamut clamp), then a present pass → the surface: SDR 8-bit gets an
      extended-Reinhard tone-map (per-image `peak`) + sRGB-encode; HDR fp16 copies straight.
   3. **Wide-gamut + HDR output (pure wgpu, no native D3D12).** A DXGI **fp16 flip swapchain
-     is always scRGB**, so `pb_render::display::primary_hdr()` (DXGI `GetDesc1`) detects an
+     is always scRGB**, so `blaze_render::display::primary_hdr()` (DXGI `GetDesc1`) detects an
      HDR desktop and configures an `Rgba16Float` surface. HDR AVIF/HEIC (PQ/HLG) decode to
      fp16 scene-linear via WIC `128bppRGBAFloat` (`PixelFormat::Rgba16F`); brightness is baked
      in the scene pass (SDR×SDR-white-scale, HDR×1.0 absolute). P3 shows wider and HDR gets
      real headroom on a capable panel.
-- **Archive viewing (ZIP + 7z)** (tasks.json #30) is wired in the new `pb-source` crate
-  behind the `ItemSource` seam, decoded via `pb_decode::decode_named_bytes` (bytes +
+- **Archive viewing (ZIP + 7z)** (tasks.json #30) is wired in the new `blaze-source` crate
+  behind the `ItemSource` seam, decoded via `blaze_decode::decode_named_bytes` (bytes +
   extension hint). ZIP = lazy per-entry (handle pool for parallel reads); 7z = **eager
   decode-to-RAM** (solid archives have no cheap random access), opened **off-thread** with
   a RAM **pre-flight that predict-and-refuses** archives that won't fit (a real OOM aborts
@@ -389,7 +389,7 @@ pragmatic crate choices differ from the table above and are the current baseline
   clamped to SDR; CMYK JPEG mis-colored; multipage TIFF shows page 1 only; single-file HEIC image
   sequences (`msf1`, rare — *not* Live Photos, which are a HEIC + `.mov` pair and play everywhere)
   stay a still on Windows (dav1d is AV1-only). *Not* limits: animated GIF / APNG /
-  WebP / AVIF and Live Photo motion all play on `P` (`pb-decode::animation`). LUT/CLUT & gray/CMYK ICC profiles → sRGB passthrough (the `lcms2`-behind-a-
+  WebP / AVIF and Live Photo motion all play on `P` (`blaze-decode::animation`). LUT/CLUT & gray/CMYK ICC profiles → sRGB passthrough (the `lcms2`-behind-a-
   flag escalation). SDR-white level is a 200-nit default (real value via DisplayConfig = TODO).
   ⚠ On an **HDR desktop**, GDI screen capture of the flip swapchain returns all-white — a
   Windows limit, not a render bug (use the `offscreen_png` example to verify rendering).
@@ -404,7 +404,7 @@ cargo test                 # unit + property + golden tests
 cargo llvm-cov --workspace # coverage (target >80%)
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all
-cargo run -p pb-app        # the viewer (scaffold today)
+cargo run -p blaze-app        # the viewer (scaffold today)
 cargo bench                # criterion microbenchmarks over the corpus
 ```
 
@@ -414,7 +414,7 @@ cargo bench                # criterion microbenchmarks over the corpus
   Fetch before starting and before pushing. Read the task plan's **Handoff** for
   current ownership and record the commit tested, results and remaining checks by
   platform. See [the cross-machine handoff](CLAUDE.md#working-across-two-machines-the-cross-machine-handoff).
-- **Test first.** New `pb-core` logic without a failing-then-passing test is not
+- **Test first.** New `blaze-core` logic without a failing-then-passing test is not
   done.
 - **No per-frame heap allocations on the hot path.** Pre-allocate pools; reuse.
 - **Never block the event loop.** Decode and I/O are always off-thread.
@@ -440,7 +440,7 @@ publishes a single GitHub Release with both attached. The step-by-step + signing
 
 1. **Roll the `CHANGELOG.md`.** Move `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>`,
    leave a fresh empty `[Unreleased]`, and update the compare links at the bottom. The crate
-   version (`crates/pb-app/Cargo.toml`) must match the tag's numeric core — the workflow fails
+   version (`crates/blaze-app/Cargo.toml`) must match the tag's numeric core — the workflow fails
    the build if they disagree (a `-beta.N` suffix lives only on the tag).
 2. **Tag + push:** `git tag -a v<version> -m "…" && git push origin v<version>`.
 3. **Synthesize real release notes — the notes ARE the CHANGELOG.** The `release` job sets the

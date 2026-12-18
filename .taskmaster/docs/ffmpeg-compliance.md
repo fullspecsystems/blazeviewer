@@ -151,8 +151,8 @@ History: Windows first linked FFmpeg (task #100) and libheif/libde265 **statical
 (`*-windows-static-md`), which does not get this for free; a static link needs object files or
 another relink path. Task #77 chose DLL linkage for all three. `PB_VCPKG_STATIC=1` still forces
 libheif/dav1d back to static for A/B measurement only (such a build must never ship). FFmpeg
-stays a DLL even then: `ffmpeg-sys-next` picks its own triplet, and pb-decode deliberately does
-not enable its `static` feature (see `crates/pb-decode/build.rs`).
+stays a DLL even then: `ffmpeg-sys-next` picks its own triplet, and blaze-decode deliberately does
+not enable its `static` feature (see `crates/blaze-decode/build.rs`).
 
 ## Patent note (separate from copyright license)
 

@@ -1,7 +1,7 @@
 import AVFoundation
 import AppKit
-import PbMacFfi
-import PbSeek
+import BlazeMacFfi
+import BlazeSeek
 
 /// The native macOS video player (task 79.9). On macOS the whole media pipeline is
 /// `AVPlayer` + `AVPlayerLayer` — system decode, color, HDR, audio, timing, buffering,
@@ -133,7 +133,7 @@ final class NativeVideoPlayer {
                 self.revealed = true
                 let readyAt = CMTimeGetSeconds(self.player.currentTime())
                 let action = OpenStartPolicy.action(startSecs: self.startSecs, readyAt: readyAt)
-                pbTrace("native video \(self.sessionId): first frame ready at "
+                blazeTrace("native video \(self.sessionId): first frame ready at "
                     + String(format: "%.3f", readyAt) + " startSecs=\(self.startSecs) -> \(action)")
                 // Any seek happens FIRST, with reveal + play on its completion, so the layer
                 // shows the right frame — the wgpu poster holds until then, so there's no
@@ -179,7 +179,7 @@ final class NativeVideoPlayer {
                     self.reportOpened()
                 case .failed:
                     let msg = item.error?.localizedDescription ?? "Video playback failed"
-                    pbTrace("native video \(self.sessionId): FAILED \(msg)")
+                    blazeTrace("native video \(self.sessionId): FAILED \(msg)")
                     self.model?.nativeVideoFailed(
                         self.sessionId, error: msg,
                         recoverable: Self.isFallbackEligible(item.error))
@@ -194,7 +194,7 @@ final class NativeVideoPlayer {
             [weak self] player, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                pbTrace("native video \(self.sessionId): timeControl=\(player.timeControlStatus.rawValue) "
+                blazeTrace("native video \(self.sessionId): timeControl=\(player.timeControlStatus.rawValue) "
                     + "at=\(String(format: "%.3f", CMTimeGetSeconds(player.currentTime()))) revealed=\(self.revealed)")
                 guard self.revealed else { return }
                 self.model?.nativeVideoStateChanged(self.sessionId, state: stateCode(player))
@@ -208,7 +208,7 @@ final class NativeVideoPlayer {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.ended = true
-                pbTrace("native video \(self.sessionId): EOS — parking last frame")
+                blazeTrace("native video \(self.sessionId): EOS — parking last frame")
                 self.model?.nativeVideoEnded(self.sessionId)
             }
         }
@@ -221,7 +221,7 @@ final class NativeVideoPlayer {
             MainActor.assumeIsolated { self?.publishProgress() }
         }
         let src = resourceLoader == nil ? "file" : "archive-bytes"
-        pbTrace("native video \(sessionId): opening (\(src)) muted=\(muted) startSecs=\(startSecs) "
+        blazeTrace("native video \(sessionId): opening (\(src)) muted=\(muted) startSecs=\(startSecs) "
             + "itemAt=\(String(format: "%.3f", CMTimeGetSeconds(item.currentTime())))")
     }
 
@@ -231,7 +231,7 @@ final class NativeVideoPlayer {
         layer.isHidden = false
         canvas?.revealVideoLayer()
         player.play()
-        pbTrace("native video \(sessionId): revealed + playing from "
+        blazeTrace("native video \(sessionId): revealed + playing from "
             + String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))
     }
 
@@ -241,7 +241,7 @@ final class NativeVideoPlayer {
         let total = dur.isNumeric ? max(0, CMTimeGetSeconds(dur)) : 0
         let pos = max(0, CMTimeGetSeconds(player.currentTime()))
         if Self.playheadDiag {
-            pbTrace("native video \(sessionId): playhead=\(String(format: "%.3f", pos)) "
+            blazeTrace("native video \(sessionId): playhead=\(String(format: "%.3f", pos)) "
                 + "status=\(player.timeControlStatus.rawValue) rate=\(player.rate)")
         }
         model?.updateVideoProgress(
@@ -254,7 +254,7 @@ final class NativeVideoPlayer {
     /// Seek to `fraction` (0…1) of the duration — the info-line scrubber. Precise enough
     /// for scrubbing; AVPlayer coalesces a rapid series (a new seek supersedes a pending).
     func seek(toFraction fraction: Double) {
-        pbTrace("native video \(sessionId): seek(toFraction: \(fraction)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
+        blazeTrace("native video \(sessionId): seek(toFraction: \(fraction)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
         let dur = item.duration
         guard dur.isNumeric, CMTimeGetSeconds(dur) > 0 else { return }
         ended = false
@@ -272,7 +272,7 @@ final class NativeVideoPlayer {
     /// `finished == false`) is told apart from a clean landing, keeping the proxy's
     /// in-flight bookkeeping honest. A small tolerance keeps rapid held seeks responsive.
     func seek(byMilliseconds deltaMs: Int64, generation: UInt64) {
-        pbTrace("native video \(sessionId): seek(byMilliseconds: \(deltaMs)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
+        blazeTrace("native video \(sessionId): seek(byMilliseconds: \(deltaMs)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
         let dur = item.duration
         guard dur.isNumeric else { return }
         let total = CMTimeGetSeconds(dur)
@@ -296,7 +296,7 @@ final class NativeVideoPlayer {
     /// Frame-step one frame (`,`/`.`). Stepping is scrubbing, not playback: pause first (the
     /// `AVPlayerItem` steps only while paused), then no-op when the item can't step that way.
     func step(forward: Bool) {
-        pbTrace("native video \(sessionId): step(forward: \(forward)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
+        blazeTrace("native video \(sessionId): step(forward: \(forward)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
         if player.timeControlStatus != .paused { player.pause() }
         ended = false
         guard forward ? item.canStepForward : item.canStepBackward else { return }
@@ -325,7 +325,7 @@ final class NativeVideoPlayer {
     }
 
     /// An option's identity as bytes, in the **same binary-plist encoding** the catalog
-    /// stored (`option_identity` in pb-decode). Comparing these is how a row is matched to a
+    /// stored (`option_identity` in blaze-decode). Comparing these is how a row is matched to a
     /// live option without trusting an ordinal — the phase-0 spike proved the round-trip.
     ///
     /// ⚠ **`propertyList()` is a METHOD, not a property.** Writing `option.propertyList`
@@ -343,8 +343,8 @@ final class NativeVideoPlayer {
         } catch {
             // Never silently: a nil identity disables audio selection on this whole route,
             // and nil-compares-equal-to-nil made the last failure look like a match. If this
-            // ever fires, the locator contract with pb-decode's `option_identity` has broken.
-            pbTrace("audio: option identity failed to serialize (#99): \(error)")
+            // ever fires, the locator contract with blaze-decode's `option_identity` has broken.
+            blazeTrace("audio: option identity failed to serialize (#99): \(error)")
             return nil
         }
     }
@@ -381,7 +381,7 @@ final class NativeVideoPlayer {
     /// item with no reader rebuild, no format to re-describe, and no re-seek — AVPlayer
     /// re-primes internally and owns the clock throughout.
     func selectAudioTrack(row: Int) {
-        pbTrace("native video \(sessionId): selectAudioTrack(row: \(row)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
+        blazeTrace("native video \(sessionId): selectAudioTrack(row: \(row)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
         guard let model else { return }
         guard let group = audibleGroup,
             let plist = model.audioRowAvPlist(row),
@@ -531,7 +531,7 @@ final class NativeVideoPlayer {
             self.endObs = nil
         }
         canvas?.detachVideoLayer()
-        pbTrace("native video \(sessionId): stopped + torn down")
+        blazeTrace("native video \(sessionId): stopped + torn down")
     }
 
     deinit {

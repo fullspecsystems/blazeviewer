@@ -4,7 +4,7 @@ _How to verify the "browse before the scan finishes" work by hand. Covers everyt
 shipped in the streaming track (commits `edd8f71` → `fcfa3f9`). Pair with
 `streaming-playlist-plan.md` for the design._
 
-The automated suite already covers the pure logic (`cargo test` — 135 pb-app + 76 pb-core,
+The automated suite already covers the pure logic (`cargo test` — 135 blaze-app + 76 blaze-core,
 incl. the order guarantee, the anti-thrash prefetch invariant, and the no-trace privacy
 test). This runbook is for the things only a human at the window can confirm: that photos
 appear before the scan finishes, the chip/dialog/cancel behave, and nothing regresses.
@@ -15,11 +15,11 @@ appear before the scan finishes, the chip/dialog/cancel behave, and nothing regr
 
 ```sh
 # Fast feedback (logic):
-cargo test -p pb-core -p pb-app
+cargo test -p blaze-core -p blaze-app
 
 # Run the viewer (release = realistic decode/scan speed):
-cargo run --release -p pb-app -- <path-to-folder>
-cargo run --release -p pb-app                       # bare launch (Press O to open)
+cargo run --release -p blaze-app -- <path-to-folder>
+cargo run --release -p blaze-app                       # bare launch (Press O to open)
 ```
 
 ### Make test folders
@@ -31,13 +31,13 @@ notice — a few thousand images, or a deep tree.
 # A) A normal flat folder (fast scan) — any folder of photos, e.g. ~/Pictures if shallow.
 
 # B) A BIG flat folder (thousands of files) — to see the count climb on a flat scan.
-mkdir -p /tmp/pb-big && cd /tmp/pb-big
+mkdir -p /tmp/blaze-big && cd /tmp/blaze-big
 # Copy one real photo many times (fast; same bytes decode fine):
 for i in $(seq -w 1 5000); do cp ~/Pictures/some-photo.jpg "img_$i.jpg"; done
 
 # C) A DEEP recursive tree (root has a few photos, lots more in subfolders) — the
 #    headline case: first photo from the root appears instantly, the rest stream.
-mkdir -p /tmp/pb-deep && cd /tmp/pb-deep
+mkdir -p /tmp/blaze-deep && cd /tmp/blaze-deep
 for d in $(seq 1 50); do mkdir -p "sub$d"; for i in $(seq -w 1 200); do cp ~/Pictures/some-photo.jpg "sub$d/p_$i.jpg"; done; done
 cp ~/Pictures/some-photo.jpg ./root_aaa.jpg   # a couple of photos in the root itself
 ```
@@ -50,7 +50,7 @@ cp ~/Pictures/some-photo.jpg ./root_aaa.jpg   # a couple of photos in the root i
 ## 1. The headline: browse before the scan finishes
 
 **Recursive tree (folder C), opened at runtime:**
-1. Launch the viewer (`cargo run --release -p pb-app`), press **Shift+O**, pick `/tmp/pb-deep`.
+1. Launch the viewer (`cargo run --release -p blaze-app`), press **Shift+O**, pick `/tmp/blaze-deep`.
    - ✅ A photo appears **almost immediately** (the root's first image) — you do NOT wait for
      all 50 subfolders to be walked.
    - ✅ The window title and the top-right **status card** show a count that **climbs** (`7`,
@@ -62,7 +62,7 @@ cp ~/Pictures/some-photo.jpg ./root_aaa.jpg   # a couple of photos in the root i
 3. Let it finish.
    - ✅ The card disappears when the scan completes; the title shows the final `X / 10002`.
 
-**Flat folder (folder B):** open `/tmp/pb-big`.
+**Flat folder (folder B):** open `/tmp/blaze-big`.
    - ✅ Same behavior, single flat readdir — first photo fast, count climbs to `5000`.
 
 **Normal folder (folder A):** open a small/typical folder.
@@ -72,15 +72,15 @@ cp ~/Pictures/some-photo.jpg ./root_aaa.jpg   # a couple of photos in the root i
 
 ## 2. Every entry point streams (not just the runtime picker)
 
-1. **Startup launch (CLI / double-click):** `cargo run --release -p pb-app -- /tmp/pb-deep`.
+1. **Startup launch (CLI / double-click):** `cargo run --release -p blaze-app -- /tmp/blaze-deep`.
    - ✅ The **window appears immediately** (it does not hang on a black/absent window while the
      tree is walked), then the first photo streams in. (Before this work, the window didn't
      show until the whole scan finished.)
    - ✅ Console prints `PhotoBlaze: scanning folder…` (not a final count up front).
-2. **macOS double-click / file association:** in Finder, drag `/tmp/pb-deep` onto the built
+2. **macOS double-click / file association:** in Finder, drag `/tmp/blaze-deep` onto the built
    app (or set PhotoBlaze as a folder handler) — same instant-window behavior.
-3. **`Ctrl+R` (recursive toggle):** open `/tmp/pb-deep` **non-recursively** first
-   (`cargo run --release -p pb-app -- --no-recursive /tmp/pb-deep` → only `root_aaa.jpg`),
+3. **`Ctrl+R` (recursive toggle):** open `/tmp/blaze-deep` **non-recursively** first
+   (`cargo run --release -p blaze-app -- --no-recursive /tmp/blaze-deep` → only `root_aaa.jpg`),
    then press **Ctrl+R**.
    - ✅ Toast "Recursive folders: on"; the subfolders **stream in** behind the current photo
      (the count climbs); the photo you were on stays put.
@@ -213,7 +213,7 @@ The streaming scan is still read-only. The automated test
 ## 11. Snapshot cost sanity (optional)
 
 ```sh
-cargo run --release -p pb-source --example fssource_bench
+cargo run --release -p blaze-source --example fssource_bench
 ```
 - ✅ Prints clone + `FsSource::new` timings at 10k / 100k / 1M paths. Even 1M should be tens of
   ms (paid off the event loop, on the scan worker). Confirms the per-batch snapshot is cheap;
@@ -234,7 +234,7 @@ cargo run --release -p pb-source --example fssource_bench
 - [ ] Normal small folder: instant, no card/dialog flash.
 - [ ] Archives (.7z): progress-bar dialog unchanged.
 - [ ] Order of a known folder is unchanged.
-- [ ] `cargo test -p pb-core -p pb-app` green; `cargo clippy --all-targets -- -D warnings` clean.
+- [ ] `cargo test -p blaze-core -p blaze-app` green; `cargo clippy --all-targets -- -D warnings` clean.
 
 ---
 

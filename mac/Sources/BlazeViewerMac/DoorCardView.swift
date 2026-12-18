@@ -15,7 +15,7 @@
 // sibling of Help and the Inspector rather than a lookalike that drifts.
 
 import AppKit
-import PbMacFfi
+import BlazeMacFfi
 import SwiftUI
 
 struct DoorCardView: View {
