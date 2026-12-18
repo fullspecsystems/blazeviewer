@@ -1794,12 +1794,43 @@
             "status": "review"
           }
         ]
+      },
+      {
+        "id": 188,
+        "title": "Isolate Linux PDF rendering from the viewer",
+        "description": "PDFium runs in the viewer under one process-wide lock. A page discovered during prefetch can block other PDFs or exhaust memory before the user reaches it. Bitmap limits bound output only. The existing Windows and Linux helper isolates text extraction only. See the 0.8.1 review in .taskmaster/docs/pdf-plan.md.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Measure and bound work per PDF",
+            "description": "Use the existing renderer seam to compare the current path with a restartable, time- and memory-limited worker for open, geometry, thumbnails, page rendering and zoom tiles. Keep page bytes and passwords in memory. No network, disk scratch or blocking waits on the event loop, including cancellation and teardown.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Prove recovery and measure the cost",
+            "description": "Inject a stalled worker, abnormal exit and allocation failure during prefetch. Check cancellation, child cleanup, ordinary photo navigation and the next valid PDF. Compare p50/p95/p99, peak memory and keypress-to-photon on the same text, scan, vector and forms corpus for Linux x64 and ARM64. Retest passwords, annotations, rotated tiles, archives and no-trace guarantees.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 189,
+        "title": "Keep batched mouse presses on panels from reaching the canvas",
+        "description": "Ember saw a move and press delivered before the next egui frame on Windows. Clicking a path bar could clear PDF selection or start a pan underneath. Reproduce on Windows and Linux with a move and press in one frame. Compare last_pointer with the existing touch_over_panel geometry as well as egui consumption. Test the path bar, toolbar, open menus, empty canvas, drags across panel boundaries and releases outside the panel at different display scales.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-18T17:25:56.000Z",
-      "taskCount": 56,
+      "lastModified": "2026-12-18T18:54:24.000Z",
+      "taskCount": 58,
       "completedCount": 5,
       "tags": [
         "master"

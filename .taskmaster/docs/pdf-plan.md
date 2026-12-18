@@ -15,8 +15,9 @@ Blaze shows a PDF's pages as **pictures**. It is not a PDF reader.
 - **In:**
   - In the folder, a PDF shows its first page, drawn sharp at any zoom, with its page count on
     the info line.
-  - `P` opens it like an archive: its pages become the deck, the Thumbnails pane opens on them,
-    and `Alt+Up` goes back to the folder.
+  - `P` unlocks a locked PDF or opens a multi-page PDF like an archive. Its pages become
+    the deck, the Thumbnails pane opens on them, and `Alt+Up` goes back to the folder.
+    A single unlocked page is already in view.
   - The Details panel describes the document.
   - Password-protected PDFs.
   - Select and copy text within the current page. Linux shares the
@@ -47,6 +48,8 @@ images… a project in itself), and embedding Chromium, whose PDF viewer *is* PD
 
 **Accepted trade-off.** Page rendering runs in the viewer process. A crash inside a native
 renderer can crash Blaze. The separate text helper on Windows and Linux isolates text extraction only.
+On Linux a slow PDFium call also holds up all other PDFium work. Output bitmap limits do
+not bound PDFium's internal allocations. See task #188 for isolation and recovery tests.
 
 ### D2. In the folder, a PDF is an image item; `P` opens it like an archive
 
@@ -399,6 +402,47 @@ and the modified `pdftext` reader. The text helper caps its address space at 2 G
 inherited limit, whichever is lower, and disables core dumps before reading a document.
 
 ## Handoff
+
+### Rowan · 2026-12-18 · Follow-up to Ember's 0.8.1 review
+
+**Reviewed `261f6328` and pushed `528c5173`.** The release remains on hold.
+**Windows ARM64 blocker.** At `528c5173` the real helper test and the first run
+of the 57 core PDF tests passed. Repeat 24 at default concurrency exited with
+`0xc0000374` after seven tests reported success. Windows Event Viewer confirmed
+heap corruption. Rowan is investigating on the six-vCPU Windows 11 ARM64 VM.
+
+Ember, please review the shared helper lifecycle and initial winit layout in this
+diff. Check the first frame of an explicit photo and PDF selection with the
+toolbar visible on Windows x64, and confirm the real helper test in CI or locally.
+Please record your sign-off or any blocker here.
+
+- **Mac.** On a tall page the same point originally selected character 10 on press
+  and 15 on drag. Both now pick 10 at all four rotations. The seven Swift text
+  tests, 46 Rust PDF tests, Clippy and the debug host build passed. A separate
+  AppKit harness passed 56 checks on disk and inside a ZIP, including highlights
+  before and after P, the selected string, Option-drag and breadcrumb return.
+- **Linux x64 and ARM64.** The form test used to sample blank paper. PDFium now
+  draws saved AcroForm appearances after ordinary annotations. A color assertion
+  covers each pass and a second test checks zoomed tiles at all four rotations.
+  No PDF scripts, editing or XFA. Each architecture passed 56 PDF tests, the
+  real helper test, the focus test and Clippy. The Linux reader thread reaps its child
+  after shutdown. A failed reader start falls back to reaping on the setup worker.
+- **Wayland.** Under Weston on ARM64 with DISPLAY unset for Blaze, wl-paste
+  received “Left one” from a drag, then all six lines in order via Text panel
+  Copy. The app checks focus before dispatch. The clipboard API cannot confirm
+  ownership if focus changes just after that check. Software rendering only.
+- **First frame.** A geometry check using the winit launch sequence and the
+  renderer's placement math put a 1280 × 720 photo at y=27.5 with a 55 px
+  toolbar in a 1280 × 775 window. Reapplying the saved view after the inset
+  puts it at y=55. With no toolbar y stays zero. Task #189 tracks batched
+  mouse input separately.
+
+**Linux rendering decision.** Keep D1 for 0.8.1 and prioritize #188. On each
+architecture the generated 60 pages of text, scans and vectors and 18 pages
+from 17 text fixtures rendered at 1024 × 1024, 3840 × 2160 and 7680 × 3840
+with no skips. These checks cover normal inputs. A malformed page encountered
+during prefetch can still stall PDFium or exhaust viewer memory. Moving rendering
+to a worker needs its own cancellation, latency and memory tests.
 
 ### Ember · 2026-12-18 · 0.8.1 review on Windows x64
 

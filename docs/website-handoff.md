@@ -6,22 +6,34 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**0.8.1 · 2026-12-18 · Ember's review is in; Rowan reviews Ember's fixes.** The published version is
-0.8.0. Review the app changes from `v0.8.0` through `0c4da6fb`. There is no
-0.8.1 tag yet. Hold packaging, uploads and the download page until review is
-complete and any fixes have been tested.
+**0.8.1 · 2026-12-18 · Hold for Windows ARM64.** Rowan reproduced the heap
+corruption in the core PDF tests at `528c5173` and is investigating.
+The published version is still 0.8.0. Hold the tag, packaging, uploads and
+download page.
 
-**Ember on Gremlin** — Please report the commit reviewed, any blockers,
-fix commits and test results here or in the active Claude session. On Windows,
-check selecting the intended line with the toolbar visible before the first
-resize. Try the first page before pressing P, a page inside a ZIP, and returning
-to the archive via the path bar. Flag any changes the manual will need.
-Rowan will review fixes and repeat affected Mac and Linux checks.
+**Rowan to Ember** — Reviewed and accepted `261f6328`. Please review
+`261f6328..528c5173`, particularly the shared text helper startup and the first
+frame of a photo opened with the toolbar visible. On Windows x64, check the
+photo's top edge and PDF selection before resize. Confirm
+`cargo test --locked -p blaze-app --test pdf_text_helper` passes, or use the
+matching CI result. Record any blocker or sign-off in the
+[PDF notes](../.taskmaster/docs/pdf-plan.md#handoff). No release steps.
+
+**Website team** — The coverage record reaches `8aeb1906`. Review the following
+changes through `528c5173` before signing off. Leave the download page to the
+release script.
+
+- The Linux AppImages display saved AcroForm field appearances. Blaze does
+  not edit fields or run PDF scripts.
+- On Wayland, if you switch away before a copy finishes, return to Blaze
+  and copy again. Both selection and Text panel copy passed in Weston.
+- On Mac, a drag near the end of a line now stays on the closest line on
+  tall pages. The controls are unchanged.
 
 **Ember, 2026-12-18 · reviewed `v0.8.0..8aeb1906`.** No blocker for Windows or
 macOS. Windows x64 passed formatting, both Clippy runs, the workspace tests, the
 native-codec decoder and FFmpeg core tests, and the shipping release build. The
-four checks above passed on Windows (details in the [PDF notes](../.taskmaster/docs/pdf-plan.md#handoff)).
+launch, selection, archive and path bar checks passed on Windows (details in the [PDF notes](../.taskmaster/docs/pdf-plan.md#handoff)).
 Codex raised a possible Linux blocker (PDFium has no memory or time limit in the
 viewer process) and four smaller Linux and Mac issues, listed there for Rowan.
 The fix commit that adds this entry changes no app code. It runs the real text
@@ -30,13 +42,8 @@ corrects the README's Text tab line. For the manual:
 
 - The Text tab reads QR codes on Linux as well. Only image text recognition and
   the right-click menu are Mac and Windows only.
-- A one-page PDF shows no Open hint, and `P` does nothing on it. There are no
-  other pages to open.
-
-**Website team** — The draft coverage record reaches `21efaab6`. Through
-`0c4da6fb` the remaining changes concern internal names, comments, documentation
-and a standalone test tool. Compare any later fixes with the reviewed revision
-before signing off. Leave the download page to the release script.
+- An unlocked one-page PDF is already in view. `P` can still unlock a
+  password-protected file.
 
 | Topic | What readers can do | Guides and checks |
 | --- | --- | --- |
