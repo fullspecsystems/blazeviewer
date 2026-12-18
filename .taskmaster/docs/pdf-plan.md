@@ -414,8 +414,10 @@ of XFA support. Password-protected forms unlock while the password is available.
 
 Mac regression checks cover the stamp, a text widget with a saved appearance,
 a value-only field and cropped zoom tiles at 0°, 90°, 180° and 270°.
-The debug Swift host built and signed successfully. A real-world comparison
-of the original form on Windows and Mac would still be useful.
+The debug Swift host built and signed successfully. In a second check, the
+verified 0.8.0 DMG showed an empty field in a real hybrid XFA form and the
+new host displayed the saved value. OCR of that field matched Poppler.
+No copy of the form or its contents belongs in the test corpus.
 
 ### Rowan · 2026-12-18 · Windows ARM64 first PDF draw
 
