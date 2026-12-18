@@ -22,6 +22,7 @@ patch: 100,000 mutations of 38 seeds, no panics (upstream: 2 in 20,000).
 ## Run
 
 ```sh
+mkdir -p fixtures
 python gen_fixtures.py fixtures          # the hand-written Helvetica PDFs
 # The embedded-font PDFs (ligatures, Arabic, Hebrew, CJK, combining marks, CSS columns) are
 # printed by Chrome from html/*.html with a throwaway profile, and not committed (they embed
