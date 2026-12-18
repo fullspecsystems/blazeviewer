@@ -736,6 +736,12 @@ section headings, sentence-case setting labels. Write the same string in both sh
 show the same thing (the Export hint lives in `ExportPanel.swift`, `panels_ui.rs` and
 `export_panel.rs`).
 
+## Website and documentation
+
+For changes to user-facing behavior, update [the website handoff](docs/website-handoff.md)
+with platform differences and affected guides. Before a release, compare it with
+the site team's review in `../blazeviewer-site/docs/documentation/coverage.md`.
+
 ## Cutting a release
 
 All three platforms build + sign **locally** (hosted CI is billed money; the

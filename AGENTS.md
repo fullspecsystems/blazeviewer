@@ -430,6 +430,12 @@ cargo bench                # criterion microbenchmarks over the corpus
   On release, the `[Unreleased]` block moves under the new version's heading + date
   and a fresh empty `[Unreleased]` is left at the top.
 
+## Website and documentation
+
+For changes to user-facing behavior, update [the website handoff](docs/website-handoff.md)
+with platform differences and affected guides. Before a release, compare it with
+the site team's review in `../blazeviewer-site/docs/documentation/coverage.md`.
+
 ## Cutting a release
 
 Releases are tag-driven: push a `v*` tag from a green `main` and
