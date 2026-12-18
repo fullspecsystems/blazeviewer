@@ -28,8 +28,6 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
-- On Windows and Linux, dragging across PDF text selects the line under the pointer
-  even when the toolbar is visible at launch.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter
   to select text. Option-drag still pans, even over text.

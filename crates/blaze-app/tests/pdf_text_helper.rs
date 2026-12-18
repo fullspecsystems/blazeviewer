@@ -1,5 +1,7 @@
-//! Exercise the real winit executable without a display or settings directory.
-#![cfg(all(target_os = "linux", feature = "linux-pdf"))]
+//! Exercise the real winit executable's PDF text helper (`--pdf-text-helper`), with no display
+//! or settings directory: the child the app starts, in its Job Object on Windows and under its
+//! address-space limit on Linux. Unit tests read in-process, so this is the one run of the child.
+#![cfg(any(windows, all(target_os = "linux", feature = "linux-pdf")))]
 
 use blaze_decode::pdf::{
     text::TextError,
@@ -8,7 +10,7 @@ use blaze_decode::pdf::{
 use std::sync::{atomic::AtomicBool, Arc};
 
 #[test]
-fn linux_helper_reads_text_and_reports_copy_restrictions() {
+fn the_helper_reads_text_and_reports_copy_restrictions() {
     let mut helper = Helper::new(
         env!("CARGO_BIN_EXE_blazeviewer").into(),
         vec!["--pdf-text-helper".into()],

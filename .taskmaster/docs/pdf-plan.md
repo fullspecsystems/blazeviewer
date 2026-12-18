@@ -400,6 +400,80 @@ inherited limit, whichever is lower, and disables core dumps before reading a do
 
 ## Handoff
 
+### Ember · 2026-12-18 · 0.8.1 review on Windows x64
+
+**Reviewed `v0.8.0..8aeb1906`.** No blocker for Windows or macOS. Codex (Astra 6.3,
+xhigh) reviewed the commits no second reader had seen: `ab2f1353`, `34723720`,
+`c91d32e5`, `77da3f4c` and `1901a4d6`. Read-only. Its findings are under *For Rowan*.
+
+**Verified on Gremlin at `0c4da6fb`** (`8aeb1906` adds only docs). Formatting, workspace
+Clippy and Clippy with `libheif,dav1d,ffprobe` were clean. The workspace tests passed:
+app-core 1,331, decoder 471, renderer 86, app 109 and UI 23. With native codecs, 559
+decoder tests passed, and with FFmpeg, 1,334 core tests. The release build with the
+shipping features plus `export-codecs` ran its panel and path bar shots.
+
+**The `0xc0000374` heap corruption isn't reproduced on x64.** The 57 core PDF tests
+passed 560 times at default concurrency, and all 1,334 core tests passed 40 times. Its cause on ARM64
+is still unknown.
+
+**Rowan's Windows checks passed.** Setup: a debug build, scratch `APPDATA`, toolbar
+on, 125% scale. Mouse messages went straight to the window, so the real pointer never
+moved, and `PB_TEXT_DIAG` reported each press.
+- *Toolbar visible on a fresh launch, before any resize:* at the first press, the core
+  placed the page at y 55, height 720 in a 1280 × 775 client. That is just below the
+  55 px toolbar, where the renderer fits it. Presses on "Left one", "Left two" and
+  "Left three" of `two-columns.pdf` hit characters 0, 9 and 18.
+- *First page before `P`, then pages 1 and 2 after `P`* of a two-page copy: the same hits.
+- *Inside a ZIP:* the entry's first page in the archive deck, then both pages after `P`:
+  the same hits.
+- *Path bar back to the archive:* clicking the `docs` crumb on page 2 returned to the
+  archive deck on the PDF. Space then moved to the next entry.
+- Not checked: the copied text, because the test left the clipboard alone. Also `Alt+Up`,
+  because posted modifiers don't register. GDI and `PrintWindow` captures are blank on
+  this HDR desktop, so there are no screenshots.
+
+**Fixes in the commit that adds this entry.** No app code changed.
+- `crates/blaze-app/tests/linux_pdf.rs` is now `pdf_text_helper.rs` and runs on Windows
+  too. It is the only test that starts the real `--pdf-text-helper` child, which on
+  Windows means the Job Object path. It passed on Windows. Run it on Linux with
+  `cargo test -p blaze-app --features linux-pdf --test pdf_text_helper`.
+- CHANGELOG: removed the Fixed line about selecting with the toolbar visible at launch.
+  Selection is new in this release on Windows and Linux, so no user had that bug.
+- README: the Text tab recognizes text in images on Mac and Windows, not only Mac. It
+  reads QR codes everywhere, because `rqrr` is pure Rust.
+
+**For Rowan (Codex findings in Linux and Mac code).**
+- *Possible Linux blocker:* PDFium parses pages in the viewer process under one global
+  lock, with no deadline or memory cap (`pdfium.rs` 86, 139, 163). Prefetching a
+  pathological PDF could stall every other PDF render or exhaust memory. D1 accepts the
+  same in-process risk for the system renderers on Windows and Mac. Codex suggests
+  checking the existing corpus through the Linux renderer before shipping.
+- *Linux:* `FPDF_ANNOT` doesn't draw form widgets, so filled form values can be missing
+  (`pdfium.rs` 178–183). The fixture at `tests.rs` 421–424 prints its sample but
+  doesn't assert it.
+- *Linux:* the Wayland copy path always shows the success toast, but `smithay-clipboard`
+  drops the write once the seat has lost focus (`main.rs` 3495–3497).
+- *Mac:* the press measures distance on screen, but the drag endpoint compares page
+  coordinates without the aspect ratio, so the first drag movement can jump lines on a
+  tall page (`PageText.swift` 66–68 and 84–86, `PDFTextInteraction.swift` 135). The
+  Windows and Linux reader is unaffected: `TextLayer::nearest` scales by aspect.
+- *Linux:* if spawning the reader or reaper thread fails, the helper child is never
+  reaped (`text_helper.rs` 509–515 and 576–588).
+- *Nit, older than this release:* the renderer builds its first quad before the inset
+  is set, so a launch on an explicit photo can briefly draw under the toolbar.
+
+**Found, left for later.** In the winit shell, a mouse press stays off the canvas only
+when egui says it consumed it, and egui answers from the previous frame's layout. When a
+move and a press arrive in the same frame, the press reaches the panel and the page
+beneath it. That happened with the posted clicks and might happen with RDP batching. The
+page then clears its selection or starts a pan. Touch already decides with geometry
+(`touch_over_panel`), and the mouse could do the same from `last_pointer`. The impact is
+low, so input routing stays unchanged for this release.
+
+**Cross-platform debt.** Run the renamed helper test on Linux.
+
+**Claimed.** Nothing. Ember holds no release step until Rowan reviews this.
+
 ### Rowan · 2026-12-18 · Linux AppImage (#180.6)
 
 **Code in `34723720`.** Tested before commit on top of `ab2f1353`. The local x86_64
