@@ -301,6 +301,7 @@ impl Gallery {
                 label,
                 icon: Icon::Folder,
                 opens,
+                id: egui::Id::new(label),
             };
             let folders = [
                 folder("D:", false),
@@ -316,24 +317,34 @@ impl Gallery {
                     label: "set.zip",
                     icon: Icon::Archive,
                     opens: true,
+                    id: egui::Id::new("set.zip"),
                 },
                 folder("docs", true),
                 Step {
                     label: "A rather long report name, 2024 edition.pdf",
                     icon: Icon::File,
                     opens: false,
+                    id: egui::Id::new("report"),
                 },
             ];
-            for (width, steps, keep) in [
+            for (n, (width, steps, keep)) in [
                 (420.0, &folders[..], false),
                 (220.0, &folders[..], false),
                 (260.0, &document[..], true),
-            ] {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 6.0, p.card);
-                if let Some(i) = breadcrumb(ui, p, rect.shrink2(egui::vec2(6.0, 0.0)), steps, keep)
-                {
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                // Each bar its own ids: the same path shown twice mustn't share its widgets.
+                let opened = ui
+                    .push_id(n, |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 6.0, p.card);
+                        breadcrumb(ui, p, rect.shrink2(egui::vec2(6.0, 0.0)), steps, keep)
+                    })
+                    .inner;
+                if let Some(i) = opened {
                     self.crumb = steps[i].label.to_owned();
                 }
                 ui.add_space(pb_ui::SPACE_2);

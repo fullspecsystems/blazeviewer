@@ -36,8 +36,11 @@ pub struct Budget {
 /// What a read spent, and why it stopped if it did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Spent {
-    /// Bytes charged.
+    /// Bytes charged and not given back when the read ended (what it still held, plus what it made
+    /// and dropped without a refund: the meter errs high).
     pub bytes: u64,
+    /// The most bytes charged at once during the read: what the budget was tested against.
+    pub peak: u64,
     /// Steps charged.
     pub work: u64,
     /// Why the read stopped, if it did.
@@ -48,6 +51,7 @@ struct Meter {
     bytes: u64,
     work: u64,
     spent_bytes: u64,
+    peak_bytes: u64,
     spent_work: u64,
     deadline: Option<Instant>,
     cancel: Option<Arc<AtomicBool>>,
@@ -78,6 +82,7 @@ impl Meter {
         self.bytes -= bytes;
         self.work -= work;
         self.spent_bytes += bytes;
+        self.peak_bytes = self.peak_bytes.max(self.spent_bytes);
         self.spent_work += work;
         true
     }
@@ -131,6 +136,12 @@ pub(crate) fn refund(bytes: u64) {
     });
 }
 
+/// The bytes charged and not yet given back on this thread's meter: measured before and after
+/// making something, the difference is what to give back when it goes. 0 with no meter.
+pub(crate) fn held() -> u64 {
+    METER.with(|m| m.borrow().as_ref().map_or(0, |m| m.spent_bytes))
+}
+
 /// [`charge`] for a count of items of `size` bytes each, saturating.
 #[track_caller]
 pub(crate) fn charge_items(count: usize, size: u64) -> bool {
@@ -178,6 +189,7 @@ pub fn metered<T>(budget: Budget, read: impl FnOnce() -> T) -> (T, Spent) {
             bytes: budget.bytes,
             work: budget.work,
             spent_bytes: 0,
+            peak_bytes: 0,
             spent_work: 0,
             deadline: budget.time.map(|t| Instant::now() + t),
             cancel: budget.cancel,
@@ -188,8 +200,12 @@ pub fn metered<T>(budget: Budget, read: impl FnOnce() -> T) -> (T, Spent) {
     });
     let uninstall = Uninstall(install);
     let value = read();
-    let spent =
-        METER.with(|m| m.borrow().as_ref().map(|m| Spent { bytes: m.spent_bytes, work: m.spent_work, stop: m.stop }).unwrap_or_default());
+    let spent = METER.with(|m| {
+        m.borrow()
+            .as_ref()
+            .map(|m| Spent { bytes: m.spent_bytes, peak: m.peak_bytes, work: m.spent_work, stop: m.stop })
+            .unwrap_or_default()
+    });
     drop(uninstall);
     (value, spent)
 }
@@ -225,8 +241,29 @@ mod tests {
         let budget = Budget { bytes: 100, work: 10, ..Budget::default() };
         let ((a, b, c), spent) = metered(budget, || (charge(60, 1), charge(60, 1), charge(1, 1)));
         assert!(a && !b && !c);
-        assert_eq!(spent, Spent { bytes: 60, work: 1, stop: Some(Stop::Budget) });
+        assert_eq!(spent, Spent { bytes: 60, peak: 60, work: 1, stop: Some(Stop::Budget) });
         assert!(charge(u64::MAX, u64::MAX), "no meter once it's uninstalled");
+    }
+
+    #[test]
+    fn a_refund_lowers_what_is_held_but_not_the_peak() {
+        let budget = Budget { bytes: 100, work: 10, ..Budget::default() };
+        let (ok, spent) = metered(budget, || {
+            let a = charge(80, 1);
+            refund(80);
+            // Room again for what was given back, never more than was charged.
+            refund(1_000);
+            let b = charge(90, 1);
+            a && b
+        });
+        assert!(ok);
+        assert_eq!((spent.bytes, spent.peak), (90, 90));
+        let budget = Budget { bytes: 100, work: 10, ..Budget::default() };
+        let (_, spent) = metered(budget, || {
+            charge(80, 1);
+            refund(70);
+        });
+        assert_eq!((spent.bytes, spent.peak), (10, 80));
     }
 
     #[test]

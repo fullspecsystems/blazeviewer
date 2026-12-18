@@ -4100,6 +4100,11 @@ pub struct ThumbStripState {
     last_centered: Option<usize>,
     /// The last `(visible, overscan)` range reported, so the core is signalled only on change.
     last_viewport: Option<((usize, usize), (usize, usize))>,
+    /// The deck the strip was last drawn for: a new one (a folder opened from the path bar or
+    /// the tree) starts the strip over at its current item and reports its viewport afresh.
+    deck: usize,
+    /// The path bar's steps, kept until the path they were made from changes (task #185).
+    crumbs: Option<(PathBuf, Vec<pb_app_core::fs_tree::Crumb>)>,
 }
 
 /// The shared left-pane tab bar (Folders | Thumbnails) — the Inspector's segmented control
@@ -4295,6 +4300,14 @@ pub fn thumbs_panel(
     let count = core.source.len();
     let current = core.playlist.current();
     let max_h = panel_max_height(ctx, 200.0, top_inset, 0.0);
+    // A new deck: forget the old one's scroll and viewport, and center its current item.
+    let deck = std::sync::Arc::as_ptr(&core.source) as *const () as usize;
+    let new_deck = std::mem::replace(&mut state.deck, deck) != deck;
+    if new_deck {
+        state.last_viewport = None;
+        state.last_offset = None;
+    }
+    let recenter = new_deck.then_some(current).flatten();
 
     // Fixed 3:2 landscape cell (macOS parity) so rotation never reflows the strip and
     // scroll↔index stays O(1). Width is derived from the live (resizable) pane width.
@@ -4338,7 +4351,7 @@ pub fn thumbs_panel(
                 actions.push(PanelAction::CloseThumbs);
             }
             groove(ui, &p);
-            let bar_h = path_bar(ui, &p, core, actions);
+            let bar_h = path_bar(ui, &p, core, state, actions);
 
             // The strip body: a virtualized ScrollArea over uniform-pitch rows. Fit it to the
             // deck, capped at the available height, then scroll. `clip_rect_margin = 0` so
@@ -4350,9 +4363,10 @@ pub fn thumbs_panel(
             // A pending follow-scroll centers the target row this frame (snap; smooth is a
             // later polish). We set the offset ourselves, so the resulting movement is NOT
             // treated as a user scroll below.
-            let target_off = pending_scroll.map(|(item, _)| {
-                (item as f32 * row_pitch + row_pitch / 2.0 - body_h / 2.0).max(0.0)
-            });
+            let target_off = pending_scroll
+                .map(|(item, _)| item)
+                .or(recenter)
+                .map(|item| (item as f32 * row_pitch + row_pitch / 2.0 - body_h / 2.0).max(0.0));
 
             let mut area = egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -4449,9 +4463,22 @@ pub fn thumbs_panel(
 /// its drive or share down, each folder above it a click away (`pb_ui::breadcrumb`; the steps
 /// and which may open come from `AppCore::breadcrumb_crumbs`). Absent on an archive or empty
 /// deck. Returns the height it took, its divider included.
-fn path_bar(ui: &mut egui::Ui, p: &Palette, core: &AppCore, actions: &mut Vec<PanelAction>) -> f32 {
+fn path_bar(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    core: &AppCore,
+    state: &mut ThumbStripState,
+    actions: &mut Vec<PanelAction>,
+) -> f32 {
     use pb_app_core::fs_tree::CrumbKind;
-    let crumbs = core.breadcrumb_crumbs();
+    // Made once per path, not per frame: the overlay redraws often and paths can be deep.
+    let path = core.breadcrumb_path();
+    if state.crumbs.as_ref().map(|(k, _)| k) != path.as_ref() {
+        state.crumbs = path.map(|k| (k, core.breadcrumb_crumbs()));
+    }
+    let Some((_, crumbs)) = state.crumbs.as_ref() else {
+        return 0.0;
+    };
     let Some(last) = crumbs.last() else {
         return 0.0;
     };
@@ -4469,6 +4496,7 @@ fn path_bar(ui: &mut egui::Ui, p: &Palette, core: &AppCore, actions: &mut Vec<Pa
                 CrumbKind::Folder => Icon::Folder,
             },
             opens: c.opens,
+            id: egui::Id::new(&c.path),
         })
         .collect();
     let (rect, _) = ui.allocate_exact_size(

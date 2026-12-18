@@ -871,12 +871,12 @@ mod tests {
                     &none,
                 );
                 ms.push(t.elapsed().as_secs_f64() * 1e3);
-                mem.push(spent.bytes);
+                mem.push(spent.peak);
                 work.push(spent.work);
                 if std::env::var_os("PB_PDF_TEXT_VERBOSE").is_some() && spent.stop.is_some() {
                     println!(
-                        "stopped: list line {index} page {page}: {:?}, {} bytes, {} steps",
-                        spent.stop, spent.bytes, spent.work
+                        "stopped: list line {index} page {page}: {:?}, {} bytes at peak, {} steps",
+                        spent.stop, spent.peak, spent.work
                     );
                 }
                 let outcome = match result {
@@ -903,7 +903,7 @@ mod tests {
             "{files} files ({unopened} unopened), {} pages: {outcomes:?}",
             ms.len()
         );
-        println!("memory: {} (budget {MEMORY_BUDGET})", top(&mut mem));
+        println!("memory at peak: {} (budget {MEMORY_BUDGET})", top(&mut mem));
         println!("work:   {} (budget {WORK_BUDGET})", top(&mut work));
         println!(
             "ms/read: p50 {:.1} p95 {:.1} p99 {:.1} max {:.1}",
@@ -1080,6 +1080,35 @@ mod tests {
                 .text,
             "/Encrypt is a key"
         );
+    }
+
+    /// A hybrid file's cross-reference stream that names an encryption still counts when the
+    /// stream itself can't be read: a damaged section mustn't drop the claim and with it the copy
+    /// restriction.
+    #[test]
+    fn a_damaged_cross_reference_stream_keeps_its_encryption_claim() {
+        let base = page_of(
+            b"BT /F1 12 Tf 72 700 Td (Hidden) Tj ET",
+            HELVETICA,
+            &[helvetica()],
+        );
+        let text = String::from_utf8(base).unwrap();
+        let x = text.rfind("xref\n0 ").unwrap();
+        let (head, tail) = text.split_at(x);
+        // Widths too few to read: the stream's rows are unreadable, its dictionary isn't.
+        let stm = "9 0 obj\n<< /Type /XRef /W [1] /Size 1 /Length 0 /Encrypt << /Filter /Standard \
+                   /V 1 /R 2 /O <00> /U <00> /P -4 >> >>\nstream\n\nendstream\nendobj\n";
+        let tail = tail
+            .replace(
+                "/Root 1 0 R >>",
+                &format!("/Root 1 0 R /XRefStm {} >>", head.len()),
+            )
+            .replace(
+                &format!("startxref\n{x}\n"),
+                &format!("startxref\n{}\n", x + stm.len()),
+            );
+        let pdf = format!("{head}{stm}{tail}").into_bytes();
+        assert_eq!(contained(pdf), Err(TextError::NotAllowed));
     }
 
     /// The owner's password lifts the copy restriction, as PDFKit does.

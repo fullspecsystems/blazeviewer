@@ -1865,6 +1865,8 @@ impl App {
                 if let Some(r) = self.core.renderer.as_mut() {
                     r.set_egui_overlay(None);
                 }
+                // No layer, no highlight: a present held for one may go.
+                self.core.pdf_text_overlay_drawn(None);
                 self.overlay_active = false;
                 self.overlay_dirty = false;
                 if let Some(w) = self.window.as_ref() {
@@ -2030,6 +2032,8 @@ impl App {
         let menu_groups: Option<Vec<menu::MenuGroup>> = self
             .menu_bar_visible()
             .then(|| menu::menu_bar_spec(&self.core.keymap, &self.current_menu_state()));
+        // The highlight this render shows, reported to the core once the texture is handed over.
+        let drawn_highlight;
         {
             // Borrowed as a field-local so the egui closure can take it alongside the
             // disjoint `&mut self.egui_overlay` borrow.
@@ -2049,6 +2053,7 @@ impl App {
             };
             // A PDF text selection (#182), in physical pixels: tinted under every panel.
             let text_highlights = self.core.pdf_text_highlights();
+            drawn_highlight = self.core.pdf_text_highlight_sig();
             if let Some(ov) = self.egui_overlay.as_mut() {
                 ov.run(&window, device, queue, |ctx| {
                     panels_ui::pdf_text_highlights(ctx, frame.dark, &text_highlights);
@@ -2094,6 +2099,9 @@ impl App {
                 r.set_egui_overlay(Some(target));
             }
         }
+        // The core holds a present whose highlight the overlay doesn't show yet (#182): now it
+        // does, so the next present is in step with it.
+        self.core.pdf_text_overlay_drawn(drawn_highlight);
         self.overlay_active = true;
         for action in actions {
             self.apply_panel_action(action);
@@ -4373,6 +4381,15 @@ impl ApplicationHandler for App {
                             let kind = self.dialog.as_ref().map(|d| d.kind());
                             self.route_dialog_outcome(DialogOutcome::Dismissed(kind));
                             self.drain_effects(event_loop);
+                            return;
+                        }
+                        // An open popup in the overlay (the path bar's list of parent folders,
+                        // an export choice) closes, as Esc closes any menu: never the app under it.
+                        if self.egui_overlay.as_ref().is_some_and(|o| o.close_popup()) {
+                            self.overlay_dirty = true;
+                            if let Some(w) = self.window.as_ref() {
+                                w.request_redraw();
+                            }
                             return;
                         }
                         // Swallow a stray Esc that leaked from dismissing the file

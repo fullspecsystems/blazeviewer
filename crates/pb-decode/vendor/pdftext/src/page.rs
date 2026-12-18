@@ -333,7 +333,8 @@ struct Interpreter<'d> {
     doc: &'d Document,
     out: PageContent,
     /// Fonts by their dictionary's identity, shared by every form on the page.
-    fonts: HashMap<FontKey, Arc<Font>>,
+    /// Each with what loading it charged, given back when an inline font goes with its run.
+    fonts: HashMap<FontKey, (Arc<Font>, u64)>,
     sequence: usize,
     /// Set when painting is being recorded ([`Page::marks`]); text extraction leaves it off.
     marks: Option<Vec<Mark>>,
@@ -427,15 +428,17 @@ impl Interpreter<'_> {
             Object::Reference(id) => FontKey::Ref(*id),
             _ => FontKey::Inline(name.to_vec(), run),
         };
-        if let Some(f) = self.fonts.get(&key) {
+        if let Some((f, _)) = self.fonts.get(&key) {
             return Some(f.clone());
         }
+        let before = crate::guard::held();
         if !crate::guard::charge(FONT_COST, 1) {
             return None;
         }
         let dict = self.doc.resolve(&entry);
         let font = Arc::new(Font::load(self.doc, dict.as_dict()?));
-        self.fonts.insert(key, font.clone());
+        let cost = crate::guard::held().saturating_sub(before);
+        self.fonts.insert(key, (font.clone(), cost));
         Some(font)
     }
 
@@ -446,8 +449,21 @@ impl Interpreter<'_> {
         self.run_content(content, resources, base, depth, run, &mut named);
         // Fonts this run named, and inline fonts made for it, go with it: a form drawn many
         // times kept a set per drawing (Blaze patch). Fonts by reference stay shared.
-        self.fonts_by_name.retain(|(r, _), _| *r != run);
-        self.fonts.retain(|k, _| !matches!(k, FontKey::Inline(_, r) if *r == run));
+        // What each charged is given back as it goes.
+        self.fonts_by_name.retain(|(r, name), _| {
+            let keep = *r != run;
+            if !keep {
+                crate::guard::refund(64 + name.len() as u64);
+            }
+            keep
+        });
+        self.fonts.retain(|k, (_, cost)| {
+            let keep = !matches!(k, FontKey::Inline(_, r) if *r == run);
+            if !keep {
+                crate::guard::refund(*cost);
+            }
+            keep
+        });
     }
 
     fn run_content(&mut self, content: &[u8], resources: &Dictionary, base: Matrix, depth: usize, run: usize, named: &mut Named) {

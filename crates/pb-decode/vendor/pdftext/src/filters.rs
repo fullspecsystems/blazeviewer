@@ -115,10 +115,10 @@ fn decode_with(raw: &[u8], filters: &[Filter], params: &[Option<Dictionary>]) ->
         let cap = guard::bytes_left(MAX_DECODED);
         let mut capped = false;
         data = match filter {
-            Filter::Flate => predict(inflate_capped(&data, cap, &mut capped), params),
+            Filter::Flate => predicted(inflate_capped(&data, cap, &mut capped), params),
             Filter::Lzw => {
                 let early = params.and_then(|p| p.get(b"EarlyChange")).and_then(Object::as_i64).unwrap_or(1);
-                predict(lzw(&data, early != 0, cap, &mut capped), params)
+                predicted(lzw(&data, early != 0, cap, &mut capped), params)
             }
             Filter::AsciiHex => ascii_hex(&data, cap, &mut capped),
             Filter::Ascii85 => ascii85(&data, cap, &mut capped),
@@ -158,6 +158,19 @@ fn inflate_capped(data: &[u8], cap: usize, capped: &mut bool) -> Vec<u8> {
 
 /// PNG and TIFF predictors (§7.4.4.4). Takes the decoded data, and hands it back untouched when
 /// there is no predictor (Blaze patch: it was copied, two of up to 256 MiB at once).
+/// [`predict`] under the meter: the inflated data is charged before the predictor reserves its
+/// output beside it, and given back once the predictor is done with it (Blaze patch: it was
+/// charged only after, so the two together could pass the budget before either was counted).
+fn predicted(data: Vec<u8>, params: Option<&Dictionary>) -> Vec<u8> {
+    let held = data.len() as u64;
+    if !guard::charge(held, 1) {
+        return Vec::new();
+    }
+    let out = predict(data, params);
+    guard::refund(held);
+    out
+}
+
 fn predict(data: Vec<u8>, params: Option<&Dictionary>) -> Vec<u8> {
     let Some(params) = params else { return data };
     let get = |key: &[u8], default: i64| params.get(key).and_then(Object::as_i64).unwrap_or(default);

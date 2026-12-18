@@ -120,7 +120,7 @@ impl AppCore {
             match job.rx.try_recv() {
                 Ok((k, result, timing)) if k == key => {
                     let started = self.pdf_text.job.take().map(|j| j.started);
-                    if timing.reader == crate::pdf_text::Reader::Helper {
+                    if timing.reader == crate::pdf_text::Reader::Helper && timing.contacted {
                         self.pdf_text.helper_used = Some(now);
                     }
                     self.record_pdf_text_read(started, &timing);
@@ -138,6 +138,22 @@ impl AppCore {
                     self.emit_panels_changed();
                 }
                 Ok(_) | Err(TryRecvError::Disconnected) => self.pdf_text.job = None,
+                Err(TryRecvError::Empty)
+                    if now.saturating_duration_since(job.started) > crate::pdf_text::JOB_LIMIT =>
+                {
+                    // A file that never finishes loading: the page goes without text rather than
+                    // being polled for ever. Its thread is told to stop and keeps its place in
+                    // the count until it does.
+                    if diag() {
+                        eprintln!("pdf-text: gave up on a read that never finished");
+                    }
+                    if let Some(job) = self.pdf_text.job.take() {
+                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    self.pdf_text.failed = Some(crate::pdf_text::TextError::Unreadable);
+                    self.refresh_cursor();
+                    self.emit_panels_changed();
+                }
                 Err(TryRecvError::Empty) => {}
             }
             return;
@@ -199,6 +215,9 @@ impl AppCore {
         if s.job.is_some() || s.draining.is_some() {
             return Some(now + Duration::from_millis(16));
         }
+        if s.at_capacity && s.key.is_some() && s.layer.is_none() && s.failed.is_none() {
+            return Some(now + crate::pdf_text::WORKER_RETRY);
+        }
         // An idle helper's retirement, retried a second later if the helper was busy.
         let retire = s
             .helper_used
@@ -219,8 +238,17 @@ impl AppCore {
     fn start_pdf_text(&mut self, key: PageKey) {
         #[cfg(windows)]
         {
-            use crate::pdf_text::{ReadTiming, Reader, SharedHelper, TextError};
+            use crate::pdf_text::{ReadTiming, Reader, SharedHelper, TextError, Worker};
             use std::sync::atomic::AtomicBool;
+            // A place for the thread first: past MAX_WORKERS the read waits for one to end.
+            let Some(worker) = Worker::enter(&self.pdf_text.workers) else {
+                if diag() && !self.pdf_text.at_capacity {
+                    eprintln!("pdf-text: waiting for a reading thread to end");
+                }
+                self.pdf_text.at_capacity = true;
+                return;
+            };
+            self.pdf_text.at_capacity = false;
             let cancel = Arc::new(AtomicBool::new(false));
             let (tx, rx) = std::sync::mpsc::channel::<crate::pdf_text::JobResult>();
             let source = Arc::clone(&self.source);
@@ -245,6 +273,8 @@ impl AppCore {
                 .name("pdf-text".into())
                 .stack_size(WORKER_STACK)
                 .spawn(move || {
+                    // Counted until this thread's last line, whatever it ends on.
+                    let _worker = worker;
                     let reader = if helper.is_some() {
                         Reader::Helper
                     } else {
@@ -258,6 +288,7 @@ impl AppCore {
                         send: Duration::ZERO,
                         sent: 0,
                         failed: false,
+                        contacted: false,
                     };
                     let t = Instant::now();
                     let bytes = crate::pdf::pdf_bytes_until(source.as_ref(), key.item, &flag);
@@ -268,9 +299,13 @@ impl AppCore {
                             let mut helper = helper
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            // One deadline for the whole read, its password retry included.
+                            let deadline = pb_decode::pdf::text_helper::deadline();
+                            timing.contacted = true;
                             // First without passwords: only a document that needs one is sent
                             // them, and only those proven this session, wiped when done.
-                            let (mut result, t) = helper.read(&bytes, key.page, &[], &flag);
+                            let (mut result, t) =
+                                helper.read(&bytes, key.page, &[], &flag, deadline);
                             timing.read = t.read;
                             timing.spawn = t.spawn;
                             timing.send = t.send;
@@ -288,7 +323,8 @@ impl AppCore {
                                     });
                                 }
                                 if !proven.is_empty() {
-                                    let (again, t) = helper.read(&bytes, key.page, &proven, &flag);
+                                    let (again, t) =
+                                        helper.read(&bytes, key.page, &proven, &flag, deadline);
                                     result = again;
                                     timing.read += t.read;
                                     timing.send += t.send;
@@ -334,7 +370,9 @@ impl AppCore {
     }
 
     /// End a helper unused for [`HELPER_IDLE`](crate::pdf_text::HELPER_IDLE), and with it the
-    /// document it holds. Never waits: a helper busy with a read is left to it.
+    /// document it holds. Never waits: a helper busy with a read (its lock held) is left to it.
+    /// A read still loading its file doesn't hold the helper, so it doesn't keep the last
+    /// document alive; it starts a helper again when it gets there.
     fn retire_idle_pdf_text_helper(&mut self, now: Instant) {
         #[cfg(windows)]
         {
@@ -342,7 +380,7 @@ impl AppCore {
                 .pdf_text
                 .helper_used
                 .is_some_and(|t| now.saturating_duration_since(t) > crate::pdf_text::HELPER_IDLE);
-            if idle && self.pdf_text.job.is_none() && self.pdf_text.draining.is_none() {
+            if idle {
                 if let Some(helper) = &self.pdf_text.helper {
                     let locked = match helper.0.try_lock() {
                         Ok(h) => Some(h),
@@ -479,6 +517,34 @@ impl AppCore {
             ends,
             place: self.pdf_placement()?,
         })
+    }
+
+    /// The shell's overlay now shows `sig`'s highlight (`None`: none). A shell that draws the
+    /// highlight in a retained overlay reports each redraw of it, and from then on a present whose
+    /// highlight the overlay doesn't show yet waits for it ([`pdf_text_hold_present`]), so a zoom,
+    /// turn or page change never shows the highlight in its old place for a frame.
+    ///
+    /// [`pdf_text_hold_present`]: Self::pdf_text_hold_present
+    pub fn pdf_text_overlay_drawn(&mut self, sig: Option<crate::pdf_text::HighlightSig>) {
+        self.pdf_text.overlay_drawn = Some(sig);
+    }
+
+    /// Whether `draw` should hold this present for the overlay: it shows a highlight, and not
+    /// the selection's as it is now (moved, changed or gone). An overlay showing none has nothing
+    /// stale to show, so a new selection never holds the picture; it appears a refresh later.
+    /// Held at most [`OVERLAY_WAIT`](crate::pdf_text::OVERLAY_WAIT) from the first held present,
+    /// then presented anyway. Cheap with nothing drawn.
+    pub(super) fn pdf_text_hold_present(&mut self, now: Instant) -> bool {
+        let Some(Some(drawn)) = self.pdf_text.overlay_drawn else {
+            self.pdf_text.overlay_wait = None;
+            return false;
+        };
+        if Some(drawn) == self.pdf_text_highlight_sig() {
+            self.pdf_text.overlay_wait = None;
+            return false;
+        }
+        let since = *self.pdf_text.overlay_wait.get_or_insert(now);
+        now.saturating_duration_since(since) < crate::pdf_text::OVERLAY_WAIT
     }
 
     /// A selection with something in it: cheap, for menus and Copy.
@@ -695,6 +761,92 @@ mod tests {
         );
     }
 
+    /// Reads given up on whose threads never end (a share that stopped answering) hold their
+    /// places: past MAX_WORKERS the next page waits, polled, and reads once one ends.
+    #[test]
+    fn reading_threads_are_capped_and_a_page_waits_for_one() {
+        let mut c = showing("text/two-columns.pdf");
+        to_blank(&mut c);
+        let held: Vec<_> = (0..crate::pdf_text::MAX_WORKERS)
+            .map(|_| crate::pdf_text::Worker::enter(&c.pdf_text.workers).unwrap())
+            .collect();
+        assert!(crate::pdf_text::Worker::enter(&c.pdf_text.workers).is_none());
+        let settled = Instant::now() + Duration::from_secs(1);
+        c.tick_pdf_text(settled);
+        assert!(c.pdf_text.job.is_none(), "no thread past the cap");
+        assert!(c.pdf_text.at_capacity);
+        assert_eq!(
+            c.pdf_text_wake(settled),
+            Some(settled + crate::pdf_text::WORKER_RETRY),
+            "and it tries again"
+        );
+        drop(held);
+        c.tick_pdf_text(settled);
+        assert!(c.pdf_text.job.is_some(), "a place came free");
+        settle(&mut c);
+        assert!(c.pdf_text.layer.is_some());
+        // The thread sends its result and then ends: its place comes back just after.
+        let start = Instant::now();
+        while c
+            .pdf_text
+            .workers
+            .load(std::sync::atomic::Ordering::Acquire)
+            != 0
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the thread gave its place back"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A read that never finishes (its file never loads) is given up on: the page goes without
+    /// text instead of being polled for ever, and the thread is told to stop.
+    #[test]
+    fn a_read_that_never_finishes_is_given_up() {
+        let mut c = showing("text/two-columns.pdf");
+        to_blank(&mut c);
+        let key = c.pdf_text.key.unwrap();
+        let (job, _tx) = stuck_read(key);
+        let cancel = job.cancel.clone();
+        c.pdf_text.job = Some(job);
+        c.tick_pdf_text(Instant::now() + Duration::from_secs(1));
+        assert!(c.pdf_text.job.is_some(), "still waiting");
+        c.tick_pdf_text(Instant::now() + crate::pdf_text::JOB_LIMIT + Duration::from_secs(1));
+        assert!(c.pdf_text.job.is_none());
+        assert_eq!(
+            c.pdf_text.failed,
+            Some(crate::pdf_text::TextError::Unreadable)
+        );
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// An idle helper is retired even while a read is still loading its file: that read doesn't
+    /// hold the helper, so it mustn't keep the last document in it alive.
+    #[cfg(windows)]
+    #[test]
+    fn an_idle_helper_retires_while_a_read_loads_its_file() {
+        let mut c = showing("text/two-columns.pdf");
+        let key = c.pdf_text.key.unwrap();
+        let helper = pb_decode::pdf::text_helper::Helper::new("unused.exe".into(), Vec::new());
+        c.pdf_text.helper = Some(crate::pdf_text::SharedHelper(Arc::new(
+            std::sync::Mutex::new(helper),
+        )));
+        let t0 = Instant::now();
+        c.pdf_text.helper_used = Some(t0);
+        let (job, _tx) = stuck_read(key);
+        c.pdf_text.job = Some(job);
+        c.tick_pdf_text(t0 + crate::pdf_text::HELPER_IDLE + Duration::from_secs(1));
+        assert!(c.pdf_text.helper_used.is_none(), "retired");
+        // Held by a read: left alone.
+        c.pdf_text.helper_used = Some(t0);
+        let shared = c.pdf_text.helper.clone().unwrap();
+        let _busy = shared.0.lock().unwrap();
+        c.tick_pdf_text(t0 + crate::pdf_text::HELPER_IDLE + Duration::from_secs(1));
+        assert!(c.pdf_text.helper_used.is_some());
+    }
+
     /// Between a page turn and the next tick the old layer is still held: nothing copies it.
     #[test]
     fn a_selection_is_never_copied_from_a_page_no_longer_shown() {
@@ -868,6 +1020,54 @@ mod tests {
             None,
             "a press elsewhere clears it"
         );
+    }
+
+    /// A zoom moves the highlight: the present waits for the overlay to redraw it, never showing
+    /// it where the text was, and never longer than OVERLAY_WAIT. A shell that doesn't report
+    /// its overlay is never waited on.
+    #[test]
+    fn a_present_waits_for_the_overlay_to_move_the_highlight() {
+        let mut c = showing("text/two-columns.pdf");
+        to_blank(&mut c);
+        settle(&mut c);
+        let t0 = Instant::now();
+        assert!(!c.pdf_text_hold_present(t0), "no shell has reported");
+        c.pdf_text_overlay_drawn(None);
+        let at = over(&c, 0);
+        point(&mut c, at);
+        assert!(c.pdf_text_press());
+        let at = over(&c, 3);
+        point(&mut c, at);
+        c.set_dragging_at(false, Instant::now());
+        assert!(
+            !c.pdf_text_hold_present(t0),
+            "a new selection: nothing stale to hide"
+        );
+        let sig = c.pdf_text_highlight_sig();
+        c.pdf_text_overlay_drawn(sig);
+        assert!(!c.pdf_text_hold_present(t0), "the overlay shows it");
+        c.view.zoom = 2.0;
+        assert!(c.pdf_text_hold_present(t0), "held for the redraw");
+        let later = t0 + crate::pdf_text::OVERLAY_WAIT + Duration::from_millis(1);
+        assert!(!c.pdf_text_hold_present(later), "but not for ever");
+        c.pdf_text_overlay_drawn(c.pdf_text_highlight_sig());
+        assert!(!c.pdf_text_hold_present(later), "redrawn: presented");
+        // A page turn clears the selection: held until the overlay drops the highlight too, and
+        // paging on doesn't restart the wait.
+        c.text_gen += 1;
+        c.tick_pdf_text(later);
+        assert!(c.pdf_text_hold_present(later));
+        c.text_gen += 1;
+        let next = later + Duration::from_millis(60);
+        c.tick_pdf_text(next);
+        assert!(c.pdf_text_hold_present(next));
+        let past = later + crate::pdf_text::OVERLAY_WAIT + Duration::from_millis(1);
+        assert!(
+            !c.pdf_text_hold_present(past),
+            "one wait, from the first hold"
+        );
+        c.pdf_text_overlay_drawn(None);
+        assert!(!c.pdf_text_hold_present(past));
     }
 
     #[test]

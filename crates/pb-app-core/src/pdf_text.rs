@@ -392,6 +392,9 @@ pub struct ReadTiming {
     /// The helper failed (couldn't start, crashed, hung, answered wrongly), as opposed to reading
     /// the page and finding it unreadable.
     pub failed: bool,
+    /// The helper was asked to read: the file was read and the helper was free. A read that
+    /// failed before that never touched the helper, so it doesn't count as the helper's use.
+    pub contacted: bool,
 }
 
 /// What a read sends back: the page it was for, its layer (built on the worker), and its cost.
@@ -406,6 +409,48 @@ pub struct SharedHelper(pub std::sync::Arc<std::sync::Mutex<pb_decode::pdf::text
 /// How long a stopped read may take to finish before it is abandoned: well past the reader's own
 /// five-second budget.
 pub const ABANDON: Duration = Duration::from_secs(10);
+
+/// How long a read may run before its page is given up on: a file that never finishes loading,
+/// such as one on a stalled network share. The reader's own limits end every other kind well
+/// before this.
+pub const JOB_LIMIT: Duration = Duration::from_secs(20);
+
+/// The most reading threads alive at once: the displayed page's read and one that was given up on
+/// and hasn't ended yet. Past it the next read waits for one to end ([`Worker::enter`]): each holds
+/// a document and a 16 MiB stack, and a share that stops answering mustn't leave one per page.
+pub const MAX_WORKERS: usize = 2;
+
+/// How often a read waiting for a reading thread to end tries again.
+pub const WORKER_RETRY: Duration = Duration::from_millis(250);
+
+/// A live reading thread, counted from before it starts until its last line runs (the count is
+/// [`TextState::workers`], kept across pages). Dropping it, as the thread ends or its start fails,
+/// frees the place.
+#[derive(Debug)]
+pub struct Worker(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Worker {
+    /// A place for one more reading thread, unless [`MAX_WORKERS`] are alive.
+    pub fn enter(count: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        count
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_WORKERS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self(std::sync::Arc::clone(count)))
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// The longest a present is held for the overlay to redraw a moved highlight: a shell that
+/// stopped reporting must never freeze the picture.
+pub const OVERLAY_WAIT: Duration = Duration::from_millis(100);
 
 /// How long an unused helper process is kept, holding the last document it read.
 pub const HELPER_IDLE: Duration = Duration::from_secs(30);
@@ -451,9 +496,19 @@ pub struct TextState {
     /// Where the page was drawn when the cursor was last decided, so a zoom or turn under a still
     /// pointer updates it.
     pub cursor_place: Option<Placement>,
-    /// The helper process, once one has been used (`PB_PDF_TEXT=helper`).
+    /// The helper process, once one has been used.
     #[cfg(windows)]
     pub helper: Option<SharedHelper>,
+    /// Reading threads alive, this page's and any given up on ([`Worker`]). Kept across pages.
+    pub workers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The page's read is waiting for a reading thread to end ([`MAX_WORKERS`]).
+    pub at_capacity: bool,
+    /// The highlight the shell's overlay shows, as it last reported (`None` until a shell
+    /// reports: then nothing waits on it). Kept across pages: it is the overlay's.
+    pub overlay_drawn: Option<Option<HighlightSig>>,
+    /// Since when a present has been held for the overlay to catch up ([`OVERLAY_WAIT`]). Kept
+    /// across pages too, so paging faster than the wait can't restart it.
+    pub overlay_wait: Option<Instant>,
     /// When the helper last read a page, for [`HELPER_IDLE`].
     pub helper_used: Option<Instant>,
 }
@@ -470,12 +525,18 @@ impl TextState {
         let draining = self.draining.take();
         let text_tab = self.text_tab;
         let helper_used = self.helper_used;
+        let workers = std::sync::Arc::clone(&self.workers);
+        let overlay_drawn = self.overlay_drawn;
+        let overlay_wait = self.overlay_wait;
         #[cfg(windows)]
         let helper = self.helper.take();
         *self = Self {
             draining,
             text_tab,
             helper_used,
+            workers,
+            overlay_drawn,
+            overlay_wait,
             #[cfg(windows)]
             helper,
             ..Self::default()

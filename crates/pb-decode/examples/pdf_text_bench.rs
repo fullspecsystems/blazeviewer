@@ -14,7 +14,7 @@
 #[cfg(windows)]
 mod imp {
     use pb_decode::pdf::text::page_text;
-    use pb_decode::pdf::text_helper::{serve_stdio, Helper, Timing};
+    use pb_decode::pdf::text_helper::{self, serve_stdio, Helper, Timing};
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -110,7 +110,7 @@ mod imp {
         };
         let mut through_helper = || {
             let t = Instant::now();
-            let (r, timing) = helper.read(bytes, page, &[], &cancel);
+            let (r, timing) = helper.read(bytes, page, &[], &cancel, text_helper::deadline());
             (r, timing, t.elapsed())
         };
         let ((mine, d), (theirs, timing, total)) = if flip {
@@ -206,7 +206,8 @@ mod imp {
             for _ in 0..20 {
                 helper.stop();
                 let t = Instant::now();
-                let (theirs, timing) = helper.read(&bytes, 0, &[], &cancel);
+                let (theirs, timing) =
+                    helper.read(&bytes, 0, &[], &cancel, text_helper::deadline());
                 record(&mut cold, timing, t.elapsed());
                 // Checked like the rest: a cold read must answer as in-process does.
                 let mine = page_text(bytes.clone(), 0, Arc::new(AtomicBool::new(false)), &|_| {});

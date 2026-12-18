@@ -309,20 +309,24 @@ fn hash_v5(revision: i64, password: &[u8], salt: &[u8], udata: &[u8]) -> Vec<u8>
     if revision < 6 {
         return k;
     }
+    // Each round's input repeats the password 64 times, and each round's key leads to the file's:
+    // both are wiped as they go (Blaze patch).
+    use zeroize::{Zeroize, Zeroizing};
     let mut round = 0u32;
     loop {
-        let mut k1 = Vec::with_capacity(64 * (password.len() + k.len() + udata.len()));
+        let mut k1 = Zeroizing::new(Vec::with_capacity(64 * (password.len() + k.len() + udata.len())));
         for _ in 0..64 {
             k1.extend_from_slice(password);
             k1.extend_from_slice(&k);
             k1.extend_from_slice(udata);
         }
-        let e = aes128_cbc_encrypt(&k[..16], &k[16..32], &k1);
+        let e = Zeroizing::new(aes128_cbc_encrypt(&k[..16], &k[16..32], &k1));
         let modulo = e[..16].iter().map(|b| u32::from(*b)).sum::<u32>() % 3;
+        k.zeroize();
         k = match modulo {
-            0 => Sha256::digest(&e).to_vec(),
-            1 => Sha384::digest(&e).to_vec(),
-            _ => Sha512::digest(&e).to_vec(),
+            0 => Sha256::digest(&*e).to_vec(),
+            1 => Sha384::digest(&*e).to_vec(),
+            _ => Sha512::digest(&*e).to_vec(),
         };
         round += 1;
         if round >= 64 && u32::from(*e.last().unwrap_or(&0)) <= round - 32 {

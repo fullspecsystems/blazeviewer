@@ -5033,6 +5033,12 @@ impl AppCore {
     /// Render one frame.
     pub fn draw(&mut self) {
         let t0 = Instant::now();
+        // A PDF selection's highlight lives in the shell's overlay: a present it hasn't redrawn
+        // for yet would show it where the text was (#182). Held, and retried, until it has.
+        if self.pdf_text_hold_present(t0) {
+            self.redraw_pending = true;
+            return;
+        }
         let mut fatal = false;
         let mut presented = false;
         // The live 3D view (task #153) is re-asserted on every draw while it is up: presenting a

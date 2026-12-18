@@ -1639,7 +1639,8 @@
             "id": 5,
             "title": "Verify the release builds and update the guide",
             "description": "Run the corpus and privacy checks on Windows x64 and ARM64, including PDFs inside archives. Compare navigation and memory with extraction disabled. Record the results and update shortcuts, the website PDF guide and the changelog when the feature lands.",
-            "status": "pending"
+            "status": "in-progress",
+            "details": "2026-12-17 (Ember, Windows x64): corpus and no-trace checks pass; unicode-segmentation adds nothing measurable; memory: helper = document + ~7 MB until 30 s idle, app unchanged; timing inside the settle; navigation unchanged; help overlay already lists the gestures. Owed: ARM64 (Rowan's VM), the website PDF guide (source not on Gremlin; suggested text in the Handoff), PDFs inside archives by hand."
           },
           {
             "id": 6,
@@ -1653,8 +1654,9 @@
             "id": 7,
             "title": "Finish the PDF text helper's lifecycle and the reader's accounting (Codex round 5)",
             "description": "The helper process is the default reader (owner, 2026-12-17). Remaining, in order: bound viewer-side workers an abandoned read leaves (blocked reading the file, waiting for the helper's lock, or starting it), independently of the page; one absolute deadline for a logical read (process start, a late response, the password retry); separate live, peak and cumulative counts in the meter; the PNG predictor's input charged before its output is reserved; encryption claims from damaged xref sections and compressed objects in recovered encrypted files; password wiping in the helper's buffered stdin and the revision 6 hash scratch; one stale highlight frame after a zoom, turn or page change. Details in .taskmaster/docs/pdf-plan.md, the hardening handoff.",
-            "status": "pending",
-            "dependencies": []
+            "status": "review",
+            "dependencies": [],
+            "details": "2026-12-17 evening (Ember): all six items worked through, see the pdf-plan Handoff. Reading threads capped (Worker, MAX_WORKERS 2) with a retry, JOB_LIMIT 20 s, retirement on the helper's own lock, one deadline per logical read, stale answers drained (bounded), the predictor charge, Spent::peak, inline font refunds, encryption claims from damaged sections (section_claims), password copies (exact buffers, unbuffered stdin, R6 scratch), WER no-UI/no-heap and DIE_ON_UNHANDLED_EXCEPTION for the helper, the present held for the overlay (OVERLAY_WAIT 100 ms). Codex round 6 (threading) findings fixed. Left: process start not interruptible; the meter errs high (no live/cumulative split); compressed objects in recovered encrypted files; two permanently hung reads stop PDF text until one returns (inherent to the cap). Owner hand check of the held present."
           }
         ]
       },
@@ -1761,7 +1763,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-18T03:25:05.000Z",
+      "lastModified": "2026-12-18T04:17:50.000Z",
       "taskCount": 55,
       "completedCount": 5,
       "tags": [

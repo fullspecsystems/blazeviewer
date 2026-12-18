@@ -111,9 +111,10 @@ impl Document {
             return Err(Error::NotPdf);
         }
 
-        let chain = read_xref_chain(&data);
-        // A trailer that named an encryption counts, even one whose index is set aside.
-        let chain_claims = chain.as_ref().is_some_and(|(_, t)| t.contains(b"Encrypt"));
+        let mut chain_claims = false;
+        // A trailer that named an encryption counts, even one whose index is set aside, or whose
+        // section couldn't be read past its dictionary (Blaze patch).
+        let chain = read_xref_chain(&data, &mut chain_claims);
         let (entries, trailer) = match chain {
             Some((entries, trailer)) if trailer.contains(b"Root") && !entries.is_empty() => (entries, trailer),
             _ => rebuild(&data).ok_or(Error::Damaged("no objects could be found"))?,
@@ -480,7 +481,29 @@ impl Inherited {
     }
 }
 
-fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
+/// Whether the cross-reference section at `offset` names an encryption: its trailer, or its
+/// stream's dictionary, read without the rest of the section. For a section that failed to read,
+/// so a damaged one can't drop the claim (Blaze patch).
+fn section_claims(data: &[u8], offset: usize) -> bool {
+    if offset >= data.len() {
+        return false;
+    }
+    let mut l = Lexer::at(data, offset);
+    l.skip_whitespace();
+    if l.rest().starts_with(b"xref") {
+        // The trailer follows the table; a table too long to look past within 1 MiB is damage of
+        // another kind.
+        let end = (l.pos + (1 << 20)).min(data.len());
+        let Some(at) = lexer::find(&data[l.pos..end], 0, b"trailer") else { return false };
+        let mut t = Lexer::at(data, l.pos + at + b"trailer".len());
+        return t.parse_object().and_then(|o| o.as_dict().map(|d| d.contains(b"Encrypt"))).unwrap_or(false);
+    }
+    lexer::parse_indirect(data, l.pos, &|o| o.as_i64())
+        .and_then(|(_, o)| o.as_stream().map(|s| s.dict.contains(b"Encrypt")))
+        .unwrap_or(false)
+}
+
+fn read_xref_chain(data: &[u8], claims: &mut bool) -> Option<(HashMap<u32, Entry>, Dictionary)> {
     let tail_start = data.len().saturating_sub(4096);
     let start = lexer::rfind(&data[tail_start..], b"startxref")? + tail_start;
     let mut l = Lexer::at(data, start + b"startxref".len());
@@ -500,24 +523,32 @@ fn read_xref_chain(data: &[u8]) -> Option<(HashMap<u32, Entry>, Dictionary)> {
             let from = (offset as usize).saturating_sub(64);
             let near = lexer::find(&data[from..(offset as usize + 64).min(data.len())], 0, b"xref")?;
             read_xref_section(data, from + near)
-        })?;
-        let (section_entries, dict) = section;
+        });
+        let Some((section_entries, dict)) = section else {
+            *claims |= section_claims(data, offset as usize);
+            return None;
+        };
+        *claims |= dict.contains(b"Encrypt");
         for (n, e) in section_entries {
             entries.entry(n).or_insert(e);
         }
         // A hybrid file keeps its compressed objects in a stream named by /XRefStm.
         let mut dict = dict;
-        if let Some(stm) = dict.get(b"XRefStm").and_then(Object::as_i64)
-            && let Some((more, stm_dict)) = read_xref_section(data, stm as usize)
-        {
-            for (n, e) in more {
-                entries.entry(n).or_insert(e);
-            }
-            // Its dictionary's encryption counts too (Blaze patch).
-            if let Some(encrypt) = stm_dict.get(b"Encrypt").cloned()
-                && !dict.contains(b"Encrypt")
-            {
-                dict.0.push((crate::object::Name(b"Encrypt".to_vec().into_boxed_slice()), encrypt));
+        if let Some(stm) = dict.get(b"XRefStm").and_then(Object::as_i64).and_then(|o| usize::try_from(o).ok()) {
+            match read_xref_section(data, stm) {
+                Some((more, stm_dict)) => {
+                    for (n, e) in more {
+                        entries.entry(n).or_insert(e);
+                    }
+                    // Its dictionary's encryption counts too (Blaze patch).
+                    *claims |= stm_dict.contains(b"Encrypt");
+                    if let Some(encrypt) = stm_dict.get(b"Encrypt").cloned()
+                        && !dict.contains(b"Encrypt")
+                    {
+                        dict.0.push((crate::object::Name(b"Encrypt".to_vec().into_boxed_slice()), encrypt));
+                    }
+                }
+                None => *claims |= section_claims(data, stm),
             }
         }
         let prev = dict.get(b"Prev").and_then(Object::as_i64);

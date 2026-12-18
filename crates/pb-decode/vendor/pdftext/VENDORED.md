@@ -22,8 +22,9 @@ allocation, which end the process; those must be prevented here.
    (`Object::weight`, `charged_clone`), and a copy that is kept (filter parameters, a form's
    resources, a stream's named dictionaries) is charged as memory and refunded (`refund`) when it
    is dropped, so the byte count tracks what is held: a form drawn a thousand times isn't charged
-   as a thousand copies kept. Once a charge is refused, every
-   later one is, the lexer
+   as a thousand copies kept. What isn't refunded (parsed objects, decoded stages) stays charged
+   after it is freed, so the meter errs high, never low; `Spent::peak` is the most it held at once,
+   what the budget was tested against. Once a charge is refused, every later one is, the lexer
    reports the end of input, and the parser unwinds with empty results; `metered` says why it
    stopped. A thread with no meter is never refused. `trace` and `traced` add the charges up by
    source line, for tuning.
@@ -56,7 +57,7 @@ allocation, which end the process; those must be prevented here.
    meter has left; a stage cut short by a limit refuses the read rather than handing on the start
    of a bomb. ASCIIHex, ASCII85 and RunLength stop exactly at the limit, LZW's table stops at 4096
    entries, and a predictor takes the decoded data, charging its row and output first, rather
-   than copying it.
+   than copying it; the inflated data it takes is charged before it reserves its output.
 6. **Fonts and CMaps.** A glyph's text is bounded where it is made (`encoding::bounded`, 256
    chars, the 512 bytes ISO 32000 allows a mapping; a glyph name of at most 32 parts), so the copy
    each letter takes is small. A font's name is one `Arc<str>`. CID widths, map entries and glyphs
@@ -66,16 +67,20 @@ allocation, which end the process; those must be prevented here.
    that drew thousands of forms copied a large dictionary thousands of times, gigabytes in all.
    Fonts are cached by the stream and name that named them; inline fonts were keyed by an address
    a later form's copy could reuse. A stream's names and inline fonts go when it ends (a form drawn
-   thousands of times kept a set for each drawing); fonts by reference stay shared. The names and
-   text a simple font's encoding gives its codes are charged. A form with no resources of its own
+   thousands of times kept a set for each drawing), and what they were charged is given back;
+   fonts by reference stay shared. The names and text a simple font's encoding gives its codes
+   are charged. A form with no resources of its own
    borrows its parent's rather than copying them at each level of nesting.
 7. **Permissions** (`crypt.rs`: `Decryptor::copy_allowed`, `Document::copy_allowed`). `/P` must
    be an integer, and from revision 5 on the encrypted `/Perms` must repeat it; otherwise copying
    counts as not allowed. A given password is tried as the owner's first (for AES-256, the owner
    check alone, even when the password is also the user's), and the owner lifts restrictions, as
    PDFKit does; the empty password is never the owner's; for AES-256 each path needs its own
-   wrapped key whole (32 bytes), so a damaged `/OE` doesn't lock out the user's password. A trailer's claim of encryption counts even when its index is set aside, and so does a
-   hybrid file's cross-reference stream's. A document whose trailer named an encryption that recovery lost
+   wrapped key whole (32 bytes), so a damaged `/OE` doesn't lock out the user's password. The
+   revision 6 key derivation's scratch, which repeats the password, is wiped (`zeroize`). A
+   trailer's claim of encryption counts even when its index is set aside, and so does a hybrid
+   file's cross-reference stream's, and so does a section's whose rows can't be read
+   (`section_claims`). A document whose trailer named an encryption that recovery lost
    (`Document::claimed_encryption`) isn't copyable.
 8. **Decryption before the catalog**: a catalog in an encrypted object stream was read, and
    cached, undecrypted. A recovered trailer gets its own decryptor, and the object-stream cache is
@@ -92,7 +97,7 @@ allocation, which end the process; those must be prevented here.
    (it stepped past the end).
 
 `Cargo.toml` drops the example and test targets, whose files aren't copied, and the profile
-section, which a dependency's manifest can't set. `rustfmt.toml` is upstream's, kept so
+section, which a dependency's manifest can't set, and adds `zeroize` (already in the app). `rustfmt.toml` is upstream's, kept so
 `cargo fmt --all`, which also formats local path dependencies, leaves the code in its own style.
 
 ## Checking a change

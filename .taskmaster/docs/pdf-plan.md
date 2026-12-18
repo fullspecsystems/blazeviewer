@@ -1132,8 +1132,10 @@ lists every change to the fork.
 
   | | in-process p50 / p95 / p99 | helper p50 / p95 / p99 |
   |---|---|---|
-  | paging (4,916 pages) | 1.60 / 10.1 / 20.6 ms | 1.97 / 10.8 / 21.1 ms |
-  | browsing (984 first pages) | 1.46 / 12.0 / 25.6 ms | 2.12 / 14.9 / 30.4 ms |
+  | paging (4,916 pages) | 1.61 / 9.9 / 20.5 ms | 1.96 / 10.7 / 21.5 ms |
+  | browsing (984 first pages) | 1.46 / 11.9 / 27.1 ms | 2.08 / 15.3 / 30.7 ms |
+
+  (Rerun after 182.7's changes; within a few tenths of a ms of the run before them.)
 
   The helper adds about 0.4 ms a page when paging and a few ms at p95 when a new document is sent;
   a fresh helper's first read takes about 16 ms (the app's DLLs load). All of it sits behind the
@@ -1142,9 +1144,27 @@ lists every change to the fork.
   the app's buffer. In the app with no override (release build, the T key posted to the window),
   the helper started as the app's child, the first page's text landed 31.6 ms after the request
   (the read itself 2.8 ms), and no process was left after the app closed.
-- Codex rounds 1 to 5 (round 5's first attempt was blocked by the service's cyber filter on the
-  word "bomb" in a test; the retry reviewed the non-test code). Every round since 3 recommends the
-  helper as the shipping default once its lifecycle is finished; round 5 lists what remains.
+- Codex rounds 1 to 7. The service's cyber filter blocks a review that reads the parser's
+  decryption and the hostile tests, so from round 5 the reviews read the non-test code, and round
+  6 was split: the path bar (#185) alone, and the threading and present-hold changes alone; the
+  fork's encryption changes in 182.7 were reviewed here, by hand. Round 6's threading findings are
+  fixed: the hold's 100 ms bound kept across page changes (paging restarted it), a hold only for a
+  highlight the overlay shows (a new selection held the picture for nothing), the drain bounded
+  and a queued error taken as the helper's end, no answer accepted past the deadline, a helper
+  started for a read cancelled meanwhile stopped, the worker-count test waiting for the slot.
+- Fuzz pass 4, after 182.7: 9,000 inputs, no crash, slowest 0.55 s a read (peak heap 512 MB).
+  53,000 inputs in all.
+- 182.5, Windows x64 (Gremlin): `unicode-segmentation` adds nothing measurable to the release
+  binary (a build with the grapheme pass stubbed out differed by 3 KB, alignment noise). Memory,
+  release build, three PDFs from the corpus (115 MB, 6 MB, 18 MB): the app's private memory is the
+  same with or without a text read (387 to 414 MB, noise); the helper holds the document plus about
+  7 MB (13 MB after reading the 6 MB one, 24 MB after the 18 MB one), until 30 s idle. Request to
+  result in the app: 33 and 27 ms through the helper (start 3.9 ms, sending 6.3 MB 15.5 ms, 18 MB
+  5.7 ms), 16 and 8 ms in-process, all inside the 180 ms settle. Navigation is unchanged: nothing
+  is read while pages turn (`blazing_by_keyboard_reads_no_text`). The no-trace test passes; the
+  helper reads its document from a pipe and writes nothing, and Windows Error Reporting keeps the
+  heap out of any report of it. The help overlay already lists Drag, Alt+Drag and Copy for PDF
+  text on both platforms.
 
 **Codex rounds 4 and 5 (2026-12-17, later).** Round 3's items are fixed or narrowed: retained
 copies are charged when kept and refunded when dropped (`guard::refund`), so a form drawn thousands
@@ -1163,33 +1183,55 @@ pen, each AES-256 key path checks only its own wrapped key, inline fonts go with
 them and their encoding's strings are charged, a filter's resolved arrays are charged while held,
 and a helper failure reaches the app's timing.
 
-**Still open (Codex round 5), subtask 182.7.** In order:
-1. Viewer-side workers: an abandoned read's thread can still be blocked reading the file, waiting
-   for the helper's lock or starting the helper; each holds its buffer and a 16 MiB stack. Bound
-   them independently of the page. (Codex's main remaining concern with the helper as default; it
-   takes a file that never finishes reading, such as a stalled network share, many times over.)
-2. The helper's deadline: process start isn't interruptible; a response arriving after the
-   deadline is accepted; the password retry starts a second exchange.
-3. Memory: a cached object's copy is made before it can be weighed (one object over budget at most);
-   parse and decode charges still accumulate across repeated forms (a separate live/peak/cumulative
-   count would be exact); the PNG predictor reserves its output before the inflated input is
-   charged; a released inline font's charge isn't given back (it can refuse early, never late).
-4. Encryption recovery: a damaged supplemental xref stream's claim, a claim before the chain fails,
-   and compressed objects in a recovered encrypted file.
-5. Password wiping isn't complete (buffered stdin in the helper, revision 6 hash scratch).
-6. One frame of stale highlight after a zoom, turn or page change (the core draws before the shell
-   regenerates its overlay).
+**Codex round 5's list, worked through (subtask 182.7, 2026-12-17 evening).**
+1. Reading threads are counted (`pdf_text::Worker`, kept across pages) and capped at two
+   (`MAX_WORKERS`: the page's read and one given up on). Past the cap the next read waits and
+   retries every 250 ms rather than starting a thread. A read that runs past `JOB_LIMIT` (20 s: a
+   file that never finishes loading) is given up: the page goes without text and its thread keeps
+   its place until it ends. Retirement needs only the helper's own lock, so a read still loading
+   its file no longer keeps the last document in the helper alive, and only a read that reached
+   the helper counts as its use. Tests for each.
+2. One absolute deadline per logical read, its password retry included (`text_helper::deadline`);
+   a start that took the time left sends nothing; answers already waiting are drained before a
+   request, so none can be taken for it; a transport failure while cancelling reports Cancelled.
+   Still synchronous: starting the process itself (`CreateProcess`), rare and short.
+3. The inflated data is charged before the PNG predictor reserves its output; the meter reports
+   its peak (`Spent::peak`, which the corpus check now prints); an inline font's charge is given
+   back when its run ends. Still cumulative, erring high: parsed objects and decoded stages aren't
+   refunded when freed.
+4. A cross-reference section whose rows can't be read still contributes its encryption claim
+   (`section_claims`, for the chain and a hybrid file's stream); a test fails without it.
+   Still open: compressed objects in a recovered encrypted file are indexed before decryption
+   (their text is lost, nothing is exposed).
+5. Passwords: the buffer that sends them is sized exactly (a grown one left unwiped copies), the
+   helper reads them straight into wiped buffers from an unbuffered handle on stdin (std's `Stdin`
+   buffer kept them), and the revision 6 key derivation wipes its scratch. The helper also sets
+   Windows Error Reporting to no UI and no heap for itself, and its Job Object ends it on an
+   unhandled exception: a crash shows no dialog and its report doesn't carry the document's text.
+6. The stale highlight frame: the shell reports what its overlay drew
+   (`pdf_text_overlay_drawn`), and `draw` holds a present whose highlight the overlay doesn't
+   show yet (`pdf_text_hold_present`), for at most `OVERLAY_WAIT` (100 ms). A zoom or page turn
+   with a selection costs at most a refresh of latency instead of a misplaced highlight.
 
 **Not verified.**
 - The new highlight behaviour and the forgiving presses, by hand (my scripted clicks moved the
-  owner's pointer in a shared Remote Desktop session, so they stopped). Screen captures of the app
-  came back all white late in the session, images included: environmental or a regression of the
-  overlay change, unsettled; look at the window.
+  owner's pointer in a shared Remote Desktop session, so they stopped; posted clicks don't reach
+  egui). Screen captures work again (the white ones earlier were environmental).
 - Right-to-left text in real documents (fixtures only); paragraph direction is a majority vote.
-- ARM64; release-build size with unicode-segmentation (new to the binary).
+- ARM64 (182.5 asks for it; Rowan's VM).
+- The website's PDF guide (blazeviewer.app/docs/pdf/): its source isn't on Gremlin. Suggested
+  text: "On Windows, drag over a page's text to select it, then press Ctrl+C or right-click and
+  choose Copy Text. Hold Alt to pan over text instead. The Text tab shows the page's own text above
+  any text found in the image. A page's text is read in a separate process, only once you point at
+  the page or open the Text tab, so flipping through documents stays as fast as before. Copying is
+  off for a PDF whose permissions forbid it, unless you opened it with its owner password."
+- A helper crash in practice (no dialog, no heap in the report): not provoked; the flags are
+  Windows' documented behaviour.
 - The helper on a slow disk or a 1 GiB file; Defender's effect on its start; the helper in an
   installed (Velopack) build, where `blazeviewer.exe` runs from the install folder.
-- Selection and highlights by hand with the helper as the default.
+- Selection and highlights by hand with the helper as the default, and the held present: zoom or
+  turn a page with a selection and watch for one frame of highlight in the old place (there
+  should be none), and for the picture lagging (at most a refresh).
 
 **Decision (owner, 2026-12-17).** The helper is the default: it "barely adds any overhead and is
 the more robust architecture". `PB_PDF_TEXT=inprocess` reads in the app, for measuring. Its costs:
@@ -1199,4 +1241,7 @@ first read, and a second copy of the document while the helper holds it (release
 **Cross-platform debt (Mac).** Build and smoke-test; none of it should change the Mac's behaviour.
 `PageText` gained `joins` and `aspect`; `TextPanel.page_text` is now `Option<Arc<str>>`;
 `ContextMenuState` and `CursorKind::Text` as before. A long `cargo fuzz run pdf_text` on the Mac
-(`-rss_limit_mb=1536 -timeout=20`, seeded with `crates/pb-decode/tests/fixtures/text`) is owed.
+(`-rss_limit_mb=1536 -timeout=20`, seeded with `crates/pb-decode/tests/fixtures/text`) is owed. From 182.7 (compiled for `aarch64-apple-darwin` here, not run): `AppCore::draw` now
+first asks `pdf_text_hold_present`, which never holds on a shell that doesn't report its overlay
+(the Mac doesn't); `TextState` gained `workers`, `at_capacity`, `overlay_drawn` and
+`overlay_wait`; `ReadTiming` gained `contacted`. None of it should change the Mac's behaviour.

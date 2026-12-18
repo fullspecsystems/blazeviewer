@@ -45,7 +45,12 @@ fn path_bar_shot_body(ui: &mut egui::Ui, dark: bool) {
     use pb_ui::breadcrumb::{breadcrumb, Step, HEIGHT};
     use pb_ui::icon::Icon;
     let p = pb_ui::Palette::new(dark);
-    let step = |label, icon, opens| Step { label, icon, opens };
+    let step = |label, icon, opens| Step {
+        label,
+        icon,
+        opens,
+        id: egui::Id::new(label),
+    };
     let drive = [
         step("D:", Icon::Folder, false),
         step("Media", Icon::Folder, true),
@@ -86,7 +91,11 @@ fn path_bar_shot_body(ui: &mut egui::Ui, dark: bool) {
                     ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 8.0, p.card);
                 if open {
-                    let popup = ui.id().with("crumbs_overflow_list");
+                    // The list's id is the bar's path (see `breadcrumb`).
+                    let context = steps
+                        .iter()
+                        .fold(egui::Id::new("crumbs"), |id, s| id.with(s.id));
+                    let popup = ui.id().with(("crumbs_overflow_list", context));
                     ui.memory_mut(|m| m.open_popup(popup));
                 }
                 let _ = breadcrumb(ui, &p, rect.shrink2(egui::vec2(8.0, 0.0)), steps, keep);

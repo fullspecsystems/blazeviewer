@@ -3,10 +3,11 @@
 //! Thumbnails panel shows the current photo's folder with it (the Mac draws the same bar in
 //! SwiftUI, `FolderBreadcrumb.swift`, and this follows its rules).
 //!
-//! It knows nothing of files: the caller hands it labelled [`Step`]s, says which may open, and
-//! gets back the index of the one clicked. Laid out right to left, so the last step, where you
-//! are, always shows (its label shortened in the middle if it must) and the beginning is what
-//! overflows, as in Explorer's address bar and Finder's path bar.
+//! It knows nothing of files: the caller hands it labelled [`Step`]s, each with an id of what it
+//! names (its path), says which may open, and gets back the index of the one clicked. Laid out
+//! right to left, so the last step, where you are, always shows (its label shortened in the
+//! middle if it must) and the beginning is what overflows, as in Explorer's address bar and
+//! Finder's path bar.
 
 use crate::icon::{self, Icon};
 use crate::{Palette, CONTROL_H, SEMIBOLD};
@@ -20,6 +21,10 @@ pub struct Step<'a> {
     /// Whether a click opens it. The last step is where you are and is drawn as such whatever
     /// this says; a step that doesn't open shows as context.
     pub opens: bool,
+    /// What the step names (from its path): a press on one step can only be released as a
+    /// click on the same one, so a folder changing under the pointer never opens the folder now
+    /// in that place.
+    pub id: egui::Id,
 }
 
 /// The bar's height: one control, like every row of the chrome.
@@ -30,12 +35,17 @@ const ICON_SIZE: f32 = 12.0;
 const ICON_GAP: f32 = 4.0;
 /// A step's own side padding, the room its hover pill takes.
 const PAD_X: f32 = 5.0;
+/// A step's width before its label.
+const CHROME: f32 = 2.0 * PAD_X + ICON_SIZE + ICON_GAP;
+/// The least room a shortened label keeps: an ellipsis and a letter or two.
+const MIN_LABEL: f32 = 18.0;
 /// A chevron between two steps, with its spacing.
 const SEP_W: f32 = 14.0;
 /// The leading overflow button.
 const OVERFLOW_W: f32 = 24.0;
-/// The overflow list's rows.
+/// The overflow list's rows, and the most of it shown before it scrolls.
 const ROW_H: f32 = 26.0;
+const LIST_MAX_H: f32 = 320.0;
 
 /// The index of the first step that shows, given each step's natural width and the room there
 /// is. From the end: the last step always shows, then each step before it while it fits,
@@ -59,8 +69,51 @@ pub fn first_shown(widths: &[f32], available: f32, keep_parent: bool) -> usize {
     first.min(n)
 }
 
+/// The first step shown and the width each shown step gets. Steps that fit keep their natural
+/// width. When the steps that must show don't fit (a long folder name, or a document and its
+/// folder), they are shortened, the wider first, to share the room; each keeps at least its
+/// icon and [`MIN_LABEL`], and the bar clips whatever still overruns a very narrow pane.
+pub fn layout(widths: &[f32], available: f32, keep_parent: bool) -> (usize, Vec<f32>) {
+    let first = first_shown(widths, available, keep_parent);
+    let mut cells = widths[first..].to_vec();
+    let fixed = if first > 0 { OVERFLOW_W + SEP_W } else { 0.0 }
+        + SEP_W * cells.len().saturating_sub(1) as f32;
+    // Only the steps that had to show can overrun: the last, and the parent kept for it.
+    let flexible = if keep_parent && cells.len() >= 2 {
+        2
+    } else {
+        1
+    }
+    .min(cells.len());
+    let tail = cells.len() - flexible;
+    let room = available - fixed - cells[..tail].iter().sum::<f32>();
+    if cells[tail..].iter().sum::<f32>() > room {
+        // Water-fill: the narrower keeps its width if it is under an even share, and the wider
+        // takes the rest; each keeps at least its icon and a little label.
+        let mut sorted: Vec<f32> = cells[tail..].to_vec();
+        sorted.sort_by(f32::total_cmp);
+        let mut left = room.max(0.0);
+        let mut level = 0.0;
+        for (k, w) in sorted.iter().enumerate() {
+            let share = left / (sorted.len() - k) as f32;
+            if *w <= share {
+                left -= w;
+            } else {
+                level = share;
+                break;
+            }
+        }
+        let level = level.max(CHROME + MIN_LABEL);
+        for c in &mut cells[tail..] {
+            *c = c.min(level);
+        }
+    }
+    (first, cells)
+}
+
 /// Draw the path bar into `rect` and return the index of the step clicked, in the bar or its
 /// overflow list. `keep_parent` keeps the step before the last in view (see [`first_shown`]).
+/// Nothing is drawn or clickable outside `rect`.
 pub fn breadcrumb(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -72,6 +125,25 @@ pub fn breadcrumb(
     if n == 0 || !ui.is_rect_visible(rect) {
         return None;
     }
+    // Ids from the caller's ui, not the clipping scope's: what a caller (or a test) computes
+    // for the overflow list is what it is.
+    let base = ui.id();
+    ui.scope(|ui| {
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        draw(ui, base, p, rect, steps, keep_parent)
+    })
+    .inner
+}
+
+fn draw(
+    ui: &mut egui::Ui,
+    base: egui::Id,
+    p: &Palette,
+    rect: Rect,
+    steps: &[Step],
+    keep_parent: bool,
+) -> Option<usize> {
+    let n = steps.len();
     let regular = FontId::new(FONT_SIZE, FontFamily::Proportional);
     let current = FontId::new(FONT_SIZE, FontFamily::Name(SEMIBOLD.into()));
     let font = |i: usize| {
@@ -86,13 +158,17 @@ pub fn breadcrumb(
             .size()
             .x
     };
-    let chrome = 2.0 * PAD_X + ICON_SIZE + ICON_GAP;
     let widths: Vec<f32> = steps
         .iter()
         .enumerate()
-        .map(|(i, s)| chrome + text_w(ui, s.label, font(i)))
+        .map(|(i, s)| CHROME + text_w(ui, s.label, font(i)))
         .collect();
-    let first = first_shown(&widths, rect.width(), keep_parent);
+    let (first, cells) = layout(&widths, rect.width(), keep_parent);
+    // The whole path, so the overflow list belongs to it: a folder change closes it rather than
+    // changing the rows under the pointer.
+    let context = steps
+        .iter()
+        .fold(egui::Id::new("crumbs"), |id, s| id.with(s.id));
 
     let cy = rect.center().y;
     let secondary = p.text_secondary;
@@ -105,12 +181,16 @@ pub fn breadcrumb(
             egui::vec2(OVERFLOW_W, ROW_H),
         );
         let resp = ui
-            .interact(button, ui.id().with("crumbs_overflow"), Sense::click())
+            .interact(
+                button,
+                base.with(("crumbs_overflow", context)),
+                Sense::click(),
+            )
             .on_hover_text("Go up");
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Parent folders")
         });
-        let popup = ui.id().with("crumbs_overflow_list");
+        let popup = base.with(("crumbs_overflow_list", context));
         paint_pill(ui, p, button, &resp, ui.memory(|m| m.is_popup_open(popup)));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -130,31 +210,36 @@ pub fn breadcrumb(
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.set_min_width(180.0);
                 ui.set_max_width(320.0);
-                // Nearest first, down to the root, as Explorer lists them.
-                for i in (0..first).rev() {
-                    if overflow_row(ui, p, &steps[i], &regular) {
-                        clicked = Some(i);
-                        ui.memory_mut(|m| m.close_popup());
-                    }
-                }
+                // However deep the path: the list scrolls rather than running off the window.
+                let max_h = LIST_MAX_H.min(ui.ctx().screen_rect().height() * 0.6);
+                egui::ScrollArea::vertical()
+                    .max_height(max_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        // Nearest first, down to the root, as Explorer lists them.
+                        for i in (0..first).rev() {
+                            if overflow_row(ui, p, &steps[i], &regular) {
+                                clicked = Some(i);
+                                ui.memory_mut(|m| m.close_popup());
+                            }
+                        }
+                    });
             },
         );
         x += OVERFLOW_W;
         x = separator(ui, x, cy, secondary);
     }
 
-    for i in first..n {
+    for (k, i) in (first..n).enumerate() {
         if i > first {
             x = separator(ui, x, cy, secondary);
         }
         let step = &steps[i];
         let last = i == n - 1;
-        // The last step takes what's left, its label shortened in the middle if it must.
-        let room = (rect.right() - x).max(chrome);
-        let w = widths[i].min(room);
-        let label_room = (w - chrome).max(0.0);
-        let label = if widths[i] > room {
-            middle_truncate(ui, step.label, &font(i), label_room)
+        let w = cells[k];
+        let shortened = w + 0.5 < widths[i];
+        let label = if shortened {
+            middle_truncate(ui, step.label, &font(i), (w - CHROME).max(0.0))
         } else {
             step.label.to_owned()
         };
@@ -162,7 +247,7 @@ pub fn breadcrumb(
         let opens = step.opens && !last;
         let resp = ui.interact(
             cell,
-            ui.id().with(("crumb", i)),
+            base.with(("crumb", step.id)),
             if opens {
                 Sense::click()
             } else {
@@ -199,7 +284,7 @@ pub fn breadcrumb(
         );
         let resp = if opens {
             resp.on_hover_text(format!("Open “{}”", step.label))
-        } else if widths[i] > room {
+        } else if shortened {
             resp.on_hover_text(step.label)
         } else {
             resp
@@ -243,8 +328,10 @@ fn separator(ui: &egui::Ui, x: f32, cy: f32, color: Color32) -> f32 {
 /// One row of the overflow list; returns whether it was clicked. A step that doesn't open is
 /// listed, dimmed, so the list still shows the whole way up.
 fn overflow_row(ui: &mut egui::Ui, p: &Palette, step: &Step, font: &FontId) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ROW_H),
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), Sense::hover());
+    let resp = ui.interact(
+        rect,
+        ui.id().with(("crumb_row", step.id)),
         if step.opens {
             Sense::click()
         } else {
@@ -270,18 +357,25 @@ fn overflow_row(ui: &mut egui::Ui, p: &Palette, step: &Step, font: &FontId) -> b
     );
     icon::paint_tinted(ui, icon_rect, step.icon, color);
     let text_x = icon_rect.right() + 6.0;
-    let label = middle_truncate(ui, step.label, font, (rect.right() - 8.0 - text_x).max(0.0));
+    let room = (rect.right() - 8.0 - text_x).max(0.0);
+    let label = middle_truncate(ui, step.label, font, room);
+    let shortened = label != step.label;
     let galley = ui.fonts(|f| f.layout_no_wrap(label, font.clone(), color));
     ui.painter().galley(
         egui::pos2(text_x, cy - galley.size().y / 2.0),
         galley,
         color,
     );
+    let resp = if shortened {
+        resp.on_hover_text(step.label)
+    } else {
+        resp
+    };
     step.opens && resp.clicked()
 }
 
 /// `s` shortened in the middle with an ellipsis to fit `max_w`, keeping its start and end (a
-/// folder's name is told apart by both).
+/// folder's name is told apart by both). An ellipsis alone when nothing more fits.
 fn middle_truncate(ui: &egui::Ui, s: &str, font: &FontId, max_w: f32) -> String {
     let width = |t: &str| {
         ui.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::PLACEHOLDER))
@@ -356,10 +450,37 @@ mod tests {
         assert_eq!(first_shown(&[], 100.0, false), 0);
     }
 
-    /// Click the bar headlessly at `x` (from its left) the way a hand does: the pointer comes in,
-    /// rests long enough for the tooltip to show, then presses and releases. Returns what the
-    /// bar reported.
-    fn click_at(steps: &[Step], x: f32) -> Option<usize> {
+    /// The room every shown step takes, separators and the overflow button included.
+    fn used(first: usize, cells: &[f32]) -> f32 {
+        cells.iter().sum::<f32>()
+            + SEP_W * cells.len().saturating_sub(1) as f32
+            + if first > 0 { OVERFLOW_W + SEP_W } else { 0.0 }
+    }
+
+    #[test]
+    fn a_long_folder_and_document_share_the_room() {
+        // The pane at its narrowest (196 wide inside), a long folder and a long document.
+        let widths = [40.0, 300.0, 400.0];
+        let (first, cells) = layout(&widths, 196.0, true);
+        assert_eq!(first, 1);
+        assert!(used(first, &cells) <= 196.5, "{cells:?}");
+        assert!(cells.iter().all(|w| *w >= CHROME + MIN_LABEL), "{cells:?}");
+        // Nothing to shorten when it fits.
+        let (first, cells) = layout(&[40.0, 50.0, 60.0], 1000.0, true);
+        assert_eq!((first, cells), (0, vec![40.0, 50.0, 60.0]));
+    }
+
+    #[test]
+    fn a_long_current_folder_alone_is_shortened_to_the_room() {
+        let (first, cells) = layout(&[40.0, 50.0, 900.0], 300.0, false);
+        assert_eq!(first, 2);
+        assert!(used(first, &cells) <= 300.5, "{cells:?}");
+    }
+
+    /// Drive the bar headlessly the way a hand does: the pointer comes in, rests long enough
+    /// for the tooltip to show, presses and releases at `x` (from its left). `during` replaces
+    /// the steps between the press and the release when given. Returns what the bar reported.
+    fn click_at(steps: &[Step], during: Option<&[Step]>, x: f32) -> Option<usize> {
         let ctx = egui::Context::default();
         crate::install_fonts(&ctx);
         let p = Palette::new(true);
@@ -386,6 +507,11 @@ mod tests {
             (0.92, vec![]),
         ];
         for (time, events) in frames {
+            let shown = if time >= 0.9 {
+                during.unwrap_or(steps)
+            } else {
+                steps
+            };
             let input = egui::RawInput {
                 time: Some(time),
                 screen_rect: Some(Rect::from_min_size(
@@ -397,7 +523,7 @@ mod tests {
             };
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    if let Some(i) = breadcrumb(ui, &p, bar, steps, false) {
+                    if let Some(i) = breadcrumb(ui, &p, bar, shown, false) {
                         got = Some(i);
                     }
                 });
@@ -406,45 +532,52 @@ mod tests {
         got
     }
 
-    fn steps() -> [Step<'static>; 3] {
+    fn steps(names: [&'static str; 3]) -> [Step<'static>; 3] {
+        let step = |label: &'static str, icon, opens| Step {
+            label,
+            icon,
+            opens,
+            id: egui::Id::new(label),
+        };
         [
-            Step {
-                label: "D:",
-                icon: Icon::Folder,
-                opens: false,
-            },
-            Step {
-                label: "Media",
-                icon: Icon::Folder,
-                opens: true,
-            },
-            Step {
-                label: "Pictures",
-                icon: Icon::FolderOpen,
-                opens: false,
-            },
+            step(names[0], Icon::Folder, false),
+            step(names[1], Icon::Folder, true),
+            step(names[2], Icon::FolderOpen, false),
         ]
     }
 
+    /// Inside the second step: past "D:" (its chrome and two letters) and a separator.
+    const SECOND: f32 = CHROME + 20.0 + SEP_W + PAD_X + 2.0;
+
     #[test]
     fn a_click_on_a_step_that_opens_reports_it() {
-        // Past "D:" (its chrome and two letters) and a separator, inside "Media".
-        let x = 2.0 * PAD_X + ICON_SIZE + ICON_GAP + 20.0 + SEP_W + PAD_X + 2.0;
-        assert_eq!(click_at(&steps(), x), Some(1));
+        let s = steps(["D:", "Media", "Pictures"]);
+        assert_eq!(click_at(&s, None, SECOND), Some(1));
     }
 
     #[test]
     fn a_click_on_a_root_or_the_current_step_reports_nothing() {
+        let s = steps(["D:", "Media", "Pictures"]);
         assert_eq!(
-            click_at(&steps(), PAD_X + 2.0),
+            click_at(&s, None, PAD_X + 2.0),
             None,
             "the drive root is context"
         );
-        assert_eq!(click_at(&steps(), 580.0), None, "past the last step");
-        let mut all = steps();
+        assert_eq!(click_at(&s, None, 580.0), None, "past the last step");
+        let mut all = s;
         all[2].opens = true;
         // Wherever the last step sits, it is where you are, never opened.
-        let x = 2.0 * (2.0 * PAD_X + ICON_SIZE + ICON_GAP) + 70.0 + 2.0 * SEP_W + PAD_X + 4.0;
-        assert_eq!(click_at(&all, x), None);
+        let x = 2.0 * CHROME + 70.0 + 2.0 * SEP_W + PAD_X + 4.0;
+        assert_eq!(click_at(&all, None, x), None);
+    }
+
+    /// Blazing on while the button is down: the folder under the pointer changed, so the
+    /// release opens nothing, rather than the new folder in the old one's place.
+    #[test]
+    fn a_folder_changing_under_a_press_opens_nothing() {
+        let before = steps(["D:", "Media", "Pictures"]);
+        let after = steps(["D:", "Music", "Albums"]);
+        assert_eq!(click_at(&before, Some(&after), SECOND), None);
+        assert_eq!(click_at(&before, Some(&before), SECOND), Some(1));
     }
 }

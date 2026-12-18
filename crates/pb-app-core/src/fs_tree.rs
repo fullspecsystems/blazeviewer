@@ -107,70 +107,84 @@ pub struct Crumb {
     pub opens: bool,
 }
 
+/// The most steps a path bar keeps: the root and the nearest folders. A path deeper than this
+/// (an archive's entries can nest without limit) loses the ones between from the overflow list;
+/// building them all would cost the event loop the square of the depth.
+pub const MAX_CRUMBS: usize = 64;
+
 /// The ancestry of `path` for the path bar, root first and `path` last, every step a
-/// [`CrumbKind::Folder`]. **Lexical**: no canonicalizing, case folding or link resolving. Each
-/// step's path is `path` cut short after that step, so it compares equal to the deck's own paths
-/// and their parents (the core's `strip_prefix`/`starts_with` containment): a `..` stays in the
-/// paths after it and only takes the step before it off the bar. A Windows drive root is named
-/// `C:`, a network share `\\server\share`, the Unix root `/`. A path with no root (relative, or
-/// drive-relative like `C:photos`) has none.
+/// [`CrumbKind::Folder`]. **Lexical**: each step's path is a slice of `path` itself
+/// ([`Path::ancestors`]), never re-joined or re-parsed, so it compares equal to the deck's own
+/// paths and their parents (the core's `strip_prefix`/`starts_with` containment, and
+/// `open_breadcrumb`'s `parent() ==`), whatever spelling, prefix or `..` the path carries. A `..`
+/// takes the step before it off the bar and lends its spelling to the step it lands on. A
+/// Windows drive root is named `C:`, a network share `\\server\share` (in any of its spellings),
+/// the Unix root `/`. A path with no root (relative, or drive-relative like `C:photos`) has none.
 pub fn crumbs(path: &Path) -> Vec<Crumb> {
     use std::path::Component;
-    let mut parts = path.components().peekable();
-    let mut root = PathBuf::new();
-    let mut name = String::new();
-    if let Some(Component::Prefix(prefix)) = parts.peek() {
-        use std::path::Prefix;
-        name = match prefix.kind() {
-            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", d as char),
-            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(
-                "\\\\{}\\{}",
-                server.to_string_lossy(),
-                share.to_string_lossy()
-            ),
-            _ => prefix.as_os_str().to_string_lossy().into_owned(),
-        };
-        root.push(prefix.as_os_str());
-        parts.next();
-    }
-    // A share's prefix implies its root; anything else must name one.
-    let unc = matches!(
-        path.components().next(),
-        Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..))
-    );
-    match parts.peek() {
-        Some(Component::RootDir) => {
-            root.push(Component::RootDir.as_os_str());
-            parts.next();
+    let mut components = path.components();
+    let prefix = match components.clone().next() {
+        Some(Component::Prefix(p)) => {
+            components.next();
+            Some(p)
         }
-        _ if unc => root.push(std::path::MAIN_SEPARATOR_STR),
-        _ => return Vec::new(),
+        _ => None,
+    };
+    let rooted = matches!(components.clone().next(), Some(Component::RootDir))
+        || prefix.is_some_and(|p| p.kind().is_verbatim() || unc(p.kind()));
+    if !rooted {
+        return Vec::new();
     }
-    if name.is_empty() {
-        name = "/".into();
-    }
-    let mut out = vec![Crumb {
-        opens: crumb_opens(&root),
-        name,
-        path: root.clone(),
-        kind: CrumbKind::Folder,
-    }];
-    let mut at = root;
-    for part in parts {
-        match part {
-            Component::Normal(name) => {
-                at.push(name);
+    // Root first, nearest last; at most MAX_CRUMBS of them, the root and the deepest.
+    let all: Vec<&Path> = path.ancestors().collect();
+    let keep_tail = MAX_CRUMBS - 1;
+    let chain: Vec<&Path> = if all.len() > MAX_CRUMBS {
+        std::iter::once(all[all.len() - 1])
+            .chain(all[..keep_tail].iter().rev().copied())
+            .collect()
+    } else {
+        all.into_iter().rev().collect()
+    };
+    let share = prefix.map_or(0, |p| share_names(p.kind()));
+    let mut out: Vec<Crumb> = Vec::with_capacity(chain.len());
+    for (n, at) in chain.into_iter().enumerate() {
+        if n == 0 {
+            out.push(Crumb {
+                name: root_name(prefix.map(|p| p.kind())),
+                path: at.to_path_buf(),
+                kind: CrumbKind::Folder,
+                opens: false,
+            });
+            continue;
+        }
+        match at.components().next_back() {
+            Some(Component::Normal(name)) => {
+                // A share spelled through a device or verbatim prefix: its server and share
+                // fold into the root step, which ends at the share.
+                if n <= share {
+                    let root = &mut out[0];
+                    root.path = at.to_path_buf();
+                    if n == share {
+                        root.name = format!("{}\\{}", root.name, name.to_string_lossy());
+                    } else {
+                        root.name = format!("\\\\{}", name.to_string_lossy());
+                    }
+                    continue;
+                }
                 out.push(Crumb {
                     name: name.to_string_lossy().into_owned(),
-                    path: at.clone(),
+                    path: at.to_path_buf(),
                     kind: CrumbKind::Folder,
-                    opens: crumb_opens(&at),
+                    opens: crumb_opens(at),
                 });
             }
-            Component::ParentDir => {
-                at.push(part);
+            Some(Component::ParentDir) => {
+                // `a/b/..` is `a`: `b` leaves, and `a` takes this spelling of itself.
                 if out.len() > 1 {
                     out.pop();
+                }
+                if let Some(landed) = out.last_mut() {
+                    landed.path = at.to_path_buf();
                 }
             }
             _ => {}
@@ -182,18 +196,60 @@ pub fn crumbs(path: &Path) -> Vec<Crumb> {
     out
 }
 
+/// Whether a path prefix names a network share: `\\server\share`, `\\?\UNC\server\share`, or the
+/// spellings Rust doesn't parse as one (`\\.\UNC\…`, a lower-case `\\?\unc\…`).
+fn unc(kind: std::path::Prefix) -> bool {
+    use std::path::Prefix;
+    match kind {
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
+        Prefix::Verbatim(n) | Prefix::DeviceNS(n) => n.eq_ignore_ascii_case("UNC"),
+        _ => false,
+    }
+}
+
+/// How many of the names after a prefix are its share's server and share: two for a share Rust
+/// parsed only as a device or verbatim prefix, none otherwise.
+fn share_names(kind: std::path::Prefix) -> usize {
+    use std::path::Prefix;
+    match kind {
+        Prefix::Verbatim(n) | Prefix::DeviceNS(n) if n.eq_ignore_ascii_case("UNC") => 2,
+        _ => 0,
+    }
+}
+
+/// The root step's name: `C:` for a drive, `\\server\share` for a share, `/` for the Unix root,
+/// the prefix itself for anything else. A device or verbatim share is named once its server and
+/// share are read ([`crumbs`]).
+fn root_name(kind: Option<std::path::Prefix>) -> String {
+    use std::path::Prefix;
+    match kind {
+        None => "/".into(),
+        Some(Prefix::Disk(d) | Prefix::VerbatimDisk(d)) => format!("{}:", d as char),
+        Some(Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share)) => format!(
+            "\\\\{}\\{}",
+            server.to_string_lossy(),
+            share.to_string_lossy()
+        ),
+        Some(Prefix::Verbatim(n) | Prefix::DeviceNS(n)) if n.eq_ignore_ascii_case("UNC") => {
+            String::new()
+        }
+        Some(Prefix::Verbatim(n)) => format!("\\\\?\\{}", n.to_string_lossy()),
+        Some(Prefix::DeviceNS(n)) => format!("\\\\.\\{}", n.to_string_lossy()),
+    }
+}
+
 /// Whether the path bar may open `path` with one click, which scans it and everything under it.
-/// Not a root (a drive, a network share, `/`), and not the broad folders that hold whole volumes
-/// or every user: `/Users`, `/home` and the like, a `/Volumes`, `/mnt`, `/media` or
+/// Not a root (a drive, a network share in any spelling, `/`), and not the broad folders that hold
+/// whole volumes or every user: `/Users`, `/home` and the like, a `/Volumes`, `/mnt`, `/media` or
 /// `/run/media` mount. Those show as context; the Folders tab still opens them on purpose.
 /// Everything deeper may open, as the Mac's path bar allows (`FolderBreadcrumbModel`).
 pub fn crumb_opens(path: &Path) -> bool {
     use std::path::Component;
-    let mut prefixed = false;
+    let mut prefix = None;
     let mut names: Vec<&std::ffi::OsStr> = Vec::new();
     for c in path.components() {
         match c {
-            Component::Prefix(_) => prefixed = true,
+            Component::Prefix(p) => prefix = Some(p.kind()),
             Component::Normal(n) => names.push(n),
             Component::ParentDir => {
                 names.pop();
@@ -201,11 +257,12 @@ pub fn crumb_opens(path: &Path) -> bool {
             _ => {}
         }
     }
+    if let Some(kind) = prefix {
+        // Past the root, and past a device-spelled share's server and share.
+        return names.len() > share_names(kind);
+    }
     if names.is_empty() {
         return false;
-    }
-    if prefixed {
-        return true;
     }
     let first = names[0].to_str().unwrap_or("");
     let depth = names.len();
@@ -689,6 +746,76 @@ mod tests {
         // The share alone, with or without its separator.
         assert_eq!(crumbs(Path::new(r"\\server\Media")).len(), 1);
         assert_eq!(names(r"\\server\Media\"), [r"\\server\Media"]);
+    }
+
+    /// Every step's path is the deck's own path cut short, so it is an ancestor of it by the
+    /// core's own test, and opening it lands where the deck's paths say.
+    fn assert_lexical(path: &str) {
+        let full = Path::new(path);
+        for c in crumbs(full) {
+            assert!(
+                full.starts_with(&c.path),
+                "{path}: {:?} is not a prefix",
+                c.path
+            );
+        }
+    }
+
+    #[test]
+    fn a_parent_step_before_the_last_lends_it_the_documents_parent() {
+        // The PDF's folder must be its parent as spelled, for open_breadcrumb's return.
+        let doc = Path::new("/Photos/Temp/../report.pdf");
+        let c = crumbs(doc);
+        let got: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(got, ["/", "Photos", "report.pdf"]);
+        assert_eq!(doc.parent(), Some(c[1].path.as_path()));
+        assert_lexical("/Photos/Temp/../report.pdf");
+        assert_lexical("/a/b/../c/./d");
+    }
+
+    #[test]
+    fn a_very_deep_path_keeps_the_root_and_the_nearest_steps() {
+        let deep = format!("/{}", vec!["d"; 5_000].join("/"));
+        let c = crumbs(Path::new(&deep));
+        assert_eq!(c.len(), MAX_CRUMBS);
+        assert_eq!(c[0].name, "/");
+        assert_eq!(c[MAX_CRUMBS - 1].path, Path::new(&deep));
+        assert_lexical(&deep);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_in_any_spelling_is_one_root_that_doesnt_open() {
+        for path in [
+            r"\\server\Media\Movies",
+            r"\\?\UNC\server\Media\Movies",
+            r"\\?\unc\server\Media\Movies",
+            r"\\.\UNC\server\Media\Movies",
+        ] {
+            let c = crumbs(Path::new(path));
+            let got: Vec<(&str, bool)> = c.iter().map(|c| (c.name.as_str(), c.opens)).collect();
+            assert_eq!(got.len(), 2, "{path}: {got:?}");
+            assert!(got[0].0.ends_with(r"server\Media"), "{path}: {got:?}");
+            assert!(!got[0].1, "{path}: the share doesn't open");
+            assert_eq!(got[1].0, "Movies");
+            assert!(!crumb_opens(&c[0].path), "{path}");
+            assert!(crumb_opens(Path::new(&format!(r"{path}\2001"))), "{path}");
+            assert_lexical(path);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_like_name_inside_an_archive_stays_a_name() {
+        // An entry `docs/C:evil/report.pdf` makes this virtual path; nothing re-parses it.
+        let path = r"D:\Scans\set.zip\docs\C:evil\report.pdf";
+        let c = crumbs(Path::new(path));
+        let got: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            got,
+            ["D:", "Scans", "set.zip", "docs", "C:evil", "report.pdf"]
+        );
+        assert_lexical(path);
     }
 
     #[cfg(windows)]

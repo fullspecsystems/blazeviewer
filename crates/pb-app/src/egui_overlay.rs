@@ -114,6 +114,17 @@ impl EguiOverlay {
             .is_some_and(|id| id.order != egui::Order::Background)
     }
 
+    /// Close an open popup (the path bar's overflow list, an export choice): `true` when one was
+    /// open. The overlay gets no keyboard input, so Esc reaches the shell, which closes the popup
+    /// with this rather than quitting the app under it.
+    pub fn close_popup(&self) -> bool {
+        let open = self.ctx.memory(|m| m.any_popup_open());
+        if open {
+            self.ctx.memory_mut(|m| m.close_popup());
+        }
+        open
+    }
+
     /// egui's desired cursor from the last rendered frame — the shell composes it with the
     /// core's photo cursor and the live pointer geometry to own the window cursor outright.
     pub fn desired_cursor(&self) -> egui::CursorIcon {

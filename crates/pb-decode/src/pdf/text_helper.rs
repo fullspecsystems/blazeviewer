@@ -39,9 +39,16 @@ pub const HELPER_MEMORY: usize = 2 << 30;
 /// The largest document a helper accepts, as the app: 1 GiB.
 const MAX_DOCUMENT: u64 = 1 << 30;
 
-/// How long one exchange may take, sending included, before the helper is ended: well past the
-/// read's own five seconds.
+/// How long a logical read may take in the helper (its password retry included, starting the
+/// helper and sending the document too) before the helper is ended: well past the read's own five
+/// seconds.
 pub const HELPER_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The deadline for a logical read starting now: [`HELPER_TIMEOUT`] away. A read that retries with
+/// passwords passes the same one to both exchanges.
+pub fn deadline() -> Instant {
+    Instant::now() + HELPER_TIMEOUT
+}
 
 /// How long a cancelled exchange is given to finish before its helper is ended.
 pub const CANCEL_GRACE: Duration = Duration::from_millis(250);
@@ -130,8 +137,13 @@ fn write_request(
     if let Some(b) = bytes {
         w.write_all(b)?;
     }
-    let mut tail = Zeroizing::new(Vec::new());
     let count = passwords.len().min(u16::MAX as usize);
+    // Sized exactly: a buffer that grew would leave its earlier, unwiped copies behind.
+    let size = 2 + passwords[..count]
+        .iter()
+        .map(|pw| 2 + pw.len().min(u16::MAX as usize))
+        .sum::<usize>();
+    let mut tail = Zeroizing::new(Vec::with_capacity(size));
     put_u16(&mut tail, count as u16);
     for pw in &passwords[..count] {
         let b = &pw.as_bytes()[..pw.len().min(u16::MAX as usize)];
@@ -165,8 +177,10 @@ fn read_request(r: &mut impl Read, document: &mut Option<Arc<Vec<u8>>>) -> io::R
     let mut passwords = Vec::with_capacity(usize::from(n));
     for _ in 0..n {
         let len = get_u16(r)?;
-        let b = get_bytes(r, u64::from(len), u64::from(u16::MAX))?;
-        let pw = match String::from_utf8(b) {
+        // Read straight into a buffer of its own size, wiped if the read fails part-way.
+        let mut secret = Zeroizing::new(vec![0u8; usize::from(len)]);
+        r.read_exact(&mut secret)?;
+        let pw = match String::from_utf8(std::mem::take(&mut *secret)) {
             Ok(s) => s,
             Err(e) => {
                 let mut raw = e.into_bytes();
@@ -313,8 +327,10 @@ fn read_response(r: &mut impl Read) -> io::Result<Response> {
 
 /// The helper's loop: read each request from `input`, read its page, answer on `output`, until
 /// `input` closes. Holds the last document sent, for its later pages.
-pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
-    let mut input = BufReader::new(input);
+///
+/// `input` is read unbuffered, a few bytes at a time for a request's fields: a buffer of ours, or
+/// std's, would keep the passwords after they were wiped.
+pub fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
     let mut document: Option<Arc<Vec<u8>>> = None;
     loop {
         let request = match read_request(&mut input, &mut document) {
@@ -351,7 +367,28 @@ pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
 /// silent (they can quote the file) and its errors go nowhere.
 pub fn serve_stdio() {
     std::panic::set_hook(Box::new(|_| {}));
-    let _ = serve(io::stdin().lock(), io::stdout().lock());
+    // Should the helper crash anyway, Windows Error Reporting shows nothing and leaves out the
+    // heap, which holds the document and its text. For this process only: nothing is written to
+    // the registry.
+    {
+        use windows::Win32::System::ErrorReporting::{
+            WerSetFlags, WER_FAULT_REPORTING, WER_FAULT_REPORTING_FLAG_NOHEAP,
+            WER_FAULT_REPORTING_NO_UI,
+        };
+        // SAFETY: a plain flag setter for this process; it reads and writes no memory of ours.
+        let _ = unsafe {
+            WerSetFlags(WER_FAULT_REPORTING(
+                WER_FAULT_REPORTING_FLAG_NOHEAP.0 | WER_FAULT_REPORTING_NO_UI,
+            ))
+        };
+    }
+    // A handle of our own on stdin, read directly: std's `Stdin` keeps what it reads in a buffer
+    // no one wipes.
+    use std::os::windows::io::AsHandle;
+    let Ok(stdin) = io::stdin().as_handle().try_clone_to_owned() else {
+        return;
+    };
+    let _ = serve(std::fs::File::from(stdin), io::stdout().lock());
 }
 
 // ---- the viewer's side ----
@@ -363,16 +400,19 @@ impl Job {
     fn new(limit: usize) -> Option<Self> {
         use windows::Win32::System::JobObjects::{
             CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
         };
         // SAFETY: plain Win32 calls with a zero-initialised, correctly sized info struct; the
         // handle is owned by `Job` from the moment it exists, so a failure below closes it.
         unsafe {
             let job = Self(CreateJobObjectW(None, None).ok()?);
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags =
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            // An unhandled exception (a stack overflow, say) ends the helper there and then: no
+            // "stopped working" dialog for a process the user never started, and no debugger.
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
             info.ProcessMemoryLimit = limit;
             SetInformationJobObject(
                 job.0,
@@ -526,20 +566,47 @@ impl Helper {
     }
 
     /// Read page `page` of `bytes` in the helper, offering `passwords` (pass none until a read
-    /// says one is needed). The exchange, sending included, is bounded by [`HELPER_TIMEOUT`] and
-    /// by `cancel` (after [`CANCEL_GRACE`]); past either, or on a crash or a malformed answer, the
-    /// helper is ended and the result is `Unreadable` (or `Cancelled`).
+    /// says one is needed). The exchange, starting the helper and sending included, ends at
+    /// `deadline` (one for a whole logical read, its password retry included: see
+    /// [`HELPER_TIMEOUT`]) and on `cancel` (after [`CANCEL_GRACE`]); past either, or on a crash or
+    /// a malformed answer, the helper is ended and the result is `Unreadable`, or `Cancelled` when
+    /// the read was being stopped anyway.
     pub fn read(
         &mut self,
         bytes: &Arc<Vec<u8>>,
         page: u32,
         passwords: &[Zeroizing<String>],
         cancel: &AtomicBool,
+        deadline: Instant,
+    ) -> (Result<PageText, TextError>, Timing) {
+        let (result, mut timing) = self.exchange(bytes, page, passwords, cancel, deadline);
+        if result.is_err() && cancel.load(Ordering::Relaxed) {
+            // A helper started for a read that was stopped meanwhile isn't left running, idle
+            // and holding nothing anyone is waiting for.
+            if timing.spawn.is_some() {
+                self.stop();
+            }
+            timing.failed = false;
+            return (Err(TextError::Cancelled), timing);
+        }
+        (result, timing)
+    }
+
+    fn exchange(
+        &mut self,
+        bytes: &Arc<Vec<u8>>,
+        page: u32,
+        passwords: &[Zeroizing<String>],
+        cancel: &AtomicBool,
+        deadline: Instant,
     ) -> (Result<PageText, TextError>, Timing) {
         let mut timing = Timing::default();
         let began = Instant::now();
         if cancel.load(Ordering::Relaxed) {
             return (Err(TextError::Cancelled), timing);
+        }
+        if began > deadline {
+            return self.fail(&mut timing, began, TextError::Unreadable);
         }
         // A helper that died while idle is replaced now, not found dead by this read.
         let dead = self
@@ -558,9 +625,24 @@ impl Helper {
         if cancel.load(Ordering::Relaxed) {
             return (Err(TextError::Cancelled), timing);
         }
+        // A start that took the time left is not followed by a send.
+        if Instant::now() > deadline {
+            return self.fail(&mut timing, began, TextError::Unreadable);
+        }
         let Some(run) = self.running.as_mut() else {
             return self.fail(&mut timing, began, TextError::Unreadable);
         };
+        // Answers already waiting were to requests this side stopped waiting for, or were never
+        // asked: none may be taken for this one. At most the channel's two and one more; a helper
+        // that keeps answering, or one whose answers stopped making sense, is done.
+        let mut drained = 0;
+        loop {
+            match run.responses.try_recv() {
+                Ok(Ok(_)) if drained < 3 => drained += 1,
+                Err(mpsc::TryRecvError::Empty) => break,
+                _ => return self.fail(&mut timing, began, TextError::Unreadable),
+            }
+        }
         let new_document = !run
             .document
             .upgrade()
@@ -618,6 +700,10 @@ impl Helper {
             } else {
                 match run.responses.recv_timeout(Duration::from_millis(20)) {
                     Ok(Ok((answer, result, read))) if answer == id => {
+                        // Past the deadline, too late even if it came: the read is over.
+                        if Instant::now() > deadline {
+                            return self.fail(&mut timing, began, TextError::Unreadable);
+                        }
                         timing.read = read;
                         timing.wait = began.elapsed();
                         if cancel.load(Ordering::Relaxed) {
@@ -640,7 +726,7 @@ impl Helper {
             {
                 return self.fail(&mut timing, began, TextError::Cancelled);
             }
-            if now.duration_since(began) > HELPER_TIMEOUT {
+            if now > deadline {
                 return self.fail(&mut timing, began, TextError::Unreadable);
             }
         }
