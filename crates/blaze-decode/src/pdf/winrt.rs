@@ -106,6 +106,7 @@ impl PdfDoc for Native {
     fn page(&self, index: u32) -> Result<Geometry, PdfError> {
         // Size is the effective crop after the renderer's own rotation. SourceRect
         // uses this same upright coordinate system. Applying Rotate again flips it.
+        let _built = build_lock();
         let page = Page(self.doc.GetPage(index)?);
         let size = page.0.Size()?;
         Geometry::new(
@@ -120,28 +121,24 @@ impl PdfDoc for Native {
         src: Rect,
         out: (u32, u32),
     ) -> Result<(Vec<u8>, ColorTransform), PdfError> {
-        // On Windows 11 ARM64 concurrent first draws can corrupt the heap in
-        // the native rendering stack. Opening a document or creating a renderer
-        // alone doesn't prevent it. Let one real page finish successfully.
-        // No extra render, and later draws (including waiters) stay parallel.
-        #[cfg(target_arch = "aarch64")]
-        {
-            use std::sync::atomic::{AtomicBool, Ordering};
-            static READY: AtomicBool = AtomicBool::new(false);
-            static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            if !READY.load(Ordering::Acquire) {
-                let _guard = START
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !READY.load(Ordering::Acquire) {
-                    let page = self.draw_page(index, src, out)?;
-                    READY.store(true, Ordering::Release);
-                    return Ok(page);
-                }
-            }
-        }
+        let _built = build_lock();
         self.draw_page(index, src, out)
     }
+}
+
+/// Windows builds a page on its own thread pool for `GetPage` and for each draw,
+/// parsing its content and creating its color spaces. Concurrent builds can free
+/// a shared WIC object that another build then uses: `CreateICCBasedColorSpace`
+/// hits an assertion failure (`0xc0000420`) or heap corruption (`0xc0000374`) on
+/// Windows 11 x64 and ARM64, at any time, not only on a process's first draws
+/// (`tests/pdf_startup.rs`). So build one page at a time. Opens don't build a
+/// page and stay parallel. On 8 workers this roughly halves throughput for
+/// display-size pages; one page takes as long as before.
+fn build_lock() -> std::sync::MutexGuard<'static, ()> {
+    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Native {

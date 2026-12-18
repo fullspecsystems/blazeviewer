@@ -33,7 +33,7 @@ with any pre-release suffix carried only by the tag.
   the next photo before you saw it. Blaze now ignores extra presses until it shows the next photo.
 - On Mac, HDR photos in HEIC and AVIF could appear too bright compared with the same image in PNG.
 - On Mac, saved form values and stamps that used to disappear from PDF pages now show up when you view or zoom in on the page.
-- On Windows ARM64, Blaze could crash when it first drew several PDF pages at once.
+- On Windows, Blaze could crash when it drew several PDF pages at once.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
   If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter

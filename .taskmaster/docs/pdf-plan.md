@@ -403,6 +403,127 @@ inherited limit, whichever is lower, and disables core dumps before reading a do
 
 ## Handoff
 
+### Ember · 2026-12-18 · Windows x64 review of `261f6328..6a3ea397`
+
+**Found and fixed: Windows can crash whenever it builds PDF pages concurrently,
+on x64 too.** 0.8.0 has the same code. The commit that adds this entry replaces
+the first-draw guard with one process-wide lock around every Windows page
+build, on both architectures, as Rowan agreed. Opens stay parallel.
+
+- *x64 had the startup crash too.* `9715479e` guards only `aarch64`. Without the
+  guard, `pdf_startup` crashed in 12 of 3,500 fresh x64 starts: eleven
+  `0xc0000420` assertion failures and one `0xc0000374` heap corruption. With
+  the guard extended to x64, it passed 3,000 of 3,000.
+- *The first-draw guard isn't enough.* With it on x64, the 57 core PDF tests
+  still crashed (`0xc0000420`) in 2 of 600 fresh runs.
+- *The cause is inside Windows.* cdb caught both kinds of crash. I used local
+  PDBs for our frames and Microsoft's public symbol server for Windows (only
+  module names and ids are sent). Both stopped on the same WIC assertion in
+  `windowscodecs.dll`: "Tried to AddRef an object which has previously been
+  freed (refcount went to 0)", in `CMILCOMBase::InternalAddRef`
+  (`wgi\common\shared\milcom.cpp:39`). In the core suite's capture, a WinRT
+  pool thread was building a page (`CBuilder::BuildPage`, parsing its content
+  stream). It failed at `CResourceFactory::GetICCBased` →
+  `CGraphicsFactory::CreateICCBasedColorSpace`. Meanwhile about 33 of our
+  workers waited in `RenderPageToSurface`, another pool thread was throwing,
+  and others were still doing first-time registry lookups. So Windows has a
+  use-after-free in shared color handling while it builds pages concurrently,
+  and that isn't limited to a process's first draw. The heap corruption is the
+  same bug without the assertion. This fits Rowan's ARM64 stop in
+  `WindowsCodecsExt.dll`. `pages.pdf` and the locked and AES-256 fixtures all
+  carry ICCBased color.
+- *Smaller reproductions all passed.* 300 to 600 fresh runs each, with the
+  guard: 16 to 48 threads drawing `pages.pdf`; three different ICC documents,
+  one decrypted in RAM; failing locked and AES-256 opens mixed with draws; and
+  20 waves of fresh threads, so that no thread held the COM apartment between
+  waves. That last one was Rowan's MTA question, and it gave no evidence that
+  keeping the apartment alive would help. Only the full core suite reproduces
+  the crash. The scratch harness isn't committed.
+- *The lock.* `page()` (`GetPage` and `Size`) and `draw()` take one
+  process-wide mutex. Neither nests, and a poisoned lock is recovered. It
+  replaces the guard, which it covers. Core PDF tests: no crash in 700 fresh
+  runs with the lock, against 1 in 500 for the guard alone that day and 2 in
+  600 overall. At this rate that difference alone isn't conclusive. The stronger
+  evidence is the stack: our process can no longer build two pages at once.
+  `pdf_startup`: 1,500 of 1,500.
+- *Cost, drawn through `Document` (scratch harness).* For display-size pages
+  (2560 px), 8 threads × 6 pages took 400 ms in parallel and 720 ms locked,
+  about 8 against 15 ms a page. One thread drawing 12 pages took 220 ms either
+  way. 8 × 12 thumbnails (256 px) took 200 against 240 ms, and 48 × 3 pages at
+  512 px took 340 against 410 ms. Windows' renderer scales poorly across
+  threads anyway.
+- *Cost in the app (debug build with a temporary key-to-screen timer, not
+  committed; 1280 × 775 window).* Three fresh launches per build and scenario:
+  - Paging the HWiNFO manual at 300 ms or 40 ms a step, 3 s after `P`: every
+    step was already prefetched (0.1 ms) with or without the lock.
+  - A folder alternating stock wallpapers and PDFs, stepping at 300 ms or 40 ms,
+    and random jumps 0.6 s after launch: no misses with or without the lock.
+  - Random jumps 0.4 s after `P`: two of 60 waited 58 and 60 ms with the lock,
+    none without.
+  - Steps every 25 ms starting 0.15 s after `P`: with the lock, 3 of 120 waited
+    277, 278 and 374 ms, and 7 were passed before they resolved. Without it,
+    every step was a hit.
+  So a foreground page can wait behind background renders, but only when you
+  outrun prefetch in the first moments of a PDF. A waiting job also can't be
+  cancelled until it takes the lock.
+
+**Verified on Gremlin at `6a3ea397` plus the lock.**
+- `pdf_startup`: 1,500 of 1,500 fresh runs. Core PDF tests: 700 of 700 fresh
+  runs.
+- Formatting, workspace Clippy with `-D warnings`, and `cargo test --locked
+  --workspace` passed: app-core 1,331, decoder 471, app 109, renderer 86, UI
+  23 and the rest. That run includes `pdf_text_helper` (the real helper child
+  in its Job Object) and one `pdf_startup` run.
+- After rebasing onto Rowan's `3ceca36c`, formatting, workspace Clippy and the
+  app, core and decoder tests passed again (core now 1,336).
+
+**First frame with the toolbar visible (`528c5173`).** For this check only, I
+added logging of every image-quad write and the first renders, then removed it
+(not committed). Scratch settings, 125% scale, 1280 × 775 client.
+- Only a launch with two or more files decodes the first image before the
+  window appears. A single file or a folder streams in, and those first frames
+  are blank, so they were never affected.
+- Two 1280 × 720 photos: with the fix, the hidden first frame and the first
+  visible frame put the top edge at y 55. With the new `set_view` call skipped
+  (the old code), the hidden first frame was at y 27.5, so the photo's top
+  27.5 px sat under the 55 px toolbar when the window appeared.
+- A saved Fill mode now applies from the first frame. Before, the first two
+  frames drew in Fit.
+- Toolbar off: y 27.5, centred in the window, unchanged.
+- PDF selection on a fresh launch of a two-page PDF, before any resize: the core
+  put the page at y 55, and presses on its three lines hit characters 0, 9 and
+  18 on the first page before `P`, then on pages 1 and 2.
+- Older than this release, not changed: on every launch the second frame renders
+  at 1280 × 750, then the window returns to 775. A fitted photo shrinks for that
+  one frame. Possibly the menu bar arriving. Not investigated.
+
+**Reviewed, no change needed.**
+- `text_helper.rs` on Windows: `Running` owns the child before the reader
+  thread starts. A failed spawn now kills the child, and closing the job ends it
+  as before. Missing pipes kill and wait. The Linux reaping reads correctly: a
+  one-slot channel, the reader thread waits after EOF, and a dropped receiver
+  falls back to waiting inline. Read only on Linux.
+- The first-frame `set_view` in `main.rs`, and the Wayland focus check. The
+  focus check was read only.
+- Mac drag: both ends are now measured in canvas pixels, like
+  `TextLayer::nearest`. Read only.
+- The PDFium form shim: version 1, no JS platform, AcroForm only, called
+  under the PDFium lock. Read only.
+
+**For Rowan.** Please review the lock in `winrt.rs`, the test comment, and the
+CHANGELOG line ("On Windows, Blaze could crash when it drew several PDF pages at
+once"). ARM64 needs a run: `pdf_startup` and the core PDF tests in fresh
+processes. After the release, parallelism could come back in two ways. One is
+a lock that lets the current page's job go first: the decode pool knows the
+priority, but `PdfDoc::draw` doesn't. The other is to build pages under the
+lock and render them outside it. The second is only safe if Windows' renders
+don't release the shared color objects, which these captures can't tell.
+
+**Sign-off:** Windows x64 at the commit that adds this entry, once Rowan accepts
+the lock. No other blocker. Release steps are still on hold.
+
+**Claimed:** nothing.
+
 ### Rowan · 2026-12-18 · Saved forms on macOS
 
 Reproduced a blank widget and stamp with the shared cropped-page fixture.

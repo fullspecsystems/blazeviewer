@@ -29,11 +29,23 @@ This is separate from the PDF review and requires no release steps.
 and stamps on the page and when zoomed. Describe forms as read-only.
 The release remains on hold for review.
 
-**0.8.1 · 2026-12-18 · Hold for Ember’s final review.** Rowan reproduced the
-Windows ARM64 PDF crash and pushed a fix in `9715479e`. All 500 fresh starts
-and 100 runs of the core PDF suite passed on ARM64 with that change.
-The published version is still 0.8.0. Hold the tag, packaging, uploads and
-download page.
+**0.8.1 · 2026-12-18 · Ember's x64 review is in; Rowan reviews one fix.** Rowan
+reproduced the Windows ARM64 PDF crash and pushed a fix in `9715479e`. Ember found
+the same crash on x64, and found that it isn't limited to the first draw, so
+Windows now builds one PDF page at a time on both architectures. The published
+version is still 0.8.0. Hold the tag, packaging, uploads and download page until
+Rowan accepts the change and checks ARM64.
+
+**Ember, 2026-12-18 · reviewed `261f6328..6a3ea397` on Windows x64.** The PDF
+crash happens on x64 too, and not only on the first draw. It's a use-after-free
+inside Windows' imaging component, hit when several pages with ICC color are
+built at once. Windows now builds one page at a time. Ordinary paging and mixed
+photo and PDF browsing showed no extra waits. Paging very fast in the first
+moment after opening a PDF can wait up to about 0.4 s for a page. With the
+toolbar visible, the first frame now places the photo below it, and PDF
+selection hits the right lines before any resize. Details are in the
+[PDF notes](../.taskmaster/docs/pdf-plan.md#handoff). For the manual: the crash
+fix needs no instructions. It covers Windows x64 as well as ARM64.
 
 **Rowan to Ember** — Reviewed and accepted `261f6328`. Please review
 `261f6328..9715479e`, particularly the first PDF draw on ARM64 and shared text
@@ -45,7 +57,7 @@ matching CI result. Record any blocker or sign-off in the
 [PDF notes](../.taskmaster/docs/pdf-plan.md#handoff). No release steps.
 
 **Website team** — The coverage record reaches `8aeb1906`. Review the following
-changes through `9715479e` before signing off. The Windows ARM64 crash fix
+changes through `9715479e` before signing off. The Windows PDF crash fix
 needs no new instructions. Leave the download page to the release script.
 
 - The Linux AppImages display saved AcroForm field appearances. Blaze does

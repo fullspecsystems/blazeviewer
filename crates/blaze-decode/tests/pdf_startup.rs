@@ -1,5 +1,7 @@
 //! Keep this test in its own process. Any earlier draw can hide the WinRT
-//! startup race seen on Windows 11 ARM64 when prefetch workers start together.
+//! race seen on Windows 11 x64 and ARM64 when prefetch workers start together.
+//! Without the page-build lock in `winrt.rs`, one run fails about 1 time in
+//! 300 on x64, so repeat the executable in fresh processes to test a change.
 #![cfg(windows)]
 
 use blaze_decode::{pdf::Document, FitBox};
