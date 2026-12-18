@@ -396,9 +396,36 @@ chosen (D1).
 
 ## Handoff
 
+### Rowan · 2026-12-18 · #182 and [#185](../plans/129-thumbnails-folder-breadcrumb.md#handoff)
+
+**Mac verified at `b014678e`.** The release app with bundled FFmpeg passed signature
+verification. The core, decoder and bridge passed 1,748 library tests with 11 ignored.
+All six PbPDFText and six PbBreadcrumb tests passed. An isolated AppKit run repeated
+the 56 checks described below with the new core, including preview and page selection,
+Option-drag, a page turn and returning to the selected PDF on disk and in a ZIP.
+Formatting and the Mac CI Clippy command passed.
+
+**Windows 11 ARM64 verified at `b014678e`.** A clean checkout passed the app (109),
+core (1,331), decoder (471) and UI (22) unit tests, plus picker privacy and PDF text
+memory. The separate `pdf_text_corpus` run on the three synthetic PDFs returned text
+on 20 pages and no text on 40, with no budget stops. The core unit tests use the
+in-process reader. Separately, `pdf_text_bench --helper` ran the ARM64 development
+build of `blazeviewer.exe` on those three PDFs and the 17 text fixtures. The helper
+matched the in-process reader on all 78 page reads and 20 first-page reads, including
+both copy restrictions. There were no helper failures.
+
+**For Ember.** In a persistent Windows checkout made at `226c7038` with
+`core.autocrlf=true`, 11 fixtures kept CRLF after the Git attributes changed. The
+altered offsets made `encrypted-no-copy.pdf` unreadable to the new reader. The same
+Windows ARM64 test binary reported `Unreadable` with the converted fixture and
+`NotAllowed` with the expected panel note after restoring the original bytes.
+Check `git ls-files --eol -- 'crates/pb-decode/tests/fixtures/*.pdf'`
+for `i/lf w/crlf` in older local clones. The x64 CI checkout refreshes those fixtures
+as of `e32c3182`. No change to the reader or copy permissions.
+
 ### Rowan and Ember · 2026-12-17 · #182
 
-**Claimed.** Ember owns the Windows PDF fixes and pdftext. Next on Windows is
+**Claimed.** Ember owns the Windows PDF fixes and pdftext. Also in review on Windows is
 [#185, Thumbnails breadcrumbs](../plans/129-thumbnails-folder-breadcrumb.md#handoff).
 Rowan covers Mac parity and Windows ARM64 checks. The earlier evaluation and
 handoff below describe previous builds.
@@ -1220,7 +1247,7 @@ and a helper failure reaches the app's timing.
 session is disconnected (checked 2026-12-17: a build that captured fine earlier came out white
 once `query session` showed the session disconnected).
 - Right-to-left text in real documents (fixtures only); paragraph direction is a majority vote.
-- ARM64 (182.5 asks for it; Rowan's VM).
+- ARM64 interactive checks (automated results in the December 18 handoff).
 - The website's PDF guide (blazeviewer.app/docs/pdf/): its source isn't on Gremlin. Suggested
   text: "On Windows, drag over a page's text to select it, then press Ctrl+C or right-click and
   choose Copy Text. Hold Alt to pan over text instead. The Text tab shows the page's own text above
@@ -1240,7 +1267,7 @@ the more robust architecture". `PB_PDF_TEXT=inprocess` reads in the app, for mea
 about 0.3 ms a page paging, 0.6 ms browsing, 1 to 4 ms at p99, about 16 ms for a fresh helper's
 first read, and a second copy of the document while the helper holds it (released after 30 s idle).
 
-**Cross-platform debt (Mac).** Build and smoke-test; none of it should change the Mac's behaviour.
+**Cross-platform debt (Mac).** Build and smoke tests passed at `b014678e` as recorded above.
 `PageText` gained `joins` and `aspect`; `TextPanel.page_text` is now `Option<Arc<str>>`;
 `ContextMenuState` and `CursorKind::Text` as before. A long `cargo fuzz run pdf_text` on the Mac
 (`-rss_limit_mb=1536 -timeout=20`, seeded with `crates/pb-decode/tests/fixtures/text`) is owed. From 182.7 (compiled for `aarch64-apple-darwin` here, not run): `AppCore::draw` now

@@ -243,9 +243,17 @@ invalid UTF-8 can't round-trip through this string action (rare on macOS, but re
 
 ### Windows parity · task #185 · 2026-12-17
 
-**Next for Ember** after the Windows PDF work. Task #185 tracks the Windows
-implementation. Keep broad roots and the current item inert. Include deep paths,
-overflow, drive and UNC roots, and live folder changes with only Thumbnails open.
+**Claimed.** Ember is adjusting icon alignment on Windows. The checks below
+precede those changes.
+
+**In review at `b014678e` (Rowan, 2026-12-18).** All 22 pb-ui tests passed on
+Windows 11 ARM64. The Windows app rendered the drive, share and archived PDF
+examples in light and dark mode. A separate headless egui check drove the « button
+in both themes. The bar reported the nearest hidden folder and ignored the drive
+root. Changing the path or widening the bar to fit closed the list. On Mac, all six PbBreadcrumb
+tests and both AppKit return paths (disk and ZIP) passed with the new core.
+Still check real pointer clicks and Esc in the Windows app, a live network share
+and the wide display. Also try the parent from a PDF inside an archive.
 
 **Built on Windows (Ember on Gremlin, 2026-12-17).** The winit shell already ran the shared tree
 (`native_tree: true`), so the core's `breadcrumb_path`, the per-tick snapshot and
