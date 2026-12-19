@@ -71,8 +71,10 @@ desktop before drawing conclusions about brightness.
 - The default matrix is PQ and HLG in PNG, AVIF, HEIC and four HEVC clips:
   10-bit MP4 (`pq.mp4`), the same stream in MKV with no container colour tags
   (`pq.mkv`), 8-bit (`pq.8bit.mp4`) and 4K60 (`pq.4k.mp4`, which Windows
-  decodes on the GPU). Use `--cases pq.heic,hlg.mp4` for a subset. JXL is an explicit diagnostic
-  (`pq.jxl` or `hlg.jxl`) while its decoder produces SDR.
+  decodes on the GPU). Each of those 14 cases also comes as a colour card
+  (`pq.color.png` to `hlg.color.4k.mp4`), 28 in all. Use `--cases pq.heic,hlg.mp4`
+  for a subset. JXL is an explicit diagnostic (`pq.jxl` or `hlg.jxl`) while its
+  decoder produces SDR.
 - Increase `--wait-ms 2000` on a slow launch. A missing card is retried
   twice. A measured error is never retried to get a pass.
 - For a second monitor, open a card, move the window there, then run
@@ -86,6 +88,11 @@ desktop before drawing conclusions about brightness.
   `scripts/hdr/motion.sh` with python3 and FFmpeg (libx265) to regenerate the
   silent clips. Their right edge carries an eight-bit frame counter. The runner
   checks it advances on play and stays at a nonzero value on pause.
+- The colour cards are the grey card with a second row of six patches under it.
+  `generate-hdr-cards.sh color` and `motion.sh color` regenerate only those and
+  leave the grey fixtures untouched. On Windows the encoders can come from WSL's
+  Ubuntu archive without root: `apt-get download` the packages and `dpkg -x`
+  them into a scratch folder.
 
 ## Interpreting the measurements
 
@@ -106,6 +113,21 @@ The six numbers are linear RGB means in order of increasing source luminance.
 The PQ card has 0, 100, 203, 400, 1000 and 4000 nits. HLG has 0, 50, 100, 203,
 400 and 1000. The detector takes per-channel medians inside each patch. It
 checks the absolute level, so a uniform white-scale error stays visible.
+
+A colour card adds `colour=`, six linear BT.709 RGB triples in multiples of SDR
+white: red, green and blue at 0.75, a warm mid tone (0.6, 0.4, 0.3), orange at
+(2.4, 0.8, 0) and BT.2020 green at 0.6, which is (-0.353, 0.680, -0.060) outside
+BT.709. They catch what grey cannot: the primaries conversion, the YUV matrix
+(the MKV carries it only in the HEVC VUI), a highlight roll-off that shifts hue,
+and a clip to BT.709. The orange is above white, so its target follows the
+roll-off on its brightest channel with the other two scaled alongside. The
+encoded HLG colours invert BT.2100's reference EOTF, whose OOTF scales a pixel
+by its scene luminance. A per-channel HLG curve passes the grey card but shows
+the blue patch about 65% too bright. Each channel must be within 6% of its
+patch's largest channel, or 0.02. `gamut` means the BT.2020 green lost its
+negative red. On Mac playback, as with brightness, colour and gamut are reported
+but not failed. `cargo test -p blaze-decode --lib hdr_audit` checks the same
+patches in the decoded pixels.
 
 Blaze's reference is nits / 203 in multiples of SDR white, with the shader's
 highlight curve above it. On Mac SDR white is EDR 1.0 and the curve's headroom is

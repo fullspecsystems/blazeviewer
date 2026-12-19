@@ -155,6 +155,140 @@ const CLIPS: [&str; 2] = ["pq-card.mp4", "hlg-card.mp4"];
 #[cfg(windows)]
 const MKV_CLIPS: [&str; 2] = ["pq-card.mkv", "hlg-card.mkv"];
 
+/// The colour row of the `-color` cards, under their grey row: linear BT.709 display light in
+/// multiples of the 203-nit reference white, the scRGB a decoder must return. Keep in step
+/// with `make_card.py` and `scripts/hdr/measure.rs`. Red, green and blue; a warm mid tone;
+/// orange above reference white; and BT.2020 green at 0.6, outside BT.709 (negative red and
+/// blue). HLG's colours follow BT.2100's OOTF, which scales all three channels by the scene
+/// luminance, so a per-channel HLG curve shows them too bright.
+pub(crate) const COLOR: [[f32; 3]; 6] = [
+    [0.75, 0.0, 0.0],
+    [0.0, 0.75, 0.0],
+    [0.0, 0.0, 0.75],
+    [0.6, 0.4, 0.3],
+    [2.4, 0.8, 0.0],
+    [-0.3526, 0.6797, -0.0603],
+];
+const COLOR_STILLS: [&str; 6] = [
+    "pq-color.png",
+    "hlg-color.png",
+    "pq-color.avif",
+    "hlg-color.avif",
+    "pq-color.heic",
+    "hlg-color.heic",
+];
+/// The colour clips are the playback probes in `scripts/hdr` (`motion.sh color`): 10-bit,
+/// Matroska with the colour only in the HEVC VUI, 8-bit, and 4K letterboxed.
+#[cfg(any(target_os = "macos", windows, feature = "ffvideo"))]
+const COLOR_CLIPS: [&str; 8] = [
+    "pq-color-motion.mp4",
+    "hlg-color-motion.mp4",
+    "pq-color-motion.mkv",
+    "hlg-color-motion.mkv",
+    "pq-color-motion-8bit.mp4",
+    "hlg-color-motion-8bit.mp4",
+    "pq-color-motion-4k.mp4",
+    "hlg-color-motion-4k.mp4",
+];
+type Colors = [[f32; 3]; 6];
+
+#[cfg(any(target_os = "macos", windows, feature = "ffvideo"))]
+fn motion_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/hdr")
+        .join(name)
+}
+
+/// The colour row of a colour card shown `w` x `h`: the 3:1 card spans the width, centred
+/// (the 4K clips are letterboxed), and its lower half holds the colours.
+fn color_patches(w: u32, h: u32, px: impl Fn(u32, u32) -> [f32; 3]) -> Colors {
+    let card = w / 3;
+    let y = (h - card) / 2 + card * 3 / 4;
+    std::array::from_fn(|k| px(w * (2 * k as u32 + 1) / 12, y))
+}
+
+fn display_colors(img: &DecodedImage) -> Option<Colors> {
+    if img.format != PixelFormat::Rgba16F {
+        return None;
+    }
+    let f = |i: usize| half::f16::from_le_bytes([img.pixels[i], img.pixels[i + 1]]).to_f32();
+    Some(color_patches(img.width, img.height, |x, y| {
+        let i = ((y * img.width + x) * 8) as usize;
+        [f(i), f(i + 2), f(i + 4)]
+    }))
+}
+
+fn export_colors(src: &blaze_encode::ExportSource) -> Option<Colors> {
+    let blaze_encode::Samples::F32(v) = &src.samples else {
+        return None;
+    };
+    if !src.is_hdr() {
+        return None;
+    }
+    let n = src.channels.count();
+    Some(color_patches(src.width, src.height, |x, y| {
+        let i = (y * src.width + x) as usize * n;
+        [v[i], v[i + 1], v[i + 2]]
+    }))
+}
+
+/// Each patch's worst channel error as a fraction of the patch's largest target channel, so
+/// a red patch's green and blue answer to its red.
+fn color_errors(measured: &Colors) -> [f32; 6] {
+    std::array::from_fn(|k| {
+        let peak = COLOR[k].iter().fold(0f32, |m, v| m.max(v.abs()));
+        (0..3).fold(0f32, |m, c| m.max((measured[k][c] - COLOR[k][c]).abs())) / peak
+    })
+}
+
+fn color_line(label: &str, measured: Option<Colors>) -> String {
+    let Some(m) = measured else {
+        return format!("{label:<34} SDR (not decoded as HDR)");
+    };
+    let errors = color_errors(&m);
+    let worst = errors.iter().fold(0f32, |a, &b| a.max(b));
+    let cells: Vec<String> = m
+        .iter()
+        .zip(errors)
+        .map(|(rgb, e)| {
+            format!(
+                "{:.3},{:.3},{:.3} ({:.0}%)",
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                e * 100.0
+            )
+        })
+        .collect();
+    format!(
+        "{label:<34} worst {:>3.0}% | {}",
+        worst * 100.0,
+        cells.join("  ")
+    )
+}
+
+fn color_decoded_line(label: &str, img: Result<DecodedImage, crate::DecodeError>) -> String {
+    match img {
+        Ok(i) if i.format != PixelFormat::Rgba16F => format!("{label:<34} not HDR: {:?}", i.format),
+        Ok(i) => color_line(label, display_colors(&i)),
+        Err(e) => format!("{label:<34} error: {e}"),
+    }
+}
+
+/// Every channel of every colour patch within `tol` of the target, relative to the patch's
+/// largest channel.
+fn assert_colors(label: &str, measured: &Colors, tol: f32) {
+    for (k, e) in color_errors(measured).iter().enumerate() {
+        assert!(
+            *e < tol,
+            "{label}: colour patch {k} ({:?}) is {:.1}% off\n{}",
+            COLOR[k],
+            e * 100.0,
+            color_line(label, Some(*measured))
+        );
+    }
+}
+
 /// The whole table, every path this build has. Read the ratios: 1.00x is on scale.
 #[test]
 #[ignore = "a report: run with --ignored --nocapture"]
@@ -218,7 +352,104 @@ fn report() {
         ));
     }
     let _ = CLIPS;
+    out.push(String::from(
+        "Colour row — measured linear BT.709 RGB (worst channel error vs the patch's peak)",
+    ));
+    for name in COLOR_STILLS {
+        let bytes = fixture(name);
+        out.push(color_decoded_line(
+            &format!("{name} display"),
+            crate::decode_named_bytes(name, &bytes, None, false),
+        ));
+        out.push(match crate::decode_named_bytes_for_export(name, &bytes) {
+            Ok(s) => color_line(&format!("{name} export"), export_colors(&s)),
+            Err(e) => format!("{:<34} export refused: {e}", format!("{name} export")),
+        });
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    for name in COLOR_CLIPS {
+        let backend = if cfg!(windows) { "MF" } else { "AVF" };
+        let img = crate::decode_video_poster(
+            &motion_path(name),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        out.push(color_decoded_line(&format!("{name} ({backend})"), img));
+    }
+    #[cfg(feature = "ffvideo")]
+    for name in COLOR_CLIPS {
+        let img = crate::ff_decode_video_poster(
+            &crate::VideoInput::Path(motion_path(name)),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        out.push(color_decoded_line(&format!("{name} (FFmpeg)"), img));
+    }
     println!("{}", out.join("\n"));
+}
+
+/// The colour cards themselves, read back by reference maths independent of the decoders:
+/// PQ per channel, HLG through BT.2100's luminance OOTF, then BT.2020 to BT.709. Both rows
+/// must land on target, so a failing backend below is the backend, not the card.
+#[test]
+fn the_color_cards_encode_the_intended_colors() {
+    // BT.2087's BT.2020 to BT.709 matrix, from the primaries.
+    const TO_709: [[f32; 3]; 3] = [
+        [1.660_491, -0.587_641, -0.072_850],
+        [-0.124_550, 1.132_9, -0.008_349],
+        [-0.018_151, -0.100_579, 1.118_73],
+    ];
+    fn hlg_scene(e: f32) -> f32 {
+        const A: f32 = 0.178_832_77;
+        const B: f32 = 0.284_668_92;
+        const C: f32 = 0.559_910_7;
+        if e <= 0.5 {
+            e * e / 3.0
+        } else {
+            (((e - C) / A).exp() + B) / 12.0
+        }
+    }
+    for name in ["pq-color.png", "hlg-color.png"] {
+        let bytes = fixture(name);
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::IDENTITY);
+        let mut reader = dec.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let (w, h) = (info.width, info.height);
+        assert_eq!((w, h), (384, 128), "{name}: two rows of six 64 px patches");
+        let code = |x: u32, y: u32| -> [f32; 3] {
+            let i = ((y * w + x) * 6) as usize;
+            std::array::from_fn(|c| {
+                u16::from_be_bytes([buf[i + 2 * c], buf[i + 2 * c + 1]]) as f32 / 65535.0
+            })
+        };
+        // The grey row is the grey card's, code for code.
+        let grey: Vec<f32> = (0..6).map(|k| code(64 * k + 32, 32)[0]).collect();
+        let card = fixture(&name.replace("color", "card"));
+        let mut dec = png::Decoder::new(std::io::Cursor::new(card));
+        dec.set_transformations(png::Transformations::IDENTITY);
+        let mut reader = dec.read_info().unwrap();
+        let mut grey_buf = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut grey_buf).unwrap();
+        for (k, g) in grey.iter().enumerate() {
+            let i = (32 * 384 + 64 * k + 32) * 6;
+            let want = u16::from_be_bytes([grey_buf[i], grey_buf[i + 1]]) as f32 / 65535.0;
+            assert_eq!(*g, want, "{name}: grey patch {k}");
+        }
+        let measured = color_patches(w, h, |x, y| {
+            let e = code(x, y);
+            let display = if name.starts_with("hlg") {
+                let s = e.map(hlg_scene);
+                let ys = 0.2627 * s[0] + 0.6780 * s[1] + 0.0593 * s[2];
+                s.map(|v| 1000.0 * ys.powf(0.2) * v / 203.0)
+            } else {
+                e.map(crate::color::pq_to_scrgb)
+            };
+            std::array::from_fn(|r| (0..3).map(|c| TO_709[r][c] * display[c]).sum())
+        });
+        assert_colors(name, &measured, 0.005);
+    }
 }
 
 /// The cards themselves: the reference maths (`pq_to_scrgb` / `hlg_to_scrgb`) reads the
@@ -353,6 +584,24 @@ fn media_foundation_hdr_posters_are_on_the_203_nit_scale() {
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         let m = display_patches(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
         assert_on_scale(&format!("{name} poster"), &nits_for(name), &m, 0.05);
+    }
+}
+
+/// The colour cards through the OS decoders: WIC on Windows (whose HLG scales by
+/// luminance, `wic::to_reference_white`), Image I/O on macOS.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn hdr_avif_and_heic_colors_decode_on_target() {
+    for name in &COLOR_STILLS[2..] {
+        let bytes = fixture(name);
+        let img = crate::decode_named_bytes(name, &bytes, None, false)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: not HDR"));
+        assert_colors(&format!("{name} display"), &m, 0.03);
+        let src = crate::decode_named_bytes_for_export(name, &bytes)
+            .unwrap_or_else(|e| panic!("{name} export: {e}"));
+        let m = export_colors(&src).unwrap_or_else(|| panic!("{name}: export isn't HDR"));
+        assert_colors(&format!("{name} export"), &m, 0.03);
     }
 }
 

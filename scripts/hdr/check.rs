@@ -15,7 +15,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DEFAULT: &str = "pq.png,hlg.png,pq.avif,hlg.avif,pq.heic,hlg.heic,pq.mp4,hlg.mp4,\
-pq.mkv,hlg.mkv,pq.8bit.mp4,hlg.8bit.mp4,pq.4k.mp4,hlg.4k.mp4";
+pq.mkv,hlg.mkv,pq.8bit.mp4,hlg.8bit.mp4,pq.4k.mp4,hlg.4k.mp4,\
+pq.color.png,hlg.color.png,pq.color.avif,hlg.color.avif,pq.color.heic,hlg.color.heic,\
+pq.color.mp4,hlg.color.mp4,pq.color.mkv,hlg.color.mkv,pq.color.8bit.mp4,hlg.color.8bit.mp4,\
+pq.color.4k.mp4,hlg.color.4k.mp4";
 const USAGE: &str = "Run at the repository root:
   check (--app EXECUTABLE | --pid PID) [--cases pq.png,hlg.heic,pq.mp4]
         [--preview | --reference-pid PID] [--rect x,y,w,h] [--canonical] [--wait-ms 2000]
@@ -86,7 +89,8 @@ impl Options {
     }
 }
 
-fn fixture(name: &str) -> Result<(PathBuf, [f32; 6])> {
+// The file, the grey row's nits, and whether a colour row sits under it.
+fn fixture(name: &str) -> Result<(PathBuf, [f32; 6], bool)> {
     let (curve, ext) = name
         .split_once('.')
         .ok_or("expected pq or hlg and an extension")?;
@@ -95,18 +99,29 @@ fn fixture(name: &str) -> Result<(PathBuf, [f32; 6])> {
         "hlg" => HLG,
         _ => return Err("unknown transfer".into()),
     };
+    // pq.color.mp4 is pq.mp4 with a row of colour patches under the grey one.
+    let (color, ext) = match ext.strip_prefix("color.") {
+        Some(rest) => (true, rest),
+        None => (false, ext),
+    };
+    let (card, motion) = if color {
+        ("color", "color-motion")
+    } else {
+        ("card", "motion")
+    };
     let path = match ext {
         // 10-bit, the usual HDR video; the MKV has no container colour tags.
-        "mp4" | "mkv" => format!("scripts/hdr/{curve}-motion.{ext}"),
+        "mp4" | "mkv" => format!("scripts/hdr/{curve}-{motion}.{ext}"),
         // 8-bit HEVC Main, and 4K60, which Windows decodes on the GPU.
-        "8bit.mp4" => format!("scripts/hdr/{curve}-motion-8bit.mp4"),
-        "4k.mp4" => format!("scripts/hdr/{curve}-motion-4k.mp4"),
-        "png" | "avif" | "heic" | "jxl" => {
-            format!("crates/blaze-decode/tests/fixtures/hdr/{curve}-card.{ext}")
+        "8bit.mp4" => format!("scripts/hdr/{curve}-{motion}-8bit.mp4"),
+        "4k.mp4" => format!("scripts/hdr/{curve}-{motion}-4k.mp4"),
+        "png" | "avif" | "heic" => {
+            format!("crates/blaze-decode/tests/fixtures/hdr/{curve}-{card}.{ext}")
         }
+        "jxl" if !color => format!("crates/blaze-decode/tests/fixtures/hdr/{curve}-card.jxl"),
         _ => return Err("unknown card format".into()),
     };
-    Ok((PathBuf::from(path).canonicalize()?, nits))
+    Ok((PathBuf::from(path).canonicalize()?, nits, color))
 }
 
 struct Scratch(PathBuf);
@@ -164,7 +179,7 @@ struct Reading {
     card: Measurement,
 }
 
-fn capture(cmd: &mut Command, o: &Options, reference: bool) -> Result<Reading> {
+fn capture(cmd: &mut Command, o: &Options, reference: bool, colors: bool) -> Result<Reading> {
     // Retry only card detection, never a failed brightness measurement.
     // Preview is a fresh process per invocation, so give it one attempt.
     let retries = if reference || o.rect.is_some() { 0 } else { 2 };
@@ -175,7 +190,7 @@ fn capture(cmd: &mut Command, o: &Options, reference: bool) -> Result<Reading> {
             return Err("window capture unavailable".into());
         }
         let (display, frame) = result?;
-        match frame.measure(if reference { None } else { o.rect }) {
+        match frame.measure(if reference { None } else { o.rect }, colors) {
             Ok(card) => return Ok(Reading { display, card }),
             Err(reason) if attempt == retries => {
                 return Err(format!(
@@ -231,10 +246,15 @@ fn report(label: &str, r: &Reading, nits: [f32; 6], source: Source) -> Status {
     let values = samples.map(mean);
     let target = expected(nits, headroom);
     let mut faults = failures(&samples, target);
+    let colors = r.card.colors.map(|c| c.map(|rgb| rgb.map(|v| v / white)));
+    let color_target = expected_colors(headroom);
+    if let Some(c) = &colors {
+        faults.extend(color_failures(c, &color_target));
+    }
     // AVPlayerLayer controls the display transform. Require neutral, separated
     // highlights above white, then compare to the actual playing frame on pause.
     if cfg!(target_os = "macos") && source == Source::Playback {
-        faults.retain(|&f| f != "scale");
+        faults.retain(|&f| !matches!(f, "scale" | "colour" | "gamut"));
         if values[5] <= 1.01 {
             faults.push("no extended range");
         }
@@ -255,10 +275,16 @@ fn report(label: &str, r: &Reading, nits: [f32; 6], source: Source) -> Status {
         "{label}  display={} {meta}  {flag}  linear={values:.3?}",
         d.id
     );
+    if let Some(c) = &colors {
+        println!("  colour={c:.3?}");
+    }
     if hdr && !reference && !faults.is_empty() {
         println!("  {}", faults.join(", "));
         if faults.contains(&"scale") {
             println!("  target={target:.3?}");
+        }
+        if faults.contains(&"colour") || faults.contains(&"gamut") {
+            println!("  colour target={color_target:.3?}");
         }
     }
     if faults.contains(&"tint") {
@@ -273,14 +299,18 @@ fn compare(a: &Reading, b: &Reading, label: &str) -> Result<()> {
     }
     let diff: [f32; 6] = std::array::from_fn(|i| mean(a.card.samples[i]) - mean(b.card.samples[i]));
     println!("  {label}={diff:.3?}");
+    if let (Some(x), Some(y)) = (a.card.colors, b.card.colors) {
+        let worst = (0..18).fold(0f32, |m, i| m.max((x[i / 3][i % 3] - y[i / 3][i % 3]).abs()));
+        println!("  {label} colour, largest channel={worst:.3}");
+    }
     Ok(())
 }
 
-fn pair(window: &mut Window, o: &Options, playing: bool) -> Result<Reading> {
+fn pair(window: &mut Window, o: &Options, playing: bool, colors: bool) -> Result<Reading> {
     toggle(window)?;
-    let first = capture(&mut helper(window.0.id(), o.intent())?, o, false)?;
+    let first = capture(&mut helper(window.0.id(), o.intent())?, o, false, colors)?;
     sleep(Duration::from_millis(500));
-    let second = capture(&mut helper(window.0.id(), o.intent())?, o, false)?;
+    let second = capture(&mut helper(window.0.id(), o.intent())?, o, false, colors)?;
     if first.display.id != second.display.id {
         return Err("window moved during capture".into());
     }
@@ -295,14 +325,14 @@ fn pair(window: &mut Window, o: &Options, playing: bool) -> Result<Reading> {
 }
 
 fn run_case(name: &str, o: &Options, result: &mut Status) -> Result<()> {
-    let (file, nits) = fixture(name)?;
+    let (file, nits, colors) = fixture(name)?;
     let mut window = o
         .app
         .as_ref()
         .map(|app| Window::open(app, &file, o.wait_ms))
         .transpose()?;
     let pid = window.as_ref().map(|w| w.0.id()).or(o.pid).unwrap();
-    let reading = capture(&mut helper(pid, o.intent())?, o, false)?;
+    let reading = capture(&mut helper(pid, o.intent())?, o, false, colors)?;
     let video = name.ends_with(".mp4") || name.ends_with(".mkv");
     let label = if video && window.is_some() {
         format!("{name} poster")
@@ -314,7 +344,7 @@ fn run_case(name: &str, o: &Options, result: &mut Status) -> Result<()> {
     record(report(&label, &reading, nits, Source::Blaze));
     if video {
         if let Some(w) = window.as_mut() {
-            let play = pair(w, o, true)?;
+            let play = pair(w, o, true, colors)?;
             record(report(
                 &format!("{name} play"),
                 &play,
@@ -322,7 +352,7 @@ fn run_case(name: &str, o: &Options, result: &mut Status) -> Result<()> {
                 Source::Playback,
             ));
             compare(&play, &reading, "play minus poster")?;
-            let paused = pair(w, o, false)?;
+            let paused = pair(w, o, false, colors)?;
             record(report(
                 &format!("{name} pause"),
                 &paused,
@@ -330,9 +360,14 @@ fn run_case(name: &str, o: &Options, result: &mut Status) -> Result<()> {
                 Source::Playback,
             ));
             compare(&paused, &play, "pause minus play")?;
+            let color_moved = match (paused.card.colors, play.card.colors) {
+                (Some(p), Some(q)) => !color_failures(&p, &q).is_empty(),
+                _ => false,
+            };
             if play.display.active()
                 && paused.display.active()
-                && !failures(&paused.card.samples, play.card.samples.map(mean)).is_empty()
+                && (color_moved
+                    || !failures(&paused.card.samples, play.card.samples.map(mean)).is_empty())
             {
                 eprintln!("  pause changed brightness or colour");
                 record(Status::Fail);
@@ -348,7 +383,7 @@ fn run_case(name: &str, o: &Options, result: &mut Status) -> Result<()> {
         o.reference.map(|pid| helper(pid, o.intent())).transpose()?
     };
     if let Some(mut cmd) = reference {
-        let other = capture(&mut cmd, o, true)?;
+        let other = capture(&mut cmd, o, true, colors)?;
         record(report(name, &other, nits, Source::Reference));
         compare(&reading, &other, "Blaze minus reference")?;
     }

@@ -1,14 +1,32 @@
 #!/usr/bin/env bash
 # Regenerate the synthetic HDR test cards for the brightness audit (task #146,
-# crates/blaze-decode/src/hdr_audit.rs). Flat grey patches of known nits, so they are safe in a
+# crates/blaze-decode/src/hdr_audit.rs). Flat grey (and colour) patches of known light, so they are safe in a
 # public repo. Every encoder here is independent of the decoders under test.
 #
 # Needs: python3, avifenc (libavif), heif-enc (libheif + x265), cjxl (libjxl), ffmpeg (libx265).
 #   brew install libavif libheif jpeg-xl ffmpeg
 #
-# Run from anywhere: writes next to this script.
+# Run from anywhere: writes next to this script. `generate-hdr-cards.sh color` makes only the
+# colour cards (the grey row over six colour patches, make_card.py --color) and leaves the
+# grey ones untouched; `grey` makes only those. Their clips are scripts/hdr/motion.sh's.
 set -euo pipefail
 cd "$(dirname "$0")"
+what=${1:-all}
+
+if [[ $what != grey ]]; then
+  for spec in pq:16 hlg:18; do
+    IFS=: read -r name tc <<<"$spec"
+    python3 make_card.py "$name" --color "$name-color.png"
+    # The same encodes as the grey cards. The encoder converts R'G'B' to BT.2020 YCbCr here,
+    # so a matrix error in a decoder built on the same library (libheif) would cancel.
+    avifenc -d 10 -y 444 --cicp "9/$tc/9" -r full -q 100 --ignore-icc \
+      "$name-color.png" "$name-color.avif" >/dev/null
+    heif-enc -b 10 --matrix_coefficients 9 --colour_primaries 9 \
+      --transfer_characteristic "$tc" --full_range_flag 1 -p chroma=444 -q 95 \
+      "$name-color.png" -o "$name-color.heic" >/dev/null
+  done
+  [[ $what == color ]] && { ls -la ./*-color.*; exit 0; }
+fi
 
 for spec in pq:16:smpte2084 hlg:18:arib-std-b67; do
   IFS=: read -r name tc trc <<<"$spec"
