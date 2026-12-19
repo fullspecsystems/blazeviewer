@@ -64,6 +64,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows, Blaze no longer closes when you move its window between an HDR display
+  and an SDR one. The background around photos also shows its chosen color on HDR
+  displays, where it was too dark.
+
 - On Mac and Linux, cancelling a video preview could print a false error
   with the file path in the console.
 

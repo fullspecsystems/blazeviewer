@@ -449,8 +449,9 @@ on Windows; keep Linux cheap.** In practice:
 
 The technical base that makes this affordable:
 
-- **wgpu is the renderer everywhere** (DX12 on Windows, Metal on macOS, Vulkan
-  on Linux) — chosen post-spike because CPU decode (2.5×) and the staging-ring
+- **wgpu is the renderer everywhere** (Metal on macOS, Vulkan on Linux; on Windows
+  wgpu tries Vulkan before DX12, so NVIDIA desktops run Vulkan, whose surface formats
+  change with the monitor under the window) — chosen post-spike because CPU decode (2.5×) and the staging-ring
   upload (3.4×) already clear 120 Hz, so wgpu's portability costs nothing
   measurable (`decisions.md`).
 - **`winit` owns windowing + input on Windows/Linux**; on macOS the Swift host

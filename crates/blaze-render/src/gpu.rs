@@ -291,10 +291,13 @@ fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(u.rgb * w + c * (1.0 - u.a), 1.0);
     }
     let lw = pr.params.x;
-    var t = s.rgb;
+    // In SDR white units. 1.0 on a surface created SDR; the HDR surface's SDR white
+    // when an fp16 window had to fall back to an 8-bit surface (see `present_format`).
+    let sdr = s.rgb / max(pr.params.w, 1.0);
+    var t = sdr;
     if (lw > 1.0) {
         // HDR image on an SDR surface: the hue-keeping map (blaze_color::tonemap::hdr_to_sdr).
-        let g = into_gamut(s.rgb);
+        let g = into_gamut(sdr);
         let gm = max(g.r, max(g.g, g.b));
         t = vec3<f32>(0.0);
         if (gm > 0.0) {
@@ -1262,6 +1265,86 @@ fn derive_fit_texture(
     out
 }
 
+/// The present pass for a surface `format`. Built with the rest at startup, and again
+/// when the surface has to change format (an fp16 window moved onto an SDR display).
+fn build_present_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("blaze-present-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: "vs_fullscreen",
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: "fs_present",
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+/// Rebuild only the present pipeline for a new surface format.
+fn rebuild_present_pipeline(
+    device: &wgpu::Device,
+    tonemap_bgl: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("blaze-present"),
+        source: wgpu::ShaderSource::Wgsl(PRESENT_WGSL.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("blaze-tonemap-layout"),
+        bind_group_layouts: &[tonemap_bgl],
+        push_constant_ranges: &[],
+    });
+    build_present_pipeline(device, &module, &layout, format)
+}
+
+/// The surface format to present in. `preferred` (fp16 on an HDR or wide-gamut display)
+/// whenever the surface offers it. Vulkan offers fp16 only while the window is on an HDR
+/// monitor, so a window dragged onto an SDR one loses it: fall back to 8-bit, avoiding sRGB
+/// formats (the present pass encodes sRGB itself; one is used only if nothing else is
+/// offered, which would look too light rather than crash). The flag says whether this is
+/// such a fallback, so the present pass reads the fp16 content in SDR white units.
+fn present_format(
+    formats: &[wgpu::TextureFormat],
+    preferred: wgpu::TextureFormat,
+) -> Option<(wgpu::TextureFormat, bool)> {
+    if formats.contains(&preferred) {
+        return Some((preferred, false));
+    }
+    let fallback = formats
+        .iter()
+        .copied()
+        .find(|f| {
+            matches!(
+                f,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+            )
+        })
+        .or_else(|| formats.iter().copied().find(|f| !f.is_srgb()))
+        .or_else(|| formats.first().copied())?;
+    Some((fallback, preferred == wgpu::TextureFormat::Rgba16Float))
+}
+
 fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Pipelines {
     let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("blaze-scene"),
@@ -1328,31 +1411,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
     });
 
     // Fullscreen present → surface (no vertex buffer; overwrites the whole frame).
-    let tonemap = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("blaze-present-pipeline"),
-        layout: Some(&tonemap_layout),
-        vertex: wgpu::VertexState {
-            module: &tonemap_mod,
-            entry_point: "vs_fullscreen",
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &tonemap_mod,
-            entry_point: "fs_present",
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: surface_format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-        cache: None,
-    });
+    let tonemap = build_present_pipeline(device, &tonemap_mod, &tonemap_layout, surface_format);
 
     // Overlay → the UI layer (alpha-blended in linear; straight alpha over a cleared
     // layer leaves it premultiplied), which the present pass composites for both SDR
@@ -1523,6 +1582,18 @@ fn letterbox_linear(rgb: [u8; 3]) -> wgpu::Color {
         r: srgb_to_linear(rgb[0]),
         g: srgb_to_linear(rgb[1]),
         b: srgb_to_linear(rgb[2]),
+        a: 1.0,
+    }
+}
+
+/// The letterbox in content units where SDR white is `white` (1.0 on an 8-bit surface).
+fn letterbox_at_white(rgb: [u8; 3], white: f32) -> wgpu::Color {
+    let c = letterbox_linear(rgb);
+    let w = f64::from(white);
+    wgpu::Color {
+        r: c.r * w,
+        g: c.g * w,
+        b: c.b * w,
         a: 1.0,
     }
 }
@@ -2618,9 +2689,10 @@ fn draw_ui_and_present(
 
 fn instance() -> wgpu::Instance {
     wgpu::Instance::new(wgpu::InstanceDescriptor {
-        // `PRIMARY` = the per-OS primary backend: DX12 on Windows, Metal on macOS,
-        // Vulkan on Linux (ADR-002). Excludes the GL secondary backend, so the
-        // "no GL fallback" posture is unchanged — this just adds Metal for the port.
+        // `PRIMARY` = Vulkan, Metal and DX12 (not GL, so the "no GL fallback" posture
+        // holds). On Windows wgpu tries Vulkan first, so an NVIDIA desktop (Gremlin's RTX
+        // 5090) runs on Vulkan, not DX12. Vulkan's surface formats follow the monitor
+        // under the window: see `present_format`.
         backends: wgpu::Backends::PRIMARY,
         ..Default::default()
     })
@@ -2953,8 +3025,14 @@ pub struct WgpuRenderer {
     ui_target: Option<UiTarget>,
     /// Present uniform (displayed image's peak + HDR-surface flag).
     peak_buf: wgpu::Buffer,
-    /// True when the surface is fp16 scRGB (HDR/wide-gamut display).
+    /// True when the surface is fp16 scRGB (HDR/wide-gamut display). Uploads and the
+    /// intermediate keep these units even during an `sdr_fallback`.
     hdr_surface: bool,
+    /// The surface format chosen at startup, restored when the surface offers it again.
+    preferred_format: wgpu::TextureFormat,
+    /// An fp16 window is presenting through an 8-bit surface for now (Vulkan dropped fp16
+    /// on an SDR monitor). The present pass tone-maps instead of passing scRGB through.
+    sdr_fallback: bool,
     /// True when the display has EDR headroom (macOS) / desktop HDR is on (Windows) —
     /// drives `wantsExtendedDynamicRangeContent` on the macOS CAMetalLayer.
     hdr_on: bool,
@@ -3344,6 +3422,8 @@ impl WgpuRenderer {
             ui_target: None,
             peak_buf,
             hdr_surface: want_fp16,
+            preferred_format: format,
+            sdr_fallback: false,
             hdr_on: disp.hdr_on,
             edr_headroom: disp.edr_headroom,
             sdr_scale,
@@ -3442,7 +3522,21 @@ impl WgpuRenderer {
             || self.egui.is_some()
     }
 
-    /// SDR white in surface units, which the present pass's roll-off measures from.
+    /// The letterbox in content units: lifted to SDR white like every SDR picture, so it
+    /// looks the same on an fp16 surface, an 8-bit one, and an fp16 window's 8-bit
+    /// fallback.
+    fn letterbox_clear(&self) -> wgpu::Color {
+        letterbox_at_white(self.letterbox, self.present_white())
+    }
+
+    /// Whether the present pass writes scRGB straight through (an fp16 surface), rather
+    /// than tone-mapping to an 8-bit one.
+    fn presents_hdr(&self) -> bool {
+        self.hdr_surface && !self.sdr_fallback
+    }
+
+    /// SDR white in content units, which the present pass's roll-off measures from and
+    /// an SDR fallback divides by.
     fn present_white(&self) -> f32 {
         if self.hdr_surface {
             self.sdr_scale
@@ -3460,7 +3554,7 @@ impl WgpuRenderer {
             0,
             bytemuck::bytes_of(&PresentUniform::new(
                 peak,
-                self.hdr_surface,
+                self.presents_hdr(),
                 self.edr_headroom,
                 self.present_white(),
             )),
@@ -3499,8 +3593,16 @@ impl WgpuRenderer {
             self.config.present_mode =
                 preferred_present_mode(&caps, self.adapter.get_info().device_type);
         }
-        if !caps.formats.contains(&self.config.format) {
-            self.config.format = caps.formats[0];
+        // Never change the format under the present pipeline: it targets one format, and a
+        // mismatch is a validation panic on the next frame.
+        if let Some((format, fallback)) = present_format(&caps.formats, self.preferred_format) {
+            if format != self.config.format || fallback != self.sdr_fallback {
+                self.config.format = format;
+                self.sdr_fallback = fallback;
+                self.tonemap_pipeline =
+                    rebuild_present_pipeline(&self.device, &self.tonemap_bgl, format);
+                self.set_present_peak(self.present_peak.get());
+            }
         }
         if !caps.alpha_modes.contains(&self.config.alpha_mode) {
             self.config.alpha_mode = caps.alpha_modes[0];
@@ -3546,6 +3648,17 @@ impl Renderer for WgpuRenderer {
 
     fn set_letterbox(&mut self, rgb: [u8; 3]) {
         self.letterbox = rgb;
+    }
+
+    fn window_moved(&mut self) {
+        // Cheap when nothing changed: the caps query, then no reconfigure. Vulkan keeps
+        // presenting a same-size swapchain after a monitor move without reporting it.
+        let caps = self.surface.get_capabilities(&self.adapter);
+        if present_format(&caps.formats, self.preferred_format).is_some_and(|(format, fallback)| {
+            (format, fallback) != (self.config.format, self.sdr_fallback)
+        }) {
+            self.reconfigure_surface();
+        }
     }
 
     fn set_content_top_inset(&mut self, px: u32) {
@@ -3668,7 +3781,7 @@ impl Renderer for WgpuRenderer {
             0,
             bytemuck::bytes_of(&PresentUniform::new(
                 1.0,
-                self.hdr_surface,
+                self.presents_hdr(),
                 self.edr_headroom,
                 self.present_white(),
             )),
@@ -4703,6 +4816,7 @@ impl Renderer for WgpuRenderer {
         {
             self.detail = None;
         }
+        let letterbox = self.letterbox_clear();
         let mesh_drawn = match self.mesh.as_mut() {
             Some(m) => m.draw(
                 &self.device,
@@ -4711,7 +4825,7 @@ impl Renderer for WgpuRenderer {
                 &intermediate_view,
                 (iw, ih),
                 self.content_top_inset,
-                letterbox_linear(self.letterbox),
+                letterbox,
                 mesh_scale,
             ),
             None => false,
@@ -4719,11 +4833,7 @@ impl Renderer for WgpuRenderer {
         if mesh_drawn {
             // Drawn above.
         } else if self.blank {
-            clear_scene(
-                &mut encoder,
-                &intermediate_view,
-                letterbox_linear(self.letterbox),
-            );
+            clear_scene(&mut encoder, &intermediate_view, letterbox);
         } else {
             // Ring slots are always RGBA; only the single-image bind group can hold
             // an NV12 two-plane frame (task 79.10) — pick its pipeline to match, or
@@ -4798,7 +4908,7 @@ impl Renderer for WgpuRenderer {
                         bind_group,
                         &self.vbuf,
                         &self.ibuf,
-                        letterbox_linear(self.letterbox),
+                        letterbox,
                         (&d.bind_group, &self.detail_vbuf, inner),
                         (iw, ih),
                     );
@@ -4810,7 +4920,7 @@ impl Renderer for WgpuRenderer {
                     bind_group,
                     &self.vbuf,
                     &self.ibuf,
-                    letterbox_linear(self.letterbox),
+                    letterbox,
                 ),
             }
         }
@@ -7008,6 +7118,9 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         Hdr { white: f32, headroom: f32 },
         /// SDR, tone-mapping a picture whose peak is `peak` times SDR white.
         Sdr { peak: f32 },
+        /// An fp16 window presenting through an 8-bit surface: content stays in fp16 units
+        /// with SDR white at `white`.
+        SdrFallback { white: f32 },
     }
 
     /// Fill the scene with `backdrop` (linear, surface units: what a photo or a video frame
@@ -7030,6 +7143,10 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             ProbeSurface::Sdr { peak } => (
                 wgpu::TextureFormat::Rgba8Unorm,
                 PresentUniform::new(peak, false, 0.0, 1.0),
+            ),
+            ProbeSurface::SdrFallback { white } => (
+                wgpu::TextureFormat::Rgba8Unorm,
+                PresentUniform::new(1.0, false, 0.0, white),
             ),
         };
         let pipelines = build_pipelines(&device, format);
@@ -7290,7 +7407,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     fn probe_hdr_white() -> (f32, f32) {
         match PROBE_HDR {
             ProbeSurface::Hdr { white, headroom } => (white, headroom),
-            ProbeSurface::Sdr { .. } => unreachable!(),
+            ProbeSurface::Sdr { .. } | ProbeSurface::SdrFallback { .. } => unreachable!(),
         }
     }
 
@@ -7385,6 +7502,69 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
                 got[0][0],
                 reference[0][0]
             );
+        }
+    }
+
+    /// Vulkan offers fp16 only while the window is on an HDR monitor. Moving onto an SDR
+    /// one used to switch the surface to its first format (Bgra8 sRGB) under a present
+    /// pipeline built for fp16, which panicked on the next frame.
+    #[test]
+    fn a_surface_that_loses_fp16_falls_back_to_8_bit_and_comes_back() {
+        use wgpu::TextureFormat::*;
+        let vulkan_hdr = [Bgra8UnormSrgb, Bgra8Unorm, Rgba16Float];
+        let vulkan_sdr = [Bgra8UnormSrgb, Bgra8Unorm];
+        assert_eq!(
+            present_format(&vulkan_hdr, Rgba16Float),
+            Some((Rgba16Float, false))
+        );
+        assert_eq!(
+            present_format(&vulkan_sdr, Rgba16Float),
+            Some((Bgra8Unorm, true))
+        );
+        assert_eq!(
+            present_format(&[Bgra8UnormSrgb], Rgba16Float),
+            Some((Bgra8UnormSrgb, true))
+        );
+        assert_eq!(
+            present_format(&vulkan_sdr, Bgra8Unorm),
+            Some((Bgra8Unorm, false))
+        );
+        assert_eq!(present_format(&[], Rgba16Float), None);
+    }
+
+    /// The background is SDR content too: lifted to SDR white with the picture, so the
+    /// present pass (which divides by it on a fallback) shows the chosen colour.
+    #[test]
+    fn the_letterbox_sits_at_sdr_white_like_the_picture() {
+        let light = [240, 241, 245];
+        let sdr = letterbox_at_white(light, 1.0);
+        let hdr = letterbox_at_white(light, 4.95);
+        let w = f64::from(4.95f32);
+        assert!((hdr.r / w - sdr.r).abs() < 1e-9 && (hdr.b / w - sdr.b).abs() < 1e-9);
+        assert_eq!(hdr.a, 1.0);
+        assert!(
+            (sdr.r - letterbox_linear(light).r).abs() < 1e-12,
+            "an SDR surface is unchanged"
+        );
+    }
+
+    /// The fallback tone-maps fp16 content measured from its SDR white, so a mid-grey
+    /// stays mid-grey instead of clipping to white.
+    #[test]
+    fn an_sdr_fallback_reads_fp16_content_in_sdr_white_units() {
+        let white = 4.95;
+        for layer in probe_layers() {
+            let fallback =
+                ui_over_backdrop([0.5 * white; 3], layer, ProbeSurface::SdrFallback { white });
+            let sdr = ui_over_backdrop([0.5; 3], layer, ProbeSurface::Sdr { peak: 1.0 });
+            for i in 0..4 {
+                assert!(
+                    (fallback[i][0] - sdr[i][0]).abs() < 0.01,
+                    "{layer:?} pixel {i}: fallback {:.3} vs SDR {:.3}",
+                    fallback[i][0],
+                    sdr[i][0]
+                );
+            }
         }
     }
 

@@ -428,6 +428,9 @@ pub trait Renderer {
     /// that doesn't cover the screen. Takes effect on the next `render`. Off the
     /// photo hot path — set from user settings, not per frame.
     fn set_letterbox(&mut self, rgb: [u8; 3]);
+    /// The window moved, possibly onto a display with different surface formats (an HDR
+    /// and an SDR monitor). Re-check without waiting for a resize. Default: nothing.
+    fn window_moved(&mut self) {}
     /// Spike (task #59): height in physical px of a translucent top bar (glass toolbar) the
     /// surface extends *under*. The photo is fit against the content region below it and its
     /// zoom/fill overflow rides up under the bar; `0` (default) keeps the classic opaque-bar

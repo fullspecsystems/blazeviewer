@@ -4535,6 +4535,9 @@ impl ApplicationHandler for App {
             // so `track_windowed_geometry` ignores it there.
             WindowEvent::Moved(_) => {
                 self.track_windowed_geometry();
+                if let Some(r) = self.core.renderer.as_mut() {
+                    r.window_moved();
+                }
             }
 
             WindowEvent::RedrawRequested => self.core.draw(),

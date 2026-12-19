@@ -1313,6 +1313,34 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-19 · HDR window crash on an SDR monitor
+
+**The bug.** Moving a playing window from Gremlin's HDR display onto one of its SDR monitors
+panicked: "Render pipeline targets are incompatible with render pass" in `draw_tonemap`. The
+Windows build runs on **Vulkan**, not DX12 (`Backends::PRIMARY`; wgpu tries Vulkan first). Vulkan
+offers `Rgba16Float` only while the window is on an HDR monitor, and `reconfigure_surface` then
+set the surface to `caps.formats[0]` (Bgra8 sRGB) under a present pipeline built for fp16.
+
+**The fix (blaze-render `gpu.rs`).** `present_format` keeps the startup format when offered,
+else an 8-bit non-sRGB fallback flagged `sdr_fallback`. A format change rebuilds only the
+present pipeline. Uploads and the fp16 intermediate keep their HDR units; the present shader's
+SDR branch divides by SDR white (`params.w`, 1.0 for surfaces created SDR) before tone-mapping.
+`Renderer::window_moved` rechecks on a move without a resize, so returning to the HDR monitor
+restores fp16. The letterbox clear is now lifted to SDR white like the picture: it was too dark
+on HDR surfaces, and the fallback would have divided it again. CLAUDE.md and the `instance()`
+comment no longer say DX12 is the Windows backend.
+
+- **Verified on Gremlin.** The crash reproduced with eight moves across the boundary while
+  playing, and is gone with the fix. On `hdr10_hevc.mp4`: highlights above SDR white on the HDR
+  display, clipped on the SDR monitor, restored on return. Pinned movie bar normal on the SDR
+  monitor. blaze-render 94 tests, including a fallback probe that fails without the shader
+  change; workspace Clippy; the macOS type-check (compiles only).
+- **Codex review.** Accepted the fix. Low items left: `PB_HDR_LEGACY=1` divides HDR content by
+  2.5 on a fallback; an sRGB-only surface would still double-encode (not offered by Vulkan or
+  DX12 here).
+- **Not verified.** Linux, or a Windows machine that picks DX12. Whether to force DX12 on
+  Windows is open: it would keep fp16 on every monitor, but needs its own measurements.
+
 ### Ember · 2026-12-19 · ARM64 PQ card codes (note only)
 
 Rowan reports that the scaled and rotated PQ card checks fail on the Windows ARM64
