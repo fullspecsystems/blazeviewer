@@ -500,6 +500,13 @@ impl VideoSession {
             break;
         }
 
+        // The shell seeks audio to the frame we landed on. A transport
+        // stream can land several seconds past the requested time, outside
+        // the stale-sample guard. Waiting for the original target then
+        // rejects every subsequent audio clock, even as playback continues.
+        if let Some(landed) = update.seek_landed {
+            self.audio_seek_ack = Some(landed);
+        }
         self.grant_credits();
         update
     }
@@ -2042,6 +2049,39 @@ mod tests {
             Duration::from_secs(31),
             "post-ack discontinuity re-anchors to audio"
         );
+    }
+
+    #[test]
+    fn audio_ack_follows_the_frame_that_actually_landed() {
+        for resume in [true, false] {
+            let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+            let now = Instant::now();
+            opened_audio(&io, 60_000, true);
+            for ms in [0, 33] {
+                io.events
+                    .send(VideoProducerEvent::Frame(frame(ms)))
+                    .unwrap();
+            }
+            s.on_audio_clock(audio_sample(0, AudioClockState::Paused), now);
+            s.poll(now);
+            // A transport stream can resume decoding only at the next
+            // keyframe. The shell commits the audio seek to that frame.
+            s.seek_to(Duration::from_secs(30), now, Some(resume));
+            for ms in [33_000, 33_033] {
+                let mut f = frame(ms);
+                f.seek_generation = SeekGeneration(1);
+                io.events.send(VideoProducerEvent::Frame(f)).unwrap();
+            }
+            assert_eq!(s.poll(now).seek_landed, Some(Duration::from_secs(33)));
+            s.on_audio_clock(audio_sample(33_050, AudioClockState::Playing), now);
+            assert!(!s.sync_diag(now).contains("seek_wait"));
+            if resume {
+                s.on_audio_clock(audio_sample(34_000, AudioClockState::Playing), now);
+                assert_eq!(s.position(now), Duration::from_secs(34));
+            } else {
+                assert_eq!(s.position(now), Duration::from_secs(33));
+            }
+        }
     }
 
     /// Phase 6: P on an ended clip replays via a seek to zero on the SAME session.

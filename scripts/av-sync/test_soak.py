@@ -6,6 +6,18 @@ from soak import Stats, analyze, media, select_cases
 
 
 class SoakTests(unittest.TestCase):
+    def test_clock_wait_after_seek_can_persist_despite_a_good_initial_pair(self):
+        stats = Stats({"tracks": 1})
+        base = "[blaze-video] session diag: dropped=0 rebuf=0 pos=15.2s sample_age_ms=5 "
+        stats.observe(base + "av_ms=-12.0", 2)
+        stats.observe("SOAK seek target=12000", 3)
+        for t in [5, 7]:
+            stats.observe(base + "sync=seek_wait", t)
+        self.assertNotIn("seek_clock_wait", analyze(stats.report()))
+        stats.observe(base + "sync=seek_wait /secret/film", 9)
+        self.assertIn("seek_clock_wait", analyze(stats.report()))
+        self.assertNotIn("secret", json.dumps(stats.trace))
+
     def test_unanswered_seek_does_not_silence_stall_detector(self):
         stats = Stats({})
         stats.observe("SOAK seek target=52000", 0)

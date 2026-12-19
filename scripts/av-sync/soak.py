@@ -213,6 +213,7 @@ class Stats:
         self.paused = False
         self.offsets = []
         self.streak = 0
+        self.waits = 0
         self.events = []
         self.transfer = set()
         self.trace = []
@@ -226,6 +227,7 @@ class Stats:
     def command(self, name, t):
         self.last_frame = self.prev_pts = self.last_progress = None
         self.streak = 0
+        self.waits = 0
         self.paused = name == "pause"
         self.settle_until = t + 1
         self.mark(t, name)
@@ -330,6 +332,13 @@ class Stats:
                 c["dropped"] = max(c["dropped"], int(field("dropped")))
                 c["rebuffer"] = max(c["rebuffer"], int(field("rebuf")))
                 c["session_samples"] += 1
+                if "sync=seek_wait" in event and t >= self.settle_until and not self.paused:
+                    self.waits += 1
+                    if self.waits == 3:
+                        c["seek_clock_wait"] += 1
+                        self.mark(t, "seek_clock_wait")
+                else:
+                    self.waits = 0
                 if (
                     field("sample_age_ms", 9999) <= 750
                     and "av_ms=" in event
@@ -406,6 +415,7 @@ def analyze(r):
     for key in (
         "slot_rejections",
         "seek_unconfirmed",
+        "seek_clock_wait",
         "main_gaps",
         "skew_runs",
         "switch_errors",

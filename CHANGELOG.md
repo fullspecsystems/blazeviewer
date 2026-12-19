@@ -37,6 +37,8 @@ with any pre-release suffix carried only by the tag.
   while Blaze reread several seconds of audio and video.
 - On Mac, the Audio menu could be empty when playing an MTS or M2TS file
   with multiple soundtracks.
+- If a video seek landed more than a second past the requested time, Blaze
+  could stop correcting audio and video drift until the next seek.
 - On Mac, the video info bar keeps its shape and filename truncation as it fades out.
 - On Mac, pressing Space after a video ends now consistently advances to the next item.
   Press `P` to replay the video.

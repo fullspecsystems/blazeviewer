@@ -22,7 +22,10 @@ SLOW = re.compile(r"^(?:PB\[[\d.]+\] (pump)|\[blaze-video\] (src read|demux stal
 def timing(line):
     """Reconstruct from an allowlist. Never relay arbitrary stderr or media metadata."""
     if event := EVENT.match(line):
-        return " ".join([event[1].removesuffix(" diag:"), *FIELD.findall(line)])
+        fields = FIELD.findall(line)
+        if re.search(r"\bsync=seek_wait\b", line):
+            fields.append("sync=seek_wait")
+        return " ".join([event[1].removesuffix(" diag:"), *fields])
     if re.match(r"^PB\[[\d.]+\] session audio underrun,", line):
         return "audio underrun"
     if slow := SLOW.match(line):

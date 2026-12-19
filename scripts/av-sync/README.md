@@ -46,6 +46,8 @@ Delete the run directory when finished reviewing it.
   and p99 absolute clock difference in milliseconds. Samples are excluded
   while paused, within one second of commands or when the audio clock is over
   750 ms old. Three consecutive differences of 100 ms or more flag a run.
+  `seek_clock_wait` flags three consecutive samples waiting for the audio
+  clock to acknowledge a seek after the one-second settling period.
   These clocks cannot establish source lip sync or speaker/display latency.
 - `worst_gap_ms` and `frame_stalls` measure the selected frames observed by
   the harness outside deliberate pauses and seeks. Gaps of 250 ms or more

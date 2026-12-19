@@ -218,6 +218,21 @@ Integration (real fixtures — these DO exercise the ring now):
 
 ## Handoff
 
+### Rowan · 2026-12-19 · #143 losing the audio clock on a late seek
+
+In the shared session, the shell seeks audio to the first frame that actually
+landed, but the clock waited for audio within a second of the original request.
+An M2TS seek from 5.85 s to a first decodable frame at 10 s made that impossible.
+Use the landed frame for the acknowledgement too. Keep the original tolerance
+against stale samples. Both playing and paused landings have regression tests.
+
+Repro in the debug lab with a 34 s exercise case, using a generated 45 s M2TS,
+24 fps AVC (`-g 120 -keyint_min 120 -sc_threshold 0`) and silent AC3. Before,
+only one valid clock pair before seeking and `sync=seek_wait` through 30.5 s.
+After, 13 pairs, including offsets of −47 and −11 ms at 20.5 and 30.5 s.
+The test proves a loss of correction. The original long MKV report remains
+unconfirmed. Seek accuracy in unindexed transport streams is a separate issue.
+
 ### Rowan · 2026-12-19 · A separate post-seek pause in transport streams
 
 An eight-track Blu-ray stream on SMB started at 11.65 s. Audio already discarded
