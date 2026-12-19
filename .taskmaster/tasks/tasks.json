@@ -1764,6 +1764,48 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 190,
+        "title": "Windows: a 4K video shows no picture in a small window",
+        "description": "In a 1282x839 window, a 4K video's poster never appears: the viewport stays empty. 1080p and smaller clips show. Released 0.8.0 has it too.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Found 2026-12-18 by the HDR window check (pq.4k.mp4 / hlg.4k.mp4 report 'card not found'). Repro: --new-window --windowed --scale fit on any 3840x2160 clip (a testsrc2 HEVC SDR clip, the YouTube 4K HEVC and VP9 MKVs, scripts/hdr/pq-motion-4k.mp4). engine::select_item returns a fit poster (1280x720 Rgba8 in ~235 ms SDR, Rgba16F in ~1 s HDR) plus a 512x288 thumb, no native, yet nothing draws; the corner pie stays up. Not the decoder: the pre-#146 decoder and 0.8.0 behave the same. Look at route_poster_selection / residency for the downscaled-video case (about 3x below native). Probably unnoticed because on the 7680-wide desktop a 4K video usually fits natively.",
+        "subtasks": []
+      },
+      {
+        "id": 191,
+        "title": "Windows: detect HDR in AV1 and VP9 Matroska and WebM files",
+        "description": "Media Foundation reports no colour for AV1 in Matroska at all, so AV1 HDR MKV/WebM plays as SDR. VP9 works only when the file has a Matroska Colour element.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "MF gives AV1-in-Matroska no transfer, primaries, matrix or sequence header (MF_MT_MPEG_SEQUENCE_HEADER absent). AV1 HDR in MP4 is detected. Options: read the Matroska Colour element and the av1C sequence header through the FFmpeg demuxer Windows already ships (ffprobe feature), only when MF reports no transfer for AV1/VP9; or parse the av1C color_config ourselves. vui.rs is the HEVC/H.264 equivalent.",
+        "subtasks": []
+      },
+      {
+        "id": 192,
+        "title": "Windows: report MKV frame rates correctly",
+        "description": "Media Foundation's Matroska source reports half the real frame rate, so Details and the file preview show 15 fps for a 30 fps MKV, and a 4K60 MKV misses the GPU decode policy.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "mf_poster::stream_info reads MF_MT_FRAME_RATE from the native type. Playback is fixed (MF_XVP_DISABLE_FRC, keep_source_timing); this is only the reported value. MF appears to treat DefaultDuration as a field duration. Options: the FFmpeg demuxer's avg_frame_rate, or measure from the first decoded timestamps. Don't simply double it: genuinely interlaced MKVs may be right.",
+        "subtasks": []
+      },
+      {
+        "id": 193,
+        "title": "Check the FFmpeg route's HDR brightness against exact test cards",
+        "description": "The FFmpeg posters read the ffmpeg-encoded HDR cards exactly on scale, which suggests swscale's YUV to RGB has the inverse of the encoding error and would show correctly encoded HDR 2 to 4 percent dim (macOS MKV/WebM, Linux).",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          146
+        ],
+        "details": "ffmpeg's RGB to limited-range 10-bit conversion scales by about 879.7 rather than 876. The old card MP4s carry that error; Media Foundation and AVFoundation read them 1.02-1.04x. scripts/hdr/*-motion*.{mp4,mkv} and tests/fixtures/hdr/pq-card-4k.mp4 now carry exact codes (make_card.py --yuv). Run the FFmpeg poster and Session playback on those; if they read about 0.96-0.98x, fix the conversion (explicit range in the scaler, or the planar shader path) and then regenerate the old cards exactly.",
+        "subtasks": []
       }
     ],
     "metadata": {

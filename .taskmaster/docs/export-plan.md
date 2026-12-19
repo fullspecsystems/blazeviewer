@@ -1389,6 +1389,41 @@ Mac. Also a hypothesis to test there: the FFmpeg posters read the old cards exac
 swscale's YUV to RGB has the inverse of the encoding error, which would put correctly
 encoded HDR 2–4% dim on that route. The new exact clips will show it.
 
+### Ember · 2026-12-18 (night) · #146 window check on the new clips, two more fixes
+
+The window check on the new clips (release build, Gremlin, SDR white 4.95, headroom 2.53)
+found two more bugs, fixed in the commit that adds this entry.
+
+- **GPU-scaled HDR played blown out (PQ) or dark (HLG)**, also in 0.8.0 (4K60 PQ there read
+  1.64/4.58/6.90/8.90/9.94). A video processor converts to the output type's colour, and our
+  P010 output type named none, so it was taken as SDR: the card's 100-nit patch went from code
+  509 to 770. `mf_hw::HdrTags` puts the stream's transfer, primaries, matrix and range on a
+  GPU reader's output type, but only when it scales or rotates: tags at the native size insert
+  a processor that softens edges by a row, and the software decoder refuses a tagged P010
+  type. Tests: GPU 4K scaled to a window keeps the exact codes; the rotated test now checks
+  every patch's code, not just grey chroma (grey stays grey under a wrong transfer, which is
+  why the earlier tests missed this).
+- **HDR posters were green when scaled** (from `b126b3af` today, never released). The
+  re-read asked the CPU processor for P010 at the poster's size. It now reads at the native
+  size, turns the frame itself (`rotate_cw`: Media Foundation's rotation is clockwise; a clip
+  ffprobe calls 90 reports 270), and `finalize_hdr_scrgb` scales. Tests: a scaled 4K HDR
+  poster on scale and neutral, a rotated one upright. Cost at a 1282 × 721 window: 4K card
+  0.9 s, YouTube 4K HEVC 1.7–1.8 s (the re-read about 275 ms of it, the walk the rest), 1080p
+  0.16 s. The frame-rate change made the walk a little faster (1.8 s against 2.1 s).
+
+**Window check, release build** (`--wait-ms 4000`; the default 1.5 s sometimes caught a
+window still loading). Pass: the six stills; `pq.mp4`, `hlg.mp4`, `pq.mkv`, `hlg.mkv`,
+`pq.8bit.mp4`, `hlg.8bit.mp4` poster, play and pause, play minus poster ≤ 0.004, counter
+advancing and holding. The 10-bit clips' 203-nit patch now reads 1.002–1.003 (the old cards
+read 1.02–1.04 through their encoding error). `pq.4k.mp4` and `hlg.4k.mp4` report "card not
+found": no poster draws for a 4K video in this window, in 0.8.0 too (#190; the poster decodes
+fine, app-core never shows it). Playing them by PID (`capture.exe <pid> toggle`, then
+`check --pid`) passes on the GPU path with the same values as the small clips.
+
+New tasks: #190 (4K poster never draws in a small window, high), #191 (AV1/VP9 HDR in
+Matroska), #192 (MKV frame rate in Details and the HW policy), #193 (the FFmpeg route's
+scale against the exact cards, Mac/Linux).
+
 ### Rowan · 2026-12-18 · #148 Copy Image · `0726dc01`, `3133f338`
 
 Copy uses the full-size Export decode and sanitized RGB profile for suitable
