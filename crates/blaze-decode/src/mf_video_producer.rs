@@ -123,6 +123,9 @@ struct MfBackend {
     /// The live reader's position (abs ts of its last read frame), driving the
     /// short-forward-hop; `None` whenever there is no live reader.
     reader_pos: Option<i64>,
+    /// An HDR stream's colour for a hardware reader's output type, so a seek's fresh
+    /// reader gets the same as the first ([`crate::mf_hw::HdrTags`]).
+    tags: Option<crate::mf_hw::HdrTags>,
     /// A planar session's first frame (timestamp, pixels), decoded during
     /// [`open`](MfBackend::open) to prove the path works, and served by the first read.
     primed: Option<(i64, Vec<u8>)>,
@@ -193,6 +196,13 @@ impl MfBackend {
         // decoder's own surface: the GPU AV1 decoder returns 10-bit P010 padded to
         // 1088 rows whatever was asked for, and nothing rotates the picture.
         let target = fitted.unwrap_or((disp_w, disp_h));
+        // Colour for a GPU reader's output type when a processor scales or rotates,
+        // so it only does that (`HdrTags`).
+        let tags = if planar_hdr && (rotated || target != (info.width, info.height)) {
+            nc.hdr_tags()
+        } else {
+            None
+        };
         // Only the GPU's video processor scales, rotates and converts HDR YUV intact;
         // the CPU one empties the chroma (green). So software HDR decodes at its
         // native size, scaled by the renderer, and rotated HDR goes to the GPU.
@@ -232,7 +242,7 @@ impl MfBackend {
                     } else {
                         crate::mf_hw::open_nv12_reader
                     };
-                    let Ok((r, w, h)) = (unsafe { open(input, &mgr, Some(target)) }) else {
+                    let Ok((r, w, h)) = (unsafe { open(input, &mgr, Some(target), tags) }) else {
                         continue;
                     };
                     let proved = if even(w, h) {
@@ -378,6 +388,7 @@ impl MfBackend {
             manager,
             origin: None,
             reader_pos: primed.as_ref().map(|&(ts, _)| ts),
+            tags,
             primed,
         };
         Ok((backend, opened))
@@ -485,6 +496,7 @@ impl VideoProducerBackend for MfBackend {
                 target_units,
                 self.manager.as_ref(),
                 self.kind,
+                self.tags,
             )
         }?;
         self.kind = k;
@@ -755,6 +767,7 @@ unsafe fn reopen_at(
     position_hns: i64,
     manager: Option<&windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager>,
     kind: OutKind,
+    tags: Option<crate::mf_hw::HdrTags>,
 ) -> Result<
     (
         windows::Win32::Media::MediaFoundation::IMFSourceReader,
@@ -766,8 +779,8 @@ unsafe fn reopen_at(
     let (reader, new_kind) = match kind {
         OutKind::Nv12 => {
             let mgr = manager.ok_or_else(|| "NV12 seek without a device manager".to_string())?;
-            let (reader, nw, nh) =
-                crate::mf_hw::open_nv12_reader(input, mgr, Some(dims)).map_err(mf_open_msg)?;
+            let (reader, nw, nh) = crate::mf_hw::open_nv12_reader(input, mgr, Some(dims), tags)
+                .map_err(mf_open_msg)?;
             if (nw, nh) != dims {
                 retire_reader(reader);
                 return Err(size_changed());
@@ -778,9 +791,8 @@ unsafe fn reopen_at(
             // Hardware P010 reuses the manager; a software P010 session (a light HDR
             // clip) reopens a plain reader and negotiates P010 on it.
             let (reader, nw, nh) = match manager {
-                Some(mgr) => {
-                    crate::mf_hw::open_p010_reader(input, mgr, Some(dims)).map_err(mf_open_msg)?
-                }
+                Some(mgr) => crate::mf_hw::open_p010_reader(input, mgr, Some(dims), tags)
+                    .map_err(mf_open_msg)?,
                 None => {
                     let reader = open_video_reader(input).map_err(|e| e.to_string())?;
                     let (nw, nh) = crate::mf_hw::negotiate_p010(&reader, Some(dims))
@@ -933,9 +945,15 @@ mod tests {
             // ── A. The CURRENT strategy: recreate the reader at ~40%, then run up.
             let mid = origin + dur_hns * 2 / 5;
             let t = Instant::now();
-            let (reader_a, mut kind_a) =
-                reopen_at(&input, (w, h), mid, None, OutKind::Rgb32 { stride: 0 })
-                    .expect("reopen_at");
+            let (reader_a, mut kind_a) = reopen_at(
+                &input,
+                (w, h),
+                mid,
+                None,
+                OutKind::Rgb32 { stride: 0 },
+                None,
+            )
+            .expect("reopen_at");
             let reopen_wall = t.elapsed();
             let (fa, run_a, land_a) = run_up(&reader_a, &mut kind_a, mid);
             eprintln!(
@@ -989,9 +1007,15 @@ mod tests {
             );
             // C2: a fresh warm reader positioned at `here`, then decode-forward 2 s
             // WITHOUT seeking (what a short-forward-hop would do from the live reader).
-            let (reader_c, mut kind_c) =
-                reopen_at(&input, (w, h), here, None, OutKind::Rgb32 { stride: 0 })
-                    .expect("reopen at here");
+            let (reader_c, mut kind_c) = reopen_at(
+                &input,
+                (w, h),
+                here,
+                None,
+                OutKind::Rgb32 { stride: 0 },
+                None,
+            )
+            .expect("reopen at here");
             let _ = run_up(&reader_c, &mut kind_c, here); // land at `here`
             let (fc2, run_c2, _) = run_up(&reader_c, &mut kind_c, here + 2 * 10_000_000);
             eprintln!(
@@ -1292,7 +1316,7 @@ mod tests {
                 return;
             };
             let input = VideoInput::Path(fixture());
-            let (reader, w, h) = match crate::mf_hw::open_nv12_reader(&input, &mgr, None) {
+            let (reader, w, h) = match crate::mf_hw::open_nv12_reader(&input, &mgr, None, None) {
                 Ok(x) => x,
                 Err(e) => {
                     eprintln!("hw NV12 open failed ({e}) — skipping (fallback covers this)");
@@ -1485,6 +1509,27 @@ mod tests {
         assert!(gpu_pixels == cpu_pixels, "GPU and software frames differ");
     }
 
+    /// GPU HDR scaled to the window keeps its code values. A video processor converts
+    /// to the output type's colour, and an untagged one is taken as SDR: the card's
+    /// 100-nit patch went from 509 to 770 and played blown out (`HdrTags`).
+    #[test]
+    fn gpu_hdr_scaled_to_the_window_keeps_its_levels() {
+        let fit = FitBox {
+            max_width: 1280,
+            max_height: 775,
+        };
+        let (b, pixels) = open_and_read(&hdr_fixture("pq-card-4k.mp4"), Some(fit), None);
+        if b.manager.is_none() {
+            eprintln!("decoded in software (no GPU decode here) — skipping");
+            return;
+        }
+        assert_eq!((b.w, b.h), (1280, 720));
+        let codes: Vec<u16> = (0..6)
+            .map(|k| p010_y(&b, &pixels, 1280 * (2 * k + 1) / 12, 360))
+            .collect();
+        assert_eq!(codes, CARD_4K_CODES);
+    }
+
     /// A rotated HDR clip comes out upright and in colour. Rotation needs a video processor,
     /// and only the GPU's keeps HDR YUV intact, so it goes to the GPU whatever its size;
     /// without one, a software attempt that loses the chroma falls back to RGB32.
@@ -1498,10 +1543,18 @@ mod tests {
         assert!(b.w < b.h, "upright: {}x{}", b.w, b.h);
         match b.kind {
             OutKind::Rgb32 { .. } => eprintln!("no GPU here: RGB32"),
-            _ => assert!(
-                chroma(&b, &pixels).iter().all(|&c| c.abs_diff(512) <= 2),
-                "grey, not green"
-            ),
+            _ => {
+                assert!(
+                    chroma(&b, &pixels).iter().all(|&c| c.abs_diff(512) <= 2),
+                    "grey, not green"
+                );
+                // The strip now runs down the middle, brightest patch at the top.
+                let pitch = b.h / 6;
+                let codes: Vec<u16> = (0..6)
+                    .map(|k| p010_y(&b, &pixels, b.w / 2, b.h - pitch * k - pitch / 2))
+                    .collect();
+                assert_eq!(codes, CARD_4K_CODES);
+            }
         }
     }
 

@@ -387,14 +387,14 @@ pub fn decode_video_poster_replay(
 }
 
 /// An HDR (PQ/HLG) clip's frame at `target_hns` as scene-linear scRGB f32 RGBA (1.0 =
-/// 203 nits, BT.709 primaries), the shape `common::finalize_hdr_scrgb` takes. The walk
-/// scores MF's RGB32 output, which clamps HDR to SDR and tints it (#146), so the chosen
-/// frame is read again raw: P010, or NV12 for a known 8-bit stream, the same rule as
-/// playback. `Ok(None)` for an SDR clip. `dims` asks for the walk's size.
+/// 203 nits, BT.709 primaries), upright, the shape `common::finalize_hdr_scrgb` takes. The
+/// walk scores MF's RGB32 output, which clamps HDR to SDR and tints it (#146), so the
+/// chosen frame is read again raw: P010, or NV12 for a known 8-bit stream, the same rule
+/// as playback. Always at the native size, rotated here: the CPU video processor returns
+/// an empty chroma plane when it scales or rotates. `Ok(None)` for an SDR clip.
 unsafe fn hdr_frame(
     input: &crate::VideoInput,
     target_hns: i64,
-    dims: (u32, u32),
     cancel: &AtomicBool,
 ) -> Result<Option<(Vec<f32>, u32, u32)>, DecodeError> {
     let deadline = Instant::now() + REPLAY_DEADLINE;
@@ -413,8 +413,7 @@ unsafe fn hdr_frame(
         } else {
             crate::mf_hw::negotiate_p010
         };
-        let (w, h) = negotiate(&reader, Some(dims))
-            .or_else(|_| negotiate(&reader, None))
+        let (w, h) = negotiate(&reader, Some((info.width, info.height)))
             .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
         if w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0 {
             return Err(DecodeError::Corrupt("HDR poster: odd frame size".into()));
@@ -467,10 +466,40 @@ unsafe fn hdr_frame(
             crate::mf_hw::sample_to_p010(&sample, w, h)
         }
         .map_err(|e| DecodeError::Corrupt(format!("Media Foundation: {e}")))?;
-        Ok(Some((planes_to_scene(&planes, w, h, &nc), w, h)))
+        Ok(Some(rotate_cw(
+            planes_to_scene(&planes, w, h, &nc),
+            w,
+            h,
+            info.rotation,
+        )))
     })();
     retire_reader(reader);
     result
+}
+
+/// Turn an RGBA f32 frame `degrees` clockwise (0, 90, 180 or 270), as Media Foundation's
+/// video processor does for `MF_MT_VIDEO_ROTATION` (a clip ffprobe calls rotated 90 reports
+/// 270 and comes out turned a quarter counter-clockwise).
+fn rotate_cw(px: Vec<f32>, w: u32, h: u32, degrees: u32) -> (Vec<f32>, u32, u32) {
+    let (wu, hu) = (w as usize, h as usize);
+    let (ow, oh) = match degrees {
+        90 | 270 => (h, w),
+        180 => (w, h),
+        _ => return (px, w, h),
+    };
+    let mut out = vec![0.0; px.len()];
+    for dy in 0..oh as usize {
+        for dx in 0..ow as usize {
+            let (x, y) = match degrees {
+                90 => (dy, hu - 1 - dx),
+                180 => (wu - 1 - dx, hu - 1 - dy),
+                _ => (wu - 1 - dy, dx),
+            };
+            let (s, d) = ((y * wu + x) * 4, (dy * ow as usize + dx) * 4);
+            out[d..d + 4].copy_from_slice(&px[s..s + 4]);
+        }
+    }
+    (out, ow, oh)
 }
 
 /// Raw 4:2:0 planes (Y, then interleaved UV; P010's high-aligned u16 unless the stream
@@ -563,7 +592,7 @@ fn hdr_poster(
     disp: (u32, u32),
     cancel: &AtomicBool,
 ) -> Result<Option<DecodedImage>, DecodeError> {
-    match unsafe { hdr_frame(input, target_hns, walk, cancel) } {
+    match unsafe { hdr_frame(input, target_hns, cancel) } {
         Ok(Some((floats, w, h))) => {
             let to = fit.unwrap_or(FitBox {
                 max_width: walk.0,
@@ -1611,6 +1640,95 @@ mod tests {
     /// at display fit (identity + cost — the re-visit path).
     ///   PB_PROBE_FILE='\\server\media\Movies\<file>.mkv' cargo test -p \
     ///     blaze-decode --release -- --ignored probe_one_file --nocapture
+    /// The linear RGB of a half-float poster at `(x, y)`.
+    fn rgb16f(img: &DecodedImage, x: u32, y: u32) -> [f32; 3] {
+        let i = ((y * img.width + x) * 8) as usize;
+        let f = |o: usize| {
+            half::f16::from_le_bytes([img.pixels[i + o], img.pixels[i + o + 1]]).to_f32()
+        };
+        [f(0), f(2), f(4)]
+    }
+
+    fn hdr_card(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hdr")
+            .join(name)
+    }
+
+    /// A scaled HDR poster keeps its colour and its scale. The frame used to be read as P010
+    /// at the poster's size, and the CPU video processor returned it with an empty chroma
+    /// plane: a 4K card scaled to a window came out green (mean RGB −7, 14, −1).
+    #[test]
+    fn a_scaled_hdr_poster_keeps_its_colour() {
+        let fit = FitBox {
+            max_width: 1282,
+            max_height: 721,
+        };
+        let img = decode_video_poster(
+            &hdr_card("pq-card-4k.mp4"),
+            Some(fit),
+            &AtomicBool::new(false),
+        )
+        .expect("poster");
+        assert_eq!(img.format, PixelFormat::Rgba16F);
+        assert_eq!((img.width, img.height), (1282, 721));
+        for (k, nits) in [0.0f32, 100.0, 203.0, 400.0, 1000.0, 4000.0]
+            .into_iter()
+            .enumerate()
+        {
+            let [r, g, b] = rgb16f(&img, 1282 * (2 * k as u32 + 1) / 12, 360);
+            let want = nits / 203.0;
+            assert!(
+                (g - want).abs() <= 0.01 + want * 0.02,
+                "patch {k}: {g} for {want}"
+            );
+            assert!((r - g).abs() <= 0.01 + want * 0.02 && (b - g).abs() <= 0.01 + want * 0.02);
+        }
+    }
+
+    /// A rotated HDR clip's poster is upright: Media Foundation's rotation is turned in code,
+    /// since its CPU processor would empty the chroma. The card's brightest patch ends up at the
+    /// top, where the processor puts it for the SDR picture.
+    #[test]
+    fn a_rotated_hdr_poster_is_upright() {
+        let fit = FitBox {
+            max_width: 721,
+            max_height: 1282,
+        };
+        let img = decode_video_poster(
+            &hdr_card("pq-card-4k-rot90.mp4"),
+            Some(fit),
+            &AtomicBool::new(false),
+        )
+        .expect("poster");
+        assert_eq!(img.format, PixelFormat::Rgba16F);
+        assert!(img.width < img.height, "{}x{}", img.width, img.height);
+        let top = rgb16f(&img, img.width / 2, img.height / 12);
+        let bottom = rgb16f(&img, img.width / 2, img.height * 11 / 12);
+        assert!((top[1] - 4000.0 / 203.0).abs() < 0.5, "top {top:?}");
+        assert!(bottom[1].abs() < 0.01, "bottom {bottom:?}");
+    }
+
+    /// `rotate_cw` turns clockwise: at 90 the left edge goes to the top, at 270 the right.
+    #[test]
+    fn rotate_cw_turns_clockwise() {
+        // 2x1: left 1, right 2.
+        let px = |v: &[f32]| {
+            v.iter()
+                .flat_map(|&p| [p, 0.0, 0.0, 1.0])
+                .collect::<Vec<_>>()
+        };
+        let firsts = |v: Vec<f32>| v.chunks(4).map(|c| c[0]).collect::<Vec<_>>();
+        let (r, w, h) = rotate_cw(px(&[1.0, 2.0]), 2, 1, 90);
+        assert_eq!(((w, h), firsts(r)), ((1, 2), vec![1.0, 2.0]));
+        let (r, w, h) = rotate_cw(px(&[1.0, 2.0]), 2, 1, 270);
+        assert_eq!(((w, h), firsts(r)), ((1, 2), vec![2.0, 1.0]));
+        let (r, w, h) = rotate_cw(px(&[1.0, 2.0]), 2, 1, 180);
+        assert_eq!(((w, h), firsts(r)), ((2, 1), vec![2.0, 1.0]));
+        let (r, _, _) = rotate_cw(px(&[1.0, 2.0]), 2, 1, 0);
+        assert_eq!(firsts(r), vec![1.0, 2.0]);
+    }
+
     #[test]
     #[ignore]
     fn probe_one_file() {

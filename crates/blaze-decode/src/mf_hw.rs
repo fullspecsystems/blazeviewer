@@ -119,19 +119,14 @@ unsafe fn hw_reader(
 
 /// Open a hardware reader negotiating **NV12** output at the fitted size (falling
 /// back to native size). Errors bubble so the caller can fall back to software.
+/// `tags` describe an HDR stream (see [`HdrTags`]).
 pub(crate) unsafe fn open_nv12_reader(
     input: &VideoInput,
     manager: &IMFDXGIDeviceManager,
     fit: Option<(u32, u32)>,
+    tags: Option<HdrTags>,
 ) -> windows::core::Result<(IMFSourceReader, u32, u32)> {
-    let reader = hw_reader(input, manager)?;
-    let (w, h) = match fit {
-        Some(dims) => {
-            negotiate_nv12(&reader, Some(dims)).or_else(|_| negotiate_nv12(&reader, None))?
-        }
-        None => negotiate_nv12(&reader, None)?,
-    };
-    Ok((reader, w, h))
+    open_planar_reader(input, manager, MFVideoFormat_NV12, fit, tags)
 }
 
 /// Open a hardware reader negotiating **P010** output (HDR) — the
@@ -141,40 +136,51 @@ pub(crate) unsafe fn open_p010_reader(
     input: &VideoInput,
     manager: &IMFDXGIDeviceManager,
     fit: Option<(u32, u32)>,
+    tags: Option<HdrTags>,
+) -> windows::core::Result<(IMFSourceReader, u32, u32)> {
+    open_planar_reader(input, manager, MFVideoFormat_P010, fit, tags)
+}
+
+unsafe fn open_planar_reader(
+    input: &VideoInput,
+    manager: &IMFDXGIDeviceManager,
+    subtype: windows::core::GUID,
+    fit: Option<(u32, u32)>,
+    tags: Option<HdrTags>,
 ) -> windows::core::Result<(IMFSourceReader, u32, u32)> {
     let reader = hw_reader(input, manager)?;
     let (w, h) = match fit {
-        Some(dims) => {
-            negotiate_p010(&reader, Some(dims)).or_else(|_| negotiate_p010(&reader, None))?
-        }
-        None => negotiate_p010(&reader, None)?,
+        Some(dims) => negotiate_planar(&reader, subtype, Some(dims), tags)
+            .or_else(|_| negotiate_planar(&reader, subtype, None, tags))?,
+        None => negotiate_planar(&reader, subtype, None, tags)?,
     };
     Ok((reader, w, h))
 }
 
-/// Negotiate NV12 output; `fit` asks the (GPU) video processor to scale. NV12
-/// requires even dimensions — MF's processor emits even, and the caller treats
-/// odd output as a negotiation failure (→ software fallback).
+/// The colour an HDR stream's output type must carry on the GPU path. A video
+/// processor converts from the input's colour to the output type's, and an
+/// output type that names none is taken as SDR BT.709: scaling a PQ card to a
+/// window moved its 100-nit patch from code 509 to 770. Naming the stream's own
+/// transfer, primaries, matrix and range leaves only the scaling. Only when the
+/// output needs a processor anyway (scaling or rotation): tags at the native size
+/// insert one, which softens edges by a row. (The software decoder refuses a tagged
+/// P010 type, and software HDR needs no processor.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HdrTags {
+    transfer: u32,
+    primaries: Option<u32>,
+    matrix: u32,
+    full_range: bool,
+}
+
+/// Negotiate NV12 output; `fit` asks the video processor to scale. NV12 requires
+/// even dimensions — MF's processor emits even, and the caller treats odd output as
+/// a negotiation failure (→ software fallback).
 pub(crate) unsafe fn negotiate_nv12(
     reader: &IMFSourceReader,
     fit: Option<(u32, u32)>,
 ) -> windows::core::Result<(u32, u32)> {
-    let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-    let out = MFCreateMediaType()?;
-    out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-    out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
-    if let Some((w, h)) = fit {
-        // Even-align what we ask for; NV12 subsamples chroma 2×2.
-        out.SetUINT64(
-            &MF_MT_FRAME_SIZE,
-            (((w & !1) as u64) << 32) | (h & !1) as u64,
-        )?;
-    }
-    reader.SetCurrentMediaType(video, None, &out)?;
-    crate::mf_poster::keep_source_timing(reader);
-    let cur = reader.GetCurrentMediaType(video)?;
-    let packed = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
-    Ok(((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32))
+    negotiate_planar(reader, MFVideoFormat_NV12, fit, None)
 }
 
 /// Negotiate **P010** (10-bit 4:2:0) output; the [`negotiate_nv12`] analog for HDR
@@ -185,15 +191,33 @@ pub(crate) unsafe fn negotiate_p010(
     reader: &IMFSourceReader,
     fit: Option<(u32, u32)>,
 ) -> windows::core::Result<(u32, u32)> {
+    negotiate_planar(reader, MFVideoFormat_P010, fit, None)
+}
+
+unsafe fn negotiate_planar(
+    reader: &IMFSourceReader,
+    subtype: windows::core::GUID,
+    fit: Option<(u32, u32)>,
+    tags: Option<HdrTags>,
+) -> windows::core::Result<(u32, u32)> {
     let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     let out = MFCreateMediaType()?;
     out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-    out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_P010)?;
+    out.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
     if let Some((w, h)) = fit {
+        // Even-align what we ask for; 4:2:0 subsamples chroma 2×2.
         out.SetUINT64(
             &MF_MT_FRAME_SIZE,
             (((w & !1) as u64) << 32) | (h & !1) as u64,
         )?;
+    }
+    if let Some(t) = tags {
+        out.SetUINT32(&MF_MT_TRANSFER_FUNCTION, t.transfer)?;
+        if let Some(p) = t.primaries {
+            out.SetUINT32(&MF_MT_VIDEO_PRIMARIES, p)?;
+        }
+        out.SetUINT32(&MF_MT_YUV_MATRIX, t.matrix)?;
+        out.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, if t.full_range { 1 } else { 2 })?;
     }
     reader.SetCurrentMediaType(video, None, &out)?;
     crate::mf_poster::keep_source_timing(reader);
@@ -211,6 +235,7 @@ pub(crate) unsafe fn negotiate_p010(
 /// source reports only the container's `Colour` element, which most HDR MKVs
 /// lack. Still missing, they take the broadcast conventions: limited range,
 /// BT.709 for ≥720p / BT.601 below, SDR transfer, BT.709 primaries.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct NativeColor {
     pub yuv_matrix: YuvMatrix,
     pub full_range: bool,
@@ -220,6 +245,35 @@ pub(crate) struct NativeColor {
     /// Known 8-bit (HEVC Main). Asking MF for P010 from an 8-bit HDR stream returns
     /// frames with an empty chroma plane, green on screen, so those decode as NV12.
     pub eight_bit: bool,
+}
+
+impl NativeColor {
+    /// The output-type tags for an HDR stream on the GPU path ([`HdrTags`]); `None`
+    /// for SDR.
+    pub(crate) fn hdr_tags(&self) -> Option<HdrTags> {
+        let transfer = match self.transfer {
+            VideoTransfer::Pq => MFVideoTransFunc_2084.0 as u32,
+            VideoTransfer::Hlg => MFVideoTransFunc_HLG.0 as u32,
+            _ => return None,
+        };
+        Some(HdrTags {
+            transfer,
+            // CICP → MFVideoPrimaries: BT.709 2, BT.2020 9, P3 11.
+            primaries: match self.primaries {
+                1 => Some(2),
+                9 => Some(9),
+                11 | 12 => Some(11),
+                _ => None,
+            },
+            // MFVideoTransferMatrix: BT.709 1, BT.601 2, BT.2020 4.
+            matrix: match self.yuv_matrix {
+                YuvMatrix::Bt709 => 1,
+                YuvMatrix::Bt601 => 2,
+                YuvMatrix::Bt2020 => 4,
+            },
+            full_range: self.full_range,
+        })
+    }
 }
 
 pub(crate) unsafe fn native_color(reader: &IMFSourceReader, height: u32) -> NativeColor {

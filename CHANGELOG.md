@@ -64,6 +64,8 @@ with any pre-release suffix carried only by the tag.
   color.
 - On Windows, 4K AV1 videos with 10-bit color play correctly. They could show scrambled gray
   stripes instead of the picture.
+- On Windows, 4K HDR videos at 50 or 60 frames per second play at the right brightness in a window
+  smaller than the video. They were blown out, or too dark for HLG.
 - On Windows, a video your graphics card can't decode plays on the processor instead of not
   playing.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.

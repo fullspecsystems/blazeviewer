@@ -196,7 +196,10 @@ negotiation turns frame-rate conversion off (`mf_poster::keep_source_timing`,
 source also reports colour only from the `Colour` element, so `vui.rs` fills gaps from the
 HEVC/H.264 SPS; AV1 in Matroska gets no colour at all yet. The CPU video processor returns
 P010/NV12 with an empty chroma plane when it scales or rotates, so software HDR decodes at
-native size and rotated HDR goes to the GPU. Every planar session proves its first frame
+native size (posters too, turned in code) and rotated HDR goes to the GPU. Any processor
+converts to the output type's colour and takes an untagged one as SDR, so a GPU reader that
+scales or rotates HDR names the stream's colour on its output type (`mf_hw::HdrTags`); at the
+native size it must not, or a processor is inserted that softens edges. Every planar session proves its first frame
 (`mf_video_producer::prove`: GPU refusal, wrong surface format, empty chroma), and every
 negotiation names an output size, or the GPU AV1 decoder hands over its raw P010 surface.
 
