@@ -2319,9 +2319,11 @@ impl App {
             }
             A::PlayHintHover(hovered) => self.play_hint_hovered = hovered,
             // The playback bar was clicked/dragged — seek the video to that fraction.
-            A::SeekVideo { fraction, dragging } => {
-                self.core.video_seek_fraction(fraction, dragging)
-            }
+            A::SeekVideo {
+                fraction,
+                dragging,
+                held,
+            } => self.core.video_scrub_fraction(fraction, dragging, held),
             A::VideoControlsHeld(held) => {
                 self.core.set_video_controls_held(held);
                 // The overlay runs after the core chose its wake. On release a
@@ -4405,10 +4407,7 @@ impl ApplicationHandler for App {
                     | WindowEvent::MouseWheel { .. }
                     | WindowEvent::Touch(..)
             );
-            let track = matches!(
-                &event,
-                WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Resized(..)
-            );
+            let track = overlay_tracks(&event);
             if (panel_open && pointer) || track {
                 let resp = ov.on_window_event(&win, &event);
                 if resp.repaint {
@@ -6061,9 +6060,25 @@ fn main() {
     }
 }
 
+/// Window events the egui overlay always sees, panel or not. Focus is one of them, so a
+/// pinned movie bar or an open track picker repaints when the window loses or regains it.
+fn overlay_tracks(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Resized(..) | WindowEvent::Focused(_)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_changes_reach_the_egui_overlay() {
+        assert!(overlay_tracks(&WindowEvent::Focused(true)));
+        assert!(overlay_tracks(&WindowEvent::Focused(false)));
+        assert!(!overlay_tracks(&WindowEvent::CloseRequested));
+    }
     // Pure helpers now live in blaze-app-core::engine / blaze-decode; imported here (not at the
     // crate root) so the bin build doesn't see them as unused after the NS0 Phase B move.
     use blaze_app_core::engine::{is_exif_blob, point_in_rect, scale_alpha};

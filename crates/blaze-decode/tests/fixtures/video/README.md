@@ -216,3 +216,16 @@ ffmpeg -f lavfi -i color=s=320x180:r=24 -f lavfi -i anullsrc=r=48000:cl=stereo \
   -t 1 -map 0:v -map 1:a -map 1:a -c:v libx264 -threads 2 -c:a ac3 -b:a 96k \
   -mpegts_m2ts_mode 1 -metadata:s:a:0 language=eng -metadata:s:a:1 language=fra two-track.m2ts
 ```
+
+## frame_index_24.mp4
+
+24 frames at 24 fps, frame *k* a flat grey of luma 16 + 8k, H.264 with two
+B-frames and an edit list. Media Foundation floors MP4 sample times to 100 ns,
+so several frames (0.25 s among them) arrive just before their exact time. The
+seek tests use it to check that a seek still lands on that frame. 2.2 KB.
+
+```sh
+ffmpeg -f lavfi -i "color=black:s=64x64:r=24:d=1" -vf "geq=lum='16+8*N':cb=128:cr=128" \
+  -frames:v 24 -c:v libx264 -preset veryslow -bf 2 -g 24 -keyint_min 24 -sc_threshold 0 \
+  -pix_fmt yuv420p -an frame_index_24.mp4
+```

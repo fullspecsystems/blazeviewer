@@ -55,7 +55,9 @@ const FORWARD_HOP_MAX_HNS: i64 = 5 * 10_000_000; // 5 s
 /// *known* live position: backward, too-far, or unknown-position seeks recreate,
 /// which always lands correctly. Pure so the decision is unit-tested without MF.
 fn should_hop(reader_pos: Option<i64>, abs_target: i64) -> bool {
-    reader_pos.is_some_and(|p| abs_target >= p && abs_target - p <= FORWARD_HOP_MAX_HNS)
+    // Strictly ahead: at `p` the frame there was already decoded, so a hop would land
+    // on the one after it.
+    reader_pos.is_some_and(|p| abs_target > p && abs_target - p <= FORWARD_HOP_MAX_HNS)
 }
 
 /// `PB_VIDEO_DIAG=1` — the Windows seek path had no instrumentation (the "measure,
@@ -1038,8 +1040,8 @@ mod tests {
         let s = 10_000_000i64; // 1 s in hns
         assert!(should_hop(Some(10 * s), 12 * s), "a +2 s tap hops");
         assert!(
-            should_hop(Some(10 * s), 10 * s),
-            "seeking where we sit hops"
+            !should_hop(Some(10 * s), 10 * s),
+            "the frame where we sit was already decoded, so a hop would land past it"
         );
         assert!(
             should_hop(Some(10 * s), 10 * s + FORWARD_HOP_MAX_HNS),
@@ -1164,6 +1166,63 @@ mod tests {
             (25..=35).contains(&frames),
             "expected ~30 fixture frames, got {frames}"
         );
+    }
+
+    /// Media Foundation floors MP4 sample times to 100 ns. At 24 fps the frame at 0.25 s
+    /// arrives 100 ns early, and a strict `ts >= target` landed a whole frame late. The
+    /// fixture's frame k is a flat grey of 16 + 8k, so the landed frame is identifiable.
+    #[test]
+    fn a_seek_lands_on_a_frame_whose_time_was_rounded_down() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/frame_index_24.mp4");
+        let (msgs, events) = spawn(path);
+        let _ = events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("opened");
+        msgs.send(VideoProducerMsg::Credit).unwrap();
+        match events.recv_timeout(Duration::from_secs(10)).expect("frame") {
+            VideoProducerEvent::Frame(f) => assert_eq!(f.pts, Duration::ZERO),
+            other => panic!("expected a frame, got {other:?}"),
+        }
+        msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
+            target: Duration::from_millis(250),
+            generation: SeekGeneration(1),
+        })
+        .unwrap();
+        msgs.send(VideoProducerMsg::Credit).unwrap();
+        match events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("landing")
+        {
+            VideoProducerEvent::Frame(f) => {
+                assert_eq!(f.pts, Duration::from_millis(250), "stamped at the mark");
+                // Luma 64 (frame 6) is RGB ~56; frame 7 would be ~65.
+                let level = match f.format {
+                    PixelFormat::Rgba8 => {
+                        f.pixels
+                            .chunks_exact(4)
+                            .map(|p| f64::from(p[0]))
+                            .sum::<f64>()
+                            / (f.pixels.len() / 4) as f64
+                    }
+                    _ => {
+                        let n = (f.width * f.height) as usize;
+                        f.pixels[..n].iter().map(|&y| f64::from(y)).sum::<f64>() / n as f64
+                    }
+                };
+                let want = if f.format == PixelFormat::Rgba8 {
+                    56.0
+                } else {
+                    64.0
+                };
+                assert!(
+                    (level - want).abs() < 4.0,
+                    "landed on level {level}, want ~{want}"
+                );
+            }
+            other => panic!("expected the landing frame, got {other:?}"),
+        }
     }
 
     /// Phase 6: a SeekTo recreates the reader at the target and the next published

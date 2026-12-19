@@ -206,7 +206,7 @@ impl EguiOverlay {
         // already in sync, which is every normal frame.
         let live = window.inner_size();
         self.resize(device, live.width, live.height);
-        let raw_input = self.state.take_egui_input(window);
+        let raw_input = frame_input(self.state.take_egui_input(window), window.has_focus());
         let full_output = self.ctx.run(raw_input, build);
         // Capture egui's desired cursor for the shell's single-writer cursor resolve (the
         // shell overrides the window cursor authoritatively each frame, after this).
@@ -299,6 +299,14 @@ fn point_over_area(ctx: &egui::Context, x: f64, y: f64) -> bool {
     let pos = egui::pos2(x as f32 / ppp, y as f32 / ppp);
     ctx.layer_id_at(pos)
         .is_some_and(|id| id.order != egui::Order::Background)
+}
+
+/// egui-winit starts unfocused and learns focus only from `WindowEvent::Focused`, which can
+/// arrive before this overlay exists. Read it from the window every frame instead: the movie
+/// bar's hold and its track pickers both check `i.focused`, and stayed false forever.
+pub(crate) fn frame_input(mut input: egui::RawInput, window_focused: bool) -> egui::RawInput {
+    input.focused = window_focused;
+    input
 }
 
 /// A move and press can reach winit before egui gets another frame.

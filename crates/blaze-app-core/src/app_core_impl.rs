@@ -706,7 +706,9 @@ impl AppCore {
                 let muted = !self.effective_mute();
                 self.launch.mute = None;
                 self.settings.mute_live_audio = muted;
-                self.settings.save();
+                if self.persist_prefs {
+                    self.settings.save();
+                }
                 self.apply_video_mute();
                 if muted {
                     // Silence any playing clip now; a slashed-speaker icon pill = muted.

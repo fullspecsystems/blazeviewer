@@ -54,6 +54,11 @@ pub(crate) struct Opened {
 /// since the handles are `!Send`. `open` returns `(Self, Opened)`; the wrapper hands
 /// the backend here. Mandatory teardown (MF's off-thread reader retire) lives in
 /// `impl Drop`, so no early return / error / superseded landing can skip it.
+/// How far below a seek target a frame's timestamp may fall and still be the frame
+/// at the target. Covers container rounding (100 ns in Media Foundation's MP4 times,
+/// half a tick in Matroska), and stays far below any real frame interval.
+const LANDING_SLACK: Duration = Duration::from_millis(1);
+
 pub(crate) trait VideoProducerBackend {
     /// An owned pre-conversion frame — `ff::frame::Video` (FFmpeg) / `IMFSample`
     /// (MF). Owned so no lifetime entangles the loop and so `run<B>` monomorphizes.
@@ -258,9 +263,15 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
             backend.invalidate_primed();
             let seek_t0 = Instant::now();
             let target_units = backend.target_units(target);
+            // Containers round frame times: Media Foundation floors MP4 times to 100 ns,
+            // Matroska rounds to its tick. A frame this close below the target is the
+            // frame at the target, not one before it.
+            let land_units = backend.target_units(target.saturating_sub(LANDING_SLACK));
             // Short forward hop → decode forward from here (no keyframe seek/flush,
             // far less run-up). Backward/far → seek to the keyframe ≤ target.
-            let forward = backend.can_decode_forward(target_units);
+            // Hop only if the landing frame is still ahead of the reader. Asking with
+            // the slackened threshold refuses a hop past a frame it already consumed.
+            let forward = backend.can_decode_forward(land_units);
             let (start, mut retry) = if !forward && preview_window.is_zero() {
                 backend.seek_starts(target_units)
             } else {
@@ -310,7 +321,7 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                 }
                 match decoded {
                     Ok(Some((ts, raw))) => {
-                        if ts >= target_units {
+                        if ts >= land_units {
                             let pixels = match backend.convert(raw) {
                                 Ok(p) => p,
                                 Err(e) => {
@@ -370,7 +381,11 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                 // Seek before any normal frame: anchor the origin so the landing
                 // stamps exactly `target`.
                 backend.anchor_origin_seek(target_units, target);
-                let frame = backend.make_frame(session_id, gen, ts, pixels);
+                let mut frame = backend.make_frame(session_id, gen, ts, pixels);
+                // Stamp it at the target, never a hair before (stream units can be
+                // coarser than the slack): a chapter jump must read as being in that
+                // chapter. A later landing keeps its own time.
+                frame.pts = frame.pts.max(target);
                 if events.send(VideoProducerEvent::Frame(frame)).is_err() {
                     break 'outer;
                 }
@@ -956,6 +971,64 @@ mod tests {
     /// discard every run-up frame. A clean CFR script would hide a one-frame-wrong
     /// landing here.
     #[test]
+    fn a_seek_to_the_frame_just_played_recreates_instead_of_hopping_past_it() {
+        // The reader has already decoded the frame at the target (449 is 450 rounded
+        // down). A forward hop would start after it and land a frame late.
+        let frames = [0, 400, 449, 482]
+            .map(|ts| Frame {
+                ts,
+                keyframe: ts == 0 || ts == 400,
+            })
+            .to_vec();
+        let h = spawn(
+            MockBackendSpec::clip(&[0])
+                .frames(frames)
+                .forward_budget(1_000),
+        );
+        h.expect_opened();
+        for want in [0, 400, 449] {
+            h.send(credit());
+            assert_eq!(h.recv_frame().pts, Duration::from_millis(want));
+        }
+        h.send(seek(450, 1));
+        h.send(credit());
+        let f = h.recv_frame();
+        assert_eq!(f.pts, Duration::from_millis(450));
+        let calls = h.finish();
+        assert!(calls.contains(&Call::Convert(449)), "{calls:?}");
+        assert!(
+            calls.iter().any(|c| matches!(c, Call::Seek(_))),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_rounded_just_below_the_target_is_the_landing_at_the_target() {
+        // Media Foundation floors MP4 sample times to 100 ns, so the frame at a chapter
+        // mark can arrive a hair before it. A strict ts >= target skipped it and landed a
+        // whole frame late. The landing reports the target itself, so chapter logic
+        // sees the mark and not a moment before it.
+        let frames = [0, 400, 449, 482]
+            .map(|ts| Frame {
+                ts,
+                keyframe: ts == 0 || ts == 400,
+            })
+            .to_vec();
+        let h = spawn(
+            MockBackendSpec::clip(&[0])
+                .frames(frames)
+                .forward_budget(10),
+        );
+        h.expect_opened();
+        h.send(seek(450, 1));
+        h.send(credit());
+        let f = h.recv_frame();
+        assert_eq!(f.pts, Duration::from_millis(450));
+        let calls = h.finish();
+        assert!(calls.contains(&Call::Convert(449)), "{calls:?}");
+    }
+
+    #[test]
     fn seek_lands_on_first_decode_order_ts_at_or_after_target_and_discards_the_runup() {
         // Decode order (B-frames): keyframe at 0, then 500 arrives before 480/490.
         // Target 450 → the first ts ≥ 450 in decode order is 500 (not 480).
@@ -1020,17 +1093,23 @@ mod tests {
             [&Call::Convert(500)],
             "only the landing frame converts"
         );
-        // The seek call order: invalidate → target → forward-decision → keyframe seek
+        // The seek call order: invalidate → target (twice, with the landing slack) →
+        // forward-decision → keyframe seek
         // → decode run-up → … → convert → diag → anchor → make.
         assert_eq!(calls[0], Call::InvalidatePrimed);
         assert_eq!(calls[1], Call::TargetUnits);
-        assert_eq!(calls[2], Call::CanDecodeForward(450));
+        assert_eq!(calls[2], Call::TargetUnits, "the landing slack");
         assert_eq!(
             calls[3],
+            Call::CanDecodeForward(449),
+            "asked with the landing slack"
+        );
+        assert_eq!(
+            calls[4],
             Call::Seek(450),
             "a large seek recreates to a keyframe"
         );
-        assert!(matches!(calls[4], Call::DecodeRaw));
+        assert!(matches!(calls[5], Call::DecodeRaw));
         // find the landing convert and assert the tail order from there.
         let ci = calls
             .iter()
@@ -1077,8 +1156,8 @@ mod tests {
         assert!(
             calls
                 .iter()
-                .any(|c| matches!(c, Call::CanDecodeForward(200))),
-            "the forward decision was taken"
+                .any(|c| matches!(c, Call::CanDecodeForward(199))),
+            "the forward decision was taken, at the landing slack"
         );
     }
 

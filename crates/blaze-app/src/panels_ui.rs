@@ -189,6 +189,8 @@ pub enum PanelAction {
     SeekVideo {
         fraction: f32,
         dragging: bool,
+        /// The button is still down (press or drag), so audio stays paused.
+        held: bool,
     },
     /// Pin the transient playback row while hovering or dragging its scrubber.
     VideoControlsHeld(bool),
@@ -1443,6 +1445,9 @@ fn info_line(
                             let last: Option<(f32, f64)> = ui.data(|d| d.get_temp(sent));
                             let now = ui.input(|i| i.time);
                             let dragging = resp.dragged() && !resp.drag_stopped();
+                            // The press itself is a precise seek, but the gesture has
+                            // begun: audio must not resume before the first drag step.
+                            let held = engaged && !resp.drag_stopped() && !resp.clicked();
                             // As on Mac, let the decoder work for 60 ms between
                             // drag targets. Never throttle a click or release.
                             if resp.clicked()
@@ -1456,6 +1461,7 @@ fn info_line(
                                 actions.push(PanelAction::SeekVideo {
                                     fraction: frac,
                                     dragging,
+                                    held,
                                 });
                             }
                         }
@@ -5274,6 +5280,67 @@ mod tests {
     }
 
     #[test]
+    fn a_track_picker_stays_open_while_the_window_has_focus() {
+        // egui-winit's input starts unfocused and the shell never forwarded focus, so the
+        // picker closed on its first frame and the bar could not be held on Windows.
+        let picker = MoviePicker {
+            session: 7,
+            audio: false,
+            known: true,
+            rows: vec![blaze_app_core::tracks::PickerRow {
+                label: "English".into(),
+                active: true,
+            }]
+            .into(),
+        };
+        for focused in [true, false] {
+            let progress = InfoProgress {
+                session: 7,
+                level: 100,
+                multiple: false,
+                subtitles: true,
+                picker: Some(picker.clone()),
+                chapters: None,
+                held: Some(true),
+                elapsed: "0:04".into(),
+                total: Some("0:24".into()),
+                fraction: 0.2,
+                show_pause: false,
+                playing: false,
+            };
+            let ctx = egui::Context::default();
+            let winit_input = egui::RawInput {
+                focused: false,
+                ..Default::default()
+            };
+            let mut actions = vec![];
+            let mut held = false;
+            let _ = ctx.run(
+                crate::egui_overlay::frame_input(winit_input, focused),
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let rect =
+                            egui::Rect::from_min_size(egui::pos2(10., 300.), egui::vec2(560., 78.));
+                        held = playback::controls(
+                            ui,
+                            &Palette::new(true),
+                            rect,
+                            322.,
+                            &progress,
+                            &mut actions,
+                        );
+                    });
+                },
+            );
+            let closed = actions
+                .iter()
+                .any(|a| matches!(a, PanelAction::MoviePicker(None)));
+            assert_eq!(closed, !focused, "focused={focused}");
+            assert!(held, "an open picker holds the bar");
+        }
+    }
+
+    #[test]
     fn scrub_controls_show_the_intended_action_while_the_clock_is_held() {
         // Both seeks have a stopped clock. Only the playing one offers Pause.
         for show_pause in [false, true] {
@@ -5359,14 +5426,15 @@ mod tests {
                 |ctx| info_line(ctx, &Palette::new(true), 255, &line, &mut actions),
             );
             actions.into_iter().find_map(|a| match a {
-                PanelAction::SeekVideo { dragging, .. } => Some(dragging),
+                PanelAction::SeekVideo { dragging, held, .. } => Some((dragging, held)),
                 _ => None,
             })
         };
-        assert_eq!(pointer(1., 0., Some(true)), Some(false));
-        assert_eq!(pointer(1.07, 50., None), Some(true));
+        // (preview, held): the press is precise but already holds the audio.
+        assert_eq!(pointer(1., 0., Some(true)), Some((false, true)));
+        assert_eq!(pointer(1.07, 50., None), Some((true, true)));
         assert_eq!(pointer(1.08, 80., None), None);
-        assert_eq!(pointer(1.09, 90., Some(false)), Some(false));
+        assert_eq!(pointer(1.09, 90., Some(false)), Some((false, false)));
     }
 
     #[test]

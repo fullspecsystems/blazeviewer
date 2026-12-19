@@ -571,6 +571,11 @@ impl Settings {
 }
 
 fn write_settings(path: &Path, body: &str) -> bool {
+    // A unit test must never replace the real settings.toml: tests run under the
+    // developer's own APPDATA/HOME, and a stray toggle once reset a user's file.
+    if cfg!(test) {
+        return false;
+    }
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

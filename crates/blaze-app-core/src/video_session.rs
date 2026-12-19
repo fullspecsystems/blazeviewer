@@ -179,6 +179,10 @@ pub struct ActiveVideo {
     /// intent has arrived for the settle window, which coalesces held-key
     /// repeats and scrubber drags into one audio seek.
     pub last_seek_intent: Option<Instant>,
+    /// The latest seek intent came from a scrubber drag that is still held. The
+    /// bar paces drag seeks about 60 ms apart, as long as the quick-commit quiet
+    /// window, so a drag waits out the full settle instead (no mid-drag audio).
+    pub scrub_dragging: bool,
     /// Diagnostic only (`PB_AV_SYNC`): when the latest seek landed a frame, so the
     /// audio commit can report how far behind the picture it fired — the A/V-gap
     /// measurement (task #4 follow-up). Never read outside the trace.
@@ -204,6 +208,7 @@ impl ActiveVideo {
             scrub_audio_paused: false,
             pending_audio_commit: None,
             last_seek_intent: None,
+            scrub_dragging: false,
             dbg_seek_land_at: None,
             resume_to: None,
         }

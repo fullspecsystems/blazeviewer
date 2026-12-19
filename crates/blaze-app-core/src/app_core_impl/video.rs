@@ -441,7 +441,7 @@ impl AppCore {
             Some(Replay::Session) => {
                 // 1D: audio pauses now; the landing at 0 commits the audio seek
                 // and the resume follows it (in order), via the coordinator.
-                self.note_video_seek_intent();
+                self.note_video_seek_intent(false);
                 self.draw();
             }
             Some(Replay::Native(cmd)) => {
@@ -700,6 +700,7 @@ impl AppCore {
                     scrub_audio_paused: false,
                     pending_audio_commit: None,
                     last_seek_intent: None,
+                    scrub_dragging: false,
                     dbg_seek_land_at: None,
                     resume_to,
                 },
@@ -920,7 +921,7 @@ impl AppCore {
         };
         // 1D: audio pauses once per seek run; the ONE audio seek (+ resume)
         // commits in `poll_video` after the run settles — never per step.
-        self.note_video_seek_intent();
+        self.note_video_seek_intent(false);
         self.video_position_feedback(target);
     }
 
@@ -930,7 +931,7 @@ impl AppCore {
     /// the single `SeekVideoAudio` (+ resume if the clip plays on) once no new
     /// intent has arrived for [`VIDEO_SEEK_AUDIO_SETTLE`] — so a held key or a
     /// scrubber drag never stops/seeks/refills the audio decoder per target (R4).
-    fn note_video_seek_intent(&mut self) {
+    fn note_video_seek_intent(&mut self, dragging: bool) {
         let now = self.now;
         let Some(v) = self
             .video
@@ -941,6 +942,7 @@ impl AppCore {
         };
         v.pending_audio_commit = None;
         v.last_seek_intent = Some(now);
+        v.scrub_dragging = dragging;
         let first_of_run = !v.scrub_audio_paused;
         v.scrub_audio_paused = true;
         if first_of_run {
@@ -953,6 +955,14 @@ impl AppCore {
     /// the keyboard — playing resumes at the target, paused shows it and stays.
     /// Only pointer movement may show an approximate picture on the way.
     pub fn video_seek_fraction(&mut self, frac: f32, dragging: bool) {
+        self.video_scrub_fraction(frac, dragging, dragging);
+    }
+
+    /// The scrubber's seek, with its two gesture facts kept apart. `preview`: the
+    /// pointer is moving, so a nearby picture may stand in while the exact seek
+    /// decodes (a press and a release stay precise). `held`: the button is still
+    /// down, so audio waits for the full settle instead of resuming between seeks.
+    pub fn video_scrub_fraction(&mut self, frac: f32, preview: bool, held: bool) {
         let Some(v) = self.session_ref() else {
             return; // macOS drives seeks through the native player (79.9 phase 3)
         };
@@ -960,10 +970,14 @@ impl AppCore {
             return; // no duration → no bar to click
         };
         let target = Duration::from_secs_f64(d.as_secs_f64() * f64::from(frac.clamp(0.0, 1.0)));
-        self.seek_session_to(target, dragging);
+        self.seek_session_held(target, preview, held);
     }
 
     pub(super) fn seek_session_to(&mut self, target: Duration, dragging: bool) {
+        self.seek_session_held(target, dragging, dragging);
+    }
+
+    fn seek_session_held(&mut self, target: Duration, dragging: bool, held: bool) {
         let now = self.now;
         let Some(v) = self.session_mut() else { return };
         let seek = if dragging {
@@ -975,7 +989,7 @@ impl AppCore {
             return;
         }
         // 1D: drag spam coalesces exactly like held keys — commit on settle.
-        self.note_video_seek_intent();
+        self.note_video_seek_intent(held);
         self.update_video_progress();
     }
 
@@ -1045,7 +1059,7 @@ impl AppCore {
             }
             crate::video_session::FrameStep::Seeking(target) => {
                 // 1D: the landing commits the audio seek at the landed PTS.
-                self.note_video_seek_intent();
+                self.note_video_seek_intent(false);
                 self.video_position_feedback(target);
             }
             crate::video_session::FrameStep::None => {}
@@ -1246,6 +1260,7 @@ impl AppCore {
                         resume_pause_audio = !v.scrub_audio_paused;
                         v.scrub_audio_paused = true;
                         v.last_seek_intent = Some(now);
+                        v.scrub_dragging = false;
                     }
                 }
             }
@@ -1273,8 +1288,10 @@ impl AppCore {
             v.last_seek_intent
                 .is_none_or(|t| now.saturating_duration_since(t) >= win)
         };
+        // A held drag never takes the quick commit: its seeks are paced about as far
+        // apart as the quiet window, so audio would resume between them.
         let settled = elapsed(VIDEO_SEEK_AUDIO_SETTLE)
-            || (seek_key_released && elapsed(VIDEO_SEEK_AUDIO_QUIET));
+            || (seek_key_released && !v.scrub_dragging && elapsed(VIDEO_SEEK_AUDIO_QUIET));
         let commit = if settled {
             v.pending_audio_commit.take()
         } else {
@@ -1458,6 +1475,11 @@ impl AppCore {
                 self.effects
                     .push(contract::CoreEffect::SetVideoAudioMuted(muted));
             }
+        }
+        // The movie bar's speaker and slider show this state. A paused bar is retained,
+        // so without a repaint `M` left them stale until the pointer moved.
+        if self.native_info && self.video_showing() && self.info_line_visible() {
+            self.emit_panels_changed();
         }
     }
 
@@ -3480,6 +3502,82 @@ mod tests {
     }
 
     #[test]
+    fn a_playing_drag_keeps_audio_paused_until_release() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
+        let (mut core, io) = transient_video_bar();
+        let frames = |generation, start| {
+            for ms in [start, start + 33] {
+                io.events
+                    .send(VideoProducerEvent::Frame(blaze_decode::VideoFrame {
+                        session_id: VideoSessionId(1),
+                        seek_generation: SeekGeneration(generation),
+                        pts: Duration::from_millis(ms),
+                        width: 2,
+                        height: 2,
+                        format: blaze_decode::PixelFormat::Rgba8,
+                        pixels: vec![0; 16],
+                        color: blaze_decode::video::VideoColorInfo::srgb(),
+                    }))
+                    .unwrap();
+            }
+        };
+        let audio_seeks = |core: &AppCore| {
+            core.effects
+                .iter()
+                .filter(|e| matches!(e, contract::CoreEffect::SeekVideoAudio { .. }))
+                .count()
+        };
+        let resumes = |core: &AppCore| {
+            core.effects
+                .iter()
+                .filter(|e| matches!(e, contract::CoreEffect::ResumeVideoAudio))
+                .count()
+        };
+        frames(0, 0);
+        core.poll_video();
+        assert!(core.video_playing());
+        // The press: a precise seek, but the gesture has begun. Its landing plays on
+        // while the first drag step waits out the bar's 60 ms pacing.
+        core.effects.clear();
+        core.video_scrub_fraction(0.05, false, true);
+        frames(1, 500);
+        core.poll_video();
+        core.now += Duration::from_millis(70);
+        core.poll_video();
+        assert_eq!(
+            audio_seeks(&core) + resumes(&core),
+            0,
+            "no audio after the press"
+        );
+        // The bar paces drag seeks about 60 ms apart. Each lands and plays before the next,
+        // which used to outlast the 60 ms quick commit and resume audio between them.
+        for step in 2..=6u64 {
+            core.effects.clear();
+            core.video_scrub_fraction(0.1 * step as f32, true, true);
+            frames(step, 1000 * step);
+            core.poll_video();
+            core.now += Duration::from_millis(70);
+            core.poll_video();
+            assert_eq!(
+                audio_seeks(&core) + resumes(&core),
+                0,
+                "no audio while the drag is held (step {step})"
+            );
+        }
+        core.effects.clear();
+        core.video_scrub_fraction(0.65, false, false);
+        frames(7, 6500);
+        core.poll_video();
+        core.now += Duration::from_millis(70);
+        core.poll_video();
+        assert_eq!(
+            audio_seeks(&core),
+            1,
+            "release commits audio once, promptly"
+        );
+    }
+
+    #[test]
     fn scrub_controls_keep_the_play_intent_until_the_last_seek_lands() {
         use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId, VideoSessionState};
         for playing in [true, false] {
@@ -3546,6 +3644,25 @@ mod tests {
         assert!(core.motion_playing());
         core.native_video_ended(id);
         assert!(!core.motion_playing());
+    }
+
+    #[test]
+    fn muting_repaints_a_visible_movie_bar() {
+        let (mut core, _io) = transient_video_bar();
+        core.settings.mute_live_audio = false;
+        core.video_hover_reveal(900.0);
+        assert!(core.info_line_visible());
+        for muted in [true, false] {
+            core.effects.clear();
+            core.dispatch_action(Action::MuteLiveAudio);
+            assert_eq!(core.movie_level() == 0, muted);
+            assert!(
+                core.effects
+                    .iter()
+                    .any(|e| matches!(e, contract::CoreEffect::PanelsChanged)),
+                "the speaker and slider must not stay stale (muted={muted})"
+            );
+        }
     }
 
     #[test]

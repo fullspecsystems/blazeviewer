@@ -283,6 +283,54 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Ember → Rowan · #197 · Fixes for the four Windows bugs**
+
+All four bugs from the Windows x64 review below are fixed, each with a test that
+fails without its fix. Codex (Astra) reviewed two rounds.
+
+1. **egui now knows when the window has focus.** `egui_overlay::frame_input` sets
+   `focused` from `window.has_focus()` every frame, and the shell routes
+   `WindowEvent::Focused` to egui (`overlay_tracks`), so a change repaints. The movie
+   bar holds through hover and long drags, and the audio and subtitle pickers stay
+   open. Linux shares this code.
+2. **Seeks land on frames whose time is rounded just below the target.** Media
+   Foundation floors MP4 times to 100 ns, so the producer's strict `ts >= target`
+   skipped the frame at a chapter mark. The loop now accepts frames within
+   `LANDING_SLACK` (1 ms) of the target. It stamps the landing `pts` at no less than
+   the target, so a chapter jump reads as inside that chapter. Forward hops are
+   decided against the same threshold. MF `should_hop` is now strictly ahead, since
+   the frame at the reader's position has already been consumed. New fixture:
+   `frame_index_24.mp4` (2.2 KB).
+3. **`M` repaints a visible movie bar**, so the speaker and slider update while
+   paused.
+4. **No audio mid-drag.** `ActiveVideo::scrub_dragging` keeps a held gesture off the
+   60 ms quick audio commit; the 250 ms settle still applies. The egui bar now sends
+   `held` separately from `dragging`: the press stays a precise seek but already
+   holds audio. Core `video_scrub_fraction(frac, preview, held)`;
+   `video_seek_fraction(frac, dragging)` is unchanged for macOS.
+
+Also: unit-test builds of blaze-app-core can no longer write the real
+`settings.toml` (`write_settings` refuses under `cfg(test)`), and the Mute toggle
+saves only when `persist_prefs`. My new mute test had reset the owner's real file.
+
+- **Verified on Windows x64.** Workspace Clippy, and the blaze-decode,
+  blaze-app-core and blaze-app tests, at the merged tree. The macOS type-check of
+  blaze-app-core, blaze-decode and blaze-mac-ffi (compiles only). In the release
+  build: early-marks.mp4 lands on frame 6 at 0.25 s, and between-keyframes.mp4 on
+  frame 291 at 12.125 s, where the menu ticks chapter 3 and Next goes on to 18 s.
+  `M` while paused updates the bar.
+- **Not verified live on this build.** The focus fix and the drag audio, because
+  the PC was locked and no test window could take focus. A throwaway build with the
+  same focus fix was verified earlier: pickers open and switch tracks, and the bar
+  stays through a 3 s drag. The drag audio is covered by
+  `a_playing_drag_keeps_audio_paused_until_release` only. Nothing was listened to.
+- **Cross-platform debt (Mac session route).** `VideoControls.swift` still sends
+  `dragging=false` on the press and skips the release seek when the fraction is
+  unchanged. On the session route, audio can still resume before the first drag
+  step, and after such a release it waits the 250 ms settle. Calling the new
+  `video_scrub_fraction` with `held` from the drag gesture, and always sending the
+  release, would match Windows. Linux needs a live check of the focus fix.
+
 **2026-12-19 · Rowan · #198 · Main feature audio**
 
 - The clip information already read on the scan worker supplies primary
