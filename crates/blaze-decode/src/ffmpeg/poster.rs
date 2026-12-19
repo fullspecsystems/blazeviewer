@@ -10,7 +10,7 @@
 //! **inside** blocking libav work via the AVIO interrupt callback (plan §6) —
 //! task #83's multi-consumer pool makes prompt cancellation matter.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ffmpeg_next as ff;
 
@@ -30,6 +30,17 @@ use crate::{DecodeError, DecodedImage, FitBox, PixelFormat};
 /// first-frame timestamp).
 const NO_LOCATOR_HNS: i64 = i64::MIN;
 
+// An interrupt during format open or probing can surface as an arbitrary
+// libav error containing the path. Use the same cancellation signal as
+// the poster walk so a superseded request stays out of failure reporting.
+fn poster_error(reason: String, cancel: &AtomicBool) -> DecodeError {
+    if cancel.load(Ordering::Relaxed) {
+        DecodeError::Corrupt("poster walk cancelled".into())
+    } else {
+        DecodeError::Corrupt(reason)
+    }
+}
+
 /// Decode the clip's first non-black frame (capped walk, last-frame fallback)
 /// at `fit`, from a path or in-RAM archive bytes. Read-only, RAM-only.
 pub fn ff_decode_video_poster(
@@ -37,7 +48,7 @@ pub fn ff_decode_video_poster(
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
-    poster_inner(input, fit, cancel, POSTER_DEADLINE, false).map_err(DecodeError::Corrupt)
+    poster_inner(input, fit, cancel, POSTER_DEADLINE, false).map_err(|e| poster_error(e, cancel))
 }
 
 /// [`ff_decode_video_poster`] with its own time budget instead of the app's
@@ -50,7 +61,7 @@ pub fn ff_decode_video_poster_within(
     cancel: &AtomicBool,
     budget: std::time::Duration,
 ) -> Result<DecodedImage, DecodeError> {
-    poster_inner(input, fit, cancel, budget, true).map_err(DecodeError::Corrupt)
+    poster_inner(input, fit, cancel, budget, true).map_err(|e| poster_error(e, cancel))
 }
 
 /// Build the video decoder for `index`, attaching hardware decode
@@ -544,7 +555,23 @@ mod tests {
             None,
             &AtomicBool::new(true),
         );
-        assert!(r.is_err(), "a cancelled poster must not decode");
+        assert!(
+            r.is_err_and(|e| e.is_cancelled()),
+            "a cancelled poster must not be reported as a decoding failure"
+        );
+        // A concurrent abort during the AVIO open can surface as a
+        // platform-specific FFmpeg error before the poster walk starts.
+        let cancel = AtomicBool::new(true);
+        let absent = VideoInput::Path(fixture("intentionally-absent.m2ts"));
+        assert!(ff_decode_video_poster(&absent, None, &cancel).is_err_and(|e| e.is_cancelled()));
+        assert!(
+            ff_decode_video_poster_within(&absent, None, &cancel, Duration::from_secs(1))
+                .is_err_and(|e| e.is_cancelled())
+        );
+        assert!(
+            ff_decode_video_poster(&absent, None, &AtomicBool::new(false))
+                .is_err_and(|e| !e.is_cancelled())
+        );
     }
 
     #[test]

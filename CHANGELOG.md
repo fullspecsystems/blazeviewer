@@ -62,6 +62,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac and Linux, cancelling a video preview could print a false error
+  with the file path in the console.
+
 - On Mac and Linux, seeking in M2TS videos could skip the start of a
   chapter or land several seconds late. Returning to the beginning could
   also skip the first frames.
