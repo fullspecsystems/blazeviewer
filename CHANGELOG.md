@@ -32,6 +32,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Video controls stay visible while you hover over them, drag the seek bar
+  or choose a subtitle track.
 - Some HDR video previews were slightly too dim on Linux and on Mac when using FFmpeg.
 - On Linux, full-size HDR video previews could show the wrong colors, turning reds purple.
 - On Mac, saturated colors in HLG AVIF and HEIC images were too bright on screen

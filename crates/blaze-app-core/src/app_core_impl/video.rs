@@ -1146,7 +1146,7 @@ impl AppCore {
             }
             self.update_video_progress(); // drops the playback row promptly
                                           // A flashed seek OSD dies with its session (don't linger a bare line).
-            if self.video_osd_until.take().is_some() {
+            if self.video_osd.take().is_some() {
                 self.emit_panels_changed();
             }
             // A geometry change deferred while this video played: refill the ring
@@ -1411,8 +1411,10 @@ impl AppCore {
         if !self.native_info || self.panels.hidden || self.current.is_none() {
             return false;
         }
-        let fresh = self.video_osd_until.is_none();
-        self.video_osd_until = Some(self.now + VIDEO_OSD_HOLD);
+        let fresh = self.video_osd.is_none();
+        if self.video_osd != Some(VideoOsd::Held) {
+            self.video_osd = Some(VideoOsd::Until(self.now + VIDEO_OSD_HOLD));
+        }
         if fresh {
             self.show_info_line();
             self.emit_panels_changed();
@@ -1423,41 +1425,29 @@ impl AppCore {
     /// Pointer hover over the **controls zone** — the bottom quarter of the
     /// window, where the info line lives — reveals the playback controls while a
     /// video is active, like every video player (owner request). It's the same
-    /// transient reveal the seek OSD uses: refreshed on every pointer move inside
-    /// the zone, decaying via the tick arm once the pointer leaves. Shell-neutral
-    /// policy: pointer moves arrive as `CoreEvent::PointerMoved` from every shell
-    /// (the macOS SwiftUI shell shares this the moment it forwards its hovers).
+    /// transient reveal the seek OSD uses. Motion in the zone refreshes the
+    /// timer. Only interaction with the actual controls suspends expiry.
     pub fn video_hover_reveal(&mut self, y: f32) {
-        use crate::video::VideoSessionState::*;
-        if self.info_line {
-            return; // the persistent line already shows the controls
-        }
-        if y < self.viewport.height as f32 * (1.0 - VIDEO_HOVER_ZONE) {
-            return;
-        }
-        let active = self.video.as_ref().is_some_and(|v| {
-            Some(v.item()) == self.displayed_item && !matches!(v.state(), Failed | Stopped)
-        });
-        if active {
+        if !self.info_line
+            && y >= self.viewport.height as f32 * (1.0 - VIDEO_HOVER_ZONE)
+            && self.video_showing()
+        {
             self.arm_video_line_flash();
         }
     }
 
-    /// Re-arm the transient controls reveal directly (no hover geometry). The macOS shell
-    /// calls this when the user releases the info-line scrubber: a SwiftUI drag captures the
-    /// pointer, so canvas pointer-moves — and thus [`video_hover_reveal`] — stop firing, and
-    /// the flash would snap away the instant the drag ends. This lets it fade out gracefully
-    /// instead. Same active guard as the hover path so it can't flash the line for a still.
-    pub fn flash_video_controls(&mut self) {
-        use crate::video::VideoSessionState::*;
-        if self.info_line {
-            return; // the persistent line is already up
-        }
-        let active = self.video.as_ref().is_some_and(|v| {
-            Some(v.item()) == self.displayed_item && !matches!(v.state(), Failed | Stopped)
-        });
-        if active {
-            self.arm_video_line_flash();
+    /// Hold an already visible playback bar through hover, scrub or a picker.
+    /// Releasing the last interaction gives it the usual grace period, even
+    /// when no canvas mouse moves arrived during the entire interaction.
+    pub fn set_video_controls_held(&mut self, held: bool) {
+        match (self.video_osd, held) {
+            (Some(VideoOsd::Until(_)), true) if self.video_showing() && !self.panels.hidden => {
+                self.video_osd = Some(VideoOsd::Held);
+            }
+            (Some(VideoOsd::Held), false) => {
+                self.video_osd = Some(VideoOsd::Until(self.now + VIDEO_OSD_HOLD));
+            }
+            _ => {}
         }
     }
 
@@ -2569,7 +2559,7 @@ mod tests {
         );
     }
 
-    /// #94: pausing and resuming flash the on-screen controls (`video_osd_until`),
+    /// #94: pausing and resuming flash the on-screen controls (`video_osd`),
     /// so a Space-pause visibly acknowledges instead of silently freezing the
     /// picture.
     #[test]
@@ -2588,9 +2578,9 @@ mod tests {
             pages: None,
             recovered: None,
         });
-        assert!(core.video_osd_until.is_none(), "no flash before the toggle");
+        assert!(core.video_osd.is_none(), "no flash before the toggle");
         core.video_play_pause(0); // Playing → pause command
-        assert!(core.video_osd_until.is_some(), "pause reveals the controls");
+        assert!(core.video_osd.is_some(), "pause reveals the controls");
 
         if let Some(crate::video_native::ActiveVideoBackend::Native(p)) = core.video.as_mut() {
             p.on_state_changed(
@@ -2598,9 +2588,9 @@ mod tests {
                 crate::video::VideoSessionState::Paused,
             );
         }
-        core.video_osd_until = None;
+        core.video_osd = None;
         core.video_play_pause(0); // Paused → resume command
-        assert!(core.video_osd_until.is_some(), "resume reveals them again");
+        assert!(core.video_osd.is_some(), "resume reveals them again");
     }
 
     /// #94 guard: only the KEYBOARD press is overridden — the menu's "Next image"
@@ -3226,7 +3216,7 @@ mod tests {
             "the paused audio player follows the stepped position"
         );
         assert!(
-            core.video_osd_until.is_some() && core.info_line_visible(),
+            core.video_osd.is_some() && core.info_line_visible(),
             "with `i` off, the position feedback flashes the info line"
         );
         assert!(
@@ -3242,17 +3232,13 @@ mod tests {
         );
 
         // The flash lapses at its deadline (tick clears it + notifies the shell).
-        core.video_osd_until = Some(core.now - Duration::from_millis(1));
+        core.video_osd = Some(VideoOsd::Until(core.now - Duration::from_millis(1)));
         core.handle(contract::CoreEvent::Tick(Instant::now()));
-        assert!(core.video_osd_until.is_none(), "the OSD flash expires");
+        assert!(core.video_osd.is_none(), "the OSD flash expires");
         assert!(!core.info_line_visible(), "the flashed line drops");
     }
 
-    /// Hovering the bottom controls zone reveals the playback controls while a
-    /// video is active (owner request — the video-player convention); the top of
-    /// the window doesn't, and the persistent `i` line needs no flash.
-    #[test]
-    fn hovering_the_controls_zone_reveals_the_playback_line() {
+    fn transient_video_bar() -> (AppCore, crate::video_session::VideoSessionIo) {
         use crate::video::{VideoProducerEvent, VideoSessionId};
         use crate::video_native::ActiveVideoBackend;
         use crate::video_session::{ActiveVideo, VideoSession};
@@ -3289,82 +3275,84 @@ mod tests {
             })
             .unwrap();
         core.poll_video();
+        (core, io)
+    }
+
+    #[test]
+    fn stationary_pointer_holds_the_playback_bar_until_it_leaves() {
+        let (mut core, _io) = transient_video_bar();
+        core.video_hover_reveal(900.0);
+        core.set_video_controls_held(true);
+        // A tooltip or a stationary pointer produces no more canvas movement.
+        let later = core.now + VIDEO_OSD_HOLD * 3;
+        core.handle(contract::CoreEvent::Tick(later));
+        assert!(core.info_line_visible(), "pointer is still on a control");
+
+        core.set_video_controls_held(false);
+        core.handle(contract::CoreEvent::Tick(later + VIDEO_OSD_HOLD / 2));
+        assert!(core.info_line_visible(), "give the pointer time to return");
+        core.handle(contract::CoreEvent::Tick(later + VIDEO_OSD_HOLD));
+        assert!(!core.info_line_visible(), "resume the normal fade on exit");
+    }
+
+    #[test]
+    fn held_playback_bar_respects_explicit_hide_and_session_end() {
+        let (mut core, _io) = transient_video_bar();
+        core.video_hover_reveal(900.0);
+        core.set_video_controls_held(true);
+        core.toggle_info(false);
+        assert!(core.info_line_visible());
+        core.toggle_info(false);
+        core.set_video_controls_held(false);
+        assert!(
+            !core.info_line_visible(),
+            "an explicit hide wins over hover"
+        );
+
+        core.video_hover_reveal(900.0);
+        core.set_video_controls_held(true);
+        core.stop_video();
+        core.set_video_controls_held(false);
+        assert!(
+            !core.info_line_visible(),
+            "stale releases must not reopen a bar"
+        );
+    }
+
+    /// Hovering the bottom controls zone reveals the playback controls while a
+    /// video is active (owner request — the video-player convention); the top of
+    /// the window doesn't, and the persistent `i` line needs no flash.
+    #[test]
+    fn hovering_the_controls_zone_reveals_the_playback_line() {
+        let (mut core, io) = transient_video_bar();
 
         // Above the zone: nothing.
         core.video_hover_reveal(100.0);
-        assert!(core.video_osd_until.is_none(), "top hover reveals nothing");
+        assert!(core.video_osd.is_none(), "top hover reveals nothing");
         // Inside the bottom quarter: the line flashes on.
         core.video_hover_reveal(900.0);
-        assert!(core.video_osd_until.is_some() && core.info_line_visible());
+        assert!(core.video_osd.is_some() && core.info_line_visible());
 
         // With the persistent line on, hover never arms the flash.
-        core.video_osd_until = None;
+        core.video_osd = None;
         core.info_line = true;
         core.video_hover_reveal(900.0);
-        assert!(
-            core.video_osd_until.is_none(),
-            "persistent line needs no flash"
-        );
+        assert!(core.video_osd.is_none(), "persistent line needs no flash");
         drop(io);
     }
 
-    /// `flash_video_controls` (the scrubber-release re-arm) reveals the line for an active
-    /// video regardless of pointer position, but never for a still or when `i` is already on.
     #[test]
-    fn flash_video_controls_re_arms_the_reveal() {
-        use crate::video::{VideoProducerEvent, VideoSessionId};
-        use crate::video_native::ActiveVideoBackend;
-        use crate::video_session::{ActiveVideo, VideoSession};
-
-        let mut core = test_core();
-        core.native_info = true;
-        core.info_line = false;
-        core.source = Arc::new(blaze_source::FsSource::new(vec![std::path::PathBuf::from(
-            r"C:\nope\clip.mp4",
-        )]));
-        core.displayed_item = Some(0);
-        core.current = Some(crate::meta::PhotoMeta {
-            rel: "clip.mp4".into(),
-            w: 64,
-            h: 64,
-            size: None,
-            codec: "MP4",
-            animated: None,
-            pages: None,
-            recovered: None,
-        });
-        let (session, io) = VideoSession::new(VideoSessionId(1), 16);
-        core.video = Some(ActiveVideoBackend::Session(ActiveVideo::new(session, 0)));
-        io.events
-            .send(VideoProducerEvent::Opened {
-                session_id: VideoSessionId(1),
-                duration: Some(Duration::from_secs(10)),
-                width: 2,
-                height: 2,
-                has_audio: false,
-                frame_bytes: 16,
-            })
-            .unwrap();
-        core.poll_video();
-
-        // Active video: the flash arms with no geometry (a mid-drag re-arm).
-        core.flash_video_controls();
-        assert!(core.video_osd_until.is_some() && core.info_line_visible());
-
-        // Persistent `i` line up: nothing to re-arm.
-        core.video_osd_until = None;
-        core.info_line = true;
-        core.flash_video_controls();
-        assert!(
-            core.video_osd_until.is_none(),
-            "persistent line needs no flash"
-        );
-
-        // No active video: never arms (can't flash a still's line).
-        core.info_line = false;
-        core.video = None;
-        core.flash_video_controls();
-        assert!(core.video_osd_until.is_none(), "no video → no flash");
-        drop(io);
+    fn holding_does_not_summon_hidden_controls_or_override_tab() {
+        let (mut core, _io) = transient_video_bar();
+        core.set_video_controls_held(true);
+        assert!(core.video_osd.is_none());
+        core.video_hover_reveal(900.0);
+        core.set_video_controls_held(true);
+        core.video_hover_reveal(901.0);
+        assert_eq!(core.video_osd, Some(VideoOsd::Held));
+        core.panels.hidden = true;
+        core.handle(contract::CoreEvent::Tick(core.now + VIDEO_OSD_HOLD));
+        core.panels.hidden = false;
+        assert!(!core.info_line_visible());
     }
 }

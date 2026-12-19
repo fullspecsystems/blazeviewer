@@ -1209,7 +1209,7 @@ impl App {
             quick_sort_queue: None,
             export: Default::default(),
             video_pill_text: None,
-            video_osd_until: None,
+            video_osd: None,
             video_geometry_stale: false,
             video_paused_by_resize: false,
             prepared: None,
@@ -2264,6 +2264,14 @@ impl App {
             A::PlayHintHover(hovered) => self.play_hint_hovered = hovered,
             // The playback bar was clicked/dragged — seek the video to that fraction.
             A::SeekVideo(frac) => self.core.video_seek_fraction(frac),
+            A::VideoControlsHeld(held) => {
+                self.core.set_video_controls_held(held);
+                // The overlay runs after the core chose its wake. On release a
+                // paused movie might otherwise sleep right through the fade.
+                if let Some(blaze_app_core::app_core::VideoOsd::Until(at)) = self.core.video_osd {
+                    self.requested_wake = Some(self.requested_wake.map_or(at, |wake| wake.min(at)));
+                }
+            }
             // The playback row's play/pause button — the `P` key's path exactly
             // (pause/resume a running clip, replay an ended one).
             A::VideoPlayPause => self.core.dispatch_action(Action::PlayPause),

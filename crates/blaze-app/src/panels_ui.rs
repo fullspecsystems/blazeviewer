@@ -187,6 +187,8 @@ pub enum PanelAction {
     /// The info line's playback bar was clicked/dragged (task #79 follow-up):
     /// seek the active video to this fraction of its duration.
     SeekVideo(f32),
+    /// Pin the transient playback row while hovering or dragging its scrubber.
+    VideoControlsHeld(bool),
     /// The playback row's play/pause button — toggle the video (same as `P`).
     VideoPlayPause,
     /// The pointer moved onto (`true`) / off (`false`) the play hint — the shell pins its
@@ -278,6 +280,8 @@ pub struct InfoLine {
 /// the once-a-second refresh never jitters.
 #[derive(Clone)]
 pub struct InfoProgress {
+    /// None for a persistent info line, otherwise the current hold state.
+    pub held: Option<bool>,
     pub elapsed: String,
     /// `None` when the container reports no duration (bare track, no right label).
     pub total: Option<String>,
@@ -450,6 +454,9 @@ impl PanelFrame {
                 is_animated,
                 align: core.settings.info_line_align,
                 progress: core.video_progress_row().map(|r| InfoProgress {
+                    held: core
+                        .video_osd
+                        .map(|osd| osd == blaze_app_core::app_core::VideoOsd::Held),
                     elapsed: r.elapsed,
                     total: r.total,
                     fraction: r.fraction,
@@ -1284,6 +1291,13 @@ fn info_line(
                         egui::Sense::click_and_drag(),
                     );
                     let engaged = resp.is_pointer_button_down_on() || resp.dragged();
+                    if let Some(previous) = pr.held {
+                        let held =
+                            ui.input(|i| i.focused) && (engaged || ui.rect_contains_pointer(rect));
+                        if held != previous {
+                            actions.push(PanelAction::VideoControlsHeld(held));
+                        }
+                    }
                     // One cursor for hover AND drag: the seek-bar convention (the
                     // moving knob is the drag feedback). Grab/Grabbing has no native
                     // Windows cursor — winit falls back to a distracting crosshair.
@@ -5023,6 +5037,73 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(raw, |ctx| info_line(ctx, &p, 255, line, &mut Vec::new()));
+    }
+
+    #[test]
+    fn playback_bar_holds_only_the_transient_line_under_the_pointer() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut line = info("video.mkv", InfoLineAlign::Center);
+        line.progress = Some(InfoProgress {
+            elapsed: "0:10".into(),
+            total: Some("9:40".into()),
+            fraction: 0.02,
+            playing: false,
+            held: Some(false),
+        });
+        run_info(&ctx, screen, &line);
+        let bar = info_rect(&ctx);
+        let interact = |line: &InfoLine, focused, events| {
+            let mut actions = vec![];
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                focused,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                info_line(ctx, &Palette::new(true), 255, line, &mut actions)
+            });
+            actions.into_iter().find_map(|action| match action {
+                PanelAction::VideoControlsHeld(held) => Some(held),
+                _ => None,
+            })
+        };
+        let hover =
+            |line: &InfoLine, pos| interact(line, true, vec![egui::Event::PointerMoved(pos)]);
+        let play = bar.left_bottom() + egui::vec2(20.0, -14.0);
+        let outside = bar.left_bottom() + egui::vec2(-10.0, -14.0);
+        assert_eq!(hover(&line, outside), None);
+        assert_eq!(hover(&line, play), Some(true));
+        line.progress.as_mut().unwrap().held = Some(true);
+        assert_eq!(hover(&line, bar.center()), None);
+        assert_eq!(hover(&line, outside), Some(false));
+        let track = egui::pos2(bar.center().x, play.y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(
+            interact(
+                &line,
+                true,
+                vec![egui::Event::PointerMoved(track), button(track, true)]
+            ),
+            None
+        );
+        assert_eq!(hover(&line, outside), None, "drag capture keeps the bar up");
+        assert_eq!(
+            interact(&line, true, vec![button(outside, false)]),
+            Some(false)
+        );
+        assert_eq!(
+            interact(&line, false, vec![egui::Event::PointerMoved(play)]),
+            Some(false)
+        );
+        line.progress.as_mut().unwrap().held = None;
+        assert_eq!(hover(&line, play), None);
     }
 
     fn info_rect(ctx: &egui::Context) -> egui::Rect {

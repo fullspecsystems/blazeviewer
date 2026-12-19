@@ -62,6 +62,14 @@ pub struct ArchiveScope {
     pub prefix: String,
 }
 
+/// The temporary playback bar shares the info line. Only a timed reveal
+/// needs a wake. A held bar can stay visible even while playback is paused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoOsd {
+    Until(Instant),
+    Held,
+}
+
 /// A PDF opened from inside an archive, and the archive deck it came from, so `Alt+Up` can
 /// put that deck back from RAM: no reopening, no second password prompt. Set when `P` asks to
 /// open the entry, kept while its pages are the deck, and dropped by any other deck install.
@@ -1017,10 +1025,8 @@ pub struct AppCore {
     /// The text currently shown in the video position pill (`m:ss / m:ss`), so it
     /// re-rasterizes only when the second ticks over — not per frame.
     pub video_pill_text: Option<String>,
-    /// While set, the info line is flashed as the video seek/step OSD (the user's
-    /// `i` toggle is off, but the playback row is the position readout — it
-    /// replaces the old `m:ss / m:ss` toast). Cleared by `tick` at the deadline.
-    pub video_osd_until: Option<Instant>,
+    /// Temporary reveal from a seek, step or pointer movement with `i` off.
+    pub video_osd: Option<VideoOsd>,
     /// A geometry change (resize / scale mode) landed while a video owned the
     /// display: the re-decode + ring refill were deferred (they'd saturate the
     /// pool mid-playback); `stop_video` re-issues the prefetch.

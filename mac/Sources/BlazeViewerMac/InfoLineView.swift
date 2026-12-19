@@ -38,6 +38,11 @@ struct InfoLineView: View {
             .padding(.horizontal, 11)
             .padding(.vertical, inset)
             .panelBackground(cornerRadius: pillRadius, opacity: model.panelOpacity)
+            // One hover region includes the gaps between controls and stays
+            // active while AppKit displays a button's help.
+            .contentShape(RoundedRectangle(cornerRadius: pillRadius, style: .continuous))
+            .onHover { model.videoBarHoverChanged($0) }
+            .onDisappear { model.releaseVideoBar() }
         } else {
             // Single row (stills, and video with `i` off) — unchanged from before.
             let hasCodec = !model.infoLineCodec.isEmpty

@@ -84,6 +84,9 @@ impl AppCore {
             self.refresh_tree_visibility();
             self.refresh_slot();
         } else {
+            // Explicit visibility supersedes a transient playback reveal. A
+            // later hover exit must never resurrect a line the user just hid.
+            self.video_osd = None;
             self.info_line = !self.info_line;
             if self.info_line {
                 self.show_info_line();
@@ -620,9 +623,9 @@ impl AppCore {
     /// the winit HUD rasterizer's own drawn-state bookkeeping) — so `panels.hidden`
     /// belongs here, not just in the HUD-side `refresh_info_line_visibility`.
     pub fn info_line_visible(&self) -> bool {
-        // `video_osd_until` flashes the line as the video seek/step position OSD
+        // `video_osd` flashes the line as the video seek/step position OSD
         // even when the user's `i` toggle is off (it replaces the position toast).
-        (self.info_line || self.video_osd_until.is_some())
+        (self.info_line || self.video_osd.is_some())
             && !self.panels.hidden
             && self.info_line_content().is_some_and(|s| !s.is_empty())
     }

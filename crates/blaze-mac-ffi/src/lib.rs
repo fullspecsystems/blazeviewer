@@ -2211,11 +2211,10 @@ impl AppCoreHandle {
         self.core.info_line_is_video()
     }
 
-    /// Re-arm the transient video-controls reveal — the host calls this when the user releases
-    /// the info-line scrubber so the controls fade out gracefully rather than snapping away
-    /// (a SwiftUI drag captures the pointer, so canvas hover moves stop mid-drag).
-    fn flash_video_controls(&mut self) {
-        self.core.flash_video_controls();
+    /// The display link can be asleep during a long hover on a paused movie.
+    fn set_video_controls_held(&mut self, held: bool) {
+        self.core.now = Instant::now();
+        self.core.set_video_controls_held(held);
     }
 
     /// Pull the in-RAM archive-video container bytes stashed for a `PlayVideoBytes` effect
@@ -5564,7 +5563,7 @@ mod ffi {
         fn info_line_is_live(&self) -> bool;
         fn info_line_is_animated(&self) -> bool;
         fn info_line_is_video(&self) -> bool;
-        fn flash_video_controls(&mut self);
+        fn set_video_controls_held(&mut self, held: bool);
         fn take_pending_video_bytes(&mut self) -> Vec<u8>;
         fn take_pending_poster_bytes(&mut self, request_id: u64) -> Vec<u8>;
         fn video_poster_ready(

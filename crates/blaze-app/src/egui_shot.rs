@@ -860,6 +860,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 total: Some("9:01".into()),
                 fraction: 0.35,
                 playing: true,
+                held: None,
             }),
             fade: 1.0,
         }),

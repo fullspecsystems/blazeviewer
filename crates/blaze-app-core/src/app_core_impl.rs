@@ -70,6 +70,7 @@ use blaze_hud::{hud, icon};
 use hud::Row;
 
 use crate::animation::{AnimDecode, AnimWant, Playback, Prepared, StreamHeader, StreamMsg};
+use crate::app_core::VideoOsd;
 use crate::blaze_key::BlazeKey;
 use crate::contract;
 use crate::decode_pool::Outcome;
@@ -394,7 +395,7 @@ impl AppCore {
             quick_sort_queue: None,
             export: Default::default(),
             video_pill_text: None,
-            video_osd_until: None,
+            video_osd: None,
             video_geometry_stale: false,
             video_paused_by_resize: false,
             prepared: None,
@@ -1950,13 +1951,15 @@ impl AppCore {
 
         // 4f'. The flashed video-seek OSD (the info line standing in for the old
         // position toast) lapses at its deadline — the shell re-pulls and drops it.
-        let osd_wake = match self.video_osd_until {
-            Some(at) if now >= at => {
-                self.video_osd_until = None;
+        let osd_wake = match self.video_osd {
+            Some(VideoOsd::Held) if self.video_showing() && !self.panels.hidden => None,
+            Some(VideoOsd::Until(at)) if now < at => Some(at),
+            Some(_) => {
+                self.video_osd = None;
                 self.emit_panels_changed();
                 None
             }
-            other => other,
+            None => None,
         };
 
         // 4g'. A finished Live Photo reverts to the crisp still once the linger beat elapsed.

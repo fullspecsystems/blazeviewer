@@ -107,16 +107,13 @@ final class CoreModel {
         ) else { return }
         toggleVideoPlay()
     }
-    /// True while the user is actively dragging the info-line scrubber. A drag captures the
-    /// pointer, so canvas hover moves stop and the reveal flash would decay mid-drag — the
-    /// pump keeps the controls up while this is set (not `@Published`; only `pump()` reads it).
-    var videoScrubbing = false
-    /// True while the track picker's popover is open (task #99) — the same "pin the controls
-    /// up" need as `videoScrubbing`, and separate from it for the same reason the two can't
-    /// share one flag: whichever ended last would unpin the other. The pointer is inside the
-    /// popover, not over the canvas, so the hover flash stops refreshing and the bar the
-    /// popover is anchored to would fade out from under it.
-    var videoPickerOpen = false
+    // A tooltip, a scrubber drag and a popover can all stop canvas mouse moves.
+    // Only the last interaction to end should restart the bar's fade timer.
+    @ObservationIgnored private var videoBarHovered = false
+    @ObservationIgnored private var videoScrubbing = false
+    @ObservationIgnored private var videoPickerOpen = false
+    private var videoBarInUse: Bool { videoBarHovered || videoScrubbing || videoPickerOpen }
+
     /// While a scrubber seek is settling, the fraction the knob (and time label) should hold
     /// — the *target* — so a ~20 Hz progress report at the pre-seek position can't snap the
     /// knob back before the seek visually lands (plan §H3: the scrubber-flash symptom — click
@@ -474,7 +471,10 @@ final class CoreModel {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.forwardFocusLost("app didResignActive") }
+            MainActor.assumeIsolated {
+                self?.releaseVideoBar()
+                self?.forwardFocusLost("app didResignActive")
+            }
         }
         keyLossObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,
@@ -2361,14 +2361,10 @@ final class CoreModel {
             let sample = sa.sample()
             core.video_audio_clock(sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1)
         }
-        // The playback row shows while a video is active — native OR session-backed —
-        // and the info line is on: either the persistent `i` line or the transient
-        // hover-reveal flash (armed by a pointer move over the bottom controls zone;
-        // `info_line_visible()` folds both in). An in-flight scrubber drag also pins it
-        // up: the drag captures the pointer, so the hover flash would decay out from
-        // under the user's own knob (see `videoScrubbing`).
+        // The core keeps the entire info line visible through playback-bar
+        // interaction. Pinning only this inner row would lose its parent.
         let hasVideo = nativeVideo != nil || sampleBufferVideo != nil || sessionVideo
-        let controls = (infoVis || videoScrubbing || videoPickerOpen) && hasVideo
+        let controls = infoVis && hasVideo
         // Remote controls outlive the info bar. Use the proxy's current transport
         // state on native playback, even between AVPlayer's scrubber updates.
         #if !BLAZE_MOVIE_LAB
@@ -3165,7 +3161,7 @@ final class CoreModel {
     /// moving the pointer. Check the frontmost view when the timeout fires.
     private var pointerOverPicture: Bool {
         guard let window = hostWindow, let canvas = canvasView, window.isKeyWindow,
-              menuTrackingDepth == 0, !panelOpen, !videoScrubbing, !videoPickerOpen, !panelResizeCursorActive,
+              menuTrackingDepth == 0, !panelOpen, !videoBarInUse, !panelResizeCursorActive,
               NSEvent.pressedMouseButtons == 0, let content = window.contentView
         else { return false }
         let point = window.mouseLocationOutsideOfEventStream
@@ -3747,32 +3743,37 @@ final class CoreModel {
         core.video_placement()
     }
 
-    /// The scrubber drag started/ended. While scrubbing, `pump()` pins the controls up (the
-    /// drag captures the pointer, so the hover flash stops refreshing). On release, re-arm the
-    /// core flash so the controls fade out on the normal 1.8s timer instead of snapping away.
+    func videoBarHoverChanged(_ over: Bool) {
+        videoBarHovered = over
+        updateVideoBarHold()
+    }
+
     func scrubbingChanged(_ active: Bool) {
         videoScrubbing = active
-        if !active {
-            core.flash_video_controls()
-        }
+        updateVideoBarHold()
+    }
+
+    func pickerOpenChanged(_ open: Bool) {
+        videoPickerOpen = open
+        updateVideoBarHold()
+    }
+
+    func releaseVideoBar() {
+        guard videoBarInUse else { return }
+        videoBarHovered = false
+        videoScrubbing = false
+        videoPickerOpen = false
+        updateVideoBarHold()
+    }
+
+    private func updateVideoBarHold() {
+        core.set_video_controls_held(videoBarInUse)
         kick()
     }
 
     /// The playback row's play/pause button — same path as `P` / the toolbar.
     func toggleVideoPlay() {
         menuAction("play_pause")
-    }
-
-    /// The track picker's popover opened/closed (task #99). While open it pins the controls
-    /// up (the pointer is in the popover, not over the canvas, so the hover flash stops
-    /// refreshing); on close, re-arm the core flash so the bar fades on its normal timer
-    /// instead of snapping away — exactly the scrubber's contract.
-    func pickerOpenChanged(_ open: Bool) {
-        videoPickerOpen = open
-        if !open {
-            core.flash_video_controls()
-        }
-        kick()
     }
 
     /// The subtitle track picker's rows (task #99), pulled **fresh**.
