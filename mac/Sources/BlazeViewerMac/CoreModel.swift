@@ -2371,10 +2371,12 @@ final class CoreModel {
         let controls = (infoVis || videoScrubbing || videoPickerOpen) && hasVideo
         // Remote controls outlive the info bar. Use the proxy's current transport
         // state on native playback, even between AVPlayer's scrubber updates.
+        #if !BLAZE_MOVIE_LAB
         mediaPlayback.update(
             session: hasVideo ? core.media_session_id() : 0,
             playing: sessionVideo ? videoPlaying : (hasVideo && core.video_session_playing())
         )
+        #endif
         if controls != videoControlsVisible {
             withAnimation(Layout.chromeFade) { videoControlsVisible = controls }
         }

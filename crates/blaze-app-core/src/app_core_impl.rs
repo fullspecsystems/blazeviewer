@@ -140,6 +140,12 @@ pub(crate) fn blaze_trace() -> bool {
     *ON.get_or_init(|| std::env::var_os("PB_TRACE").is_some())
 }
 
+#[cfg(debug_assertions)]
+fn movie_lab() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BLAZE_MOVIE_LAB").is_some())
+}
+
 /// `PB_DOOR_DIAG=1` → per-draw archive-door state to stderr (dev-only; zero cost when off).
 /// Pairs with the renderer's `[door-diag] render` line: if the core says a door is presented
 /// while the renderer's draw source is `Held`/`Single` (a stale photo), it is a ring desync
@@ -5105,6 +5111,13 @@ impl AppCore {
         // A dropped frame (`Ok(false)`) leaves the stale frame on screen — flag it so
         // `work_pending`/`tick` retry next frame; a presented frame clears any backlog.
         self.redraw_pending = drew && !fatal && !presented;
+        #[cfg(debug_assertions)]
+        if movie_lab() && presented && self.video.is_none() && self.displayed_is_video() {
+            eprintln!(
+                "SOAK poster width={} height={}",
+                self.viewport.width, self.viewport.height
+            );
+        }
         // PB_TRACE=1: present-outcome diagnostics to stderr (dev-only; pairs with the
         // Swift host's blazeTrace size reports when chasing resize/transition races).
         if blaze_trace() {

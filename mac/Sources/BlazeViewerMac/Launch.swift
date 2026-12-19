@@ -97,6 +97,14 @@ enum Launch {
             if i > 0 && (hostDevFlags.contains(a) || a.hasPrefix("-psn_")) { continue }
             vec.push(value: RustString(a))
         }
+        #if BLAZE_MOVIE_LAB
+        // An explicit playlist avoids folder scans, neighbor prefetch and
+        // remembering a folder. Keep the media path out of the process argv.
+        guard let file = ProcessInfo.processInfo.environment["BLAZE_MOVIE_FILE"] else { exit(64) }
+        for arg in ["--windowed", "--mute", "--scale", "fit", file, file] {
+            vec.push(value: RustString(arg))
+        }
+        #endif
         return vec
     }
 

@@ -288,6 +288,12 @@ final class MetalCanvasNSView: NSView {
             }
             return
         }
+        #if BLAZE_MOVIE_LAB
+        ownWindow.alphaValue = 0
+        ownWindow.ignoresMouseEvents = true
+        ownWindow.isRestorable = false
+        ownWindow.sharingType = .none
+        #endif
         let scale = backingScale
         metalLayer.contentsScale = scale
         attached = true

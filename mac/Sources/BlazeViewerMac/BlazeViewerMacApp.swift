@@ -31,17 +31,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        #if BLAZE_MOVIE_LAB
+        NSApp.setActivationPolicy(.accessory)
+        #else
         NSApp.setActivationPolicy(.regular)
+        #endif
         // A single-window viewer: no window tabs — this also stops AppKit auto-injecting
         // "Show Tab Bar"/"Show All Tabs" atop our View menu (winit-menu parity).
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if !BLAZE_MOVIE_LAB
         NSApp.activate()
         // Start Sparkle's background update scheduler (task #65). No-op unless this bundle
         // carries a feed URL (a real assembled .app, not a bare `swift run`) — see Updater.
         Updater.shared.startIfEnabled()
+        #endif
     }
 
     /// Blaze Viewer is a single-window app by design (task #48, owner call): once the last
@@ -491,6 +497,9 @@ struct ContentView: View {
                 model.refreshPanelOpacity()  // the saved "Panel opacity" for the chrome
                 model.refreshGlassToolbar()  // the saved "Transparent toolbar" default (#59)
                 model.openLaunchPathIfAny()
+                #if BLAZE_MOVIE_LAB
+                Task { await model.runMovieLab() }
+                #endif
                 #if BLAZE_AV_SYNC_QA
                 Task { await model.exerciseSessionAudio() }
                 #endif

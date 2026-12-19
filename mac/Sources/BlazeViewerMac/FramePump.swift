@@ -12,6 +12,9 @@ import QuartzCore
 final class FramePump: NSObject {
     private var link: CADisplayLink?
     private weak var model: CoreModel?
+    #if BLAZE_MOVIE_LAB
+    @MainActor private(set) var lastDisplayTick = 0.0
+    #endif
 
     @MainActor
     init(view: NSView, model: CoreModel) {
@@ -25,6 +28,9 @@ final class FramePump: NSObject {
     @objc private func fire(_ link: CADisplayLink) {
         MainActor.assumeIsolated {
             guard let model else { return }
+            #if BLAZE_MOVIE_LAB
+            lastDisplayTick = CACurrentMediaTime()
+            #endif
             guard blazeTraceEnabled else {
                 model.pump()
                 return

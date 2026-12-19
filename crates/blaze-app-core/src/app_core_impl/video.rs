@@ -1359,6 +1359,31 @@ impl AppCore {
             self.present_video_frame(&frame);
             // The frame (and its CPU pixels) drops here — released after upload.
             self.draw();
+            #[cfg(debug_assertions)]
+            if super::movie_lab() {
+                // The harness drains this anonymous pipe in memory. Report frame
+                // selection, not a claim about physical scanout. Never log pixels.
+                let pts = frame.pts.as_millis();
+                eprintln!("SOAK frame pts={pts}");
+                if pts % 1000 < 50 && frame.format.is_planar_video() {
+                    let bytes = if frame.format == blaze_decode::PixelFormat::P010 {
+                        2
+                    } else {
+                        1
+                    };
+                    let uv = &frame.pixels[frame.width as usize * frame.height as usize * bytes..];
+                    let color = uv
+                        .iter()
+                        .skip(bytes - 1)
+                        .step_by(127 * bytes)
+                        .any(|x| x.abs_diff(128) > 3);
+                    eprintln!(
+                        "SOAK planar transfer={:?} color={}",
+                        frame.color.transfer,
+                        u8::from(color)
+                    );
+                }
+            }
             return;
         }
         if update.state_changed {
