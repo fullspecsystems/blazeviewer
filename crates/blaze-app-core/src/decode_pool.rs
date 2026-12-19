@@ -1043,6 +1043,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         }
     }

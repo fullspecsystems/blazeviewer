@@ -53,6 +53,7 @@ fn derive_rgba8(img: DecodedImage, fit: FitBox) -> Result<DecodedImage, DecodeEr
         peak: 1.0,
         animated: img.animated,
         pages: img.pages,
+        model: None,
         recovered: None,
     })
 }
@@ -113,6 +114,7 @@ fn derive_f16(img: DecodedImage, fit: FitBox) -> Option<DecodedImage> {
         peak: 1.0,
         animated: img.animated,
         pages: img.pages,
+        model: None,
         recovered: None,
     })
 }
@@ -294,6 +296,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         }
     }
@@ -402,6 +405,7 @@ mod tests {
             peak: 4.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let t = derive_thumbnail(img, 512).unwrap();
@@ -441,6 +445,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let t = derive_f16(
@@ -472,6 +477,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         assert!(derive_thumbnail(img, 512).is_none());

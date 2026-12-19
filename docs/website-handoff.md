@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · 3D model details**
+
+- The info bar and Details show the model’s X × Y × Z extents at its original
+  scale, including placement of parts, independent of the camera. Declared units
+  convert to millimetres. STL assumes mm and OBJ uses generic units in Blaze’s
+  Z-up view. A 3MF thumbnail by itself is labelled as a preview.
+- Details and Copy Image Details include vertex entries, triangles, objects,
+  skipped triangles and available authoring credits. Approximate solid volume
+  appears after loading for closed, consistently oriented meshes up to 500,000
+  triangles. Overlapping parts can count twice. Infill, walls and supports
+  depend on the slicer, so this measures geometry only.
+
 **0.8.1 · Rowan · Keyboard Play/Pause**
 
 - Playback and shortcuts guides can mention the hardware Play/Pause key. Start

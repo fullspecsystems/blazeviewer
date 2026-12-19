@@ -685,6 +685,7 @@ mod tests {
             codec: "PNG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         core.target_item = Some(0);

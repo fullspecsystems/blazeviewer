@@ -199,6 +199,7 @@ impl AppCore {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let rep_kind = self.display_kind();
@@ -2576,6 +2577,7 @@ mod tests {
             codec: "MP4",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         assert!(core.video_osd.is_none(), "no flash before the toggle");
@@ -2963,6 +2965,7 @@ mod tests {
                 codec: "MKV",
                 animated: None,
                 pages: None,
+                model: None,
                 recovered: None,
             },
         );
@@ -3001,6 +3004,7 @@ mod tests {
             codec: "MKV",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         core.toggle_play_pause(); // the real routing → Session backend
@@ -3099,6 +3103,7 @@ mod tests {
             codec: "MP4",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         assert!(core.info_line_visible(), "precondition: the line is on");
@@ -3157,6 +3162,7 @@ mod tests {
             codec: "MP4",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
 
@@ -3260,6 +3266,7 @@ mod tests {
             codec: "MP4",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         let (session, io) = VideoSession::new(VideoSessionId(1), 16);

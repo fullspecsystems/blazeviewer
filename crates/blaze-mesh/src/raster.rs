@@ -138,6 +138,17 @@ impl MeshRasterizer for CpuRasterizer {
     }
 
     fn render(&self, model: &Model, opts: &RenderOptions) -> Result<Rendered, MeshError> {
+        self.render_with_bounds(model, opts).map(|(still, _)| still)
+    }
+}
+
+impl CpuRasterizer {
+    /// Expose the same bounds used to frame the model without walking the mesh again.
+    pub fn render_with_bounds(
+        &self,
+        model: &Model,
+        opts: &RenderOptions,
+    ) -> Result<(Rendered, crate::Bounds), MeshError> {
         let bounds = model.bounds().ok_or(MeshError::Empty)?;
         let cam = Camera::framing(&bounds);
 
@@ -182,11 +193,14 @@ impl MeshRasterizer for CpuRasterizer {
             Some(to_screen(proj[i as usize]))
         });
 
-        Ok(Rendered {
-            rgba: target.resolve(ss as usize),
-            width: out_w,
-            height: out_h,
-        })
+        Ok((
+            Rendered {
+                rgba: target.resolve(ss as usize),
+                width: out_w,
+                height: out_h,
+            },
+            bounds,
+        ))
     }
 }
 

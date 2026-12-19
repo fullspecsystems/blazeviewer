@@ -158,7 +158,7 @@ mod model;
 pub mod preview;
 pub use model::{
     decode_model_view, load_model, look_generation, model_color, set_model_color,
-    set_model_cut_color,
+    set_model_cut_color, ModelGeometry, ModelInfo,
 };
 // OpenSCAD designs (task #171): built by the user's own OpenSCAD, then drawn as a model.
 mod scad;
@@ -431,6 +431,8 @@ pub struct DecodedImage {
     pub animated: Option<AnimationKind>,
     /// Page count of a PDF, carried from the decoder so the HUD never reads the document.
     pub pages: Option<u32>,
+    /// Model measurements at source scale, independent of the rendered still.
+    pub model: Option<std::sync::Arc<ModelInfo>>,
     /// `Some(reason)` when the source was **malformed but recovered** — the primary
     /// (strict) decode rejected it and a lenient/fallback rung on the recovery ladder
     /// produced these pixels anyway (task #127). `reason` is the original strict-mode
@@ -629,6 +631,7 @@ impl ImageDecoder for SolidColorDecoder {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         })
     }

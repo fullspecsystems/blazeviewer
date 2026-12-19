@@ -30,12 +30,39 @@ pub struct PhotoMeta {
     pub animated: Option<AnimationKind>,
     /// Page count of a PDF, carried from the decoder so the HUD never reads the document.
     pub pages: Option<u32>,
+    /// Model measurements at source scale, independent of the rendered still.
+    pub model: Option<std::sync::Arc<blaze_decode::ModelInfo>>,
     /// `Some(reason)` when this image was **malformed but recovered** by the decode
     /// ladder (task #127) — e.g. a JPEG a strict decoder rejects that lenient/OS-codec
     /// rungs salvage. Surfaced as a notice in the details/info panel so a user digging
     /// into a file learns it was non-conforming. `None` for a clean decode. Derived
     /// from [`blaze_decode::DecodedImage::recovered`]; RAM-only, never persisted.
     pub recovered: Option<String>,
+}
+
+pub(crate) fn model_number(value: f64) -> String {
+    if value > 0.0 && value < 0.001 {
+        return format!("{value:.2e}");
+    }
+    let n = format!("{value:.3}");
+    n.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+impl PhotoMeta {
+    pub(crate) fn model_dimensions(
+        &self,
+        g: &blaze_decode::ModelGeometry,
+        compact: bool,
+    ) -> String {
+        let (scale, unit) = match g.units.to_mm() {
+            Some(scale) => (scale, "mm"),
+            None if self.codec == "STL" => (1.0, "mm (assumed)"),
+            None => (1.0, "units"),
+        };
+        let size = g.size.map(|n| model_number(f64::from(n) * scale));
+        let sep = if compact { "×" } else { " × " };
+        format!("{} {unit}", size.join(sep))
+    }
 }
 
 /// A byte count as a person reads it: `271 MB`, `4.2 GB`, `812 KB`.

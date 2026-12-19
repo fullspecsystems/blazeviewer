@@ -211,11 +211,26 @@ pub struct Ready {
     pub view: LiveView,
 }
 
+/// The same worker measures the model after it hands off the live view.
+/// Dropping this handle stops the measurement on navigation or a rebuild.
+pub struct VolumeJob {
+    pub rx: Receiver<Option<f64>>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Drop for VolumeJob {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The live view's state on `AppCore`. Default: nothing loaded, nothing showing.
 #[derive(Default)]
 pub struct LiveModel {
     pub loading: Option<Loading>,
     pub ready: Option<Ready>,
+    pub measuring: Option<VolumeJob>,
+    pub volume: Option<f64>,
     /// The live view is on screen in place of the still: set by the first turn or zoom.
     pub active: bool,
     /// The last item whose preparation failed, so it isn't retried every tick.
@@ -280,7 +295,7 @@ pub fn prepare(
     source: &dyn ItemSource,
     item: usize,
     cancel: &AtomicBool,
-) -> Result<Prepared, String> {
+) -> Result<(Prepared, blaze_mesh::Model), String> {
     if !is_model_name(source.name(item)) {
         return Err("not a 3D model".into());
     }
@@ -314,7 +329,7 @@ pub fn prepare(
             blaze_mesh::Paint::Rgb(rgb) => MeshVertex::rgb(pos, rgb),
         })
         .collect();
-    Ok(Prepared { view, vertices })
+    Ok((Prepared { view, vertices }, model))
 }
 
 #[cfg(test)]
@@ -455,7 +470,7 @@ mod tests {
         )
         .unwrap();
         let source = blaze_source::FsSource::new(vec![design]);
-        let prepared = prepare(&source, 0, &AtomicBool::new(false)).expect("prepares");
+        let (prepared, _) = prepare(&source, 0, &AtomicBool::new(false)).expect("prepares");
         let max_x = prepared
             .vertices
             .iter()

@@ -13,6 +13,67 @@
 use super::*;
 
 impl AppCore {
+    /// One set of model fields for both Details and Copy Image Details.
+    pub(super) fn model_fields(
+        &self,
+        item: usize,
+        meta: &crate::meta::PhotoMeta,
+        model: &blaze_decode::ModelInfo,
+    ) -> Vec<(&'static str, String)> {
+        let mut fields = Vec::new();
+        if let Some(g) = &model.geometry {
+            fields.push(("Dimensions", meta.model_dimensions(g, false)));
+            if let Some(v) = self
+                .live_model
+                .ready_for(item, self.content_gen)
+                .and(self.live_model.volume)
+            {
+                let (scale, units) = match g.units.to_mm() {
+                    Some(mm) => ((mm / 10.0).powi(3), "cm³"),
+                    None if meta.codec == "STL" => (0.001, "cm³ (assumed mm)"),
+                    None => (1.0, "units³"),
+                };
+                fields.push((
+                    "Solid volume",
+                    format!("≈ {} {units}", crate::meta::model_number(v * scale)),
+                ));
+            }
+            fields.push(("Triangles", hud::format_thousands(g.triangles as u64)));
+            fields.push(("Vertices", hud::format_thousands(g.vertices as u64)));
+            fields.push(("Objects", hud::format_thousands(g.objects.into())));
+            if g.skipped > 0 {
+                fields.push(("Skipped triangles", hud::format_thousands(g.skipped)));
+            }
+        } else {
+            fields.push(("Preview", "Embedded 3MF thumbnail".into()));
+        }
+        fields.push(("Format", meta.codec.into()));
+        fields.push((
+            "File Size",
+            format!("{} bytes", hud::format_thousands(model.source_bytes)),
+        ));
+        for label in [
+            "Title",
+            "Designer",
+            "Author",
+            "Application",
+            "OpenSCAD preview",
+            "Description",
+        ] {
+            if let Some((_, value)) = model
+                .metadata
+                .iter()
+                .find(|(k, v)| k.eq_ignore_ascii_case(label) && !v.trim().is_empty())
+            {
+                fields.push((
+                    label,
+                    value.split_whitespace().collect::<Vec<_>>().join(" "),
+                ));
+            }
+        }
+        fields
+    }
+
     /// The full-EXIF "nerd" panel rows for the displayed photo: a filename/path
     /// header (spanning both columns), then a two-column table of dimensions,
     /// codec, exact byte size, and every EXIF tag. Read on-demand from RAM
@@ -86,6 +147,15 @@ impl AppCore {
             });
         }
         if let Some(meta) = &self.current {
+            if let Some(model) = &meta.model {
+                rows.extend(self.model_fields(item, meta, model).into_iter().map(
+                    |(label, value)| DetailRow::Pair {
+                        label: label.into(),
+                        value,
+                    },
+                ));
+                return rows;
+            }
             if let Some(count) = meta.pages {
                 rows.push(DetailRow::Pair {
                     label: if self.source.page(item).is_some() {
@@ -212,7 +282,8 @@ impl AppCore {
     /// the detailed panel — and its per-frame rebuilds while an animation plays — read
     /// the encoded bytes at most once. RAM-only, read-only (privacy #2).
     pub fn ensure_exif_cached(&mut self, item: usize) {
-        if self.exif_cache.contains_key(&item) {
+        // Model facts arrived with the still. Never reread a mesh looking for EXIF.
+        if self.exif_cache.contains_key(&item) || self.item_is_model(item) {
             return;
         }
         // A video's encoded bytes never enter RAM here (only playback fetches them):
@@ -465,6 +536,91 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{five_photos, seed_details, test_core, track};
+
+    fn displayed_model(name: &str, data: &[u8]) -> AppCore {
+        let mut core = test_core();
+        let image = blaze_decode::decode_named_bytes(
+            name,
+            data,
+            Some(blaze_decode::FitBox {
+                max_width: 160,
+                max_height: 90,
+            }),
+            false,
+        )
+        .unwrap();
+        // No backing file. All details including file size must come from the decode.
+        core.source = Arc::new(blaze_source::FsSource::new(vec![PathBuf::from(name)]));
+        core.displayed_item = Some(0);
+        core.current = Some(meta_for(core.source.as_ref(), 0, Path::new(""), &image));
+        core.settings.info_show_resolution = true;
+        core.ensure_exif_cached(0);
+        core
+    }
+
+    #[test]
+    fn model_details_use_mesh_axes_and_report_assumed_units_and_bad_faces() {
+        let data = b"solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 12.5 0 0\nvertex 0 3 7\nendloop\nendfacet\nfacet normal 0 0 1\nouter loop\nvertex 80 0 0\nvertex NaN 0 0\nvertex 0 0 0\nendloop\nendfacet\nendsolid part\n";
+        let mut core = displayed_model("part.STL", data);
+        let text = core.details_panel().copy_text();
+        for expected in [
+            "Dimensions: 12.5 × 3 × 7 mm (assumed)",
+            "Triangles: 1",
+            "Vertices: 6",
+            "Objects: 1",
+            "Skipped triangles: 1",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+        assert!(text.contains(&format!("File Size: {} bytes", data.len())));
+        assert!(core
+            .info_line_main()
+            .unwrap()
+            .contains("12.5×3×7 mm (assumed)"));
+        core.copy_image_details();
+        assert!(core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::WriteClipboard(
+            contract::ClipboardPayload::Text {text, ..}
+        ) if text.contains("12.5 × 3 × 7 mm (assumed)") && text.contains("Skipped triangles: 1"))));
+    }
+
+    #[test]
+    fn model_details_obj_does_not_invent_a_print_scale() {
+        let core = displayed_model("scene.obj", b"v 0 0 0\nv 2 0 0\nv 0 0.125 0\nf 1 2 3\n");
+        let text = core.details_panel().copy_text();
+        // The OBJ loader converts Y-up into the viewer’s Z-up coordinates.
+        assert!(text.contains("2 × 0 × 0.125 units"), "{text}");
+        assert!(!text.contains(" mm"));
+    }
+
+    #[test]
+    fn model_details_3mf_scale_and_designer_come_from_the_build() {
+        use std::io::{Cursor, Write};
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("3D/3dmodel.model", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(br#"<model unit="inch"><metadata name="Title">Bracket</metadata>
+          <metadata name="Designer">A &amp; B</metadata><metadata name="Application">Slicer</metadata>
+          <resources><object id="1"><mesh><vertices>
+          <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+          </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources>
+          <build><item objectid="1"/><item objectid="1" transform="1 0 0 0 1 0 0 0 1 2 0 0"/></build></model>"#).unwrap();
+        let data = z.finish().unwrap().into_inner();
+        let core = displayed_model("part.3mf", &data);
+        let text = core.details_panel().copy_text();
+        for expected in [
+            "76.2 × 25.4 × 0 mm",
+            "Objects: 2",
+            "Triangles: 2",
+            "Designer: A & B",
+            "Title: Bracket",
+            "Application: Slicer",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+    }
 
     /// **Regression — the silent one.** A `TrackId`'s whole contract is that `local_id` means
     /// something only within the generation it carries. The probe was handed the **deck**

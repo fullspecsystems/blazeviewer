@@ -177,6 +177,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -242,6 +243,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(

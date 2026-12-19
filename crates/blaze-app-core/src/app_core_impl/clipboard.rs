@@ -110,17 +110,25 @@ impl AppCore {
         }
         let mut lines: Vec<String> = vec![file_name_of(self.source.name(item)).to_string()];
         if let Some(meta) = &self.current {
-            if let Some(count) = meta.pages {
-                let key = if self.source.page(item).is_some() {
-                    "Page"
-                } else {
-                    "Pages"
-                };
-                lines.push(format!("{key}: {}", self.pdf_position(count, false)));
+            if let Some(model) = &meta.model {
+                lines.extend(
+                    self.model_fields(item, meta, model)
+                        .into_iter()
+                        .map(|(label, value)| format!("{label}: {value}")),
+                );
             } else {
-                lines.push(format!("Dimensions: {} × {}", meta.w, meta.h));
+                if let Some(count) = meta.pages {
+                    let key = if self.source.page(item).is_some() {
+                        "Page"
+                    } else {
+                        "Pages"
+                    };
+                    lines.push(format!("{key}: {}", self.pdf_position(count, false)));
+                } else {
+                    lines.push(format!("Dimensions: {} × {}", meta.w, meta.h));
+                }
+                lines.push(format!("Codec: {}", meta.codec.to_uppercase()));
             }
-            lines.push(format!("Codec: {}", meta.codec.to_uppercase()));
         }
         if let Some(details) = self.exif_cache.get(&item) {
             lines.push(format!(

@@ -410,6 +410,7 @@ pub fn rgba8_image(
         peak: 1.0,
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     }
 }

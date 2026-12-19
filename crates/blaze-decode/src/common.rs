@@ -103,6 +103,7 @@ pub(crate) fn finalize_oriented(
         // ever produce the still first frame.
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     })
 }
@@ -158,6 +159,7 @@ pub(crate) fn finalize_hdr_scrgb(
         peak,
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     })
 }

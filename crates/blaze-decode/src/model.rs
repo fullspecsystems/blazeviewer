@@ -13,11 +13,29 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use blaze_mesh::{
-    CpuRasterizer, Limits, MeshError, MeshRasterizer, Model, ModelFormat, Palette, RenderOptions,
-};
+use blaze_mesh::{CpuRasterizer, Limits, MeshError, Model, ModelFormat, Palette, RenderOptions};
 
 use crate::{common, DecodeError, DecodeRequest, DecodedImage, FitBox};
+
+/// Bounded source facts only. Neither the mesh nor the embedded thumbnail enters the cache.
+#[derive(Debug)]
+pub struct ModelInfo {
+    pub source_bytes: u64,
+    /// Absent when we could only display the embedded 3MF preview.
+    pub geometry: Option<ModelGeometry>,
+    pub metadata: Vec<(String, String)>,
+}
+
+#[derive(Debug)]
+pub struct ModelGeometry {
+    /// X/Y/Z extents in file units, after placement of all build items.
+    pub size: [f32; 3],
+    pub units: blaze_mesh::Units,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub objects: u32,
+    pub skipped: u64,
+}
 
 /// The viewer's model colour, packed `0x00RR_GGBB`: the colour of a model whose file colours
 /// nothing. Process-wide, like the chrome accent, because it is one user preference read by
@@ -101,7 +119,7 @@ pub(crate) fn decode_model_with(
         Ok(model) if !model.is_empty() => model,
         Ok(model) => {
             return match model.facts.thumbnail {
-                Some(thumb) => decode_thumbnail(&thumb, codec, req.fit),
+                Some(thumb) => decode_thumbnail(&thumb, codec, req, model.facts.metadata),
                 None => Err(DecodeError::Corrupt(MeshError::Empty.to_string())),
             };
         }
@@ -110,12 +128,12 @@ pub(crate) fn decode_model_with(
                 .then(|| blaze_mesh::threemf_thumbnail(req.bytes))
                 .flatten();
             return match thumb {
-                Some(thumb) => decode_thumbnail(&thumb, codec, req.fit),
+                Some(thumb) => decode_thumbnail(&thumb, codec, req, Vec::new()),
                 None => Err(DecodeError::Corrupt(e.to_string())),
             };
         }
     };
-    render_still(model, codec, req.fit)
+    render_still(model, codec, req.fit, req.bytes.len())
 }
 
 /// A parsed model as a still at `fit` (or its nominal size), in the current model colour.
@@ -123,6 +141,7 @@ pub(crate) fn render_still(
     model: Model,
     codec: &'static str,
     fit: Option<FitBox>,
+    source_len: usize,
 ) -> Result<DecodedImage, DecodeError> {
     let (w, h) = fit.map_or((NOMINAL_EDGE, NOMINAL_EDGE), |f| {
         (f.max_width, f.max_height)
@@ -131,11 +150,11 @@ pub(crate) fn render_still(
         palette: palette(),
         ..RenderOptions::fit(w, h)
     };
-    let still = CpuRasterizer
-        .render(&model, &opts)
+    let (still, bounds) = CpuRasterizer
+        .render_with_bounds(&model, &opts)
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
     // Rendered at the fit already: no decode-to-fit pass, no EXIF.
-    common::finalize(
+    let mut image = common::finalize(
         still.rgba,
         still.width,
         still.height,
@@ -143,7 +162,20 @@ pub(crate) fn render_still(
         codec,
         None,
         false,
-    )
+    )?;
+    image.model = Some(std::sync::Arc::new(ModelInfo {
+        source_bytes: source_len as u64,
+        geometry: Some(ModelGeometry {
+            size: bounds.size(),
+            units: model.facts.units,
+            vertices: model.positions.len(),
+            triangles: model.triangles.len(),
+            objects: model.facts.objects,
+            skipped: model.facts.skipped_triangles,
+        }),
+        metadata: model.facts.metadata,
+    }));
+    Ok(image)
 }
 
 /// A model as the live 3D view shows it: `frame` (the user's camera, from
@@ -200,9 +232,15 @@ fn codec_of(name: &str, model: &Model) -> &'static str {
 fn decode_thumbnail(
     thumb: &[u8],
     codec: &'static str,
-    fit: Option<FitBox>,
+    req: &DecodeRequest,
+    metadata: Vec<(String, String)>,
 ) -> Result<DecodedImage, DecodeError> {
-    let mut img = crate::decode_bytes_inner(thumb, fit, false)?;
+    let mut img = crate::decode_bytes_inner(thumb, req.fit, false)?;
+    img.model = Some(std::sync::Arc::new(ModelInfo {
+        source_bytes: req.bytes.len() as u64,
+        geometry: None,
+        metadata,
+    }));
     img.codec = codec;
     Ok(img)
 }
@@ -402,5 +440,6 @@ mod tests {
         let img = decode_named_bytes("plate.gcode.3mf", &buf.into_inner(), None, false).unwrap();
         assert_eq!(img.codec, "3MF");
         assert_eq!((img.width, img.height), (1, 1));
+        assert!(img.model.as_ref().unwrap().geometry.is_none());
     }
 }

@@ -104,6 +104,7 @@ impl AppCore {
                         peak: 1.0,
                         animated: None,
                         pages: e.payload.pages,
+                        model: None,
                         recovered: None,
                     };
                     let rep_kind = self.display_kind();
@@ -417,6 +418,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.thumbs_capture(Outcome::synthetic(
@@ -456,6 +458,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         }
     }

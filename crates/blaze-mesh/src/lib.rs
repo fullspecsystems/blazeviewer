@@ -262,6 +262,62 @@ impl Model {
         Some([s[0] as f64 * mm, s[1] as f64 * mm, s[2] as f64 * mm])
     }
 
+    /// Signed tetrahedra, in cubic file units. Only report a magnitude when every
+    /// edge is paired in both directions. This rejects holes and
+    /// flipped faces, but does not attempt to union overlapping solids.
+    /// Run on the settled model worker only, never during prefetch.
+    pub fn solid_volume(&self, cancelled: impl Fn() -> bool) -> Option<f64> {
+        use std::collections::HashMap;
+        let count = self.triangles.len();
+        // Paired edges give at most 3F/2 distinct keys. Bound the extra workspace
+        // for this optional measurement, even on malformed input.
+        if !(4..=500_000).contains(&count) || self.facts.skipped_triangles != 0 || cancelled() {
+            return None;
+        }
+        let limit = 3 * count / 2;
+        let mut edges = HashMap::new();
+        edges.try_reserve(limit).ok()?;
+        let origin = self
+            .positions
+            .get(self.triangles[0][0] as usize)?
+            .map(f64::from);
+        let mut sum = 0.0;
+        for (i, &[a, b, c]) in self.triangles.iter().enumerate() {
+            if i % 4096 == 0 && cancelled() {
+                return None;
+            }
+            let at = |v: u32| self.positions.get(v as usize).copied();
+            let pts = [at(a)?, at(b)?, at(c)?];
+            // Weld STL corners exactly, including -0 and +0. A fuzzy match could
+            // silently close a real gap in the geometry.
+            let [a, b, c] = pts.map(|p| p.map(|x| if x == 0.0 { 0 } else { x.to_bits() }));
+            if a == b || b == c || c == a {
+                continue; // collapsed facet, no surface and no volume
+            }
+            // Several closed parts may touch at an edge. Count every use in
+            // each direction rather than rejecting the third use.
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                let (key, dir) = if u < v { ((u, v), 1) } else { ((v, u), -1) };
+                *edges.entry(key).or_insert(0i32) += dir;
+                if edges.len() > limit {
+                    return None;
+                }
+            }
+            let [a, b, c] = pts.map(|p| {
+                [
+                    f64::from(p[0]) - origin[0],
+                    f64::from(p[1]) - origin[1],
+                    f64::from(p[2]) - origin[2],
+                ]
+            });
+            sum += a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        }
+        (sum.is_finite() && sum != 0.0 && edges.values().all(|&balance| balance == 0))
+            .then_some(sum.abs() / 6.0)
+    }
+
     /// Drop every triangle that references a missing or non-finite vertex, keeping
     /// `triangle_colors` aligned, and count what was dropped. Every parser ends here, so
     /// the renderer and the bounds can trust what they get.
@@ -464,6 +520,51 @@ pub(crate) mod test_util {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solid_volume_handles_collapsed_faces_and_touching_closed_parts() {
+        let mut m = parse(
+            ModelFormat::Stl,
+            &test_util::cube_stl_binary(),
+            &Limits::default(),
+        )
+        .unwrap();
+        let n = m.positions.len() as u32;
+        m.positions.extend(
+            m.positions
+                .clone()
+                .into_iter()
+                .map(|[x, y, z]| [x + 1., y + 1., z]),
+        );
+        m.triangles
+            .extend(m.triangles.clone().into_iter().map(|t| t.map(|i| i + n)));
+        m.triangles.push([0, 0, 1]);
+        assert_eq!(m.solid_volume(|| false), Some(2.0));
+    }
+
+    #[test]
+    fn solid_volume_requires_a_closed_consistently_wound_mesh() {
+        let mut m = parse(
+            ModelFormat::Stl,
+            &test_util::cube_stl_binary(),
+            &Limits::default(),
+        )
+        .unwrap();
+        // STL repeats vertices. A translation shouldn't affect the result.
+        for p in &mut m.positions {
+            *p = p.map(|x| 30_000.0 + 10.0 * x);
+        }
+        assert_eq!(m.solid_volume(|| false), Some(1000.0));
+        assert_eq!(m.solid_volume(|| true), None);
+        for t in &mut m.triangles {
+            t.swap(0, 1);
+        }
+        assert_eq!(m.solid_volume(|| false), Some(1000.0));
+        m.triangles[0].swap(0, 1);
+        assert_eq!(m.solid_volume(|| false), None);
+        m.triangles.remove(0);
+        assert_eq!(m.solid_volume(|| false), None);
+    }
 
     #[test]
     fn paint_reads_uncoloured_and_cut_faces_as_the_viewers_settings() {

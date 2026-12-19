@@ -590,15 +590,22 @@ impl AppCore {
             // that matters, and it rides `PhotoMeta` from `ItemSource::size_hint`
             // (resolved on the scan worker) precisely because this runs on the frame
             // path and may never touch the disk.
-            match meta.pages {
-                Some(count) => parts.push(self.pdf_position(count, true)),
-                None if meta.codec == "PDF" && self.current_nothing_to_show() => {
-                    parts.push("Locked".into())
+            if let Some(model) = &meta.model {
+                parts.push(model.geometry.as_ref().map_or_else(
+                    || "Embedded preview".to_string(),
+                    |g| meta.model_dimensions(g, true),
+                ));
+            } else {
+                match meta.pages {
+                    Some(count) => parts.push(self.pdf_position(count, true)),
+                    None if meta.codec == "PDF" && self.current_nothing_to_show() => {
+                        parts.push("Locked".into())
+                    }
+                    None => match meta.size {
+                        Some(bytes) => parts.push(crate::meta::human_bytes(bytes)),
+                        None => parts.push(format!("{}×{}", meta.w, meta.h)),
+                    },
                 }
-                None => match meta.size {
-                    Some(bytes) => parts.push(crate::meta::human_bytes(bytes)),
-                    None => parts.push(format!("{}×{}", meta.w, meta.h)),
-                },
             }
         }
         parts
@@ -869,6 +876,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         core.info_line = true;
@@ -933,6 +941,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         assert_eq!(core.recovered_notice(), "");
@@ -946,6 +955,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: Some("Extra bytes between headers".to_string()),
         });
         assert_eq!(core.recovered_notice(), "Extra bytes between headers");
@@ -969,6 +979,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: Some("Extra bytes between headers".to_string()),
         });
 
@@ -1008,6 +1019,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         core.info_line = true;
@@ -1308,6 +1320,7 @@ mod tests {
             codec: "ZIP",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let parts = core.info_line_parts(&door);
@@ -1325,6 +1338,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let parts = core.info_line_parts(&photo);

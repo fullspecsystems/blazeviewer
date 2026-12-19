@@ -153,6 +153,7 @@ fn frame_at_inner(
         peak: conv.peak(),
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     })
 }

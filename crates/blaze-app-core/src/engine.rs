@@ -545,6 +545,7 @@ pub fn meta_for(
         codec: img.codec,
         animated: img.animated,
         pages: img.pages,
+        model: img.model.clone(),
         recovered: img.recovered.clone(),
     }
 }
@@ -922,6 +923,7 @@ pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImag
         peak: 1.0,
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     }
 }
@@ -1101,6 +1103,7 @@ pub fn archive_placeholder(kind: blaze_source::ArchiveKind) -> DecodedImage {
         peak: 1.0,
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     }
 }

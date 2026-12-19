@@ -585,7 +585,7 @@ pub(crate) fn decode(name: &str, req: &DecodeRequest) -> Result<DecodedImage, De
         ));
     }
     let codec = codec(&model);
-    crate::model::render_still(model, codec, req.fit)
+    crate::model::render_still(model, codec, req.fit, req.bytes.len())
 }
 
 /// Just enough of the OpenSCAD language to list a file's own top-level modules, for the

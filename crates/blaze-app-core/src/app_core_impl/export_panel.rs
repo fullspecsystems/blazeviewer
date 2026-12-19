@@ -428,6 +428,7 @@ mod tests {
                 codec: "JPEG",
                 animated: None,
                 pages: None,
+                model: None,
                 recovered: None,
             },
         );

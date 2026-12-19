@@ -322,6 +322,7 @@ mod tests {
             codec: "PNG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let mut core = compare_core(3);
@@ -364,6 +365,7 @@ mod tests {
             codec: "PNG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let mut core = compare_core(3);

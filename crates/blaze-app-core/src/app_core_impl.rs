@@ -517,6 +517,7 @@ impl AppCore {
             // lands on the GPU before the user's first drag; a spinning model (`P`) keeps it
             // at frame rate from the keypress on.
             || self.live_model.loading.is_some()
+            || self.live_model.measuring.is_some()
             || self.live_model.spin.is_some()
             // A streaming Live Photo decode (task #69) likewise keeps the loop polling so
             // `poll_anim_stream` drains newly decoded frames as they arrive.
@@ -2950,6 +2951,7 @@ impl AppCore {
                                 peak: 1.0,
                                 animated: None,
                                 pages: p.pages,
+                                model: None,
                                 recovered: None,
                             }
                         });
@@ -5469,6 +5471,7 @@ mod tests {
             codec: "PNG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         // Fill a regenerable cache past the high-water mark, and a user-edit map alongside it.
@@ -5556,6 +5559,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.meta_cache.insert(0, preview.clone());
@@ -5640,6 +5644,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         core.displayed_item = Some(0);
@@ -6376,6 +6381,7 @@ mod tests {
             codec: "PNG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         });
         core.invalidate_geometry();
@@ -6430,6 +6436,7 @@ mod tests {
             codec: "JPEG",
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         }
     }
@@ -6747,6 +6754,7 @@ mod tests {
                 peak: 1.0,
                 animated: None,
                 pages: None,
+                model: None,
                 recovered: None,
             }
         };
@@ -8778,6 +8786,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(
@@ -8839,6 +8848,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -9171,6 +9181,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -9228,6 +9239,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
@@ -9277,6 +9289,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         core.pending_uploads.push(Outcome::synthetic(

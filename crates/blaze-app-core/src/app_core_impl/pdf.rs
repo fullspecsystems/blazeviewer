@@ -236,6 +236,7 @@ impl AppCore {
             pages: None,
             codec: "PDF",
             animated: None,
+            model: None,
             recovered: None,
         }))
     }
@@ -287,6 +288,7 @@ mod readout_tests {
             size: None,
             pages: Some(12),
             animated: None,
+            model: None,
             recovered: None,
         });
         assert_eq!(

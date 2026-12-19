@@ -43,6 +43,21 @@ impl AppCore {
             self.live_model.spin_wanted = None; // P was for a model we've left
         }
         self.poll_live_model();
+        if let Some(job) = &self.live_model.measuring {
+            match job.rx.try_recv() {
+                Ok(volume) => {
+                    self.live_model.measuring = None;
+                    self.live_model.volume = volume;
+                    if volume.is_some() {
+                        self.emit_panels_changed();
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.live_model.measuring = None
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
 
         let Some(item) = shown else {
             return;
@@ -168,11 +183,29 @@ impl AppCore {
         let cancel = Arc::new(AtomicBool::new(false));
         let job_cancel = Arc::clone(&cancel);
         let (tx, rx) = std::sync::mpsc::channel();
+        self.live_model.volume = None;
+        let (volume_tx, volume_rx) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.live_model.measuring = Some(live_model::VolumeJob {
+            rx: volume_rx,
+            cancel: Arc::clone(&stop),
+        });
         let spawned = std::thread::Builder::new()
             .name("blaze-live-model".into())
-            .spawn(move || {
-                let _ = tx.send(live_model::prepare(source.as_ref(), item, &job_cancel));
-            });
+            .spawn(
+                move || match live_model::prepare(source.as_ref(), item, &job_cancel) {
+                    Ok((prepared, mesh)) => {
+                        if tx.send(Ok(prepared)).is_ok() {
+                            let volume = mesh
+                                .solid_volume(|| stop.load(std::sync::atomic::Ordering::Relaxed));
+                            let _ = volume_tx.send(volume);
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(error));
+                    }
+                },
+            );
         if spawned.is_err() {
             self.live_model.failed = Some((item, gen));
             return;
@@ -266,6 +299,8 @@ impl AppCore {
 
     /// Drop the live view entirely: stop any preparation, stop drawing the mesh, free it.
     pub fn leave_live_model(&mut self) {
+        self.live_model.measuring = None;
+        self.live_model.volume = None;
         let had_gpu = self.live_model.ready.take().is_some();
         self.live_model.loading = None; // dropping a `Loading` cancels its worker
         self.live_model.active = false;
@@ -669,7 +704,7 @@ mod tests {
     struct Mem;
 
     const TRIANGLE: &[u8] = b"solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 1\nendloop\nendfacet\nendsolid t\n";
-    const NAMES: [&str; 3] = ["part.stl", "photo.jpg", "other.stl"];
+    const NAMES: [&str; 4] = ["part.stl", "photo.jpg", "other.stl", "solid.stl"];
 
     impl ItemSource for Mem {
         fn len(&self) -> usize {
@@ -681,6 +716,19 @@ mod tests {
         fn bytes(&self, i: usize) -> std::io::Result<Vec<u8>> {
             match i {
                 0 | 2 => Ok(TRIANGLE.to_vec()),
+                3 => {
+                    let vertices = ["0 0 0", "10 0 0", "0 20 0", "0 0 30"];
+                    let mut text = String::from("solid part\n");
+                    for face in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+                        text.push_str("facet normal 0 0 0\nouter loop\n");
+                        for i in face {
+                            text.push_str(&format!("vertex {}\n", vertices[i]));
+                        }
+                        text.push_str("endloop\nendfacet\n");
+                    }
+                    text.push_str("endsolid part\n");
+                    Ok(text.into_bytes())
+                }
                 1 => Ok(vec![0xFF, 0xD8]),
                 _ => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "oob")),
             }
@@ -708,6 +756,43 @@ mod tests {
             assert!(Instant::now() < deadline, "preparation never landed");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn model_details_solid_volume_arrives_on_settle_and_leaves_on_navigation() {
+        let (mut core, _) = core_on(3);
+        let image = blaze_decode::decode_named_bytes(
+            "solid.stl",
+            &Mem.bytes(3).unwrap(),
+            Some(blaze_decode::FitBox {
+                max_width: 100,
+                max_height: 100,
+            }),
+            false,
+        )
+        .unwrap();
+        core.current = Some(meta_for(
+            core.source.as_ref(),
+            3,
+            std::path::Path::new(""),
+            &image,
+        ));
+        assert!(!core.details_panel().copy_text().contains("Solid volume"));
+        settle(&mut core);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while core.live_model.measuring.is_some() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+            core.tick_live_model(false);
+        }
+        let text = core.details_panel().copy_text();
+        assert!(
+            text.contains("Solid volume: ≈ 1 cm³ (assumed mm)"),
+            "{text}"
+        );
+        core.displayed_item = Some(1);
+        core.tick_live_model(false);
+        assert_eq!(core.live_model.volume, None);
     }
 
     #[test]

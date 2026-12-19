@@ -941,6 +941,7 @@ mod tests {
             peak: 1.0,
             animated: None,
             pages: None,
+            model: None,
             recovered: None,
         };
         let red = [255u8, 0, 0, 255];

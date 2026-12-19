@@ -935,8 +935,8 @@
           {
             "id": 1,
             "title": "Model facts in the Info panel",
-            "description": "From #151.7, never built: ModelFacts is only used inside blaze-mesh and the panel shows the render size (3d-models-plan.md:757). #152's print facts build on it.",
-            "status": "pending"
+            "description": "Dimensions and units, counts, selected authoring metadata, preview fallback and approximate solid volume. Measurements use the rendered build. No slicing or filament predictions.",
+            "status": "done"
           },
           {
             "id": 2,
@@ -1875,7 +1875,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T16:27:49.239Z",
+      "lastModified": "2026-12-19T17:15:05.962Z",
       "taskCount": 63,
       "completedCount": 6,
       "tags": [

@@ -92,6 +92,7 @@ pub fn display_from_export_image(img: &blaze_encode::ExportImage) -> DecodedImag
         peak: 1.0,
         animated: None,
         pages: None,
+        model: None,
         recovered: None,
     }
 }

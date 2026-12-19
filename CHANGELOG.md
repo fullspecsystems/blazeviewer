@@ -9,6 +9,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- See a 3D model’s dimensions in the info bar and Details. Details also shows
+  mesh counts, available design credits and approximate solid volume for
+  closed meshes up to 500,000 triangles. STL dimensions assume millimetres.
+
 - Use your keyboard’s **Play/Pause** key during video playback. On Mac it works
   in the background while Blaze is the active player in Now Playing. On Windows
   and Linux it works when the desktop sends the key to the focused Blaze window.
