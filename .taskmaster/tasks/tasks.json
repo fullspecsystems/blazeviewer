@@ -1851,14 +1851,14 @@
       {
         "id": 198,
         "title": "Identify the main feature when opening a Blu-ray folder",
-        "description": "For an explicitly opened unencrypted Blu-ray folder, show a poster and Play Blu-ray hint. Offer a title choice when several cuts or episodes are plausible.",
+        "description": "For an explicitly opened unencrypted Blu-ray folder, show a poster and Play Blu-ray hint. Offer a title choice for ambiguous cuts, episodes or decoy playlists.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
-        "details": "Start with a metadata-only experiment comparing libbluray's recommendation with a largest-file guess. Keep the folder and sibling files accessible. Only offer playback for complete, supported titles. Review multi-clip playback separately. Exclude disc menus and Java. See .taskmaster/docs/bluray-plan.md.",
-        "testStrategy": "Use single-clip films, episode discs, duplicate playlists, split features and damaged folders. Verify direct file opens, cancellation, safe virtual-item actions, no extra ordinary folder scans, and no silent partial playback.",
+        "details": "Start with a metadata-only experiment comparing libbluray's recommendation with a largest-file guess. Keep the folder and sibling files accessible. Only offer playback for complete, supported titles. Review multi-clip playback separately. Never execute disc code or ship BD-J support. Preserve distinct clip orders and trims. Choose Title… must have no default when the movie is unclear, even if the library recommends a title. See .taskmaster/docs/bluray-plan.md.",
+        "testStrategy": "Use single-clip films, episode discs, duplicate playlists, split features and damaged folders. Verify direct file opens, cancellation, safe virtual-item actions, no extra ordinary folder scans, and no silent partial playback. Simulate same-length playlists with different scene orders and a slightly longer decoy. Require explicit choice and no automatic picks.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T16:17:22.903Z"
+        "updatedAt": "2026-12-19T16:27:49.239Z"
       },
       {
         "id": 199,
@@ -1875,7 +1875,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T16:26:09.418Z",
+      "lastModified": "2026-12-19T16:27:49.239Z",
       "taskCount": 63,
       "completedCount": 6,
       "tags": [

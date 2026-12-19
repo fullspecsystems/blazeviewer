@@ -5,8 +5,11 @@ Draft for discussion · 2026-12-19 · [Backlog](../tasks/tasks.json) · No relea
 These are three independent improvements. Someone with a single MKV can use
 chapters and picture subtitles without ever opening a disc folder. Someone
 with a full folder rip should be able to press one key to watch the film.
-Keep disc menus, Java, physical drives, encrypted discs, ISO mounting and
-online lookups out of scope.
+**Never run code supplied by the disc.** Treat the folder as media and
+metadata only. Exclude BD-J at build time and verify the packaged reader
+cannot start a JVM, even if one is installed. This applies to discovery,
+previews and playback. Leave menus, physical drives, encrypted discs,
+ISO mounting and online lookups out of scope.
 
 | Order | First useful result | Where to stop and review |
 | --- | --- | --- |
@@ -24,7 +27,7 @@ The folder tree and breadcrumb still describe the folder the user opened.
 | Current item | Clickable hint above the info line | Info line example |
 | --- | --- | --- |
 | One clear, playable feature | ▶ Play Blu-ray **[P]** | Main feature · 2:14:32 · 24 chapters |
-| Several plausible titles | Choose title… **[P]** | Blu-ray · 4 titles |
+| Several plausible titles | Choose Title… **[P]** | Blu-ray · 4 titles |
 | The user moved to a trailer | ▶ Play **[P]** | The trailer's own details |
 | The user moved to cover art | No video hint | The image's own details |
 
@@ -112,8 +115,9 @@ and #195 for streams that land late.
 ## #198 · Identify the feature before expanding the player
 
 **First experiment.** Given an explicitly selected unencrypted disc folder,
-read the title list and report a recommendation, duration, chapters, clip
-count and why it won. Do this with metadata alone. Compare against the
+report a clear choice, ambiguous titles or no supported feature. Include
+duration, chapters, clip count and the reason for the result. Use metadata
+alone. Compare against the
 largest stream as a baseline. This is the small part. A live player is not
 needed to evaluate the guess.
 
@@ -122,8 +126,19 @@ needed to evaluate the guess.
   from the title list. Deduplicate identical ordered clip ranges and angles,
   preserving genuinely different edits. Duration is a useful hint. A large
   stream can be an extra, and the longest playlist can be a play-all edition.
-- If plausible cuts or several episode-length titles remain, offer a small
-  list sorted by duration with chapter count and playlist number. Show a
+- Treat playlist obfuscation as ambiguity. Equal runtimes, chapter counts
+  and even the same set of clips can describe different scene orders.
+  Preserve distinct orders, repeated segments and trims. Neither a library
+  recommendation nor a slight duration lead settles competing sequences.
+  Assess ambiguity **before** filtering by playback support. A surviving
+  playable candidate must not win just because other titles are unsupported.
+- When the feature is uncertain, use a neutral disc tile and **Choose Title…**
+  with no default movie. Say “Blaze couldn't identify the main feature.
+  Choose a title to play.” A second press of `P` must not silently pick
+  the first row. Allow cancellation. Keep the user's choice in memory only.
+- For competing cuts, episodes or decoys, offer a scrollable list sorted
+  by duration with chapter count and playlist number. Let the viewer jump
+  to a known playlist number in a long list. Show a
   distinct play-all entry when known. Use real titles when present. Never
   invent labels such as “Director's Cut”. Do not silently substitute an extra
   when the recommended feature cannot be played.
@@ -167,8 +182,12 @@ to a shared approach. Seamless branching needs its own review.
 play-all, split feature, repeated clips, damaged or missing playlist,
 unmounted share, mixed folder with cover art, direct file open, recursion,
 and a plain folder named BDMV. Record correct picks, ambiguous cases and
-wrong automatic picks separately. An uncertain choice is preferable to a
-confidently wrong one.
+wrong automatic picks separately. Generate a fixture with identical times
+and chapters, one exact duplicate and many distinct orders of the same
+segments. Vary the recommended title and give one decoy a slightly longer
+runtime. Require zero automatic picks, stable playlist IDs, explicit
+selection and a working cancel path. A lone title plus exact duplicates
+should still qualify. Check that no disc code runs in either case.
 
 ## #199 · Blu-ray picture subtitles (PGS)
 
