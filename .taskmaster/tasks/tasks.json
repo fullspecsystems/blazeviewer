@@ -1871,6 +1871,18 @@
         "testStrategy": "Test timed replacement and clearing, multiple objects, palette and alpha changes, forced signs, paused seeks and stale tracks. Compare real captions at native size, 2× and reduced size on SDR and HDR. Measure SMB reads and peak memory.",
         "subtasks": [],
         "updatedAt": "2026-12-19T16:17:22.903Z"
+      },
+      {
+        "id": 200,
+        "title": "Overlays stay readable over HDR content",
+        "description": "Translucent overlays (egui panels, the info line, toasts, the pie, subtitles) all but vanished over bright HDR video and photos, and on an SDR display showing an HDR picture their white went gray.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "DONE on Windows 2026-12-19 (Ember). Cause: every overlay blended into the fp16 intermediate before the present pass. On an HDR surface the overlays sit at SDR white and their dark backgrounds pass about 40-60% of the picture, so a highlight above about twice SDR white came through brighter than the overlay's own text (owner's display: the Details panel over HLG magenta at 2.17x SDR white read 1.26x, text 1.0x; the info line over yellow 1.50x). On an SDR surface the HDR tone map then ran over the overlays and put their white at 0.52 linear (sRGB 191). Fix (blaze-render gpu.rs): the overlays draw into a UI layer (UI_FORMAT = Rgba8UnormSrgb, premultiplied linear in units of SDR white, cleared each frame, allocated the first time an overlay shows and rebuilt on resize). The present pass composites it: on HDR it holds the picture under an overlay to SDR white along its brightest channel (hue kept, ramped in over the first quarter of coverage), then u*white + picture*(1-a); on SDR it composites after the tone map. With no overlay the present binds a 1x1 transparent stand-in. The live frame and the tests share draw_ui_and_present. Cost: one 4-byte-per-pixel target while any overlay is up; per-frame memory traffic with the egui layer up should be about the same as before (estimated, not measured), since the composite moved from the fp16 intermediate to the 8-bit layer.",
+        "testStrategy": "blaze-render ui_over_backdrop probes through the real pipelines for the HUD, subtitle and egui layers: a_panel_over_an_hdr_highlight_looks_as_it_does_over_sdr_white, a_saturated_highlight_under_a_panel_keeps_its_hue and overlays_keep_their_white_on_an_sdr_display_showing_hdr failed before the fix; the_picture_beside_an_overlay_keeps_its_highlights guards the uncovered picture. Live: WGC capture of old and new release builds on the physical HDR display with hlg_hevc.mkv, the info line and the Help panel, plus resize and playback. OWED: the Mac overlay layers through the same present pass (EDR white 1.0); an SDR Windows display (only the headless test covers it); Linux.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T17:38:26.000Z"
       }
     ],
     "metadata": {

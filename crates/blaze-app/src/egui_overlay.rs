@@ -9,11 +9,12 @@
 //!
 //! Unlike the dialog window ([`crate::dialog`]) — which owns its own wgpu
 //! device/surface — this overlay **shares the main renderer's device/queue** and draws
-//! into an offscreen `Rgba8UnormSrgb` texture. `blaze-render` composites that texture into
-//! the fp16 scRGB intermediate (premultiplied, before the tone-map pass) via
-//! [`Renderer::set_egui_overlay`](blaze_render::Renderer::set_egui_overlay), so the panels
-//! are color-correct on both the SDR and HDR output paths and cost nothing per nav frame
-//! (the texture is retained; egui only re-renders on a real change).
+//! into an offscreen `Rgba8UnormSrgb` texture. `blaze-render` draws that texture into its
+//! UI layer above the CPU overlays, and the present pass composites the layer over the
+//! picture ([`Renderer::set_egui_overlay`](blaze_render::Renderer::set_egui_overlay)): at
+//! SDR white on an HDR surface, with the picture under it held to SDR white, and after the
+//! tone map on an SDR one. So the panels read the same over any content and cost nothing
+//! per nav frame (the texture is retained; egui only re-renders on a real change).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +25,7 @@ use winit::window::Window;
 /// The offscreen texture format egui renders into. sRGB-aware, so `egui-wgpu` uses its
 /// linear-framebuffer path (premultiplied **linear** output, stored sRGB); `blaze-render`'s
 /// egui pass then samples it through this same sRGB format — one decode, no double
-/// conversion — and composites premultiplied into the linear intermediate.
+/// conversion — and composites premultiplied into its linear UI layer.
 const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// egui state + renderer for the main window's rich-panel overlay. Holds the shared

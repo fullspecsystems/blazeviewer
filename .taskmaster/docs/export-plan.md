@@ -1313,6 +1313,59 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-19 · #200 overlays stay readable over HDR content
+
+**The bug.** The owner saw the info line and panels go faint over `hlg_hevc.mkv`. A capture of
+the window's real values confirmed it on screen, not just in Snipping Tool: overlays sit at SDR
+white and their dark backgrounds pass about 40–60% of the picture, so a highlight above about
+twice SDR white came through brighter than the overlay's own text. Over HLG magenta (2.17× SDR
+white) the Details panel read 1.26×, its text 1.0×; the info line over yellow read 1.50×. The
+same cause had a second face on SDR displays: the overlays were composited before the present
+pass, so the HDR tone map put their white at 0.52 linear (sRGB 191) whenever an HDR picture was
+shown. Snipping Tool's own HDR-to-SDR conversion is a separate thing and can't be trusted for
+brightness; the capture tool reads the real values.
+
+**Fix (blaze-render `gpu.rs`).** Every overlay (CPU layers, subtitle block, egui) now draws into a
+UI layer (`UI_FORMAT`, `Rgba8UnormSrgb`, premultiplied linear in units of SDR white, cleared each
+frame) instead of the fp16 intermediate. `fs_present` composites it. On HDR, the picture under
+an overlay is held to SDR white along its brightest channel, keeping its hue, ramped in over the
+first quarter of coverage so edges don't step; then `ui × white + picture × (1 − a)`. Outside
+overlays the roll-off is unchanged. On SDR the overlay goes on after the tone map. With no overlay
+the present binds a 1×1 transparent stand-in, so there's no full-size read. The layer is allocated
+the first time an overlay shows and is rebuilt on resize. The overlay shaders no longer scale by
+SDR white (`UI_SCALE` = 1). The live frame and the tests share `draw_ui_and_present`.
+**Cost:** one 4-byte-per-pixel target while an overlay is up (66 MB at 7680×2160, 15 MB at
+2560×1440). Per-frame memory traffic with the egui layer up should be about the same as before
+(estimated, not measured), because its composite moved from the fp16 intermediate to the 8-bit
+layer.
+
+**Tests first.** New `ui_over_backdrop` probes run the HUD, subtitle and egui pipelines through
+`draw_ui_and_present` onto HDR and SDR targets.
+`a_panel_over_an_hdr_highlight_looks_as_it_does_over_sdr_white` (0.91× against 0.42×),
+`a_saturated_highlight_under_a_panel_keeps_its_hue` and
+`overlays_keep_their_white_on_an_sdr_display_showing_hdr` (text 0.749) failed before the fix;
+`the_picture_beside_an_overlay_keeps_its_highlights` guards the uncovered picture. The subtitle
+blend tests now go through the same probe. blaze-render 91 pass, workspace Clippy and fmt clean.
+
+**Verified on Gremlin x64, physical HDR display** (white 4.95, headroom 2.53), release builds
+before and after, same window, `hlg_hevc.mkv`. Info line over yellow: background 1.50× → 0.36×,
+text 0.81× (its colour) over yellow and blue alike. egui Help panel over yellow, green and
+magenta: 1.36–1.52× → 0.31×, text 0.81×; magenta keeps its hue under the panel (blue/red 0.70
+against 0.68); bars outside unchanged (2.17×). Two resizes with the panel open, then playback
+on the GPU planar path: the layer tracks the size and the panel and playback bar stay legible.
+
+**Cross-platform debt (Mac).** `blaze-render` is shared, so any Mac overlay drawn through the
+renderer (toasts, info line, the subtitle block on the Session route) now composites in the
+present pass with EDR white 1.0. The type-check from Windows (`cargo clippy -p blaze-render
+--target aarch64-apple-darwin`) passes; nothing ran on Metal. Please run the blaze-render tests
+on the Mac (the new probes and goldens) and look at a toast or subtitle over a bright HDR clip.
+The native SwiftUI panels and controls are drawn by AppKit, not here, and may have the same
+problem over EDR highlights: worth a look over `hlg_hevc.mkv`. Linux: same code as Windows.
+
+**Not verified.** An SDR Windows display (only the headless test covers it), Windows ARM64,
+GPUs other than NVIDIA, any Mac or Linux run. Noticed and left alone: the Help panel's title
+row draws under the toolbar in both builds.
+
 ### Rowan · 2026-12-19 · Mac and Linux checks after Ember's `593aeba7`
 
 The new colour cards found two bugs that grey patches missed.

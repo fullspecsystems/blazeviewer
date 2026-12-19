@@ -476,8 +476,8 @@ pub trait Renderer {
     fn queue(&self) -> &wgpu::Queue;
     /// Set or clear the **egui rich-panel overlay** (Inspector / Help / folder tree on
     /// the winit shell): a full-window offscreen texture the shell rendered the panels
-    /// into with `egui-wgpu`, composited premultiplied over the photo (task #54 Phase
-    /// 4). The texture must be `Rgba8UnormSrgb` (premultiplied), sized to the surface.
+    /// into with `egui-wgpu`, composited premultiplied over the photo with the other
+    /// overlays (task #54 Phase 4). The texture must be `Rgba8UnormSrgb` (premultiplied), sized to the surface.
     /// Retained — the shell re-hands it only on (re)allocation/resize and re-renders
     /// egui *into* the same texture on a panel change, so a nav frame costs nothing
     /// extra. `None` hides it. Unlike the CPU overlays this takes an already-uploaded

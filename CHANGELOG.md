@@ -40,6 +40,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Panels, the info bar, toasts and subtitles stay readable over bright HDR video and
+  photos. Bright highlights no longer show through their backgrounds brighter than
+  their text. On an SDR display showing an HDR picture, their text is no longer gray.
 - On Mac, changes in room lighting could freeze video and audio for several
   seconds when multiple displays adjusted at once.
 - Video controls stay visible while you hover over them, drag the seek bar

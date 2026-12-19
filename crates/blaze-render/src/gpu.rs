@@ -25,6 +25,18 @@ pub const LETTERBOX: [u8; 4] = [10, 10, 12, 255];
 /// later) turns it into final pixels.
 pub(crate) const INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// The overlay layer every piece of UI draws into (the CPU overlays, the subtitle block,
+/// the egui panels): premultiplied linear in units of SDR white, stored sRGB like egui's
+/// own target, cleared each frame. The present pass composites it over the picture, so
+/// the picture under an overlay can be held to SDR white and an SDR tone map never
+/// touches the UI.
+pub(crate) const UI_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The colour uniform's output scale for overlay bitmaps. The overlay shaders ignore it,
+/// because the UI layer is in units of SDR white and the present pass lifts it to the
+/// surface's; 1.0 keeps the uniform truthful.
+const UI_SCALE: f32 = 1.0;
+
 /// Scene pass: photo texel → scene-linear scRGB, written to the fp16 intermediate.
 /// `mode` (cx.p1.w): 0 = sRGB-encoded (linearize sRGB, identity primaries),
 /// 1 = profiled (linearize the TRC, apply the source→BT.709 matrix), 2 = already
@@ -208,6 +220,16 @@ fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> VsOut {
 @group(0) @binding(1) var samp: sampler;
 struct Present { params: vec4<f32> };   // x = peak (SDR white pt), y = roll-off headroom (0 = straight), z = hdr flag, w = SDR white on the surface
 @group(0) @binding(2) var<uniform> pr: Present;
+// The overlay layer: premultiplied linear, in units of SDR white (transparent when no
+// overlay is shown).
+@group(0) @binding(3) var ui: texture_2d<f32>;
+
+// How much of the picture under an overlay is held to SDR white: all of it once the
+// overlay covers a quarter of the pixel, ramping up from nothing across its antialiased
+// edge so a panel's border or a glyph's edge doesn't step.
+fn ui_cover(a: f32) -> f32 {
+    return clamp(a * 4.0, 0.0, 1.0);
+}
 
 fn srgb_oetf(c: f32) -> f32 {
     let x = clamp(c, 0.0, 1.0);
@@ -241,6 +263,7 @@ fn rolloff(v: f32, headroom: f32) -> f32 {
 @fragment
 fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
     let s = textureSample(tex, samp, in.uv);
+    let u = textureSample(ui, samp, in.uv);
     if (pr.params.z > 0.5) {
         // HDR/wide-gamut surface: the intermediate is already final scene-linear, SDR
         // white at `w` (scRGB on Windows: SDR white / 80 nits; 1.0 on macOS EDR). Above
@@ -249,13 +272,23 @@ fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
         // (negative) values intact. Headroom 0 passes straight through.
         // The roll-off follows the brightest channel and scales all three with it, so a
         // bright saturated highlight keeps its hue (per channel, it drifted toward white).
+        // Under an overlay the picture is held to SDR white the same way, along its
+        // brightest channel: the overlay's translucent background then dims it exactly as
+        // it dims SDR content, where a highlight above SDR white would outshine the
+        // overlay's own text. The overlay itself sits at SDR white.
         let hr = pr.params.y;
         let w = max(pr.params.w, 1.0);
         let m = max(s.r, max(s.g, s.b)) / w;
-        if (hr > 0.0 && m > 1.0) {
-            return vec4<f32>(s.rgb * (rolloff(m, hr) / m), 1.0);
+        var c = s.rgb;
+        if (m > 1.0) {
+            var t = m;
+            if (hr > 0.0) {
+                t = rolloff(m, hr);
+            }
+            t = mix(t, 1.0, ui_cover(u.a));
+            c = s.rgb * (t / m);
         }
-        return vec4<f32>(s.rgb, 1.0);
+        return vec4<f32>(u.rgb * w + c * (1.0 - u.a), 1.0);
     }
     let lw = pr.params.x;
     var t = s.rgb;
@@ -268,16 +301,19 @@ fn fs_present(in: VsOut) -> @location(0) vec4<f32> {
             t = g * (reinhard(gm, lw) / gm);
         }
     }
-    let o = vec3<f32>(srgb_oetf(t.r), srgb_oetf(t.g), srgb_oetf(t.b));
+    // The overlay goes on after the tone map, which would otherwise dim its white to about
+    // half, over the picture as the display shows it (clipped to display white).
+    let l = u.rgb + clamp(t, vec3<f32>(0.0), vec3<f32>(1.0)) * (1.0 - u.a);
+    let o = vec3<f32>(srgb_oetf(l.r), srgb_oetf(l.g), srgb_oetf(l.b));
     return vec4<f32>(o, 1.0);
 }
 "#;
 
-/// Overlay pass: an sRGB UI bitmap (info panel / help) composited into the
-/// scene-linear intermediate (before present), so it works for both the SDR and
-/// HDR output paths uniformly. The bitmap is sRGB-encoded, so it is linearized
-/// here; the present pass re-encodes (SDR) or scales it to SDR white (HDR). Uses
-/// the scene bind-group layout (the color uniform at binding 2 is unused here).
+/// Overlay pass: an sRGB UI bitmap (toast, info line, panels, pie, subtitle block)
+/// drawn into the UI layer ([`UI_FORMAT`]) in linear light, in units of SDR white. The
+/// present pass composites the layer over the picture: lifted to SDR white on an HDR
+/// surface, encoded after the tone map on an SDR one. Uses the scene bind-group layout
+/// (the color uniform at binding 2 is unused here).
 const OVERLAY_WGSL: &str = r#"
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -311,9 +347,7 @@ fn srgb_to_linear(x: f32) -> f32 {
 fn fs_overlay(in: VsOut) -> @location(0) vec4<f32> {
     let s = textureSample(tex, samp, in.uv);
     let lin = vec3<f32>(srgb_to_linear(s.r), srgb_to_linear(s.g), srgb_to_linear(s.b));
-    // Same output scale as the scene, so UI sits at the SDR white level on an HDR
-    // surface (and is unchanged on the SDR path).
-    return vec4<f32>(lin * cx.scale.x, s.a);
+    return vec4<f32>(lin, s.a);
 }
 "#;
 
@@ -321,12 +355,10 @@ fn fs_overlay(in: VsOut) -> @location(0) vec4<f32> {
 /// tree) into an offscreen **`Rgba8UnormSrgb`** texture with `egui-wgpu`, which
 /// composites them in linear light with *premultiplied* alpha and stores sRGB. We
 /// sample that texture through an sRGB view (so the sampler decodes back to
-/// premultiplied **linear**) with a bufferless fullscreen triangle, lift it to the
-/// SDR-white level (`cx.scale.x`, matching the CPU overlays on an HDR surface), and
-/// blend it into the fp16 intermediate with a *premultiplied* blend state — so no
-/// double sRGB conversion happens and the panels sit at the right brightness on both
-/// SDR and HDR output paths. Reuses the scene bind-group layout (only `scale.x` of
-/// the color uniform is read).
+/// premultiplied **linear**) with a bufferless fullscreen triangle and blend it into the
+/// UI layer with a *premultiplied* blend state, above the CPU overlays, so no double
+/// sRGB conversion happens. The present pass lifts the layer to SDR white. Reuses the
+/// scene bind-group layout (the color uniform is unused).
 const EGUI_WGSL: &str = r#"
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -352,10 +384,9 @@ struct ColorXf {
 
 @fragment
 fn fs_egui(in: VsOut) -> @location(0) vec4<f32> {
-    // The sRGB view decodes the store back to premultiplied linear; keep the alpha
-    // straight for the premultiplied-over blend. Scale only the (premultiplied) RGB.
-    let s = textureSample(tex, samp, in.uv);
-    return vec4<f32>(s.rgb * cx.scale.x, s.a);
+    // The sRGB view decodes the store back to premultiplied linear, which the
+    // premultiplied-over blend takes as it is.
+    return textureSample(tex, samp, in.uv);
 }
 "#;
 
@@ -747,6 +778,12 @@ fn tex_sampler_uniform_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGrou
 /// NV12 (`R8Unorm`/`Rg8Unorm`) and P010 (`R16Unorm`/`Rg16Unorm`) are
 /// filterable-float, so one layout serves both.
 fn planar_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    two_texture_bgl(device, "planar-bgl")
+}
+
+/// Texture + sampler + uniform at 0–2 and a second filterable texture at 3: the planar
+/// scene layout, and the present layout (the intermediate at 0, the UI layer at 3).
+fn two_texture_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
     let texture = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -758,7 +795,7 @@ fn planar_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         count: None,
     };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("planar-bgl"),
+        label: Some(label),
         entries: &[
             texture(0),
             wgpu::BindGroupLayoutEntry {
@@ -792,21 +829,22 @@ struct Pipelines {
     scene_planar: wgpu::RenderPipeline,
     /// Tone-map: fullscreen intermediate → SDR `surface_format`.
     tonemap: wgpu::RenderPipeline,
-    /// Overlay: sRGB UI bitmap → surface, alpha-blended on top.
+    /// Overlay: sRGB UI bitmap → the UI layer, alpha-blended on top.
     overlay: wgpu::RenderPipeline,
     /// Subtitle overlay: the same shader and quad as `overlay`, but blended
     /// **premultiplied** — `blaze_hud::subtitle` emits premultiplied RGBA (its own tests
     /// enforce it), and running that through `overlay`'s straight `ALPHA_BLENDING` would
     /// multiply by alpha a second time, sucking the life out of every antialiased edge.
     subtitle: wgpu::RenderPipeline,
-    /// egui rich-panel overlay: an offscreen premultiplied-sRGB texture → the fp16
-    /// intermediate, premultiplied-blended (bufferless fullscreen).
+    /// egui rich-panel overlay: an offscreen premultiplied-sRGB texture → the UI
+    /// layer, premultiplied-blended (bufferless fullscreen).
     egui: wgpu::RenderPipeline,
     /// Layout for the image (and overlay) bind groups: tex + sampler + color uniform.
     scene_bgl: wgpu::BindGroupLayout,
     /// Layout for the planar bind group: Y tex + sampler + color uniform + UV tex.
     planar_bgl: wgpu::BindGroupLayout,
-    /// Layout for the tone-map bind group: intermediate tex + sampler + peak uniform.
+    /// Layout for the present bind group: intermediate tex + sampler + present uniform +
+    /// the UI layer.
     tonemap_bgl: wgpu::BindGroupLayout,
 }
 
@@ -1243,7 +1281,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
     });
 
     let scene_bgl = tex_sampler_uniform_bgl(device, "img-bgl");
-    let tonemap_bgl = tex_sampler_uniform_bgl(device, "tonemap-bgl");
+    let tonemap_bgl = two_texture_bgl(device, "tonemap-bgl");
 
     let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("blaze-scene-layout"),
@@ -1316,8 +1354,9 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
         cache: None,
     });
 
-    // Overlay → the fp16 intermediate (alpha-blended in linear), so one present
-    // pass serves both SDR and HDR. Reuses the scene bind-group layout.
+    // Overlay → the UI layer (alpha-blended in linear; straight alpha over a cleared
+    // layer leaves it premultiplied), which the present pass composites for both SDR
+    // and HDR. Reuses the scene bind-group layout.
     let overlay = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("blaze-overlay-pipeline"),
         layout: Some(&scene_layout),
@@ -1332,7 +1371,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
             entry_point: "fs_overlay",
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: INTERMEDIATE_FORMAT,
+                format: UI_FORMAT,
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -1344,7 +1383,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
         cache: None,
     });
 
-    // Subtitles → the fp16 intermediate. Identical to `overlay` in every respect but the
+    // Subtitles → the UI layer. Identical to `overlay` in every respect but the
     // blend: the rasterized cue block is **premultiplied** (`blaze_hud::subtitle`), so it
     // composites premultiplied-over (src One) like the egui layer below, not with the
     // straight `ALPHA_BLENDING` the other CPU overlays are authored for. Same shader, same
@@ -1363,7 +1402,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
             entry_point: "fs_overlay",
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: INTERMEDIATE_FORMAT,
+                format: UI_FORMAT,
                 blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -1375,7 +1414,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
         cache: None,
     });
 
-    // egui rich panels → the fp16 intermediate. Bufferless fullscreen triangle; the
+    // egui rich panels → the UI layer. Bufferless fullscreen triangle; the
     // egui texture is premultiplied (linear after the sRGB-view decode), so the blend
     // is premultiplied-over (src One), not the straight `ALPHA_BLENDING` the CPU
     // overlays use. Reuses the scene bind-group layout.
@@ -1393,7 +1432,7 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
             entry_point: "fs_egui",
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: INTERMEDIATE_FORMAT,
+                format: UI_FORMAT,
                 blend: Some(wgpu::BlendState {
                     color: wgpu::BlendComponent {
                         src_factor: wgpu::BlendFactor::One,
@@ -1488,8 +1527,9 @@ fn letterbox_linear(rgb: [u8; 3]) -> wgpu::Color {
     }
 }
 
-/// Create the fp16 scRGB-linear intermediate render target sized to the surface,
-/// plus the tone-map bind group that samples it. Rebuilt on resize.
+/// The fp16 intermediate at the surface size, and the present bind group for a frame with
+/// no overlay: its UI binding is a 1×1 transparent stand-in, so the present pass reads no
+/// full-size layer when nothing is drawn over the picture.
 fn make_intermediate(
     device: &wgpu::Device,
     tonemap_bgl: &wgpu::BindGroupLayout,
@@ -1511,19 +1551,77 @@ fn make_intermediate(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    // wgpu zero-fills a new texture: transparent.
+    let none = ui_texture(device, 1, 1, "ui-none");
+    let bind_group = present_bind_group(device, tonemap_bgl, peak_buf, &tex, &none);
+    (tex, bind_group)
+}
+
+/// The UI layer at `intermediate`'s size and the present bind group that composites it,
+/// built the first time an overlay is shown (4 bytes a pixel) and kept at the surface size.
+struct UiTarget {
+    view: wgpu::TextureView,
+    present: wgpu::BindGroup,
+}
+
+fn make_ui_target(
+    device: &wgpu::Device,
+    tonemap_bgl: &wgpu::BindGroupLayout,
+    peak_buf: &wgpu::Buffer,
+    intermediate: &wgpu::Texture,
+) -> UiTarget {
+    let tex = ui_texture(
+        device,
+        intermediate.width(),
+        intermediate.height(),
+        "ui-layer",
+    );
+    UiTarget {
+        view: tex.create_view(&wgpu::TextureViewDescriptor::default()),
+        present: present_bind_group(device, tonemap_bgl, peak_buf, intermediate, &tex),
+    }
+}
+
+fn ui_texture(device: &wgpu::Device, width: u32, height: u32, label: &str) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: UI_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+/// The present pass's bind group: the intermediate, a sampler, the present uniform and the
+/// UI layer (sampled through its sRGB format, so it decodes to premultiplied linear).
+fn present_bind_group(
+    device: &wgpu::Device,
+    tonemap_bgl: &wgpu::BindGroupLayout,
+    peak_buf: &wgpu::Buffer,
+    intermediate: &wgpu::Texture,
+    ui: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let scene = intermediate.create_view(&wgpu::TextureViewDescriptor::default());
+    let ui = ui.create_view(&wgpu::TextureViewDescriptor::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("tonemap-bg"),
         layout: tonemap_bgl,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
+                resource: wgpu::BindingResource::TextureView(&scene),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
@@ -1533,9 +1631,12 @@ fn make_intermediate(
                 binding: 2,
                 resource: peak_buf.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&ui),
+            },
         ],
-    });
-    (tex, bind_group)
+    })
 }
 
 /// The four corners of an overlay panel quad: `panel_w`×`panel_h` pixels, placed
@@ -2402,6 +2503,119 @@ fn draw_tonemap(
     rp.draw(0..3, 0..1);
 }
 
+/// The egui layer's bind group over the shell's offscreen texture. Sampled through the
+/// texture's own (sRGB) format, so the sampler decodes the store back to premultiplied
+/// linear and `fs_egui` composites it straight. Only `scale.x` of the uniform is read.
+fn egui_bind_group(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    tex: &wgpu::Texture,
+    scale: f32,
+) -> wgpu::BindGroup {
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let color_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("egui-color-uniform"),
+        contents: bytemuck::bytes_of(&ColorUniform::new(&ColorTransform::srgb(), 0.0, scale)),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("egui-bg"),
+        layout: bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: color_buf.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+/// One overlay layer's draw: an indexed quad (the CPU overlays and the subtitle block), or
+/// with `vbuf: None` the bufferless fullscreen triangle (the egui rich panels).
+struct UiDraw<'a> {
+    pipeline: &'a wgpu::RenderPipeline,
+    bind_group: &'a wgpu::BindGroup,
+    vbuf: Option<&'a wgpu::Buffer>,
+}
+
+impl<'a> UiDraw<'a> {
+    /// A CPU overlay layer's quad through `pipeline`.
+    fn quad(pipeline: &'a wgpu::RenderPipeline, layer: &'a OverlayDraw) -> Self {
+        Self {
+            pipeline,
+            bind_group: &layer.bind_group,
+            vbuf: Some(&layer.vbuf),
+        }
+    }
+}
+
+/// Draw the overlay `layers` (bottom to top; `None` = not shown) into the UI layer, then
+/// present: `present_bare` when no layer is shown, else `ui`'s bind group, which composites
+/// the layer over the picture. The live frame and the overlay tests both come through
+/// here, so the tests see exactly what reaches the screen.
+fn draw_ui_and_present(
+    encoder: &mut wgpu::CommandEncoder,
+    surface: &wgpu::TextureView,
+    ibuf: &wgpu::Buffer,
+    layers: &[Option<UiDraw<'_>>],
+    tonemap: &wgpu::RenderPipeline,
+    present_bare: &wgpu::BindGroup,
+    ui: Option<&UiTarget>,
+) {
+    let shown = layers.iter().any(Option::is_some);
+    debug_assert!(
+        !shown || ui.is_some(),
+        "an overlay is shown with no UI layer"
+    );
+    let present = match ui.filter(|_| shown) {
+        Some(ui) => {
+            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ui-layer"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &ui.view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            for layer in layers.iter().flatten() {
+                rp.set_pipeline(layer.pipeline);
+                rp.set_bind_group(0, layer.bind_group, &[]);
+                match layer.vbuf {
+                    Some(vbuf) => {
+                        rp.set_vertex_buffer(0, vbuf.slice(..));
+                        rp.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                        rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
+                    }
+                    None => rp.draw(0..3, 0..1),
+                }
+            }
+            &ui.present
+        }
+        None => present_bare,
+    };
+    draw_tonemap(encoder, surface, tonemap, present);
+}
+
 fn instance() -> wgpu::Instance {
     wgpu::Instance::new(wgpu::InstanceDescriptor {
         // `PRIMARY` = the per-OS primary backend: DX12 on Windows, Metal on macOS,
@@ -2709,7 +2923,7 @@ pub struct WgpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    /// Scene → fp16 intermediate, tone-map → surface, overlay → surface.
+    /// Scene → fp16 intermediate, overlays → the UI layer, present both → surface.
     scene_pipeline: wgpu::RenderPipeline,
     tonemap_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
@@ -2734,6 +2948,9 @@ pub struct WgpuRenderer {
     /// group the tone-map pass samples it through. Both rebuilt on resize.
     intermediate: wgpu::Texture,
     tonemap_bind_group: wgpu::BindGroup,
+    /// The UI layer and the present bind group that composites it: `None` until an
+    /// overlay is first shown, then rebuilt with the intermediate on resize.
+    ui_target: Option<UiTarget>,
     /// Present uniform (displayed image's peak + HDR-surface flag).
     peak_buf: wgpu::Buffer,
     /// True when the surface is fp16 scRGB (HDR/wide-gamut display).
@@ -3124,6 +3341,7 @@ impl WgpuRenderer {
             detail_vbuf,
             intermediate,
             tonemap_bind_group,
+            ui_target: None,
             peak_buf,
             hdr_surface: want_fp16,
             hdr_on: disp.hdr_on,
@@ -3209,6 +3427,19 @@ impl WgpuRenderer {
             (true, true) => self.hdr_scale,
             (false, _) => 1.0,
         }
+    }
+
+    /// Whether any overlay layer is shown, so the frame needs the UI layer.
+    fn has_ui_layer(&self) -> bool {
+        self.subtitle.is_some()
+            || self.overlay.is_some()
+            || self.info_line.is_some()
+            || self.tree.is_some()
+            || self.toast.is_some()
+            || self.pie.is_some()
+            || self.chip.is_some()
+            || self.message.is_some()
+            || self.egui.is_some()
     }
 
     /// SDR white in surface units, which the present pass's roll-off measures from.
@@ -3328,7 +3559,7 @@ impl Renderer for WgpuRenderer {
     fn set_toast(&mut self, panel: Option<(&[u8], u32, u32)>, bottom_margin: u32) {
         self.toast = match panel {
             Some((rgba, w, h)) => {
-                let scale = self.scene_scale(false);
+                let scale = UI_SCALE;
                 let bind_group = upload_image(
                     &self.device,
                     &self.queue,
@@ -3375,7 +3606,7 @@ impl Renderer for WgpuRenderer {
     fn set_pie(&mut self, panel: Option<(&[u8], u32, u32)>, margin: u32) {
         self.pie = match panel {
             Some((rgba, w, h)) => {
-                let scale = self.scene_scale(false);
+                let scale = UI_SCALE;
                 let bind_group = upload_image(
                     &self.device,
                     &self.queue,
@@ -3424,48 +3655,8 @@ impl Renderer for WgpuRenderer {
     }
 
     fn set_egui_overlay(&mut self, texture: Option<&wgpu::Texture>) {
-        self.egui = texture.map(|tex| {
-            // Sample through the texture's own (sRGB) format so the sampler decodes the
-            // store back to premultiplied linear; `fs_egui` then composites it straight.
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            });
-            // Only `scale.x` is read by `fs_egui` — the SDR-white lift on an HDR surface
-            // (1.0 on SDR), matching the CPU overlay layers.
-            let color_buf = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("egui-color-uniform"),
-                    contents: bytemuck::bytes_of(&ColorUniform::new(
-                        &ColorTransform::srgb(),
-                        0.0,
-                        self.scene_scale(false),
-                    )),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("egui-bg"),
-                layout: &self.bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: color_buf.as_entire_binding(),
-                    },
-                ],
-            })
-        });
+        let scale = UI_SCALE;
+        self.egui = texture.map(|tex| egui_bind_group(&self.device, &self.bgl, tex, scale));
     }
 
     fn set_edr_headroom(&mut self, headroom: f32) {
@@ -3561,6 +3752,14 @@ impl Renderer for WgpuRenderer {
         );
         self.intermediate = intermediate;
         self.tonemap_bind_group = tonemap_bind_group;
+        if self.ui_target.is_some() {
+            self.ui_target = Some(make_ui_target(
+                &self.device,
+                &self.tonemap_bgl,
+                &self.peak_buf,
+                &self.intermediate,
+            ));
+        }
         // Re-place the quad for the new viewport.
         self.queue.write_buffer(
             &self.vbuf,
@@ -3815,9 +4014,9 @@ impl Renderer for WgpuRenderer {
     ) {
         self.overlay = match panel {
             Some((rgba, w, h)) => {
-                // Overlays (Inspector / help) are sRGB UI bitmaps, composited into
-                // the linear intermediate; scaled to SDR white on an HDR surface.
-                let scale = self.scene_scale(false);
+                // Overlays (Inspector / help) are sRGB UI bitmaps, drawn into the UI
+                // layer that the present pass composites over the picture.
+                let scale = UI_SCALE;
                 let bind_group = upload_image(
                     &self.device,
                     &self.queue,
@@ -3860,7 +4059,7 @@ impl Renderer for WgpuRenderer {
 
     /// Set or clear the basic info line — its own bottom-anchored layer (`align`:
     /// left / center / right), so it coexists with the rich-panel `overlay` slot.
-    /// Drawn like the info panel: an sRGB UI bitmap composited into the intermediate.
+    /// Drawn like the info panel: an sRGB UI bitmap in the UI layer.
     fn set_info_line(
         &mut self,
         panel: Option<(&[u8], u32, u32)>,
@@ -3869,7 +4068,7 @@ impl Renderer for WgpuRenderer {
     ) {
         self.info_line = match panel {
             Some((rgba, w, h)) => {
-                let scale = self.scene_scale(false);
+                let scale = UI_SCALE;
                 let bind_group = upload_image(
                     &self.device,
                     &self.queue,
@@ -3915,7 +4114,7 @@ impl Renderer for WgpuRenderer {
     fn set_tree(&mut self, panel: Option<(&[u8], u32, u32)>, margin: u32) {
         self.tree = match panel {
             Some((rgba, w, h)) => {
-                let scale = self.scene_scale(false);
+                let scale = UI_SCALE;
                 let bind_group = upload_image(
                     &self.device,
                     &self.queue,
@@ -3962,7 +4161,7 @@ impl Renderer for WgpuRenderer {
     fn set_subtitle_overlay(&mut self, panel: Option<(&[u8], u32, u32)>, x: f32, y: f32) {
         self.subtitle = match panel {
             Some((rgba, w, h)) => {
-                let scale = self.scene_scale(false);
+                let scale = UI_SCALE;
                 let bind_group = upload_image(
                     &self.device,
                     &self.queue,
@@ -4614,222 +4813,50 @@ impl Renderer for WgpuRenderer {
                 ),
             }
         }
-        // Pass 1b: the subtitle cue block — **first** of the overlays, so every piece of
-        // chrome composites above it. A subtitle belongs to the picture; a toast is the app
-        // talking over it, and the toast that says "Subtitles: English" appears in the same
-        // bottom-center strip as the cue it is talking about. Its own premultiplied blend
-        // (see `Pipelines::subtitle`).
-        if let Some(s) = &self.subtitle {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("subtitle"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.subtitle_pipeline);
-            rp.set_bind_group(0, &s.bind_group, &[]);
-            rp.set_vertex_buffer(0, s.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
+        // Passes 2 and 3: the overlay layers into the UI layer, then present the picture with
+        // the layer over it (SDR tone-map + encode, or the HDR roll-off; the picture under an
+        // overlay held to SDR white). Bottom to top: the subtitle cue block
+        // first, because a subtitle belongs to the picture and a toast is the app talking over
+        // it (the toast that says "Subtitles: English" sits in the same strip as the cue); then
+        // the info panel, the info line (its own bottom-anchored layer beside the panel), the
+        // folder tree, the toast, the loading pie, the scan chip, the empty-state message, and
+        // the egui rich panels last, above every CPU layer. A fixed array, so no allocation.
+        if self.ui_target.is_none() && self.has_ui_layer() {
+            self.ui_target = Some(make_ui_target(
+                &self.device,
+                &self.tonemap_bgl,
+                &self.peak_buf,
+                &self.intermediate,
+            ));
         }
-        // Pass 2: alpha-blend the info panel into the intermediate (in linear), so
-        // the single present pass below serves both the SDR and HDR output paths.
-        if let Some(ov) = &self.overlay {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("overlay"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &ov.bind_group, &[]);
-            rp.set_vertex_buffer(0, ov.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2a: the basic info line (bottom-right), its own layer so it sits
-        // alongside the rich panel (which lifts above it) rather than replacing it.
-        if let Some(l) = &self.info_line {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("info-line"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &l.bind_group, &[]);
-            rp.set_vertex_buffer(0, l.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2a′: the folder-tree panel (top-left corner), its own layer beside
-        // the info panel.
-        if let Some(t) = &self.tree {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("tree"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &t.bind_group, &[]);
-            rp.set_vertex_buffer(0, t.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2b: the transient status toast (bottom-center), composited on top of
-        // the photo and the info panel.
-        if let Some(t) = &self.toast {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("toast"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &t.bind_group, &[]);
-            rp.set_vertex_buffer(0, t.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2c: the top-right "loading" pie, composited above everything else so
-        // it stays visible while the next photo decodes.
-        if let Some(p) = &self.pie {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("pie"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &p.bind_group, &[]);
-            rp.set_vertex_buffer(0, p.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2c′: the top-right scan-count chip, just below the pie.
-        if let Some(c) = &self.chip {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("chip"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &c.bind_group, &[]);
-            rp.set_vertex_buffer(0, c.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2d: the centered empty-state message ("Press O to open…"), composited
-        // over the blank background.
-        if let Some(m) = &self.message {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("message"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.overlay_pipeline);
-            rp.set_bind_group(0, &m.bind_group, &[]);
-            rp.set_vertex_buffer(0, m.vbuf.slice(..));
-            rp.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
-        // Pass 2e: the egui rich-panel overlay (Inspector / Help / folder tree), drawn
-        // last so it sits above every CPU layer. The shell-owned offscreen texture is
-        // already premultiplied; the bufferless fullscreen triangle stretches it 1:1
-        // over the viewport and `fs_egui` composites it with premultiplied blend.
-        if let Some(bg) = &self.egui {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui-overlay"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &intermediate_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&self.egui_pipeline);
-            rp.set_bind_group(0, bg, &[]);
-            rp.draw(0..3, 0..1);
-        }
-        // Pass 3: present the intermediate onto the surface (SDR tone-map+encode, or
-        // HDR scRGB scale, per the present uniform).
-        draw_tonemap(
+        let hud = &self.overlay_pipeline;
+        let layers = [
+            self.subtitle.as_ref().map(|s| UiDraw {
+                pipeline: &self.subtitle_pipeline,
+                bind_group: &s.bind_group,
+                vbuf: Some(&s.vbuf),
+            }),
+            self.overlay.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.info_line.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.tree.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.toast.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.pie.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.chip.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.message.as_ref().map(|o| UiDraw::quad(hud, o)),
+            self.egui.as_ref().map(|bg| UiDraw {
+                pipeline: &self.egui_pipeline,
+                bind_group: bg,
+                vbuf: None,
+            }),
+        ];
+        draw_ui_and_present(
             &mut encoder,
             &view,
+            &self.ibuf,
+            &layers,
             &self.tonemap_pipeline,
             &self.tonemap_bind_group,
+            self.ui_target.as_ref(),
         );
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
@@ -6951,42 +6978,129 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         );
     }
 
-    /// Draw one premultiplied RGBA8 block over a black fp16 intermediate through the real
-    /// subtitle pipeline, and read back the linear result.
-    fn subtitle_over_black(src: [u8; 4]) -> [f32; 4] {
+    /// One overlay layer for [`ui_over_backdrop`]: a 2×2 bitmap stretched over the whole
+    /// target, drawn through the pipeline the live renderer uses for that kind of layer.
+    #[derive(Clone, Copy, Debug)]
+    enum ProbeLayer {
+        /// A CPU overlay (toast, info line, panels, pie): straight-alpha sRGB RGBA8.
+        Hud([[u8; 4]; 4]),
+        /// The subtitle block: premultiplied sRGB RGBA8 (`blaze_hud::subtitle`).
+        Subtitle([[u8; 4]; 4]),
+        /// The egui panels: premultiplied RGBA8 in the shell's `Rgba8UnormSrgb` texture.
+        Egui([[u8; 4]; 4]),
+    }
+
+    /// The surface [`ui_over_backdrop`] presents onto.
+    #[derive(Clone, Copy, Debug)]
+    enum ProbeSurface {
+        /// fp16 scRGB: `white` = SDR white in surface units, `headroom` = the roll-off target
+        /// in multiples of it (0 = straight through).
+        Hdr { white: f32, headroom: f32 },
+        /// SDR, tone-mapping a picture whose peak is `peak` times SDR white.
+        Sdr { peak: f32 },
+    }
+
+    /// Fill the scene with `backdrop` (linear, surface units: what a photo or a video frame
+    /// leaves in the intermediate), draw `layer` over it, present the frame the way the live
+    /// renderer does ([`draw_ui_and_present`]) and read back the four pixels: linear surface
+    /// values for `Hdr`, display-encoded 0..1 for `Sdr`.
+    fn ui_over_backdrop(
+        backdrop: [f32; 3],
+        layer: ProbeLayer,
+        surface: ProbeSurface,
+    ) -> [[f32; 4]; 4] {
         let _guard = crate::gpu_test_lock();
-        let (device, queue, _bgl) = test_device();
-        let pipelines = build_pipelines(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let mut upload = StagingUpload::new();
+        let (device, queue) = super::test_device();
         let (w, h) = (2u32, 2u32);
-        let pixels: Vec<u8> = src
-            .iter()
-            .copied()
-            .cycle()
-            .take((w * h * 4) as usize)
-            .collect();
-        let bind_group = upload_image(
-            &device,
-            &queue,
-            &pipelines.scene_bgl,
-            &mut upload,
-            &pixels,
-            w,
-            h,
-            &ColorTransform::srgb(),
-            false,
-            1.0,
-            None,
-        );
-        // The quad covers the whole 2×2 target, so every texel is the blend result.
+        let (format, uniform) = match surface {
+            ProbeSurface::Hdr { white, headroom } => (
+                wgpu::TextureFormat::Rgba16Float,
+                PresentUniform::new(1.0, true, headroom, white),
+            ),
+            ProbeSurface::Sdr { peak } => (
+                wgpu::TextureFormat::Rgba8Unorm,
+                PresentUniform::new(peak, false, 0.0, 1.0),
+            ),
+        };
+        let pipelines = build_pipelines(&device, format);
+        let peak_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("probe-present-uniform"),
+            contents: bytemuck::bytes_of(&uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let (intermediate, tonemap_bg) =
+            make_intermediate(&device, &pipelines.tonemap_bgl, &peak_buf, w, h);
+        let intermediate_view = intermediate.create_view(&wgpu::TextureViewDescriptor::default());
+        let ui = make_ui_target(&device, &pipelines.tonemap_bgl, &peak_buf, &intermediate);
+        let scale = UI_SCALE;
+        let mut upload = StagingUpload::new();
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("subtitle-test-vbuf"),
+            label: Some("probe-vbuf"),
             contents: bytemuck::cast_slice(&subtitle_quad_vertices(w, h, w, h, 0.0, 0.0)),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let ibuf = index_buffer(&device);
+        let quad_layer = |px: [[u8; 4]; 4], upload: &mut StagingUpload| {
+            upload_image(
+                &device,
+                &queue,
+                &pipelines.scene_bgl,
+                upload,
+                &px.concat(),
+                w,
+                h,
+                &ColorTransform::srgb(),
+                false,
+                scale,
+                None,
+            )
+        };
+        let mut _egui_tex = None;
+        let (pipeline, bind_group, layer_vbuf) = match layer {
+            ProbeLayer::Hud(px) => (&pipelines.overlay, quad_layer(px, &mut upload), Some(&vbuf)),
+            ProbeLayer::Subtitle(px) => (
+                &pipelines.subtitle,
+                quad_layer(px, &mut upload),
+                Some(&vbuf),
+            ),
+            ProbeLayer::Egui(px) => {
+                let size = wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                };
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("probe-egui"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: &tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &px.concat(),
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: Some(h),
+                    },
+                    size,
+                );
+                let bg = egui_bind_group(&device, &pipelines.scene_bgl, &tex, scale);
+                _egui_tex = Some(tex);
+                (&pipelines.egui, bg, None)
+            }
+        };
         let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("subtitle-test-target"),
+            label: Some("probe-surface"),
             size: wgpu::Extent3d {
                 width: w,
                 height: h,
@@ -6995,43 +7109,49 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: INTERMEDIATE_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        let padded = (w * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let bpp = if format == wgpu::TextureFormat::Rgba16Float {
+            8
+        } else {
+            4
+        };
+        let padded = (w * bpp).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("subtitle-test-readback"),
+            label: Some("probe-readback"),
             size: (padded * h) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            // Clear to opaque black, then composite the block over it — the same
-            // Load-and-blend the real pass does over the photo.
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("subtitle-test"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            rp.set_pipeline(&pipelines.subtitle);
-            rp.set_bind_group(0, &bind_group, &[]);
-            rp.set_vertex_buffer(0, vbuf.slice(..));
-            rp.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            rp.draw_indexed(0..INDICES.len() as u32, 0, 0..1);
-        }
+        clear_scene(
+            &mut encoder,
+            &intermediate_view,
+            wgpu::Color {
+                r: backdrop[0] as f64,
+                g: backdrop[1] as f64,
+                b: backdrop[2] as f64,
+                a: 1.0,
+            },
+        );
+        let layers = [Some(UiDraw {
+            pipeline,
+            bind_group: &bind_group,
+            vbuf: layer_vbuf,
+        })];
+        draw_ui_and_present(
+            &mut encoder,
+            &target_view,
+            &ibuf,
+            &layers,
+            &pipelines.tonemap,
+            &tonemap_bg,
+            Some(&ui),
+        );
         encoder.copy_texture_to_buffer(
             wgpu::ImageCopyTexture {
                 texture: &target,
@@ -7062,11 +7182,31 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         device.poll(wgpu::Maintain::Wait);
         rx.recv().expect("map channel").expect("map readback");
         let mapped = slice.get_mapped_range();
-        let ch = |o: usize| half::f16::from_le_bytes([mapped[o], mapped[o + 1]]).to_f32();
-        let out = [ch(0), ch(2), ch(4), ch(6)];
+        let mut out = [[0f32; 4]; 4];
+        for (i, px) in out.iter_mut().enumerate() {
+            let at = (i as u32 / w) * padded + (i as u32 % w) * bpp;
+            for (c, v) in px.iter_mut().enumerate() {
+                let o = (at + c as u32 * bpp / 4) as usize;
+                *v = if bpp == 8 {
+                    half::f16::from_le_bytes([mapped[o], mapped[o + 1]]).to_f32()
+                } else {
+                    mapped[o] as f32 / 255.0
+                };
+            }
+        }
         drop(mapped);
         readback.unmap();
         out
+    }
+
+    /// Draw one premultiplied RGBA8 block over black through the real subtitle pipeline,
+    /// and read back the linear result.
+    fn subtitle_over_black(src: [u8; 4]) -> [f32; 4] {
+        let surface = ProbeSurface::Hdr {
+            white: 1.0,
+            headroom: 0.0,
+        };
+        ui_over_backdrop([0.0; 3], ProbeLayer::Subtitle([src; 4]), surface)[0]
     }
 
     /// **The subtitle layer must blend premultiplied, and this is what proves it.**
@@ -7109,6 +7249,131 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             "opaque white must stay white, got {:.4}",
             got[0]
         );
+    }
+
+    /// SDR white in scRGB units and the roll-off headroom on the owner's HDR desktop
+    /// (2026-12-19), so the HDR probes run at real numbers.
+    const PROBE_HDR: ProbeSurface = ProbeSurface::Hdr {
+        white: 4.95,
+        headroom: 2.53,
+    };
+
+    /// A dark translucent panel, white text, a transparent pixel and the panel again, in
+    /// each kind of layer's own encoding: straight alpha for the CPU overlays (an sRGB 20
+    /// grey at 59%); premultiplied in sRGB space for the subtitle rasterizer; the
+    /// premultiplied linear colour, stored sRGB, for egui.
+    fn probe_layers() -> [ProbeLayer; 3] {
+        const CLEAR: [u8; 4] = [0; 4];
+        const WHITE: [u8; 4] = [255; 4];
+        let hud = [20, 20, 20, 150];
+        let subtitle = [12, 12, 12, 150];
+        let egui = [13, 13, 13, 150];
+        [
+            ProbeLayer::Hud([hud, WHITE, CLEAR, hud]),
+            ProbeLayer::Subtitle([subtitle, WHITE, CLEAR, subtitle]),
+            ProbeLayer::Egui([egui, WHITE, CLEAR, egui]),
+        ]
+    }
+
+    fn probe_hdr_white() -> (f32, f32) {
+        match PROBE_HDR {
+            ProbeSurface::Hdr { white, headroom } => (white, headroom),
+            ProbeSurface::Sdr { .. } => unreachable!(),
+        }
+    }
+
+    /// **A translucent overlay must look the same over an HDR highlight as over SDR white.**
+    ///
+    /// Overlays are drawn at SDR white, and their dark backgrounds let about 40% of the
+    /// picture through. Over a highlight twice SDR white, that remainder alone outshone the
+    /// panel's own text, so the panels and the info line all but vanished over bright HDR
+    /// video. Measured on the owner's display (2026-12-19): magenta at 2.17× SDR white came
+    /// through the Details panel at 1.26×, under text at 1.0×.
+    #[test]
+    fn a_panel_over_an_hdr_highlight_looks_as_it_does_over_sdr_white() {
+        let (white, _) = probe_hdr_white();
+        for layer in probe_layers() {
+            let over_white = ui_over_backdrop([white; 3], layer, PROBE_HDR);
+            let over_highlight = ui_over_backdrop([2.2 * white; 3], layer, PROBE_HDR);
+            for i in [0, 3] {
+                assert!(
+                    (over_highlight[i][0] - over_white[i][0]).abs() < 0.02 * white,
+                    "{layer:?}, panel pixel {i}: {:.3} over a 2.2x highlight, {:.3} over SDR white",
+                    over_highlight[i][0],
+                    over_white[i][0],
+                );
+            }
+            assert!(
+                (over_highlight[1][0] - white).abs() < 0.01 * white,
+                "{layer:?}: text must sit at SDR white ({white}), got {:.3}",
+                over_highlight[1][0]
+            );
+        }
+    }
+
+    /// Where no overlay covers the picture, a highlight keeps its full roll-off: holding the
+    /// picture to SDR white is local to the overlay, not a dimming of the frame.
+    #[test]
+    fn the_picture_beside_an_overlay_keeps_its_highlights() {
+        let (white, headroom) = probe_hdr_white();
+        let m = 2.2f32;
+        let rolled = 1.0 + (headroom - 1.0) * (m - 1.0) / (m - 1.0 + headroom - 1.0);
+        for layer in probe_layers() {
+            let got = ui_over_backdrop([m * white; 3], layer, PROBE_HDR)[2][0];
+            assert!(
+                (got - rolled * white).abs() < 0.01 * white,
+                "{layer:?}: an uncovered highlight should roll off to {:.3}, got {got:.3}",
+                rolled * white
+            );
+        }
+    }
+
+    /// A saturated highlight under a panel is held to SDR white along its brightest channel
+    /// and keeps its hue, as the present roll-off does: magenta stays magenta, not pink.
+    #[test]
+    fn a_saturated_highlight_under_a_panel_keeps_its_hue() {
+        let (white, _) = probe_hdr_white();
+        let [hud, ..] = probe_layers();
+        let magenta = [2.17 * white, 0.0, 1.48 * white];
+        let got = ui_over_backdrop(magenta, hud, PROBE_HDR)[0];
+        let panel_over_white = ui_over_backdrop([white; 3], hud, PROBE_HDR)[0][0];
+        assert!(
+            got[0] <= panel_over_white * 1.02,
+            "red {:.3} under the panel outshines the panel over SDR white ({panel_over_white:.3})",
+            got[0]
+        );
+        let ratio = got[2] / got[0];
+        assert!(
+            (ratio - 1.48 / 2.17).abs() < 0.02,
+            "blue/red under the panel is {ratio:.3}, the highlight's is {:.3}",
+            1.48 / 2.17
+        );
+    }
+
+    /// On an SDR display showing an HDR picture, the tone map must leave the overlays alone.
+    /// It used to run after they were composited, so their white came out at about half
+    /// brightness (sRGB ~190 of 255) whenever an HDR photo or video was on screen.
+    #[test]
+    fn overlays_keep_their_white_on_an_sdr_display_showing_hdr() {
+        let hdr_picture = ProbeSurface::Sdr { peak: 4.9 };
+        let sdr_picture = ProbeSurface::Sdr { peak: 1.0 };
+        for layer in probe_layers() {
+            let got = ui_over_backdrop([4.9; 3], layer, hdr_picture);
+            assert!(
+                got[1][0] > 0.99,
+                "{layer:?}: text must be display white, got {:.3}",
+                got[1][0]
+            );
+            // The peak of the HDR picture maps to display white, so a panel over it matches
+            // the same panel over white in an SDR picture.
+            let reference = ui_over_backdrop([1.0; 3], layer, sdr_picture);
+            assert!(
+                (got[0][0] - reference[0][0]).abs() < 0.02,
+                "{layer:?}: panel {:.3} over the HDR peak, {:.3} over SDR white",
+                got[0][0],
+                reference[0][0]
+            );
+        }
     }
 
     /// A resize re-derives NDC from the same px origin (the core re-places it a tick
