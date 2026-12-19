@@ -47,6 +47,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, opening a file from Finder or `open -a` could launch Blaze
+  without a viewer window.
 - On Mac, pausing or seeking near the end of an MKV could put the player
   into Replay early and skip the last few frames.
 - On Windows and Linux, panels and the toolbar are less see-through by default (75%

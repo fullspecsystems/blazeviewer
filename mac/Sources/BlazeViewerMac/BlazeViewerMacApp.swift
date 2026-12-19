@@ -1,21 +1,8 @@
 import SwiftUI
 
-/// Blaze Viewer's native macOS host (NS1, ADR-021) — slice 1: a minimal SwiftUI app that
-/// owns the Rust `AppCore` over the swift-bridge FFI, forwards key events in, and drains
-/// the effects out. The wgpu canvas (item 2), real photo source (item 3), and the rest of
-/// the event/effect surface land in the following slices; the egui-on-Mac beta remains the
-/// shippable Mac artifact until the NS3 cutover.
-/// Early activation for **bare-binary launches** (`swift run`, running the executable
-/// straight out of the .app — the dev loop), so they front + focus like a Finder launch.
-/// Also the future home of `application:openURLs:`/`openFile:` (NS1 item 4).
-///
-/// NOTE the launch gotcha that was chased for a whole evening: it was NOT activation —
-/// AppKit treats a bare path in `argv[1]` as a document-open launch and (racily)
-/// suppresses the initial `WindowGroup` window (windowless app, live menu bar).
-/// **Resolved** (task #78.10): `BlazeViewerMacApp.init` registers
-/// `NSTreatUnknownArgumentsAsOpen = NO`, so AppKit never converts argv paths to
-/// document-opens — the shared blaze-cli parser owns argv, and `blaze ~/Photos`
-/// works bare. `--pb-open <path>` survives as a hidden compat alias.
+/// Handles file opens before or after SwiftUI creates the viewer. Finder and
+/// `open -a` deliver URLs here. The CLI parser owns bare paths passed directly
+/// to the executable (see NSTreatUnknownArgumentsAsOpen below).
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Finder / Dock / "Open with" URLs. May fire before the model installs its handler
     /// (a cold double-click launch), so early arrivals are buffered and replayed.
@@ -93,7 +80,7 @@ struct BlazeViewerMacApp: App {
         // Kill AppKit's argv-as-documents behavior (the "great windowless-app hunt",
         // resolved): with it on, a bare path in argv[1] becomes a document-open launch
         // that BOTH re-delivers the path as an odoc Apple Event AND — racily —
-        // suppresses the initial WindowGroup window (release builds usually win that
+        // suppresses the initial viewer window (release builds usually win that
         // race; debug builds reliably lose it: windowless app, live menu bar —
         // measured 2026-07-12). We parse argv ourselves (the shared blaze-cli surface),
         // so the AppKit scan is pure hazard. Finder / Dock / `open` launches arrive
@@ -117,15 +104,11 @@ struct BlazeViewerMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(appName) {
+        // A single viewer for the lifetime of the app. File opens go to the
+        // delegate, including a document event that arrives before the canvas.
+        Window(appName, id: "viewer") {
             ContentView(model: model)
         }
-        // One window (task #48). Left to itself, SwiftUI opens a window for each outside
-        // "open this" event, so a launch from Finder, the Dock or `open` with a file came up
-        // with two: the second took the renderer, and the real window sat dead behind a gray
-        // one. The app delegate already takes those files (`application(_:open:)`); no
-        // scene needs a window for them.
-        .handlesExternalEvents(matching: [])
         // ⌘, / App menu ▸ Settings… — reached via ShowDialog("settings") →
         // `openSettingsAction` (installed by ContentView; only a view can grab the
         // environment's openSettings action).
@@ -478,7 +461,7 @@ struct ContentView: View {
             // Frames above are measured in this space so the shared-margin math (panel caps,
             // toast offset) is all in one consistent coordinate system.
             .coordinateSpace(.named(Self.contentSpace))
-            // SwiftUI owns the WindowGroup titlebar surface and repaints it over the
+            // SwiftUI owns the viewer titlebar surface and repaints it over the
             // AppKit-side transparency during its own update passes — hide it through
             // SwiftUI itself while the F speed mode is on (the AppKit props are also
             // re-asserted each drain; both are needed to keep the bar gone on Tahoe).
@@ -487,7 +470,7 @@ struct ContentView: View {
                 for: .windowToolbar
             )
             // Drive the titlebar filename + "N of M" subtitle through SwiftUI — it owns the
-            // WindowGroup titlebar and would otherwise clobber a direct AppKit `window.subtitle`
+            // viewer titlebar and would otherwise clobber a direct AppKit `window.subtitle`
             // write (the subtitle vanished; see `CoreModel.applyWindowTitle`).
             .navigationTitle(model.windowTitleText)
             .navigationSubtitle(model.windowSubtitleText)

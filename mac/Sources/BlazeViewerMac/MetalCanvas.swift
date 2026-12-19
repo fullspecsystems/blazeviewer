@@ -317,14 +317,8 @@ final class MetalCanvasNSView: NSView {
         super.viewDidMoveToWindow()
         guard let ownWindow = window, !attached, let metalLayer = layer as? CAMetalLayer
         else { return }
-        // Blaze Viewer is one window (task #48). A second one used to come from SwiftUI opening
-        // a window for a launch's "open this file" event; `handlesExternalEvents(matching: [])`
-        // on the scene stops that. This is the fallback for any other way a second window
-        // appears: its canvas would take the renderer and the keyboard and leave a dead gray
-        // window in front of the real one, so instead it closes its own window and brings the
-        // real one forward. It never attaches, so its dismantle detaches nothing. Known cost
-        // (seen while this was the only fix): after such a close, SwiftUI sometimes stops
-        // updating the real window's title. A stale title beats a dead window.
+        // The single SwiftUI Window owns the canvas. Keep this fallback in case
+        // another window ever tries to take its renderer and keyboard (#48).
         if let host = model?.hostWindow, host !== ownWindow,
             host.isVisible || host.isMiniaturized
         {

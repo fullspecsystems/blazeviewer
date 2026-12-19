@@ -361,13 +361,8 @@ final class CoreModel {
     /// on it, .zip/.7z → the archive contents. Consumed exactly once (`open_launch_paths`
     /// is a no-op on a second call).
     ///
-    /// **The windowless-app gotcha lives on:** AppKit treats a bare path in `argv[1]` as
-    /// a document-open launch and *suppresses the initial WindowGroup window entirely* —
-    /// the app runs windowless with a live menu bar. A `-`-prefixed first argument is
-    /// ignored by that machinery, so flag-first invocations (and the hidden `--pb-open
-    /// <path>` alias, now parsed by the shared blaze-cli surface) work today; forcing the
-    /// window for bare-path launches is task #78.10. Finder-drop +
-    /// `application:openURLs:` land via the open handler as before.
+    /// Finder and `open -a` use the delegate's URL handler. The app registers
+    /// NSTreatUnknownArgumentsAsOpen = NO so bare CLI paths use this path once.
     func openLaunchPathIfAny() {
         guard !launchPathOpened else { return }
         launchPathOpened = true
@@ -823,7 +818,7 @@ final class CoreModel {
         toolbarController = tc
         // Defer the `window.toolbar =` assignment off the window-realization callstack.
         // `installToolbarIfNeeded` runs inside `attachCanvas` ← `viewDidMoveToWindow` ←
-        // SwiftUI's `addSubview:` while it's still building the WindowGroup window (and its
+        // SwiftUI's `addSubview:` while it's still building the viewer window (and its
         // own `.toolbarBackground` toolbar surface). Setting the toolbar *there* mutates it
         // re-entrantly mid-realization and crashes in `-[NSToolbar _loadAllPlaceholderItems]`
         // (SIGTRAP). One runloop hop lands the install after the window is fully realized.
@@ -876,9 +871,9 @@ final class CoreModel {
     ///
     /// ⚠ These flow through **SwiftUI** `.navigationTitle`/`.navigationSubtitle` (observed
     /// properties), NOT a direct `window.title`/`window.subtitle` write. SwiftUI owns the
-    /// `WindowGroup` titlebar and repaints over AppKit-side title writes on its update passes —
+    /// viewer titlebar and repaints over AppKit-side title writes on its update passes —
     /// an AppKit `window.subtitle` set gets silently cleared (and the title races back to the
-    /// WindowGroup's "Blaze Viewer"). Letting SwiftUI own it makes both stick.
+    /// scene's "Blaze Viewer"). Letting SwiftUI own it makes both stick.
     private func applyWindowTitle(_ full: String) {
         if let m = Self.titleCounter.firstMatch(
             in: full, range: NSRange(full.startIndex..., in: full)),
@@ -4255,7 +4250,7 @@ final class CoreModel {
     }
 
     /// Keep the window chrome matching the mode. A one-shot mutation is NOT enough:
-    /// SwiftUI owns the WindowGroup window's titlebar and re-asserts transparency /
+    /// SwiftUI owns the viewer window's titlebar and re-asserts transparency /
     /// button visibility on its own update passes (clobbering the F-mode styling — the
     /// owner-reported "titlebar stays, stoplights visible" bug). So the desired chrome is
     /// cheaply re-asserted after every drain, compare-before-set — the same
