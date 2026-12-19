@@ -243,6 +243,35 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_late_image_cannot_overwrite_a_newer_copy_path() {
+        let mut core = test_core();
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from("newer.jpg")]));
+        core.displayed_item = Some(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        core.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx });
+        core.dispatch_action(Action::CopyPath);
+        let _ = tx.send(Ok(contract::ClipboardPayload::Image {
+            rgba: vec![0; 4],
+            w: 1,
+            h: 1,
+            file: None,
+            icc: None,
+        }));
+        core.poll_frame_copy();
+        let writes: Vec<_> = core
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                contract::CoreEffect::WriteClipboard(payload) => Some(payload),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(writes.as_slice(), [contract::ClipboardPayload::Text {text, ..}] if text == "newer.jpg")
+        );
+    }
+
+    #[test]
     fn clipboard_p3_still_keeps_rotation_and_the_file_reference() {
         let path = std::env::temp_dir().join(format!("blaze-copy-p3-{}.png", std::process::id()));
         let mut info = png::Info::with_size(2, 1);

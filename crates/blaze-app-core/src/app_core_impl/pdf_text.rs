@@ -587,6 +587,8 @@ impl AppCore {
     }
 
     fn write_pdf_text(&mut self, text: String) {
+        // The context menu and Text panel can also copy directly, outside dispatch_action.
+        self.frame_capture.copy = None;
         self.effects.push(contract::CoreEffect::WriteClipboard(
             contract::ClipboardPayload::Text {
                 text,

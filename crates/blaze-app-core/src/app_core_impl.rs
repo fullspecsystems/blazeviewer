@@ -563,6 +563,20 @@ impl AppCore {
     /// moves a single step here. The hold loop drives continuous navigation,
     /// panning and zooming.
     pub fn dispatch_action(&mut self, action: Action) {
+        // A full-resolution image can still be decoding when the user copies something
+        // else. Drop its receiver before a late result can overwrite the newer clipboard.
+        if matches!(
+            action,
+            Action::Copy
+                | Action::CopyPath
+                | Action::CopyImageDetails
+                | Action::CopyImageText
+                | Action::CopyGenerationPrompt
+                | Action::CopyGenerationData
+                | Action::CopyDescription
+        ) {
+            self.frame_capture.copy = None;
+        }
         // Any command moves past an export notice (task #89) — except the one that acts on it.
         if action != Action::RevealLastExport {
             self.export.notice = None;
