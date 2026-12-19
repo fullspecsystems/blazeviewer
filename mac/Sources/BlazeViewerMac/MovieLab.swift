@@ -112,6 +112,44 @@ extension CoreModel {
             return
         }
         event("playing")
+        if env["BLAZE_SEQUENCE"] == "scrub-controls" {
+            // Sample the actual button state on each seek and throughout the
+            // wait for new frames, including the tail after mouse-up.
+            await wait(0.4)
+            for shouldPlay in [true, false] {
+                if !shouldPlay {
+                    toggleVideoPlay()
+                    await wait(0.3)
+                }
+                var wrong = 0
+                var samples = 0
+                func sample() {
+                    samples += 1
+                    if movieShowsPause != shouldPlay { wrong += 1 }
+                }
+                scrubbingChanged(true)
+                for i in 0..<24 {
+                    seekVideoFraction(Double(i < 12 ? i + 2 : 25 - i) / 16)
+                    sample()
+                    for _ in 0..<7 {
+                        await wait(0.009)
+                        sample()
+                    }
+                }
+                scrubbingChanged(false)
+                for _ in 0..<40 {
+                    await wait(0.01)
+                    sample()
+                }
+                let before = videoFraction * duration
+                await wait(0.3)
+                let delta = videoFraction * duration - before
+                let passed = wrong == 0 && (shouldPlay ? delta > 0.1 : abs(delta) < 0.05)
+                event("scrub-controls playing=\(shouldPlay) wrong=\(wrong)/\(samples) delta=\(delta) passed=\(passed)")
+            }
+            NSApp.terminate(nil)
+            return
+        }
         if env["BLAZE_SEQUENCE"] == "chapters" {
             // Test a movie with at least four chapters starting at zero. Exercise
             // the same command paths as the buttons and the Chapters menu.

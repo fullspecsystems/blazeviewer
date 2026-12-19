@@ -345,6 +345,17 @@ impl VideoSession {
         self.state
     }
 
+    /// What playback will do once the current seek or refill finishes. The
+    /// clock can be held while the controls should still offer Pause.
+    pub(crate) fn play_intent(&self) -> bool {
+        use VideoSessionState::*;
+        match self.state {
+            Playing => true,
+            Seeking | Buffering => self.resume_after_seek,
+            Opening | Paused | Ended | Failed | Stopped => false,
+        }
+    }
+
     /// Media position right now (frozen while paused/buffering/ended).
     pub fn position(&self, now: Instant) -> Duration {
         self.clock.position(now)
@@ -555,12 +566,7 @@ impl VideoSession {
         };
         // Resume intent: keep a playing clip playing; a paused seek stays paused
         // but shows its landing frame. Chained seeks keep the original intent.
-        self.resume_after_seek = resume.unwrap_or(match self.state {
-            Playing => true,
-            Paused | Ended => false,
-            Buffering | Seeking => self.resume_after_seek,
-            Opening | Failed | Stopped => unreachable!("filtered above"),
-        });
+        self.resume_after_seek = resume.unwrap_or_else(|| self.play_intent());
         // Flush: a bumped generation makes every in-flight frame stale (the
         // consumer-side discard), and the queue empties now. Credits reset —
         // the SeekTo zeroes the producer's balance, so only the fresh grants

@@ -865,6 +865,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
                 fraction: 0.35,
+                show_pause: true,
                 playing: true,
                 held: None,
             }),

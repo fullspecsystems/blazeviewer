@@ -1706,11 +1706,20 @@ impl AppCore {
         }
     }
 
-    /// Whether the displayed item's video is playing right now (session
-    /// `Playing`). The winit shell's playback row uses it two ways: the
-    /// play/pause button's glyph, and a timed egui repaint so the knob glides
-    /// between the once-a-second text refreshes; anything paused/parked keeps
-    /// the overlay fully retained.
+    /// Both the toolbar and the movie bar follow playback intent through
+    /// seeks. The native proxy reports AVPlayer's waiting-to-play as Buffering.
+    /// The sample-buffer presenter keeps its last commanded state while seeking.
+    pub fn video_shows_pause(&self) -> bool {
+        use crate::video::VideoSessionState::{Buffering, Playing};
+        match self.displayed_video() {
+            Some(ActiveVideoBackend::Session(v)) => v.session.play_intent(),
+            Some(ActiveVideoBackend::Native(p)) => matches!(p.state(), Playing | Buffering),
+            None => false,
+        }
+    }
+
+    /// Whether the playback clock is running. Drives timed repaints and
+    /// cursor hiding independently of the Play/Pause button.
     pub fn video_playing(&self) -> bool {
         self.video
             .as_ref()
@@ -3462,6 +3471,75 @@ mod tests {
             .unwrap();
         core.poll_video();
         (core, io)
+    }
+
+    #[test]
+    fn scrub_controls_keep_the_play_intent_until_the_last_seek_lands() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId, VideoSessionState};
+        for playing in [true, false] {
+            let (mut core, io) = transient_video_bar();
+            let frames = |generation, start| {
+                for ms in [start, start + 33] {
+                    io.events
+                        .send(VideoProducerEvent::Frame(blaze_decode::VideoFrame {
+                            session_id: VideoSessionId(1),
+                            seek_generation: SeekGeneration(generation),
+                            pts: Duration::from_millis(ms),
+                            width: 2,
+                            height: 2,
+                            format: blaze_decode::PixelFormat::Rgba8,
+                            pixels: vec![0; 16],
+                            color: blaze_decode::video::VideoColorInfo::srgb(),
+                        }))
+                        .unwrap();
+                }
+            };
+            frames(0, 0);
+            core.poll_video();
+            assert!(core.video_playing());
+            if !playing {
+                core.video_play_pause(0);
+            }
+            assert_eq!(core.motion_playing(), playing);
+            for fraction in [0.2, 0.8, 0.4] {
+                core.video_seek_fraction(fraction);
+                core.poll_video();
+                assert_eq!(
+                    core.video.as_ref().unwrap().state(),
+                    VideoSessionState::Seeking
+                );
+                assert!(!core.video_playing(), "the actual clock is held");
+                assert_eq!(
+                    core.video_shows_pause(),
+                    playing,
+                    "the button must stay stable"
+                );
+                assert_eq!(
+                    core.motion_playing(),
+                    playing,
+                    "toolbar agrees with movie bar"
+                );
+            }
+            frames(3, 4000);
+            core.poll_video();
+            assert_eq!(core.video_playing(), playing);
+            assert_eq!(core.motion_playing(), playing);
+        }
+    }
+
+    #[test]
+    fn scrub_controls_distinguish_a_native_wait_from_a_user_pause() {
+        let mut core = core_with_a_native_video();
+        let id = core.video_controls_session_id();
+        core.native_video_state_changed(id, 1);
+        assert!(!core.video_playing());
+        assert!(core.motion_playing(), "waiting to play still offers Pause");
+        core.native_video_state_changed(id, 3);
+        assert!(!core.motion_playing());
+        core.native_video_state_changed(id, 2);
+        assert!(core.motion_playing());
+        core.native_video_ended(id);
+        assert!(!core.motion_playing());
     }
 
     #[test]

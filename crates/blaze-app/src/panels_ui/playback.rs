@@ -105,7 +105,7 @@ pub(super) fn controls(
             ui.ctx().request_repaint();
         }
     };
-    let (icon, label) = if pr.playing {
+    let (icon, label) = if pr.show_pause {
         (Icon::Pause, "Pause")
     } else {
         (Icon::Play, "Play")

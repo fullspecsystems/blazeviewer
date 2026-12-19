@@ -321,10 +321,9 @@ pub struct InfoProgress {
     pub total: Option<String>,
     /// 0..=1 of the bar filled.
     pub fraction: f32,
-    /// Whether the video is playing right now (session Playing). Picks the
-    /// play/pause button's glyph, and drives a timed egui repaint so the knob
-    /// glides instead of stepping once a second (the retained overlay otherwise
-    /// re-renders only on the second tick-over); paused/ended stays retained.
+    /// Playback intent drives the glyph and tooltip through a seek.
+    pub show_pause: bool,
+    /// Only repaint on a timer while the clock is actually advancing.
     pub playing: bool,
 }
 
@@ -505,6 +504,7 @@ impl PanelFrame {
                     elapsed: r.elapsed,
                     total: r.total,
                     fraction: r.fraction,
+                    show_pause: core.video_shows_pause(),
                     playing: core.video_playing(),
                 }),
                 fade: 1.0,
@@ -5201,6 +5201,7 @@ mod tests {
             elapsed: "0:00".into(),
             total: Some("1:00".into()),
             fraction: 0.,
+            show_pause: false,
             playing: false,
             chapters: None,
         });
@@ -5259,6 +5260,45 @@ mod tests {
     }
 
     #[test]
+    fn scrub_controls_show_the_intended_action_while_the_clock_is_held() {
+        // Both seeks have a stopped clock. Only the playing one offers Pause.
+        for show_pause in [false, true] {
+            let progress = InfoProgress {
+                session: 7,
+                level: 100,
+                multiple: false,
+                subtitles: false,
+                picker: None,
+                chapters: None,
+                held: Some(true),
+                elapsed: "0:04".into(),
+                total: Some("0:24".into()),
+                fraction: 1. / 6.,
+                show_pause,
+                playing: false,
+            };
+            let ctx = egui::Context::default();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let rect =
+                        egui::Rect::from_min_size(egui::pos2(10., 20.), egui::vec2(560., 78.));
+                    playback::controls(
+                        ui,
+                        &Palette::new(true),
+                        rect,
+                        42.,
+                        &progress,
+                        &mut Vec::new(),
+                    );
+                    for (icon, expected) in [(Icon::Pause, show_pause), (Icon::Play, !show_pause)] {
+                        assert_eq!(ctx.read_response(ui.id().with(icon)).is_some(), expected);
+                    }
+                });
+            });
+        }
+    }
+
+    #[test]
     fn playback_clicks_dispatch_to_the_right_controls_at_both_widths() {
         for width in [320., 900.] {
             let ctx = egui::Context::default();
@@ -5274,6 +5314,7 @@ mod tests {
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
                 fraction: 0.1,
+                show_pause: false,
                 playing: false,
                 held: None,
             });
@@ -5350,6 +5391,7 @@ mod tests {
             elapsed: "0:10".into(),
             total: Some("9:40".into()),
             fraction: 0.02,
+            show_pause: false,
             playing: false,
             held: Some(false),
         });

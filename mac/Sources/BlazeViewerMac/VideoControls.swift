@@ -68,8 +68,8 @@ struct VideoPlaybackRow: View {
                     }
                     TrackPickerButton(model: model, audio: false)
                 }
-                control(model.videoPlaying ? "pause.fill" : "play.fill",
-                        model.videoPlaying ? "Pause" : "Play", "play_pause", size: 18)
+                control(model.movieShowsPause ? "pause.fill" : "play.fill",
+                        model.movieShowsPause ? "Pause" : "Play", "play_pause", size: 18)
                 if model.chapterButtons {
                     control("backward.end.fill", "Previous chapter", "chapter_prev",
                             enabled: model.canPreviousChapter)

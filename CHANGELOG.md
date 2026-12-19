@@ -48,6 +48,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- The Play/Pause button stays on Pause while you scrub a playing video
+  and on Play while you scrub a paused video.
 - On Mac, opening a file from Finder or `open -a` could launch Blaze
   without a viewer window.
 - On Mac, pausing or seeking near the end of an MKV could put the player

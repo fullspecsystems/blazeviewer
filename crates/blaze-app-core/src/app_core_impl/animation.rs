@@ -667,7 +667,7 @@ impl AppCore {
     /// 79.9). The toolbar's Play/Pause glyph reads this so it reflects a playing video,
     /// not just an animation (`animation_playing` is video-blind by design).
     pub fn motion_playing(&self) -> bool {
-        self.animation_playing() || self.video_playing() || self.live_model_spinning()
+        self.animation_playing() || self.video_shows_pause() || self.live_model_spinning()
     }
 
     /// The **displayed** photo's 1-based position and total count, for the toolbar counter

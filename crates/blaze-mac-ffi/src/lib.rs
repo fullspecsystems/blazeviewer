@@ -1490,6 +1490,9 @@ impl AppCoreHandle {
     fn video_session_duration_secs(&self) -> f64 {
         self.core.video_session_duration_secs()
     }
+    fn video_shows_pause(&self) -> bool {
+        self.core.video_shows_pause()
+    }
     fn video_session_playing(&self) -> bool {
         self.core.video_playing()
     }
@@ -5419,6 +5422,7 @@ mod ffi {
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
         fn video_session_duration_secs(&self) -> f64;
+        fn video_shows_pause(&self) -> bool;
         fn video_session_playing(&self) -> bool;
         fn video_seek_fraction(&mut self, frac: f32);
         // Session-video audio (task #84 §7, plan §7/1E): the FFmpeg decoder is

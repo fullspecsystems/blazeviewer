@@ -97,7 +97,10 @@ final class CoreModel {
     private(set) var videoElapsed = "0:00"
     private(set) var videoTotal = ""
     private(set) var videoFraction = 0.0
-    private(set) var videoPlaying = false
+    // The clock pauses for intermediate seeks. Only the user's playback
+    // intent should change the button, its help and its accessibility label.
+    @ObservationIgnored private(set) var videoPlaying = false
+    private(set) var movieShowsPause = false
     private(set) var movieLevel: UInt8 = 100
     private(set) var hasOtherItems = false
     private(set) var movieSession: UInt64 = 0
@@ -2388,6 +2391,8 @@ final class CoreModel {
         // interaction. Pinning only this inner row would lose its parent.
         let hasVideo = nativeVideo != nil || sampleBufferVideo != nil || sessionVideo
         let controls = infoVis && hasVideo
+        let showsPause = hasVideo && core.video_shows_pause()
+        if movieShowsPause != showsPause { movieShowsPause = showsPause }
         // Remote controls outlive the info bar. Use the proxy's current transport
         // state on native playback, even between AVPlayer's scrubber updates.
         #if !BLAZE_MOVIE_LAB
