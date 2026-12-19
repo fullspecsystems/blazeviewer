@@ -15,7 +15,7 @@ import tty
 
 APP = Path(__file__).resolve().parents[2] / "target/swift-host/release/Blaze Viewer.app"
 EVENT = re.compile(r"^\[blaze-video\] (session diag:|seek-ack|seek|reanchor|pause|resume|rebuffer|audio-buffering|audio-playing) ")
-FIELD = re.compile(r"\b(?:dropped|rebuf|pos|av_ms|output_ms|correction_ms|sample_age_ms|target|target_ms|total)=[+-]?\d+(?:\.\d+)?(?:ms|s)?\b")
+FIELD = re.compile(r"\b(?:dropped|rebuf|pos|av_ms|output_ms|correction_ms|sample_age_ms|target|target_ms|demux|runup|total)=[+-]?\d+(?:\.\d+)?(?:ms|s)?\b")
 SLOW = re.compile(r"^(?:PB\[[\d.]+\] (pump)|\[blaze-video\] (src read|demux stall)) diag: ([\d.]+)s .*?max ([\d.]+)ms")
 
 

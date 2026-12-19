@@ -218,6 +218,31 @@ Integration (real fixtures — these DO exercise the ring now):
 
 ## Handoff
 
+### Rowan · 2026-12-19 · Seven-hour Mac debug run over SMB
+
+26 cases across 25 files, including two uninterrupted 75-minute 4K HDR
+runs, eight audio streams in one file, 93 seek commands and
+38/38 confirmed switches. 587,619 frames selected and
+12,091 fresh clock pairs in 25 cases. One native case had playhead
+data only. No crashes, audio underruns, rebuffers or sustained clock
+offsets (three consecutive fresh samples ≥100 ms). Timer assistance
+took over at display sleep. Muted, hidden, no physical lip-sync check.
+
+- The reported concert pause did not recur over 8 minutes from 58m30s or
+  15 minutes on the patched build. Leave #143 open.
+- Two M2TS files started at 11.65 s. Original post-seek gaps of 953/1525 ms
+  and 861 ms, worst gaps 100 and 83 ms on retest with `f5bd7c6d`. Both also
+  had empty audio menus, corrected in `de80e7a6`.
+- A 292 ms gap with six drops coincided to the second with display sleep.
+  A separate 457 ms gap in HEVC MKV had continuous source timestamps and
+  no rebuffer. The same seven minutes on both builds gave worst gaps of
+  92/94 ms. Cause unknown. The overnight run used the original build.
+- #195 tracks M2TS accuracy. #196 covers slow MKV seeks. On repeats, an
+  H.264 case decoded 191–198 frames before landing and HEVC 258–333.
+  `watch.py` now includes the numeric demux time and preroll frame count.
+
+See `scripts/av-sync/README.md` for the opt-in diagnostic build.
+
 ### Rowan · 2026-12-19 · #143 losing the audio clock on a late seek
 
 In the shared session, the shell seeks audio to the first frame that actually

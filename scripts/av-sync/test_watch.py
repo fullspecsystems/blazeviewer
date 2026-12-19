@@ -4,6 +4,11 @@ from watch import timing
 
 
 class TimingTests(unittest.TestCase):
+    def test_seek_cost_separates_demux_and_decoded_preroll(self):
+        result = timing("[blaze-video] seek target=32.5s mode=keyframe demux=38ms "
+                        "runup=154 frames total=431ms /personal/movie.mkv")
+        self.assertEqual(result, "seek target=32.5s demux=38ms runup=154 total=431ms")
+
     def test_only_numeric_playback_fields_are_forwarded(self):
         self.assertIsNone(timing("PB[12.5] opening /personal/movie.mkv"))
         self.assertIsNone(timing("[blaze-video] other pos=1.2s /personal/movie.mkv"))

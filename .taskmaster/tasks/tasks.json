@@ -503,7 +503,7 @@
       {
         "id": 143,
         "title": "Audio still drifts out of sync on long MKV playback (macOS Session route)",
-        "description": "Owner report 2026-11-13: playing a feature-length MKV, audio still sometimes gets out of sync with the picture. Intermittent, not constant. Owner expects the fix to be tedious.\n\nREPRO FILE (owner's NAS, over SMB; the exact path is in the gitignored .taskmaster/local/notes.md on the owner's Mac, since this repo is public): Blade Runner 2049 UHD remux, ~68 GB MKV, 2h43m, ~55.5 Mb/s. Video: HEVC Main 10, 3840x2160, 23.976 fps, PQ HDR10 + Dolby Vision. Audio: TrueHD + Atmos 7.1 48 kHz (default) + AC-3 5.1 compatibility track. 20+ PGS subtitle tracks.\n\nWHICH PIPELINE: on macOS, MKV takes the Session route (FFmpeg demux/decode -> wgpu -> Metal; macos_native_route says MKV isn't AVPlayer-native, and the sample-buffer presenter is parked behind PB_SAMPLE_BUFFER=1). Audio is the master clock: video is paced to the audio position with a bounded correction (video_session.rs MAX_AUDIO_CORRECTION, ~200 ms/s of convergence), and starvation rebuffers rather than drifts (STARVATION_REBUFFER = 300 ms). TrueHD is decoded by FFmpeg to PCM on the owned off-main audio decoder (overhaul 1E).\n\nPRIOR WORK (none of it an open task on this): #79 built the streaming player and its audio-position-corrected sync (79.6: physical lip-sync was left as a manual check). The video-playback-overhaul plan fixed the post-seek and starvation audio bugs R2/R4/R5 (1B, 1D, 1E). #133 [review] added the SMB read-ahead ring; this file is exactly the high-bitrate-over-SMB case it targets.\n\nHYPOTHESES (unranked, none tested):\n(a) A rebuffer or long read stall over SMB resumes video and audio at slightly different points.\n(b) A seek, pause/resume or track switch lands audio and video on different timestamps (the R4/1D seek coordinator settles audio 250 ms after landing).\n(c) Steady drift between the audio device clock and the clock video is paced against, if the correction loop isn't actually engaged on this path (e.g. after a discontinuity).\n(d) Output latency (Bluetooth/AirPlay/HDMI, or a device change mid-film) that isn't compensated; that would read as constant, not intermittent.\n(e) TrueHD-specific: decoder delay, Atmos substream handling, or the 7.1 downmix/resample path.\n\nNEXT TIME IT HAPPENS, capture: how far into the film; audio ahead or behind, roughly how much; whether it followed a seek, pause, subtitle/audio track change or a visible stutter; whether it corrects itself or stays off; which output device; whether switching to the AC-3 track or pausing/resuming fixes it.\n\n2026-12-18. Diagnostics and the confirmed empty-buffer clock fix landed. See the Handoff in .taskmaster/plans/133-network-video-readahead.md for the Mac device test and synthetic comparison. Both codecs recovered after a forced stall and repeated seeks. Original long network playback and Windows comparison remain unverified.",
+        "description": "Owner report 2026-11-13: playing a feature-length MKV, audio still sometimes gets out of sync with the picture. Intermittent, not constant. Owner expects the fix to be tedious.\n\nREPRO FILE (owner's NAS, over SMB; the exact path is in the gitignored .taskmaster/local/notes.md on the owner's Mac, since this repo is public): Blade Runner 2049 UHD remux, ~68 GB MKV, 2h43m, ~55.5 Mb/s. Video: HEVC Main 10, 3840x2160, 23.976 fps, PQ HDR10 + Dolby Vision. Audio: TrueHD + Atmos 7.1 48 kHz (default) + AC-3 5.1 compatibility track. 20+ PGS subtitle tracks.\n\nWHICH PIPELINE: on macOS, MKV takes the Session route (FFmpeg demux/decode -> wgpu -> Metal; macos_native_route says MKV isn't AVPlayer-native, and the sample-buffer presenter is parked behind PB_SAMPLE_BUFFER=1). Audio is the master clock: video is paced to the audio position with a bounded correction (video_session.rs MAX_AUDIO_CORRECTION, ~200 ms/s of convergence), and starvation rebuffers rather than drifts (STARVATION_REBUFFER = 300 ms). TrueHD is decoded by FFmpeg to PCM on the owned off-main audio decoder (overhaul 1E).\n\nPRIOR WORK (none of it an open task on this): #79 built the streaming player and its audio-position-corrected sync (79.6: physical lip-sync was left as a manual check). The video-playback-overhaul plan fixed the post-seek and starvation audio bugs R2/R4/R5 (1B, 1D, 1E). #133 [review] added the SMB read-ahead ring; this file is exactly the high-bitrate-over-SMB case it targets.\n\nHYPOTHESES (unranked, none tested):\n(a) A rebuffer or long read stall over SMB resumes video and audio at slightly different points.\n(b) A seek, pause/resume or track switch lands audio and video on different timestamps (the R4/1D seek coordinator settles audio 250 ms after landing).\n(c) Steady drift between the audio device clock and the clock video is paced against, if the correction loop isn't actually engaged on this path (e.g. after a discontinuity).\n(d) Output latency (Bluetooth/AirPlay/HDMI, or a device change mid-film) that isn't compensated; that would read as constant, not intermittent.\n(e) TrueHD-specific: decoder delay, Atmos substream handling, or the 7.1 downmix/resample path.\n\nNEXT TIME IT HAPPENS, capture: how far into the film; audio ahead or behind, roughly how much; whether it followed a seek, pause, subtitle/audio track change or a visible stutter; whether it corrects itself or stays off; which output device; whether switching to the AC-3 track or pausing/resuming fixes it.\n\n2026-12-18. Diagnostics and the confirmed empty-buffer clock fix landed. See the Handoff in .taskmaster/plans/133-network-video-readahead.md for the Mac device test and synthetic comparison. Both codecs recovered after a forced stall and repeated seeks. Original long network playback and Windows comparison remain unverified.\n\n2026-12-19. The muted Mac overnight test covered long MKV playback, rapid seeks and track switches over SMB. No sustained clock drift appeared. The precise long-film symptom and a physical lip-sync check remain open. See the latest Handoff in .taskmaster/plans/133-network-video-readahead.md.",
         "status": "in-progress",
         "priority": "high",
         "dependencies": [],
@@ -518,7 +518,7 @@
             "id": 2,
             "title": "Reproduce and characterize with the owner's repro file",
             "description": "Play the repro file over SMB with PB_TRACE=1. Establish whether the offset jumps at an event (rebuffer, seek, pause, track switch) or creeps steadily, its sign and size, and whether it self-corrects. Compare the TrueHD track with the AC-3 compatibility track, and a local copy against SMB.",
-            "status": "pending"
+            "status": "in-progress"
           },
           {
             "id": 3,
@@ -529,11 +529,11 @@
           {
             "id": 4,
             "title": "Fix, with a regression test for the cause found",
-            "description": "Shape depends on 1-3. Pin the specific event (e.g. a rebuffer mid-play, a seek) in a VideoSession unit test with a fake clock, the way the starvation/seek tests already do. || 2026-12-18: 653ae1b4 fixes a proven post-underrun clock error and stale seek completions. Device and instrumented host tests cover the mechanism. Keep open until verified against the original intermittent symptoms.",
+            "description": "Shape depends on 1-3. Pin the specific event (e.g. a rebuffer mid-play, a seek) in a VideoSession unit test with a fake clock, the way the starvation/seek tests already do. || 2026-12-18: 653ae1b4 fixes a proven post-underrun clock error and stale seek completions. Device and instrumented host tests cover the mechanism. Keep open until verified against the original intermittent symptoms. 2c77d9a2 also fixes lost audio corrections after a late seek. A generated long-GOP transport stream reproduced this mechanism. A connection to the reported MKV symptom is unproven.",
             "status": "review"
           }
         ],
-        "updatedAt": "2026-12-19T03:32:51.000Z"
+        "updatedAt": "2026-12-19T12:43:00.494Z"
       },
       {
         "id": 145,
@@ -1811,13 +1811,37 @@
         "dependencies": [],
         "details": "Measured 2026-12-19 on scripts/hdr/{pq,hlg}-motion-4k.mp4 at a 1857x1116 fit. decode_video_poster_replay decodes forward in RGB32 at the native-capped size (3840x2160 through the CPU video processor) only to confirm it reached the chosen timestamp, then throws those pixels away for HDR and reads the frame again as P010 (hdr_poster), and cuts both the Fit and the thumb from native Rgba16F. Leads: skip or shrink the RGB32 pass for an HDR stream (the identity check needs only timestamps), and see why HLG costs twice PQ (planes_to_scene's HLG path?). The SDR replay is about 0.27 s. Since #190 a resize during an HDR walk shows the poster only after walk plus replay (about 5 s for 4K PQ in a release build).",
         "subtasks": []
+      },
+      {
+        "id": 195,
+        "title": "Improve seek accuracy in unindexed transport streams",
+        "description": "An M2TS file can land at the next decodable keyframe several seconds past the requested time. The clock now follows that actual frame, but the user still skips part of the movie.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Reproduced with a 45 s 24 fps H.264 test stream, keyframes every 120 frames, no scene cuts, AC-3 silence and -mpegts_m2ts_mode 1. With the movie lab exercise sequence the final seek requests 5.85 s but lands around 10 s. Check a bounded earlier seek only when needed and preserve cancellation of superseded seeks. Measure first-frame latency on SMB before choosing a fallback. See .taskmaster/plans/133-network-video-readahead.md.",
+        "testStrategy": "Assert the first video frame is within one frame of a target between keyframes, also on backward and paused seeks. Verify that audio acknowledges the landing and no extra preroll is incurred on indexed MKVs.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T12:43:00.494Z"
+      },
+      {
+        "id": 196,
+        "title": "Reduce long-GOP MKV seek latency over SMB",
+        "description": "A 1080p H.264 MKV took up to two seconds to show the selected frame on a long seek. Demuxing finished in 0–3 ms on the repeat. The decoder discarded 191–198 frames before reaching the target.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Use PB_VIDEO_DIAG=1 and scripts/av-sync/soak.py. Compare local and SMB, cold and warm reads, and hardware versus software decoding on long GOPs. Separate demux, preroll and first audio read in the report. Keep the latest seek generation and accurate presentation timestamps.",
+        "testStrategy": "Replay identical target times on long and short GOP fixtures. Measure p50/p95/p99 for time to the first correct frame. Verify rapid seeks, frame accuracy and audio recovery.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T12:43:00.494Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T06:13:24.705Z",
-      "taskCount": 57,
-      "completedCount": 5,
+      "lastModified": "2026-12-19T12:43:00.494Z",
+      "taskCount": 60,
+      "completedCount": 6,
       "tags": [
         "master"
       ]
