@@ -558,6 +558,19 @@ fn opacity_to_alpha(opacity: u8) -> u8 {
     ((opacity.min(100) as f32 / 100.0) * 255.0).round() as u8
 }
 
+/// The movie bar holds controls and white text over moving pictures, which can be as
+/// bright as the text itself (white or saturated frames), so it is never lighter than
+/// this, whatever the Info panel opacity setting. The plain info line keeps the setting.
+const MOVIE_BAR_MIN_OPACITY: u8 = 88;
+
+fn info_alpha(alpha: u8, movie_bar: bool) -> u8 {
+    if movie_bar {
+        alpha.max(opacity_to_alpha(MOVIE_BAR_MIN_OPACITY))
+    } else {
+        alpha
+    }
+}
+
 /// Lay out the open panels into `ctx`, collecting interactions into `actions`.
 pub fn build(
     ctx: &egui::Context,
@@ -1242,6 +1255,7 @@ fn info_line(
     actions: &mut Vec<PanelAction>,
 ) {
     use blaze_app_core::settings::InfoLineAlign as A;
+    let alpha = info_alpha(alpha, info.progress.is_some());
     let (w, pill_h) = info_pill_size(ctx, info);
     // Position by an explicit `fixed_pos` from the *known* pill width — NOT `Area::anchor`,
     // which positions off the previous frame's size (immediate-mode). Since the overlay is
@@ -5308,6 +5322,22 @@ mod tests {
         assert_eq!(info_rect(&ctx).width(), baseline);
         run_info(&ctx, screen(340.), &line);
         assert_eq!(info_rect(&ctx).width(), 340. - 2. * EDGE);
+    }
+
+    #[test]
+    fn the_movie_bar_is_never_lighter_than_88_percent() {
+        let sixty = opacity_to_alpha(60);
+        assert_eq!(info_alpha(sixty, true), opacity_to_alpha(88));
+        assert_eq!(
+            info_alpha(sixty, false),
+            sixty,
+            "the plain info line keeps the setting"
+        );
+        assert_eq!(
+            info_alpha(255, true),
+            255,
+            "a more opaque setting still wins"
+        );
     }
 
     #[test]

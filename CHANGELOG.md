@@ -87,6 +87,8 @@ with any pre-release suffix carried only by the tag.
   without a viewer window.
 - On Mac, pausing or seeking near the end of an MKV could put the player
   into Replay early and skip the last few frames.
+- On Windows and Linux, the movie bar is at least 88% opaque, so its times and
+  controls stay readable over white or brightly colored video.
 - On Windows and Linux, panels and the toolbar are less see-through by default (75%
   instead of 60%), so their text is easier to read over bright pictures. A setting you
   already chose is kept. Change it in Settings > Appearance > Info panel opacity.

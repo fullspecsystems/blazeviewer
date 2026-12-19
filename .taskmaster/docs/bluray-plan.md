@@ -309,6 +309,17 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Ember · #197 · Movie bar opacity floor (egui)**
+
+JD asked for an 88% opacity floor on the egui movie bar, for now. `info_alpha` in
+`panels_ui.rs` keeps the bar at least that opaque whatever the Info panel opacity
+setting; the plain info line still follows the setting. At 75% the times and the
+unfilled timeline nearly disappeared over white or yellow video. At 88% they read
+over white, black, yellow, cyan, a busy pattern, bright colors and both HDR clips
+(screenshots captured on Gremlin, not in the repo). Over saturated yellow the bar
+still takes an olive tint. Mac is unchanged (SwiftUI). Pending JD and Rowan's
+design review.
+
 **2026-12-19 · Rowan · #198 · Disc opening and subtitles**
 
 - The primary `BDMV/index.bdmv` routes through the same worker as opening
