@@ -15,12 +15,13 @@ the published manual. Use the Git history of this file for earlier releases.
   nothing about SDH or forced translations.
 - **Settings → Subtitles → Appearance** has **Text size** and **Picture
   size**. Text size uses a percentage of window height. Picture size scales
-  PGS artwork from 50% to 100% of its original dimensions on the video.
-  It defaults to 100%. Opacity applies to both. The font, outlines and
+  PGS artwork from 40% to 133% of its original dimensions on the video.
+  It defaults to 100%. Enlarged captions stop growing at the video edges
+  so whole words stay visible. Opacity applies to both. The font, outlines and
   colors in PGS come from the movie. The settings preview shows text.
 - Lower captions move just above the playback controls when necessary
-  and return when the controls hide. A sign near the top, even one
-  combined with dialogue in the same picture, stays in place.
+  and return when the controls hide. The controls never move a picture
+  that includes a sign in the upper half of the video.
 - Prefer an equivalent text track for automatic selection when language,
   accessibility flags and default status match.
 - With dialogue off, **Always show forced subtitles** follows the audio

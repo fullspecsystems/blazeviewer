@@ -79,8 +79,8 @@ struct SubtitlesPane: View {
                     ForEach(fontChoices, id: \.self) { Text($0).tag($0) }
                 }
                 slider("Text size", pct($draft.sizePct), 1...maxSizePct, "%.1f%%")
-                slider("Picture size", pct($draft.pictureScale), minPicturePct...100, "%.0f%%", step: 1)
-                    .help("Scale Blu-ray (PGS) subtitles. At 100% they appear at their original size.")
+                slider("Picture size", pct($draft.pictureScale), minPicturePct...maxPicturePct, "%.0f%%", step: 1)
+                    .help("Scale Blu-ray (PGS) subtitles. 100% is the original size. Wide captions stop growing at the edges of the video.")
                 // The MASTER opacity: the whole subtitle, faded as one object. Fading
                 // just the glyphs would make them translucent onto their own outline,
                 // which shows through and defeats the point (owner, 2026-07-15).
@@ -165,7 +165,8 @@ struct SubtitlesPane: View {
     // so a control can never offer a value the clamp quietly takes back. A slider that
     // snaps when you let go is worse than one that never went there.
     private var maxSizePct: Double { Double(subtitle_max_size_pct()) * 100 }
-    private var minPicturePct: Double { Double(subtitle_min_picture_scale()) * 100 }
+    private var minPicturePct: Double { Double(subtitle_min_picture_scale() * 100) }
+    private var maxPicturePct: Double { Double(subtitle_max_picture_scale() * 100) }
     private var maxBlurPx: Double { Double(subtitle_max_shadow_blur_px()) }
     private var maxOffsetPx: Double { Double(subtitle_max_shadow_offset_px()) }
     private var maxLineSpacing: Double { Double(subtitle_max_line_spacing()) }

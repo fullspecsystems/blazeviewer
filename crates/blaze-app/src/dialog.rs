@@ -2835,13 +2835,13 @@ fn subtitles_tab(
             p,
             None,
             "Picture size",
-            Some("Percent of the original Blu-ray (PGS) subtitle size"),
+            Some("Scale Blu-ray (PGS) subtitles up to the width of the video"),
             |ui| {
                 let mut v = d.subtitle.picture_scale * 100.0;
                 if pbui::slider_stepped(
                     ui,
                     &mut v,
-                    sub::MIN_PICTURE_SCALE * 100.0..=100.0,
+                    sub::MIN_PICTURE_SCALE * 100.0..=sub::MAX_PICTURE_SCALE * 100.0,
                     1.0,
                     0,
                     "%",

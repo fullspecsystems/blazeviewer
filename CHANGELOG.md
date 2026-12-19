@@ -20,7 +20,8 @@ with any pre-release suffix carried only by the tag.
 
 - Watch embedded PGS picture subtitles in Blu-ray folders, M2TS clips
   and MKV files. Choose a track in the movie controls or press **C**.
-  Shrink them independently of text in **Settings → Subtitles → Picture size**.
+  Adjust **Picture size** in **Settings → Subtitles** from 40% to 133%
+  without changing text subtitles. Wide captions stop at the video edges.
   Lower captions move up when the playback controls would cover them.
   The opacity setting applies to both text and pictures.
 

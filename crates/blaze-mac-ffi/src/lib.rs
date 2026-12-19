@@ -3635,6 +3635,10 @@ fn subtitle_min_picture_scale() -> f32 {
     blaze_app_core::subtitle::MIN_PICTURE_SCALE
 }
 
+fn subtitle_max_picture_scale() -> f32 {
+    blaze_app_core::subtitle::MAX_PICTURE_SCALE
+}
+
 fn subtitle_max_shadow_blur_px() -> f32 {
     blaze_app_core::subtitle::ratio_to_px(blaze_app_core::subtitle::MAX_SHADOW_BLUR_RATIO)
 }
@@ -5774,6 +5778,7 @@ mod ffi {
         // snaps when you let go is worse than one that never went there.
         fn subtitle_max_size_pct() -> f32;
         fn subtitle_min_picture_scale() -> f32;
+        fn subtitle_max_picture_scale() -> f32;
         fn subtitle_max_shadow_blur_px() -> f32;
         fn subtitle_max_shadow_offset_px() -> f32;
         fn subtitle_max_line_spacing() -> f32;
@@ -7171,6 +7176,9 @@ mod tests {
         form.picture_scale = 0.0;
         let clamped = fold_subtitle_style_form(&Default::default(), &form).clamped();
         assert_eq!(clamped.picture_scale, subtitle_min_picture_scale());
+        form.picture_scale = 2.0;
+        let clamped = fold_subtitle_style_form(&Default::default(), &form).clamped();
+        assert_eq!(clamped.picture_scale, subtitle_max_picture_scale());
     }
 
     /// The master opacity crosses the form; the text colour's own alpha does not (it has

@@ -168,7 +168,7 @@ impl Pictures {
     pub fn placement(
         &self,
         video: Rect,
-        viewport_h: f32,
+        viewport: (f32, f32),
         scale: f32,
         bar: Option<MovieBar>,
         picture_scale: f32,
@@ -184,13 +184,39 @@ impl Pictures {
         // One image can combine signs and dialogue. Keep such artwork
         // centred in its own bounds. Only lower captions follow the bar.
         let lower = r.y >= 0.5;
-        rect.x += rect.w * (1.0 - picture_scale) * 0.5;
-        rect.y += rect.h * (1.0 - picture_scale) * if lower { 1.0 } else { 0.5 };
-        rect.w *= picture_scale;
-        rect.h *= picture_scale;
+        let resize = |rect: &mut Rect, factor: f32| {
+            let (w, h) = (rect.w * factor, rect.h * factor);
+            rect.x += (rect.w - w) * 0.5;
+            rect.y += (rect.h - h) * if lower { 1.0 } else { 0.5 };
+            rect.w = w;
+            rect.h = h;
+        };
+        if picture_scale > 1.0 {
+            // Grow uniformly within the visible part of the video. A sign near
+            // an edge can slide inward, but don't bring a panned-away sign back.
+            let left = video.x.max(0.) / scale;
+            let top = video.y.max(0.) / scale;
+            let right = (video.x + video.w).min(viewport.0) / scale;
+            let bottom = video.bottom().min(viewport.1) / scale;
+            if rect.x >= right
+                || rect.x + rect.w <= left
+                || rect.y >= bottom
+                || rect.bottom() <= top
+            {
+                return Some(rect);
+            }
+            let factor = picture_scale
+                .min((right - left) / rect.w)
+                .min((bottom - top) / rect.h);
+            resize(&mut rect, factor);
+            rect.x = rect.x.clamp(left, (right - rect.w).max(left));
+            rect.y = rect.y.clamp(top, (bottom - rect.h).max(top));
+        } else if picture_scale < 1.0 {
+            resize(&mut rect, picture_scale);
+        }
 
         if let Some(bar) = bar {
-            let height = viewport_h / scale;
+            let height = viewport.1 / scale;
             let limit = height - bar.inset;
             if lower
                 && rect.y < height
@@ -296,6 +322,90 @@ mod tests {
         assert_eq!(e.rect(), Some(smaller));
         assert_eq!(pixels, e.bitmap().unwrap().rgba.as_ptr());
         assert!(!e.working());
+    }
+
+    #[test]
+    fn pgs_grows_at_the_bottom_centre_then_clears_the_bar() {
+        let mut e = paused(Rect {
+            x: 0.25,
+            w: 0.5,
+            ..DIALOGUE
+        });
+        e.style.picture_scale = 1.25;
+        let tick =
+            |e: &mut SubtitleEngine, bar| e.update(Duration::ZERO, (1280., 840.), VIDEO, bar, 2.);
+        tick(&mut e, None);
+        let big = e.rect().unwrap();
+        assert_eq!((big.w, big.h), (400., 56.25));
+        assert_eq!((big.x + big.w / 2., big.bottom()), (320., 367.5));
+        assert!(tick(&mut e, Some(BAR)));
+        assert_eq!(e.rect().unwrap().bottom(), 420. - BAR.inset);
+        assert!(tick(&mut e, None));
+        assert_eq!(e.rect(), Some(big));
+    }
+
+    #[test]
+    fn pgs_enlargement_fits_wide_captions_and_edge_signs_without_distortion() {
+        for (cue, expected) in [
+            (
+                Rect {
+                    x: 0.10,
+                    w: 0.80,
+                    ..DIALOGUE
+                },
+                Rect {
+                    x: 0.,
+                    y: 311.25,
+                    w: 640.,
+                    h: 56.25,
+                },
+            ),
+            (
+                Rect {
+                    x: 0.75,
+                    y: 0.,
+                    w: 0.25,
+                    h: 0.25,
+                },
+                Rect {
+                    x: 427.2,
+                    y: 30.,
+                    w: 212.8,
+                    h: 119.7,
+                },
+            ),
+            (
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 0.25,
+                    h: 1.,
+                },
+                Rect {
+                    x: 0.,
+                    y: 30.,
+                    w: 160.,
+                    h: 360.,
+                },
+            ),
+        ] {
+            let mut e = paused(cue);
+            e.style.picture_scale = 1.33;
+            e.update(Duration::ZERO, (1280., 840.), VIDEO, None, 2.);
+            let r = e.rect().unwrap();
+            assert!((r.x - expected.x).abs() < 0.001 && (r.y - expected.y).abs() < 0.001);
+            assert!((r.w - expected.w).abs() < 0.001 && (r.h - expected.h).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn pgs_enlargement_respects_the_visible_width_when_zoomed() {
+        let mut e = paused(DIALOGUE);
+        e.style.picture_scale = 1.33;
+        let zoomed = Rect { x: -160., ..VIDEO };
+        e.update(Duration::ZERO, (960., 840.), zoomed, None, 2.);
+        let r = e.rect().unwrap();
+        assert_eq!((r.x, r.w, r.h), (0., 480., 45.));
     }
 
     #[test]

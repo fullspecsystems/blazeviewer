@@ -651,7 +651,8 @@ impl Default for SubtitleStyle {
 
 /// 17% of viewport height. Past this a line fits about two words (owner, 2026-07-15).
 pub const MAX_SIZE_PCT: f32 = 0.17;
-pub const MIN_PICTURE_SCALE: f32 = 0.5;
+pub const MIN_PICTURE_SCALE: f32 = 0.4;
+pub const MAX_PICTURE_SCALE: f32 = 1.33;
 
 /// The font size every decoration's **px** readout is calibrated against: a **fixed
 /// reference** of 47.5 px, which is a 4.4%-of-1080p subtitle.
@@ -784,7 +785,9 @@ impl SubtitleStyle {
         // bigger than that is comically massive"). The old 25% ceiling was reachable only
         // by a hand-edited config and was never a size anyone wanted.
         self.size_pct = self.size_pct.clamp(0.01, MAX_SIZE_PCT);
-        self.picture_scale = self.picture_scale.clamp(MIN_PICTURE_SCALE, 1.0);
+        self.picture_scale = self
+            .picture_scale
+            .clamp(MIN_PICTURE_SCALE, MAX_PICTURE_SCALE);
         // ~4.7 px on default-size text: past this an outline stops reading as an outline
         // and starts eating the letterforms.
         self.outline_ratio = self.outline_ratio.clamp(0.0, MAX_OUTLINE_RATIO);
@@ -1551,7 +1554,17 @@ mod tests {
 
     #[test]
     fn pgs_picture_scale_is_bounded_even_in_hand_edited_settings() {
-        for (picture_scale, want) in [(0., 0.5), (0.7, 0.7), (4., 1.), (f32::NAN, 1.)] {
+        for (picture_scale, want) in [
+            (0.39, 0.4),
+            (0.4, 0.4),
+            (0.45, 0.45),
+            (0.5, 0.5),
+            (1.2, 1.2),
+            (1.33, 1.33),
+            (1.34, 1.33),
+            (4., 1.33),
+            (f32::NAN, 1.),
+        ] {
             let style = SubtitleStyle {
                 picture_scale,
                 ..Default::default()

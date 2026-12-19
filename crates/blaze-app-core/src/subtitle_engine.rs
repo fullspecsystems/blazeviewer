@@ -479,7 +479,7 @@ impl SubtitleEngine {
         #[cfg(feature = "ffprobe")]
         if let Some(pictures) = self.pictures.as_mut() {
             let changed = pictures.update(t, &mut self.bitmap);
-            let rect = pictures.placement(video, viewport.1, scale, bar, self.style.picture_scale);
+            let rect = pictures.placement(video, viewport, scale, bar, self.style.picture_scale);
             if changed || self.rect != rect {
                 self.rect = rect;
                 self.gen = self.gen.wrapping_add(1).max(1);

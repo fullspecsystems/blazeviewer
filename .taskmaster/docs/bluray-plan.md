@@ -217,8 +217,10 @@ authored colour, transparency, outline and position at the default size.
 | Dialogue disabled | Respect the existing forced-sign preference and audio language. Never stack a duplicate forced track over dialogue. |
 | A picture track is selected | Apply Picture size and shared Opacity. Keep all text style preferences intact. |
 
-Picture size scales the destination to 50–100% of the authored dimensions
-(default 100%). A picture entirely in the lower half keeps its bottom centre
+Picture size scales the destination to 40–133% of the authored dimensions
+(default 100%). Enlarged pictures fit within the visible video, preserving
+their aspect ratio. Near an edge, a sign can slide inward to fit.
+A picture entirely in the lower half keeps its bottom centre when possible
 and moves up just enough to clear visible playback controls on overlap.
 Recompute from the original placement when the controls hide. Upper signs
 and combined sign/dialogue pictures scale around their own centre and do
@@ -326,7 +328,7 @@ for the behaviours actually verified on each platform.
   time in seconds for a live clear after the last step. Set
   `BLAZE_PGS_RESIZE=1` for a paused 1040 / 1920 / 3840 pixel check.
   With a low caption as the first step, set `BLAZE_PGS_CONTROLS=1`
-  to check bar visibility, position recovery and 75% size. Use a scratch
+  to check bar visibility, position recovery and both size limits. Use a scratch
   profile as for other Movie Lab runs.
 - The MKV fixture and shared engine tests passed on Apple silicon, Linux
   ARM64 and Windows ARM64 with the existing trimmed Windows libraries.

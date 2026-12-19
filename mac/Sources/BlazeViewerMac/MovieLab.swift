@@ -144,14 +144,20 @@ extension CoreModel {
                         let restored = !videoControlsVisible && subtitleRect == authored
                         let original = SubtitleStyleDraft(form: subtitleStyleForm())
                         var draft = original
-                        draft.pictureScale = 0.75
-                        subtitleStyleEdited(draft.toForm())
-                        await wait(0.4)
-                        let scaled = subtitleImage?.width == width &&
-                            abs(subtitleRect.width - authored.width * 0.75) < 0.5 &&
-                            abs(subtitleRect.height - authored.height * 0.75) < 0.5 &&
-                            abs(subtitleRect.midX - authored.midX) < 0.5 &&
-                            abs(subtitleRect.maxY - authored.maxY) < 0.5
+                        let videoWidth = CGFloat(videoPlacement().w) / (hostWindow?.backingScaleFactor ?? 1)
+                        var scaled = true
+                        for requested in [0.40, 1.33] {
+                            draft.pictureScale = requested
+                            subtitleStyleEdited(draft.toForm())
+                            await wait(0.4)
+                            let factor = min(CGFloat(requested), videoWidth / authored.width)
+                            scaled = scaled && subtitleImage?.width == width &&
+                                abs(subtitleRect.width - authored.width * factor) < 0.5 &&
+                                abs(subtitleRect.height - authored.height * factor) < 0.5 &&
+                                abs(subtitleRect.midX - authored.midX) < 0.5 &&
+                                abs(subtitleRect.maxY - authored.maxY) < 0.5
+                            event("disc-pgs requested=\(requested) actual=\(subtitleRect.width / authored.width)")
+                        }
                         subtitleStyleEdited(original.toForm())
                         await wait(0.4)
                         event("disc-pgs lifted=\(lifted) restored=\(restored) scaled=\(scaled)")
