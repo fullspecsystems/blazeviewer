@@ -241,6 +241,13 @@ invalid UTF-8 can't round-trip through this string action (rare on macOS, but re
 
 ## Handoff
 
+### Rowan · 2026-12-18 · #189 click routing · `a035915b`
+
+Windows 11 ARM64 and Linux ARM64 ran the egui regression with movement and
+a press before the next frame at 100%, 125% and 200%. The latest position
+decides whether a press hits the panel, toolbar or menu. The canvas still gets
+a release outside its bounds. No interactive RDP pass. Mac uses AppKit.
+
 ### Windows parity · task #185 · 2026-12-17
 
 **Icon alignment (Ember on Gremlin, 2026-12-18, after the checks below).** The owner saw the

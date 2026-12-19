@@ -465,6 +465,18 @@ preview persistence, notarization of the new bundle. Phase 0 is where those get 
 
 ## Handoff
 
+### Rowan · 2026-12-18 · #175 short dark clips · `d6e0ec83`
+
+The shared FFmpeg and Media Foundation poster walk tries one midpoint seek
+when the short clip's opening candidate is effectively black and there is time
+to seek. A failed attempt preserves the first candidate. This is a heuristic.
+
+On Mac the five-second MKV with two seconds of black showed a scene in 0/12
+baseline runs and 12/12 after the change. Its p50 moved from 34.4 to 36.5 ms.
+Across 11 local Quick Look corpus clips × 12 runs at a 480 px fit, p50/p95/p99
+went from 5.4/34.4/38.4 ms to 5.5/36.5/41.5 ms. These are decoder runs, not
+Finder timing. Windows ARM64 and Linux ARM64 passed the shared policy tests.
+
 ### 2026-12-11 — 0.7.0 released with the extension (Mac session)
 
 Tagged `v0.7.0` at `41c79c6c`; CI windows + windows-arm64 green (WIN_ARM64_RUNNER back to 0);

@@ -503,16 +503,16 @@
       {
         "id": 143,
         "title": "Audio still drifts out of sync on long MKV playback (macOS Session route)",
-        "description": "Owner report 2026-11-13: playing a feature-length MKV, audio still sometimes gets out of sync with the picture. Intermittent, not constant. Owner expects the fix to be tedious.\n\nREPRO FILE (owner's NAS, over SMB; the exact path is in the gitignored .taskmaster/local/notes.md on the owner's Mac, since this repo is public): Blade Runner 2049 UHD remux, ~68 GB MKV, 2h43m, ~55.5 Mb/s. Video: HEVC Main 10, 3840x2160, 23.976 fps, PQ HDR10 + Dolby Vision. Audio: TrueHD + Atmos 7.1 48 kHz (default) + AC-3 5.1 compatibility track. 20+ PGS subtitle tracks.\n\nWHICH PIPELINE: on macOS, MKV takes the Session route (FFmpeg demux/decode -> wgpu -> Metal; macos_native_route says MKV isn't AVPlayer-native, and the sample-buffer presenter is parked behind PB_SAMPLE_BUFFER=1). Audio is the master clock: video is paced to the audio position with a bounded correction (video_session.rs MAX_AUDIO_CORRECTION, ~200 ms/s of convergence), and starvation rebuffers rather than drifts (STARVATION_REBUFFER = 300 ms). TrueHD is decoded by FFmpeg to PCM on the owned off-main audio decoder (overhaul 1E).\n\nPRIOR WORK (none of it an open task on this): #79 built the streaming player and its audio-position-corrected sync (79.6: physical lip-sync was left as a manual check). The video-playback-overhaul plan fixed the post-seek and starvation audio bugs R2/R4/R5 (1B, 1D, 1E). #133 [review] added the SMB read-ahead ring; this file is exactly the high-bitrate-over-SMB case it targets.\n\nHYPOTHESES (unranked, none tested):\n(a) A rebuffer or long read stall over SMB resumes video and audio at slightly different points.\n(b) A seek, pause/resume or track switch lands audio and video on different timestamps (the R4/1D seek coordinator settles audio 250 ms after landing).\n(c) Steady drift between the audio device clock and the clock video is paced against, if the correction loop isn't actually engaged on this path (e.g. after a discontinuity).\n(d) Output latency (Bluetooth/AirPlay/HDMI, or a device change mid-film) that isn't compensated; that would read as constant, not intermittent.\n(e) TrueHD-specific: decoder delay, Atmos substream handling, or the 7.1 downmix/resample path.\n\nNEXT TIME IT HAPPENS, capture: how far into the film; audio ahead or behind, roughly how much; whether it followed a seek, pause, subtitle/audio track change or a visible stutter; whether it corrects itself or stays off; which output device; whether switching to the AC-3 track or pausing/resuming fixes it.\n\nGAP: the PB_TRACE session diag (app_core_impl/video.rs, every ~2 s while Playing) prints dropped/rebuf/pos but NOT the A/V offset, so a drift can't be seen in a log today. Adding it is the cheap first step. || TRIAGE 2026-11-29: Still a real open bug: no commits since 9e96a326, and the PB_TRACE session line (app_core_impl/video.rs:1199) still lacks the audio/video offset. Start with 143.1 (add it). High-bitrate SMB is the case #133 targeted, so hypothesis (a) starts from #133's diagnostics.",
-        "status": "pending",
-        "priority": "medium",
+        "description": "Owner report 2026-11-13: playing a feature-length MKV, audio still sometimes gets out of sync with the picture. Intermittent, not constant. Owner expects the fix to be tedious.\n\nREPRO FILE (owner's NAS, over SMB; the exact path is in the gitignored .taskmaster/local/notes.md on the owner's Mac, since this repo is public): Blade Runner 2049 UHD remux, ~68 GB MKV, 2h43m, ~55.5 Mb/s. Video: HEVC Main 10, 3840x2160, 23.976 fps, PQ HDR10 + Dolby Vision. Audio: TrueHD + Atmos 7.1 48 kHz (default) + AC-3 5.1 compatibility track. 20+ PGS subtitle tracks.\n\nWHICH PIPELINE: on macOS, MKV takes the Session route (FFmpeg demux/decode -> wgpu -> Metal; macos_native_route says MKV isn't AVPlayer-native, and the sample-buffer presenter is parked behind PB_SAMPLE_BUFFER=1). Audio is the master clock: video is paced to the audio position with a bounded correction (video_session.rs MAX_AUDIO_CORRECTION, ~200 ms/s of convergence), and starvation rebuffers rather than drifts (STARVATION_REBUFFER = 300 ms). TrueHD is decoded by FFmpeg to PCM on the owned off-main audio decoder (overhaul 1E).\n\nPRIOR WORK (none of it an open task on this): #79 built the streaming player and its audio-position-corrected sync (79.6: physical lip-sync was left as a manual check). The video-playback-overhaul plan fixed the post-seek and starvation audio bugs R2/R4/R5 (1B, 1D, 1E). #133 [review] added the SMB read-ahead ring; this file is exactly the high-bitrate-over-SMB case it targets.\n\nHYPOTHESES (unranked, none tested):\n(a) A rebuffer or long read stall over SMB resumes video and audio at slightly different points.\n(b) A seek, pause/resume or track switch lands audio and video on different timestamps (the R4/1D seek coordinator settles audio 250 ms after landing).\n(c) Steady drift between the audio device clock and the clock video is paced against, if the correction loop isn't actually engaged on this path (e.g. after a discontinuity).\n(d) Output latency (Bluetooth/AirPlay/HDMI, or a device change mid-film) that isn't compensated; that would read as constant, not intermittent.\n(e) TrueHD-specific: decoder delay, Atmos substream handling, or the 7.1 downmix/resample path.\n\nNEXT TIME IT HAPPENS, capture: how far into the film; audio ahead or behind, roughly how much; whether it followed a seek, pause, subtitle/audio track change or a visible stutter; whether it corrects itself or stays off; which output device; whether switching to the AC-3 track or pausing/resuming fixes it.\n\n2026-12-18. Diagnostics and the confirmed empty-buffer clock fix landed. See the Handoff in .taskmaster/plans/133-network-video-readahead.md for the Mac device test and synthetic comparison. Both codecs recovered after a forced stall and repeated seeks. Original long network playback and Windows comparison remain unverified.",
+        "status": "in-progress",
+        "priority": "high",
         "dependencies": [],
         "subtasks": [
           {
             "id": 1,
             "title": "Instrument: put the A/V offset in the PB_TRACE session diag",
-            "description": "Add presented-video PTS minus audio clock position (and the current audio output latency, plus the correction applied) to the ~2 s session diag line, and log discontinuity/rebuffer/seek events with their offsets. Without this, 'sometimes out of sync' can't be measured or tied to a cause. Durations only, no paths (privacy rule).",
-            "status": "pending"
+            "description": "Add presented-video PTS minus audio clock position (and the current audio output latency, plus the correction applied) to the ~2 s session diag line, and log discontinuity/rebuffer/seek events with their offsets. Without this, 'sometimes out of sync' can't be measured or tied to a cause. Durations only, no paths (privacy rule). || 2026-12-18: ef6d4ce0 pairs the current frame PTS with the audio sample and records signed A/V offset, correction, sample age and Mac output latency. Traces also cover seeks, pauses, underruns and hard corrections.",
+            "status": "done"
           },
           {
             "id": 2,
@@ -529,11 +529,11 @@
           {
             "id": 4,
             "title": "Fix, with a regression test for the cause found",
-            "description": "Shape depends on 1-3. Pin the specific event (e.g. a rebuffer mid-play, a seek) in a VideoSession unit test with a fake clock, the way the starvation/seek tests already do.",
-            "status": "pending"
+            "description": "Shape depends on 1-3. Pin the specific event (e.g. a rebuffer mid-play, a seek) in a VideoSession unit test with a fake clock, the way the starvation/seek tests already do. || 2026-12-18: 653ae1b4 fixes a proven post-underrun clock error and stale seek completions. Device and instrumented host tests cover the mechanism. Keep open until verified against the original intermittent symptoms.",
+            "status": "review"
           }
         ],
-        "updatedAt": "2026-11-29"
+        "updatedAt": "2026-12-19T03:32:51.000Z"
       },
       {
         "id": 145,
@@ -648,30 +648,18 @@
           {
             "id": 4,
             "title": "No-trace test: Thumbnails panel open over ZIP and 7z sessions",
-            "description": "Only the filesystem variant exists (app_core_impl/thumbs.rs:553, thumbnail_session_writes_nothing_to_disk). From #83.",
-            "status": "pending"
+            "description": "Only the filesystem variant exists (app_core_impl/thumbs.rs:553, thumbnail_session_writes_nothing_to_disk). From #83. || 2026-12-18: 2123e127 exercises ZIP and 7z thumbnail sessions against directory snapshots. Passed on Mac, Windows ARM64 and Linux ARM64.",
+            "status": "done"
           },
           {
             "id": 5,
             "title": "No-trace test: Mac archive video (bytes-backed AVAsset)",
-            "description": "From #82.4. The Mac app has no Swift test target (only the nested BlazeSeek/BlazeBreadcrumb packages), so this needs a harness first.",
-            "status": "pending"
+            "description": "From #82.4. The Mac app has no Swift test target (only the nested BlazeSeek/BlazeBreadcrumb packages), so this needs a harness first. || 2026-12-18: 2123e127 adds a Mac app XCTest. The archive video loader serves bytes via a private URL, AVFoundation extracts a frame and rewinds, and the scratch folder remains empty. This checks the loader boundary, not arbitrary OS caches.",
+            "status": "done"
           }
         ],
-        "updatedAt": "2026-12-17",
+        "updatedAt": "2026-12-19T03:32:51.000Z",
         "details": "Blaze clears AppKit panel folder keys at launch and on panel completion, including cancellation. Windows uses IFileOpenDialog for files and folders with FOS_DONTADDTORECENT. Windows 11 ARM64 exercised file selection, folder selection and cancellation with disposable data. The marker was absent from Recent Items, recently changed Jump Lists, RecentDocs, OpenSavePidlMRU and LastVisitedPidlMRU. ClearClientData returned E_FAIL even on a fresh dialog, so it is best effort. Never delete system-wide history."
-      },
-      {
-        "id": 148,
-        "title": "Copy carries the colour profile (wide-gamut pastes are untagged today)",
-        "description": "Split out of #89 rung 0b by the plan review (Fable F13, 2026-11-13). to_clipboard_rgba8 passes wide-gamut Rgba8 through untagged and tone-maps HDR to BT.709, so a P3 photo pastes desaturated. Once #89's decode_for_export + prepare exist, move Copy onto them and carry the (sanitized) profile: the macOS pasteboard TIFF can hold one; Windows CF_DIBV5 can embed one via BITMAPV5HEADER PROFILE_EMBEDDED (verify); Linux/arboard likely can't. Changes ClipboardPayload and both shells' clipboard code. Copy stays synchronous unless measured otherwise. || TRIAGE 2026-11-29: Not done: ClipboardPayload::Image has no profile field (contract.rs:289) and to_clipboard_rgba8 passes wide-gamut pixels untagged (engine.rs:1328). Its #89 prerequisite (decode_for_export) now exists. Do it with #107.",
-        "status": "pending",
-        "priority": "low",
-        "dependencies": [
-          89
-        ],
-        "subtasks": [],
-        "updatedAt": "2026-11-29"
       },
       {
         "id": 150,
@@ -839,14 +827,14 @@
       },
       {
         "id": 159,
-        "title": "AI describe follow-ups: cancel abandoned requests; CJK font fallback",
-        "description": "Created by the 2026-11-29 triage from #44 and #149. The Speak toggle shipped in both Settings windows but there is no speech code anywhere, so it is a dead setting.",
-        "status": "pending",
+        "title": "AI descriptions: remaining CJK font fallback on Windows and Linux",
+        "description": "Speech and endpoint cancellation are implemented. Verify non-Latin rendering in the shared egui UI and address any missing glyph coverage.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "details": null,
         "testStrategy": "",
-        "updatedAt": "2026-11-29",
+        "updatedAt": "2026-12-19T03:32:51.000Z",
         "subtasks": [
           {
             "id": 1,
@@ -857,8 +845,8 @@
           {
             "id": 2,
             "title": "Cancel a describe abandoned by navigation so the model server is not left busy",
-            "description": "From #149.4; connects to #44's \"streaming later\" note.",
-            "status": "pending"
+            "description": "From #149.4; connects to #44's \"streaming later\" note. || 2026-12-18: e96ee95f. Moving on drops the pending request and closes its HTTP connection while waiting for the model. Explicit pending Copy is kept. Real loopback tests of disconnect and delayed reply passed on Mac, Windows ARM64 and Linux ARM64. Server-side stopping depends on the endpoint. Apple on-device work may finish.",
+            "status": "done"
           },
           {
             "id": 3,
@@ -922,43 +910,6 @@
             "id": 3,
             "title": "The Later list",
             "description": "export-plan.md: Settings > Export, quick export + drag-out, share sheet, presets, crop, convert-to-sRGB, JPEG -> JXL lossless, IPTC/XMP credit, 16-bit Image I/O export, pinning a captured video frame for Compare.",
-            "status": "pending"
-          }
-        ]
-      },
-      {
-        "id": 163,
-        "title": "Quick Sort hardening: Codex findings 11-15",
-        "description": "Follow-ups from #136. Finding #12, filing a photo before it appeared, was fixed in d9a24222. The other four findings remain open.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "details": null,
-        "testStrategy": "",
-        "updatedAt": "2026-12-18",
-        "subtasks": [
-          {
-            "id": 1,
-            "title": "SortJob carries no deck generation",
-            "description": "A stale job can act on a new deck.",
-            "status": "pending"
-          },
-          {
-            "id": 2,
-            "title": "work_pending() ignores Quick Sort",
-            "description": "The idle check can report idle while a file move is in flight.",
-            "status": "pending"
-          },
-          {
-            "id": 3,
-            "title": "The copy fallback runs after every rename error",
-            "description": "Only a cross-device rename should fall back to copy.",
-            "status": "pending"
-          },
-          {
-            "id": 4,
-            "title": "Undo does its file I/O on the event loop",
-            "description": "Move it off-thread like the forward move.",
             "status": "pending"
           }
         ]
@@ -1423,15 +1374,6 @@
         "details": "The archive source filters AppleDouble names and __MACOSX directory components before indexing or estimating memory. Verified with ZIP and 7z tests and a Mac-created ZIP containing two real files and two metadata entries."
       },
       {
-        "id": 175,
-        "title": "Video poster: short clips that open on black get a black poster",
-        "description": "Found 2026-12-10 (#172 corpus, mkv-black-lead-in.mkv: 5 s, 2 s of black first): POSTER_DEEP_MIN skips the deeper seeks for short clips, so the poster is the black first frame, in Blaze and in Quick Look alike (both use the shared poster policy). Consider a cheap darkness check on the first candidate that triggers one deeper seek even for short clips. Measure the cost on the video corpus first (poster p95 is 18 ms today).",
-        "status": "pending",
-        "priority": "low",
-        "dependencies": [],
-        "subtasks": []
-      },
-      {
         "id": 176,
         "title": "Quick Look: draw the .scad and video pages as PDF, so previewing never starts WebKit",
         "description": "Owner decision 2026-12-11: ship 0.7.0 with the HTML pages as they are. The .scad source and video poster+facts pages are HTML replies, and the first one starts WebKit, which makes Safari's Safe Browsing service refresh its blocklists from Apple and Google (privacy gate run D, both nights; none with the extension off). No file name or content leaves, but previewing does set off a network fetch. If we ever want previewing to be completely network-silent: reply with a PDF drawn in Core Text instead (PDFKit, not WebKit), which keeps scrolling and text selection for long .scad files; a plain bitmap would lose both. Re-run scripts/quicklook-gate.sh and confirm no SafeBrowsing paths in changed-D.txt.",
@@ -1822,21 +1764,12 @@
             "status": "pending"
           }
         ]
-      },
-      {
-        "id": 189,
-        "title": "Keep batched mouse presses on panels from reaching the canvas",
-        "description": "Ember saw a move and press delivered before the next egui frame on Windows. Clicking a path bar could clear PDF selection or start a pan underneath. Reproduce on Windows and Linux with a move and press in one frame. Compare last_pointer with the existing touch_over_panel geometry as well as egui consumption. Test the path bar, toolbar, open menus, empty canvas, drags across panel boundaries and releases outside the panel at different display scales.",
-        "status": "pending",
-        "priority": "low",
-        "dependencies": [],
-        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-18T22:01:14.000Z",
-      "taskCount": 58,
+      "lastModified": "2026-12-19T03:32:51.000Z",
+      "taskCount": 54,
       "completedCount": 5,
       "tags": [
         "master"

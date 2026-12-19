@@ -4215,6 +4215,78 @@
         ],
         "subtasks": [],
         "details": "pb-app/src/touchpad.rs (Windows-only): a stand-in MANUALUPDATE viewport (translation X/Y + inertia + scaling), a comctl32 subclass on the winit window that gives PT_TOUCHPAD contacts to it at DM_POINTERHITTEST unless the pointer is over an egui panel, and an event handler whose content transforms a pure Tracker turns into per-update gestures (pan until the scale moves, then pinch for the rest of the gesture; inertia only after a pan; viewport reset at READY). about_to_wait steps it once per frame while a gesture runs and feeds CoreEvent::Scroll(Pixels) / CoreEvent::Pinch to the core, so no core change. Levers: PB_DIRECT_MANIPULATION=0 restores the wheel path; PB_TOUCHPAD_DIAG=1 logs status changes and gestures. Chromium, Firefox and Blender use the same API for precision touchpads (Blender is GPL: read for the API sequence only, no code taken). Verified 2026-11-29: 8 Tracker tests; Direct Manipulation sets up in the release build and the mouse wheel is unchanged. Owner, hands-on with a Magic Trackpad on a third-party precision-touchpad driver: 'smooth as butter, similar to using a Mac'; the diag log shows 17 contacts taken, ~5,900 pan and 418 pinch updates, 26 flick glides (9 caught again mid-glide). A swipe over the thumbnail strip still scrolls it (owner, same day). Owed: the swipe direction against Windows' Scrolling direction setting (ScrollDirection = 0 on the owner's box); ARM64. Not supported: two-finger rotate (Direct Manipulation has no rotation; it would need raw touchpad contacts)."
+      },
+      {
+        "id": 148,
+        "title": "Copy carries the colour profile (wide-gamut pastes are untagged today)",
+        "description": "Split out of #89 rung 0b by the plan review (Fable F13, 2026-11-13). to_clipboard_rgba8 passes wide-gamut Rgba8 through untagged and tone-maps HDR to BT.709, so a P3 photo pastes desaturated. Once #89's decode_for_export + prepare exist, move Copy onto them and carry the (sanitized) profile: the macOS pasteboard TIFF can hold one; Windows CF_DIBV5 can embed one via BITMAPV5HEADER PROFILE_EMBEDDED (verify); Linux/arboard likely can't. Changes ClipboardPayload and both shells' clipboard code. Copy stays synchronous unless measured otherwise. || TRIAGE 2026-11-29: Not done: ClipboardPayload::Image has no profile field (contract.rs:289) and to_clipboard_rgba8 passes wide-gamut pixels untagged (engine.rs:1328). Its #89 prerequisite (decode_for_export) now exists. Do it with #107.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [
+          89
+        ],
+        "subtasks": [],
+        "updatedAt": "2026-12-19T03:32:51.000Z",
+        "details": "0726dc01 and 3133f338. Mac TIFF and Windows DIBV5 carry sanitized RGB profiles. Linux converts to sRGB. The file reference is unchanged. Copy uses a worker after measuring about 152 ms p50 on a synthetic 24 MP still. A newer clipboard command wins. P3 rotation, alpha, file, Mac TIFF, Windows ARM64 packed bytes and Linux ARM64 colors checked. External paste targets and #107 remain separate. See export-plan.md."
+      },
+      {
+        "id": 163,
+        "title": "Quick Sort hardening: Codex findings 11-15",
+        "description": "Close the four remaining Quick Sort review findings from #136. Finding 12 was addressed by d9a24222.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "d8e59828. All 63 focused Quick Sort and thumbnail checks passed on macOS, Windows 11 ARM64 and Linux ARM64. See quick-sort-plan.md for exact scope.",
+        "testStrategy": "",
+        "updatedAt": "2026-12-19T03:32:51.000Z",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "SortJob carries no deck generation",
+            "description": "A stale job can act on a new deck. || 2026-12-18: Generation guards cover failures, successes and asynchronous Undo across folder changes.",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "work_pending() ignores Quick Sort",
+            "description": "The idle check can report idle while a file move is in flight. || 2026-12-18: Pending jobs keep the host polling until delivery.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "The copy fallback runs after every rename error",
+            "description": "Only a cross-device rename should fall back to copy. || 2026-12-18: Injected cross-device and permission failures verify only the former copies.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Undo does its file I/O on the event loop",
+            "description": "Move it off-thread like the forward move. || 2026-12-18: Undo uses the same worker. Immediate Undo no longer duplicates a still.",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 175,
+        "title": "Video poster: short clips that open on black get a black poster",
+        "description": "Found 2026-12-10 (#172 corpus, mkv-black-lead-in.mkv: 5 s, 2 s of black first): POSTER_DEEP_MIN skips the deeper seeks for short clips, so the poster is the black first frame, in Blaze and in Quick Look alike (both use the shared poster policy). Consider a cheap darkness check on the first candidate that triggers one deeper seek even for short clips. Measure the cost on the video corpus first (poster p95 is 18 ms today).",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-19T03:32:51.000Z",
+        "details": "d6e0ec83. One midpoint attempt when the opening of a short clip is effectively black, subject to the existing limits. The 5 s MKV improved from 0/12 to 12/12 visible scenes on the Mac. Corpus timing and limits in quicklook-plan.md."
+      },
+      {
+        "id": 189,
+        "title": "Keep batched mouse presses on panels from reaching the canvas",
+        "description": "Ember saw a move and press delivered before the next egui frame on Windows. Clicking a path bar could clear PDF selection or start a pan underneath. Reproduce on Windows and Linux with a move and press in one frame. Compare last_pointer with the existing touch_over_panel geometry as well as egui consumption. Test the path bar, toolbar, open menus, empty canvas, drags across panel boundaries and releases outside the panel at different display scales.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-19T03:32:51.000Z",
+        "details": "a035915b. Hit-test the current pointer over egui layers and toolbar on presses, keeping existing capture and releases intact. Windows 11 ARM64 and Linux ARM64 ran batched input tests at 100%, 125% and 200% scaling. No interactive RDP session."
       }
     ]
   }

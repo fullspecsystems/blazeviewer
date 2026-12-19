@@ -1313,6 +1313,21 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Rowan · 2026-12-18 · #148 Copy Image · `0726dc01`, `3133f338`
+
+Copy uses the full-size Export decode and sanitized RGB profile for suitable
+stills. The Mac TIFF and Windows DIBV5 carry the profile. The file URL or
+file-drop representation still identifies the original. Linux converts to sRGB.
+The existing frame worker also runs still copies. A newer clipboard command
+supersedes a pending image. The new path took 152/157/163 ms p50/p95/p99 for
+decode and preparation alone in 21 warm in-memory trials of a generated
+6000×4000 JPEG on the development Mac (optimized development dependencies).
+
+Checked the rotated P3 fixture and file reference on all three platforms, the
+encoded TIFF on Mac, packed DIBV5 on Windows ARM64 and converted pixels on Linux
+ARM64. No third-party paste targets or live user clipboard were used. #107's
+remaining representation and menu decisions are separate.
+
 ### Ember · 2026-12-18 · #146 on the physical HDR desktop (Windows x64)
 
 **Setup.** Gremlin, RTX 5090, Samsung Odyssey G95NC (57", 7680 × 2160) with Windows

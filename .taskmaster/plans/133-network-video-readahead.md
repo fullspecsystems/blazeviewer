@@ -218,6 +218,37 @@ Integration (real fixtures — these DO exercise the ring now):
 
 ## Handoff
 
+### Rowan · 2026-12-18 · Related Mac A/V drift #143, separate from read-ahead
+
+A real output node kept counting silence past the end of the available PCM. With
+250 ms supplied, it reported 843 ms, then 928 ms after we fed the next buffer.
+The old clock would permanently count that gap. Stopping a node on seek also
+delivered three previous completions after the counters had been reset.
+
+- `653ae1b4` limits the clock to submitted samples, waits for the first buffer
+  before starting and restarts an exhausted node at the correct media time.
+  Reads and completions share three slots scoped to one seek generation.
+- `ef6d4ce0` adds time-only fields to the existing PB_TRACE session lines.
+  Positive av_ms means the selected picture is ahead. output_ms is device
+  latency already accounted for. correction_ms adjusts the pacing clock.
+  sample_age_ms is the age of the pair, measured together at the audio tick.
+  Seek, pause, rebuffer and hard correction events identify discontinuities.
+- On Mac, `PB_AUDIO_DEVICE_TEST=1 swift test --package-path mac` passed all
+  eight tests. One device run reached 832 ms with 250 ms of PCM. The corrected
+  clock read 250 ms and advanced to 325 ms after the next buffer.
+- `python3 -B scripts/av-sync/check.py --seconds 50 --burst 12` uses a disposable
+  optimized host, with the controls and injected delay compiled only for QA.
+  `111c063d` drives playback directly without posting input. Each silent 23.976 fps
+  HEVC MKV ran through a 1.35 s feeder stall, pause/resume and 26 seeks. Absolute
+  offsets at periodic polls, p50/p95/p99 in ms, were 14/42.7/504 for TrueHD
+  and 16/49/504 for AC-3. The 504 ms excursion was during the forced gap.
+  The next poll read −4.7 ms and −16 ms respectively. Repeat with a larger
+  --seconds for a longer soak. The checks look for recovery after refill
+  and sustained errors, not an instantaneous pass at every poll.
+- Still open under #143. No long network remux, physical lip-sync, Bluetooth
+  output or Windows playback comparison here. The network ring did not change.
+  The matching media clock does not prove that dialogue and lips coincide.
+
 - **Verified (macOS, this session, 2026-07-23):**
   - All 18 `readahead`/`read_stats` unit tests; the demux **parity tests**
     (ring+discard vs the pre-#133 control: byte-identical packets incl. payloads,

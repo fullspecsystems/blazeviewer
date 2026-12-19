@@ -29,6 +29,15 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, a gap in the audio during MKV playback could leave the picture ahead of the sound.
+  Blaze now resumes at the last audio sample it played. Seeking also clears the old audio queue.
+- Copy Image keeps supported wide-gamut color profiles on Mac and Windows.
+  On Linux, Blaze converts those colors to sRGB for pasting.
+- On Windows and Linux, clicking a panel just after moving the pointer could also
+  pan the image or clear selected PDF text underneath.
+- Short videos that start on black are more likely to show a scene in their thumbnail.
+- When you move to another image, Blaze disconnects a pending AI description request
+  from the model server unless you asked to copy the result.
 - Quick Sort now keeps Undo and failed moves in the folder where you started them.
   Undo runs in the background, and undoing a move immediately no longer lists the photo twice.
   Blaze only retries a failed move by copying when moving between drives.

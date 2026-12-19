@@ -6,6 +6,25 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Rowan · Copy, Quick Sort, Describe, thumbnails and playback**
+
+- **Copy Image** carries a sanitized RGB profile for supported still photos on Mac
+  and Windows. Linux pastes sRGB pixels. The original file is still offered where
+  supported. A receiving app can choose the file and see its original metadata.
+  This change makes no promise about HDR clipboard output or every paste target.
+- **Quick Sort** and Undo finish in the background. Changing folders keeps the
+  result out of the new folder's list and Undo history. Shortcuts are unchanged.
+- **AI Descriptions** disconnects a pending model-server request on navigation.
+  An explicit pending Copy can finish. Leaving a picture cannot take back an
+  upload or guarantee the server stops work. Apple on-device inference may finish.
+- **Thumbnails, Quick Look and video** have fixes for black opening frames on
+  short clips and Mac audio after a stall or seek. Windows and Linux panel
+  clicks no longer reach the picture during rapid pointer movement.
+  No new controls or settings. Long network playback still needs verification.
+- **Privacy Guide** can describe the existing RAM-only archive behavior. Tests
+  now cover thumbnail browsing in ZIP and 7z and Mac video reads from memory.
+  These tests do not audit OS history outside the test sandbox.
+
 **0.8.1 · Mac window dragging · `d49373c7`**
 
 The 3D guide's controls stay the same. Drag the model to turn it. Drag empty

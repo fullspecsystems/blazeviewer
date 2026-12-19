@@ -242,6 +242,19 @@ introduced, but it is worth a project-wide decision.
 
 ## Handoff
 
+**Rowan · 2026-12-18 · #163 complete · `d8e59828`**
+
+The four remaining findings in #163 are fixed. Work stays pending until the core
+receives each result. The folder generation scopes both directions, even on a
+round trip to the same path. Undo uses the same worker and a restored item cannot
+be listed twice. Only a cross-device rename triggers the copy fallback.
+
+Mac, Windows 11 ARM64 and Linux ARM64 passed 63 focused Quick Sort and thumbnail
+checks each. Tests delay delivery, switch folders during a move or Undo, exercise
+immediate Undo, and inject cross-device and permission errors. No physical drive
+failure or interrupted shutdown was tested. The separate shutdown and partial
+copy cleanup questions remain outside #163.
+
 **Rowan · 2026-12-18 · #163 finding 12 · `d9a24222`**
 
 The shared core now ignores extra Quick Sort and Delete commands while a file is
