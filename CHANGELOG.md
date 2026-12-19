@@ -40,6 +40,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows and Linux, panels and the toolbar are less see-through by default (75%
+  instead of 60%), so their text is easier to read over bright pictures. A setting you
+  already chose is kept. Change it in Settings > Appearance > Info panel opacity.
 - Panels, the info bar, toasts and subtitles stay readable over bright HDR video and
   photos. Bright highlights no longer show through their backgrounds brighter than
   their text. On an SDR display showing an HDR picture, their text is no longer gray.

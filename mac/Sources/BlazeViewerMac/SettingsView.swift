@@ -922,7 +922,7 @@ struct SettingsDraft: Equatable {
     var infoShowCodec = true
     var letterbox: Color = .black
     var letterboxLight: Color = .white
-    var infoOpacity: Double = 60
+    var infoOpacity: Double = 75
     var panelOpacity: Double = 92
     var modelColor: Color = Color(red: 200 / 255, green: 204 / 255, blue: 210 / 255)
     var modelCutColor: Color = Color(red: 157 / 255, green: 203 / 255, blue: 81 / 255)

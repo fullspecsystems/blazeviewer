@@ -418,7 +418,7 @@ impl Default for Settings {
             info_show_codec: true,
             letterbox: [10, 10, 12],          // blaze_render::LETTERBOX (rgb)
             letterbox_light: [240, 241, 245], // the light-mode analog (#46)
-            info_opacity: 60,                 // hud::BG alpha 153/255 ≈ 60%
+            info_opacity: 75,                 // 60% was too see-through to read
             panel_opacity: 92,                // conservative-high (≈ today's material look)
             model_color: blaze_mesh::DEFAULT_COLOR, // neutral grey (owner D3)
             model_cut_color: blaze_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
@@ -738,7 +738,7 @@ mod tests {
         assert!(s.fullscreen);
         assert_eq!(s.start_speed, Settings::default().start_speed);
         assert_eq!(s.scale_mode, ScaleModePref::Fit);
-        assert_eq!(s.info_opacity, 60);
+        assert_eq!(s.info_opacity, 75);
     }
 
     #[test]

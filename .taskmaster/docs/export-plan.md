@@ -1362,6 +1362,12 @@ on the Mac (the new probes and goldens) and look at a toast or subtitle over a b
 The native SwiftUI panels and controls are drawn by AppKit, not here, and may have the same
 problem over EDR highlights: worth a look over `hlg_hevc.mkv`. Linux: same code as Windows.
 
+**Follow-up, same day: `info_opacity` defaults to 75 (was 60).** The owner found 60% too
+see-through to read white text over bright pictures. It drives the winit egui panels, the
+toolbar and the core's info panel background; a stored value is kept (the owner's is 71). The
+Mac's `SettingsView` placeholder moved to 75 to match; it is replaced by the stored form on
+load, and it was not compiled here.
+
 **Not verified.** An SDR Windows display (only the headless test covers it), Windows ARM64,
 GPUs other than NVIDIA, any Mac or Linux run. Noticed and left alone: the Help panel's title
 row draws under the toolbar in both builds.
