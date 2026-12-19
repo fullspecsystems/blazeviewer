@@ -29,6 +29,7 @@ final class NativeVideoPlayer {
     private weak var canvas: MetalCanvasNSView?
     private weak var model: CoreModel?
 
+    private var chapterTask: Task<Void, Never>?
     private var readyObs: NSKeyValueObservation?
     private var statusObs: NSKeyValueObservation?
     private var timeControlObs: NSKeyValueObservation?
@@ -120,6 +121,11 @@ final class NativeVideoPlayer {
         // Hold the last frame at EOS (parity: end-of-stream parks; `P` replays).
         player.actionAtItemEnd = .pause
         playerLayer = AVPlayerLayer(player: player)
+        chapterTask = Task { [weak self, asset = item.asset] in
+            let chapters = await MovieChapters.load(asset)
+            guard !Task.isCancelled else { return }
+            self?.model?.setNativeChapters(sessionId, chapters)
+        }
         canvas.attachVideoLayer(playerLayer) // hidden until the first frame
         relayout() // apply the initial scale mode (Fit/Fill now; Original once ready)
 
@@ -274,6 +280,23 @@ final class NativeVideoPlayer {
             toleranceBefore: CMTime(seconds: 0.25, preferredTimescale: 600),
             toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
         publishProgress() // immediate feedback; the observer catches up
+    }
+
+    /// A chapter is a precise destination. A scrub tolerance here can land
+    /// before its start, causing Next Chapter to jump to the same mark again.
+    func seekChapter(seconds: Double, generation: UInt64) {
+        leaveEndForSeek()
+        player.seek(
+            to: CMTime(seconds: seconds, preferredTimescale: 1_000_000_000),
+            toleranceBefore: .zero, toleranceAfter: .zero
+        ) { [weak self] finished in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if finished { self.publishProgress() }
+                self.model?.nativeVideoSeekCompleted(
+                    self.sessionId, generation: generation, finished: finished)
+            }
+        }
     }
 
     /// Seek by a signed millisecond delta from the current time — the ±2 s / Shift ±10 s
@@ -525,6 +548,8 @@ final class NativeVideoPlayer {
 
     /// Tear down fully: pause, drop every observer, detach the layer. Idempotent.
     func stop() {
+        chapterTask?.cancel()
+        chapterTask = nil
         player.pause()
         readyObs?.invalidate()
         readyObs = nil

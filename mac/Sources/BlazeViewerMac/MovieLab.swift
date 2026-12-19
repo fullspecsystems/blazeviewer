@@ -83,6 +83,42 @@ extension CoreModel {
             return
         }
         event("playing")
+        if env["BLAZE_SEQUENCE"] == "chapters" {
+            // Test a movie with at least four chapters starting at zero. Exercise
+            // the same command paths as the buttons and the Chapters menu.
+            await wait(0.6)
+            toggleVideoPlay()
+            await wait(0.3)
+            let session = chapterSessionID
+            let marks = chapters
+            func check(_ row: Int) async -> Bool {
+                for _ in 0..<60 {
+                    if !videoPlaying && activeChapter == row &&
+                        abs(videoFraction * chapterDuration - marks[row].seconds) < 0.25 {
+                        return true
+                    }
+                    await wait(0.05)
+                }
+                event("chapter-miss expected=\(row) observed=\(activeChapter) elapsed=\(videoFraction * duration)")
+                return false
+            }
+            var passed = marks.count >= 4 && activeChapter == 0 && chapterButtons && !videoPlaying
+            if passed {
+                menuAction("chapter_next")
+                menuAction("chapter_next")
+                passed = await check(2)
+                menuAction("chapter_prev")
+                if !(await check(1)) { passed = false }
+                let last = marks.count - 1
+                selectChapter(session: session, row: last)
+                if !(await check(last)) || canNextChapter { passed = false }
+                selectChapter(session: session, row: 0)
+                if !(await check(0)) || canPreviousChapter { passed = false }
+            }
+            event("chapters count=\(chapters.count) passed=\(passed)")
+            NSApp.terminate(nil)
+            return
+        }
         let initialChanges = labDisplayChanges
         let start = CACurrentMediaTime()
         let remaining = { seconds - (CACurrentMediaTime() - start) }

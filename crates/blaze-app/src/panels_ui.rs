@@ -191,6 +191,7 @@ pub enum PanelAction {
     VideoControlsHeld(bool),
     /// The playback row's play/pause button — toggle the video (same as `P`).
     VideoPlayPause,
+    VideoChapter(bool),
     /// The pointer moved onto (`true`) / off (`false`) the play hint — the shell pins its
     /// auto-fade open while hovered.
     PlayHintHover(bool),
@@ -275,11 +276,20 @@ pub struct InfoLine {
     pub fade: f32,
 }
 
+#[derive(Clone)]
+pub struct ChapterBar {
+    marks: std::sync::Arc<[blaze_decode::chapters::Chapter]>,
+    duration: std::time::Duration,
+    previous: bool,
+    next: bool,
+}
+
 /// The playback row's data: `0:42 ▰▰▰▱▱▱ 9:01`. The pill's width is the summary
 /// row's natural width, floored so the bar stays usable — constant for a clip, so
 /// the once-a-second refresh never jitters.
 #[derive(Clone)]
 pub struct InfoProgress {
+    pub chapters: Option<ChapterBar>,
     /// None for a persistent info line, otherwise the current hold state.
     pub held: Option<bool>,
     pub elapsed: String,
@@ -454,6 +464,12 @@ impl PanelFrame {
                 is_animated,
                 align: core.settings.info_line_align,
                 progress: core.video_progress_row().map(|r| InfoProgress {
+                    chapters: core.session_chapters().map(|(marks, duration)| ChapterBar {
+                        marks,
+                        duration,
+                        previous: core.chapter_destination(false).is_some(),
+                        next: core.chapter_destination(true).is_some(),
+                    }),
                     held: core
                         .video_osd
                         .map(|osd| osd == blaze_app_core::app_core::VideoOsd::Held),
@@ -1018,6 +1034,126 @@ const INFO_BAR_HIT_PAD: f32 = 6.0;
 /// The playback row's play/pause button: the glyph square at the row's very left.
 const INFO_PLAY_SIZE: f32 = 12.0;
 
+fn chapter_controls<'a>(ctx: &egui::Context, pr: &'a InfoProgress) -> Option<&'a ChapterBar> {
+    // When a late probe arrives, keep the old layout until the pointer leaves
+    // the transient controls or releases a drag on the permanent bar.
+    let key = egui::Id::new("blaze_chapter_layout");
+    let wide = ctx.screen_rect().width() >= 440.;
+    let in_use = pr.held == Some(true) || ctx.input(|i| i.pointer.any_down());
+    let show = wide
+        && pr.chapters.as_ref().is_some_and(|c| c.marks.len() > 1)
+        && (!in_use || ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)));
+    ctx.data_mut(|d| d.insert_temp(key, show));
+    pr.chapters.as_ref().filter(|_| show)
+}
+
+fn chapter_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    button: egui::Rect,
+    next: bool,
+    enabled: bool,
+    actions: &mut Vec<PanelAction>,
+) {
+    let response = ui.interact(
+        button.expand(3.),
+        egui::Id::new(("video_chapter", next)),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let icon = if next {
+        Icon::AnglesRight
+    } else {
+        Icon::AnglesLeft
+    };
+    let tint = if enabled {
+        icon_tone(response.hovered(), p)
+    } else {
+        p.text_secondary.gamma_multiply(0.35)
+    };
+    blaze_ui::icon::paint_tinted(ui, button, icon, tint);
+    if enabled && response.clicked() {
+        actions.push(PanelAction::VideoChapter(next));
+    }
+    if enabled && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.on_hover_text(if next {
+        "Next chapter"
+    } else {
+        "Previous chapter"
+    });
+}
+
+fn paint_chapters(
+    ui: &egui::Ui,
+    p: &Palette,
+    bar: egui::Rect,
+    chapters: &ChapterBar,
+    hover: Option<egui::Pos2>,
+) {
+    let duration = chapters.duration.as_secs_f64();
+    if duration <= 0.0 {
+        return;
+    }
+    let mut last = bar.left();
+    for mark in chapters.marks.iter() {
+        let x = bar.left() + bar.width() * (mark.start.as_secs_f64() / duration) as f32;
+        if x - last >= 4. && x <= bar.right() - 4. {
+            ui.painter().vline(
+                x,
+                bar.top() - 2.0..=bar.bottom() + 2.0,
+                Stroke::new(1.25_f32, p.text),
+            );
+            last = x;
+        }
+    }
+    let Some(pos) = hover else { return };
+    let fraction = ((pos.x - bar.left()) / bar.width()).clamp(0., 1.);
+    let t = std::time::Duration::from_secs_f64(duration * f64::from(fraction));
+    let stamp =
+        blaze_app_core::video::format_video_duration(std::time::Duration::from_secs(t.as_secs()));
+    let text = match blaze_decode::chapters::at(&chapters.marks, t) {
+        None => stamp,
+        Some(i) => {
+            let title = &chapters.marks[i].title;
+            let label = if title.is_empty() {
+                format!("Chapter {}", i + 1)
+            } else {
+                title.clone()
+            };
+            format!("{label}\n{stamp}")
+        }
+    };
+    // Paint above the pill without intercepting the gesture or moving the track.
+    let layer = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("video_chapter_preview"),
+    ));
+    let screen = ui.ctx().screen_rect();
+    let mut job = egui::text::LayoutJob::simple(
+        text,
+        FontId::proportional(12.),
+        Color32::WHITE,
+        (screen.width() - 32.).clamp(40., 260.),
+    );
+    job.halign = egui::Align::Center;
+    let galley = layer.layout_job(job);
+    let size = galley.size() + egui::vec2(20., 10.);
+    let left =
+        (pos.x - size.x * 0.5).clamp(screen.left(), (screen.right() - size.x).max(screen.left()));
+    let rect = egui::Rect::from_min_size(egui::pos2(left, bar.top() - size.y - 42.), size);
+    layer.rect_filled(rect, 9., Color32::from_black_alpha(218));
+    layer.galley(
+        rect.center() - galley.rect.center().to_vec2(),
+        galley,
+        Color32::WHITE,
+    );
+}
+
 /// The info pill's `(width, height)` in points — used both to lay it out and to duck the panels
 /// above it. Measured from `ctx` fonts (no `Ui`), matching `info_line`'s hand layout exactly.
 fn info_pill_size(ctx: &egui::Context, info: &InfoLine) -> (f32, f32) {
@@ -1056,6 +1192,9 @@ fn info_pill_size(ctx: &egui::Context, info: &InfoLine) -> (f32, f32) {
             .unwrap_or(0.0);
         let row_min = INFO_PLAY_SIZE + INFO_BAR_GAP + el.x + INFO_BAR_GAP + INFO_BAR_MIN + tot_w;
         w = w.max(2.0 * INFO_PAD + row_min);
+        if chapter_controls(ctx, pr).is_some() {
+            w = w.max((ctx.screen_rect().width() - 2. * EDGE).min(660.));
+        }
         h += INFO_ROW_GAP + el.y;
     }
     (w, h)
@@ -1242,7 +1381,13 @@ fn info_line(
                 let row_top = rect.top() + INFO_INSET + row1_h + INFO_ROW_GAP;
                 let rcy = row_top + el_g.size().y / 2.0;
                 let mut bar_x0 = rect.left() + INFO_PAD;
-                // The play/pause button at the row's very left: pause while
+                let chapters = chapter_controls(ctx, pr);
+                if let Some(c) = chapters {
+                    let btn = snap_rect(sq(bar_x0 + INFO_PLAY_SIZE / 2., rcy, INFO_PLAY_SIZE), ppp);
+                    chapter_button(ui, p, btn, false, c.previous, actions);
+                    bar_x0 += INFO_PLAY_SIZE + INFO_BAR_GAP;
+                }
+                // The play/pause button: pause while
                 // playing, play while paused/ended (a click = the `P` key).
                 let btn = snap_rect(sq(bar_x0 + INFO_PLAY_SIZE / 2.0, rcy, INFO_PLAY_SIZE), ppp);
                 let bresp = ui.interact(
@@ -1264,6 +1409,11 @@ fn info_line(
                     actions.push(PanelAction::VideoPlayPause);
                 }
                 bar_x0 += INFO_PLAY_SIZE + INFO_BAR_GAP;
+                if let Some(c) = chapters {
+                    let btn = snap_rect(sq(bar_x0 + INFO_PLAY_SIZE / 2., rcy, INFO_PLAY_SIZE), ppp);
+                    chapter_button(ui, p, btn, true, c.next, actions);
+                    bar_x0 += INFO_PLAY_SIZE + INFO_BAR_GAP;
+                }
                 paint_vtext(ui, bar_x0, rcy, &el_g);
                 bar_x0 += el_g.size().x + INFO_BAR_GAP;
                 let mut bar_x1 = rect.right() - INFO_PAD;
@@ -1331,6 +1481,14 @@ fn info_line(
                         let fill =
                             egui::Rect::from_min_size(bar.min, egui::vec2(fill_w, bar.height()));
                         ui.painter().rect_filled(fill, round, p.accent);
+                    }
+                    if let Some(c) = &pr.chapters {
+                        let hover = if resp.hovered() || engaged {
+                            ui.input(|i| i.pointer.latest_pos())
+                        } else {
+                            None
+                        };
+                        paint_chapters(ui, p, bar, c, hover);
                     }
                     // The position knob: a round grab handle riding the fill's
                     // leading edge, slightly enlarged under the pointer.
@@ -5040,11 +5198,46 @@ mod tests {
     }
 
     #[test]
+    fn chapter_controls_give_the_scrubber_room_and_hide_on_narrow_windows() {
+        let ctx = egui::Context::default();
+        let mut line = info("clip.mp4", InfoLineAlign::Center);
+        let screen = |w| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 500.));
+        line.progress = Some(InfoProgress {
+            held: None,
+            elapsed: "0:00".into(),
+            total: Some("1:00".into()),
+            fraction: 0.,
+            playing: false,
+            chapters: None,
+        });
+        run_info(&ctx, screen(900.), &line);
+        let baseline = info_rect(&ctx).width();
+        let marks = [0, 30]
+            .map(|s| blaze_decode::chapters::Chapter::new(std::time::Duration::from_secs(s), ""));
+        line.progress.as_mut().unwrap().chapters = Some(ChapterBar {
+            marks: marks.into(),
+            duration: std::time::Duration::from_secs(60),
+            previous: false,
+            next: true,
+        });
+        // A probe completing underneath a held scrub must not move that scrub.
+        line.progress.as_mut().unwrap().held = Some(true);
+        run_info(&ctx, screen(900.), &line);
+        assert_eq!(info_rect(&ctx).width(), baseline);
+        line.progress.as_mut().unwrap().held = Some(false);
+        run_info(&ctx, screen(900.), &line);
+        assert!(info_rect(&ctx).width() >= baseline + 2.0 * (INFO_PLAY_SIZE + INFO_BAR_GAP));
+        run_info(&ctx, screen(340.), &line);
+        assert_eq!(info_rect(&ctx).width(), baseline);
+    }
+
+    #[test]
     fn playback_bar_holds_only_the_transient_line_under_the_pointer() {
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
         let mut line = info("video.mkv", InfoLineAlign::Center);
         line.progress = Some(InfoProgress {
+            chapters: None,
             elapsed: "0:10".into(),
             total: Some("9:40".into()),
             fraction: 0.02,

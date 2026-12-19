@@ -51,10 +51,59 @@ pub fn catalog_from_input(ctx: &ff::format::context::Input, generation: u64) -> 
         TrackSet::complete(audio),
         TrackSet::complete(subtitles),
     );
+    if ctx.nb_chapters() != 0 {
+        if let Some(video) = super::probe::select_video_stream(ctx) {
+            let tb = video.time_base();
+            let st = video.start_time();
+            let origin = if st == ff::ffi::AV_NOPTS_VALUE {
+                (0, 1, 1)
+            } else {
+                (st, tb.numerator(), tb.denominator())
+            };
+            let mut marks = Vec::new();
+            for ch in ctx.chapters().take(crate::chapters::MAX_CHAPTERS) {
+                let base = ch.time_base();
+                let Some(start) =
+                    chapter_time(ch.start(), (base.numerator(), base.denominator()), origin)
+                else {
+                    continue;
+                };
+                // SAFETY: the chapter belongs to this live input and the title
+                // is copied out of its dictionary before the input is dropped.
+                let title = unsafe { dictionary_value((*ch.as_ptr()).metadata, c"title", 640) };
+                marks.push(crate::chapters::Chapter::new(
+                    start,
+                    title.as_deref().unwrap_or_default(),
+                ));
+            }
+            crate::chapters::normalize(&mut marks, super::probe::stream_duration(ctx, &video));
+            catalog.chapters = marks.into();
+        }
+    }
     for (local_id, locator) in locators {
         catalog.set_locator(local_id, locator);
     }
     catalog
+}
+
+// Each chapter has its own time base. Convert both clocks to nanoseconds before
+// subtracting, rounding once per clock. Invalid time bases and sentinels are absent.
+fn chapter_time(
+    start: i64,
+    (num, den): (i32, i32),
+    (origin, on, od): (i64, i32, i32),
+) -> Option<std::time::Duration> {
+    fn nanos(t: i64, n: i32, d: i32) -> Option<i128> {
+        if t == ff::ffi::AV_NOPTS_VALUE || n <= 0 || d <= 0 {
+            return None;
+        }
+        i128::from(t)
+            .checked_mul(n.into())?
+            .checked_mul(1_000_000_000)?
+            .checked_div(d.into())
+    }
+    let ns = nanos(start, num, den)?.checked_sub(nanos(origin, on, od)?)?;
+    Some(std::time::Duration::from_nanos(ns.try_into().ok()?))
 }
 
 fn read_track(
@@ -111,18 +160,22 @@ fn metadata(stream: &ff::format::stream::Stream, key: &std::ffi::CStr) -> Option
     // SAFETY: `stream` borrows a live AVStream of an open input, so its `metadata` dictionary
     // (possibly null, which av_dict_get accepts) outlives this call; the entry and its value
     // are owned by that dictionary and copied out before returning.
+    unsafe { dictionary_value((*stream.as_ptr()).metadata, key, usize::MAX) }
+}
+
+/// SAFETY: `dict` is null or borrowed from a live libavformat input.
+unsafe fn dictionary_value(
+    dict: *const ff::ffi::AVDictionary,
+    key: &std::ffi::CStr,
+    limit: usize,
+) -> Option<String> {
     unsafe {
-        let entry = ff::ffi::av_dict_get(
-            (*stream.as_ptr()).metadata,
-            key.as_ptr(),
-            std::ptr::null(),
-            0,
-        );
+        let entry = ff::ffi::av_dict_get(dict, key.as_ptr(), std::ptr::null(), 0);
         if entry.is_null() || (*entry).value.is_null() {
             return None;
         }
         let value = std::ffi::CStr::from_ptr((*entry).value).to_bytes();
-        Some(String::from_utf8_lossy(value).into_owned())
+        Some(String::from_utf8_lossy(&value[..value.len().min(limit)]).into_owned())
     }
 }
 
@@ -232,6 +285,35 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/video")
             .join(name)
+    }
+
+    #[test]
+    fn chapter_marks_in_real_containers_share_the_playback_clock() {
+        for name in ["chapters.mkv", "chapters.mp4"] {
+            let cat = catalog(name);
+            let actual = cat
+                .chapters
+                .iter()
+                .map(|c| (c.start.as_millis(), c.title.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(actual, [(0, "Opening"), (500, "Épilogue")], "{name}");
+        }
+        assert!(catalog("black_then_color.mp4").chapters.is_empty());
+    }
+
+    #[test]
+    fn chapter_origin_uses_each_streams_own_time_base() {
+        assert_eq!(
+            super::chapter_time(135000, (1, 90000), (1000, 1, 1000)),
+            Some(std::time::Duration::from_millis(500))
+        );
+        assert_eq!(super::chapter_time(0, (1, 0), (0, 1, 1)), None);
+        assert_eq!(super::chapter_time(i64::MIN, (1, 1), (0, 1, 1)), None);
+        assert_eq!(
+            super::chapter_time(i64::MAX, (i32::MAX, 1), (0, 1, 1)),
+            None
+        );
+        assert_eq!(super::chapter_time(-5, (1, 1), (0, 1, 1)), None);
     }
 
     fn catalog(name: &str) -> MediaTrackCatalog {

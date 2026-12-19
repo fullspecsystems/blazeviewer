@@ -9,8 +9,23 @@ import SwiftUI
 struct VideoPlaybackRow: View {
     let model: CoreModel
 
-    var body: some View {
+    private func chapterButton(forward: Bool) -> some View {
+        let label = forward ? "Next chapter" : "Previous chapter"
+        return Button { model.menuAction(forward ? "chapter_next" : "chapter_prev") } label: {
+            Image(systemName: forward ? "forward.end.fill" : "backward.end.fill")
+                .font(.system(size: 12))
+                .frame(width: 18, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(forward ? !model.canNextChapter : !model.canPreviousChapter)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private func transport(withChapters: Bool) -> some View {
         HStack(spacing: 11) {
+            if withChapters { chapterButton(forward: false) }
             Button(action: { model.toggleVideoPlay() }) {
                 Image(systemName: model.videoPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 15))
@@ -22,12 +37,16 @@ struct VideoPlaybackRow: View {
             .help(model.videoPlaying ? "Pause" : "Play")
             .accessibilityLabel(model.videoPlaying ? "Pause" : "Play")
 
+            if withChapters {
+                chapterButton(forward: true)
+                Divider().frame(height: 14)
+            }
             // Skip to the next item (task #94): with Space now the pause/resume toggle
             // over a live clip, this is the on-screen escape forward — the same
             // `skip_next` action ⇧Space dispatches. No prev twin: Backspace still
             // navigates backward unchanged (owner call, 2026-07-24).
             Button(action: { model.menuAction("skip_next") }) {
-                Image(systemName: "forward.end.fill")
+                Image(systemName: model.chapterButtons ? "arrow.right.to.line" : "forward.end.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.primary)
                     .frame(width: 18, height: 20)
@@ -36,6 +55,20 @@ struct VideoPlaybackRow: View {
             .buttonStyle(.plain)
             .help("Next item (⇧Space)")
             .accessibilityLabel("Next item")
+        }
+        .fixedSize()
+    }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            if model.chapterButtons {
+                ViewThatFits(in: .horizontal) {
+                    transport(withChapters: true)
+                    transport(withChapters: false)
+                }
+            } else {
+                transport(withChapters: false)
+            }
 
             // Elapsed time — its width is RESERVED to the total's width (the widest it can
             // ever be) so the string changing (e.g. "28:00" → "1:12:34" when you seek past the
@@ -241,6 +274,7 @@ private struct TrackPickerRow: View {
 struct VideoScrubber: View {
     let model: CoreModel
 
+    @State private var hoverFraction: Double?
     @State private var dragging = false
     @State private var dragFraction = 0.0
     @State private var lastSeek = Date.distantPast
@@ -273,6 +307,12 @@ struct VideoScrubber: View {
                     .fill(Color.accentColor)
                     .frame(width: max(trackHeight, knobX - knobRadius), height: trackHeight)
                     .offset(x: knobRadius)
+                if !model.chapters.isEmpty {
+                    ChapterTicks(marks: model.chapters, duration: model.chapterDuration, width: usable)
+                        .equatable()
+                        .frame(width: usable, height: trackHeight + 4)
+                        .offset(x: knobRadius)
+                }
                 Circle()
                     .fill(dragging ? Color.accentColor : Color.primary)
                     .frame(width: knobRadius * 2, height: knobRadius * 2)
@@ -317,7 +357,42 @@ struct VideoScrubber: View {
                         lastSeekedFraction = nil
                     }
             )
-            .onHover { $0 ? NSCursor.pointingHand.set() : NSCursor.arrow.set() }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    if hoverFraction == nil { NSCursor.pointingHand.set() }
+                    hoverFraction = clamp((point.x - knobRadius) / usable)
+                case .ended:
+                    NSCursor.arrow.set()
+                    hoverFraction = nil
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let f = dragging ? dragFraction : hoverFraction, model.chapterDuration > 0,
+                   !model.chapters.isEmpty {
+                    let seconds = f * model.chapterDuration
+                    VStack(spacing: 1) {
+                        if let title = model.chapterLabel(at: seconds) {
+                            Text(verbatim: title).font(.callout.weight(.medium)).lineLimit(1)
+                        }
+                        Text(verbatim: CoreModel.formatTime(seconds.rounded(.down)))
+                            .font(.caption.monospacedDigit())
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: min(270, width))
+                    .fixedSize()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                    .alignmentGuide(.leading) { size in
+                        -MovieChapters.previewX(
+                            pointer: knobRadius + f * usable, width: size.width, track: width)
+                    }
+                    .offset(y: -52)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .accessibilityElement()
             .accessibilityLabel("Playback position")
             .accessibilityValue("\(model.videoElapsed) of \(model.videoTotal)")
@@ -328,5 +403,24 @@ struct VideoScrubber: View {
 
     private func clamp(_ x: CGFloat) -> Double {
         Double(min(1, max(0, x)))
+    }
+}
+
+
+/// Keep the tick path independent of the continuously moving knob.
+private struct ChapterTicks: View, Equatable {
+    let marks: [MovieChapter]
+    let duration: Double
+    let width: CGFloat
+
+    var body: some View {
+        Path { path in
+            for x in MovieChapters.ticks(marks, duration: duration, width: width) {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: 8))
+            }
+        }
+        .stroke(.primary.opacity(0.75), lineWidth: 1.5)
+        .allowsHitTesting(false)
     }
 }

@@ -9,6 +9,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- Jump to a chapter from **Playback → Chapters** on Mac and Windows.
+  Hover over the playback bar for the chapter title and time, or use the
+  chapter buttons beside Play. Both commands can be assigned shortcuts.
+
 - See a 3D model’s dimensions in the info bar and Details. Details also shows
   mesh counts, available design credits and approximate solid volume for
   closed meshes up to 500,000 triangles. STL dimensions assume millimetres.

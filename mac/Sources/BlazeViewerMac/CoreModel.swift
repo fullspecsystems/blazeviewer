@@ -98,6 +98,12 @@ final class CoreModel {
     private(set) var videoTotal = ""
     private(set) var videoFraction = 0.0
     private(set) var videoPlaying = false
+    private(set) var chapters: [MovieChapter] = []
+    private(set) var chapterButtons = false
+    private(set) var canPreviousChapter = false
+    private(set) var canNextChapter = false
+    private(set) var chapterDuration = 0.0
+    @ObservationIgnored private var chapterSession: UInt64 = 0
     /// Whether the displayed item plays through the core's `VideoSession` (the FFmpeg
     /// route) — edge-tracked in `pump()` to reset the scrubber on a fresh session.
     @ObservationIgnored private var sessionVideoActive = false
@@ -2940,6 +2946,14 @@ final class CoreModel {
             if sampleBufferVideo?.sessionId == sessionId {
                 sampleBufferVideo?.seek(byMilliseconds: deltaMs, generation: generation)
             }
+        case .SeekVideoTo(let sessionId, let generation, let position):
+            pendingSeekTarget = nil
+            if nativeVideo?.sessionId == sessionId {
+                nativeVideo?.seekChapter(seconds: position, generation: generation)
+            } else if sampleBufferVideo?.sessionId == sessionId {
+                sampleBufferVideo?.seekChapter(seconds: position, generation: generation)
+            }
+            refreshChapters()
         case .StepVideo(let sessionId, let forward):
             if nativeVideo?.sessionId == sessionId { nativeVideo?.step(forward: forward) }
             if sampleBufferVideo?.sessionId == sessionId { sampleBufferVideo?.step(forward: forward) }
@@ -2965,6 +2979,7 @@ final class CoreModel {
             reassertMenuBar() // belt-and-braces beside the KVO watch
             syncToolbar()
         case .PanelsChanged:
+            if sampleBufferVideo != nil || sessionVideoActive { refreshChapters() }
             if idleCursorHidden && !pointerOverPicture { restoreIdleCursor() }
             // A natively-presented panel changed — re-pull the Help model + visibility,
             // the empty-state Open panel's visibility, and the Inspector (visibility +
@@ -3664,6 +3679,7 @@ final class CoreModel {
         // clock, so this ~20 Hz report is where "where you left off" comes from. Cheap +
         // session-gated core-side; a near-start/end position is forgotten there.
         core.native_video_progress(sessionId, elapsed, total)
+        refreshChapters(duration: total)
         // The fraction updates ~20 Hz to track the real playhead (no animation — that lagged
         // a sample behind and jumped forward on pause). The labels change ~1 Hz, so guard
         // them to avoid needless re-renders at the fraction's rate.
@@ -3694,7 +3710,57 @@ final class CoreModel {
 
     /// Zero the scrubber for a fresh video so it never inherits the previous clip's position
     /// (and never glides down to 0). Plain assignments → instant.
+    func setNativeChapters(_ session: UInt64, _ marks: [MovieChapter]) {
+        guard nativeVideo?.sessionId == session, !marks.isEmpty else { return }
+        let input = new_chapter_input()
+        for mark in marks { input.add_chapter(mark.seconds, mark.title) }
+        core.set_native_chapters(session, input)
+        refreshChapters()
+    }
+
+    func chapterLabel(at seconds: Double) -> String? {
+        let index = Int(core.chapter_at(seconds))
+        return chapters.indices.contains(index) ? chapters[index].label(index: index) : nil
+    }
+
+    var activeChapter: Int { Int(core.chapter_index()) }
+    var chapterSessionID: UInt64 { core.media_session_id() }
+
+    func selectChapter(session: UInt64, row: Int) {
+        guard row >= 0 else { return }
+        core.jump_chapter(session, UInt(row))
+        kick()
+        drainEffects()
+        refreshChapters()
+    }
+
+    /// Snapshot once per playback, when the asynchronous probe arrives. A late
+    /// result must never move the scrubber underneath a held pointer.
+    func refreshChapters(duration: Double? = nil) {
+        if let duration, duration.isFinite, duration != chapterDuration { chapterDuration = duration }
+        let count = Int(core.chapter_count())
+        if count == 0 && chapters.isEmpty { return }
+        let session = chapterSessionID
+        if chapterSession != session || chapters.count != count {
+            chapterSession = session
+            chapters = (0..<count).map { row in
+                MovieChapter(seconds: core.chapter_seconds(UInt(row)), title: core.chapter_title(UInt(row)).toString())
+            }
+        }
+        if !videoBarInUse && chapterButtons != (count > 1) { chapterButtons = count > 1 }
+        let previous = core.can_step_chapter(false)
+        let next = core.can_step_chapter(true)
+        if previous != canPreviousChapter { canPreviousChapter = previous }
+        if next != canNextChapter { canNextChapter = next }
+    }
+
     private func resetVideoControls() {
+        chapterSession = 0
+        chapters = []
+        chapterDuration = 0
+        chapterButtons = false
+        canNextChapter = false
+        canPreviousChapter = false
         videoElapsed = "0:00"
         videoTotal = ""
         videoFraction = 0
@@ -3708,6 +3774,7 @@ final class CoreModel {
     private func updateSessionVideoProgress() {
         let elapsed = core.video_session_elapsed_secs()
         let total = core.video_session_duration_secs()
+        refreshChapters(duration: total)
         videoFraction = total > 0 ? min(1.0, max(0.0, elapsed / total)) : 0.0
         let e = Self.formatTime(elapsed)
         if e != videoElapsed { videoElapsed = e }
@@ -3747,11 +3814,13 @@ final class CoreModel {
 
     func videoBarHoverChanged(_ over: Bool) {
         videoBarHovered = over
+        if !over { refreshChapters() }
         updateVideoBarHold()
     }
 
     func scrubbingChanged(_ active: Bool) {
         videoScrubbing = active
+        if !active { refreshChapters() }
         updateVideoBarHold()
     }
 
@@ -3966,6 +4035,7 @@ final class CoreModel {
     }
     func nativeVideoSeekCompleted(_ sessionId: UInt64, generation: UInt64, finished: Bool) {
         core.native_video_seek_completed(sessionId, generation, finished)
+        refreshChapters()
         kick()
         drainEffects()
     }

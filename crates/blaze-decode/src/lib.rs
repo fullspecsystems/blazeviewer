@@ -178,6 +178,7 @@ mod thumb;
 pub mod text_cue;
 // The media-track catalog (task #98): the platform-neutral audio/subtitle track
 // description every backend produces. Pure data + pure maps.
+pub mod chapters;
 pub mod tracks;
 pub mod video;
 // The shared credit/seek/select loop behind the `VideoProducerBackend` seam

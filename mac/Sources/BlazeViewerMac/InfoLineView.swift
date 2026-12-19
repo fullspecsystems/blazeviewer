@@ -34,10 +34,14 @@ struct InfoLineView: View {
                 summaryRow
                 VideoPlaybackRow(model: model)
             }
-            .frame(minWidth: 200, maxWidth: 560)
+            .frame(minWidth: 200, maxWidth: model.chapterButtons ? 700 : 560)
             .padding(.horizontal, 11)
             .padding(.vertical, inset)
-            .panelBackground(cornerRadius: pillRadius, opacity: model.panelOpacity)
+            // Clip only the material. The scrubber's non-interactive chapter
+            // preview must be able to rise above the playback row.
+            .background {
+                Color.clear.panelBackground(cornerRadius: pillRadius, opacity: model.panelOpacity)
+            }
             // One hover region includes the gaps between controls and stays
             // active while AppKit displays a button's help.
             .contentShape(RoundedRectangle(cornerRadius: pillRadius, style: .continuous))

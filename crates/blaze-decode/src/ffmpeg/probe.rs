@@ -126,7 +126,7 @@ pub fn video_facts(ctx: &ff::format::context::Input) -> Result<VideoFacts, Strin
 /// The best **non-attached-picture** video stream: `best()`'s pick when it
 /// qualifies, else the first real video stream (covers the container where the
 /// only thing `best()` likes is the cover art).
-fn select_video_stream<'c>(
+pub(super) fn select_video_stream<'c>(
     ctx: &'c ff::format::context::Input,
 ) -> Option<ff::format::stream::Stream<'c>> {
     let attached = ff::format::stream::Disposition::ATTACHED_PIC;
@@ -144,16 +144,17 @@ fn select_video_stream<'c>(
 /// Duration from the stream (its own time base) falling back to the container
 /// (`AV_TIME_BASE` micro-units). `None` for genuinely unbounded/unknown streams
 /// — the session's HUD/seek clamp stays honest.
-fn stream_duration(
+pub(super) fn stream_duration(
     ctx: &ff::format::context::Input,
     stream: &ff::format::stream::Stream,
 ) -> Option<Duration> {
     let d = stream.duration();
     let tb = stream.time_base();
     if d > 0 && tb.numerator() > 0 && tb.denominator() > 0 {
-        return Some(Duration::from_secs_f64(
+        return Duration::try_from_secs_f64(
             d as f64 * tb.numerator() as f64 / tb.denominator() as f64,
-        ));
+        )
+        .ok();
     }
     let cd = ctx.duration();
     if cd > 0 {

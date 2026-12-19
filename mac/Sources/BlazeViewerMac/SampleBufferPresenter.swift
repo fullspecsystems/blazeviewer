@@ -75,6 +75,7 @@ final class SampleBufferPresenter {
     /// re-anchor the clock after a newer one has taken over (the scrubber issues up to
     /// ~16/s, so this is expected traffic). Its `target`/`source` label the §0 trace. Starts
     /// as the initial feed (epoch 0, play); rebuilt per seek in `performSeek`.
+    private var chapterGeneration: UInt64?
     private var seek: SeekContext = .initial(desiredRate: 1.0)
     /// The user's **actual play intent** — `1` playing, `0` paused — updated ONLY by explicit
     /// commands (play/pause/step/EOS), never by a seek's clock-hold. The post-seek anchor
@@ -268,6 +269,11 @@ final class SampleBufferPresenter {
         // latch rate 0 (see `desiredPlaybackRate`).
         let rate = desiredPlaybackRate
         synchronizer.setRate(rate, time: anchor)
+        if let generation = chapterGeneration {
+            chapterGeneration = nil
+            publishProgress()
+            model?.nativeVideoSeekCompleted(sessionId, generation: generation, finished: true)
+        }
         model?.nativeVideoStateChanged(sessionId, state: rate != 0 ? 2 : 3)
     }
 
@@ -361,6 +367,10 @@ final class SampleBufferPresenter {
     }
 
     /// Seek to a fraction of the duration (the scrubber).
+    func seekChapter(seconds: Double, generation: UInt64) {
+        performSeek(toSeconds: seconds, source: .arrow, report: generation, chapter: true)
+    }
+
     func seek(toFraction fraction: Double) {
         guard durationSecs > 0 else { return }
         performSeek(
@@ -392,7 +402,13 @@ final class SampleBufferPresenter {
     /// when the first post-seek frame lands — and only if this seek is still current, so a
     /// superseded seek can't move the clock. `report` (when set) tags the core's
     /// seek-completion callback.
-    private func performSeek(toSeconds secs: Double, source: SeekSource, report: UInt64?) {
+    private func performSeek(
+        toSeconds secs: Double, source: SeekSource, report: UInt64?, chapter: Bool = false
+    ) {
+        if let previous = chapterGeneration {
+            model?.nativeVideoSeekCompleted(sessionId, generation: previous, finished: false)
+        }
+        chapterGeneration = chapter ? report : nil
         let target = max(0.0, min(durationSecs > 0 ? durationSecs : secs, secs))
         ended = false
         // The rate to restore after the seek settles is the user's PRESERVED intent — NOT
@@ -423,6 +439,11 @@ final class SampleBufferPresenter {
                 // real landing is the epoch-gated `onDecodeAnchor`. This tells the core the
                 // seek command finished so its generation bookkeeping can settle.
                 let current = epoch == self.seek.epoch
+                // A chapter step stays pending until the first frame lands.
+                if chapter {
+                    guard current, !ok else { return }
+                    self.chapterGeneration = nil
+                }
                 self.model?.nativeVideoSeekCompleted(
                     self.sessionId, generation: g, finished: current && ok)
             }

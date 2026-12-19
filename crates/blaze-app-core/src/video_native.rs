@@ -9,10 +9,10 @@
 //! and read by the core's cross-cutting policy (slideshow suspend, deletion,
 //! play-hint, menu/toolbar) through the shared [`ActiveVideoBackend`] facade.
 //!
-//! The proxy holds **no position**. `AVPlayer` is the single timing authority: the
+//! The proxy mirrors the last reported position. `AVPlayer` is the single timing authority: the
 //! info-line scrubber reads the player directly in Swift, and the core issues only
-//! relative/fractional seek *intent* (`contract::CoreEffect::SeekVideoBy` /
-//! `SeekVideoFraction`), which the shell resolves against the player's clock. That
+//! relative/absolute seek *intent* (`contract::CoreEffect::SeekVideoBy` /
+//! `SeekVideoTo`), which the shell resolves against the player's clock. That
 //! is what removes the two-competing-clocks problem the early plan had.
 //!
 //! Everything here is pure (no AVFoundation, no I/O), so the whole state model is
@@ -58,6 +58,8 @@ pub struct NativeVideoProxy {
     muted: bool,
     /// Why the session failed, for the shell's error surface.
     pub error: Option<String>,
+    pub(crate) chapters: Vec<blaze_decode::chapters::Chapter>,
+    pub(crate) chapter_target: Option<std::time::Duration>,
 }
 
 impl NativeVideoProxy {
@@ -75,6 +77,8 @@ impl NativeVideoProxy {
             has_audio: false,
             muted,
             error: None,
+            chapters: Vec::new(),
+            chapter_target: None,
         }
     }
 
@@ -123,10 +127,11 @@ impl NativeVideoProxy {
 
     /// Begin a new seek: bump the generation and mark one in flight. The returned
     /// generation is what the core stamps on the emitted `SeekVideoBy` /
-    /// `SeekVideoFraction` command, so the matching `seek_completed` can be told
+    /// `SeekVideoTo` command, so the matching `seek_completed` can be told
     /// apart from any superseded one.
     #[must_use]
     pub fn begin_seek(&mut self) -> SeekGeneration {
+        self.chapter_target = None;
         self.seek_generation = self.seek_generation.next();
         self.seek_in_flight = true;
         self.seek_generation
@@ -185,6 +190,7 @@ impl NativeVideoProxy {
         }
         // The current generation landing (or being cleanly interrupted) ends the
         // pending state; a newer seek would already have bumped `seek_generation`.
+        self.chapter_target = None;
         if finished {
             self.seek_in_flight = false;
         }

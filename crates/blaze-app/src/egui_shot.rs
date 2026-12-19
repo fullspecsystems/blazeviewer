@@ -346,7 +346,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             undo: Some("Undo Rotate photo.jpg".to_string()),
             ..Default::default()
         };
-        crate::menu::menu_bar_spec(&keymap, &state)
+        crate::menu::menu_bar_spec(&keymap, &state, [false, false])
     };
     let raw = || egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -856,6 +856,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             align: blaze_app_core::settings::InfoLineAlign::Right,
             // Preview the video playback row (task #79) in the design shot.
             progress: Some(panels_ui::InfoProgress {
+                chapters: None,
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
                 fraction: 0.35,

@@ -46,8 +46,16 @@ for discs as a side effect of ordinary browsing.
 
 ## #197 · Chapters for ordinary videos
 
-Blaze already has a scrubber, seek commands and playback clocks. It has no
-chapter reader or chapter navigation in the current source. Start with a
+**2026-12-19 implementation update.** The shared timeline reads container
+marks during the FFmpeg track probe. AVPlayer loads the existing asset’s
+chapter groups asynchronously. Mac and Windows have a chapter submenu.
+The optional Linux movie build has previous/next commands in the flat menu.
+The Mac bar expands to 700 points and drops chapter buttons when narrow.
+Movie Lab’s `chapters` sequence exercises paused jumps through all three Mac
+playback routes. Windows desktop review and the Linux packaging decision are
+still open.
+
+The original interaction design calls for a
 **Playback → Chapters** submenu and bindable **Previous Chapter** and
 **Next Chapter** actions. Show a pair of chapter buttons on the playback
 bar when the video has multiple usable chapter marks. Put one on each side

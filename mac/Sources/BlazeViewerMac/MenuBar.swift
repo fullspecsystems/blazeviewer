@@ -36,6 +36,7 @@ final class MenuBar: NSObject {
     /// Video" instead; the holder stays enabled and the state is always re-derivable.
     private var subtitlesMenu: NSMenu?
     private var audioMenu: NSMenu?
+    private var chaptersMenu: NSMenu?
     /// The File ▸ Quick Sort flyout (task #136) — same `menuNeedsUpdate` pull as the two
     /// above, and for the same reason: the slot list is a property of *settings*, while
     /// `SetMenuState` is a fixed struct, so pushing sixteen titles through it would be
@@ -522,6 +523,15 @@ final class MenuBar: NSObject {
                 skip.isHidden = true
                 return skip
             }(),
+            {
+                let menu = NSMenu(title: "Chapters")
+                menu.autoenablesItems = false
+                menu.delegate = self
+                chaptersMenu = menu
+                let holder = NSMenuItem(title: "Chapters", action: nil, keyEquivalent: "")
+                holder.submenu = menu
+                return holder
+            }(),
             item("frame_next", "Next Frame"),
             item("frame_prev", "Previous Frame"),
             sep(),
@@ -574,6 +584,10 @@ extension MenuBar: NSMenuDelegate {
     /// so the three cannot disagree; row 0 is always Off.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let model else { return }
+        if menu === chaptersMenu {
+            chaptersNeedsUpdate(menu, model)
+            return
+        }
         if menu === audioMenu {
             audioNeedsUpdate(menu, model)
             return
@@ -630,6 +644,40 @@ extension MenuBar: NSMenuDelegate {
             if row.label == "Automatic" {
                 menu.addItem(.separator())
             }
+        }
+    }
+
+    @objc private func pickChapter(_ sender: NSMenuItem) {
+        guard let session = sender.representedObject as? UInt64 else { return }
+        model?.selectChapter(session: session, row: sender.tag)
+    }
+
+    private func chaptersNeedsUpdate(_ menu: NSMenu, _ model: CoreModel) {
+        menu.removeAllItems()
+        model.refreshChapters()
+        guard model.chapterSessionID != 0, !model.chapters.isEmpty else {
+            menu.addItem(note(model.chapterSessionID == 0 ? "No Video Playing" : "No Chapters"))
+            return
+        }
+        menu.addItem(item("chapter_prev", "Previous Chapter", enabled: model.canPreviousChapter))
+        menu.addItem(item("chapter_next", "Next Chapter", enabled: model.canNextChapter))
+        for id in ["chapter_prev", "chapter_next"] {
+            let hint = model.menuHintDisplay(id: id, spaceTogglesVideo: spaceTogglesVideo)
+            if !hint.isEmpty { items[id]?.badge = NSMenuItemBadge(string: hint) }
+        }
+        menu.addItem(.separator())
+        let current = model.activeChapter
+        let session = model.chapterSessionID
+        for (index, mark) in model.chapters.enumerated() {
+            let label = mark.title.isEmpty ? "Chapter \(index + 1)" : "\(index + 1)   \(mark.title)"
+            let row = NSMenuItem(
+                title: "\(label)    \(CoreModel.formatTime(mark.seconds.rounded(.down)))",
+                action: #selector(pickChapter(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = session
+            row.tag = index
+            row.state = index == current ? .on : .off
+            menu.addItem(row)
         }
     }
 

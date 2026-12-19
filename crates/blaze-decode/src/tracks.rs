@@ -297,6 +297,8 @@ pub struct MediaTrackCatalog {
     pub backend: MediaBackend,
     pub audio: TrackSet,
     pub subtitles: TrackSet,
+    /// Timeline from the same container read, independent of the track IDs.
+    pub chapters: std::sync::Arc<[crate::chapters::Chapter]>,
     /// `local_id` → how the owning backend re-finds the track. Kept out of [`MediaTrack`]
     /// so display code and hand-built test tracks never carry it.
     locators: BTreeMap<u64, TrackLocator>,
@@ -314,6 +316,7 @@ impl MediaTrackCatalog {
             backend,
             audio,
             subtitles,
+            chapters: Default::default(),
             locators: BTreeMap::new(),
         }
     }

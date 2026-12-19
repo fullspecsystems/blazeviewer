@@ -1840,10 +1840,10 @@
         "id": 197,
         "title": "Navigate chapters in MKV, MP4 and MOV videos",
         "description": "Read named chapter marks and jump to a chapter from Playback. Reuse the existing seek controls on Mac, Windows and Linux.",
-        "status": "pending",
+        "status": "review",
         "priority": "low",
         "dependencies": [],
-        "details": "Read chapter metadata off-thread, including the unspecified language on Mac. Keep one ordered timeline per item and title. Start with Playback → Chapters and assignable actions. Add Previous and Next Chapter buttons only for videos with multiple chapters. Keep Next Item distinct. Share marker positions and hover lookup across SwiftUI and egui. Mark starts on the scrubber and preview the target time and chapter anywhere within each section. Compare current and wider bars on chaptered videos. Preserve continuous scrubbing, Next Item and pause state. See .taskmaster/docs/bluray-plan.md.",
+        "details": "Read chapter metadata off-thread, including the unspecified language on Mac. Keep one ordered timeline per item and title. Start with Playback → Chapters and assignable actions. Add Previous and Next Chapter buttons only for videos with multiple chapters. Keep Next Item distinct. Share marker positions and hover lookup across SwiftUI and egui. Mark starts on the scrubber and preview the target time and chapter anywhere within each section. Compare current and wider bars on chaptered videos. Preserve continuous scrubbing, Next Item and pause state. See .taskmaster/docs/bluray-plan.md.\n\n2026-12-19: Implemented shared chapter navigation, Mac and Windows menus, scrubber marks and hover. Mac Movie Lab passed native MP4 and MKV with both Session and sample-buffer players, plus three real MKVs. Awaiting owner feedback and Windows runtime checks. Linux full playback requires ffvideo, omitted by release-linux.sh. The flat Linux Playback menu has step commands only.",
         "testStrategy": "Generate named and unnamed chapters and compare the menu with the fixture. Cover different time bases, missing language, no chapters, paused and repeated skips, nonzero origins and stale probes. Test all playback routes. Check exact boundaries, crowded marks and long labels. Verify hover, drag and fade keep a stable layout at different widths and display scales.",
         "subtasks": [],
         "updatedAt": "2026-12-19T16:26:09.418Z"
@@ -1875,7 +1875,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T17:15:05.962Z",
+      "lastModified": "2026-12-19T17:34:00.094Z",
       "taskCount": 63,
       "completedCount": 6,
       "tags": [

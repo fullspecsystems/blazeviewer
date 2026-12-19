@@ -783,6 +783,8 @@ struct App {
     /// `subtitle_tracks_menu`, same reasons.
     audio_tracks_menu: Option<muda::Submenu>,
     audio_menu_sig: Option<AudioMenuSig>,
+    chapters_menu: Option<muda::Submenu>,
+    chapter_menu: ChapterMenu,
     /// The File ▸ Quick Sort flyout (task #136) — same rebuilt-rows shape again.
     quick_sort_menu: Option<muda::Submenu>,
     /// What that flyout was last built for: the slots themselves plus their live chords.
@@ -829,6 +831,23 @@ struct SubtitleMenuSig {
 struct QuickSortMenuSig {
     slots: Vec<blaze_app_core::quick_sort::QuickSortSlot>,
     chords: Vec<Option<blaze_app_core::keymap::KeyChord>>,
+}
+
+/// Keep row handles so crossing a boundary only moves a check mark.
+#[derive(Default)]
+struct ChapterMenu {
+    sig: Option<ChapterMenuSig>,
+    steps: Vec<muda::MenuItem>,
+    rows: Vec<muda::CheckMenuItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChapterMenuSig {
+    session: u64,
+    count: usize,
+    current: Option<usize>,
+    previous: bool,
+    next: bool,
 }
 
 /// The inputs the Playback ▸ Audio Track flyout's rows depend on — the audio twin of
@@ -1301,6 +1320,8 @@ impl App {
             subtitle_menu_sig: None,
             audio_tracks_menu: None,
             audio_menu_sig: None,
+            chapters_menu: None,
+            chapter_menu: ChapterMenu::default(),
             quick_sort_menu: None,
             quick_sort_menu_sig: None,
             pending_audio_switch: None,
@@ -1723,7 +1744,11 @@ impl App {
         };
         match key {
             Some(k) => {
-                let groups = menu::menu_bar_spec(&self.core.keymap, &self.current_menu_state());
+                let groups = menu::menu_bar_spec(
+                    &self.core.keymap,
+                    &self.current_menu_state(),
+                    [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
+                );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
             // An open dropdown grabs unmapped presses too (digits, F-keys…) so they
@@ -2034,9 +2059,13 @@ impl App {
         // into the render closure without tangling with the `&mut self.egui_overlay` borrow
         // below — then draw it in the same egui frame as the panels.
         #[cfg(all(unix, not(target_os = "macos")))]
-        let menu_groups: Option<Vec<menu::MenuGroup>> = self
-            .menu_bar_visible()
-            .then(|| menu::menu_bar_spec(&self.core.keymap, &self.current_menu_state()));
+        let menu_groups: Option<Vec<menu::MenuGroup>> = self.menu_bar_visible().then(|| {
+            menu::menu_bar_spec(
+                &self.core.keymap,
+                &self.current_menu_state(),
+                [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
+            )
+        });
         // The highlight this render shows, reported to the core once the texture is handed over.
         let drawn_highlight;
         {
@@ -2275,6 +2304,11 @@ impl App {
             // The playback row's play/pause button — the `P` key's path exactly
             // (pause/resume a running clip, replay an ended one).
             A::VideoPlayPause => self.core.dispatch_action(Action::PlayPause),
+            A::VideoChapter(forward) => self.core.dispatch_action(if forward {
+                Action::ChapterNext
+            } else {
+                Action::ChapterPrev
+            }),
             // The Linux windowed menu bar dispatches through the very same path the native
             // muda bar uses, so an egui menu click behaves identically to a keyboard action.
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -2588,6 +2622,8 @@ impl App {
             self.subtitle_tracks_menu = Some(built.subtitle_tracks);
             self.quick_sort_menu = Some(built.quick_sort);
             self.audio_tracks_menu = Some(built.audio_tracks);
+            self.chapters_menu = Some(built.chapters);
+            self.chapter_menu = ChapterMenu::default();
             self.view_checks = Some(built.checks);
         }
     }
@@ -2678,6 +2714,86 @@ impl App {
             if let Err(e) = appended {
                 eprintln!("menu: failed to append a subtitle track row: {e}");
             }
+        }
+    }
+
+    /// Like the track pickers, build native rows only when their contents change.
+    fn refresh_chapter_menu(&mut self) {
+        let Some(menu) = &self.chapters_menu else {
+            return;
+        };
+        let marks = self.core.video_chapters();
+        let sig = ChapterMenuSig {
+            session: self.core.media_session_id(),
+            count: marks.len(),
+            current: self.core.current_chapter(),
+            previous: self.core.chapter_destination(false).is_some(),
+            next: self.core.chapter_destination(true).is_some(),
+        };
+        let state = &mut self.chapter_menu;
+        if state.sig == Some(sig) {
+            return;
+        }
+        if let Some(old) = state.sig.replace(sig) {
+            if old.session == sig.session && old.count == sig.count {
+                for (step, enabled) in state.steps.iter().zip([sig.previous, sig.next]) {
+                    step.set_enabled(enabled);
+                }
+                if old.current != sig.current {
+                    for index in [old.current, sig.current].into_iter().flatten() {
+                        if let Some(entry) = state.rows.get(index) {
+                            entry.set_checked(sig.current == Some(index));
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        state.steps.clear();
+        state.rows.clear();
+        while menu.remove_at(0).is_some() {}
+        if marks.is_empty() {
+            let note = if sig.session == 0 {
+                "No Video Playing"
+            } else {
+                "No Chapters"
+            };
+            let _ = menu.append(&muda::MenuItem::with_id("no_chapters", note, false, None));
+            return;
+        }
+        for (action, enabled) in [
+            (Action::ChapterPrev, sig.previous),
+            (Action::ChapterNext, sig.next),
+        ] {
+            let step = muda::MenuItem::with_id(
+                action.id(),
+                menu::labeled(&self.core.keymap, action.label(), action),
+                enabled,
+                None,
+            );
+            let _ = menu.append(&step);
+            state.steps.push(step);
+        }
+        let _ = menu.append(&muda::PredefinedMenuItem::separator());
+        for (i, mark) in marks.iter().enumerate() {
+            let id = format!("chapter:{}:{i}", sig.session);
+            let name = if mark.title.is_empty() {
+                format!("Chapter {}", i + 1)
+            } else {
+                format!("{}   {}", i + 1, mark.title.replace('&', "&&"))
+            };
+            let time = blaze_app_core::video::format_video_duration(Duration::from_secs(
+                mark.start.as_secs(),
+            ));
+            let entry = muda::CheckMenuItem::with_id(
+                id,
+                format!("{name}\t{time}"),
+                true,
+                sig.current == Some(i),
+                None,
+            );
+            let _ = menu.append(&entry);
+            state.rows.push(entry);
         }
     }
 
@@ -3767,7 +3883,7 @@ impl App {
                     | contract::CoreEffect::PauseVideo { .. }
                     | contract::CoreEffect::ResumeVideo { .. }
                     | contract::CoreEffect::SeekVideoBy { .. }
-                    | contract::CoreEffect::SeekVideoFraction { .. }
+                    | contract::CoreEffect::SeekVideoTo { .. }
                     | contract::CoreEffect::StepVideo { .. }
                     | contract::CoreEffect::SetVideoMuted { .. }
                     | contract::CoreEffect::StopVideo { .. } => {}
@@ -4987,6 +5103,12 @@ impl ApplicationHandler for App {
                 self.core.select_subtitle_row(row);
                 self.menu_state = None;
                 self.subtitle_menu_sig = None;
+            } else if let Some((session, index)) = menu::chapter_row(ev.id.as_ref()) {
+                self.core.jump_chapter(session, index);
+                // Undo muda's optimistic checkmark until the new frame lands.
+                if let Some(entry) = self.chapter_menu.rows.get(index) {
+                    entry.set_checked(self.core.current_chapter() == Some(index));
+                }
             } else if let Some(row) = menu::audio_track_row(ev.id.as_ref()) {
                 // A Playback ▸ Audio Track row — same shape, but the tick does NOT move
                 // here: the shell attempts the switch and the engine confirms it (#99);
@@ -5018,6 +5140,7 @@ impl ApplicationHandler for App {
         self.refresh_quick_sort_menu();
         #[cfg(any(windows, target_os = "macos"))]
         self.refresh_audio_track_menu();
+        self.refresh_chapter_menu();
         // 0b. Apply any files dropped on the window this burst (coalesced — winit
         // delivers one `DroppedFile` per file).
         if !self.pending_drops.is_empty() {

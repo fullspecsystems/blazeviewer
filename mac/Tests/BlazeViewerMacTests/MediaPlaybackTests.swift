@@ -3,6 +3,27 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class MediaPlaybackTests: XCTestCase {
+    func testChapterTickSpacingAndPreviewBounds() {
+        let marks = [0.0,0.01,1.0,1.01,4.0,10.0].map { MovieChapter(seconds:$0, title:"") }
+        XCTAssertEqual(MovieChapters.ticks(marks, duration: 10, width: 200), [20,80])
+        XCTAssertEqual(MovieChapters.ticks(marks, duration: 0, width: 200), [])
+        XCTAssertEqual(MovieChapters.previewX(pointer: 3, width: 160, track: 400), 0)
+        XCTAssertEqual(MovieChapters.previewX(pointer: 180, width: 160, track: 400), 100)
+        XCTAssertEqual(MovieChapters.previewX(pointer: 400, width: 160, track: 400), 240)
+        XCTAssertEqual(marks[0].label(index: 2), "Chapter 3")
+    }
+
+    func testNativeChapterDiscoveryHandlesUnlocalizedMP4() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixtures = root.appendingPathComponent("crates/blaze-decode/tests/fixtures/video")
+        let marks = await MovieChapters.load(AVURLAsset(url: fixtures.appendingPathComponent("chapters.mp4")))
+        XCTAssertEqual(marks.map(\.title), ["Opening", "Épilogue"])
+        XCTAssertEqual(marks.map(\.seconds), [0, 0.5])
+        let plain = await MovieChapters.load(AVURLAsset(url: fixtures.appendingPathComponent("black_then_color.mp4")))
+        XCTAssertTrue(plain.isEmpty)
+    }
+
     func testLateAVPlayerPauseCannotReclaimFinishedMovie() {
         XCTAssertNil(NativeVideoPlayer.stateCode(.paused, revealed: false, ended: false))
         XCTAssertEqual(NativeVideoPlayer.stateCode(.paused, revealed: true, ended: false), 3)

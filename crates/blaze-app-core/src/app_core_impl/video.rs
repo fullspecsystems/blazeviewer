@@ -343,7 +343,7 @@ impl AppCore {
     /// pause/resume while it runs, start (or restart after end/failure) otherwise.
     /// On macOS (the `Native` backend) the session-op arms are inert — pause/
     /// resume/replay of a live native player are wired with input parity (79.9
-    /// phase 3) via the `PauseVideo`/`ResumeVideo`/`SeekVideoFraction` commands;
+    /// phase 3) via the `PauseVideo`/`ResumeVideo`/`SeekVideoTo` commands;
     /// the "start fresh" default still opens playback through `start_video_session`.
     pub fn video_play_pause(&mut self, item: usize) {
         use crate::video::VideoSessionState::*;
@@ -823,6 +823,8 @@ impl AppCore {
         self.video = Some(ActiveVideoBackend::Native(
             crate::video_native::NativeVideoProxy::new(item, id, muted),
         ));
+        // Warm the same off-thread catalog used by Details and the track menus.
+        self.ensure_exif_cached(item);
         self.effects.push(contract::CoreEffect::PlaySampleBuffer {
             input: crate::video::VideoInput::Path(path),
             session_id: id,
@@ -949,14 +951,19 @@ impl AppCore {
     /// task #79 follow-up): `frac` of the clip's duration. Same seek semantics as
     /// the keyboard — playing resumes at the target, paused shows it and stays.
     pub fn video_seek_fraction(&mut self, frac: f32) {
-        let now = self.now;
-        let Some(v) = self.session_mut() else {
+        let Some(v) = self.session_ref() else {
             return; // macOS drives seeks through the native player (79.9 phase 3)
         };
         let Some(d) = v.session.duration else {
             return; // no duration → no bar to click
         };
         let target = Duration::from_secs_f64(d.as_secs_f64() * f64::from(frac.clamp(0.0, 1.0)));
+        self.seek_session_to(target);
+    }
+
+    pub(super) fn seek_session_to(&mut self, target: Duration) {
+        let now = self.now;
+        let Some(v) = self.session_mut() else { return };
         if v.session.seek_to(target, now, None).is_none() {
             return;
         }
@@ -2376,6 +2383,64 @@ mod tests {
                 panic!("an archive entry must start audio from bytes, not a path")
             }
         }
+    }
+
+    #[test]
+    fn chapter_jumps_track_pending_intent_without_moving_the_landed_marker() {
+        use crate::video::VideoSessionId;
+        use crate::video_native::{ActiveVideoBackend, NativeVideoProxy};
+        let mut core = test_core();
+        core.displayed_item = Some(0);
+        core.video = Some(ActiveVideoBackend::Native(NativeVideoProxy::new(
+            0,
+            VideoSessionId(7),
+            false,
+        )));
+        core.native_video_opened(7, 60_000, false);
+        core.native_video_state_changed(7, 3);
+        core.native_video_progress(7, 1.0, 60.0);
+        let marks = || {
+            [0, 10, 20]
+                .into_iter()
+                .map(|s| blaze_decode::chapters::Chapter::new(Duration::from_secs(s), ""))
+                .collect()
+        };
+        core.set_native_chapters(8, marks());
+        assert!(core.video_chapters().is_empty());
+        core.set_native_chapters(7, marks());
+        assert_eq!(core.current_chapter(), Some(0));
+        assert_eq!(core.chapter_destination(false), None);
+        core.jump_chapter(8, 1);
+        assert_eq!(core.chapter_destination(true), Some(1));
+        core.jump_chapter(7, 1);
+        assert_eq!(core.chapter_destination(true), Some(2));
+        core.jump_chapter(7, 2);
+        assert_eq!(core.chapter_destination(true), None);
+        assert_eq!(core.chapter_destination(false), Some(1));
+        assert_eq!(core.current_chapter(), Some(0));
+        assert!(
+            matches!(core.effects.last(),Some(contract::CoreEffect::SeekVideoTo{position,..}) if position.as_secs()==20)
+        );
+        core.native_video_progress(7, 23.0, 60.0);
+        assert_eq!(core.current_chapter(), Some(2));
+        core.native_video_seek_completed(
+            7,
+            core.video
+                .as_ref()
+                .unwrap()
+                .as_native()
+                .unwrap()
+                .seek_generation()
+                .0,
+            true,
+        );
+        assert_eq!(core.chapter_destination(false), Some(2));
+        assert_eq!(
+            core.video.as_ref().unwrap().state(),
+            crate::video::VideoSessionState::Paused
+        );
+        core.displayed_item = Some(1);
+        assert!(core.video_chapters().is_empty());
     }
 
     /// Arrow-seek on the macOS **native** backend emits a relative, generation-bumped

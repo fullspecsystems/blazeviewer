@@ -6,6 +6,23 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Movie chapters**
+
+- Mac and Windows expose Playback → Chapters during playback, including
+  while paused. The menu lists embedded chapter names and start times.
+  A check marks the current chapter. Assign Previous Chapter and Next Chapter
+  in Keyboard Shortcuts if desired. Neither has a default binding.
+- Previous restarts the chapter after three seconds. Earlier, it goes back
+  one. Next stops at the final chapter. Next Item and Shift+Space keep their
+  usual meaning. Both chapter commands preserve pause.
+- Hover or drag on the timeline for the title and time. Unnamed marks get a
+  chapter number. A narrow window may hide the two extra buttons. Videos
+  without marks keep the existing bar.
+- Linux movie playback requires the optional `ffvideo` build. The current
+  AppImage script enables only Live Photos for motion. Hold Linux movie
+  claims pending a packaging decision. The Linux flat Playback menu includes
+  Previous and Next Chapter in the video build.
+
 **Unreleased · Rowan · 3D model details**
 
 - The info bar and Details show the model’s X × Y × Z extents at its original

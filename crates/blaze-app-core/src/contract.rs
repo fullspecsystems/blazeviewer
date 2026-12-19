@@ -674,12 +674,12 @@ pub enum CoreEffect {
         generation: crate::video::SeekGeneration,
         delta_ms: i64,
     },
-    /// Seek to `fraction` (0..=1) of the duration — the info-line scrubber. Same
+    /// Absolute position on the playback clock (e.g. an authored chapter). Same
     /// generation contract as [`SeekVideoBy`](Self::SeekVideoBy).
-    SeekVideoFraction {
+    SeekVideoTo {
         session_id: crate::video::VideoSessionId,
         generation: crate::video::SeekGeneration,
-        fraction: f32,
+        position: std::time::Duration,
     },
     /// Frame-step while paused (native `AVPlayerItem.step(byCount:)`; the shell
     /// honors `canStepForward`/`canStepBackward` and no-ops when unsupported).

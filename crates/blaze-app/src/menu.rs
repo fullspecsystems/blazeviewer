@@ -88,6 +88,8 @@ pub mod ids {
     pub const COMPARE_TOGGLE: &str = "compare_toggle";
     pub const PLAY_PAUSE: &str = "play_pause";
     pub const FRAME_NEXT: &str = "frame_next";
+    pub const CHAPTER_PREV: &str = "chapter_prev";
+    pub const CHAPTER_NEXT: &str = "chapter_next";
     pub const FRAME_PREV: &str = "frame_prev";
     pub const MUTE_LIVE_AUDIO: &str = "mute_live_audio";
     pub const TOGGLE_SUBTITLES: &str = "toggle_subtitles";
@@ -121,6 +123,13 @@ pub mod ids {
 /// would select a different track than the one it read.
 pub fn subtitle_track_row(id: &str) -> Option<usize> {
     id.strip_prefix(ids::SUBTITLE_TRACK_PREFIX)?.parse().ok()
+}
+
+/// The session travels with each row, so a queued click cannot seek a new file.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn chapter_row(id: &str) -> Option<(u64, usize)> {
+    let (session, index) = id.strip_prefix("chapter:")?.split_once(':')?;
+    Some((session.parse().ok()?, index.parse().ok()?))
 }
 
 /// The picker row a dynamic audio-track id names (`"audio_track:2"` → `Some(2)`), or
@@ -307,6 +316,8 @@ pub enum MenuAction {
     PlayPause,
     FrameNext,
     FramePrev,
+    ChapterPrev,
+    ChapterNext,
     MuteLiveAudio,
     ToggleSubtitles,
     SubtitleCycle,
@@ -377,6 +388,8 @@ impl MenuAction {
             MenuAction::PlayPause => Action::PlayPause,
             MenuAction::FrameNext => Action::FrameNext,
             MenuAction::FramePrev => Action::FramePrev,
+            MenuAction::ChapterPrev => Action::ChapterPrev,
+            MenuAction::ChapterNext => Action::ChapterNext,
             MenuAction::MuteLiveAudio => Action::MuteLiveAudio,
             MenuAction::ToggleSubtitles => Action::ToggleSubtitles,
             MenuAction::SubtitleCycle => Action::SubtitleCycle,
@@ -447,6 +460,8 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         PLAY_PAUSE => MenuAction::PlayPause,
         FRAME_NEXT => MenuAction::FrameNext,
         FRAME_PREV => MenuAction::FramePrev,
+        CHAPTER_PREV => MenuAction::ChapterPrev,
+        CHAPTER_NEXT => MenuAction::ChapterNext,
         MUTE_LIVE_AUDIO => MenuAction::MuteLiveAudio,
         TOGGLE_SUBTITLES => MenuAction::ToggleSubtitles,
         SUBTITLE_CYCLE => MenuAction::SubtitleCycle,
@@ -508,7 +523,7 @@ fn shortcut_hint(keymap: &Keymap, action: Action, space_toggles_video: bool) -> 
 /// live from the keymap so it tracks customized bindings. No hint if the action is unbound,
 /// so an un-shortcutted item just reads as its plain label. Used by the Windows native menu;
 /// the Linux egui menu builds its rows from the plain labels + the model, not this `\t` form.
-fn labeled(keymap: &Keymap, base: &str, action: Action) -> String {
+pub(crate) fn labeled(keymap: &Keymap, base: &str, action: Action) -> String {
     labeled_in(keymap, base, action, false)
 }
 
@@ -641,6 +656,7 @@ pub struct BuiltMenu {
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-per-file contract
     /// (and the same ⚠ never-disable-the-holder rule) as `subtitle_tracks`.
     pub audio_tracks: Submenu,
+    pub chapters: Submenu,
     pub checks: ViewChecks,
     /// Image ▸ Next and Playback ▸ Play/Pause, re-labelled when a video starts or stops
     /// owning Space (task #142).
@@ -921,10 +937,12 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     // The Audio Track flyout (task #99): audio and subtitles side by side is the reason
     // this menu exists. No toggle pairs with it — you can't turn audio *off* from a
     // track list (that's Mute) — and it sits above the subtitle pair, macOS-style.
+    let chapters = Submenu::new("Chapters", true);
     let audio_tracks = Submenu::new("Audio Track", true);
     let playback = Submenu::new("&Playback", true);
     let _ = playback.append_items(&[
         &play_pause,
+        &chapters,
         &item(
             ids::FRAME_NEXT,
             &labeled(keymap, "Next Frame", Action::FrameNext),
@@ -978,6 +996,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         subtitle_tracks,
         quick_sort,
         audio_tracks,
+        chapters,
         context_hints: ContextHints { next, play_pause },
         checks: ViewChecks {
             fit,
@@ -1032,7 +1051,11 @@ pub enum MenuRow {
 /// from `s`. Kept beside `build_menu` on purpose — this file is the one place the two menu
 /// presentations could drift, so they sit together.
 #[cfg(all(unix, not(target_os = "macos")))]
-pub fn menu_bar_spec(keymap: &Keymap, s: &crate::contract::MenuState) -> Vec<MenuGroup> {
+pub fn menu_bar_spec(
+    keymap: &Keymap,
+    s: &crate::contract::MenuState,
+    chapter_steps: [bool; 2],
+) -> Vec<MenuGroup> {
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
     let item = |action, label: &str, enabled| {
@@ -1309,6 +1332,16 @@ pub fn menu_bar_spec(keymap: &Keymap, s: &crate::contract::MenuState) -> Vec<Men
                     MenuAction::PlayPause,
                     &l(PLAY_PAUSE_LABEL, Action::PlayPause),
                     true,
+                ),
+                item(
+                    MenuAction::ChapterPrev,
+                    &l("Previous Chapter", Action::ChapterPrev),
+                    chapter_steps[0],
+                ),
+                item(
+                    MenuAction::ChapterNext,
+                    &l("Next Chapter", Action::ChapterNext),
+                    chapter_steps[1],
                 ),
                 item(
                     MenuAction::FrameNext,
@@ -2058,6 +2091,27 @@ mod tests {
         PickerRow {
             label: label.to_string(),
             active,
+        }
+    }
+
+    #[test]
+    fn chapter_commands_and_dynamic_rows_do_not_alias_item_or_track_actions() {
+        assert_eq!(
+            action_for("chapter_next").unwrap().to_action(),
+            Action::ChapterNext
+        );
+        assert_eq!(
+            action_for("chapter_prev").unwrap().to_action(),
+            Action::ChapterPrev
+        );
+        assert_eq!(chapter_row("chapter:42:7"), Some((42, 7)));
+        for bad in [
+            "chapter:1",
+            "chapter:22:-1",
+            "audio_track:9",
+            "chapter:2:5:6",
+        ] {
+            assert_eq!(chapter_row(bad), None);
         }
     }
 

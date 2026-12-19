@@ -16,6 +16,7 @@ mod animation;
 mod archive_open;
 mod audio_tracks;
 mod background;
+mod chapters;
 mod clipboard;
 mod compare;
 mod delete;
@@ -663,6 +664,8 @@ impl AppCore {
             // `frame_step_press` (the FrameStep press arm) instead.
             Action::FrameNext => self.frame_step(1),
             Action::FramePrev => self.frame_step(-1),
+            Action::ChapterPrev => self.step_chapter(false),
+            Action::ChapterNext => self.step_chapter(true),
             // Mute / unmute the Live Photo audio (NS0 5.6, inverted): the mute *state* + its
             // toast are core; only the ObjC audio player is the shell's (Stop/StartLiveAudio
             // effects). The native menu's mute check re-asserts on the next per-tick

@@ -158,6 +158,23 @@ struct TreeRowFfi {
     path: std::path::PathBuf,
 }
 
+struct ChapterInput(Vec<blaze_decode::chapters::Chapter>);
+
+fn new_chapter_input() -> ChapterInput {
+    ChapterInput(Vec::new())
+}
+
+impl ChapterInput {
+    fn add_chapter(&mut self, seconds: f64, title: &str) {
+        if self.0.len() >= blaze_decode::chapters::MAX_CHAPTERS {
+            return;
+        }
+        if let Ok(t) = std::time::Duration::try_from_secs_f64(seconds) {
+            self.0.push(blaze_decode::chapters::Chapter::new(t, title));
+        }
+    }
+}
+
 impl AppCoreHandle {
     /// Construct the real engine (decode pool, user settings + keymap, HUD compositor) at
     /// the given drawable size (`width`×`height` in physical pixels, `scale` = backing
@@ -1385,6 +1402,44 @@ impl AppCoreHandle {
     /// still from an unprobed video, and would offer "Reading tracks…" over a photograph.
     fn video_showing(&self) -> bool {
         self.core.video_showing()
+    }
+
+    fn set_native_chapters(&mut self, id: u64, input: ChapterInput) {
+        self.core.set_native_chapters(id, input.0);
+    }
+
+    fn chapter_count(&self) -> usize {
+        self.core.video_chapters().len()
+    }
+    fn chapter_title(&self, row: usize) -> String {
+        self.core
+            .video_chapters()
+            .get(row)
+            .map(|m| m.title.clone())
+            .unwrap_or_default()
+    }
+    fn chapter_seconds(&self, row: usize) -> f64 {
+        self.core
+            .video_chapters()
+            .get(row)
+            .map_or(0., |m| m.start.as_secs_f64())
+    }
+    fn chapter_at(&self, seconds: f64) -> i32 {
+        std::time::Duration::try_from_secs_f64(seconds)
+            .ok()
+            .and_then(|t| blaze_decode::chapters::at(self.core.video_chapters(), t))
+            .map_or(-1, |i| i as i32)
+    }
+
+    fn chapter_index(&self) -> i32 {
+        self.core.current_chapter().map_or(-1, |i| i as i32)
+    }
+    fn can_step_chapter(&self, forward: bool) -> bool {
+        self.core.chapter_destination(forward).is_some()
+    }
+    fn jump_chapter(&mut self, id: u64, row: usize) {
+        self.core.now = Instant::now();
+        self.core.jump_chapter(id, row);
     }
 
     fn media_session_id(&self) -> u64 {
@@ -3941,6 +3996,11 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             generation,
             delta_ms,
         } => E::SeekVideoBy(session_id.0, generation.0, delta_ms),
+        C::SeekVideoTo {
+            session_id,
+            generation,
+            position,
+        } => E::SeekVideoTo(session_id.0, generation.0, position.as_secs_f64()),
         C::StepVideo {
             session_id,
             forward,
@@ -4913,6 +4973,7 @@ mod ffi {
         // AVPlayer's clock, clamps to the seekable range, and reports back via
         // native_video_seek_completed(session_id, generation, finished).
         SeekVideoBy(u64, u64, i64),
+        SeekVideoTo(u64, u64, f64),
         // Frame-step one frame forward/back (session_id, forward). The host pauses first
         // and no-ops when the item can't step that direction.
         StepVideo(u64, bool),
@@ -5203,6 +5264,11 @@ mod ffi {
     }
 
     extern "Rust" {
+        type ChapterInput;
+        fn new_chapter_input() -> ChapterInput;
+        fn add_chapter(&mut self, seconds: f64, title: &str);
+    }
+    extern "Rust" {
         type PdfTextInput;
         fn pdf_bytes(&mut self) -> &[u8];
         fn pdf_password(&self) -> String;
@@ -5299,6 +5365,14 @@ mod ffi {
         // enable check. video_session_active() is false for MKV/WebM and would disable the
         // flyout for exactly the files that carry subtitle tracks.
         fn video_showing(&self) -> bool;
+        fn set_native_chapters(&mut self, id: u64, input: ChapterInput);
+        fn chapter_count(&self) -> usize;
+        fn chapter_title(&self, row: usize) -> String;
+        fn chapter_seconds(&self, row: usize) -> f64;
+        fn chapter_index(&self) -> i32;
+        fn chapter_at(&self, seconds: f64) -> i32;
+        fn can_step_chapter(&self, forward: bool) -> bool;
+        fn jump_chapter(&mut self, id: u64, row: usize);
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
         fn video_session_duration_secs(&self) -> f64;
