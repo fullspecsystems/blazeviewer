@@ -185,8 +185,12 @@ pub fn walk_poster<B: PosterBackend>(
     let Some(dur) = backend.duration() else {
         return Ok(false); // no duration → nothing to clamp the offsets against
     };
-    if dur < POSTER_DEEP_MIN {
-        return Ok(false); // short clips are already covered by the head walk
+    // The SDR judge ranks dark frames below 0.001 (mean < 0.10, scaled
+    // by 0.01). The HDR judge also keeps every dark fallback below it.
+    // Only a black opening warrants another seek on a short clip. The
+    // first offset (8s) clamps to the midpoint and all later ones collapse.
+    if dur < POSTER_DEEP_MIN && (best.is_empty() || best.score >= 0.001) {
+        return Ok(false);
     }
 
     let cap = poster_deep_cap(dur);
@@ -457,9 +461,28 @@ mod tests {
         assert!(b.seek_targets().is_empty());
     }
 
-    /// Short clips are covered by the head walk; seeking them is wasted I/O.
     #[test]
-    fn a_clip_shorter_than_the_deep_minimum_never_seeks() {
+    fn black_short_clip_tries_the_midpoint_once() {
+        let mut b = FakeBackend::new(
+            Some(Duration::from_secs(5)),
+            vec![Burst::exhausted(0.0, 0), Burst::exhausted(0.03, 20_000_000)],
+        );
+        let mut best = Best::new();
+        assert!(!walk_poster(&mut b, &mut best, far_deadline()).unwrap());
+        assert_eq!(b.seek_targets(), vec![Duration::from_millis(2500)]);
+        assert_eq!(best.take().unwrap().1, 20_000_000);
+    }
+
+    #[test]
+    fn a_one_second_black_clip_does_not_rescan_the_head() {
+        let mut b = FakeBackend::new(Some(Duration::from_secs(1)), vec![Burst::exhausted(0.0, 0)]);
+        assert!(!walk_poster(&mut b, &mut Best::new(), far_deadline()).unwrap());
+        assert!(b.seek_targets().is_empty());
+    }
+
+    /// A weak but visible short clip already has a usable fallback.
+    #[test]
+    fn a_visible_clip_shorter_than_the_deep_minimum_never_seeks() {
         let mut b = FakeBackend::new(
             Some(POSTER_DEEP_MIN - Duration::from_millis(1)),
             vec![Burst::exhausted(0.1, 0)],

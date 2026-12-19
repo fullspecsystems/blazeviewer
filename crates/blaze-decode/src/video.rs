@@ -714,8 +714,7 @@ pub fn rational_to_hns(value: i64, num: i64, den: i64) -> Option<i64> {
 /// through to the deep pass.
 pub const POSTER_HEAD_FRAMES: usize = POSTER_MAX_FRAMES;
 
-/// Only *seek* past the intro for clips at least this long — short clips are
-/// already covered by the head walk (and the cap collapses the offsets anyway).
+/// Shorter clips skip deep seeks unless the head is dark (#175).
 pub const POSTER_DEEP_MIN: Duration = Duration::from_secs(10);
 
 /// Deep-seek probe points, **shallow → deep**: where an intro-having clip is

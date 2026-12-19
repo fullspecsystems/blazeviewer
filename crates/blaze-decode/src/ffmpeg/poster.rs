@@ -426,6 +426,63 @@ mod tests {
             .join(name)
     }
 
+    /// Local A/B over scripts/ql-corpus.sh's video samples. One warm-up
+    /// pass, then identical interleaved passes for the three percentiles.
+    #[test]
+    #[ignore = "set PB_QL_VIDEOS to the generated ql-corpus/ours directory"]
+    fn quick_look_short_poster_corpus() {
+        let dir = PathBuf::from(std::env::var_os("PB_QL_VIDEOS").unwrap());
+        let mut clips: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                matches!(
+                    p.extension().and_then(|x| x.to_str()),
+                    Some("mkv" | "webm" | "wmv")
+                )
+            })
+            .collect();
+        clips.sort();
+        let mut elapsed = Vec::new();
+        let mut lead = Vec::new();
+        let mut visible = 0;
+        for pass in 0..=12 {
+            for path in &clips {
+                let start = std::time::Instant::now();
+                let img = ff_decode_video_poster(
+                    &VideoInput::Path(path.clone()),
+                    Some(FitBox {
+                        max_width: 480,
+                        max_height: 480,
+                    }),
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                let us = start.elapsed().as_micros();
+                if pass > 0 {
+                    elapsed.push(us);
+                    if path.ends_with("mkv-black-lead-in.mkv") {
+                        lead.push(us);
+                        visible +=
+                            usize::from(crate::video::poster_frame_bright_enough(&img.pixels));
+                    }
+                }
+            }
+        }
+        for (name, times) in [("all", &mut elapsed), ("lead", &mut lead)] {
+            times.sort_unstable();
+            let pct = |p: usize| times[(times.len() * p).div_ceil(100) - 1];
+            eprintln!(
+                "{name} n={} p50/p95/p99 = {}/{}/{} us",
+                times.len(),
+                pct(50),
+                pct(95),
+                pct(99)
+            );
+        }
+        assert_eq!(visible, 12, "all black-lead posters should contain picture");
+    }
+
     fn poster(name: &str, fit: Option<FitBox>) -> Result<DecodedImage, DecodeError> {
         ff_decode_video_poster(
             &VideoInput::Path(fixture(name)),
