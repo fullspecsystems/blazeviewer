@@ -98,6 +98,18 @@ final class MetalCanvasNSView: NSView {
     /// ring sits. `CoreModel` re-asserts this on `didBecomeKey`.
     override var acceptsFirstResponder: Bool { true }
 
+    /// The canvas draws behind the glass toolbar. A press in an empty part of
+    /// the bar can reach it even as AppKit starts moving the window (#164.5).
+    /// Decide ownership at hit time so a real canvas drag can still cross the bar.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let window, let superview, window.styleMask.contains(.fullSizeContentView),
+           model?.speedModeFullscreen != true,
+           superview.convert(point, to: nil).y >= window.contentLayoutRect.maxY {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+
     override func makeBackingLayer() -> CALayer {
         let layer = CAMetalLayer()
         // Never stretch stale contents. When the window jumps size in one step (the F

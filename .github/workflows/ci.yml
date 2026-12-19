@@ -259,6 +259,8 @@ jobs:
         # now defaults --ffvideo ON (local convenience), and GitHub's macOS runners ship
         # Homebrew ffmpeg — so without this CI would silently start doing a video build.
         run: ./scripts/build-swift-host.sh --debug --no-ffvideo
+      - name: Test AppKit canvas hit testing (uses the generated Swift bridge)
+        run: swift test --package-path mac
       # ── Seek robustness (plan §T5) ─────────────────────────────────────────────────
       # The seek regression (97f80bb4) shipped because nothing could catch it — the
       # decision logic lived in a display-layer feed loop with no Swift test target. These

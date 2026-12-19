@@ -82,6 +82,7 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
             ]
         ),
+        .testTarget(name: "BlazeViewerMacTests", dependencies: ["BlazeViewerMac"]),
         // The Quick Look preview extension (task #172; plan .taskmaster/docs/quicklook-plan.md
         // §4.4). Links the core through `BlazeCore` (the Rust library alone, with blaze_preview.h in
         // its module), never the app's bridge glue. App-extension-safe APIs only, and the core

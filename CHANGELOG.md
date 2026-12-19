@@ -29,6 +29,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, dragging the window by the toolbar could also turn the 3D model you were viewing.
 - Pressing Quick Sort or Delete twice in quick succession could move, copy or delete
   the next photo before you saw it. Blaze now ignores extra presses until it shows the next photo.
 - On Mac, HDR photos in HEIC and AVIF could appear too bright compared with the same image in PNG.
