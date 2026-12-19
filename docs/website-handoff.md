@@ -32,6 +32,8 @@ the published manual. Use the Git history of this file for earlier releases.
   stay in place when chapters are absent and disappear for a single item.
 - Hover or drag on the timeline for the title and time. Unnamed marks get a
   chapter number. In very narrow windows some controls may be hidden.
+- After the film ends, chapter marks and navigation remain available on
+  the last frame. Jumping back to a chapter leaves playback paused.
 - Linux movie playback requires the optional `ffvideo` build. The current
   AppImage script enables only Live Photos for motion. Hold Linux movie
   claims pending a packaging decision. The Linux flat Playback menu includes

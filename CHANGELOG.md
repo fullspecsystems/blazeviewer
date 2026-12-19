@@ -13,6 +13,7 @@ with any pre-release suffix carried only by the tag.
   Hover over the playback bar for the chapter title and time, or use the
   chapter buttons beside Play. Both commands can be assigned shortcuts.
   The single triangles skip chapters. The double triangles move between files.
+  You can still jump back to a chapter after the movie ends.
 
 - The movie bar now puts playback controls between file details and a
   full-width timeline. Adjust volume, see when audio is muted, and choose
@@ -46,6 +47,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, pausing or seeking near the end of an MKV could put the player
+  into Replay early and skip the last few frames.
 - On Windows and Linux, panels and the toolbar are less see-through by default (75%
   instead of 60%), so their text is easier to read over bright pictures. A setting you
   already chose is kept. Change it in Settings > Appearance > Info panel opacity.

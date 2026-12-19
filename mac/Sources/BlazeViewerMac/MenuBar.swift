@@ -668,11 +668,12 @@ extension MenuBar: NSMenuDelegate {
         menu.addItem(.separator())
         let current = model.activeChapter
         let session = model.chapterSessionID
-        for (index, mark) in model.chapters.enumerated() {
-            let label = mark.title.isEmpty ? "Chapter \(index + 1)" : "\(index + 1)   \(mark.title)"
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular)
+        for index in model.chapters.indices {
+            let label = model.chapterMenuLabel(index)
             let row = NSMenuItem(
-                title: "\(label)    \(CoreModel.formatTime(mark.seconds.rounded(.down)))",
-                action: #selector(pickChapter(_:)), keyEquivalent: "")
+                title: label, action: #selector(pickChapter(_:)), keyEquivalent: "")
+            row.attributedTitle = NSAttributedString(string: label, attributes: [.font: font])
             row.target = self
             row.representedObject = session
             row.tag = index

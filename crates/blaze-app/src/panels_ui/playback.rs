@@ -19,7 +19,7 @@ impl MoviePicker {
             core.subtitle_picker_rows()
         };
         Self {
-            session: core.media_session_id(),
+            session: core.video_controls_session_id(),
             audio,
             known: core.subtitle_tracks_known(),
             rows: rows.into(),

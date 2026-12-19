@@ -2415,7 +2415,7 @@ final class CoreModel {
             if movieLevel != level { movieLevel = level }
             let others = core.thumb_count() > 1
             if hasOtherItems != others { hasOtherItems = others }
-            let session = core.media_session_id()
+            let session = core.video_controls_session_id()
             if movieSession != session { movieSession = session }
             let on = core.subtitles_on()
             if on != subtitlesOn { subtitlesOn = on }
@@ -3749,8 +3749,12 @@ final class CoreModel {
         return chapters.indices.contains(index) ? chapters[index].label(index: index) : nil
     }
 
+    func chapterMenuLabel(_ index: Int) -> String {
+        core.chapter_menu_label(UInt(index)).toString()
+    }
+
     var activeChapter: Int { Int(core.chapter_index()) }
-    var chapterSessionID: UInt64 { core.media_session_id() }
+    var chapterSessionID: UInt64 { core.video_controls_session_id() }
 
     func selectChapter(session: UInt64, row: Int) {
         guard row >= 0 else { return }

@@ -56,6 +56,7 @@ final class SampleBufferPresenter {
     private var revealed = false
     private var reportedOpened = false
     private var ended = false
+    private var pendingEnd: VideoPresentationEnd?
     private var failedOut = false
     private var audioStarted = false
     private var statusObs: NSKeyValueObservation?
@@ -222,8 +223,12 @@ final class SampleBufferPresenter {
             onFirstFrame: { [weak self] anchor, epoch in
                 MainActor.assumeIsolated { self?.onDecodeAnchor(anchor, epoch: epoch) }
             },
-            onEnd: { [weak self] in
-                MainActor.assumeIsolated { self?.onEnded() }
+            onEnd: { [weak self] end, epoch in
+                MainActor.assumeIsolated {
+                    guard let self, epoch == self.seek.epoch else { return }
+                    self.pendingEnd = end
+                    self.publishProgress()
+                }
             },
             onError: { [weak self] in
                 MainActor.assumeIsolated {
@@ -290,6 +295,12 @@ final class SampleBufferPresenter {
     private func publishProgress() {
         guard revealed else { return }
         let pos = max(0, CMTimeGetSeconds(synchronizer.currentTime()))
+        // Keep rendering queued frames, including across pause/resume. A seek
+        // invalidates both this deadline and any late EOF from the old feed.
+        if let pendingEnd, pendingEnd.reached(at: pos) {
+            self.pendingEnd = nil
+            onEnded()
+        }
         model?.updateVideoProgress(
             sessionId,
             elapsed: pos.isFinite ? pos : 0,
@@ -414,6 +425,7 @@ final class SampleBufferPresenter {
         chapterGeneration = chapter ? report : nil
         let target = max(0.0, min(durationSecs > 0 ? durationSecs : secs, secs))
         ended = false
+        pendingEnd = nil
         // The rate to restore after the seek settles is the user's PRESERVED intent — NOT
         // `synchronizer.rate`, which a prior in-flight seek may have already forced to 0 (the
         // click double-seek bug the §0 trace found). Carried for the trace; the anchor reads

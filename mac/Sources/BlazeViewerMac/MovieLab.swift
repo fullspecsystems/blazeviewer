@@ -123,6 +123,23 @@ extension CoreModel {
                 let last = marks.count - 1
                 selectChapter(session: session, row: last)
                 if !(await check(last)) || canNextChapter { passed = false }
+                // Let the player reach a real end, including the final progress
+                // callback. The parked frame must keep a working chapter menu.
+                seek(max(0, chapterDuration - 1))
+                await wait(0.35)
+                toggleVideoPlay()
+                for _ in 0..<100 {
+                    if !videoPlaying && videoFraction > 0.99 { break }
+                    await wait(0.05)
+                }
+                await wait(0.25)
+                let parked = !videoPlaying && videoFraction > 0.99
+                let retained = chapterSessionID == session && chapters == marks &&
+                    chapterButtons && activeChapter == last && !canNextChapter
+                event("chapter-end parked=\(parked) retained=\(retained) count=\(chapters.count)")
+                if !parked || !retained { passed = false }
+                selectChapter(session: session, row: 1)
+                if !(await check(1)) { passed = false }
                 selectChapter(session: session, row: 0)
                 if !(await check(0)) || canPreviousChapter { passed = false }
             }

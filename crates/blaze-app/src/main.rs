@@ -2334,7 +2334,7 @@ impl App {
             }
             A::MoviePicker(request) => {
                 self.movie_picker = request.and_then(|(session, audio)| {
-                    (session != 0 && session == self.core.media_session_id())
+                    (session != 0 && session == self.core.video_controls_session_id())
                         .then(|| panels_ui::MoviePicker::open(&mut self.core, audio))
                 });
             }
@@ -2344,7 +2344,7 @@ impl App {
                 row,
             } => {
                 self.movie_picker = None;
-                if session != 0 && session == self.core.media_session_id() {
+                if session != 0 && session == self.core.video_controls_session_id() {
                     if audio {
                         self.select_audio_track(row);
                     } else {
@@ -2767,7 +2767,7 @@ impl App {
         };
         let marks = self.core.video_chapters();
         let sig = ChapterMenuSig {
-            session: self.core.media_session_id(),
+            session: self.core.video_controls_session_id(),
             count: marks.len(),
             current: self.core.current_chapter(),
             previous: self.core.chapter_destination(false).is_some(),
@@ -2818,23 +2818,10 @@ impl App {
             state.steps.push(step);
         }
         let _ = menu.append(&muda::PredefinedMenuItem::separator());
-        for (i, mark) in marks.iter().enumerate() {
+        for i in 0..marks.len() {
             let id = format!("chapter:{}:{i}", sig.session);
-            let name = if mark.title.is_empty() {
-                format!("Chapter {}", i + 1)
-            } else {
-                format!("{}   {}", i + 1, mark.title.replace('&', "&&"))
-            };
-            let time = blaze_app_core::video::format_video_duration(Duration::from_secs(
-                mark.start.as_secs(),
-            ));
-            let entry = muda::CheckMenuItem::with_id(
-                id,
-                format!("{name}\t{time}"),
-                true,
-                sig.current == Some(i),
-                None,
-            );
+            let label = self.core.chapter_menu_label(i).replace('&', "&&");
+            let entry = muda::CheckMenuItem::with_id(id, label, true, sig.current == Some(i), None);
             let _ = menu.append(&entry);
             state.rows.push(entry);
         }

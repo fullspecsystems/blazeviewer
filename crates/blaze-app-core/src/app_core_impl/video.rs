@@ -317,14 +317,15 @@ impl AppCore {
     /// controls should release a finished clip. Keep the ID stable through seeks so
     /// the shell can reject a delayed command after navigating to a different video.
     pub fn media_session_id(&self) -> u64 {
-        use crate::video::VideoSessionState::*;
-        self.video
-            .as_ref()
-            .filter(|v| {
-                Some(v.item()) == self.displayed_item
-                    && matches!(v.state(), Opening | Buffering | Playing | Paused | Seeking)
-            })
+        self.displayed_video()
+            .filter(|v| v.state() != crate::video::VideoSessionState::Ended)
             .map_or(0, |v| v.session_id().0)
+    }
+
+    /// The timeline and track menus stay usable on the last frame. Keep their
+    /// session identity separate from system media-key ownership.
+    pub fn video_controls_session_id(&self) -> u64 {
+        self.displayed_video().map_or(0, |v| v.session_id().0)
     }
 
     /// Whether a **space** press should pause/resume the current video instead of
@@ -1663,8 +1664,12 @@ impl AppCore {
     /// subtitles the moment that route became the default. Anything asking "is the user
     /// watching a video" wants this, not that.
     pub fn video_showing(&self) -> bool {
+        self.displayed_video().is_some()
+    }
+
+    pub(super) fn displayed_video(&self) -> Option<&ActiveVideoBackend> {
         use crate::video::VideoSessionState::*;
-        self.video.as_ref().is_some_and(|b| {
+        self.video.as_ref().filter(|b| {
             Some(b.item()) == self.displayed_item && !matches!(b.state(), Failed | Stopped)
         })
     }
@@ -1672,10 +1677,7 @@ impl AppCore {
     /// The playhead of whatever is playing, on either backend. `None` when nothing is, or
     /// before the shell's first position report on the `Native` route.
     pub fn video_position(&self) -> Option<Duration> {
-        self.video
-            .as_ref()
-            .filter(|_| self.video_showing())
-            .and_then(|b| b.position(self.now))
+        self.displayed_video().and_then(|b| b.position(self.now))
     }
 
     /// The displayed item when it is a **video** — by its own kind, or because a video
@@ -2426,6 +2428,75 @@ mod tests {
                 panic!("an archive entry must start audio from bytes, not a path")
             }
         }
+    }
+
+    #[test]
+    fn ended_native_movie_keeps_chapters_but_releases_media_keys() {
+        let mut core = core_with_a_native_video();
+        core.native_video_opened(7, 24_000, false);
+        core.set_native_chapters(
+            7,
+            [0, 6, 12, 18]
+                .map(|s| blaze_decode::chapters::Chapter::new(Duration::from_secs(s), ""))
+                .into(),
+        );
+        core.native_video_progress(7, 24., 24.);
+        core.native_video_ended(7);
+        assert_eq!(core.media_session_id(), 0);
+        assert!(!core.space_toggles_video());
+        assert_eq!(core.video_chapters().len(), 4);
+        assert_eq!(core.current_chapter(), Some(3));
+        assert_eq!(core.chapter_destination(true), None);
+        assert_eq!(core.chapter_destination(false), Some(3));
+        core.effects.clear();
+        core.jump_chapter(8, 1);
+        assert!(core.effects.is_empty(), "ignore a stale menu");
+        core.jump_chapter(7, 1);
+        assert!(matches!(
+            core.effects.last(),
+            Some(contract::CoreEffect::SeekVideoTo { position, .. }) if position.as_secs() == 6
+        ));
+        core.displayed_item = Some(1);
+        assert!(core.video_chapters().is_empty());
+    }
+
+    #[test]
+    fn ended_session_keeps_timeline_marks_and_can_seek_back_to_a_chapter() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId, VideoSessionState};
+        let (mut core, io) = transient_video_bar();
+        let mut catalog = blaze_decode::MediaTrackCatalog::new(
+            1,
+            blaze_decode::MediaBackend::FFmpeg,
+            blaze_decode::TrackSet::complete(vec![]),
+            blaze_decode::TrackSet::complete(vec![]),
+        );
+        catalog.chapters = [0, 4, 8]
+            .map(|s| blaze_decode::chapters::Chapter::new(Duration::from_secs(s), ""))
+            .into();
+        seed_details(&mut core, 0, Some(catalog), Some(false));
+        let id = core.video_controls_session_id();
+        // The scrubber reaches the end. The producer has no more frames.
+        core.video_seek_fraction(1.);
+        io.events
+            .send(VideoProducerEvent::EndOfStream {
+                session_id: VideoSessionId(id),
+                seek_generation: SeekGeneration(1),
+            })
+            .unwrap();
+        core.poll_video();
+        assert_eq!(
+            core.video.as_ref().unwrap().state(),
+            VideoSessionState::Ended
+        );
+        assert_eq!(core.media_session_id(), 0);
+        assert_eq!(core.video_controls_session_id(), id);
+        assert_eq!(core.session_chapters().unwrap().0.len(), 3);
+        core.jump_chapter(id, 1);
+        assert_eq!(
+            core.video.as_ref().unwrap().state(),
+            VideoSessionState::Seeking
+        );
+        assert_eq!(core.video_position(), Some(Duration::from_secs(4)));
     }
 
     #[test]

@@ -16,7 +16,38 @@ fn destination(marks: &[Chapter], at: Duration, forward: bool) -> Option<usize> 
     }
 }
 
+/// Line up the titles in the native menus. Figure spaces pad the chapter
+/// numbers to the width of the largest one. Every row uses the same clock.
+fn menu_label(marks: &[Chapter], row: usize) -> String {
+    let Some(mark) = marks.get(row) else {
+        return String::new();
+    };
+    let number = row + 1;
+    let digits = marks.len().ilog10() as usize + 1;
+    let last = marks[marks.len() - 1].start.as_secs();
+    let secs = mark.start.as_secs();
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    let mut label = format!("{number:\u{2007}>digits$}   ");
+    use std::fmt::Write;
+    if last >= 3600 {
+        let width = (last / 3600).ilog10() as usize + 1;
+        let _ = write!(label, "{h:0width$}:{m:02}:{s:02}");
+    } else {
+        let width = if last >= 600 { 2 } else { 1 };
+        let _ = write!(label, "{m:0width$}:{s:02}");
+    }
+    if !mark.title.is_empty() {
+        label.push_str("   ");
+        label.push_str(&mark.title);
+    }
+    label
+}
+
 impl AppCore {
+    pub fn chapter_menu_label(&self, row: usize) -> String {
+        menu_label(self.video_chapters(), row)
+    }
+
     pub fn set_native_chapters(&mut self, id: u64, mut marks: Vec<Chapter>) {
         let Some(proxy) = self
             .video
@@ -34,12 +65,9 @@ impl AppCore {
 
     /// A borrowed slice, also used by the playback bar on each draw.
     pub fn video_chapters(&self) -> &[Chapter] {
-        let Some(video) = self.video.as_ref() else {
+        let Some(video) = self.displayed_video() else {
             return &[];
         };
-        if self.media_session_id() == 0 {
-            return &[];
-        }
         let marks = match video.as_native() {
             Some(proxy) if !proxy.chapters.is_empty() => &proxy.chapters[..],
             _ => self
@@ -87,12 +115,12 @@ impl AppCore {
 
     pub(super) fn step_chapter(&mut self, forward: bool) {
         if let Some(row) = self.chapter_destination(forward) {
-            self.jump_chapter(self.media_session_id(), row);
+            self.jump_chapter(self.video_controls_session_id(), row);
         }
     }
 
     pub fn jump_chapter(&mut self, session: u64, row: usize) {
-        if session == 0 || session != self.media_session_id() {
+        if session == 0 || session != self.video_controls_session_id() {
             return;
         }
         let Some(position) = self.video_chapters().get(row).map(|m| m.start) else {
@@ -119,6 +147,20 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_places_consistent_numbers_and_times_before_chapter_titles() {
+        let mut marks = [0, 6, 12, 18]
+            .map(|s| Chapter::new(Duration::from_secs(s), "Opening"))
+            .to_vec();
+        assert_eq!(menu_label(&marks, 0), "1   0:00   Opening");
+        marks.resize(10, Chapter::new(Duration::from_secs(3723), "Finale"));
+        assert_eq!(menu_label(&marks, 0), "\u{2007}1   0:00:00   Opening");
+        assert_eq!(menu_label(&marks, 9), "10   1:02:03   Finale");
+        assert_eq!(menu_label(&marks, 10), "");
+        let unnamed = [0, 600].map(|s| Chapter::new(Duration::from_secs(s), ""));
+        assert_eq!(menu_label(&unnamed, 0), "1   00:00");
+    }
+
     #[test]
     fn chapter_boundaries_never_move_between_files_or_invent_an_intro() {
         let s = Duration::from_secs;

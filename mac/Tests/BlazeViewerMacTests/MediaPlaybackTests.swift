@@ -3,6 +3,17 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class MediaPlaybackTests: XCTestCase {
+    func testEndWaitsForTheLastPresentationTimeEvenInDecodeOrder() {
+        var tail = VideoPresentationEnd()
+        tail.enqueue(pts: 23.96, duration: 0.04)
+        tail.enqueue(pts: 23.88, duration: 0.04)
+        tail.enqueue(pts: .nan, duration: 0.04)
+        XCTAssertFalse(tail.reached(at: 23))
+        XCTAssertTrue(tail.reached(at: 24))
+        tail = VideoPresentationEnd()
+        XCTAssertTrue(tail.reached(at: 0), "no samples left after a seek to the end")
+    }
+
     func testPlaybackButtonPositionsAndNarrowWidths() {
         for width in [260.0, 280, 320, 430, 560, 620] {
             let layout = PlaybackLayout(width: width)

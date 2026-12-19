@@ -16,6 +16,22 @@ struct DemuxOpen: Sendable {
     var doviProfile: UInt8
 }
 
+/// Reading the last packet can precede playback by seconds. B-frames arrive in
+/// decode order, so the last packet need not have the latest presentation time.
+struct VideoPresentationEnd: Sendable {
+    private var seconds: Double = 0
+
+    mutating func enqueue(pts: Double, duration: Double) {
+        guard pts.isFinite else { return }
+        let end = pts + (duration.isFinite && duration > 0 ? duration : 0)
+        if end.isFinite { seconds = max(seconds, end) }
+    }
+
+    func reached(at position: Double) -> Bool {
+        position >= seconds
+    }
+}
+
 /// Exclusive owner of the Rust demux-only packet-source pointer (video-overhaul
 /// Phase 3), the twin of [`OwnedAudioDecoder`]. Every demux operation — open, read,
 /// seek, free — runs on `queue`, a dedicated serial reader queue, so the pointer
@@ -56,7 +72,8 @@ final class DemuxReader: @unchecked Sendable {
     /// so the presenter can reject a stale anchor from a superseded seek before it moves
     /// the clock (plan §H1c). `0` = the initial feed.
     private var onFirstFrame: (@Sendable (CMTime, UInt64) -> Void)?
-    private var onEnd: (@Sendable () -> Void)?
+    private var onEnd: (@Sendable (VideoPresentationEnd, UInt64) -> Void)?
+    private var presentationEnd = VideoPresentationEnd()
     private var onError: (@Sendable () -> Void)?
     /// The epoch of the feed currently in flight (`0` = initial). A seek stamps its epoch
     /// here and `provide` fires `onFirstFrame` with it (plan §H1c).
@@ -258,7 +275,7 @@ final class DemuxReader: @unchecked Sendable {
     func startFeeding(
         into layer: AVSampleBufferDisplayLayer,
         onFirstFrame: @escaping @Sendable (CMTime, UInt64) -> Void,
-        onEnd: @escaping @Sendable () -> Void,
+        onEnd: @escaping @Sendable (VideoPresentationEnd, UInt64) -> Void,
         onError: @escaping @Sendable () -> Void
     ) {
         queue.async { [weak self] in
@@ -326,7 +343,9 @@ final class DemuxReader: @unchecked Sendable {
                     onFirstFrame.map { cb in DispatchQueue.main.async { cb(anchor, ep) } }
                 }
                 if state == 1 {
-                    onEnd.map { cb in DispatchQueue.main.async { cb() } }
+                    let end = presentationEnd
+                    let epoch = feedEpoch
+                    onEnd.map { cb in DispatchQueue.main.async { cb(end, epoch) } }
                 } else if state == 2 {
                     onError.map { cb in DispatchQueue.main.async { cb() } }
                 }
@@ -363,6 +382,10 @@ final class DemuxReader: @unchecked Sendable {
                 Self.markDoNotDisplay(sb)
                 diagPrerollCount += 1
                 diagLastPrerollPtsSecs = ptsSecs
+            } else {
+                presentationEnd.enqueue(
+                    pts: ptsSecs.isFinite ? ptsSecs : dtsSecs,
+                    duration: dur > 0 ? cmDuration(dur).seconds : 0)
             }
             layer.enqueue(sb)
             framesFed += 1
@@ -481,6 +504,7 @@ final class DemuxReader: @unchecked Sendable {
             }
             layer.flush()
             self.feedEpoch = epoch
+            self.presentationEnd = VideoPresentationEnd()
             self.resetSeekDiag()
             blazeTrace("sb-seek diag epoch=\(epoch): seek→\(max(0, seconds))s (demux command issued)")
             demux_seek(self.ptr, seconds)

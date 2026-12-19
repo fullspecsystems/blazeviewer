@@ -1411,6 +1411,10 @@ impl AppCoreHandle {
     fn chapter_count(&self) -> usize {
         self.core.video_chapters().len()
     }
+    fn chapter_menu_label(&self, row: usize) -> String {
+        self.core.chapter_menu_label(row)
+    }
+
     fn chapter_title(&self, row: usize) -> String {
         self.core
             .video_chapters()
@@ -1459,6 +1463,10 @@ impl AppCoreHandle {
     fn set_movie_level(&mut self, level: u8) {
         self.core.now = Instant::now();
         self.core.set_movie_level(level);
+    }
+
+    fn video_controls_session_id(&self) -> u64 {
+        self.core.video_controls_session_id()
     }
 
     fn media_session_id(&self) -> u64 {
@@ -5386,6 +5394,7 @@ mod ffi {
         fn video_showing(&self) -> bool;
         fn set_native_chapters(&mut self, id: u64, input: ChapterInput);
         fn chapter_count(&self) -> usize;
+        fn chapter_menu_label(&self, row: usize) -> String;
         fn chapter_title(&self, row: usize) -> String;
         fn chapter_seconds(&self, row: usize) -> f64;
         fn chapter_index(&self) -> i32;
@@ -5396,6 +5405,7 @@ mod ffi {
         fn movie_level(&self) -> u8;
         fn movie_gain(&self) -> f32;
         fn set_movie_level(&mut self, level: u8);
+        fn video_controls_session_id(&self) -> u64;
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
         fn video_session_duration_secs(&self) -> f64;

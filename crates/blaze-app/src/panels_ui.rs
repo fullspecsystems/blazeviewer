@@ -488,7 +488,7 @@ impl PanelFrame {
                 is_animated,
                 align: core.settings.info_line_align,
                 progress: core.video_progress_row().map(|r| InfoProgress {
-                    session: core.media_session_id(),
+                    session: core.video_controls_session_id(),
                     level: core.movie_level(),
                     multiple: core.source.len() > 1,
                     subtitles: core.subtitles_on(),
