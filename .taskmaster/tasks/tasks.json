@@ -1883,11 +1883,23 @@
         "testStrategy": "Check speech quality, audio and video sync, subtitle timing, chapter jumps, pause, seeking and return to 1× on long and short files. Confirm that changing speed never skips an item.",
         "subtasks": [],
         "updatedAt": "2026-12-19T18:29:01.400Z"
+      },
+      {
+        "id": 202,
+        "title": "Consider a main-feature-only view for Blu-ray folders",
+        "description": "Let viewers who just want the movie hide disc artwork, menu clips and extras from Next, Previous and Thumbnails when opening a recognized disc.",
+        "status": "deferred",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Follow up on #198 after trying discs with many small assets. Decide whether a setting or a per-view toggle is worthwhile. Keep direct file opens and BDMV/STREAM browsing available either way. Leave ordinary folders and discs without a playable main feature alone.",
+        "testStrategy": "Try both the disc root and BDMV with subfolder scanning on and off. Check Space, Previous, thumbnails, explicit file opens and returning to the movie. Verify that hiding extras never leaves a split or ambiguous disc empty.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T21:06:52.015Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T17:52:11.000Z",
+      "lastModified": "2026-12-19T21:06:52.015Z",
       "taskCount": 65,
       "completedCount": 7,
       "tags": [
