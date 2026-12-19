@@ -48,6 +48,10 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac and Linux, seeking in M2TS videos could skip the start of a
+  chapter or land several seconds late. Returning to the beginning could
+  also skip the first frames.
+
 - Dragging through a long movie could leave the picture frozen until you
   stopped moving. Blaze now shows nearby frames during slow seeks and
   refines the picture at your chosen time.

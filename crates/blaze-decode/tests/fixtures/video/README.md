@@ -7,6 +7,16 @@ the box on every supported Windows; codec-extension formats (HEVC/AV1) are exerc
 by the opt-in corpus there. The **FFmpeg tests also use the VP8/VP9/MKV fixtures
 below** — those decoders are built into every FFmpeg, so committing them is safe.
 
+## seek-gop.m2ts (#195)
+
+Twelve seconds of grey at 24 fps with keyframes every five seconds.
+Tests the actual FFmpeg playback loop when a transport seek lands between
+keyframes or beyond the last one. Regenerate in this directory with
+
+~~~sh
+ffmpeg -f lavfi -i color=c=gray:size=160x96:rate=24:duration=12 -c:v libx264 -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -mpegts_m2ts_mode 1 -an seek-gop.m2ts
+~~~
+
 ## longgop.mkv / shortgop.mkv (seek-robustness plan §T3)
 
 320×240 @ 24 fps, 30 s, H.264 + a 440 Hz AAC tone. Identical but for GOP length:

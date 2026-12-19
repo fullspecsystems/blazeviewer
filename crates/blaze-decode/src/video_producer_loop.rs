@@ -98,6 +98,13 @@ pub(crate) trait VideoProducerBackend {
     /// Called only on the non-forward path.
     fn seek(&mut self, target_units: i64) -> Result<(), String>;
 
+    /// Exact seeks normally go straight to the requested timestamp. A
+    /// transport stream may need an earlier start and one bounded retry
+    /// if the first decodable frame overshoots (or there is none).
+    fn seek_starts(&self, target: i64) -> (i64, Option<i64>) {
+        (target, None)
+    }
+
     /// Discard any primed/initial frame not yet delivered. A seek before the first
     /// credit supersedes it — it must never flash after the seek lands. The loop
     /// calls this when a pending seek is taken, on **both** the forward and keyframe
@@ -254,8 +261,13 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
             // Short forward hop → decode forward from here (no keyframe seek/flush,
             // far less run-up). Backward/far → seek to the keyframe ≤ target.
             let forward = backend.can_decode_forward(target_units);
+            let (start, mut retry) = if !forward && preview_window.is_zero() {
+                backend.seek_starts(target_units)
+            } else {
+                (target_units, None)
+            };
             if !forward {
-                if let Err(e) = backend.seek(target_units) {
+                if let Err(e) = backend.seek(start) {
                     fail(e);
                     break 'outer;
                 }
@@ -277,7 +289,26 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
                 if pending.is_some() {
                     continue 'outer;
                 }
-                match backend.decode_raw() {
+                let decoded = backend.decode_raw();
+                if let Some(earlier) = retry.take() {
+                    if matches!(&decoded, Ok(None))
+                        || matches!(&decoded, Ok(Some((ts,_))) if *ts > target_units)
+                    {
+                        drop(decoded);
+                        if !drain_commands(&msgs, &mut credits, &mut pending, false) {
+                            break 'outer;
+                        }
+                        if pending.is_some() {
+                            continue 'outer;
+                        }
+                        if let Err(e) = backend.seek(earlier) {
+                            fail(e);
+                            break 'outer;
+                        }
+                        continue;
+                    }
+                }
+                match decoded {
                     Ok(Some((ts, raw))) => {
                         if ts >= target_units {
                             let pixels = match backend.convert(raw) {

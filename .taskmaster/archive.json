@@ -4300,6 +4300,18 @@
         "details": "Reproduced a 2–3% brightness shortfall on exact PQ posters. Corrected limited-range YUV to RGBA64 normalization in the FFmpeg HDR LUT. Mac and Linux ARM64 pass the exact PQ/HLG checks for posters and planar playback. Replaced the four older RGB-derived video cards with exact codes. See export-plan.md Handoff.",
         "subtasks": [],
         "updatedAt": "2026-12-19T06:13:24.705Z"
+      },
+      {
+        "id": 195,
+        "title": "Improve seek accuracy in unindexed transport streams",
+        "description": "An M2TS file can land at the next decodable keyframe several seconds past the requested time. The clock now follows that actual frame, but the user still skips part of the movie.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "The FFmpeg player uses a short lead for precise MPEG-TS seeks with a single bounded retry for longer GOPs. Live drag previews and indexed files retain the existing seek strategy. Verified on Mac over SMB, with a 45 s audio exercise and on Mac and Linux with seek-gop.m2ts. See .taskmaster/plans/133-network-video-readahead.md.",
+        "testStrategy": "Assert the first video frame is within one frame of a target between keyframes, also on backward and paused seeks. Verify that audio acknowledges the landing and no extra preroll is incurred on indexed MKVs.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T20:42:42.064Z"
       }
     ]
   }

@@ -126,6 +126,7 @@ enum InitialState {
 struct Reader {
     input: FfInput<'static>,
     facts: VideoFacts,
+    transport_stream: bool,
     decoder: ff::decoder::Video,
     conv: FrameConverter,
     /// HDR tone-map peak (scene-linear scRGB) from container metadata, resolved
@@ -248,6 +249,7 @@ impl Reader {
             super::color::resolve_hdr_peak(cll, mastering)
         };
         let mut reader = Reader {
+            transport_stream: opened.ctx().format().name() == "mpegts",
             input: opened,
             facts,
             decoder,
@@ -539,6 +541,20 @@ impl VideoProducerBackend for Reader {
             && !self.eof_sent
             && target_units > self.last_ts
             && target_units - self.last_ts <= self.forward_decode_max_units()
+    }
+
+    fn seek_starts(&self, target: i64) -> (i64, Option<i64>) {
+        if !self.transport_stream {
+            return (target, None);
+        }
+        // TS seeks locate packets by decode time, not the preceding keyframe.
+        // Include a little lead even at zero for B-frame reordering. Retry
+        // once for longer GOPs only when the first decoded frame was late.
+        let pts = |ms| self.facts.duration_to_pts(Duration::from_millis(ms));
+        let floor = self.target_units(Duration::ZERO).saturating_sub(pts(250));
+        let start = target.saturating_sub(pts(1250)).max(floor);
+        let retry = target.saturating_sub(pts(5250)).max(floor);
+        (start, (retry < start).then_some(retry))
     }
 
     fn seek(&mut self, target_units: i64) -> Result<(), String> {
@@ -924,6 +940,43 @@ mod tests {
     /// In-place seek: the landing frame carries the new generation with
     /// pts ≥ the target; a superseding SeekTo means the older landing never
     /// publishes.
+    // A transport seek can land between keyframes or beyond the last
+    // keyframe. Exercise the real credit loop with no intervening playback.
+    #[test]
+    fn m2ts_chapter_jumps_land_within_a_frame_including_back_to_zero() {
+        let (msgs, events) = spawn(fixture("seek-gop.m2ts"));
+        let receive = || events.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(receive(), VideoProducerEvent::Opened { .. }));
+        msgs.send(VideoProducerMsg::Credit).unwrap();
+        assert!(matches!(receive(), VideoProducerEvent::Frame(_)));
+        for (i, ms) in [5850, 0, 10900, 5000, 100, 9500, 11400, 0]
+            .into_iter()
+            .enumerate()
+        {
+            let target = Duration::from_millis(ms);
+            let generation = SeekGeneration(i as u64 + 1);
+            msgs.send(VideoProducerMsg::SeekTo {
+                target,
+                generation,
+                preview_window: Duration::ZERO,
+            })
+            .unwrap();
+            msgs.send(VideoProducerMsg::Credit).unwrap();
+            match receive() {
+                VideoProducerEvent::Frame(f) => {
+                    assert_eq!(f.seek_generation, generation);
+                    assert!(
+                        f.pts.abs_diff(target) <= Duration::from_millis(42),
+                        "target {target:?}, landed {:?}",
+                        f.pts
+                    );
+                }
+                other => panic!("expected frame for {target:?}, got {other:?}"),
+            }
+        }
+        let _ = msgs.send(VideoProducerMsg::Stop);
+    }
+
     #[test]
     fn seek_lands_at_the_target_with_the_new_generation() {
         let (msgs, events) = spawn(fixture("black_then_color.mp4"));

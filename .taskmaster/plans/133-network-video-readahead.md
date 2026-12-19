@@ -352,3 +352,24 @@ delivered three previous completions after the counters had been reset.
   landed; releasing the claim with this commit.
 - **Revert levers:** `PB_READAHEAD_MB=0` disables the ring at runtime; discard is
   one helper call per open site (comment marks each).
+
+### Rowan · 2026-12-19 · #195 · Transport stream chapter seeks
+
+For precise MPEG-TS seeks, move the demuxer back 1.25 s and decode
+forward to the original target. Even at zero, allow 250 ms before the
+first presentation timestamp for reordered pictures. If the first frame
+has already passed the target or the decoder hits EOF, retry once with
+a 5.25 s lead. The credit loop still checks for newer commands before
+retrying and between frames. Live previews, short forward hops, other
+formats and Media Foundation retain their previous paths.
+
+- The 24 fps M2TS fixture has a keyframe every 5 s. A request for 5.85 s
+  used to land at 10 s. All eight jumps now land within one frame in
+  the Mac and Linux producer tests. The 45 s Mac exercise with silent
+  AC-3 also acknowledged the landing and kept reporting A/V pairs.
+- On the 1080p SMB disc, starting at chapter 3 went from 1035.159 s
+  to 1034.324 s for a 1034.325 s mark. Seeking back to zero went from
+  834 ms to 0 ms. In one Mac debug run, the five chapter seeks took
+  166, 265, 161, 98 and 4 ms in order. Starting chapter 3 from the
+  poster took 186 ms in the producer. These are individual measurements.
+  Very long GOPs can still exceed the retry window.

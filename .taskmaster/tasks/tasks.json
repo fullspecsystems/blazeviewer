@@ -1813,18 +1813,6 @@
         "subtasks": []
       },
       {
-        "id": 195,
-        "title": "Improve seek accuracy in unindexed transport streams",
-        "description": "An M2TS file can land at the next decodable keyframe several seconds past the requested time. The clock now follows that actual frame, but the user still skips part of the movie.",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [],
-        "details": "Reproduced with a 45 s 24 fps H.264 test stream, keyframes every 120 frames, no scene cuts, AC-3 silence and -mpegts_m2ts_mode 1. With the movie lab exercise sequence the final seek requests 5.85 s but lands around 10 s. Check a bounded earlier seek only when needed and preserve cancellation of superseded seeks. Measure first-frame latency on SMB before choosing a fallback. See .taskmaster/plans/133-network-video-readahead.md.",
-        "testStrategy": "Assert the first video frame is within one frame of a target between keyframes, also on backward and paused seeks. Verify that audio acknowledges the landing and no extra preroll is incurred on indexed MKVs.",
-        "subtasks": [],
-        "updatedAt": "2026-12-19T12:43:00.494Z"
-      },
-      {
         "id": 196,
         "title": "Reduce long-GOP MKV seek latency over SMB",
         "description": "A 1080p H.264 MKV took up to two seconds to show the selected frame on a long seek. Demuxing finished in 0–3 ms on the repeat. The decoder discarded 191–198 frames before reaching the target.",
