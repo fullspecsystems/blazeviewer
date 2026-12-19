@@ -1,6 +1,7 @@
 //! The presenter owns one image. The reader can run roughly one second
 //! ahead (also in silence), then parks on a bounded channel. Dropping the
 //! receiver wakes a blocked send and cancellation interrupts FFmpeg I/O.
+use super::MovieBar;
 use crate::subtitle::Rect;
 use blaze_decode::{video::VideoInput, PictureEvent};
 use blaze_hud::subtitle::SubtitleBitmap;
@@ -98,16 +99,8 @@ impl Pictures {
         self.restart.is_some() || (self.reader.is_some() && self.next.is_none())
     }
 
-    pub fn update(
-        &mut self,
-        t: Duration,
-        video: Rect,
-        scale: f32,
-        bitmap: &mut Option<SubtitleBitmap>,
-        rect: &mut Option<Rect>,
-    ) -> bool {
+    pub fn update(&mut self, t: Duration, bitmap: &mut Option<SubtitleBitmap>) -> bool {
         let ms = t.as_millis() as u64;
-        let old = *rect;
         let mut changed = false;
         // A paused frame's PTS and the clock on resume can differ by
         // a frame. A backward correction within this display interval
@@ -167,13 +160,181 @@ impl Pictures {
                 }
             }
         }
+        changed
+    }
+
+    /// Always start from the authored bounds, including while paused. Resizing
+    /// or revealing the controls needs neither a seek nor a resampled bitmap.
+    pub fn placement(
+        &self,
+        video: Rect,
+        viewport_h: f32,
+        scale: f32,
+        bar: Option<MovieBar>,
+        picture_scale: f32,
+    ) -> Option<Rect> {
+        let r = self.normalized?;
         let scale = scale.max(0.01);
-        *rect = self.normalized.map(|r| Rect {
+        let mut rect = Rect {
             x: (video.x + video.w * r.x) / scale,
             y: (video.y + video.h * r.y) / scale,
             w: video.w * r.w / scale,
             h: video.h * r.h / scale,
-        });
-        changed || old != *rect
+        };
+        // One image can combine signs and dialogue. Keep such artwork
+        // centred in its own bounds. Only lower captions follow the bar.
+        let lower = r.y >= 0.5;
+        rect.x += rect.w * (1.0 - picture_scale) * 0.5;
+        rect.y += rect.h * (1.0 - picture_scale) * if lower { 1.0 } else { 0.5 };
+        rect.w *= picture_scale;
+        rect.h *= picture_scale;
+
+        if let Some(bar) = bar {
+            let height = viewport_h / scale;
+            let limit = height - bar.inset;
+            if lower
+                && rect.y < height
+                && rect.x < bar.right
+                && rect.x + rect.w > bar.left
+                && rect.bottom() > limit
+            {
+                rect.y = (limit - rect.h).max(0.0);
+            }
+        }
+        Some(rect)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::subtitle_engine::SubtitleEngine;
+
+    fn paused(normalized: Rect) -> SubtitleEngine {
+        let spec = Spec {
+            deck_gen: 1,
+            stream: 9,
+            forced_only: false,
+            opacity: 255,
+        };
+        let mut pictures = Pictures::new(VideoInput::Path("test.m2ts".into()), spec);
+        pictures.restart = None;
+        pictures.normalized = Some(normalized);
+        let mut engine = SubtitleEngine::default();
+        engine.force_showing_for_test();
+        engine.pictures = Some(pictures);
+        engine
+    }
+
+    const VIDEO: Rect = Rect {
+        x: 0.,
+        y: 60.,
+        w: 1280.,
+        h: 720.,
+    };
+    const BAR: MovieBar = MovieBar {
+        left: 80.,
+        right: 560.,
+        inset: 104.,
+    };
+    const DIALOGUE: Rect = Rect {
+        x: 0.125,
+        y: 0.8125,
+        w: 0.75,
+        h: 0.125,
+    };
+
+    #[test]
+    fn pgs_lifts_only_while_controls_cover_the_bottom_caption() {
+        let mut e = paused(DIALOGUE);
+        let tick =
+            |e: &mut SubtitleEngine, bar| e.update(Duration::ZERO, (1280., 840.), VIDEO, bar, 2.);
+        tick(&mut e, None);
+        let authored = e.rect().unwrap();
+        let pixels = e.bitmap().unwrap().rgba.as_ptr();
+        assert_eq!(authored.bottom(), 367.5);
+        assert!(tick(&mut e, Some(BAR)));
+        let raised = e.rect().unwrap();
+        assert_eq!(raised.bottom(), 420. - BAR.inset);
+        assert_eq!(
+            (raised.x, raised.w, raised.h),
+            (authored.x, authored.w, authored.h)
+        );
+        assert!(!tick(&mut e, Some(BAR)), "stable while paused");
+        assert!(tick(&mut e, None));
+        assert_eq!(e.rect(), Some(authored));
+        assert_eq!(pixels, e.bitmap().unwrap().rgba.as_ptr());
+        assert!(!e.working());
+    }
+
+    #[test]
+    fn pgs_scales_the_destination_before_checking_for_overlap() {
+        let mut e = paused(DIALOGUE);
+        let tick =
+            |e: &mut SubtitleEngine, bar| e.update(Duration::ZERO, (1280., 840.), VIDEO, bar, 2.);
+        tick(&mut e, None);
+        let pixels = e.bitmap().unwrap().rgba.as_ptr();
+        e.style.picture_scale = 0.75;
+        let side = MovieBar {
+            left: 0.,
+            right: 130.,
+            ..BAR
+        };
+        assert!(tick(&mut e, Some(side)));
+        let smaller = Rect {
+            x: 140.,
+            y: 333.75,
+            w: 360.,
+            h: 33.75,
+        };
+        assert_eq!(e.rect(), Some(smaller));
+        assert!(!tick(&mut e, None));
+        assert!(tick(&mut e, Some(BAR)));
+        assert_eq!(e.rect().unwrap().bottom(), 420. - BAR.inset);
+        assert!(!tick(&mut e, Some(BAR)));
+        assert!(tick(&mut e, None));
+        assert_eq!(e.rect(), Some(smaller));
+        assert_eq!(pixels, e.bitmap().unwrap().rgba.as_ptr());
+        assert!(!e.working());
+    }
+
+    #[test]
+    fn pgs_preserves_uncovered_artwork_and_mixed_signs() {
+        for (cue, bar, viewport) in [
+            (
+                DIALOGUE,
+                MovieBar {
+                    left: 560.,
+                    right: 630.,
+                    ..BAR
+                },
+                (1280., 840.),
+            ),
+            (DIALOGUE, BAR, (1280., 1100.)), // enough letterbox space
+            (
+                Rect {
+                    y: 0.05,
+                    ..DIALOGUE
+                },
+                BAR,
+                (1280., 840.),
+            ), // top sign
+            (
+                Rect {
+                    y: 0.05,
+                    h: 0.9,
+                    ..DIALOGUE
+                },
+                BAR,
+                (1280., 840.),
+            ), // sign and dialogue
+            (DIALOGUE, BAR, (1280., 600.)),  // below a zoomed viewport
+        ] {
+            let mut e = paused(cue);
+            e.update(Duration::ZERO, viewport, VIDEO, None, 2.);
+            let authored = e.rect();
+            assert!(!e.update(Duration::ZERO, viewport, VIDEO, Some(bar), 2.));
+            assert_eq!(e.rect(), authored);
+        }
     }
 }

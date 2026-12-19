@@ -3631,6 +3631,10 @@ fn subtitle_max_size_pct() -> f32 {
     blaze_app_core::subtitle::MAX_SIZE_PCT
 }
 
+fn subtitle_min_picture_scale() -> f32 {
+    blaze_app_core::subtitle::MIN_PICTURE_SCALE
+}
+
 fn subtitle_max_shadow_blur_px() -> f32 {
     blaze_app_core::subtitle::ratio_to_px(blaze_app_core::subtitle::MAX_SHADOW_BLUR_RATIO)
 }
@@ -3660,6 +3664,7 @@ fn subtitle_style_to_form(s: &blaze_app_core::subtitle::SubtitleStyle) -> ffi::S
         // The FFI cannot carry Option<String>; "" is the system font.
         font_family: s.font_family.clone().unwrap_or_default(),
         size_pct: s.size_pct,
+        picture_scale: s.picture_scale,
         color_r: s.color[0],
         color_g: s.color[1],
         color_b: s.color[2],
@@ -3705,6 +3710,7 @@ fn fold_subtitle_style_form(
         // the read side, so a stray whitespace name can't reach the shaper either.
         font_family: Some(f.font_family.clone()).filter(|s| !s.trim().is_empty()),
         size_pct: f.size_pct,
+        picture_scale: f.picture_scale,
         // The text's own alpha has no control and is preserved: the pane's Opacity is the
         // master below.
         color: [f.color_r, f.color_g, f.color_b, base.color[3]],
@@ -5199,6 +5205,7 @@ mod ffi {
         font_family: String,
         // % of viewport height, as a fraction. The ONE size that is viewport-relative.
         size_pct: f32,
+        picture_scale: f32,
         color_r: u8,
         color_g: u8,
         color_b: u8,
@@ -5766,6 +5773,7 @@ mod ffi {
         // control can never offer a value the clamp quietly takes back. A slider that
         // snaps when you let go is worse than one that never went there.
         fn subtitle_max_size_pct() -> f32;
+        fn subtitle_min_picture_scale() -> f32;
         fn subtitle_max_shadow_blur_px() -> f32;
         fn subtitle_max_shadow_offset_px() -> f32;
         fn subtitle_max_line_spacing() -> f32;
@@ -7134,6 +7142,7 @@ mod tests {
         let want = blaze_app_core::subtitle::SubtitleStyle {
             font_family: Some("Verdana".into()),
             size_pct: 0.061,
+            picture_scale: 0.72,
             color: [255, 240, 10, 220],
             outline_ratio: 0.04,
             outline_color: [10, 20, 30, 250],
@@ -7153,6 +7162,15 @@ mod tests {
         };
         let got = fold_subtitle_style_form(&want, &subtitle_style_to_form(&want));
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn picture_slider_matches_the_config_bounds() {
+        let mut form = subtitle_style_defaults();
+        assert_eq!(form.picture_scale, 1.0);
+        form.picture_scale = 0.0;
+        let clamped = fold_subtitle_style_form(&Default::default(), &form).clamped();
+        assert_eq!(clamped.picture_scale, subtitle_min_picture_scale());
     }
 
     /// The master opacity crosses the form; the text colour's own alpha does not (it has
@@ -7188,7 +7206,9 @@ mod tests {
         };
         let mut form = subtitle_style_to_form(&tuned);
         form.size_pct = 0.09; // the user drags the size slider
+        form.picture_scale = 0.65;
         let got = fold_subtitle_style_form(&tuned, &form);
+        assert_eq!(got.picture_scale, 0.65);
         assert_eq!(got.size_pct, 0.09, "the edit lands");
         assert_eq!(
             got.background_radius_ratio, 0.44,

@@ -463,7 +463,7 @@ impl SubtitleEngine {
         }
     }
 
-    /// Rebuild the overlay for playback position `t`. Returns true if the bitmap changed.
+    /// Rebuild the overlay for playback position `t`. Returns true if the bitmap or its placement changed.
     ///
     /// `viewport` and `video` are **physical px**; `scale` converts the placement to the
     /// logical points a UI toolkit wants.
@@ -478,7 +478,10 @@ impl SubtitleEngine {
         let before = self.gen;
         #[cfg(feature = "ffprobe")]
         if let Some(pictures) = self.pictures.as_mut() {
-            if pictures.update(t, video, scale, &mut self.bitmap, &mut self.rect) {
+            let changed = pictures.update(t, &mut self.bitmap);
+            let rect = pictures.placement(video, viewport.1, scale, bar, self.style.picture_scale);
+            if changed || self.rect != rect {
+                self.rect = rect;
                 self.gen = self.gen.wrapping_add(1).max(1);
             }
             return self.gen != before;

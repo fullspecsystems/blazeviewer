@@ -2788,11 +2788,10 @@ fn subtitles_tab(
             "How automatic subtitles work ↗",
             blaze_app_core::documentation::SUBTITLES,
         );
-        ui.weak("PGS subtitles are pictures. You can adjust their opacity. The font and outline are part of the image.");
     });
     ui.add_space(pbui::SECTION_GAP);
 
-    pbui::group_card(ui, p, Some("Text"), |ui| {
+    pbui::group_card(ui, p, Some("Appearance"), |ui| {
         pbui::card_row(ui, p, None, "Font", Some("System uses the OS sans"), |ui| {
             // The stored value is a font *name*, so growing this shortlist into a full
             // picker later never invalidates a saved setting.
@@ -2820,7 +2819,7 @@ fn subtitles_tab(
             ui,
             p,
             None,
-            "Size",
+            "Text size",
             Some("Percent of screen height"),
             |ui| {
                 let mut v = d.subtitle.size_pct * 100.0;
@@ -2828,6 +2827,28 @@ fn subtitles_tab(
                     .changed()
                 {
                     d.subtitle.size_pct = v / 100.0;
+                }
+            },
+        );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Picture size",
+            Some("Percent of the original Blu-ray (PGS) subtitle size"),
+            |ui| {
+                let mut v = d.subtitle.picture_scale * 100.0;
+                if pbui::slider_stepped(
+                    ui,
+                    &mut v,
+                    sub::MIN_PICTURE_SCALE * 100.0..=100.0,
+                    1.0,
+                    0,
+                    "%",
+                )
+                .changed()
+                {
+                    d.subtitle.picture_scale = v / 100.0;
                 }
             },
         );

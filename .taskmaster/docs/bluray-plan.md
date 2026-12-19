@@ -208,21 +208,23 @@ should still qualify. Check that no disc code runs in either case.
 PGS stores artwork. A caption may be a line of dialogue at the bottom, a
 translation next to a sign, or several objects at once. On a large display
 it can look softer than Blaze's text at native resolution. Preserve the
-authored colour, transparency, outline and position first. Let the user
-see the difference before adding controls.
+authored colour, transparency, outline and position at the default size.
 
 | Situation | Proposed behaviour |
 | --- | --- |
 | Only an English PGS track | Offer **English · PGS** in the normal picker. `C` works as usual. |
 | Equivalent text and PGS | Honour the user's choice, language, accessibility preferences and authored default. Prefer styled text for a genuine tie. |
 | Dialogue disabled | Respect the existing forced-sign preference and audio language. Never stack a duplicate forced track over dialogue. |
-| A picture track is selected | Explain “These subtitles are pictures. Their font and outline are part of the image.” Keep all text style preferences intact. |
+| A picture track is selected | Apply Picture size and shared Opacity. Keep all text style preferences intact. |
 
-Use the original position by default, including signs near the top. Apply
-overall opacity. Defer a separate vertical adjustment until we have seen
-real samples. Automatically shifting the artwork into the letterbox can
-detach translations from objects. Keep [text placement](90-presenter-and-style-contract.md)
-unchanged. No OCR, AI, VobSub, DVB or standalone SUP in the first pass.
+Picture size scales the destination to 50–100% of the authored dimensions
+(default 100%). A picture entirely in the lower half keeps its bottom centre
+and moves up just enough to clear visible playback controls on overlap.
+Recompute from the original placement when the controls hide. Upper signs
+and combined sign/dialogue pictures scale around their own centre and do
+not move with the bar. This keeps translations near the objects they label.
+Keep [text placement](90-presenter-and-style-contract.md) unchanged.
+No OCR, AI, VobSub, DVB or standalone SUP in the first pass.
 
 ### Implementation
 
@@ -323,6 +325,9 @@ for the behaviours actually verified on each platform.
   and 0 width for a clear. `BLAZE_PGS_CLEAR` gives the expected playback
   time in seconds for a live clear after the last step. Set
   `BLAZE_PGS_RESIZE=1` for a paused 1040 / 1920 / 3840 pixel check.
+  With a low caption as the first step, set `BLAZE_PGS_CONTROLS=1`
+  to check bar visibility, position recovery and 75% size. Use a scratch
+  profile as for other Movie Lab runs.
 - The MKV fixture and shared engine tests passed on Apple silicon, Linux
   ARM64 and Windows ARM64 with the existing trimmed Windows libraries.
   Still check actual Windows x64 playback and SDR/HDR appearance. Test

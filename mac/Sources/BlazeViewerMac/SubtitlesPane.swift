@@ -12,8 +12,9 @@ import SwiftUI
 ///
 /// ## What each control is measured in, and why
 ///
-/// - **Size** and **Vertical** are % of the *viewport*, never points — a subtitle sized in
+/// - **Text size** and **Vertical** are % of the *viewport*, never points — a subtitle sized in
 ///   points reads differently on a 1× ultrawide and a 2× Studio.
+/// - **Picture size** scales a PGS image relative to its authored dimensions.
 /// - **Outline**, **Blur**, and the shadow **offsets** are px on the `REFERENCE_FONT_PX`
 ///   scale: stored as a fraction of the real text size (so they hold their proportions as
 ///   you resize, instead of every size change demanding a re-tune of everything else) and
@@ -67,13 +68,9 @@ struct SubtitlesPane: View {
                     }
                     GuideLink(title: "How automatic subtitles work", destination: Documentation.subtitles)
                 }
-                Text("PGS subtitles are pictures. You can adjust their opacity. The font and outline are part of the image.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Text") {
+            Section("Appearance") {
                 Picker("Font", selection: $draft.fontFamily) {
                     // "" is the system font — the FFI cannot carry an Option<String>, so
                     // empty means "no choice", exactly as an absent config key does.
@@ -81,7 +78,9 @@ struct SubtitlesPane: View {
                     Divider()
                     ForEach(fontChoices, id: \.self) { Text($0).tag($0) }
                 }
-                slider("Size", pct($draft.sizePct), 1...maxSizePct, "%.1f%%")
+                slider("Text size", pct($draft.sizePct), 1...maxSizePct, "%.1f%%")
+                slider("Picture size", pct($draft.pictureScale), minPicturePct...100, "%.0f%%", step: 1)
+                    .help("Scale Blu-ray (PGS) subtitles. At 100% they appear at their original size.")
                 // The MASTER opacity: the whole subtitle, faded as one object. Fading
                 // just the glyphs would make them translucent onto their own outline,
                 // which shows through and defeats the point (owner, 2026-07-15).
@@ -166,6 +165,7 @@ struct SubtitlesPane: View {
     // so a control can never offer a value the clamp quietly takes back. A slider that
     // snaps when you let go is worse than one that never went there.
     private var maxSizePct: Double { Double(subtitle_max_size_pct()) * 100 }
+    private var minPicturePct: Double { Double(subtitle_min_picture_scale()) * 100 }
     private var maxBlurPx: Double { Double(subtitle_max_shadow_blur_px()) }
     private var maxOffsetPx: Double { Double(subtitle_max_shadow_offset_px()) }
     private var maxLineSpacing: Double { Double(subtitle_max_line_spacing()) }
@@ -296,6 +296,7 @@ private struct SubtitlePreview: View {
 struct SubtitleStyleDraft: Equatable {
     var fontFamily = ""
     var sizePct: Double = 0
+    var pictureScale: Double = 1
     var color = Color.white
     var opacity: Double = 100
     var outlinePx: Double = 0
@@ -329,6 +330,7 @@ struct SubtitleStyleDraft: Equatable {
     init(form f: SubtitleStyleFfi) {
         fontFamily = f.font_family.toString()
         sizePct = Double(f.size_pct)
+        pictureScale = Double(f.picture_scale)
         color = Color(.sRGB, red: Double(f.color_r) / 255, green: Double(f.color_g) / 255,
             blue: Double(f.color_b) / 255, opacity: 1)
         opacity = Double(f.opacity) * 100
@@ -355,6 +357,7 @@ struct SubtitleStyleDraft: Equatable {
         return SubtitleStyleFfi(
             font_family: RustString(fontFamily),
             size_pct: Float(sizePct),
+            picture_scale: Float(pictureScale),
             color_r: c.0, color_g: c.1, color_b: c.2,
             opacity: Float(opacity / 100),
             outline_px: Float(outlinePx),

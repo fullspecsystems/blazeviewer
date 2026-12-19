@@ -13,17 +13,22 @@ the published manual. Use the Git history of this file for earlier releases.
   dialogue or Shift+C to cycle tracks. Two otherwise identical rows read
   **English · PGS 1** and **English · PGS 2**. A number alone tells you
   nothing about SDH or forced translations.
-- PGS stores pictures. Lettering, outlines, colors and placement come
-  from the movie. The artwork scales with the video. Overall opacity works.
-  Font and other text preferences still apply when returning to a text
-  track. Prefer an equivalent text track for automatic selection when
-  language, accessibility flags and default status match.
+- **Settings → Subtitles → Appearance** has **Text size** and **Picture
+  size**. Text size uses a percentage of window height. Picture size scales
+  PGS artwork from 50% to 100% of its original dimensions on the video.
+  It defaults to 100%. Opacity applies to both. The font, outlines and
+  colors in PGS come from the movie. The settings preview shows text.
+- Lower captions move just above the playback controls when necessary
+  and return when the controls hide. A sign near the top, even one
+  combined with dialogue in the same picture, stays in place.
+- Prefer an equivalent text track for automatic selection when language,
+  accessibility flags and default status match.
 - With dialogue off, **Always show forced subtitles** follows the audio
   language. An explicitly forced track takes precedence. Otherwise Blaze
   can show individual forced objects in a matching PGS track. Disc language
   labels come from the clip information when the folder was opened as a
   main feature. A loose M2TS can lack labels.
-- Leave OCR, independent picture sizing, DVD/VobSub and standalone SUP
+- Leave OCR, DVD/VobSub and standalone SUP
   files out of the current guide. The planned comparison mode is for a
   later prototype.
 

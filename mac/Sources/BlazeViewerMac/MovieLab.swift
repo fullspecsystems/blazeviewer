@@ -124,6 +124,39 @@ extension CoreModel {
                     if seconds >= 0 { seek(seconds) }
                     await wait(0.35)
                     if !(await expect(width)) { passed = false; break }
+                    if index == 0, env["BLAZE_PGS_CONTROLS"] == "1" {
+                        // Start on a low caption in a short window. Clear transient
+                        // reveals first so we can exercise the persistent bar twice.
+                        menuAction("info")
+                        await wait(0.4)
+                        if videoControlsVisible {
+                            menuAction("info")
+                            await wait(0.4)
+                        }
+                        let authored = subtitleRect
+                        menuAction("info")
+                        await wait(0.4)
+                        let raised = subtitleRect
+                        let lifted = videoControlsVisible && raised.minY < authored.minY &&
+                            raised.size == authored.size && raised.minX == authored.minX
+                        menuAction("info")
+                        await wait(0.4)
+                        let restored = !videoControlsVisible && subtitleRect == authored
+                        let original = SubtitleStyleDraft(form: subtitleStyleForm())
+                        var draft = original
+                        draft.pictureScale = 0.75
+                        subtitleStyleEdited(draft.toForm())
+                        await wait(0.4)
+                        let scaled = subtitleImage?.width == width &&
+                            abs(subtitleRect.width - authored.width * 0.75) < 0.5 &&
+                            abs(subtitleRect.height - authored.height * 0.75) < 0.5 &&
+                            abs(subtitleRect.midX - authored.midX) < 0.5 &&
+                            abs(subtitleRect.maxY - authored.maxY) < 0.5
+                        subtitleStyleEdited(original.toForm())
+                        await wait(0.4)
+                        event("disc-pgs lifted=\(lifted) restored=\(restored) scaled=\(scaled)")
+                        passed = passed && lifted && restored && scaled && subtitleRect == authored
+                    }
                     if index == 0, let win = hostWindow, env["BLAZE_PGS_RESIZE"] == "1" {
                         // 520 pt minimum on a Retina display.
                         for px in [1040, 1920, 3840, 1282] {

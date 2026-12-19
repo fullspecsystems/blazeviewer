@@ -560,6 +560,8 @@ pub struct SubtitleStyle {
     pub font_family: Option<String>,
     /// % of viewport height.
     pub size_pct: f32,
+    /// Fraction of the authored picture dimensions, independent of text size.
+    pub picture_scale: f32,
     /// RGBA — the alpha is the opacity the pane's slider drives.
     pub color: [u8; 4],
     /// Outline thickness as a **fraction of the font size**; 0 = off.
@@ -613,6 +615,7 @@ impl Default for SubtitleStyle {
             // 4% of a 1080p height ≈ 43 px. Owner-tuned against the live preview
             // (2026-07-15); the earlier 4.4% read as "slightly large".
             size_pct: 0.04,
+            picture_scale: 1.0,
             color: [255, 255, 255, 255],
             // 2 px on the reference scale — owner-tuned. Written as the division so it
             // stays tied to the number they actually chose rather than to a ratio nobody
@@ -648,6 +651,7 @@ impl Default for SubtitleStyle {
 
 /// 17% of viewport height. Past this a line fits about two words (owner, 2026-07-15).
 pub const MAX_SIZE_PCT: f32 = 0.17;
+pub const MIN_PICTURE_SCALE: f32 = 0.5;
 
 /// The font size every decoration's **px** readout is calibrated against: a **fixed
 /// reference** of 47.5 px, which is a 4.4%-of-1080p subtitle.
@@ -751,6 +755,7 @@ impl SubtitleStyle {
         let d = SubtitleStyle::default();
         for (v, dv) in [
             (&mut self.size_pct, d.size_pct),
+            (&mut self.picture_scale, d.picture_scale),
             (&mut self.outline_ratio, d.outline_ratio),
             (&mut self.background_radius_ratio, d.background_radius_ratio),
             (&mut self.background_pad_ratio, d.background_pad_ratio),
@@ -779,6 +784,7 @@ impl SubtitleStyle {
         // bigger than that is comically massive"). The old 25% ceiling was reachable only
         // by a hand-edited config and was never a size anyone wanted.
         self.size_pct = self.size_pct.clamp(0.01, MAX_SIZE_PCT);
+        self.picture_scale = self.picture_scale.clamp(MIN_PICTURE_SCALE, 1.0);
         // ~4.7 px on default-size text: past this an outline stops reading as an outline
         // and starts eating the letterforms.
         self.outline_ratio = self.outline_ratio.clamp(0.0, MAX_OUTLINE_RATIO);
@@ -1514,6 +1520,7 @@ mod tests {
         let want = SubtitleStyle {
             font_family: Some("Verdana".into()),
             size_pct: 0.06,
+            picture_scale: 0.72,
             color: [255, 240, 0, 220],
             shadow: Some(Shadow {
                 dx_ratio: 0.003,
@@ -1537,8 +1544,20 @@ mod tests {
     fn a_partial_table_fills_the_gaps_from_default() {
         let got: SubtitleStyle = toml::from_str("size_pct = 0.08").expect("partial parses");
         assert_eq!(got.size_pct, 0.08);
+        assert_eq!(got.picture_scale, 1.0);
         assert_eq!(got.outline_ratio, SubtitleStyle::default().outline_ratio);
         assert_eq!(got.line_spacing, SubtitleStyle::default().line_spacing);
+    }
+
+    #[test]
+    fn pgs_picture_scale_is_bounded_even_in_hand_edited_settings() {
+        for (picture_scale, want) in [(0., 0.5), (0.7, 0.7), (4., 1.), (f32::NAN, 1.)] {
+            let style = SubtitleStyle {
+                picture_scale,
+                ..Default::default()
+            };
+            assert_eq!(style.clamped().picture_scale, want);
+        }
     }
 
     /// Same rule one level down: a shadow table naming only its blur is a shadow.
