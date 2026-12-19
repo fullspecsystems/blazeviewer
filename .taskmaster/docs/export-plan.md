@@ -1313,6 +1313,82 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-18 (evening) · #146 Windows video: MKV, GPU decode, exact test clips
+
+The owner asked for 10-bit fixtures and for GPU-decoded HDR playback with tests. GPU HDR10
+works, but real files (the owner's local HDR set: HDR10 and HLG HEVC in MKV and MP4, HDR10
+AV1 MKV, SDR HEVC MKV, YouTube 4K60 HEVC and VP9 MKVs) showed bigger Media Foundation
+problems. All fixed in `mf_hw.rs`, `mf_video.rs`, `mf_poster.rs`, `mf_video_producer.rs`
+and the new `vui.rs`, except the last two follow-ups below.
+
+- **Every MKV played at half its frame rate** (also SDR, also 0.8.0). MF's Matroska
+  source reports half the real rate (15.000015 fps for 30), the reader copies it to the
+  output type, and with advanced video processing the processor resamples to it: 15 of
+  30 frames, 67 ms apart. A 0/1 output rate fixes counts but the processor rejects it as
+  soon as it scales. Fixed with `MF_XVP_DISABLE_FRC` on the chain's transforms after each
+  negotiation (`mf_poster::keep_source_timing`): every frame on its own timestamp, MKV and
+  MP4, scaled and rotated. That is also right for variable-rate phone video, which the
+  processor used to re-time.
+- **HDR MKVs played as SDR.** MF's Matroska source reports colour only from the `Colour`
+  element; most HDR MKVs carry it only in the HEVC VUI. The YouTube MKVs had transfer and
+  primaries but no matrix, so BT.709 was used. `vui.rs` parses the HEVC and H.264 SPS from
+  `MF_MT_MPEG_SEQUENCE_HEADER` (bounded, `None` on anything malformed, fuzz target `vui`) and
+  fills each tag MF leaves out, in both `native_color`s. The SPS bit depth now decides
+  `eight_bit`. BT.2020 primaries with no matrix anywhere default to the BT.2020 matrix (VP9
+  and AV1 have no SPS). Tests: x265/x264 parameter sets checked against ffprobe, synthetic
+  SPSs through every optional field, truncations, out-of-range counts.
+- **Software HDR scaled to the window was green.** MF's CPU video processor returns P010
+  and NV12 with an all-zero chroma plane when it scales (8-bit also moves luma). GPU
+  scaling is fine. Software HDR now decodes at its native size and the renderer scales.
+  Rotation needs a processor, so rotated HDR (portrait iPhone HLG) goes to the GPU by policy.
+- **Every planar session proves its first frame** (`prove`) before it is chosen, and the
+  first read serves it. A GPU decoder that refuses the stream (NVDEC fails HEVC under 144
+  rows with E_OUTOFMEMORY, after a successful open), a GPU surface in another format, or an
+  empty chroma plane falls through to the next option: GPU, software planar, RGB32. Before,
+  a refusal ended playback.
+- **GPU AV1 at 10 bits showed gray stripes.** With no processor in the chain the reader
+  hands over the decoder's own P010 surface (padded to 1088 rows at 1080p) for an NV12
+  request. Every negotiation now names an output size (Fill and 1:1 used to name none), and
+  `check_surface_format` reads the D3D11 texture format. A 10-bit SDR stream the GPU won't
+  give as NV12 asks for P010 on the GPU (4K AV1 decodes at native size with no processor).
+- **Throughput, busy 4K HDR10 (decode + readback, this box).** Software 4K30 99 fps, 4K60
+  119 fps, opening in about 50 ms. GPU 96–98 fps, opening in about 190 ms. The GPU isn't
+  faster here and costs about 140 ms more to start playback; on a weaker CPU it will be.
+  The policy is unchanged.
+
+**Fixtures.** `make_card.py --yuv` writes exact limited-range YUV with the frame counter.
+ffmpeg's RGB to 10-bit limited conversion scales by about 879.7, not 876 (patches 2–4 codes
+high, which is most of the MF posters' 1.02–1.04×), and `drawbox` silently drops a clip to
+8 bits, which is why the old motion clips were 8-bit. `motion.sh` now makes `{pq,hlg}-motion`
+in 10-bit MP4, MKV with no container colour, 8-bit and 4K60; all decode to the ideal codes.
+The crate has `{pq,hlg}-card.mkv` (stream copies of the MP4 cards) and an exact 4K60 PQ card
+plus a rotated copy. The older card MP4s are unchanged, so your audit numbers stay put.
+
+**Tests (all run by default on Windows).** MKV HDR via the VUI, every MKV frame at 33 ms,
+software HDR keeps its chroma under a smaller fit, a refused GPU decode falls back, GPU 4K
+HDR10 equals software bit for bit with the exact codes (skips without GPU decode), rotated
+HDR upright and grey, and MF posters from the MKVs. blaze-decode 574 passed; clippy and fmt
+clean. The window check gained `pq.mkv`, `pq.8bit.mp4` and `pq.4k.mp4` cases (and HLG), all
+in the default run.
+
+**Verified** on Gremlin x64 (RTX 5090): the tests above, and every file in the owner's set
+through both paths, frame counts and chroma. **Not verified:** the AV1 surface check on any
+GPU but NVIDIA; the window check with the new clips (see the next entry if it ran).
+
+**Follow-ups.**
+- AV1 and VP9 HDR in MKV or WebM: MF reports no colour for AV1 in Matroska at all (no
+  transfer, no sequence header), so it plays SDR. VP9 works when the `Colour` element exists.
+  Needs the Matroska `Colour` element or the av1C sequence header, probably through the
+  FFmpeg demuxer Windows already ships.
+- MF's MKV frame rate is still half in `stream_info`: the Details and file-preview panels
+  say 15 fps for 30, and 4K60 MKV misses the GPU policy (software keeps up here).
+
+**Cross-platform debt (Mac).** `check.rs` (new cases, MKV as video) and the regenerated
+`scripts/hdr` clips. Please rerun `check.sh`: MKV goes through the FFmpeg Session route on the
+Mac. Also a hypothesis to test there: the FFmpeg posters read the old cards exactly because
+swscale's YUV to RGB has the inverse of the encoding error, which would put correctly
+encoded HDR 2–4% dim on that route. The new exact clips will show it.
+
 ### Rowan · 2026-12-18 · #148 Copy Image · `0726dc01`, `3133f338`
 
 Copy uses the full-size Export decode and sanitized RGB profile for suitable

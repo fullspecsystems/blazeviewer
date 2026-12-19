@@ -11,11 +11,15 @@ cargo test --locked -p blaze-decode --lib hdr_audit::report -- --ignored --nocap
 cargo test --locked -p blaze-decode --lib hdr_audit -- --include-ignored --nocapture
 ```
 
-The first command prints the full table, including both native video posters.
-The second asserts the individual backends. On Windows the WIC still and
-Media Foundation poster checks currently fail. Keep them enabled when
-investigating #146. Add `--features ffvideo` before `--lib` for the FFmpeg path
-where available.
+The first command prints the full table, including the native video posters
+(on Windows, MP4 and an MKV with no container colour tags). The second asserts
+the individual backends. Add `--features ffvideo` before `--lib` for the FFmpeg
+path where available.
+
+The audit's video cards were encoded from RGB by ffmpeg, whose limited-range
+10-bit conversion lands each patch 2 to 4 codes high, so native decoders read
+them 1 to 4% bright. The playback clips below, and the 4K cards, carry exact
+code values written by `make_card.py`.
 
 ## Window check
 
@@ -63,8 +67,10 @@ desktop before drawing conclusions about brightness.
 
 - Both wrappers support `--self-test`. CI compiles the tools and runs the
   synthetic tests without touching a window, monitor, input device or card.
-- The default matrix is PQ and HLG in PNG, AVIF, HEIC and HEVC MP4. Use
-  `--cases pq.heic,hlg.mp4` for a subset. JXL is an explicit diagnostic
+- The default matrix is PQ and HLG in PNG, AVIF, HEIC and four HEVC clips:
+  10-bit MP4 (`pq.mp4`), the same stream in MKV with no container colour tags
+  (`pq.mkv`), 8-bit (`pq.8bit.mp4`) and 4K60 (`pq.4k.mp4`, which Windows
+  decodes on the GPU). Use `--cases pq.heic,hlg.mp4` for a subset. JXL is an explicit diagnostic
   (`pq.jxl` or `hlg.jxl`) while its decoder produces SDR.
 - Increase `--wait-ms 2000` on a slow launch. A missing card is retried
   twice. A measured error is never retried to get a pass.
@@ -76,8 +82,8 @@ desktop before drawing conclusions about brightness.
   same display. Use `--rect x,y,width,height` in captured pixels for the full
   six-patch strip if automatic placement fails.
 - Stills come from `crates/blaze-decode/tests/fixtures/hdr`. Run
-  `scripts/hdr/motion.sh` with FFmpeg and libx265 to regenerate the silent
-  clips. Their right edge carries an eight-bit frame counter. The runner
+  `scripts/hdr/motion.sh` with python3 and FFmpeg (libx265) to regenerate the
+  silent clips. Their right edge carries an eight-bit frame counter. The runner
   checks it advances on play and stays at a nonzero value on pause.
 
 ## Interpreting the measurements

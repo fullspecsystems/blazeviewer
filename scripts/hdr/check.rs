@@ -14,7 +14,8 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const DEFAULT: &str = "pq.png,hlg.png,pq.avif,hlg.avif,pq.heic,hlg.heic,pq.mp4,hlg.mp4";
+const DEFAULT: &str = "pq.png,hlg.png,pq.avif,hlg.avif,pq.heic,hlg.heic,pq.mp4,hlg.mp4,\
+pq.mkv,hlg.mkv,pq.8bit.mp4,hlg.8bit.mp4,pq.4k.mp4,hlg.4k.mp4";
 const USAGE: &str = "Run at the repository root:
   check (--app EXECUTABLE | --pid PID) [--cases pq.png,hlg.heic,pq.mp4]
         [--preview | --reference-pid PID] [--rect x,y,w,h] [--canonical] [--wait-ms 2000]
@@ -95,7 +96,11 @@ fn fixture(name: &str) -> Result<(PathBuf, [f32; 6])> {
         _ => return Err("unknown transfer".into()),
     };
     let path = match ext {
-        "mp4" => format!("scripts/hdr/{curve}-motion.mp4"),
+        // 10-bit, the usual HDR video; the MKV has no container colour tags.
+        "mp4" | "mkv" => format!("scripts/hdr/{curve}-motion.{ext}"),
+        // 8-bit HEVC Main, and 4K60, which Windows decodes on the GPU.
+        "8bit.mp4" => format!("scripts/hdr/{curve}-motion-8bit.mp4"),
+        "4k.mp4" => format!("scripts/hdr/{curve}-motion-4k.mp4"),
         "png" | "avif" | "heic" | "jxl" => {
             format!("crates/blaze-decode/tests/fixtures/hdr/{curve}-card.{ext}")
         }
@@ -298,7 +303,7 @@ fn run_case(name: &str, o: &Options, result: &mut Status) -> Result<()> {
         .transpose()?;
     let pid = window.as_ref().map(|w| w.0.id()).or(o.pid).unwrap();
     let reading = capture(&mut helper(pid, o.intent())?, o, false)?;
-    let video = name.ends_with(".mp4");
+    let video = name.ends_with(".mp4") || name.ends_with(".mkv");
     let label = if video && window.is_some() {
         format!("{name} poster")
     } else {
