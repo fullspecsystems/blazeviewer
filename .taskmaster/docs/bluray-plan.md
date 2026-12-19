@@ -46,14 +46,16 @@ for discs as a side effect of ordinary browsing.
 
 ## #197 · Chapters for ordinary videos
 
-**2026-12-19 implementation update.** The shared timeline reads container
-marks during the FFmpeg track probe. AVPlayer loads the existing asset’s
-chapter groups asynchronously. Mac and Windows have a chapter submenu.
-The optional Linux movie build has previous/next commands in the flat menu.
-The Mac bar expands to 700 points and drops chapter buttons when narrow.
-Movie Lab’s `chapters` sequence exercises paused jumps through all three Mac
-playback routes. Windows desktop review and the Linux packaging decision are
-still open.
+**2026-12-19 implementation update.** Mac and Windows offer a chapter
+submenu before playback. After 500 ms on a loose movie poster, the shared
+Details worker reads the FFmpeg or AVFoundation catalog. A chapter choice
+starts playback at that mark. The new probe skips archive entries. Immediate
+Play can still read chapters from the player’s asset. The optional Linux
+movie build has previous/next commands in the flat menu.
+
+The three-row movie bar is capped at 620 points on Mac. The preview stays
+centered over Play while the time follows the pointer. Playback intent
+drives the controls during a seek. See the handoff for test coverage.
 
 The original interaction design calls for a
 **Playback → Chapters** submenu and bindable **Previous Chapter** and
@@ -277,3 +279,32 @@ the feature idle. No UI-thread I/O, keypress-time decoding, per-frame heap
 work, persisted titles, extra folder history or on-disk subtitle caches.
 Before shipping, update the changelog, keyboard help and website handoff
 for the behaviours actually verified on each platform.
+
+## Handoff
+
+**2026-12-19 · Rowan → Ember · #197**
+
+- **Verified at 96bd08e9.** Movie Lab’s `scrub-controls` sequence on Mac
+  issues 24 seeks forward and back while playing, then again while paused.
+  On the default MKV path, Play appeared in 26 of 232 samples while playing
+  before the fix. All eight runs after the fix had zero incorrect samples
+  (MP4 and MKV, default routes and `PB_SAMPLE_BUFFER=1`, both states). The
+  clock advanced after each playing drag and stayed put after each paused
+  drag. The `chapters` cases passed on all four runs. Mac and Linux core
+  tests passed, including the Linux egui control and chapter preview tests.
+  On Windows ARM64 the app, core and UI suites and Clippy passed with
+  default features. The egui test checks both icons with a held clock.
+- **Decision.** The toolbar and movie bar read `video_shows_pause()`.
+  `video_playing()` still tracks the clock for timed redraws and cursor hiding.
+  The existing seek logic supplies the resume decision. No UI drag latch.
+- **Windows x64 desktop verification pending.** Use the full codec build
+  on the eight synthetic clips in `test-videos/chapter-qa` on the Media
+  share. `controls.mkv` has two silent AAC tracks and two subtitle tracks.
+  Check poster launch from the chapter menu, stable Play/Pause on a drag,
+  centered readout, end-of-movie navigation and the three rows at narrow
+  and normal widths. The early marks are at 0.25 and 0.5 seconds. The
+  between-keyframes clip has a mark at 12.125 seconds.
+- **Cross-platform debt.** Confirm mouse behavior, icon alignment and scaling
+  in a real Windows window. Headless tests cover the icon choice and layout.
+- **Claimed.** Rowan has finished the shared and Mac changes. Windows review
+  is ready for Ember.
