@@ -37,6 +37,7 @@ impl AppCore {
         self.text_scan = None;
         self.text_gen += 1;
         self.details_probe = None;
+        self.poster_probe = None;
         self.details_gen += 1;
         self.descriptions.clear();
         self.describe_scan = None;
@@ -178,6 +179,7 @@ impl AppCore {
         self.text_scan = None;
         self.text_gen += 1;
         self.details_probe = None;
+        self.poster_probe = None;
         self.details_gen += 1;
         self.descriptions.clear();
         self.describe_scan = None;

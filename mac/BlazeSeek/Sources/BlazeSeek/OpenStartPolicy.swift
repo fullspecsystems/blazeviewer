@@ -28,9 +28,12 @@ public enum OpenStartPolicy {
         /// A remembered position: seek there first (tolerant — it is a resume, not a
         /// frame-accurate request), then reveal.
         case seekToResume(Double)
+        /// A menu choice can be close to zero or between keyframes.
+        case seekToChapter(Double)
     }
 
-    public static func action(startSecs: Double, readyAt: Double) -> Action {
+    public static func action(startSecs: Double, readyAt: Double, chapter: Bool = false) -> Action {
+        if chapter && startSecs > 0 { return .seekToChapter(startSecs) }
         if startSecs > resumeFloor { return .seekToResume(startSecs) }
         // A NaN/infinite playhead (an invalid CMTime) is garbage, not a position to fix.
         guard readyAt.isFinite else { return .revealNow }

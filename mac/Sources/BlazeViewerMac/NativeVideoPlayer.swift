@@ -122,10 +122,14 @@ final class NativeVideoPlayer {
         // Hold the last frame at EOS (parity: end-of-stream parks; `P` replays).
         player.actionAtItemEnd = .pause
         playerLayer = AVPlayerLayer(player: player)
-        chapterTask = Task { [weak self, asset = item.asset] in
-            let chapters = await MovieChapters.load(asset)
-            guard !Task.isCancelled else { return }
-            self?.model?.setNativeChapters(sessionId, chapters)
+        // If the poster already supplied the catalog, the core has the
+        // chapter list. A quick Play or an archive can use this asset instead.
+        if loader != nil || !model.trackCatalogReady {
+            chapterTask = Task { [weak self, asset = item.asset] in
+                let chapters = await MovieChapters.load(asset)
+                guard !Task.isCancelled else { return }
+                self?.model?.setNativeChapters(sessionId, chapters)
+            }
         }
         canvas.attachVideoLayer(playerLayer) // hidden until the first frame
         relayout() // apply the initial scale mode (Fit/Fill now; Original once ready)
@@ -138,14 +142,15 @@ final class NativeVideoPlayer {
                 guard let self, layer.isReadyForDisplay, !self.revealed else { return }
                 self.revealed = true
                 let readyAt = CMTimeGetSeconds(self.player.currentTime())
-                let action = OpenStartPolicy.action(startSecs: self.startSecs, readyAt: readyAt)
+                let action = OpenStartPolicy.action(
+                    startSecs: self.startSecs, readyAt: readyAt,
+                    chapter: self.model?.chapterLaunchSession == self.sessionId)
                 blazeTrace("native video \(self.sessionId): first frame ready at "
                     + String(format: "%.3f", readyAt) + " startSecs=\(self.startSecs) -> \(action)")
                 // Any seek happens FIRST, with reveal + play on its completion, so the layer
                 // shows the right frame — the wgpu poster holds until then, so there's no
-                // jump. Two reasons to seek: a remembered position (task #94.2, tolerant),
-                // or AVFoundation having readied the item past its start (task #139, exact
-                // — a tolerant seek to zero snaps straight back to the same keyframe).
+                // jump. A remembered position may use a nearby keyframe. Both
+                // chapter choices and correcting a late first frame need exact seeks.
                 // `self.playerLayer` in the completions, not the `layer` the KVO handed us:
                 // the same object, but `seek`'s completion is @Sendable and escaping, so
                 // capturing a bare AVPlayerLayer there crosses a concurrency boundary with
@@ -162,11 +167,12 @@ final class NativeVideoPlayer {
                             self.revealAndPlay(self.playerLayer)
                         }
                     }
-                case .seekToResume(let secs):
+                case .seekToResume(let secs), .seekToChapter(let secs):
+                    let tolerance: CMTime = action == .seekToChapter(secs)
+                        ? .zero : CMTime(seconds: 0.25, preferredTimescale: 600)
                     self.player.seek(
                         to: CMTime(seconds: secs, preferredTimescale: 600),
-                        toleranceBefore: CMTime(seconds: 0.25, preferredTimescale: 600),
-                        toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600)
+                        toleranceBefore: tolerance, toleranceAfter: tolerance
                     ) { [weak self] _ in
                         MainActor.assumeIsolated {
                             guard let self else { return }

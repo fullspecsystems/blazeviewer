@@ -1408,6 +1408,14 @@ impl AppCoreHandle {
         self.core.set_native_chapters(id, input.0);
     }
 
+    fn chapter_menu_id(&self) -> u64 {
+        self.core.chapter_menu_id()
+    }
+
+    fn chapters_loading(&self) -> bool {
+        self.core.chapters_loading()
+    }
+
     fn chapter_count(&self) -> usize {
         self.core.video_chapters().len()
     }
@@ -5393,6 +5401,8 @@ mod ffi {
         // flyout for exactly the files that carry subtitle tracks.
         fn video_showing(&self) -> bool;
         fn set_native_chapters(&mut self, id: u64, input: ChapterInput);
+        fn chapter_menu_id(&self) -> u64;
+        fn chapters_loading(&self) -> bool;
         fn chapter_count(&self) -> usize;
         fn chapter_menu_label(&self, row: usize) -> String;
         fn chapter_title(&self, row: usize) -> String;

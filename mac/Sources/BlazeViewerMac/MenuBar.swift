@@ -628,7 +628,7 @@ extension MenuBar: NSMenuDelegate {
         // index the core applies.
         let rows = model.subtitleTrackRows().filter { $0.id != 0 }
         guard !rows.isEmpty else {
-            menu.addItem(note(model.subtitleTracksKnown ? "No Subtitle Tracks" : "Reading Tracks…"))
+            menu.addItem(note(model.trackCatalogReady ? "No Subtitle Tracks" : "Reading Tracks…"))
             return
         }
         for row in rows {
@@ -655,8 +655,10 @@ extension MenuBar: NSMenuDelegate {
     private func chaptersNeedsUpdate(_ menu: NSMenu, _ model: CoreModel) {
         menu.removeAllItems()
         model.refreshChapters()
-        guard model.chapterSessionID != 0, !model.chapters.isEmpty else {
-            menu.addItem(note(model.chapterSessionID == 0 ? "No Video Playing" : "No Chapters"))
+        let session = model.chapterMenuID
+        guard session != 0, !model.chapters.isEmpty else {
+            let empty = session == 0 ? "No Video" : "No Chapters"
+            menu.addItem(note(model.chaptersLoading ? "Reading Chapters…" : empty))
             return
         }
         menu.addItem(item("chapter_prev", "Previous Chapter", enabled: model.canPreviousChapter))
@@ -667,7 +669,6 @@ extension MenuBar: NSMenuDelegate {
         }
         menu.addItem(.separator())
         let current = model.activeChapter
-        let session = model.chapterSessionID
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular)
         for index in model.chapters.indices {
             let label = model.chapterMenuLabel(index)
@@ -694,7 +695,7 @@ extension MenuBar: NSMenuDelegate {
 
         let rows = model.audioTrackRows()
         guard !rows.isEmpty else {
-            menu.addItem(note(model.subtitleTracksKnown ? "No Audio Tracks" : "Reading Tracks…"))
+            menu.addItem(note(model.trackCatalogReady ? "No Audio Tracks" : "Reading Tracks…"))
             return
         }
         for row in rows {

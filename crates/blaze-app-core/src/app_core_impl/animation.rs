@@ -38,7 +38,14 @@ impl AppCore {
         // it once it is ready to turn (task #153): `P` spins it, and the pill is also the
         // cue that it can be turned by hand.
         let model = self.live_model_ready() && !self.live_model.active;
-        if self.has_motion(item) || self.item_is_video(item) || model || self.pdf_openable(item) {
+        let motion = self.has_motion(item);
+        let video = !motion && self.item_is_video(item);
+        // Reuse the hint's classification. Never inflate a whole archive entry
+        // just to look for chapters, or schedule extra work for a still.
+        if video && self.source.path(item).is_some() {
+            self.poster_probe = Some(item);
+        }
+        if motion || video || model || self.pdf_openable(item) {
             self.anim_hint_shown_for = Some(item);
             // Both shells present the play hint natively (the winit egui overlay / the macOS
             // SwiftUI pill): flash-signal it (bump the seq); the shell renders + fades the pill

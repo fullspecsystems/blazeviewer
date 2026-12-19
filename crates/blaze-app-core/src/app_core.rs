@@ -442,6 +442,8 @@ pub struct AppCore {
     /// shows one item, and replacing this drops the old receiver — which *is* the
     /// cancellation.
     pub details_probe: Option<crate::media_details::DetailsProbe>,
+    /// A loose movie waiting for the poster dwell before reading its track catalog.
+    pub poster_probe: Option<usize>,
     /// Details generation: bumped with `text_gen` on index reassignment, so a probe that
     /// lands after a deck rebuild — when `item` names a different file — is dropped.
     /// **Not** [`AppCore::epoch`], which is the *geometry* generation (a window resize

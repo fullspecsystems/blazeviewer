@@ -1,4 +1,4 @@
-//! Chapter navigation is scoped to the playing movie. All three players use
+//! Chapter navigation is scoped to the displayed movie. All three players use
 //! the same marks, boundary rules and selection checks.
 use super::*;
 use blaze_decode::chapters::{self, Chapter};
@@ -44,6 +44,58 @@ fn menu_label(marks: &[Chapter], row: usize) -> String {
 }
 
 impl AppCore {
+    /// One wake per settled poster. A track picker, Details or Play can
+    /// already have requested this same catalog. Give explicit work priority.
+    pub(super) fn poster_chapter_wake(&mut self, now: Instant) -> Option<Instant> {
+        let item = self.poster_probe?;
+        if self.displayed_item != Some(item)
+            || self.video.is_some()
+            || self.exif_cache.contains_key(&item)
+        {
+            self.poster_probe = None;
+            return None;
+        }
+        if !self.target_caught_up() || self.details_probe.is_some() {
+            return None;
+        }
+        let due = self.last_present? + Duration::from_millis(500);
+        if now < due {
+            return Some(due);
+        }
+        self.poster_probe = None;
+        // Check again after the dwell. A deck rebuild can reuse an index.
+        if self.item_is_video(item) && self.source.path(item).is_some() {
+            self.ensure_exif_cached(item);
+        }
+        None
+    }
+
+    fn poster_catalog(&self) -> Option<&blaze_decode::MediaTrackCatalog> {
+        if self.video.is_some() || !self.target_caught_up() {
+            return None;
+        }
+        self.exif_cache.get(&self.displayed_item?)?.media.as_ref()
+    }
+
+    /// Keep the poster menu distinct from a live session, even when the two
+    /// counters coincide. Catalog generations are unique across deck rebuilds.
+    pub fn chapter_menu_id(&self) -> u64 {
+        self.poster_catalog().map_or_else(
+            || self.video_controls_session_id(),
+            |catalog| (1 << 63) | catalog.generation,
+        )
+    }
+
+    pub fn chapters_loading(&self) -> bool {
+        self.displayed_item.is_some_and(|i| {
+            self.poster_probe == Some(i)
+                || self
+                    .details_probe
+                    .as_ref()
+                    .is_some_and(|p| p.item == i && !blaze_decode::pdf::is_pdf(&p.identity))
+        })
+    }
+
     pub fn chapter_menu_label(&self, row: usize) -> String {
         menu_label(self.video_chapters(), row)
     }
@@ -66,7 +118,7 @@ impl AppCore {
     /// A borrowed slice, also used by the playback bar on each draw.
     pub fn video_chapters(&self) -> &[Chapter] {
         let Some(video) = self.displayed_video() else {
-            return &[];
+            return self.poster_catalog().map_or(&[], |c| c.chapters.as_ref());
         };
         let marks = match video.as_native() {
             Some(proxy) if !proxy.chapters.is_empty() => &proxy.chapters[..],
@@ -120,13 +172,26 @@ impl AppCore {
     }
 
     pub fn jump_chapter(&mut self, session: u64, row: usize) {
-        if session == 0 || session != self.video_controls_session_id() {
+        if session == 0 || session != self.chapter_menu_id() {
             return;
         }
         let Some(position) = self.video_chapters().get(row).map(|m| m.start) else {
             return;
         };
-        if let Some(proxy) = self
+        if self.video.is_none() {
+            let Some(item) = self.displayed_video_item() else {
+                return;
+            };
+            // The explicit choice supersedes any remembered position. Pass it
+            // through the existing seek-before-reveal path, including fallback
+            // players and archive reads which complete asynchronously.
+            if position.is_zero() {
+                self.video_resume.remove(&item);
+            } else {
+                self.video_resume.insert(item, position);
+            }
+            self.start_video_session(item);
+        } else if let Some(proxy) = self
             .video
             .as_mut()
             .and_then(ActiveVideoBackend::as_native_mut)
@@ -147,6 +212,107 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_core_impl::test_support::{photos_named, seed_details, test_core};
+
+    fn poster() -> AppCore {
+        let mut core = test_core();
+        core.source = photos_named(&["movie.mp4", "other.mp4", "photo.jpg"]);
+        core.target_item = Some(0);
+        core.mark_resolved(0);
+        core.last_present = Some(core.now);
+        core
+    }
+
+    #[test]
+    fn poster_chapters_wait_for_the_displayed_file_and_reuse_one_probe() {
+        let mut core = poster();
+        let now = core.now;
+        // Windows refreshes Audio before the user ever opens the submenu.
+        assert!(core.audio_menu_rows().is_empty());
+        core.tick();
+        assert_eq!(
+            core.poster_chapter_wake(now),
+            Some(now + Duration::from_millis(500))
+        );
+        assert!(core.chapters_loading());
+        assert!(core.details_probe.is_none());
+        core.now = now + Duration::from_millis(300);
+        core.tick();
+        assert!(core.details_probe.is_none());
+        core.target_item = Some(1);
+        core.mark_resolved(1);
+        core.last_present = Some(core.now);
+        core.now = now + Duration::from_millis(550);
+        core.tick();
+        assert!(
+            core.details_probe.is_none(),
+            "new poster gets its own delay"
+        );
+        core.now = now + Duration::from_millis(900);
+        core.tick();
+        assert_eq!(core.details_probe.as_ref().map(|p| p.item), Some(1));
+        assert_eq!(core.catalog_seq, 1);
+        assert!(!core.video_showing());
+        assert_eq!(core.media_session_id(), 0);
+        core.now += Duration::from_secs(1);
+        core.tick();
+        assert_eq!(core.catalog_seq, 1);
+    }
+
+    #[test]
+    fn moving_on_to_a_photo_cancels_the_poster_dwell() {
+        let mut core = poster();
+        core.tick();
+        core.target_item = Some(2);
+        core.mark_resolved(2);
+        core.now += Duration::from_secs(1);
+        core.tick();
+        assert!(!core.chapters_loading());
+        assert!(core.exif_cache.is_empty());
+        assert_eq!(core.catalog_seq, 0);
+        assert_eq!(core.chapter_menu_id(), 0);
+    }
+
+    #[test]
+    fn poster_chapters_are_visible_before_playback_and_scoped_to_the_movie() {
+        let mut core = poster();
+        for item in [0, 1] {
+            let mut catalog = blaze_decode::MediaTrackCatalog::new(
+                item as u64 + 1,
+                blaze_decode::MediaBackend::FFmpeg,
+                blaze_decode::TrackSet::complete(vec![]),
+                blaze_decode::TrackSet::complete(vec![]),
+            );
+            catalog.chapters = [0, 6, 12]
+                .map(|s| Chapter::new(Duration::from_secs(s), "Arrival"))
+                .into();
+            seed_details(&mut core, item, Some(catalog), Some(false));
+        }
+        assert_eq!(core.chapter_menu_label(2), "3   0:12   Arrival");
+        assert_eq!(core.current_chapter(), None);
+        assert_eq!(core.chapter_destination(true), None);
+        assert_eq!(core.video_controls_session_id(), 0);
+        assert_eq!(core.media_session_id(), 0);
+        let old = core.chapter_menu_id();
+        assert_ne!(old, 0);
+        core.target_item = Some(1);
+        assert!(core.video_chapters().is_empty());
+        core.mark_resolved(1);
+        let id = core.chapter_menu_id();
+        assert_ne!(old, id);
+        core.jump_chapter(old, 2);
+        core.jump_chapter(id, 3);
+        assert!(core.video.is_none());
+        #[cfg(target_os = "macos")]
+        {
+            core.video_resume.insert(1, Duration::from_secs(37));
+            core.jump_chapter(id, 2);
+            assert!(core.effects.iter().any(|effect| matches!(effect,
+                contract::CoreEffect::PlayVideo {start_secs, ..} if *start_secs == 12.0)));
+            assert_ne!(core.chapter_menu_id(), id);
+        }
+    }
+
     #[test]
     fn menu_places_consistent_numbers_and_times_before_chapter_titles() {
         let mut marks = [0, 6, 12, 18]
@@ -157,6 +323,13 @@ mod tests {
         assert_eq!(menu_label(&marks, 0), "\u{2007}1   0:00:00   Opening");
         assert_eq!(menu_label(&marks, 9), "10   1:02:03   Finale");
         assert_eq!(menu_label(&marks, 10), "");
+        marks.resize(100, Chapter::new(Duration::from_secs(3723), "Finale"));
+        assert_eq!(
+            menu_label(&marks, 0),
+            "\u{2007}\u{2007}1   0:00:00   Opening"
+        );
+        assert_eq!(menu_label(&marks, 9), "\u{2007}10   1:02:03   Finale");
+        assert_eq!(menu_label(&marks, 99), "100   1:02:03   Finale");
         let unnamed = [0, 600].map(|s| Chapter::new(Duration::from_secs(s), ""));
         assert_eq!(menu_label(&unnamed, 0), "1   00:00");
     }

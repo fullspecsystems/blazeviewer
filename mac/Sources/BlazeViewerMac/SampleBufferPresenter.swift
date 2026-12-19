@@ -179,11 +179,10 @@ final class SampleBufferPresenter {
             "sample-buffer video \(sessionId): opened \(result.width)x\(result.height) "
                 + "dovi=\(result.doviProfile)")
 
-        // The resume position (task #94.2) shared by BOTH renderers. The core remembers
-        // where you left a clip and hands it back as `startSecs`; `<= 0.5` plays from the
-        // start (matches NativeVideoPlayer). Nil = play from zero.
+        // Like AVPlayer, honor even a chapter inside the usual resume floor.
+        let floor = model?.chapterLaunchSession == sessionId ? 0.0 : 0.5
         let resumeTarget: Double? =
-            (startSecs > 0.5 && (durationSecs <= 0 || startSecs < durationSecs)) ? startSecs : nil
+            (startSecs > floor && (durationSecs <= 0 || startSecs < durationSecs)) ? startSecs : nil
 
         // Audio (§3C): open the FFmpeg decoder over the same container and feed the
         // audio renderer on the shared synchronizer. It buffers (enqueued 0-based)

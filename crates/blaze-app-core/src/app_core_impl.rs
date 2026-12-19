@@ -259,6 +259,7 @@ impl AppCore {
             current: None,
             exif_cache: std::collections::HashMap::new(),
             details_probe: None,
+            poster_probe: None,
             details_gen: 0,
             catalog_seq: 0,
             audio_active: None,
@@ -2012,7 +2013,13 @@ impl AppCore {
         let scad_wake = self.scad_watch_wake(now);
         // A PDF page's text: the end of its settle, or a poll while it's read.
         let text_wake = self.pdf_text_wake(now);
+        let poster_wake = if nav.is_none() && !slideshow_running {
+            self.poster_chapter_wake(now)
+        } else {
+            None
+        };
         let wake = [
+            poster_wake,
             text_wake,
             base_wake,
             self.tick_cursor(slideshow_running),

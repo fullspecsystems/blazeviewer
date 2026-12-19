@@ -131,6 +131,7 @@ extern "C" {
 extern "C" {
     static AVMediaTypeVideo: Id;
     static AVMediaTypeAudio: Id;
+    static AVMetadataCommonKeyTitle: Id;
     // Media-selection groups + option characteristics (task #98). Always compared as
     // framework constants, never as hardcoded strings: their values are an inconsistent
     // mix of `public.*` and literal `AVMediaCharacteristic*` (phase-0 spike).
@@ -354,6 +355,22 @@ unsafe fn send_ret_cmtime(obj: Id, s: Sel) -> CMTime {
     f(obj, s)
 }
 
+/// AVTimedMetadataGroup.timeRange returns two CMTimes by value. As for
+/// send_ret_cmtime, only Intel needs the dedicated struct-return entry point.
+#[repr(C)]
+struct CMTimeRange {
+    start: CMTime,
+    duration: CMTime,
+}
+unsafe fn group_time_range(group: Id) -> CMTimeRange {
+    #[cfg(target_arch = "aarch64")]
+    let entry = objc_msgSend as unsafe extern "C" fn();
+    #[cfg(target_arch = "x86_64")]
+    let entry = objc_msgSend_stret as unsafe extern "C" fn();
+    let f: unsafe extern "C" fn(Id, Sel) -> CMTimeRange = std::mem::transmute(entry);
+    f(group, sel(c"timeRange"))
+}
+
 // --- RAII guards --------------------------------------------------------------------
 
 /// An autorelease pool scope, popped on drop.
@@ -554,9 +571,62 @@ pub fn probe_video_details(path: &Path, generation: u64) -> Result<VideoDetailsP
     unsafe {
         let asset = make_asset(&cpath)?;
         let video = probe_asset(asset)?;
-        let tracks = catalog_from_asset(asset, generation);
+        let mut tracks = catalog_from_asset(asset, generation);
+        tracks.chapters = chapters_from_asset(asset, video.duration).into();
         Ok(VideoDetailsProbe { video, tracks })
     }
+}
+
+/// Match the native player's preferred-language selection, including the
+/// fallback for an untagged chapter track. Only the off-thread Details probe
+/// calls this. Prefetching a poster never enumerates chapters.
+unsafe fn chapters_from_asset(
+    asset: Id,
+    duration: Option<Duration>,
+) -> Vec<crate::chapters::Chapter> {
+    use crate::chapters::{self, Chapter};
+    let mut marks = Vec::new();
+    let locales = send(asset, sel(c"availableChapterLocales"));
+    if ns_len(locales) == 0 {
+        return marks;
+    }
+    let languages = send(class(c"NSLocale"), sel(c"preferredLanguages"));
+    let mut groups = send_id(
+        asset,
+        sel(c"chapterMetadataGroupsBestMatchingPreferredLanguages:"),
+        languages,
+    );
+    if ns_len(groups) == 0 {
+        let keys = send_id(
+            class(c"NSArray"),
+            sel(c"arrayWithObject:"),
+            AVMetadataCommonKeyTitle,
+        );
+        groups = send_id2(
+            asset,
+            sel(c"chapterMetadataGroupsWithTitleLocale:containingItemsWithCommonKeys:"),
+            ns_at(locales, 0),
+            keys,
+        );
+    }
+    for i in 0..ns_len(groups).min(chapters::MAX_CHAPTERS) {
+        let group = ns_at(groups, i);
+        let seconds = CMTimeGetSeconds(group_time_range(group).start);
+        let Ok(start) = Duration::try_from_secs_f64(seconds) else {
+            continue;
+        };
+        let items = send(group, sel(c"items"));
+        let title = (0..ns_len(items)).find_map(|j| {
+            let item = ns_at(items, j);
+            let key = send(item, sel(c"commonKey"));
+            send_id_ret_bool(key, sel(c"isEqual:"), AVMetadataCommonKeyTitle)
+                .then(|| ns_string(send(item, sel(c"stringValue"))))
+                .flatten()
+        });
+        marks.push(Chapter::new(start, title.as_deref().unwrap_or_default()));
+    }
+    chapters::normalize(&mut marks, duration);
+    marks
 }
 
 /// Guard a selector before sending it.
@@ -1631,6 +1701,23 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/video")
             .join(name)
+    }
+
+    #[test]
+    fn poster_chapters_from_the_native_details_asset() {
+        let probe = probe_video_details(&fixture("chapters.mp4"), 1).unwrap();
+        let marks: Vec<_> = probe
+            .tracks
+            .chapters
+            .iter()
+            .map(|c| (c.start.as_millis(), c.title.as_str()))
+            .collect();
+        assert_eq!(marks, [(0, "Opening"), (500, "Épilogue")]);
+        assert!(probe_video_details(&fixture("black_then_color.mp4"), 2)
+            .unwrap()
+            .tracks
+            .chapters
+            .is_empty());
     }
 
     /// The FourCC → codec-name map (pure; the values align with the Windows probe labels).

@@ -72,6 +72,29 @@ extension CoreModel {
         }
         await wait(2)
         event("start")
+        if env["BLAZE_SEQUENCE"] == "chapter-poster" {
+            // Open the menu before ever asking for playback. A chapter choice
+            // should be the first and only command needed to start there.
+            let playback = NSApp.mainMenu?.items.first { $0.submenu?.title == "Playback" }?.submenu
+            let submenu = playback?.item(withTitle: "Chapters")?.submenu
+            if let submenu { submenu.delegate?.menuNeedsUpdate?(submenu) }
+            let menu = chapterMenuID
+            let index = submenu?.items.firstIndex { $0.tag == 2 && $0.representedObject as? UInt64 == menu }
+            let ready = !videoShowing && chapterSessionID == 0 && menu != 0 &&
+                activeChapter == -1 && chapters.count >= 4 && index != nil
+            let start = ready ? chapters[2].seconds : 0
+            if ready, let index { submenu?.performActionForItem(at: index) }
+            for _ in 0..<100 {
+                if !ready || (videoPlaying && chapterDuration > 0) { break }
+                await wait(0.05)
+            }
+            let elapsed = videoFraction * chapterDuration
+            let passed = ready && videoPlaying && trackCatalogReady && activeChapter == 2 &&
+                chapterSessionID != menu && abs(elapsed - start) < 1
+            event("chapter-poster ready=\(ready) target=\(start) elapsed=\(elapsed) passed=\(passed)")
+            NSApp.terminate(nil)
+            return
+        }
         if env["BLAZE_SEQUENCE"] == "chapters" {
             // Let the probe land during a scrub. Release the mouse without
             // leaving the bar, just as a user parking over the timeline would.

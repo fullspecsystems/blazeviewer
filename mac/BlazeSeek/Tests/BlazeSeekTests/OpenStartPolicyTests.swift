@@ -10,6 +10,15 @@ import XCTest
 /// with no error anywhere.
 final class OpenStartPolicyTests: XCTestCase {
 
+    func testExplicitChapterStartIsExactEvenInsideTheResumeFloor() {
+        XCTAssertEqual(
+            OpenStartPolicy.action(startSecs: 0.5, readyAt: 0, chapter: true), .seekToChapter(0.5))
+        XCTAssertEqual(
+            OpenStartPolicy.action(startSecs: 12.125, readyAt: 0, chapter: true), .seekToChapter(12.125))
+        XCTAssertEqual(
+            OpenStartPolicy.action(startSecs: 0, readyAt: 0.933, chapter: true), .seekExactlyToStart)
+    }
+
     func testAClipReadiedAtItsStartRevealsWithNoSeek() {
         // The common case must cost nothing: no seek, no added latency.
         XCTAssertEqual(OpenStartPolicy.action(startSecs: 0, readyAt: 0), .revealNow)

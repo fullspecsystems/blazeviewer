@@ -20,10 +20,15 @@ the published manual. Use the Git history of this file for earlier releases.
   Subtitles. Playback speed is only in the design mockup. Leave it out of
   screenshots and the manual.
 
-- Mac and Windows expose Playback → Chapters during playback, including
-  while paused. The menu lists embedded chapter names and start times.
-  A check marks the current chapter. Assign Previous Chapter and Next Chapter
-  in Keyboard Shortcuts if desired. Neither has a default binding.
+- On Mac and Windows, stop on a movie file for half a second and Blaze
+  reads its chapters in the background. Choose Playback → Chapters to
+  start there without pressing Play first. This keeps the single-line
+  info bar until playback starts. For videos inside archives, start playback
+  first. Blaze avoids unpacking a movie just to find chapters.
+- Playback → Chapters lists the number, start time and name in that order.
+  During playback or while paused, a check marks the current chapter.
+  Assign Previous Chapter and Next Chapter in Keyboard Shortcuts if
+  desired. Neither has a default binding.
 - Previous restarts the chapter after three seconds. Earlier, it goes back
   one. Next stops at the final chapter. Next Item and Shift+Space keep their
   usual meaning. Both chapter commands preserve pause. The single triangles

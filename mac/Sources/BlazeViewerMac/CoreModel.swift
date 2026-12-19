@@ -3750,22 +3750,30 @@ final class CoreModel {
 
     var activeChapter: Int { Int(core.chapter_index()) }
     var chapterSessionID: UInt64 { core.video_controls_session_id() }
+    var chapterMenuID: UInt64 { core.chapter_menu_id() }
+    var chaptersLoading: Bool { core.chapters_loading() }
+
+    // Only a selection made over a poster opens a new player. The session ID
+    // also covers a deferred PlayVideoBytes effect for an archive entry.
+    @ObservationIgnored private(set) var chapterLaunchSession: UInt64 = 0
 
     func selectChapter(session: UInt64, row: Int) {
         guard row >= 0 else { return }
+        let fromPoster = chapterSessionID == 0
         core.jump_chapter(session, UInt(row))
+        if fromPoster { chapterLaunchSession = chapterSessionID }
         kick()
         drainEffects()
         refreshChapters()
     }
 
-    /// Snapshot once per playback, when the asynchronous probe arrives. A late
+    /// Snapshot once per poster catalog or player session. A late
     /// result must never move the scrubber underneath a held pointer.
     func refreshChapters(duration: Double? = nil) {
         if let duration, duration.isFinite, duration != chapterDuration { chapterDuration = duration }
         let count = Int(core.chapter_count())
         if count == 0 && chapters.isEmpty { return }
-        let session = chapterSessionID
+        let session = chapterMenuID
         if chapterSession != session || chapters.count != count {
             chapterSession = session
             chapters = (0..<count).map { row in
@@ -3891,10 +3899,10 @@ final class CoreModel {
         }
     }
 
-    /// Has the track probe landed for the video on screen? `false` = still reading, which is
+    /// Has the shared audio, subtitle and chapter catalog landed for the video on screen? `false` = still reading, which is
     /// **not** the same answer as "this file has no subtitle tracks" and must not be drawn
     /// as one.
-    var subtitleTracksKnown: Bool { core.subtitle_tracks_known() }
+    var trackCatalogReady: Bool { core.subtitle_tracks_known() }
 
     /// Is a video on screen at all — on **either** backend? The Playback menu's enable
     /// check. (`videoControlsVisible` answers a different question: whether the *chrome* is

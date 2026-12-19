@@ -845,6 +845,7 @@ struct ChapterMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ChapterMenuSig {
     session: u64,
+    loading: bool,
     count: usize,
     current: Option<usize>,
     previous: bool,
@@ -1053,6 +1054,7 @@ impl App {
             current: None,
             exif_cache: HashMap::new(),
             details_probe: None,
+            poster_probe: None,
             details_gen: 0,
             catalog_seq: 0,
             // Audio track selection (task #99) is macOS-only so far — this shell has no
@@ -2767,7 +2769,8 @@ impl App {
         };
         let marks = self.core.video_chapters();
         let sig = ChapterMenuSig {
-            session: self.core.video_controls_session_id(),
+            session: self.core.chapter_menu_id(),
+            loading: marks.is_empty() && self.core.chapters_loading(),
             count: marks.len(),
             current: self.core.current_chapter(),
             previous: self.core.chapter_destination(false).is_some(),
@@ -2778,7 +2781,7 @@ impl App {
             return;
         }
         if let Some(old) = state.sig.replace(sig) {
-            if old.session == sig.session && old.count == sig.count {
+            if old.session == sig.session && old.count == sig.count && old.loading == sig.loading {
                 for (step, enabled) in state.steps.iter().zip([sig.previous, sig.next]) {
                     step.set_enabled(enabled);
                 }
@@ -2796,8 +2799,10 @@ impl App {
         state.rows.clear();
         while menu.remove_at(0).is_some() {}
         if marks.is_empty() {
-            let note = if sig.session == 0 {
-                "No Video Playing"
+            let note = if sig.loading {
+                "Reading Chapters…"
+            } else if sig.session == 0 {
+                "No Video"
             } else {
                 "No Chapters"
             };
@@ -2850,7 +2855,7 @@ impl App {
         self.audio_menu_sig = Some(sig);
 
         let rows = menu::audio_track_rows(
-            &self.core.audio_picker_rows(),
+            &self.core.audio_menu_rows(),
             sig.video_item,
             sig.tracks_known,
         );

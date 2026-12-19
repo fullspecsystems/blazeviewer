@@ -8,7 +8,7 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - Everything is controlled with customizable keyboard shortcuts
 - Virtually all modern image and video formats just work — even Apple Live Photos and HEIC files
 - During movie playback, move the pointer to the bottom of the window to see the controls. Adjust movie volume on the left, or choose audio and subtitle tracks on the right. Press `M` to mute or restore audio.
-- While a movie is playing or paused, use **Playback → Chapters** on Mac and Windows. Hover over the scrubber for a chapter title and time. Previous Chapter restarts the current chapter after three seconds, or goes back one near its start.
+- On Mac and Windows, pause on a movie file for a moment, then choose **Playback → Chapters** to start at a specific chapter. During playback or while paused, hover over the scrubber for a chapter title and time. Previous Chapter restarts the current chapter after three seconds, or goes back one near its start.
 - During videos and slideshows, the pointer hides after three seconds over the picture. Move it to bring it back. In Settings → General → Hide idle pointer, choose **Always** to include ordinary browsing or **Never** to keep the pointer visible.
 - On Mac, Windows and the Linux AppImage, PDFs appear alongside photos. A single page is already in view. On a multi-page PDF, press `P` to browse pages with thumbnails, then use Previous Folder or Parent Folder to return to the file.
 - Drag across PDF text and press `⌘C` on Mac or `Ctrl+C` on Windows and Linux. Drag elsewhere to pan, or hold Option on Mac or Alt on Windows and Linux to pan over text. Press `T` for the page’s original text.

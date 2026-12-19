@@ -38,6 +38,23 @@ impl AppCore {
             return Vec::new();
         };
         self.ensure_exif_cached(item);
+        self.cached_audio_rows()
+    }
+
+    /// The Windows menu refreshes passively on navigation. A loose movie's
+    /// poster dwell will populate it. Preserve the archive menu's existing
+    /// on-demand path, since those entries have no speculative probe.
+    pub fn audio_menu_rows(&mut self) -> Vec<crate::tracks::PickerRow> {
+        if self
+            .displayed_item
+            .is_some_and(|i| self.source.path(i).is_none())
+        {
+            return self.audio_picker_rows();
+        }
+        self.cached_audio_rows()
+    }
+
+    fn cached_audio_rows(&self) -> Vec<crate::tracks::PickerRow> {
         let active = self.audio_active;
         self.showing_catalog()
             .map(|c| crate::tracks::audio_picker_rows(c, active))
@@ -368,6 +385,7 @@ mod tests {
         assert!(core.displayed_is_video());
         assert!(core.audio_tracks_known());
         assert_eq!(core.audio_picker_rows().len(), 2);
+        assert_eq!(core.audio_menu_rows().len(), 2);
         // ...and a still keeps offering nothing.
         core.source = five_photos();
         assert!(!core.displayed_is_video());
