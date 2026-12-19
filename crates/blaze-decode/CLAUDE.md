@@ -189,6 +189,17 @@ warm HEVC reader blocks ~1 s — spike-measured); the producer parks after EOS s
 replays via seek-to-0. 4K30 software decode is comfortable; 4K60 is borderline — NV12 +
 in-shader YUV or hardware decode is the reserved escalation (ADR-012).
 
+**Media Foundation traps (Windows, #146, 2026-12-18).** The Matroska source reports half the
+real frame rate, and advanced video processing resamples to the output type's rate, so every
+negotiation turns frame-rate conversion off (`mf_poster::keep_source_timing`,
+`MF_XVP_DISABLE_FRC`; a 0/1 output rate is rejected once the processor scales). The Matroska
+source also reports colour only from the `Colour` element, so `vui.rs` fills gaps from the
+HEVC/H.264 SPS; AV1 in Matroska gets no colour at all yet. The CPU video processor returns
+P010/NV12 with an empty chroma plane when it scales or rotates, so software HDR decodes at
+native size and rotated HDR goes to the GPU. Every planar session proves its first frame
+(`mf_video_producer::prove`: GPU refusal, wrong surface format, empty chroma), and every
+negotiation names an output size, or the GPU AV1 decoder hands over its raw P010 surface.
+
 **macOS routing (2026-07-16, macos-video-smoothness plan):** MP4/MOV → `AVPlayer`;
 **everything else (MKV/WebM included) → the Session route** (FFmpeg → wgpu → Metal). The
 `AVSampleBufferDisplayLayer` "sample-buffer" presenter is **parked, opt-in only**

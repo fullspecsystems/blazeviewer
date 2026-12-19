@@ -123,6 +123,9 @@ struct MfBackend {
     /// The live reader's position (abs ts of its last read frame), driving the
     /// short-forward-hop; `None` whenever there is no live reader.
     reader_pos: Option<i64>,
+    /// A planar session's first frame (timestamp, pixels), decoded during
+    /// [`open`](MfBackend::open) to prove the path works, and served by the first read.
+    primed: Option<(i64, Vec<u8>)>,
 }
 
 impl MfBackend {
@@ -133,6 +136,17 @@ impl MfBackend {
         input: &VideoInput,
         fit: Option<FitBox>,
         options: VideoProducerOptions,
+    ) -> Result<(MfBackend, Opened), String> {
+        Self::open_with(input, fit, options, crate::mf_hw::hw_override())
+    }
+
+    /// [`open`](Self::open) with the hardware choice given: `Some` forces it either way
+    /// (tests, which can't share the `PB_VIDEO_FORCE_HW` variable), `None` is the policy.
+    fn open_with(
+        input: &VideoInput,
+        fit: Option<FitBox>,
+        options: VideoProducerOptions,
+        force_hw: Option<bool>,
     ) -> Result<(MfBackend, Opened), String> {
         let reader = match unsafe { open_video_reader(input) } {
             Ok(r) => r,
@@ -164,93 +178,143 @@ impl MfBackend {
             nc.transfer,
             crate::VideoTransfer::Pq | crate::VideoTransfer::Hlg
         );
-        let want_hw = crate::mf_hw::hw_override().unwrap_or_else(|| {
-            crate::mf_hw::pixel_rate_wants_hw(info.width, info.height, info.fps)
-        });
         // An 8-bit HDR stream (HEVC Main) decodes as NV12: it is the decoder's own
         // output, still PQ/HLG-encoded. Converting it to P010 empties the chroma.
         let hdr_nv12 = is_hdr && nc.eight_bit && options.planar;
         let use_p010 = is_hdr && !nc.eight_bit && options.planar && options.supports_p010;
+        let planar_hdr = use_p010 || hdr_nv12;
+        let planar_kind = if use_p010 {
+            OutKind::P010
+        } else {
+            OutKind::Nv12
+        };
+        let rotated = info.rotation % 360 != 0;
+        // Always name the output size. Without one the reader may hand over the
+        // decoder's own surface: the GPU AV1 decoder returns 10-bit P010 padded to
+        // 1088 rows whatever was asked for, and nothing rotates the picture.
+        let target = fitted.unwrap_or((disp_w, disp_h));
+        // Only the GPU's video processor scales, rotates and converts HDR YUV intact;
+        // the CPU one empties the chroma (green). So software HDR decodes at its
+        // native size, scaled by the renderer, and rotated HDR goes to the GPU.
+        let want_hw = options.planar
+            && force_hw.unwrap_or_else(|| {
+                crate::mf_hw::pixel_rate_wants_hw(info.width, info.height, info.fps)
+                    || (planar_hdr && rotated)
+            });
 
         // NV12/P010 subsample chroma 2×2 — odd output dims fall back to software.
         let even = |w: u32, h: u32| w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2);
+        let refused = |path: &str, e: &str| {
+            if video_diag() {
+                eprintln!("[blaze-video] {path} failed its first frame ({e}); falling back");
+            }
+        };
 
-        // Hardware attempts open a NEW reader (retiring the probe reader); a software
-        // path reuses the probe reader below.
+        // Each planar attempt decodes its first frame before it is chosen ([`prove`]),
+        // and that frame is served by the first read. The probe reader stays unread
+        // until software planar or RGB32 takes it.
+        let mut probe = Some(reader);
         let mut manager = None;
-        let mut hw_opened: Option<(IMFSourceReader, OutKind, u32, u32)> = None;
+        let mut primed = None;
+        let mut chosen: Option<(IMFSourceReader, OutKind, u32, u32)> = None;
         if want_hw {
             if let Some(mgr) = unsafe { crate::mf_hw::dxgi_manager() } {
-                let opened = if use_p010 {
-                    unsafe { crate::mf_hw::open_p010_reader(input, &mgr, fitted) }
-                        .ok()
-                        .map(|(r, w, h)| (r, OutKind::P010, w, h))
-                } else {
-                    unsafe { crate::mf_hw::open_nv12_reader(input, &mgr, fitted) }
-                        .ok()
-                        .map(|(r, w, h)| (r, OutKind::Nv12, w, h))
-                };
-                match opened {
-                    Some((r, k, w, h)) if even(w, h) => {
-                        hw_opened = Some((r, k, w, h));
-                        manager = Some(mgr);
+                // A 10-bit SDR stream may come back as the GPU decoder's own P010 surface
+                // whatever was asked for (AV1 at 4K, where no processor is needed to crop),
+                // so SDR that can't have NV12 asks for P010 before leaving the GPU.
+                let mut kinds = vec![planar_kind];
+                if !is_hdr && options.supports_p010 {
+                    kinds.push(OutKind::P010);
+                }
+                for kind in kinds {
+                    let open = if matches!(kind, OutKind::P010) {
+                        crate::mf_hw::open_p010_reader
+                    } else {
+                        crate::mf_hw::open_nv12_reader
+                    };
+                    let Ok((r, w, h)) = (unsafe { open(input, &mgr, Some(target)) }) else {
+                        continue;
+                    };
+                    let proved = if even(w, h) {
+                        unsafe { prove(&r, w, h, kind, true) }
+                    } else {
+                        Err(format!("odd output size {w}x{h}"))
+                    };
+                    match proved {
+                        Ok(frame) => {
+                            primed = Some(frame);
+                            chosen = Some((r, kind, w, h));
+                            break;
+                        }
+                        Err(e) => {
+                            refused("hardware decode", &e);
+                            retire_reader(r);
+                        }
                     }
-                    Some((r, _, _, _)) => retire_reader(r), // odd/zero dims → software
-                    None => {}
+                }
+                if chosen.is_some() {
+                    manager = Some(mgr);
                 }
             }
         }
-
-        let (active_reader, kind, w, h) = match hw_opened {
-            Some((hw_reader, k, hw_w, hw_h)) => {
-                retire_reader(reader); // the plain probe reader is done
-                (hw_reader, k, hw_w, hw_h)
-            }
-            None => {
-                // Software path — reuse the probe reader. Prefer P010 for an HDR source
-                // (so it isn't SDR-clamped); fall back to RGB32 if P010 won't negotiate.
-                let planar = if use_p010 || hdr_nv12 {
-                    let negotiate = if use_p010 {
-                        crate::mf_hw::negotiate_p010
-                    } else {
-                        crate::mf_hw::negotiate_nv12
-                    };
-                    let kind = if use_p010 {
-                        OutKind::P010
-                    } else {
-                        OutKind::Nv12
-                    };
-                    unsafe {
-                        match fitted {
-                            Some(dims) => {
-                                negotiate(&reader, Some(dims)).or_else(|_| negotiate(&reader, None))
-                            }
-                            None => negotiate(&reader, None),
+        if chosen.is_none() && planar_hdr {
+            let reader = probe.take().expect("the probe reader is still unread");
+            let negotiate = if use_p010 {
+                crate::mf_hw::negotiate_p010
+            } else {
+                crate::mf_hw::negotiate_nv12
+            };
+            // The native size needs no processor. A rotated stream must have one, and
+            // `prove` catches it if this machine's CPU processor empties the chroma.
+            let size = if rotated {
+                target
+            } else {
+                (info.width, info.height)
+            };
+            match unsafe { negotiate(&reader, Some(size)) } {
+                Ok((w, h)) if even(w, h) => {
+                    match unsafe { prove(&reader, w, h, planar_kind, false) } {
+                        Ok(frame) => {
+                            primed = Some(frame);
+                            chosen = Some((reader, planar_kind, w, h));
+                        }
+                        Err(e) => {
+                            refused("software HDR decode", &e);
+                            retire_reader(reader);
                         }
                     }
-                    .ok()
-                    .filter(|&(w, h)| even(w, h))
-                    .map(|(w, h)| (kind, w, h))
-                } else {
-                    None
+                }
+                // Not negotiated: the reader is untouched, so RGB32 can still use it.
+                _ => probe = Some(reader),
+            }
+        }
+
+        let (active_reader, kind, w, h) = match chosen {
+            Some(chosen) => {
+                if let Some(r) = probe.take() {
+                    retire_reader(r);
+                }
+                chosen
+            }
+            None => {
+                // Software RGB32 (MF SDR-clamps HDR here), on the probe reader unless a
+                // planar attempt read from it.
+                let reader = match probe.take() {
+                    Some(r) => r,
+                    None => unsafe { open_video_reader(input) }.map_err(|e| e.to_string())?,
                 };
-                match planar {
-                    Some((kind, w, h)) => (reader, kind, w, h),
-                    None => {
-                        let negotiated = unsafe {
-                            match fitted {
-                                Some(dims) => negotiate_rgb32(&reader, Some(dims))
-                                    .or_else(|_| negotiate_rgb32(&reader, None)),
-                                None => negotiate_rgb32(&reader, None),
-                            }
-                        };
-                        match negotiated {
-                            Ok((w, h, stride)) => (reader, OutKind::Rgb32 { stride }, w, h),
-                            Err(e) => {
-                                retire_reader(reader);
-                                return Err(mf_open_msg(e));
-                            }
-                        }
+                let negotiated = unsafe {
+                    match fitted {
+                        Some(dims) => negotiate_rgb32(&reader, Some(dims))
+                            .or_else(|_| negotiate_rgb32(&reader, None)),
+                        None => negotiate_rgb32(&reader, None),
+                    }
+                };
+                match negotiated {
+                    Ok((w, h, stride)) => (reader, OutKind::Rgb32 { stride }, w, h),
+                    Err(e) => {
+                        retire_reader(reader);
+                        return Err(mf_open_msg(e));
                     }
                 }
             }
@@ -274,10 +338,11 @@ impl MfBackend {
             peak: HDR_DEFAULT_PEAK,
         };
         let color = match kind {
-            OutKind::P010 => raw_hdr(),
+            OutKind::P010 if is_hdr => raw_hdr(),
             OutKind::Nv12 if hdr_nv12 => raw_hdr(),
-            // NV12: raw YUV, the renderer applies matrix + range once (SDR).
-            OutKind::Nv12 => VideoColorInfo {
+            // NV12 (or a 10-bit SDR stream's P010): raw YUV, the renderer applies matrix +
+            // range once (SDR).
+            OutKind::Nv12 | OutKind::P010 => VideoColorInfo {
                 transform: info.color,
                 cicp: None,
                 full_range: nc.full_range,
@@ -312,7 +377,8 @@ impl MfBackend {
             color,
             manager,
             origin: None,
-            reader_pos: None,
+            reader_pos: primed.as_ref().map(|&(ts, _)| ts),
+            primed,
         };
         Ok((backend, opened))
     }
@@ -331,6 +397,9 @@ impl VideoProducerBackend for MfBackend {
     type Raw = IMFSample;
 
     fn read_frame(&mut self) -> Result<Option<(i64, Vec<u8>)>, String> {
+        if let Some(frame) = self.primed.take() {
+            return Ok(Some(frame));
+        }
         // Gap ticks are retried internally now (the old loop re-looped on them); the
         // shared loop guards `is_parked`, so `active` is Some on entry.
         loop {
@@ -405,6 +474,7 @@ impl VideoProducerBackend for MfBackend {
         // Recreate: retire the old reader (repositioning a warm HEVC reader blocks
         // ~1 s; a fresh one positions before its first read in ~0 ms — spike E), open
         // at the target in the SAME output kind.
+        self.primed = None;
         if let Some(r) = self.active.take() {
             retire_reader(r);
         }
@@ -426,8 +496,9 @@ impl VideoProducerBackend for MfBackend {
     }
 
     fn invalidate_primed(&mut self) {
-        // MF negotiates its output from the media type and never primes a frame, so
-        // there is nothing to invalidate (the FFmpeg planar prime is the only case).
+        // A planar session's proving frame. The reader is already past it, and
+        // `reader_pos` says so, so a forward hop stays correct without it.
+        self.primed = None;
     }
 
     fn is_parked(&self) -> bool {
@@ -623,6 +694,53 @@ unsafe fn read_one(
             Ok(Read1::Frame { ts, pixels })
         }
     }
+}
+
+/// The first decoded sample of a fresh reader, unconverted. Gap ticks are skipped (a few
+/// at most); end of stream is an error, because the caller is proving the decoder works.
+unsafe fn first_frame(
+    reader: &windows::Win32::Media::MediaFoundation::IMFSourceReader,
+    w: u32,
+    h: u32,
+    kind: &mut OutKind,
+) -> Result<(i64, IMFSample), String> {
+    for _ in 0..64 {
+        match read_raw(reader, w, h, kind)? {
+            Read1Raw::Frame { ts, sample } => return Ok((ts, sample)),
+            Read1Raw::Eos => return Err("no frames".into()),
+            Read1Raw::Gap => {}
+        }
+    }
+    Err("no frame after 64 stream ticks".into())
+}
+
+/// Decode a fresh planar reader's first frame and check it before committing to the
+/// reader; the first read then serves it. A hardware decoder can open and still
+/// refuse the stream at its first frame (NVDEC fails HEVC under 144 rows with
+/// E_OUTOFMEMORY), or hand back a surface in a format other than the one negotiated,
+/// and Media Foundation's CPU video processor returns P010 and NV12 with an all-zero
+/// chroma plane (green) when it scales. Real video never has an empty chroma plane.
+unsafe fn prove(
+    reader: &windows::Win32::Media::MediaFoundation::IMFSourceReader,
+    w: u32,
+    h: u32,
+    kind: OutKind,
+    hardware: bool,
+) -> Result<(i64, Vec<u8>), String> {
+    let mut k = kind;
+    let (ts, sample) = first_frame(reader, w, h, &mut k)?;
+    if hardware {
+        crate::mf_hw::check_surface_format(&sample, matches!(kind, OutKind::P010))?;
+    }
+    let pixels = convert_sample(&sample, w, h, k)?;
+    let luma = w as usize * h as usize * if matches!(kind, OutKind::P010) { 2 } else { 1 };
+    if pixels
+        .get(luma..)
+        .is_some_and(|c| c.iter().all(|&b| b == 0))
+    {
+        return Err("the video processor returned no colour".into());
+    }
+    Ok((ts, pixels))
 }
 
 /// Fresh reader for a seek landing: open + negotiate the SAME output kind and
@@ -1204,6 +1322,186 @@ mod tests {
             }
             assert!(frames >= 1, "the hw path produced NV12 frames");
             retire_reader(reader);
+        }
+    }
+
+    fn hdr_fixture(name: &str) -> VideoInput {
+        VideoInput::Path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/hdr")
+                .join(name),
+        )
+    }
+
+    /// What a renderer with P010 support asks for (the app's normal options).
+    const PLANAR: VideoProducerOptions = VideoProducerOptions {
+        planar: true,
+        supports_p010: true,
+    };
+
+    /// Open `input` as playback would, with the hardware choice forced or (`None`) left
+    /// to the policy, and read its first frame.
+    fn open_and_read(
+        input: &VideoInput,
+        fit: Option<FitBox>,
+        hw: Option<bool>,
+    ) -> (MfBackend, Vec<u8>) {
+        ensure_mf();
+        let (mut backend, _) =
+            MfBackend::open_with(input, fit, PLANAR, hw).unwrap_or_else(|e| panic!("open: {e}"));
+        let (_, pixels) = backend
+            .read_frame()
+            .unwrap_or_else(|e| panic!("first frame: {e}"))
+            .expect("a first frame");
+        (backend, pixels)
+    }
+
+    /// The chroma plane of a planar frame: P010 samples high-aligned, NV12 bytes.
+    fn chroma(b: &MfBackend, pixels: &[u8]) -> Vec<u16> {
+        let luma = (b.w * b.h) as usize;
+        match b.kind {
+            OutKind::P010 => pixels[luma * 2..]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]) >> 6)
+                .collect(),
+            OutKind::Nv12 => pixels[luma..].iter().map(|&v| v as u16).collect(),
+            OutKind::Rgb32 { .. } => panic!("not a planar frame"),
+        }
+    }
+
+    /// 10-bit luma at `(x, y)` of a P010 frame.
+    fn p010_y(b: &MfBackend, pixels: &[u8], x: u32, y: u32) -> u16 {
+        let i = ((y * b.w + x) * 2) as usize;
+        u16::from_le_bytes([pixels[i], pixels[i + 1]]) >> 6
+    }
+
+    /// An HDR10 MKV with no colour description in the container, like most of them: Media
+    /// Foundation's Matroska source reports no transfer, so before `vui` it played as SDR
+    /// (RGB32, washed out). The HEVC VUI says PQ / HLG, BT.2020.
+    #[test]
+    fn an_hdr_mkv_without_container_tags_plays_as_hdr() {
+        for (name, transfer) in [
+            ("pq-card.mkv", crate::VideoTransfer::Pq),
+            ("hlg-card.mkv", crate::VideoTransfer::Hlg),
+        ] {
+            let (b, pixels) = open_and_read(&hdr_fixture(name), None, Some(false));
+            assert!(matches!(b.kind, OutKind::P010), "{name}: not P010");
+            assert_eq!(b.color.transfer, transfer, "{name}");
+            assert_eq!(
+                b.color.yuv_matrix,
+                crate::video::YuvMatrix::Bt2020,
+                "{name}"
+            );
+            assert!(
+                chroma(&b, &pixels).iter().all(|&c| c == 512),
+                "{name}: grey"
+            );
+        }
+    }
+
+    /// Every frame of an MKV, at its own timestamps. Media Foundation's Matroska source
+    /// reports half the real frame rate, and the video processor dropped frames to match:
+    /// this 30 fps clip came out as 15 frames 67 ms apart (`keep_source_timing`).
+    #[test]
+    fn an_mkv_plays_every_frame() {
+        let (msgs, events) = spawn(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/video/black_then_color.mkv"),
+        );
+        let mut pts = Vec::new();
+        loop {
+            msgs.send(VideoProducerMsg::Credit).unwrap();
+            match events.recv_timeout(Duration::from_secs(10)).expect("event") {
+                VideoProducerEvent::Opened { .. } => {}
+                VideoProducerEvent::Frame(f) => pts.push(f.pts),
+                VideoProducerEvent::EndOfStream { .. } => break,
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
+        assert!(
+            (28..=32).contains(&pts.len()),
+            "a 1 s, 30 fps clip gave {} frames",
+            pts.len()
+        );
+        let longest = pts.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+        assert!(longest < Duration::from_millis(40), "a {longest:?} gap");
+    }
+
+    /// Software HDR decodes at its native size even when the fit is smaller: Media
+    /// Foundation's CPU video processor returns scaled P010 with an all-zero chroma plane,
+    /// which shows green. The renderer scales instead.
+    #[test]
+    fn software_hdr_keeps_its_colour_when_the_window_is_smaller() {
+        let fit = FitBox {
+            max_width: 256,
+            max_height: 48,
+        };
+        let (b, pixels) = open_and_read(&hdr_fixture("pq-card.mp4"), Some(fit), Some(false));
+        assert!(matches!(b.kind, OutKind::P010), "not P010");
+        assert_eq!((b.w, b.h), (384, 64), "native size");
+        assert!(
+            chroma(&b, &pixels).iter().all(|&c| c == 512),
+            "grey, not green"
+        );
+    }
+
+    /// A GPU decoder that opens and then refuses the first frame hands over to software
+    /// instead of ending playback: NVDEC fails HEVC under 144 rows with E_OUTOFMEMORY. Any
+    /// machine decodes this card one way or the other.
+    #[test]
+    fn a_refused_hardware_decode_falls_back_to_software() {
+        let (b, pixels) = open_and_read(&hdr_fixture("pq-card.mp4"), None, Some(true));
+        assert!(matches!(b.kind, OutKind::P010), "not P010");
+        assert!(chroma(&b, &pixels).iter().all(|&c| c == 512), "grey");
+        eprintln!(
+            "decoded on the {}",
+            if b.manager.is_some() { "GPU" } else { "CPU" }
+        );
+    }
+
+    /// The patch centres of the 4K card (`generate-hdr-cards.sh`): six 640-pixel patches in
+    /// a strip from row 760 to 1400, exact limited-range PQ codes.
+    const CARD_4K_CODES: [u16; 6] = [64, 509, 573, 636, 723, 855];
+
+    /// 4K60 HDR10 is decoded on the GPU by policy, and the GPU's P010 is the software
+    /// decoder's bit for bit, with the card's exact code values. Skips where there is no
+    /// D3D11 hardware device or the GPU won't take the stream (CI on the ARM64 VM).
+    #[test]
+    fn gpu_hdr10_decode_matches_software_bit_for_bit() {
+        let input = hdr_fixture("pq-card-4k.mp4");
+        let (gpu, gpu_pixels) = open_and_read(&input, None, None);
+        if gpu.manager.is_none() {
+            eprintln!("decoded in software (no GPU decode here) — skipping");
+            return;
+        }
+        assert!(matches!(gpu.kind, OutKind::P010), "not P010");
+        assert_eq!((gpu.w, gpu.h), (3840, 2160));
+        let codes: Vec<u16> = (0..6)
+            .map(|k| p010_y(&gpu, &gpu_pixels, 320 + 640 * k, 1080))
+            .collect();
+        assert_eq!(codes, CARD_4K_CODES);
+        let (cpu, cpu_pixels) = open_and_read(&input, None, Some(false));
+        assert!(cpu.manager.is_none() && matches!(cpu.kind, OutKind::P010));
+        assert!(gpu_pixels == cpu_pixels, "GPU and software frames differ");
+    }
+
+    /// A rotated HDR clip comes out upright and in colour. Rotation needs a video processor,
+    /// and only the GPU's keeps HDR YUV intact, so it goes to the GPU whatever its size;
+    /// without one, a software attempt that loses the chroma falls back to RGB32.
+    #[test]
+    fn rotated_hdr_is_upright_and_in_colour() {
+        let fit = FitBox {
+            max_width: 540,
+            max_height: 960,
+        };
+        let (b, pixels) = open_and_read(&hdr_fixture("pq-card-4k-rot90.mp4"), Some(fit), None);
+        assert!(b.w < b.h, "upright: {}x{}", b.w, b.h);
+        match b.kind {
+            OutKind::Rgb32 { .. } => eprintln!("no GPU here: RGB32"),
+            _ => assert!(
+                chroma(&b, &pixels).iter().all(|&c| c.abs_diff(512) <= 2),
+                "grey, not green"
+            ),
         }
     }
 

@@ -33,8 +33,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use windows::core::Interface;
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFSourceReader, MFCreateAttributes, MFCreateMediaType,
+    IMFAttributes, IMFSourceReader, IMFSourceReaderEx, MFCreateAttributes, MFCreateMediaType,
     MFCreateSourceReaderFromByteStream, MFCreateSourceReaderFromURL, MFMediaType_Video,
     MFVideoFormat_AV1, MFVideoFormat_H263, MFVideoFormat_H264, MFVideoFormat_HEVC,
     MFVideoFormat_HEVC_ES, MFVideoFormat_MJPG, MFVideoFormat_MP43, MFVideoFormat_MP4V,
@@ -44,7 +45,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_VIDEO_ROTATION, MF_PD_DURATION, MF_SOURCE_READERF_ENDOFSTREAM,
     MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
     MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
-    MF_SOURCE_READER_MEDIASOURCE,
+    MF_SOURCE_READER_MEDIASOURCE, MF_XVP_DISABLE_FRC,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
@@ -1161,6 +1162,7 @@ pub(crate) unsafe fn negotiate_rgb32(
         out.SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | h as u64)?;
     }
     reader.SetCurrentMediaType(video, None, &out)?;
+    keep_source_timing(reader);
     let cur = reader.GetCurrentMediaType(video)?;
     let packed = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
     let (w, h) = ((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32);
@@ -1169,6 +1171,33 @@ pub(crate) unsafe fn negotiate_rgb32(
         .map(|s| s as i32)
         .unwrap_or((w * 4) as i32);
     Ok((w, h, stride))
+}
+
+/// Turn off the video processor's frame-rate conversion, so every decoded frame comes
+/// out with its own timestamp. Call after setting the output type, which builds the
+/// chain. With advanced video processing on, the processor resamples to the output
+/// type's frame rate, which the reader copies from the native type, and Media
+/// Foundation's Matroska source reports half the real rate (15 fps for a 30 fps file):
+/// every MKV played at half its frame rate. Passing frames through is also right for
+/// variable-rate phone video. Best effort: a chain without a processor has nothing to set.
+pub(crate) unsafe fn keep_source_timing(reader: &IMFSourceReader) {
+    let Ok(ex) = reader.cast::<IMFSourceReaderEx>() else {
+        return;
+    };
+    let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+    // A decoder and a processor, at most a few more; the index ends the walk.
+    for index in 0..8 {
+        let mut transform = None;
+        if ex
+            .GetTransformForStream(video, index, None, &mut transform)
+            .is_err()
+        {
+            break;
+        }
+        if let Some(attrs) = transform.and_then(|t| t.GetAttributes().ok()) {
+            let _ = attrs.SetUINT32(&MF_XVP_DISABLE_FRC, 1);
+        }
+    }
 }
 
 /// Aspect-preserving fit of `(w, h)` into `fit`, never upscaling, even dims (keeps

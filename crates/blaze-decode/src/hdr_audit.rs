@@ -149,6 +149,11 @@ const STILLS: [&str; 6] = [
 ];
 const PNGS: [&str; 2] = ["pq-card.png", "hlg-card.png"];
 const CLIPS: [&str; 2] = ["pq-card.mp4", "hlg-card.mp4"];
+/// The clips in Matroska with no colour description in the container, so Windows must read
+/// the HEVC VUI (`vui.rs`). Windows only: macOS routes MKV through FFmpeg, which reads the
+/// VUI itself and decodes the same stream as the MP4.
+#[cfg(windows)]
+const MKV_CLIPS: [&str; 2] = ["pq-card.mkv", "hlg-card.mkv"];
 
 /// The whole table, every path this build has. Read the ratios: 1.00x is on scale.
 #[test]
@@ -177,8 +182,12 @@ fn report() {
         };
         out.push(line(&format!("{name} export"), &nits, export));
     }
+    #[cfg(windows)]
+    let clips = CLIPS.iter().chain(&MKV_CLIPS);
+    #[cfg(target_os = "macos")]
+    let clips = CLIPS.iter();
     #[cfg(any(target_os = "macos", windows))]
-    for name in CLIPS {
+    for name in clips {
         let backend = if cfg!(windows) {
             "Media Foundation"
         } else {
@@ -299,12 +308,13 @@ fn ffmpeg_hdr_posters_are_on_the_203_nit_scale() {
 }
 
 /// HDR posters through Media Foundation (Windows), #146: the chosen frame read again
-/// as P010 (NV12 for 8-bit) by `mf_poster::hdr_frame`. Within 4% on x64, 2026-12-18,
-/// with the committed 8-bit clips.
+/// as P010 (NV12 for 8-bit) by `mf_poster::hdr_frame`. Within 4% on x64, 2026-12-18. The
+/// cards' own encoding sits 2 to 4 codes high (ffmpeg's RGB to 10-bit conversion, see
+/// `make_card.py`), which is most of that. The MKVs are posters only through the VUI.
 #[cfg(windows)]
 #[test]
 fn media_foundation_hdr_posters_are_on_the_203_nit_scale() {
-    for name in CLIPS {
+    for name in CLIPS.iter().chain(&MKV_CLIPS) {
         let img = crate::decode_video_poster(
             &fixture_path(name),
             None,

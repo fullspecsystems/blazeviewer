@@ -84,3 +84,10 @@ path = "fuzz_targets/pdf_text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "vui"
+path = "fuzz_targets/vui.rs"
+test = false
+doc = false
+bench = false

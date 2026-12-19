@@ -301,27 +301,55 @@ unsafe fn stream_inner(
 /// would look oversaturated if tagged plain sRGB. The `MFVideoPrimaries`/`MFVideoTransferFunction`
 /// enum values are **not** CICP code points, so map them explicitly; anything unknown (or a
 /// missing attribute) falls back to sRGB passthrough, as does anything `from_cicp`/moxcms can't
-/// build (including the PQ/HLG transfers this 8-bit RGB32 path SDR-clamps by design).
+/// build (including the PQ/HLG transfers this 8-bit RGB32 path SDR-clamps by design). An
+/// attribute MF leaves out (its Matroska source reports only the container's `Colour` element)
+/// comes from the stream's own SPS first, as in `mf_hw::native_color`.
 pub(crate) unsafe fn native_color(reader: &IMFSourceReader, video: u32) -> ColorTransform {
     let Ok(native) = reader.GetNativeMediaType(video, 0) else {
         return ColorTransform::srgb();
     };
-    let (Ok(p), Ok(t)) = (
-        native.GetUINT32(&MF_MT_VIDEO_PRIMARIES),
-        native.GetUINT32(&MF_MT_TRANSFER_FUNCTION),
-    ) else {
-        return ColorTransform::srgb();
+    let attr = |key| native.GetUINT32(key).ok().filter(|&v| v != 0);
+    let (p, t) = (attr(&MF_MT_VIDEO_PRIMARIES), attr(&MF_MT_TRANSFER_FUNCTION));
+    let vui = if p.is_none() || t.is_none() {
+        crate::mf_hw::stream_vui(&native)
+    } else {
+        None
     };
+    let cicp_p = match p {
+        Some(p) => mf_primaries_cicp(p),
+        None => vui.and_then(|v| match v.primaries? {
+            p @ (1 | 9) => Some(p),
+            11 | 12 => Some(12),
+            _ => None,
+        }),
+    };
+    let cicp_t = match t {
+        Some(t) => mf_transfer_cicp(t),
+        None => vui.and_then(|v| match v.transfer? {
+            1 | 6 | 14 | 15 => Some(1), // the BT.709 camera curve family
+            t @ (13 | 16 | 18) => Some(t),
+            _ => None,
+        }),
+    };
+    match (cicp_p, cicp_t) {
+        // Matrix 0 (identity/RGB) + full range: the buffer is already RGB — only primaries
+        // and transfer matter for the shader transform.
+        (Some(p), Some(t)) => ColorTransform::from_cicp(p, t, 0, true),
+        _ => ColorTransform::srgb(),
+    }
+}
+
+/// `MFVideoPrimaries` → the CICP primaries this RGB32 path can show, else `None` (passthrough).
+fn mf_primaries_cicp(p: u32) -> Option<u8> {
     let primaries = MFVideoPrimaries(p as i32);
-    let transfer = MFVideoTransferFunction(t as i32);
     // Map the `MFVideoPrimaries`/`MFVideoTransferFunction` enum values to CICP code points —
     // they are NOT the same numbering. Match on the *named* constants, never a hardcoded
     // integer (the CICP↔MF values diverge, e.g. MF's PQ/HLG are 15/16, not CICP's 16/18), so
     // this stays correct if the crate's enum is regenerated.
-    let cicp_p: u8 = if primaries == MFVideoPrimaries_BT709 {
-        1
+    if primaries == MFVideoPrimaries_BT709 {
+        Some(1)
     } else if primaries == MFVideoPrimaries_BT2020 {
-        9
+        Some(9)
     } else if primaries == MFVideoPrimaries_DCI_P3 || p == 13 {
         // Display-P3 (D65). Windows 11's HEVC decoder reports the raw value **13** for Apple
         // Display-P3 Live Photos; the (stale) windows-crate 0.62 enum only names 13 as
@@ -329,24 +357,26 @@ pub(crate) unsafe fn native_color(reader: &IMFSourceReader, video: u32) -> Color
         // corpus: the paired still HEIC decodes to the Display-P3 (CICP 12) primaries matrix,
         // so tagging the motion sRGB here would oversaturate it. MF's named `DCI_P3` (CICP 11)
         // maps here too — same RGB primaries, DCI vs D65 white, near-identical for SDR.
-        12
+        Some(12)
     } else {
-        return ColorTransform::srgb();
-    };
-    let cicp_t: u8 = if transfer == MFVideoTransFunc_709 {
-        1
+        None
+    }
+}
+
+/// `MFVideoTransferFunction` → CICP transfer, else `None` (passthrough).
+fn mf_transfer_cicp(t: u32) -> Option<u8> {
+    let transfer = MFVideoTransferFunction(t as i32);
+    if transfer == MFVideoTransFunc_709 {
+        Some(1)
     } else if transfer == MFVideoTransFunc_sRGB {
-        13
+        Some(13)
     } else if transfer == MFVideoTransFunc_2084 {
-        16
+        Some(16)
     } else if transfer == MFVideoTransFunc_HLG {
-        18
+        Some(18)
     } else {
-        return ColorTransform::srgb();
-    };
-    // Matrix 0 (identity/RGB) + full range: the buffer is already RGB — only primaries and
-    // transfer matter for the shader transform.
-    ColorTransform::from_cicp(cicp_p, cicp_t, 0, true)
+        None
+    }
 }
 
 /// Copy one RGB32 sample out as straight-alpha RGBA8, honoring the row stride

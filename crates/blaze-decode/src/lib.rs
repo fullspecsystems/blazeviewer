@@ -117,6 +117,17 @@ pub fn fuzz_probe_avis(bytes: &[u8]) {
 pub fn fuzz_drawing(bytes: &[u8]) {
     dxf::fuzz(bytes);
 }
+/// Fuzz-harness hook (hidden; `fuzz/fuzz_targets/vui.rs`): reads arbitrary bytes as an HEVC and
+/// an H.264 Annex B stream and parses the first SPS's colour tags. Never part of a real build.
+#[cfg(feature = "fuzz-internals")]
+#[doc(hidden)]
+pub fn fuzz_vui(bytes: &[u8]) {
+    let _ = vui::from_annex_b(vui::Codec::Hevc, bytes);
+    let _ = vui::from_annex_b(vui::Codec::H264, bytes);
+}
+// Colour tags from a video stream's SPS, which Media Foundation's Matroska source ignores.
+#[cfg(any(windows, test, feature = "fuzz-internals"))]
+mod vui;
 // Shared ISOBMFF/`colr` parsing for the HEVC/AV1 container backends (WIC, Image I/O,
 // libheif). Only compiled where one of them is — keeps non-HEIC targets (e.g. a
 // libheif-less Linux bench build) dead-code-free.

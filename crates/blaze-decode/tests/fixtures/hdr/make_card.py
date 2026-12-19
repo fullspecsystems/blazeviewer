@@ -11,6 +11,14 @@ Standard library only, so the card is independent of every decoder we test.
 
     make_card.py pq  out.png
     make_card.py hlg out.png
+    make_card.py pq --yuv FRAMES [--bits 8|10] [--every N] OUT|-
+
+`--yuv` writes the card as raw limited-range BT.2020 YUV 4:2:0 frames (yuv420p10le, or
+yuv420p for 8 bits) for an encoder to read: grey, so Y carries the code value and chroma is
+neutral. ffmpeg's own RGB to 10-bit limited-range conversion scales by about 879.7 rather
+than 876, which lands each patch 2 to 4 codes high, so the clips are made from these
+frames. Down the last 12 columns runs a frame counter, eight 8-row cells with bit zero at the
+top, black where frame // N has that bit set (see scripts/hdr/check.rs).
 """
 import math
 import struct
@@ -46,12 +54,41 @@ def chunk(kind, data):
     return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
 
+def yuv_frames(codes, frames, bits, every):
+    """Raw 4:2:0 frames of the card at `bits` (8 or 10), limited range, with the counter."""
+    black, span, neutral = (64, 876, 512) if bits == 10 else (16, 219, 128)
+    pack = (lambda v: struct.pack("<H", v)) if bits == 10 else (lambda v: bytes([v]))
+    ys = [round(black + span * c) for c in codes]
+    width, height = PATCH * len(codes), PATCH
+    chroma = pack(neutral) * (width // 2 * height // 2)
+    for n in range(frames):
+        count = n // every
+        rows = []
+        for y in range(height):
+            cell = y // 8
+            dark = cell < 8 and count >> cell & 1
+            row = [ys[x // PATCH] for x in range(width)]
+            if dark:
+                row[width - 12:] = [black] * 12
+            rows.append(b"".join(pack(v) for v in row))
+        yield b"".join(rows) + chroma + chroma
+
+
 def main():
-    transfer, out = sys.argv[1], sys.argv[2]
+    transfer, out = sys.argv[1], sys.argv[-1]
     nits, encode, tc = {
         "pq": (PQ_NITS, pq_encode, 16),
         "hlg": (HLG_NITS, hlg_encode, 18),
     }[transfer]
+    if "--yuv" in sys.argv:
+        opt = lambda name, default: int(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
+        frames = opt("--yuv", 1)
+        bits, every = opt("--bits", 10), opt("--every", 1)
+        sink = sys.stdout.buffer if out == "-" else open(out, "wb")
+        for frame in yuv_frames([encode(n) for n in nits], frames, bits, every):
+            sink.write(frame)
+        sink.flush()
+        return
     codes = [round(encode(n) * 65535) for n in nits]
     width, height = PATCH * len(nits), PATCH
     row = b"".join(struct.pack(">HHH", v, v, v) * PATCH for v in codes)

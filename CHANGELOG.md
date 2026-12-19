@@ -56,6 +56,16 @@ with any pre-release suffix carried only by the tag.
   their white at the brightness you chose for SDR content in Windows' HDR settings,
   like the rest of your screen, with highlights above it up to your display's peak.
   Before, their white sat far dimmer than everything else.
+- On Windows, MKV videos play at their full frame rate. Most showed only every other frame.
+- On Windows, HDR videos in MKV files play in HDR. Most played washed out, as if they were SDR.
+- On Windows, an HDR video keeps its color when the window is smaller than the video. It could
+  turn green.
+- On Windows, a rotated HDR video, like one filmed in portrait on an iPhone, plays upright and in
+  color.
+- On Windows, 4K AV1 videos with 10-bit color play correctly. They could show scrambled gray
+  stripes instead of the picture.
+- On Windows, a video your graphics card can't decode plays on the processor instead of not
+  playing.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
   If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter

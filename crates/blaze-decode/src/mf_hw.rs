@@ -15,17 +15,20 @@
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11Multithread, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+    D3D11CreateDevice, ID3D11Device, ID3D11Multithread, ID3D11Texture2D,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::Media::MediaFoundation::{
-    IMF2DBuffer2, IMFAttributes, IMFDXGIDeviceManager, IMFSample, IMFSourceReader,
-    MF2DBuffer_LockFlags_Read, MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType,
-    MFCreateSourceReaderFromByteStream, MFCreateSourceReaderFromURL, MFMediaType_Video,
-    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoTransFunc_2084,
-    MFVideoTransFunc_HLG, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_VIDEO_PROFILE,
-    MF_MT_YUV_MATRIX, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
+    IMF2DBuffer2, IMFAttributes, IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaType, IMFSample,
+    IMFSourceReader, MF2DBuffer_LockFlags_Read, MFCreateAttributes, MFCreateDXGIDeviceManager,
+    MFCreateMediaType, MFCreateSourceReaderFromByteStream, MFCreateSourceReaderFromURL,
+    MFMediaType_Video, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
+    MFVideoFormat_P010, MFVideoTransFunc_2084, MFVideoTransFunc_HLG, MF_MT_FRAME_SIZE,
+    MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_VIDEO_PROFILE, MF_MT_YUV_MATRIX,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
     MF_SOURCE_READER_D3D_MANAGER, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM,
 };
@@ -168,6 +171,7 @@ pub(crate) unsafe fn negotiate_nv12(
         )?;
     }
     reader.SetCurrentMediaType(video, None, &out)?;
+    crate::mf_poster::keep_source_timing(reader);
     let cur = reader.GetCurrentMediaType(video)?;
     let packed = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
     Ok(((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32))
@@ -192,6 +196,7 @@ pub(crate) unsafe fn negotiate_p010(
         )?;
     }
     reader.SetCurrentMediaType(video, None, &out)?;
+    crate::mf_poster::keep_source_timing(reader);
     let cur = reader.GetCurrentMediaType(video)?;
     let packed = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
     Ok(((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32))
@@ -201,9 +206,11 @@ pub(crate) unsafe fn negotiate_p010(
 /// HLG), and CICP colour-primaries — read from the **native** media type. The
 /// transfer + primaries drive the HDR `VideoColorInfo` for the P010 path; MF
 /// strips those off the negotiated P010 *output* type (verified: it reports no
-/// transfer/primaries), so the producer carries them itself. Missing attributes
-/// take the broadcast conventions: limited range, BT.709 for ≥720p / BT.601 below,
-/// SDR transfer, BT.709 primaries.
+/// transfer/primaries), so the producer carries them itself. An attribute MF
+/// leaves out comes from the stream's own SPS ([`stream_vui`]): its Matroska
+/// source reports only the container's `Colour` element, which most HDR MKVs
+/// lack. Still missing, they take the broadcast conventions: limited range,
+/// BT.709 for ≥720p / BT.601 below, SDR transfer, BT.709 primaries.
 pub(crate) struct NativeColor {
     pub yuv_matrix: YuvMatrix,
     pub full_range: bool,
@@ -226,31 +233,87 @@ pub(crate) unsafe fn native_color(reader: &IMFSourceReader, height: u32) -> Nati
             eight_bit: false,
         };
     };
-    let yuv_matrix = match native.GetUINT32(&MF_MT_YUV_MATRIX) {
-        Ok(2) => YuvMatrix::Bt601,
-        Ok(1) | Ok(3) => YuvMatrix::Bt709,
-        Ok(4) | Ok(5) => YuvMatrix::Bt2020,
-        _ => default_matrix(height),
+    let vui = stream_vui(&native);
+    // Each MF enum's 0 is "unknown": treat it like a missing attribute.
+    let attr = |key| native.GetUINT32(key).ok().filter(|&v| v != 0);
+    let primaries = match attr(&MF_MT_VIDEO_PRIMARIES) {
+        Some(p) => mf_primaries_to_cicp(p),
+        None => vui.and_then(|v| v.primaries).unwrap_or(1),
     };
-    let full_range = matches!(native.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE), Ok(1));
-    let transfer = match native.GetUINT32(&MF_MT_TRANSFER_FUNCTION) {
-        Ok(t) if t == MFVideoTransFunc_2084.0 as u32 => VideoTransfer::Pq,
-        Ok(t) if t == MFVideoTransFunc_HLG.0 as u32 => VideoTransfer::Hlg,
-        _ => VideoTransfer::SrgbLike,
+    let yuv_matrix = match attr(&MF_MT_YUV_MATRIX) {
+        Some(2) => YuvMatrix::Bt601,
+        Some(1) | Some(3) => YuvMatrix::Bt709,
+        Some(4) | Some(5) => YuvMatrix::Bt2020,
+        _ => vui
+            .and_then(|v| cicp_matrix(v.matrix?))
+            // BT.2020 video uses its own matrix. A VP9 or AV1 stream has no SPS for
+            // MF to hand over, and YouTube's Matroska `Colour` names only the
+            // primaries and curve.
+            .or((primaries == 9).then_some(YuvMatrix::Bt2020))
+            .unwrap_or_else(|| default_matrix(height)),
     };
-    let primaries = mf_primaries_to_cicp(native.GetUINT32(&MF_MT_VIDEO_PRIMARIES).unwrap_or(0));
-    // HEVC Main (profile 1) is 8-bit. Main 10 is 2; other codecs report profiles that
-    // don't say, so they keep the P010 path.
-    let eight_bit = native
-        .GetGUID(&MF_MT_SUBTYPE)
-        .is_ok_and(|s| s == MFVideoFormat_HEVC)
-        && native.GetUINT32(&MF_MT_VIDEO_PROFILE) == Ok(1);
+    let full_range = match attr(&MF_MT_VIDEO_NOMINAL_RANGE) {
+        Some(range) => range == 1, // MFNominalRange_0_255
+        None => vui.and_then(|v| v.full_range).unwrap_or(false),
+    };
+    let transfer = match attr(&MF_MT_TRANSFER_FUNCTION) {
+        Some(t) if t == MFVideoTransFunc_2084.0 as u32 => VideoTransfer::Pq,
+        Some(t) if t == MFVideoTransFunc_HLG.0 as u32 => VideoTransfer::Hlg,
+        Some(_) => VideoTransfer::SrgbLike,
+        None => match vui.and_then(|v| v.transfer) {
+            Some(16) => VideoTransfer::Pq,
+            Some(18) => VideoTransfer::Hlg,
+            _ => VideoTransfer::SrgbLike,
+        },
+    };
+    // The SPS says the bit depth outright. Without one, HEVC Main (profile 1) is 8-bit;
+    // Main 10 is 2, and other codecs report profiles that don't say, so they keep P010.
+    let eight_bit = match vui {
+        Some(v) => v.bit_depth == 8,
+        None => {
+            native
+                .GetGUID(&MF_MT_SUBTYPE)
+                .is_ok_and(|s| s == MFVideoFormat_HEVC)
+                && native.GetUINT32(&MF_MT_VIDEO_PROFILE) == Ok(1)
+        }
+    };
     NativeColor {
         yuv_matrix,
         full_range,
         transfer,
         primaries,
         eight_bit,
+    }
+}
+
+/// The colour tags in the stream's own SPS, from the native type's
+/// `MF_MT_MPEG_SEQUENCE_HEADER` (Annex B parameter sets). HEVC and H.264; `None`
+/// for any other codec, or when there is no SPS that parses.
+pub(crate) unsafe fn stream_vui(native: &IMFMediaType) -> Option<crate::vui::StreamColor> {
+    let codec = match native.GetGUID(&MF_MT_SUBTYPE).ok()? {
+        s if s == MFVideoFormat_HEVC => crate::vui::Codec::Hevc,
+        s if s == MFVideoFormat_H264 => crate::vui::Codec::H264,
+        _ => return None,
+    };
+    // Parameter sets are a few hundred bytes; anything vast is not worth reading.
+    let len = native.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).ok()?;
+    if len == 0 || len > 1 << 16 {
+        return None;
+    }
+    let mut header = vec![0u8; len as usize];
+    native
+        .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut header, None)
+        .ok()?;
+    crate::vui::from_annex_b(codec, &header)
+}
+
+/// CICP (H.273) matrix coefficients → the shader's YUV matrix, for the ones it has.
+fn cicp_matrix(m: u8) -> Option<YuvMatrix> {
+    match m {
+        1 => Some(YuvMatrix::Bt709),
+        5 | 6 => Some(YuvMatrix::Bt601),
+        9 | 10 => Some(YuvMatrix::Bt2020),
+        _ => None,
     }
 }
 
@@ -266,6 +329,38 @@ fn mf_primaries_to_cicp(p: u32) -> u8 {
         9 => 9,   // BT2020                      → CICP 9
         11 => 12, // DCI_P3 → the common display P3-D65 (CICP 12)
         _ => 1,   // unknown → BT.709
+    }
+}
+
+/// Check that a hardware sample's GPU surface is in the negotiated format. With no
+/// video processor in the chain the reader can hand over the decoder's own surface:
+/// the GPU AV1 decoder returns 10-bit P010 for an NV12 request, which reads as noise.
+/// A sample that isn't on a GPU surface passes.
+pub(crate) unsafe fn check_surface_format(sample: &IMFSample, p010: bool) -> Result<(), String> {
+    let Ok(buffer) = sample.GetBufferByIndex(0) else {
+        return Ok(());
+    };
+    let Ok(dxgi) = buffer.cast::<IMFDXGIBuffer>() else {
+        return Ok(());
+    };
+    let mut raw = std::ptr::null_mut();
+    dxgi.GetResource(&ID3D11Texture2D::IID, &mut raw)
+        .map_err(|e| e.to_string())?;
+    let texture = ID3D11Texture2D::from_raw(raw);
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    texture.GetDesc(&mut desc);
+    let want = if p010 {
+        DXGI_FORMAT_P010
+    } else {
+        DXGI_FORMAT_NV12
+    };
+    if desc.Format == want {
+        Ok(())
+    } else {
+        Err(format!(
+            "the decoder returned DXGI format {}",
+            desc.Format.0
+        ))
     }
 }
 

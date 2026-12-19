@@ -41,5 +41,24 @@ for spec in pq:16:smpte2084 hlg:18:arib-std-b67; do
   got=$(ffprobe -v error -select_streams v:0 -read_intervals %+#1 \
     -show_entries frame=color_transfer -of csv=p=0 "$name-card.mp4" | head -1 | tr -d ',')
   [[ "$got" == "$trc" ]] || { echo "$name-card.mp4: VUI transfer is '$got', want $trc" >&2; exit 1; }
+
+  # The same stream in Matroska with no colour description in the container, like most HDR
+  # MKVs: Windows' Matroska source then reports no transfer or primaries, so only the HEVC VUI
+  # says the clip is HDR (vui.rs).
+  ffmpeg -hide_banner -loglevel error -y -i "$name-card.mp4" -c copy \
+    -color_primaries unknown -color_trc unknown -colorspace unknown "$name-card.mkv"
 done
+
+# A 4K60 PQ card, heavy enough that Windows decodes it on the GPU (mf_video_producer.rs). The
+# YUV comes from make_card.py with exact code values (ffmpeg's RGB conversion lands 2 to 4
+# codes high), scaled by pixel replication and letterboxed in video black. Six frames. Then
+# a copy that displays rotated, which only a video processor can turn upright.
+tags=(-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv)
+python3 make_card.py pq --yuv 6 - |
+  ffmpeg -hide_banner -loglevel error -y -f rawvideo -pix_fmt yuv420p10le -s 384x64 \
+    -framerate 60 "${tags[@]}" -i - -vf "scale=3840:640:flags=neighbor,pad=3840:2160:0:760:black" \
+    -c:v libx265 -pix_fmt yuv420p10le \
+    -x265-params "log-level=error:crf=4:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited" \
+    "${tags[@]}" -tag:v hvc1 pq-card-4k.mp4
+ffmpeg -hide_banner -loglevel error -y -display_rotation 90 -i pq-card-4k.mp4 -c copy pq-card-4k-rot90.mp4
 ls -la ./*-card.*
