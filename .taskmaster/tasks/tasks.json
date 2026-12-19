@@ -1835,12 +1835,48 @@
         "testStrategy": "Replay identical target times on long and short GOP fixtures. Measure p50/p95/p99 for time to the first correct frame. Verify rapid seeks, frame accuracy and audio recovery.",
         "subtasks": [],
         "updatedAt": "2026-12-19T12:43:00.494Z"
+      },
+      {
+        "id": 197,
+        "title": "Navigate chapters in MKV, MP4 and MOV videos",
+        "description": "Read named chapter marks and jump to a chapter from Playback. Reuse the existing seek controls on Mac, Windows and Linux.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Read chapter metadata off-thread, including the unspecified language on Mac. Keep one ordered timeline per item and title. Start with Playback → Chapters and assignable actions. Add Previous and Next Chapter buttons only for videos with multiple chapters. Keep Next Item distinct. Review subtle seek-bar ticks separately. Preserve continuous scrubbing, Next Item and pause state. See .taskmaster/docs/bluray-plan.md.",
+        "testStrategy": "Generate named and unnamed chapters and compare the menu with the fixture. Cover different time bases, missing language, no chapters, paused and repeated skips, nonzero origins and stale probes. Test all playback routes.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T16:18:27.138Z"
+      },
+      {
+        "id": 198,
+        "title": "Identify the main feature when opening a Blu-ray folder",
+        "description": "For an explicitly opened unencrypted Blu-ray folder, show a poster and Play Blu-ray hint. Offer a title choice when several cuts or episodes are plausible.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Start with a metadata-only experiment comparing libbluray's recommendation with a largest-file guess. Keep the folder and sibling files accessible. Only offer playback for complete, supported titles. Review multi-clip playback separately. Exclude disc menus and Java. See .taskmaster/docs/bluray-plan.md.",
+        "testStrategy": "Use single-clip films, episode discs, duplicate playlists, split features and damaged folders. Verify direct file opens, cancellation, safe virtual-item actions, no extra ordinary folder scans, and no silent partial playback.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T16:17:22.903Z"
+      },
+      {
+        "id": 199,
+        "title": "Display embedded Blu-ray PGS picture subtitles",
+        "description": "Make supported PGS tracks selectable with the existing subtitle controls on MKV and M2TS. Preserve authored positioning, colour and transparency.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Start with the multitrack.mkv fixture and check decoder availability in each package. Extend the shared subtitle engine with bounded, seek-aware picture events. Reuse the SwiftUI and wgpu overlays, preserve text styling and distinguish forced tracks from forced objects. See .taskmaster/docs/bluray-plan.md.",
+        "testStrategy": "Test timed replacement and clearing, multiple objects, palette and alpha changes, forced signs, paused seeks and stale tracks. Compare real captions at native size, 2× and reduced size on SDR and HDR. Measure SMB reads and peak memory.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T16:17:22.903Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T12:43:00.494Z",
-      "taskCount": 60,
+      "lastModified": "2026-12-19T16:18:27.138Z",
+      "taskCount": 63,
       "completedCount": 6,
       "tags": [
         "master"

@@ -1,0 +1,228 @@
+# Chapters, Blu-ray folders and picture subtitles
+
+Draft for discussion · 2026-12-19 · [Backlog](../tasks/tasks.json) · No release target
+
+These are three independent improvements. Someone with a single MKV can use
+chapters and picture subtitles without ever opening a disc folder. Someone
+with a full folder rip should be able to press one key to watch the film.
+Keep disc menus, Java, physical drives, encrypted discs, ISO mounting and
+online lookups out of scope.
+
+| Order | First useful result | Where to stop and review |
+| --- | --- | --- |
+| #197 Chapters | Jump to a named scene in an MKV or MP4. | Try a concert, a long film and a short clip with a crowded timeline. |
+| #198 Blu-ray folders | Enter a folder and see the likely main feature. | Compare the choice with the intended cut before wiring playback. |
+| #199 Picture subtitles | Select an embedded PGS track in an MKV or M2TS. | Compare signs, dialogue and a high-DPI close-up on actual displays. |
+
+## What happens when I open a Blu-ray folder?
+
+For an explicitly opened film folder or its `BDMV` directory, show a single
+**Blu-ray** item first. Give it a poster from the feature when available.
+Keep any cover art, trailer or other ordinary files accessible as neighbours.
+The folder tree and breadcrumb still describe the folder the user opened.
+
+| Current item | Clickable hint above the info line | Info line example |
+| --- | --- | --- |
+| One clear, playable feature | ▶ Play Blu-ray **[P]** | Main feature · 2:14:32 · 24 chapters |
+| Several plausible titles | Choose title… **[P]** | Blu-ray · 4 titles |
+| The user moved to a trailer | ▶ Play **[P]** | The trailer's own details |
+| The user moved to cover art | No video hint | The image's own details |
+
+Show only known facts. The examples use the default binding. Use the current
+shortcut, the usual fade and hover behaviour, and the same action for the
+pill, keyboard, menu and toolbar. After the hint fades the disc stays
+identifiable and playable. A title list remains reachable under **Playback →
+Blu-ray Titles** even when we have a strong guess. While playing, `P` resumes
+its usual play/pause job. No autoplay on folder entry.
+
+The important distinction is **what is selected**. Opening a folder may
+select its Blu-ray item. Opening a specific JPEG or `.m2ts`, or browsing
+`BDMV/STREAM`, must land on that exact file. A late disc result must never
+replace a user's new selection. Do not recursively search a movie library
+for discs as a side effect of ordinary browsing.
+
+## #197 · Chapters for ordinary videos
+
+Blaze already has a scrubber, seek commands and playback clocks. It has no
+chapter reader or chapter navigation in the current source. Start with a
+**Playback → Chapters** submenu and bindable **Previous Chapter** and
+**Next Chapter** actions. Show a pair of chapter buttons on the playback
+bar when the video has multiple usable chapter marks. Put one on each side
+of Play/Pause. Keep **Next Item** separate, with a distinct icon, a small
+gap, tooltip and accessible name. Disable unavailable directions at the
+ends. On narrow windows prefer the submenu over squeezing the scrubber.
+Defer layout changes while scrubbing so a late probe cannot move the knob.
+Keep Next Item, Space, Shift+Space, Backspace and existing time seeks intact.
+
+1. **Read once.** Collect [FFmpeg chapters](https://ffmpeg.org/doxygen/trunk/structAVChapter.html)
+   alongside `ff_probe_video_details` or the trimmed Windows `ff_probe_tracks`
+   in `blaze-decode/src/ffmpeg`. Use the existing metadata worker in
+   `blaze-app-core/src/media_details.rs`. On native Mac playback use the
+   existing AVAsset's asynchronous chapter groups, including a fallback to
+   an available locale if preferred languages yield nothing. Avoid a second
+   full probe. Preserve the playback backend's audio and subtitle track IDs.
+2. **One ordered timeline.** In the shared core, convert chapter times using
+   each chapter's time base and the same origin as playback. Use checked integer
+   arithmetic. Reject invalid times, bound labels and counts, sort, merge
+   duplicate starts and retain a useful label. Don't invent a chapter before
+   the first authored mark. Give an unnamed mark a number. Ignore results
+   for a previous item, title or session.
+3. **Make jumps predictable.** Show the active entry and start times, e.g.
+   `03   Encore   1:02:18`. Next goes to the next start. Proposed Previous
+   restarts the chapter after three seconds, otherwise goes back one. Never
+   advance to another file at either end. Keep paused playback paused.
+   Reuse the seek paths in `app_core_impl/video.rs` and `CoreModel.swift`
+   across AVPlayer, sample-buffer and shared session playback. Use the
+   latest requested destination for rapid chapter skips, and the actual
+   landed time for the active marker and sync.
+4. **Then add unobtrusive ticks** in `VideoControls.swift` and `panels_ui.rs`.
+   Give hover a chapter name and time. Collapse overlapping ticks visually,
+   retain every entry in the keyboard-accessible menu and leave fine
+   scrubbing continuous. No snapping, growing labels or changes to the
+   scrubber's width. No extra button on videos without chapters.
+
+**First tests.** Generate two named chapters in the existing short MKV and
+MP4 fixtures. Test unnamed, duplicate and late first marks, a nonzero
+source origin, a paused jump, rapid reversals, end-of-file, and no chapters.
+Exercise all playback routes and verify the movie can be played without
+opening Details. Check [the seek work](../plans/133-network-video-readahead.md)
+and #195 for streams that land late.
+
+## #198 · Identify the feature before expanding the player
+
+**First experiment.** Given an explicitly selected unencrypted disc folder,
+read the title list and report a recommendation, duration, chapters, clip
+count and why it won. Do this with metadata alone. Compare against the
+largest stream as a baseline. This is the small part. A live player is not
+needed to evaluate the guess.
+
+- Try [libbluray's title and playlist API](https://videolan.videolan.me/libbluray/bluray_8h.html)
+  with Java disabled. Compare `bd_get_main_title` with plausible candidates
+  from the title list. Deduplicate identical ordered clip ranges and angles,
+  preserving genuinely different edits. Duration is a useful hint. A large
+  stream can be an extra, and the longest playlist can be a play-all edition.
+- If plausible cuts or several episode-length titles remain, offer a small
+  list sorted by duration with chapter count and playlist number. Show a
+  distinct play-all entry when known. Use real titles when present. Never
+  invent labels such as “Director's Cut”. Do not silently substitute an extra
+  when the recommended feature cannot be played.
+- Before taking a shipping dependency, check the pinned library build,
+  cross-platform packaging, notices, incremental size, cancellation on
+  network shares and file writes. Compare with a limited metadata reader
+  only if that dependency proves expensive. No Java, cache, network
+  requests or disc code execution.
+
+**Integrate with folder browsing.** Detect the structure from entries already
+seen by the folder worker. Validate `BDMV/index.bdmv`, `PLAYLIST` and
+`STREAM` off-thread only for a candidate root. Confine clip references to
+the selected disc. Handle the otherwise empty folder before the welcome
+screen appears. Reuse the scan generation in `app_core_impl/dir_scan.rs`.
+Give the synthetic item an explicit identity and an in-memory title choice.
+Never let thumbnail or metadata readers treat the folder as image bytes,
+or let Delete, Quick Sort, rename or export target a disc or its backing
+stream through the virtual item. Test these safety properties first.
+
+The shared hint code in `app_core_impl/item_kind.rs` and `animation.rs`
+operates on the displayed item. Extend that path and the matching
+`PlayHintView.swift` and `panels_ui.rs` labels. Keep the title choice
+available even if a poster fails. Returning to the parent, cancelling a
+chooser and moving to another item should behave like ordinary navigation.
+
+**Playback is a separate gate.** First play a verified single-clip title
+through the existing M2TS route. Respect any in/out trims, stream origin
+and chapter offsets. Until those are accurate, offer only titles that
+correspond to the whole stream. Explain unsupported titles and keep the
+files browsable. Never play the first fragment as though it were the movie.
+
+For a later multi-clip experiment use the [playlist clip times](https://videolan.videolan.me/libbluray/structBLURAY__CLIP__INFO.html)
+to define one presentation timeline. Evaluate a seekable reader against
+[FFmpeg's Blu-ray input](https://ffmpeg.org/ffmpeg-protocols.html#bluray).
+Verify seeks across joins, language continuity, forced subtitles, timestamp
+changes and A/V sync on local and SMB copies. Windows uses Media Foundation
+for video, so confirm it can consume the proposed input before committing
+to a shared approach. Seamless branching needs its own review.
+
+**Test cases.** Single feature with extras, two cuts, episodic disc with
+play-all, split feature, repeated clips, damaged or missing playlist,
+unmounted share, mixed folder with cover art, direct file open, recursion,
+and a plain folder named BDMV. Record correct picks, ambiguous cases and
+wrong automatic picks separately. An uncertain choice is preferable to a
+confidently wrong one.
+
+## #199 · Blu-ray picture subtitles (PGS)
+
+PGS stores artwork. A caption may be a line of dialogue at the bottom, a
+translation next to a sign, or several objects at once. On a large display
+it can look softer than Blaze's text at native resolution. Preserve the
+authored colour, transparency, outline and position first. Let the user
+see the difference before adding controls.
+
+| Situation | Proposed behaviour |
+| --- | --- |
+| Only an English PGS track | Offer **English · PGS** in the normal picker. `C` works as usual. |
+| Equivalent text and PGS | Honour the user's choice, language, accessibility preferences and authored default. Prefer styled text for a genuine tie. |
+| Dialogue disabled | Respect the existing forced-sign preference and audio language. Never stack a duplicate forced track over dialogue. |
+| A picture track is selected | Explain “These subtitles are pictures. Their font and outline are part of the image.” Keep all text style preferences intact. |
+
+Use the original position by default, including signs near the top. Apply
+overall opacity. Defer a separate vertical adjustment until we have seen
+real samples. Automatically shifting the artwork into the letterbox can
+detach translations from objects. Keep [text placement](90-presenter-and-style-contract.md)
+unchanged. No OCR, AI, VobSub, DVB or standalone SUP in the first pass.
+
+1. **Decode a real cue.** Start with the hand-built PGS stream in
+   `crates/blaze-decode/tests/fixtures/video/multitrack.mkv`. Check for
+   `AV_CODEC_ID_HDMV_PGS_SUBTITLE` in each packaged FFmpeg. The Windows
+   allowlist in `scripts/setup-libheif.ps1` needs `pgssub`. Verify the
+   resulting DLLs on x64 and ARM64. Give supported PGS its own capability
+   in `blaze-decode/src/tracks.rs`. Keep other bitmap formats unsupported.
+2. **Handle changes and clears.** Use [FFmpeg's PGS decoder](https://ffmpeg.org/doxygen/trunk/pgssubdec_8c_source.html)
+   on a worker. Treat a timed display set as a replacement, including
+   multiple positioned rectangles, palette changes, alpha and forced
+   flags. A zero-object set removes the previous picture. Test forced
+   objects inside an otherwise ordinary PGS stream separately from tracks
+   flagged forced by the container. Never turn on the entire dialogue
+   track to show one forced sign.
+3. **Keep memory and I/O bounded.** Extend `subtitle_engine.rs` with
+   timed picture events alongside text. Avoid retaining decoded images for
+   a whole movie or rereading it from zero after a seek. Reuse playback
+   packets where practical. Provide a bounded, cancellable reader for
+   other playback routes. On seek or track switch, discard stale work and
+   rebuild the active display from an earlier complete state. Clear on
+   stop, navigation and failed recovery. Test late seeks on SMB, especially
+   when the next subtitle is minutes away.
+4. **Reuse both presenters.** Map the subtitle canvas to the displayed
+   video rectangle, clip correctly and composite in authored order. Scale
+   premultiplied pixels to avoid bright fringes. Produce the existing
+   premultiplied RGBA8 overlay and placement rect for SwiftUI and wgpu.
+   Start with the cropped union of visible objects, with checked bounds
+   and a byte budget. Rebuild on change only. Avoid text shaping for PGS.
+
+**Visual review.** Compare the same line as text and as a realistic 1080p
+bitmap at native size, reduced size and 2× enlargement. Check a sign and
+dialogue together, antialiased edges, fades, a clear followed by silence,
+letterboxing, Fill, zoom, moving between screens, SDR and HDR white levels.
+Measure differences against known pixels and timings. Include a paused
+seek into the middle of a caption and a jump just after it clears.
+
+## Evidence and release checks
+
+On 2026-12-19, local FFmpeg 9.0.2 read two named chapters from temporary
+remuxes of the repository's MKV and MP4 fixtures. The same MP4 files
+returned **zero** chapter groups with the Mac's preferred languages and
+**two** with the advertised `und` locale. This also reproduced with the
+Nero chapter atom disabled. Include that case in the Mac tests.
+
+The existing MKV fixture produced one PGS rectangle at 0.0 s and an empty
+display at 0.8 s. Both reported an open-ended duration. The fixture's 8 × 8
+square tests clearing. Visual quality still needs realistic samples. Repeat
+these local checks with the libraries in the shipping builds.
+
+For each task, start with failing fixture tests. Compare before and after
+on the same corpus, including local and SMB runs. Report p50/p95/p99 for
+folder open, first frame and relevant seek or subtitle delays, peak memory,
+bytes read and package-size change. Check ordinary photo browsing with
+the feature idle. No UI-thread I/O, keypress-time decoding, per-frame heap
+work, persisted titles, extra folder history or on-disk subtitle caches.
+Before shipping, update the changelog, keyboard help and website handoff
+for the behaviours actually verified on each platform.
