@@ -3169,6 +3169,7 @@ final class CoreModel {
               NSEvent.pressedMouseButtons == 0, let content = window.contentView
         else { return false }
         let point = window.mouseLocationOutsideOfEventStream
+        guard !canvas.isInToolbar(point) else { return false }
         return content.hitTest(content.superview?.convert(point, from: nil) ?? point) === canvas
     }
 

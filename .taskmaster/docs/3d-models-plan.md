@@ -331,6 +331,18 @@ port it.
 
 ## Handoff
 
+### 2026-12-19 — Mac toolbar drags across displays (#164.5, Rowan)
+
+- The hit-test exclusion in `d49373c7` fixed the orbit but made AppKit
+  reposition the window during a drag across displays. Reproduced with
+  Rectangle closed. A single-screen drag missed this regression.
+- Keep the full-size canvas in the native hit path. At mouse-down, use the
+  window's `contentLayoutRect` to decide whether to forward the entire
+  gesture to the viewer. Recheck a drag in each direction across a display
+  boundary with a settled model, then orbit from just below the toolbar
+  into it. The first gesture should move only the window, the second only
+  the model.
+
 ### 2026-12-18 — Mac toolbar drags and 3D models (#164.5, Rowan)
 
 - **Cause.** The full-size Metal view under the glass toolbar accepted a press in

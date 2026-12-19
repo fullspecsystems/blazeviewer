@@ -98,18 +98,6 @@ final class MetalCanvasNSView: NSView {
     /// ring sits. `CoreModel` re-asserts this on `didBecomeKey`.
     override var acceptsFirstResponder: Bool { true }
 
-    /// The canvas draws behind the glass toolbar. A press in an empty part of
-    /// the bar can reach it even as AppKit starts moving the window (#164.5).
-    /// Decide ownership at hit time so a real canvas drag can still cross the bar.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if let window, let superview, window.styleMask.contains(.fullSizeContentView),
-           model?.speedModeFullscreen != true,
-           superview.convert(point, to: nil).y >= window.contentLayoutRect.maxY {
-            return nil
-        }
-        return super.hitTest(point)
-    }
-
     override func makeBackingLayer() -> CALayer {
         let layer = CAMetalLayer()
         // Never stretch stale contents. When the window jumps size in one step (the F
@@ -128,6 +116,18 @@ final class MetalCanvasNSView: NSView {
     }
 
     // MARK: - Pointer + gestures → the core (winit conventions: physical px, top-left origin)
+
+    /// A press can reach the canvas behind the glass toolbar while AppKit moves
+    /// the window (#164.5). Keep normal hit testing: returning nil here made
+    /// AppKit jump the window between displays. Filter the whole gesture by
+    /// where it began so an orbit or PDF selection can still cross the bar.
+    private(set) var canvasPressActive = false
+
+    func isInToolbar(_ windowPoint: NSPoint) -> Bool {
+        guard let window, window.styleMask.contains(.fullSizeContentView),
+              model?.speedModeFullscreen != true else { return false }
+        return windowPoint.y >= window.contentLayoutRect.maxY
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -172,6 +172,7 @@ final class MetalCanvasNSView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard canvasPressActive else { return }
         let (x, y) = corePoint(for: event)
         if let model, model.pdfText.dragging {
             model.pdfText.drag(to: CGPoint(x: CGFloat(x), y: CGFloat(y)), model: model)
@@ -183,11 +184,14 @@ final class MetalCanvasNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        canvasPressActive = false
+        guard !isInToolbar(event.locationInWindow) else { return }
         // Control-click is a secondary click on a one-button mouse or trackpad.
         if event.modifierFlags.contains(.control), model?.pdfText.hasSelection == true {
             rightMouseDown(with: event)
             return
         }
+        canvasPressActive = true
         // Track the press position first so control hit-tests see the click point.
         let (x, y) = corePoint(for: event)
         model?.modifiersChanged(event.modifierFlags)
@@ -200,6 +204,8 @@ final class MetalCanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard canvasPressActive else { return }
+        canvasPressActive = false
         if let model, model.pdfText.dragging {
             model.pdfText.end()
             // Selection drags stay in AppKit. Give the core the final position
@@ -211,6 +217,7 @@ final class MetalCanvasNSView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard !isInToolbar(event.locationInWindow) else { return }
         // Track the position first (the core builds the menu from live state at the cursor),
         // then let the model pop the menu the ShowContextMenu effect describes.
         let (x, y) = corePoint(for: event)
@@ -219,6 +226,7 @@ final class MetalCanvasNSView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard !isInToolbar(event.locationInWindow) else { return }
         model?.modifiersChanged(event.modifierFlags)
         if event.hasPreciseScrollingDeltas {
             // Trackpad two-finger swipe: points → physical px (the winit PixelDelta unit).
@@ -233,15 +241,18 @@ final class MetalCanvasNSView: NSView {
     }
 
     override func magnify(with event: NSEvent) {
+        guard !isInToolbar(event.locationInWindow) else { return }
         model?.pinch(delta: Float(event.magnification))
     }
 
     /// Two-finger twist: rolls a 3D model so an upside-down one can be stood up.
     override func rotate(with event: NSEvent) {
+        guard !isInToolbar(event.locationInWindow) else { return }
         model?.twist(degrees: event.rotation)
     }
 
     override func smartMagnify(with event: NSEvent) {
+        guard !isInToolbar(event.locationInWindow) else { return }
         model?.doubleTap()
     }
 
