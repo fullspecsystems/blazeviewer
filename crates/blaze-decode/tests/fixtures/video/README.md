@@ -195,3 +195,14 @@ Regen:
 ```sh
 ffmpeg -i hdr_pq.mp4 -c copy hdr_pq.mkv
 ```
+
+## two-track.m2ts
+
+The Mac track menu needs FFmpeg stream indices for AVCHD playback. AVFoundation
+can read this file's video while reporting no audio. Regenerate with FFmpeg.
+
+```sh
+ffmpeg -f lavfi -i color=s=320x180:r=24 -f lavfi -i anullsrc=r=48000:cl=stereo \
+  -t 1 -map 0:v -map 1:a -map 1:a -c:v libx264 -threads 2 -c:a ac3 -b:a 96k \
+  -mpegts_m2ts_mode 1 -metadata:s:a:0 language=eng -metadata:s:a:1 language=fra two-track.m2ts
+```

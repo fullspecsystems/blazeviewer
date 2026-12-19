@@ -165,24 +165,28 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 
     #[cfg(any(windows, target_os = "macos"))]
     if let Some(path) = source.path(item) {
-        match blaze_decode::probe_video_details(path, generation) {
-            Ok(probe) => {
-                fill_rows(&probe.video);
-                media = Some(probe.tracks);
+        let native = || blaze_decode::probe_video_details(path, generation);
+        #[cfg(all(target_os = "macos", feature = "ffvideo"))]
+        let probe = {
+            use crate::video::{item_kind, LibraryItemKind, VideoInput};
+            let ffmpeg = || {
+                let input = VideoInput::Path(path.to_path_buf());
+                blaze_decode::ff_probe_video_details(&input, generation)
+            };
+            // Match the playback route. AVFoundation can successfully probe a
+            // transport stream yet report zero audio tracks. Even a nonempty
+            // AV catalog lacks the stream indices the FFmpeg player needs.
+            if matches!(item_kind(source, item), LibraryItemKind::Video(c) if !c.macos_native()) {
+                ffmpeg().or_else(|_| native())
+            } else {
+                native().or_else(|_| ffmpeg())
             }
-            // macOS + ffvideo (task #84 §8): AVFoundation can't probe the containers the
-            // FFmpeg backend plays (MKV/WebM/…) — same fallback split as playback, so the
-            // inspector rows appear.
-            #[cfg(all(target_os = "macos", feature = "ffvideo"))]
-            Err(_) => {
-                let input = crate::video::VideoInput::Path(path.to_path_buf());
-                if let Ok(probe) = blaze_decode::ff_probe_video_details(&input, generation) {
-                    fill_rows(&probe.video);
-                    media = Some(probe.tracks);
-                }
-            }
-            #[cfg(not(all(target_os = "macos", feature = "ffvideo")))]
-            Err(_) => {}
+        };
+        #[cfg(not(all(target_os = "macos", feature = "ffvideo")))]
+        let probe = native();
+        if let Ok(probe) = probe {
+            fill_rows(&probe.video);
+            media = Some(probe.tracks);
         }
 
         // Windows (task #100): Media Foundation gave the video facts above — keep them,
@@ -514,5 +518,24 @@ mod windows_ffprobe_tests {
         assert_eq!(archived.backend, loose.backend);
         assert_eq!(archived.subtitles.total, loose.subtitles.total);
         assert_eq!(archived.audio.total, loose.audio.total);
+    }
+}
+
+#[cfg(all(test, target_os = "macos", feature = "ffvideo"))]
+#[test]
+fn transport_stream_uses_the_playback_catalog() {
+    use blaze_decode::tracks::{MediaBackend, TrackLocator};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../blaze-decode/tests/fixtures/video/two-track.m2ts");
+    let src = blaze_source::FsSource::new(vec![path]);
+    let catalog = probe_job(&src, 0, 7).media.expect("audio catalog");
+    assert_eq!(catalog.backend, MediaBackend::FFmpeg);
+    assert_eq!(catalog.audio.tracks.len(), 2);
+    for track in &catalog.audio.tracks {
+        assert!(matches!(
+            catalog.locator(track.id),
+            Some(TrackLocator::FfStream(_))
+        ));
     }
 }
