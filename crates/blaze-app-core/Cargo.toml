@@ -96,6 +96,8 @@ export-codecs = ["blaze-encode/webp", "blaze-encode/jxl", "blaze-encode/jpegli"]
 avif-asm = ["blaze-encode/avif-asm"]
 
 [dev-dependencies]
+# Build an actual 7z for the thumbnail privacy regression test.
+sevenz-rust2 = "0.21.3"
 # Score exports against their source in `examples/codec_bench.rs` (rung 4's default qualities;
 # never shipped). BSD-2-Clause.
 ssimulacra2 = "0.5"

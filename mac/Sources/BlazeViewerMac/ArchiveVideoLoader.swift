@@ -23,10 +23,20 @@ final class ArchiveVideoLoader: NSObject, AVAssetResourceLoaderDelegate {
         self.contentType = UTType(filenameExtension: ext)?.identifier
         var comps = URLComponents()
         comps.scheme = "pbarchive"
-        comps.host = "entry"
-        comps.path = "/" + (name.isEmpty ? "clip" : name)
+        comps.host = UUID().uuidString
+        // The system only needs the type. Never put an archive member name
+        // into an AVFoundation URL, even one backed entirely by memory.
+        comps.path = ext.isEmpty ? "/clip" : "/clip." + ext
         self.url = comps.url ?? URL(string: "pbarchive://entry/clip")!
         super.init()
+    }
+
+    /// AVFoundation keeps its delegate weakly. The caller owns this loader
+    /// for as long as the asset can issue requests.
+    func makeAsset() -> AVURLAsset {
+        let asset = AVURLAsset(url: url)
+        asset.resourceLoader.setDelegate(self, queue: queue)
+        return asset
     }
 
     func resourceLoader(

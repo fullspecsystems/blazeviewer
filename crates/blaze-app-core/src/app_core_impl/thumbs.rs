@@ -556,7 +556,23 @@ mod tests {
     /// view session; this one exercises exactly the strip's new code paths.)
     #[test]
     fn thumbnail_session_writes_nothing_to_disk() {
+        check_thumbnail_session("folder");
+    }
+
+    #[test]
+    fn zip_thumbnail_session_writes_nothing_to_disk() {
+        check_thumbnail_session("zip");
+    }
+
+    #[test]
+    fn seven_z_thumbnail_session_writes_nothing_to_disk() {
+        check_thumbnail_session("7z");
+    }
+
+    fn check_thumbnail_session(kind: &str) {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
         use std::fs;
+        use std::io::Write;
 
         fn snapshot(dir: &std::path::Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
             let mut out = Vec::new();
@@ -576,22 +592,62 @@ mod tests {
             out
         }
 
-        let dir = std::env::temp_dir().join(format!("blaze_thumb_notrace_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("blaze_thumb_notrace_{kind}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("mkdir sandbox");
         const IMG: &[u8] = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../blaze-app/icons/blazeviewer.png"
         ));
-        let mut paths = Vec::new();
-        for name in ["a.png", "b.png", "c.png"] {
-            let p = dir.join(name);
-            fs::write(&p, IMG).expect("seed image");
-            paths.push(p);
+        let names = ["a.png", "b.png", "sub/c.png"];
+        let path = dir.join(format!("album.{kind}"));
+        match kind {
+            "zip" => {
+                let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+                for name in names {
+                    zip.start_file(name, zip::write::SimpleFileOptions::default())
+                        .unwrap();
+                    zip.write_all(IMG).unwrap();
+                }
+                zip.finish().unwrap();
+            }
+            "7z" => {
+                let mut writer = ArchiveWriter::create(&path).unwrap();
+                for name in names {
+                    writer
+                        .push_archive_entry(ArchiveEntry::new_file(name), Some(IMG))
+                        .unwrap();
+                }
+                writer.finish().unwrap();
+            }
+            _ => {
+                fs::create_dir(dir.join("sub")).unwrap();
+                for name in names {
+                    fs::write(dir.join(name), IMG).unwrap();
+                }
+            }
         }
         let before = snapshot(&dir);
-
-        let source: Arc<dyn ItemSource> = Arc::new(FsSource::new(paths));
+        let source: Arc<dyn ItemSource> = match kind {
+            "zip" => {
+                Arc::new(blaze_source::ZipSource::open(&path, None, |ext| ext == "png").unwrap())
+            }
+            "7z" => {
+                crate::scan::load_seven_z(&path, None, &blaze_source::OpenProgress::new(), 0)
+                    .unwrap()
+                    .source
+            }
+            _ => Arc::new(FsSource::new(
+                names.iter().map(|name| dir.join(name)).collect(),
+            )),
+        };
+        assert_eq!(source.len(), names.len());
+        let mut core = test_core();
+        core.native_thumbs = true;
+        core.source = source.clone();
+        core.playlist = Playlist::new(source.len(), 0);
+        core.toggle_thumbnails();
         // T1 fill path — the Thumb-purpose decode entry (EXIF-IFD1 probe, then
         // the fitted decode of the read bytes).
         for i in 0..source.len() {
@@ -605,15 +661,6 @@ mod tests {
             )
             .expect("thumb fill decode");
             // T0 capture + derive + cache insert.
-            let mut core = None;
-            let core = core.get_or_insert_with(|| {
-                let mut c = test_core();
-                c.native_thumbs = true;
-                c.source = source.clone();
-                c.playlist = Playlist::new(source.len(), 0);
-                c
-            });
-            core.toggle_thumbnails();
             core.thumbs_capture(Outcome::synthetic(
                 i,
                 core.epoch,
@@ -630,6 +677,8 @@ mod tests {
             assert!(core.thumbs.cache.get(i).is_some(), "thumb {i} cached (RAM)");
         }
 
+        drop(core);
+        drop(source);
         let after = snapshot(&dir);
         assert_eq!(before, after, "a thumbnail session must touch no files");
         let _ = fs::remove_dir_all(&dir);

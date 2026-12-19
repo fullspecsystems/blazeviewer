@@ -3484,8 +3484,7 @@ final class CoreModel {
         guard bytes.len() > 0 else { return }
         let data = Data(bytes: UnsafeRawPointer(bytes.as_ptr()), count: bytes.len())
         let loader = ArchiveVideoLoader(data: data, name: name)
-        let asset = AVURLAsset(url: loader.url)
-        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        let asset = loader.makeAsset()
         // Poster: brightness-walk a few candidate times off the main thread; deliver the
         // first bright-enough frame (falling back to the last one so a dark clip still gets
         // *a* poster — parity with the Rust loose-file walk, POSTER_LUMA_MIN = 0.10).

@@ -98,8 +98,7 @@ final class NativeVideoPlayer {
         canvas: MetalCanvasNSView, model: CoreModel, startSecs: Double = 0
     ) {
         let loader = ArchiveVideoLoader(data: data, name: name)
-        let asset = AVURLAsset(url: loader.url)
-        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        let asset = loader.makeAsset()
         self.init(
             item: AVPlayerItem(asset: asset), loader: loader, muted: muted, sessionId: sessionId,
             scaleMode: scaleMode, canvas: canvas, model: model, startSecs: startSecs)
