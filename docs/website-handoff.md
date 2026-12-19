@@ -6,7 +6,19 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
-**Unreleased · Rowan · Movie chapters**
+**Unreleased · Rowan · Movie controls and chapters**
+
+- On Mac and Windows the info bar expands during playback, including pause.
+  File details sit above the controls. The timeline, elapsed time and duration
+  sit below. Still images and unopened movie posters keep the single info line.
+  Capture a fresh screenshot with a chaptered movie in a folder with other files.
+- On the left, click the speaker or press M to toggle mute for videos and Live
+  Photos. Drag the movie volume to zero to mute. Raising it unmutes. Clicking
+  the muted speaker restores the previous level. Mute persists across launches.
+  Movie volume lasts until quit and leaves system volume alone.
+- On the right, the waveform opens Audio Track and the caption icon opens
+  Subtitles. Playback speed is only in the design mockup. Leave it out of
+  screenshots and the manual.
 
 - Mac and Windows expose Playback → Chapters during playback, including
   while paused. The menu lists embedded chapter names and start times.
@@ -14,12 +26,12 @@ the published manual. Use the Git history of this file for earlier releases.
   in Keyboard Shortcuts if desired. Neither has a default binding.
 - Previous restarts the chapter after three seconds. Earlier, it goes back
   one. Next stops at the final chapter. Next Item and Shift+Space keep their
-  usual meaning. Both chapter commands preserve pause. On Mac, one triangle
-  with an end bar skips a chapter. Two with an end bar skip to the next item,
-  even when the video has no chapters.
+  usual meaning. Both chapter commands preserve pause. The single triangles
+  beside Play skip chapters when there are at least two. Double triangles on
+  the outside go to the previous or next item, which may be a photo. They
+  stay in place when chapters are absent and disappear for a single item.
 - Hover or drag on the timeline for the title and time. Unnamed marks get a
-  chapter number. A narrow window may hide the two extra buttons. Videos
-  without marks keep the existing bar.
+  chapter number. In very narrow windows some controls may be hidden.
 - Linux movie playback requires the optional `ffvideo` build. The current
   AppImage script enables only Live Photos for motion. Hold Linux movie
   claims pending a packaging decision. The Linux flat Playback menu includes

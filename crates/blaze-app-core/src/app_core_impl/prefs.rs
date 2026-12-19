@@ -100,6 +100,7 @@ impl AppCore {
         }
         if old.mute_live_audio != self.settings.mute_live_audio {
             self.launch.mute = None;
+            self.apply_video_mute();
         }
 
         // Subtitle appearance → the live engine (task #90.4). The rasterizer caches on

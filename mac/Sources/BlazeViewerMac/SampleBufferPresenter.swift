@@ -104,6 +104,7 @@ final class SampleBufferPresenter {
         canvas.attachVideoSublayer(displayLayer) // hidden until the first frame
         synchronizer.addRenderer(displayLayer)
         synchronizer.addRenderer(audioRenderer) // audio shares the video's clock (§3B)
+        audioRenderer.volume = model.movieGain
         audioRenderer.isMuted = muted
         relayout()
 
@@ -355,6 +356,8 @@ final class SampleBufferPresenter {
         }
         model?.nativeVideoStateChanged(sessionId, state: 2) // Playing
     }
+
+    func setGain(_ gain: Float) { audioRenderer.volume = gain }
 
     func setMuted(_ muted: Bool) {
         audioRenderer.isMuted = muted

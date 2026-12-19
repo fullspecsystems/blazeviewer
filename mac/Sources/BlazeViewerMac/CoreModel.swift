@@ -98,6 +98,23 @@ final class CoreModel {
     private(set) var videoTotal = ""
     private(set) var videoFraction = 0.0
     private(set) var videoPlaying = false
+    private(set) var movieLevel: UInt8 = 100
+    private(set) var hasOtherItems = false
+    private(set) var movieSession: UInt64 = 0
+    private(set) var movieTracksKnown = false
+    var movieGain: Float { core.movie_gain() }
+
+    func setMovieLevel(_ level: UInt8) {
+        guard level != movieLevel, videoShowing else { return }
+        core.set_movie_level(level)
+        // Apply gain before draining a possible unmute to avoid a full-level transient.
+        nativeVideo?.setGain(movieGain)
+        sampleBufferVideo?.setGain(movieGain)
+        sessionAudio?.setGain(movieGain)
+        movieLevel = core.movie_level()
+        kick()
+        drainEffects()
+    }
     private(set) var chapters: [MovieChapter] = []
     // Freeze the timeline's endpoints for a drag. Hovering pins the bar
     // against fading but must not hide buttons when a late probe finishes.
@@ -2385,12 +2402,21 @@ final class CoreModel {
         )
         #endif
         if controls != videoControlsVisible {
+            if !controls { core.set_movie_bar_bounds(0, 0, 0) }
             withAnimation(Layout.chromeFade) { videoControlsVisible = controls }
         }
         // The picker button fills its icon when subtitles are on, so it has to be observable
         // state (a computed property calling into the core would never re-render) — the same
         // shape as `videoPlaying` above.
         if controls {
+            let known = core.subtitle_tracks_known()
+            if movieTracksKnown != known { movieTracksKnown = known }
+            let level = core.movie_level()
+            if movieLevel != level { movieLevel = level }
+            let others = core.thumb_count() > 1
+            if hasOtherItems != others { hasOtherItems = others }
+            let session = core.media_session_id()
+            if movieSession != session { movieSession = session }
             let on = core.subtitles_on()
             if on != subtitlesOn { subtitlesOn = on }
         }
@@ -2891,7 +2917,7 @@ final class CoreModel {
         // non-failable and there is no nil check here.
         case .StartVideoAudio(let sessionId, let muted):
             sessionAudio?.stop()
-            sessionAudio = SessionAudioPlayer(sessionId: sessionId, muted: muted)
+            sessionAudio = SessionAudioPlayer(sessionId: sessionId, muted: muted, gain: movieGain)
             sessionAudioSampledAt = Date.distantPast // sample immediately (readiness)
         case .StopVideoAudio:
             sessionAudio?.stop()
@@ -3811,6 +3837,11 @@ final class CoreModel {
         core.video_placement()
     }
 
+    func measureMovieBar(_ frame: CGRect, edge: CGFloat) {
+        guard videoControlsVisible else { return }
+        core.set_movie_bar_bounds(Float(frame.minX), Float(frame.maxX), Float(frame.height + edge + 8))
+    }
+
     func videoBarHoverChanged(_ over: Bool) {
         videoBarHovered = over
         updateVideoBarHold()
@@ -3849,11 +3880,11 @@ final class CoreModel {
     /// Read at the moment the surface opens rather than pushed and cached: the list is
     /// per-file, and a cached one is a list that is wrong exactly when the user navigates.
     /// The core snapshots it so the rows can't shift between the count and the labels.
-    func subtitleTrackRows() -> [SubtitleTrackRow] {
+    func subtitleTrackRows() -> [TrackRow] {
         core.subtitle_picker_refresh()
         let n = Int(core.subtitle_track_count())
         return (0..<n).map { i in
-            SubtitleTrackRow(
+            TrackRow(
                 id: i,
                 label: core.subtitle_track_label(UInt(i)).toString(),
                 active: core.subtitle_track_active(UInt(i))
@@ -3882,12 +3913,12 @@ final class CoreModel {
     /// at that moment, so the lookup ran against an empty list, concluded "nothing is
     /// playing", and stuck there. The menu then had no tick until you picked a track by
     /// hand. Both halves only exist together at menu-open, so that is where they are joined.
-    func audioTrackRows() -> [AudioTrackRow] {
+    func audioTrackRows() -> [TrackRow] {
         core.audio_picker_refresh()
         resolveActiveAudioRow()
         let n = Int(core.audio_track_count())
         return (0..<n).map { i in
-            AudioTrackRow(
+            TrackRow(
                 id: i,
                 label: core.audio_track_label(UInt(i)).toString(),
                 active: core.audio_track_active(UInt(i))

@@ -1442,6 +1442,25 @@ impl AppCoreHandle {
         self.core.jump_chapter(id, row);
     }
 
+    fn set_movie_bar_bounds(&mut self, left: f32, right: f32, inset: f32) {
+        self.core.movie_bar = (right > left).then_some(blaze_app_core::subtitle_engine::MovieBar {
+            left,
+            right,
+            inset,
+        });
+    }
+
+    fn movie_level(&self) -> u8 {
+        self.core.movie_level()
+    }
+    fn movie_gain(&self) -> f32 {
+        self.core.movie_gain()
+    }
+    fn set_movie_level(&mut self, level: u8) {
+        self.core.now = Instant::now();
+        self.core.set_movie_level(level);
+    }
+
     fn media_session_id(&self) -> u64 {
         self.core.media_session_id()
     }
@@ -5373,6 +5392,10 @@ mod ffi {
         fn chapter_at(&self, seconds: f64) -> i32;
         fn can_step_chapter(&self, forward: bool) -> bool;
         fn jump_chapter(&mut self, id: u64, row: usize);
+        fn set_movie_bar_bounds(&mut self, left: f32, right: f32, inset: f32);
+        fn movie_level(&self) -> u8;
+        fn movie_gain(&self) -> f32;
+        fn set_movie_level(&mut self, level: u8);
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
         fn video_session_duration_secs(&self) -> f64;

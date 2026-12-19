@@ -233,13 +233,13 @@ impl AppCore {
         };
         let vp = (self.viewport.width as f32, self.viewport.height as f32);
         let video = crate::subtitle::Rect { x, y, w, h };
-        // `controls_h` is 0 until a shell reports its transport bar's height — the lift
-        // exists in `place()`, nothing measures it yet.
-        //
-        // No redraw is requested on a change: a playing video already draws every frame,
-        // which is the only state this runs in.
+        // A hidden overlay may stop rendering altogether, with its last measured
+        // bounds still cached. Drop the lift as soon as the controls hide.
+        let bar = self
+            .movie_bar
+            .filter(|_| (self.info_line || self.video_osd.is_some()) && !self.panels.hidden);
         self.subtitles
-            .update(t, vp, video, 0.0, self.viewport.scale_factor);
+            .update(t, vp, video, bar, self.viewport.scale_factor);
     }
 }
 

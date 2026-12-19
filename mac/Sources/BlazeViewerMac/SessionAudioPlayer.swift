@@ -172,6 +172,7 @@ final class SessionAudioPlayer {
     /// The decoder opened and the engine is running — until then the clock is Opening.
     private var opened = false
     private var muted: Bool
+    private var gain: Float
     /// Bumped on every seek; a read/seek completion from an older generation is
     /// dropped (post-seek staleness — never schedule superseded audio).
     private var seekGen: UInt64 { lookahead.generation }
@@ -206,7 +207,8 @@ final class SessionAudioPlayer {
     /// The clock reports `Opening` until `finishOpen` lands; a no-audio / open /
     /// graph failure reports `Failed` and the session plays silently on its
     /// monotonic clock. (No longer a failable init — failure is async.)
-    init(sessionId: UInt64, muted: Bool) {
+    init(sessionId: UInt64, muted: Bool, gain: Float = 1) {
+        self.gain = gain
         self.sessionId = sessionId
         self.muted = muted
         decoder.open(sessionId: sessionId) { [weak self] ok, rate, channels, stream in
@@ -235,7 +237,7 @@ final class SessionAudioPlayer {
         self.format = format
         self.rate = Double(rate)
         self.channels = channels
-        node.volume = muted ? 0 : 1
+        node.volume = muted ? 0 : gain
         // Graph assembly + start, shielded: AVFAudio reports failure by NSException
         // (device in flux, aggregate-device weirdness, format refusal).
         let graphError = BlazeCatchException { [engine, node, format] in
@@ -396,11 +398,16 @@ final class SessionAudioPlayer {
         node.pause()
     }
 
+    func setGain(_ gain: Float) {
+        self.gain = gain
+        node.volume = muted ? 0 : gain
+    }
+
     /// Mute in place: volume only, so rendering (and the clock) keeps running and
     /// A/V sync is mute-independent — the same posture as the Windows player.
     func setMuted(_ muted: Bool) {
         self.muted = muted
-        node.volume = muted ? 0 : 1
+        node.volume = muted ? 0 : gain
     }
 
     /// Seek: stop the node (flushes scheduled buffers AND resets its sample time to

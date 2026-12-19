@@ -75,6 +75,15 @@ impl Drop for CueLoad {
     }
 }
 
+/// Playback bar footprint in logical points. The inset runs from the bottom
+/// of the window to just above the bar, including the gap below the text.
+#[derive(Clone, Copy, Debug)]
+pub struct MovieBar {
+    pub left: f32,
+    pub right: f32,
+    pub inset: f32,
+}
+
 #[derive(Default)]
 pub struct SubtitleEngine {
     /// What the user wants: on/off (`C`) and which track (the picker), deliberately apart —
@@ -422,7 +431,7 @@ impl SubtitleEngine {
         t: Duration,
         viewport: (f32, f32),
         video: Rect,
-        controls_h: f32,
+        bar: Option<MovieBar>,
         scale: f32,
     ) -> bool {
         let before = self.gen;
@@ -490,6 +499,13 @@ impl SubtitleEngine {
         // Place in physical px, then hand the shell logical points.
         // `bpad` is what keeps a drop shadow from shoving the text upward: placement
         // anchors the TEXT's box, not the bitmap the decoration inflated.
+        // Captions are centred. A short cue can sit beside a corner-aligned
+        // bar on a wide screen. Test the current cue, even on its first frame.
+        let s = scale.max(0.01);
+        let left = ((viewport.0 - bw as f32) * 0.5).max(0.);
+        let controls_h = bar
+            .filter(|bar| bar.left * s < left + bw as f32 && bar.right * s > left)
+            .map_or(0., |bar| bar.inset * s);
         let px = place(
             viewport,
             video,
@@ -498,7 +514,6 @@ impl SubtitleEngine {
             &self.style,
             controls_h,
         );
-        let s = scale.max(0.01);
         let rect = Rect {
             x: px.x / s,
             y: px.y / s,
@@ -643,7 +658,7 @@ mod tests {
             ..Default::default()
         };
         let (vp, video) = viewport();
-        e.update(Duration::from_millis(1500), vp, video, 0.0, 1.0);
+        e.update(Duration::from_millis(1500), vp, video, None, 1.0);
         assert!(e.bitmap().is_none());
         assert_eq!(e.gen(), 0);
         assert!(e.raster.is_none(), "never even built one");
@@ -659,7 +674,7 @@ mod tests {
             ..Default::default()
         };
         let (vp, video) = viewport();
-        assert!(!e.update(Duration::from_millis(1500), vp, video, 0.0, 1.0));
+        assert!(!e.update(Duration::from_millis(1500), vp, video, None, 1.0));
         assert!(e.bitmap().is_none());
     }
 
@@ -676,12 +691,12 @@ mod tests {
         let (vp, video) = viewport();
 
         // Before the cue: nothing.
-        e.update(Duration::from_millis(500), vp, video, 0.0, 1.0);
+        e.update(Duration::from_millis(500), vp, video, None, 1.0);
         assert!(e.bitmap().is_none());
         let g0 = e.gen();
 
         // In the cue: a bitmap and a rect appear.
-        assert!(e.update(Duration::from_millis(1500), vp, video, 0.0, 1.0));
+        assert!(e.update(Duration::from_millis(1500), vp, video, None, 1.0));
         let b = e.bitmap().expect("drew").clone();
         assert!(b.w > 0 && b.h > 0);
         assert!(e.gen() > g0);
@@ -690,14 +705,43 @@ mod tests {
 
         // Still in the cue: unchanged, no churn.
         let g1 = e.gen();
-        assert!(!e.update(Duration::from_millis(1600), vp, video, 0.0, 1.0));
+        assert!(!e.update(Duration::from_millis(1600), vp, video, None, 1.0));
         assert_eq!(e.gen(), g1, "an unchanged cue must not bump the generation");
         assert_eq!(e.bitmap(), Some(&b));
 
         // Past the cue: gone.
-        assert!(e.update(Duration::from_millis(2500), vp, video, 0.0, 1.0));
+        assert!(e.update(Duration::from_millis(2500), vp, video, None, 1.0));
         assert!(e.bitmap().is_none());
         assert!(e.gen() > g1);
+    }
+
+    #[test]
+    fn movie_bar_lifts_only_overlapping_cues_at_display_scale() {
+        let mut e = SubtitleEngine {
+            selection: SubtitleSelection::automatic(),
+            cues: Some(cue_track()),
+            raster: Some(SubtitleRasterizer::new()),
+            ..Default::default()
+        };
+        let (vp, video) = viewport();
+        let t = Duration::from_millis(1500);
+        e.update(t, vp, video, None, 2.0);
+        let original = e.rect().unwrap();
+        let mut bar = MovieBar {
+            left: 0.,
+            right: 12.,
+            inset: 104.,
+        };
+        assert!(!e.update(t, vp, video, Some(bar), 2.0), "off to the side");
+        bar.right = vp.0 / 2.;
+        assert!(e.update(t, vp, video, Some(bar), 2.0));
+        let raised = e.rect().unwrap();
+        let pad = e.bitmap().unwrap().pad as f32 / 2.;
+        assert!(raised.y < original.y);
+        assert!((raised.bottom() - pad - (vp.1 / 2. - bar.inset)).abs() < 0.01);
+        assert!(!e.update(t, vp, video, Some(bar), 2.0));
+        assert!(e.update(t, vp, video, None, 2.0));
+        assert_eq!(e.rect(), Some(original));
     }
 
     /// The rect is in logical points while the bitmap stays physical — that ratio IS the
@@ -711,7 +755,7 @@ mod tests {
             ..Default::default()
         };
         let (vp, video) = viewport();
-        e.update(Duration::from_millis(1500), vp, video, 0.0, 2.0);
+        e.update(Duration::from_millis(1500), vp, video, None, 2.0);
         let b = e.bitmap().unwrap();
         let r = e.rect().unwrap();
         assert!(
@@ -742,7 +786,7 @@ mod tests {
             ..Default::default()
         };
         let (vp, video) = viewport();
-        e.update(Duration::from_millis(1500), vp, video, 0.0, 1.0);
+        e.update(Duration::from_millis(1500), vp, video, None, 1.0);
         let doubled = e.bitmap().expect("drew").h;
 
         // The same cue alone must produce the SAME bitmap — i.e. the duplicate added
@@ -753,7 +797,7 @@ mod tests {
             raster: Some(SubtitleRasterizer::new()),
             ..Default::default()
         };
-        single.update(Duration::from_millis(1500), vp, video, 0.0, 1.0);
+        single.update(Duration::from_millis(1500), vp, video, None, 1.0);
         assert_eq!(
             doubled,
             single.bitmap().expect("drew").h,
@@ -783,7 +827,7 @@ mod tests {
             ..Default::default()
         };
         let (vp, video) = viewport();
-        both.update(Duration::from_millis(1500), vp, video, 0.0, 1.0);
+        both.update(Duration::from_millis(1500), vp, video, None, 1.0);
 
         let mut one = SubtitleEngine {
             selection: SubtitleSelection::automatic(),
@@ -791,7 +835,7 @@ mod tests {
             raster: Some(SubtitleRasterizer::new()),
             ..Default::default()
         };
-        one.update(Duration::from_millis(1500), vp, video, 0.0, 1.0);
+        one.update(Duration::from_millis(1500), vp, video, None, 1.0);
         assert!(
             both.bitmap().unwrap().h > one.bitmap().unwrap().h,
             "two different cues must stack"
@@ -900,7 +944,7 @@ mod tests {
             ..Default::default()
         };
         let (vp, video) = viewport();
-        e.update(Duration::from_millis(1500), vp, video, 0.0, 1.0);
+        e.update(Duration::from_millis(1500), vp, video, None, 1.0);
         assert!(e.bitmap().is_some());
         e.clear_item();
         assert!(e.bitmap().is_none());

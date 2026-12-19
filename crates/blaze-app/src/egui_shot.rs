@@ -856,7 +856,12 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             align: blaze_app_core::settings::InfoLineAlign::Right,
             // Preview the video playback row (task #79) in the design shot.
             progress: Some(panels_ui::InfoProgress {
-                chapters: None,
+                session: 1,
+                level: 65,
+                multiple: true,
+                subtitles: true,
+                picker: None,
+                chapters: Some(panels_ui::ChapterBar::sample()),
                 elapsed: "0:42".into(),
                 total: Some("9:01".into()),
                 fraction: 0.35,

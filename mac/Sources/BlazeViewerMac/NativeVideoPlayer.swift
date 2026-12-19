@@ -117,6 +117,7 @@ final class NativeVideoPlayer {
         self.item = item
         self.startSecs = startSecs
         player = AVPlayer(playerItem: item)
+        player.volume = model.movieGain
         player.isMuted = muted
         // Hold the last frame at EOS (parity: end-of-stream parks; `P` replays).
         player.actionAtItemEnd = .pause
@@ -521,6 +522,8 @@ final class NativeVideoPlayer {
         default: playerLayer.videoGravity = .resizeAspect // Fit
         }
     }
+
+    func setGain(_ gain: Float) { player.volume = gain }
 
     func setMuted(_ muted: Bool) {
         player.isMuted = muted

@@ -3,6 +3,18 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class MediaPlaybackTests: XCTestCase {
+    func testPlaybackButtonPositionsAndNarrowWidths() {
+        for width in [260.0, 280, 320, 430, 560, 620] {
+            let layout = PlaybackLayout(width: width)
+            XCTAssertGreaterThanOrEqual(layout.side, 48)
+            XCTAssertLessThanOrEqual(layout.volumeWidth + 24, layout.side)
+            XCTAssertLessThanOrEqual(layout.itemOffset + 14, width / 2 - layout.side)
+            XCTAssertGreaterThanOrEqual(layout.itemOffset - layout.chapterOffset, 24)
+            XCTAssertGreaterThanOrEqual(layout.chapterOffset, 26)
+        }
+        XCTAssertGreaterThan(PlaybackLayout(width: 430).volumeWidth, 60)
+    }
+
     func testChapterTickSpacingAndPreviewBounds() {
         let marks = [0.0,0.01,1.0,1.01,4.0,10.0].map { MovieChapter(seconds:$0, title:"") }
         XCTAssertEqual(MovieChapters.ticks(marks, duration: 10, width: 200), [20,80])

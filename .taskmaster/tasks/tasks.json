@@ -1891,10 +1891,10 @@
         "status": "pending",
         "priority": "low",
         "dependencies": [],
-        "details": "Explore a Playback menu and assignable shortcuts. Keep plain double arrows available for rate changes. Chapter and next-item symbols have an end bar. Compare native and FFmpeg playback before settling on rates and controls.",
+        "details": "In the three-row movie bar, place the current rate between plain double arrows on the right, before Audio and Subtitles. Try collapsing to a clickable rate alone in narrow windows and keep Play centred. Chapter and item symbols have an end bar. Explore a Playback menu and assignable shortcuts. Compare native and FFmpeg playback before settling on rates and controls.",
         "testStrategy": "Check speech quality, audio and video sync, subtitle timing, chapter jumps, pause, seeking and return to 1× on long and short files. Confirm that changing speed never skips an item.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T17:52:11.000Z"
+        "updatedAt": "2026-12-19T18:29:01.400Z"
       }
     ],
     "metadata": {

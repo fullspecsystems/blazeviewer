@@ -824,7 +824,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let info = check_item(ids::INFO, "Show Image Info\tI");
     let full_exif = check_item(ids::FULL_EXIF, "Show Detailed Info\tShift+I");
     let toggle_panels = check_item(ids::TOGGLE_PANELS, "Hide Panels\tTab");
-    let mute_live_audio = check_item(ids::MUTE_LIVE_AUDIO, "Mute Live Photo Audio\tM");
+    let mute_live_audio = check_item(ids::MUTE_LIVE_AUDIO, "Mute Video and Live Photo Audio\tM");
     let subtitles = check_item(ids::TOGGLE_SUBTITLES, "Subtitles\tC");
     let export_mode = check_item(
         ids::EXPORT_MODE,
@@ -1375,7 +1375,7 @@ pub fn menu_bar_spec(
                 sep(),
                 check(
                     MenuAction::MuteLiveAudio,
-                    "Mute Live Photo Audio\tM",
+                    "Mute Video and Live Photo Audio\tM",
                     true,
                     s.mute_live_audio,
                 ),

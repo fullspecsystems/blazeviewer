@@ -35,13 +35,13 @@ mod imp {
         pub fn open(
             _input: &VideoInput,
             _session_id: VideoSessionId,
-            _muted: bool,
+            _gain: f32,
         ) -> Option<VideoAudio> {
             None
         }
         pub fn pause(&self) {}
         pub fn resume(&self) {}
-        pub fn set_muted(&self, _muted: bool) {}
+        pub fn set_gain(&self, _gain: f32) {}
         pub fn seek(&self, _position: std::time::Duration) {}
         pub fn sample(&self) -> Option<AudioClockSample> {
             None
@@ -108,7 +108,7 @@ mod imp {
         /// (task #99) can change it, which is why it lives here and not on the handle.
         rate: AtomicU32,
         paused: AtomicBool,
-        muted: AtomicBool,
+        gain: AtomicU32,
         /// The decoder drained — the tail is in the pipe/device queue.
         ended: AtomicBool,
         failed: AtomicBool,
@@ -141,7 +141,7 @@ mod imp {
         pub fn open(
             input: &VideoInput,
             session_id: VideoSessionId,
-            muted: bool,
+            gain: f32,
         ) -> Option<VideoAudio> {
             let decoder = FfAudioDecoder::open(input).ok()?;
             let (rate, channels) = (decoder.rate(), decoder.channels());
@@ -154,7 +154,7 @@ mod imp {
                 anchor_us: AtomicU64::new(0),
                 rate: AtomicU32::new(rate),
                 paused: AtomicBool::new(true),
-                muted: AtomicBool::new(muted),
+                gain: AtomicU32::new(gain.to_bits()),
                 ended: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
                 active_track: AtomicI64::new(decoder.stream_index() as i64),
@@ -187,8 +187,8 @@ mod imp {
             let _ = self.ctl.send(Ctl::Resume);
         }
         /// Mute = the feeder zeroes samples; the stream (and clock) keeps running.
-        pub fn set_muted(&self, muted: bool) {
-            self.shared.muted.store(muted, Ordering::Relaxed);
+        pub fn set_gain(&self, gain: f32) {
+            self.shared.gain.store(gain.to_bits(), Ordering::Relaxed);
         }
         pub fn seek(&self, position: Duration) {
             let _ = self.ctl.send(Ctl::Seek(position));
@@ -454,10 +454,10 @@ mod imp {
         let Some(w) = stdin.as_mut() else {
             return Err(std::io::Error::other("pw-cat stdin gone"));
         };
-        let muted = shared.muted.load(Ordering::Relaxed);
+        let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
         let mut bytes = Vec::with_capacity(chunk.len() * 4);
         for &s in chunk {
-            let v = if muted { 0.0f32 } else { s };
+            let v = super::scaled_sample(s, gain);
             bytes.extend_from_slice(&v.to_le_bytes());
         }
         w.write_all(&bytes)?;
@@ -521,9 +521,9 @@ mod imp {
         pub fn open(
             input: &VideoInput,
             session_id: VideoSessionId,
-            muted: bool,
+            gain: f32,
         ) -> Option<VideoAudio> {
-            crate::wasapi_audio::WasapiAudio::open(input, session_id, muted).map(VideoAudio)
+            crate::wasapi_audio::WasapiAudio::open(input, session_id, gain).map(VideoAudio)
         }
 
         /// Pause (session paused / rebuffering) — keeps the position.
@@ -538,8 +538,8 @@ mod imp {
 
         /// Mute in place — rendering (and the clock) keeps running, so A/V sync is
         /// mute-independent.
-        pub fn set_muted(&self, muted: bool) {
-            self.0.set_muted(muted);
+        pub fn set_gain(&self, gain: f32) {
+            self.0.set_gain(gain);
         }
 
         /// Seek to `position` (task #79 phase 6). The session treats the next
@@ -606,7 +606,7 @@ mod tests {
             name: "sub/clip.mp4".into(),
         };
         // Muted: the test must not make noise; the clock runs regardless.
-        let audio = VideoAudio::open(&input, VideoSessionId(9), true).expect("engine spawns");
+        let audio = VideoAudio::open(&input, VideoSessionId(9), 0.0).expect("engine spawns");
         let t0 = std::time::Instant::now();
         loop {
             if let Some(s) = audio.sample() {
@@ -637,7 +637,7 @@ mod tests {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video/multitrack.mp4");
         let input = VideoInput::Path(fixture);
-        let audio = VideoAudio::open(&input, VideoSessionId(3), true).expect("engine spawns");
+        let audio = VideoAudio::open(&input, VideoSessionId(3), 0.0).expect("engine spawns");
         let t0 = std::time::Instant::now();
         loop {
             match audio.sample().map(|s| s.state) {
@@ -716,7 +716,7 @@ mod tests {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video/color_with_tone.mp4");
         let input = VideoInput::Path(fixture);
-        let audio = VideoAudio::open(&input, VideoSessionId(1), true).expect("engine");
+        let audio = VideoAudio::open(&input, VideoSessionId(1), 0.0).expect("engine");
         // Wait until it's ready (Paused), then resume. Skip if the engine reports
         // Failed — this host has no default render endpoint (headless / RDP), so
         // there is nothing to play; that's the environment, not a code fault.
@@ -745,5 +745,23 @@ mod tests {
             "the clock must advance during playback, got {:?}",
             s.position
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn gain_scales_both_polarities_and_mute_always_writes_silence() {
+    assert_eq!(scaled_sample(-0.8, 0.25), -0.2);
+    assert_eq!(scaled_sample(0.75, 1.0), 0.75);
+    assert_eq!(scaled_sample(f32::NAN, 0.0), 0.0);
+}
+
+#[cfg(any(test, windows, feature = "ffvideo"))]
+#[inline]
+pub(super) fn scaled_sample(sample: f32, gain: f32) -> f32 {
+    if gain == 0.0 {
+        0.0
+    } else {
+        sample * gain
     }
 }

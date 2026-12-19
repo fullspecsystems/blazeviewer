@@ -399,7 +399,10 @@ struct ContentView: View {
                     InfoLineView(model: model, playbackRow: playbackRow)
                         .onGeometryChange(for: CGRect.self) {
                             $0.frame(in: .named(Self.contentSpace))
-                        } action: { infoLineFrame = $0 }
+                        } action: { frame in
+                            infoLineFrame = frame
+                            if playbackRow { model.measureMovieBar(frame, edge: edge) }
+                        }
                         .padding(.horizontal, edge)
                         .padding(.bottom, edge)
                         // Interactive only when the video playback row is present (its

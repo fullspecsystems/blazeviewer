@@ -119,7 +119,7 @@ impl Shared {
 enum Cmd {
     Resume,
     Pause,
-    SetMuted(bool),
+    SetGain(f32),
     Seek(Duration),
     /// Switch to the audio stream `ff` (FFmpeg index) / `mf` (MF reader stream) —
     /// whichever currency the row carries; `-1` = not located in that currency
@@ -147,11 +147,7 @@ impl WasapiAudio {
     /// only if the thread can't be spawned; a device/decoder failure surfaces
     /// asynchronously as an `AudioClockState::Failed` sample (the session then
     /// degrades to silent), matching the old backend's contract.
-    pub fn open(
-        input: &VideoInput,
-        session_id: VideoSessionId,
-        muted: bool,
-    ) -> Option<WasapiAudio> {
+    pub fn open(input: &VideoInput, session_id: VideoSessionId, gain: f32) -> Option<WasapiAudio> {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
             state: AtomicU8::new(ST_OPENING),
@@ -170,7 +166,7 @@ impl WasapiAudio {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                if let Err(e) = run_engine(&input, muted, &thread_shared, &cmd_rx) {
+                if let Err(e) = run_engine(&input, gain, &thread_shared, &cmd_rx) {
                     eprintln!("video audio (WASAPI) failed: {e}");
                     thread_shared.set_state(ST_FAILED);
                 }
@@ -193,8 +189,8 @@ impl WasapiAudio {
     pub fn resume(&self) {
         let _ = self.cmd_tx.send(Cmd::Resume);
     }
-    pub fn set_muted(&self, muted: bool) {
-        let _ = self.cmd_tx.send(Cmd::SetMuted(muted));
+    pub fn set_gain(&self, gain: f32) {
+        let _ = self.cmd_tx.send(Cmd::SetGain(gain));
     }
     pub fn seek(&self, position: Duration) {
         let _ = self.cmd_tx.send(Cmd::Seek(position));
@@ -612,7 +608,7 @@ unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, String> {
 /// disconnect / a fatal error). All WASAPI + decoder objects are thread-local.
 fn run_engine(
     input: &VideoInput,
-    mut muted: bool,
+    mut gain: f32,
     shared: &Arc<Shared>,
     cmd_rx: &Receiver<Cmd>,
 ) -> Result<(), String> {
@@ -665,7 +661,7 @@ fn run_engine(
         };
 
         // 4. Preroll one full buffer while stopped, then report Paused (ready).
-        engine.fill(&sink, muted)?;
+        engine.fill(&sink, gain)?;
         shared.set_position(Duration::ZERO);
         shared.set_state(ST_PAUSED);
 
@@ -702,7 +698,7 @@ fn run_engine(
                         }
                         shared.set_state(ST_PAUSED);
                     }
-                    Ok(Cmd::SetMuted(m)) => muted = m,
+                    Ok(Cmd::SetGain(m)) => gain = m,
                     Ok(Cmd::Seek(pos)) => {
                         // Wall time of the reseek — the term that stacks on the core's
                         // settle residual (PB_AV_SYNC) to make the felt A/V gap. The
@@ -718,7 +714,7 @@ fn run_engine(
                         let t_seek = trace_on().then(std::time::Instant::now);
                         engine.reseek(pos)?;
                         let seek_wall = t_seek.map(|t| t.elapsed());
-                        engine.fill(&sink, muted)?; // preroll at the new position
+                        engine.fill(&sink, gain)?; // preroll at the new position
                         shared.set_position(pos);
                         if was_playing {
                             sink.client.Start().map_err(w)?;
@@ -796,7 +792,7 @@ fn run_engine(
                                 &mut sink,
                                 &mut engine,
                                 &mut playing,
-                                muted,
+                                gain,
                                 shared,
                             ) {
                                 Ok(()) => true,
@@ -833,7 +829,7 @@ fn run_engine(
             let _ = WaitForSingleObject(sink.event, 20);
 
             // Top up the buffer whenever there is space (no-op while stopped/full).
-            engine.fill(&sink, muted)?;
+            engine.fill(&sink, gain)?;
             engine.publish_clock(&sink, shared);
         }
     }
@@ -851,7 +847,7 @@ unsafe fn commit_switch(
     sink: &mut Sink,
     engine: &mut Engine,
     playing: &mut bool,
-    muted: bool,
+    gain: f32,
     shared: &Arc<Shared>,
 ) -> Result<(), String> {
     let target = engine.playhead(sink);
@@ -882,7 +878,7 @@ unsafe fn commit_switch(
         let _ = sink.client.Reset();
     }
     engine.swap_decoder(next, target);
-    engine.fill(sink, muted)?; // preroll the new track at the playhead
+    engine.fill(sink, gain)?; // preroll the new track at the playhead
     shared.set_position(target);
     shared.set_active(engine.decoder.active());
     atrace(|| {
@@ -922,7 +918,7 @@ struct Engine {
 impl Engine {
     /// Fill all currently-available buffer space with channel-mapped audio (zeros
     /// past EOS, or when muted). Safe to call while stopped — space is then 0.
-    unsafe fn fill(&mut self, sink: &Sink, muted: bool) -> Result<(), String> {
+    unsafe fn fill(&mut self, sink: &Sink, gain: f32) -> Result<(), String> {
         let padding = sink.client.GetCurrentPadding().map_err(w)?;
         let avail = sink.buffer_frames.saturating_sub(padding);
         if avail == 0 {
@@ -959,7 +955,7 @@ impl Engine {
                 continue;
             }
             let src = &self.pending[self.pending_pos..self.pending_pos + self.src_channels];
-            write_frame(sink, ptr, produced, src, muted);
+            write_frame(sink, ptr, produced, src, gain);
             self.pending_pos += self.src_channels;
             produced += 1;
         }
@@ -974,7 +970,7 @@ impl Engine {
                 }
             }
         }
-        let flags = if muted {
+        let flags = if gain == 0.0 {
             AUDCLNT_BUFFERFLAGS_SILENT.0 as u32
         } else {
             0
@@ -1026,10 +1022,10 @@ impl Engine {
 /// Write one output frame at `frame`, mapping source channels → sink channels
 /// (`muted` → zeros). On the direct path the two counts are equal and this is a
 /// pass-through. `ptr` is the raw endpoint buffer.
-unsafe fn write_frame(sink: &Sink, ptr: *mut u8, frame: u32, src: &[f32], muted: bool) {
+unsafe fn write_frame(sink: &Sink, ptr: *mut u8, frame: u32, src: &[f32], gain: f32) {
     let dev_ch = sink.fmt.channels as usize;
     for c in 0..dev_ch {
-        let v = if muted { 0.0 } else { map_sample(src, c) };
+        let v = crate::video_audio::scaled_sample(map_sample(src, c), gain);
         write_sample(sink, ptr, (frame as usize) * dev_ch + c, v);
     }
 }

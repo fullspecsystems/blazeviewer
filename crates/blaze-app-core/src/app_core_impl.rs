@@ -385,6 +385,8 @@ impl AppCore {
             scad_watch: Default::default(),
             anim_stream: None,
             video: None,
+            movie_volume: 100,
+            movie_bar: None,
             video_seq: 0,
             video_ffmpeg_fallback: None,
             // Hermetic default; the real host constructor (`new_host`) reads the env.
@@ -704,26 +706,10 @@ impl AppCore {
                 self.launch.mute = None;
                 self.settings.mute_live_audio = muted;
                 self.settings.save();
+                self.apply_video_mute();
                 if muted {
                     // Silence any playing clip now; a slashed-speaker icon pill = muted.
                     self.effects.push(contract::CoreEffect::StopLiveAudio);
-                    // A playing video mutes in place — its clock keeps running, so
-                    // A/V sync is unaffected (task #79 phase 5). Native (macOS): the
-                    // AVPlayer owns audio, so mute the player itself.
-                    if let Some(p) = self
-                        .video
-                        .as_mut()
-                        .and_then(ActiveVideoBackend::as_native_mut)
-                    {
-                        p.set_muted(true);
-                        self.effects.push(contract::CoreEffect::SetVideoMuted {
-                            session_id: p.session_id,
-                            muted: true,
-                        });
-                    } else if self.video.is_some() {
-                        self.effects
-                            .push(contract::CoreEffect::SetVideoAudioMuted(true));
-                    }
                     self.show_toast_icon("", ToastIcon::Mute);
                 } else {
                     // Unmuting mid-playback: resume audio at the motion's current position.
@@ -736,22 +722,6 @@ impl AppCore {
                                     .push(contract::CoreEffect::StartLiveAudio { path, at_secs });
                             }
                         }
-                    }
-                    // A muted video unmutes in place (its audio kept pace muted). Native
-                    // (macOS): unmute the AVPlayer itself.
-                    if let Some(p) = self
-                        .video
-                        .as_mut()
-                        .and_then(ActiveVideoBackend::as_native_mut)
-                    {
-                        p.set_muted(false);
-                        self.effects.push(contract::CoreEffect::SetVideoMuted {
-                            session_id: p.session_id,
-                            muted: false,
-                        });
-                    } else if self.video.is_some() {
-                        self.effects
-                            .push(contract::CoreEffect::SetVideoAudioMuted(false));
                     }
                     // A speaker-with-waves icon pill = now audible.
                     self.show_toast_icon("", ToastIcon::Unmute);

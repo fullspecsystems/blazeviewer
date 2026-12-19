@@ -1,75 +1,97 @@
 import AppKit
 import SwiftUI
 
-/// The info-line **playback row** for a video (task 79.9 phase 5): a play/pause button,
-/// elapsed time, a click/drag scrubber, and the total — the macOS twin of the winit/egui
-/// row. Play/pause routes through the core action (so it matches `P`/the toolbar); the
-/// scrubber seeks the native `AVPlayer` (which owns the clock). Position/duration come
-/// from the player's periodic observer via `CoreModel`.
+/// Same slots as the egui bar. The title and timeline each get their own
+/// full row. Missing chapters leave the outer item buttons where they were.
+struct PlaybackLayout {
+    let chapterOffset: CGFloat
+    let itemOffset: CGFloat
+    let side: CGFloat
+    let volumeWidth: CGFloat
+
+    init(width: CGFloat) {
+        chapterOffset = width < 300 ? 26 : 30
+        itemOffset = chapterOffset * 2
+        side = max(0, width / 2 - itemOffset - 14)
+        volumeWidth = min(84, max(0, side - 28))
+    }
+}
+
 struct VideoPlaybackRow: View {
     let model: CoreModel
 
-    private func chapterButton(forward: Bool) -> some View {
-        let label = forward ? "Next chapter" : "Previous chapter"
-        return Button { model.menuAction(forward ? "chapter_next" : "chapter_prev") } label: {
-            Image(systemName: forward ? "forward.end.fill" : "backward.end.fill")
-                .font(.system(size: 12))
-                .frame(width: 18, height: 20)
+    private func control(_ symbol: String, _ label: String, _ action: String,
+                         size: CGFloat = 12, enabled: Bool = true) -> some View {
+        Button { model.menuAction(action) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: size))
+                .frame(width: 24, height: 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(forward ? !model.canNextChapter : !model.canPreviousChapter)
+        .disabled(!enabled)
         .help(label)
         .accessibilityLabel(label)
     }
 
-    private func transport(withChapters: Bool) -> some View {
-        HStack(spacing: 6) {
-            if withChapters { chapterButton(forward: false) }
-            Button(action: { model.toggleVideoPlay() }) {
-                Image(systemName: model.videoPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(.primary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(model.videoPlaying ? "Pause" : "Play")
-            .accessibilityLabel(model.videoPlaying ? "Pause" : "Play")
-
-            if withChapters {
-                chapterButton(forward: true)
-                Divider().frame(height: 14)
-            }
-            // Skip to the next item (task #94): with Space now the pause/resume toggle
-            // over a live clip, this is the on-screen escape forward — the same
-            // `skip_next` action ⇧Space dispatches. No prev twin: Backspace still
-            // navigates backward unchanged (owner call, 2026-07-24).
-            Button(action: { model.menuAction("skip_next") }) {
-                // One triangle to a stop skips a chapter, two skip the file.
-                // Keep this distinct even on a narrow bar or a chapterless clip.
-                Image(systemName: "forward.end.alt.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.primary)
-                    .frame(width: 24, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Next item (⇧Space)")
-            .accessibilityLabel("Next item")
+    private var speaker: String {
+        switch model.movieLevel {
+        case 0: "speaker.slash.fill"
+        case 1...33: "speaker.wave.1.fill"
+        case 34...66: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
         }
-        .fixedSize()
+    }
+
+    private var controls: some View {
+        GeometryReader { geo in
+            let layout = PlaybackLayout(width: geo.size.width)
+            ZStack {
+                HStack(spacing: 4) {
+                    control(speaker, model.movieLevel == 0 ? "Unmute" : "Mute", "mute_live_audio", size: 14)
+                        .accessibilityValue(model.movieLevel == 0 ? "Muted" : "\(model.movieLevel)%")
+                    if layout.volumeWidth >= 32 {
+                        Slider(value: Binding(
+                            get: { Double(model.movieLevel) },
+                            set: { model.setMovieLevel(UInt8($0.rounded())) }
+                        ), in: 0...100, onEditingChanged: model.scrubbingChanged)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(width: layout.volumeWidth)
+                        .accessibilityLabel("Movie volume")
+                        .accessibilityValue("\(model.movieLevel)%")
+                        .help("Volume \(model.movieLevel)%")
+                    }
+                    Spacer(minLength: 0)
+                    if layout.side >= 48 {
+                        TrackPickerButton(model: model, audio: true)
+                    }
+                    TrackPickerButton(model: model, audio: false)
+                }
+                control(model.videoPlaying ? "pause.fill" : "play.fill",
+                        model.videoPlaying ? "Pause" : "Play", "play_pause", size: 18)
+                if model.chapterButtons {
+                    control("backward.end.fill", "Previous chapter", "chapter_prev",
+                            enabled: model.canPreviousChapter)
+                        .offset(x: -layout.chapterOffset)
+                    control("forward.end.fill", "Next chapter", "chapter_next",
+                            enabled: model.canNextChapter)
+                        .offset(x: layout.chapterOffset)
+                }
+                if model.hasOtherItems && layout.side >= 26 {
+                    control("backward.end.alt.fill", "Previous item", "prev")
+                        .offset(x: -layout.itemOffset)
+                    control("forward.end.alt.fill", "Next item", "skip_next")
+                        .offset(x: layout.itemOffset)
+                }
+            }
+        }
+        .frame(height: 26)
     }
 
     var body: some View {
-        HStack(spacing: 11) {
-            ViewThatFits(in: .horizontal) {
-                transport(withChapters: model.chapterButtons)
-                if model.chapterButtons {
-                    transport(withChapters: false)
-                }
-            }
-
+        controls
+        HStack(spacing: 9) {
             // Elapsed time — its width is RESERVED to the total's width (the widest it can
             // ever be) so the string changing (e.g. "28:00" → "1:12:34" when you seek past the
             // hour, or "9:59" → "10:00") can't reflow the HStack and slide the scrubber
@@ -97,91 +119,74 @@ struct VideoPlaybackRow: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-
-            TrackPickerButton(model: model)
         }
         // Width is governed by the info-line pill (min/max); the scrubber fills what's left.
     }
 }
 
-/// One row of the subtitle track picker (task #99). `id` is the row's index in the core's
-/// list — the currency `selectSubtitleTrack` takes, not a display detail.
-struct SubtitleTrackRow: Identifiable {
+struct TrackRow: Identifiable {
     let id: Int
     let label: String
     let active: Bool
 }
 
-/// One row of the **audio** track picker (task #99). Menu-only, by owner call
-/// (2026-07-15): audio language is a once-per-film choice, unlike subtitles which get
-/// toggled constantly — so it doesn't earn a button on the playback bar.
-struct AudioTrackRow: Identifiable {
-    let id: Int
-    let label: String
-    let active: Bool
-}
-
-/// The track picker (task #99, owner placement 2026-07-15): a button to the **right of the
-/// total runtime**, complementing the play button on the left, opening the subtitle track
-/// list.
-///
-/// The list is pulled on open and never cached — it is per-file, and a cached one is stale
-/// exactly when the user navigates.
+/// Resolve active tracks on open, just like the Playback menu. A popover
+/// cannot apply a row from one movie to the next.
 struct TrackPickerButton: View {
     let model: CoreModel
-
+    let audio: Bool
     @State private var open = false
-    @State private var rows: [SubtitleTrackRow] = []
-    @State private var known = false
+    @State private var rows: [TrackRow] = []
+    @State private var session: UInt64 = 0
 
     var body: some View {
-        // The rows are loaded HERE, before `open` flips — not in `.onChange`, which fires
-        // after the popover has begun presenting and would show a frame of "Reading tracks…"
-        // over a list we already had.
-        Button(action: {
-            if !open { reload() }
+        let label = audio ? "Audio track" : "Subtitles"
+        Button {
+            if !open {
+                session = model.chapterSessionID
+                reload()
+            }
             open.toggle()
-        }) {
-            // Filled = on, outline = off — the button reports its own state, the same way
-            // the play/pause icon on the far left of this row does.
-            Image(systemName: model.subtitlesOn ? "captions.bubble.fill" : "captions.bubble")
+        } label: {
+            Image(systemName: audio ? "waveform" : (model.subtitlesOn ? "captions.bubble.fill" : "captions.bubble"))
                 .font(.system(size: 14))
-                .foregroundStyle(.primary)
-                .frame(width: 20, height: 20)
+                .frame(width: 22, height: 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Subtitles")
-        .accessibilityLabel("Subtitle track")
-        .accessibilityValue(model.subtitlesOn ? "On" : "Off")
-        // `.top`: the playback bar lives at the *bottom* of the window, so the list opens
-        // upward, over the picture. (AppKit only treats the edge as a preference and would
-        // flip it anyway for want of room — but the preference should still say what we mean.)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityValue(audio ? "" : (model.subtitlesOn ? "On" : "Off"))
         .popover(isPresented: $open, arrowEdge: .top) {
-            TrackPickerPopover(rows: rows, known: known) { row in
-                model.selectSubtitleTrack(row)
-                reload()
+            TrackPickerPopover(title: label, rows: rows, known: model.movieTracksKnown) { row in
+                guard session != 0, model.chapterSessionID == session else { open = false; return }
+                if audio {
+                    model.selectAudioTrack(row)
+                    open = false
+                } else {
+                    model.selectSubtitleTrack(row)
+                    reload()
+                }
             }
         }
-        .onChange(of: open) { _, isOpen in
-            // Pin the controls up for as long as the popover is anchored to them, and
-            // re-arm the fade on close. Without this the bar decays out from under an open
-            // popover on its 1.8s timer. (Also catches a dismiss-by-clicking-outside, which
-            // never runs the button's action.)
-            model.pickerOpenChanged(isOpen)
+        .onChange(of: model.movieSession) { _, _ in open = false }
+        .onChange(of: model.movieTracksKnown) { _, ready in
+            if ready && open { reload() }
         }
+        .onChange(of: open) { _, isOpen in model.pickerOpenChanged(isOpen) }
+        .onDisappear { if open { model.pickerOpenChanged(false) } }
     }
 
     private func reload() {
-        rows = model.subtitleTrackRows()
-        known = model.subtitleTracksKnown
+        rows = audio ? model.audioTrackRows() : model.subtitleTrackRows()
     }
 }
 
 /// The picker's list. Deliberately dumb — it draws the rows it is handed and reports a
 /// click; every decision about *what* the rows are lives in the core.
 struct TrackPickerPopover: View {
-    let rows: [SubtitleTrackRow]
+    let title: String
+    let rows: [TrackRow]
     let known: Bool
     let select: (Int) -> Void
 
@@ -191,7 +196,7 @@ struct TrackPickerPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Subtitles")
+            Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
@@ -200,7 +205,7 @@ struct TrackPickerPopover: View {
             if rows.isEmpty {
                 // 0 rows never means "no tracks" — the Off row would be there if we knew.
                 // It means the probe hasn't landed, so say *that*.
-                Text(known ? "No subtitle tracks" : "Reading tracks…")
+                Text(known ? "No tracks available" : "Reading tracks…")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
@@ -210,6 +215,7 @@ struct TrackPickerPopover: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(rows) { row in
                             TrackPickerRow(row: row) { select(row.id) }
+                                .disabled(row.label.hasSuffix("Unsupported"))
                         }
                     }
                     .padding(.horizontal, 6)
@@ -233,7 +239,7 @@ struct TrackPickerPopover: View {
 /// A single selectable row: a checkmark gutter (always reserved, so labels don't shift as
 /// the tick moves) and the track's shared `track_summary` line.
 private struct TrackPickerRow: View {
-    let row: SubtitleTrackRow
+    let row: TrackRow
     let action: () -> Void
 
     @State private var hovering = false
@@ -388,7 +394,7 @@ struct VideoScrubber: View {
                         -MovieChapters.previewX(
                             pointer: knobRadius + f * usable, width: size.width, track: width)
                     }
-                    .offset(y: -52)
+                    .offset(y: -78)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }

@@ -23,6 +23,7 @@ enum Mode {
 struct Gallery {
     mode: Mode,
     start_speed: f32,
+    level: u8,
     slideshow_interval: f64,
     recursive: bool,
     fullscreen: bool,
@@ -40,6 +41,7 @@ impl Default for Gallery {
         Self {
             mode: Mode::Both,
             start_speed: 8.0,
+            level: 70,
             slideshow_interval: 4.0,
             recursive: true,
             fullscreen: false,
@@ -194,6 +196,13 @@ impl Gallery {
                 Icon::Images,
                 Icon::Play,
                 Icon::Pause,
+                Icon::MoviePrevious,
+                Icon::MovieNext,
+                Icon::ChapterPrevious,
+                Icon::ChapterNext,
+                Icon::Volume,
+                Icon::Muted,
+                Icon::AudioTracks,
                 Icon::Spin,
                 Icon::Captions,
                 Icon::Archive,
@@ -228,6 +237,9 @@ impl Gallery {
                     blaze_ui::slider(ui, &mut self.start_speed, 1.0..=30.0, "/s");
                 },
             );
+            blaze_ui::card_row(ui, p, None, "Movie volume", None, |ui| {
+                blaze_ui::level_slider(ui, &mut self.level, 84.);
+            });
             blaze_ui::card_row(
                 ui,
                 p,

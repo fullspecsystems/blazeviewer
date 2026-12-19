@@ -12,8 +12,12 @@ with any pre-release suffix carried only by the tag.
 - Jump to a chapter from **Playback → Chapters** on Mac and Windows.
   Hover over the playback bar for the chapter title and time, or use the
   chapter buttons beside Play. Both commands can be assigned shortcuts.
-  On Mac, the compact playback controls use a single triangle and bar
-  to skip a chapter and two triangles and a bar to skip to the next item.
+  The single triangles skip chapters. The double triangles move between files.
+
+- The movie bar now puts playback controls between file details and a
+  full-width timeline. Adjust volume, see when audio is muted, and choose
+  audio or subtitle tracks while playing or paused. Subtitles move clear
+  of the controls when needed.
 
 - See a 3D model’s dimensions in the info bar and Details. Details also shows
   mesh counts, available design credits and approximate solid volume for

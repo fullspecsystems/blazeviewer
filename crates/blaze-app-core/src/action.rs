@@ -538,7 +538,7 @@ impl Action {
             Action::FramePrev => "Previous frame",
             Action::ChapterPrev => "Previous Chapter",
             Action::ChapterNext => "Next Chapter",
-            Action::MuteLiveAudio => "Mute Live Photo audio",
+            Action::MuteLiveAudio => "Mute video and Live Photo audio",
             Action::ToggleSubtitles => "Subtitles",
             Action::SubtitleCycle => "Next Subtitle Track",
             Action::AudioNext => "Next Audio Track",

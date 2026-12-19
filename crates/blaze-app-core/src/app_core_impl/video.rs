@@ -1411,6 +1411,49 @@ impl AppCore {
         }
     }
 
+    /// The speaker, slider, M and the menu all reflect the same mute state.
+    pub fn movie_level(&self) -> u8 {
+        if self.effective_mute() {
+            0
+        } else {
+            self.movie_volume
+        }
+    }
+
+    /// Gain before mute. A mute/unmute cycle must restore the last audible level.
+    pub fn movie_gain(&self) -> f32 {
+        f32::from(self.movie_volume) / 100.0
+    }
+
+    pub fn set_movie_level(&mut self, level: u8) {
+        if !self.video_showing() {
+            return;
+        }
+        if level > 0 {
+            self.movie_volume = level.min(100);
+        }
+        if (level == 0) != self.effective_mute() {
+            self.dispatch_action(Action::MuteLiveAudio);
+        }
+    }
+
+    /// Only change output level. The audio renderer continues to drive the clock.
+    pub(super) fn apply_video_mute(&mut self) {
+        let muted = self.effective_mute();
+        if let Some(video) = self.video.as_mut() {
+            if let Some(p) = video.as_native_mut() {
+                p.set_muted(muted);
+                self.effects.push(contract::CoreEffect::SetVideoMuted {
+                    session_id: p.session_id,
+                    muted,
+                });
+            } else {
+                self.effects
+                    .push(contract::CoreEffect::SetVideoAudioMuted(muted));
+            }
+        }
+    }
+
     /// Arm (or refresh) the transient info-line reveal while a video is active —
     /// shared by the seek/step OSD and the pointer hover reveal. `true` when the
     /// flash path applies (native-line shells, chrome not Tab-hidden); the tick
@@ -3348,6 +3391,25 @@ mod tests {
             .unwrap();
         core.poll_video();
         (core, io)
+    }
+
+    #[test]
+    fn movie_level_tracks_launch_mute_and_does_not_change_the_playback_clock() {
+        let (mut core, _io) = transient_video_bar();
+        core.settings.mute_live_audio = false;
+        assert_eq!(core.movie_level(), 100);
+        let id = core.media_session_id();
+        core.set_movie_level(35);
+        assert_eq!(core.movie_level(), 35);
+        core.launch.mute = Some(true);
+        assert_eq!(core.movie_level(), 0);
+        assert_eq!(core.movie_gain(), 0.35);
+        core.launch.mute = None;
+        assert_eq!(core.movie_level(), 35);
+        core.set_movie_level(255);
+        assert_eq!(core.movie_level(), 100);
+        assert_eq!(core.media_session_id(), id);
+        assert!(!core.settings.mute_live_audio);
     }
 
     #[test]

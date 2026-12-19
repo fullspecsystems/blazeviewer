@@ -914,6 +914,22 @@ pub fn text_field<'t>(ui: &egui::Ui, text: &'t mut String, hint: &str) -> egui::
         .hint_text(hint.to_owned())
 }
 
+/// Compact percentage slider for a playback overlay. Keep the hit target
+/// taller than the rail, with a hover readout instead of an inline number.
+pub fn level_slider(ui: &mut egui::Ui, value: &mut u8, width: f32) -> egui::Response {
+    let accent = Palette::new(ui.visuals().dark_mode).accent;
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_width = width;
+        ui.spacing_mut().interact_size.y = 20.;
+        ui.visuals_mut().selection.bg_fill = accent;
+        let response = ui.add(egui::Slider::new(value, 0..=100).show_value(false));
+        response.on_hover_ui(|ui| {
+            ui.label(format!("{value}%"));
+        })
+    })
+    .inner
+}
+
 /// A slider with a **stable-width value box**: egui sizes the box to the formatted
 /// number (so it jitters as the digit count changes); we pin its minimum to
 /// [`SLIDER_VALUE_W`] — wide enough for the widest value — so it stays put. `suffix` is

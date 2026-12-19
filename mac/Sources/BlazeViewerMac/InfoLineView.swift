@@ -1,8 +1,8 @@
 // The one-line info readout (`i`) — the last HUD element converted to native SwiftUI. A small
 // bottom-corner pill showing `folder/name · W×H · CODEC[· Live]`, reusing the shared
 // panelBackground so it matches the rest of the chrome. Placement follows the Settings
-// "info line alignment" (left / center / right, default right). For a video it grows a second,
-// interactive **playback row** (play/pause + scrubber + elapsed/total — task 79.9 phase 5).
+// "info line alignment" (left / center / right, default right). During playback it adds
+// a row of controls followed by a full-width timeline with elapsed and total time.
 
 import SwiftUI
 
@@ -25,16 +25,16 @@ struct InfoLineView: View {
 
     var body: some View {
         if playbackRow {
-            // Two-row pill: the summary on top, the interactive playback row below. A
+            // Three-row pill: the summary on top, the interactive playback row below. A
             // reasonable min width so the scrubber is usable on short configs, capped so a
             // long filename truncates rather than spanning the screen; the summary centers
             // when it's narrower than the scrubber row. Uniform padding (the badge-concentric
             // trailing trick is a single-row nicety).
-            VStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .center, spacing: 4) {
                 summaryRow
                 VideoPlaybackRow(model: model)
             }
-            .frame(minWidth: 200, maxWidth: model.chapterButtons ? 700 : 560)
+            .frame(minWidth: 200, maxWidth: 598)
             .padding(.horizontal, 11)
             .padding(.vertical, inset)
             // Clip only the material. The scrubber's non-interactive chapter

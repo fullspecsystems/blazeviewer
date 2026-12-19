@@ -672,6 +672,7 @@ struct App {
     /// set by `update_overlay` on the visibility EDGE (it runs every turn;
     /// renders don't), never inside the render itself.
     last_info_line: Option<panels_ui::InfoLine>,
+    movie_picker: Option<panels_ui::MoviePicker>,
     info_line_was_visible: bool,
     info_shown_at: Option<Instant>,
     info_vanished_at: Option<Instant>,
@@ -1228,6 +1229,8 @@ impl App {
             quick_sort_queue: None,
             export: Default::default(),
             video_pill_text: None,
+            movie_volume: 100,
+            movie_bar: None,
             video_osd: None,
             video_geometry_stale: false,
             video_paused_by_resize: false,
@@ -1282,6 +1285,7 @@ impl App {
             toolbar_nav_held: None,
             pending_toast: None,
             last_info_line: None,
+            movie_picker: None,
             info_line_was_visible: false,
             info_shown_at: None,
             info_vanished_at: None,
@@ -1986,6 +1990,15 @@ impl App {
         // draws through the out leg after the core hides the panel).
         frame.tree_fade = self.tree_fade.resolve(&mut frame.tree, now);
         frame.inspector_fade = self.inspector_fade.resolve(&mut frame.inspector, now);
+        // Snapshot the track labels on demand. Dismiss on file changes, and
+        // never put a popup in the outgoing bar captured for a fade.
+        if frame
+            .info
+            .as_ref()
+            .is_none_or(|line| line.progress.is_none())
+        {
+            self.movie_picker = None;
+        }
         match frame.info.take() {
             Some(mut line) => {
                 // Ramp from the appear stamp `update_overlay` set on the edge.
@@ -1995,6 +2008,16 @@ impl App {
                     .unwrap_or(1.0)
                     .min(1.0);
                 self.last_info_line = Some(line.clone());
+                if let (Some(pr), Some(picker)) = (&mut line.progress, &mut self.movie_picker) {
+                    if pr.session != picker.session {
+                        self.movie_picker = None;
+                    } else {
+                        if !picker.known && self.core.subtitle_tracks_known() {
+                            *picker = panels_ui::MoviePicker::open(&mut self.core, picker.audio);
+                        }
+                        pr.picker = Some(picker.clone());
+                    }
+                }
                 frame.info = Some(line);
             }
             None => {
@@ -2068,6 +2091,7 @@ impl App {
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
         let drawn_highlight;
+        let mut movie_bar = None;
         {
             // Borrowed as a field-local so the egui closure can take it alongside the
             // disjoint `&mut self.egui_overlay` borrow.
@@ -2091,7 +2115,7 @@ impl App {
             if let Some(ov) = self.egui_overlay.as_mut() {
                 ov.run(&window, device, queue, |ctx| {
                     panels_ui::pdf_text_highlights(ctx, frame.dark, &text_highlights);
-                    panels_ui::build(ctx, &frame, &mut actions);
+                    movie_bar = panels_ui::build(ctx, &frame, &mut actions);
                     if thumbs_visible {
                         panels_ui::thumbs_panel(
                             ctx,
@@ -2124,6 +2148,7 @@ impl App {
                 });
             }
         }
+        self.core.movie_bar = movie_bar;
         // Hand the (retained) texture to the renderer for compositing. `pointer_over_panel` is
         // NOT refreshed here — it tracks the *live* pointer in the event handler; deriving it from
         // egui's stored (one-frame-late) pointer here was the source of the right-to-left flicker.
@@ -2301,14 +2326,32 @@ impl App {
                     self.requested_wake = Some(self.requested_wake.map_or(at, |wake| wake.min(at)));
                 }
             }
-            // The playback row's play/pause button — the `P` key's path exactly
-            // (pause/resume a running clip, replay an ended one).
-            A::VideoPlayPause => self.core.dispatch_action(Action::PlayPause),
-            A::VideoChapter(forward) => self.core.dispatch_action(if forward {
-                Action::ChapterNext
-            } else {
-                Action::ChapterPrev
-            }),
+            A::MovieLevel(level) => {
+                self.core.set_movie_level(level);
+                if let Some(a) = &self.video_audio {
+                    a.set_gain(f32::from(self.core.movie_level()) / 100.);
+                }
+            }
+            A::MoviePicker(request) => {
+                self.movie_picker = request.and_then(|(session, audio)| {
+                    (session != 0 && session == self.core.media_session_id())
+                        .then(|| panels_ui::MoviePicker::open(&mut self.core, audio))
+                });
+            }
+            A::MovieTrack {
+                session,
+                audio,
+                row,
+            } => {
+                self.movie_picker = None;
+                if session != 0 && session == self.core.media_session_id() {
+                    if audio {
+                        self.select_audio_track(row);
+                    } else {
+                        self.core.select_subtitle_row(row);
+                    }
+                }
+            }
             // The Linux windowed menu bar dispatches through the very same path the native
             // muda bar uses, so an egui menu click behaves identically to a keyboard action.
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -3825,7 +3868,11 @@ impl App {
                         self.video_audio_ready = false; // fast sampling until it opens
                         self.pending_audio_switch = None; // a switch can't outlive its session
                         self.audio_row_reported = -1;
-                        self.video_audio = video_audio::VideoAudio::open(&input, session_id, muted);
+                        self.video_audio = video_audio::VideoAudio::open(
+                            &input,
+                            session_id,
+                            if muted { 0.0 } else { self.core.movie_gain() },
+                        );
                         if self.video_audio.is_none() {
                             // No player (creation failed / platform stub): tell the
                             // session once so it degrades to silent immediately
@@ -3863,7 +3910,7 @@ impl App {
                     }
                     contract::CoreEffect::SetVideoAudioMuted(muted) => {
                         if let Some(a) = &self.video_audio {
-                            a.set_muted(muted);
+                            a.set_gain(if muted { 0.0 } else { self.core.movie_gain() });
                         }
                     }
                     contract::CoreEffect::SeekVideoAudio { position } => {
@@ -4547,6 +4594,13 @@ impl ApplicationHandler for App {
                         // Held: only its first press counts. Closing a list, a dialog or the app
                         // is one press each, and a held Esc that closed a list mustn't quit next.
                         if repeat {
+                            return;
+                        }
+                        if self.movie_picker.take().is_some() {
+                            self.overlay_dirty = true;
+                            if let Some(window) = &self.window {
+                                window.request_redraw();
+                            }
                             return;
                         }
                         // A dialog is open but the main window kept keyboard focus:

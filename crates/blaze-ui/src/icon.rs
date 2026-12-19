@@ -100,6 +100,13 @@ pub enum Icon {
     /// Pause action (the playback bar's play/pause button while a video plays —
     /// matches SF `pause.fill`).
     Pause,
+    MoviePrevious,
+    MovieNext,
+    ChapterPrevious,
+    ChapterNext,
+    Volume,
+    Muted,
+    AudioTracks,
     /// Spin a 3D model on its turntable (the play hint on a model, task #153). FA's `360°`:
     /// it says "this turns all the way round", where the macOS pill's SF `rotate.3d` says it
     /// with an arrow; each shell draws from its own symbol set.
@@ -197,6 +204,13 @@ fn svg(icon: Icon, family: Family) -> &'static str {
         Icon::File => glyph!("file"),
         Icon::Play => glyph!("play"),
         Icon::Pause => glyph!("pause"),
+        Icon::MoviePrevious => glyph!("backward-fast"),
+        Icon::MovieNext => glyph!("forward-fast"),
+        Icon::ChapterPrevious => glyph!("backward-step"),
+        Icon::ChapterNext => glyph!("forward-step"),
+        Icon::Volume => glyph!("volume"),
+        Icon::Muted => glyph!("volume-slash"),
+        Icon::AudioTracks => glyph!("waveform-lines"),
         Icon::Spin => glyph!("360-degrees"),
         Icon::ChevronLeft => glyph!("chevron-left"),
         Icon::ChevronRight => glyph!("chevron-right"),
@@ -468,6 +482,13 @@ mod tests {
             Icon::File,
             Icon::Play,
             Icon::Pause,
+            Icon::MoviePrevious,
+            Icon::MovieNext,
+            Icon::ChapterPrevious,
+            Icon::ChapterNext,
+            Icon::Volume,
+            Icon::Muted,
+            Icon::AudioTracks,
             Icon::Spin,
             Icon::ChevronLeft,
             Icon::ChevronRight,

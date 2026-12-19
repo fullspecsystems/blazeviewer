@@ -547,7 +547,7 @@ final class MenuBar: NSObject {
             item("toggle_subtitles", "Subtitles"),
             subtitlesFlyout(),
             sep(),
-            item("mute_live_audio", "Mute Live Photo Audio"),
+            item("mute_live_audio", "Mute Video and Live Photo Audio"),
         ]))
 
         // The standard Window menu: native selectors give Minimize ⌘M / Zoom / Bring All
