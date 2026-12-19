@@ -4244,7 +4244,20 @@ impl ApplicationHandler for App {
                 if resp.repaint {
                     self.overlay_dirty = true;
                 }
-                overlay_consumed = panel_open && pointer && resp.consumed;
+                overlay_consumed = panel_open
+                    && pointer
+                    && ov.owns_mouse(
+                        resp.consumed,
+                        matches!(
+                            &event,
+                            WindowEvent::MouseInput {
+                                state: ElementState::Pressed,
+                                ..
+                            }
+                        ),
+                        self.last_pointer,
+                        self.core.content_top_inset,
+                    );
             }
             // Track the live pointer + whether it's over a panel (exact, lag-free), so the
             // shell's `resolve_cursor` flips ownership the instant the pointer crosses the pane

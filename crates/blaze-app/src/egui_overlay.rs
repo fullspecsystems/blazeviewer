@@ -111,13 +111,17 @@ impl EguiOverlay {
     /// caused the right-to-left edge flicker). Lets the shell flip cursor ownership the instant
     /// the pointer crosses the pane edge from the photo side, not a frame later.
     pub fn physical_point_over_area(&self, x: f64, y: f64) -> bool {
-        let ppp = self.ctx.pixels_per_point();
-        let pos = egui::pos2(x as f32 / ppp, y as f32 / ppp);
-        // A real panel/area (not the implicit background layer) — matches the semantics of
-        // `is_pointer_over_area`, so the photo area still reads as "not a panel".
-        self.ctx
-            .layer_id_at(pos)
-            .is_some_and(|id| id.order != egui::Order::Background)
+        point_over_area(&self.ctx, x, y)
+    }
+
+    pub fn owns_mouse(
+        &self,
+        consumed: bool,
+        pressed: bool,
+        point: Option<(f64, f64)>,
+        inset: u32,
+    ) -> bool {
+        overlay_owns_mouse(&self.ctx, consumed, pressed, point, inset)
     }
 
     /// Close an open popup (the path bar's overflow list, an export choice): `true` when one was
@@ -287,4 +291,85 @@ fn make_target(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::T
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     (target, view)
+}
+
+fn point_over_area(ctx: &egui::Context, x: f64, y: f64) -> bool {
+    let ppp = ctx.pixels_per_point();
+    let pos = egui::pos2(x as f32 / ppp, y as f32 / ppp);
+    ctx.layer_id_at(pos)
+        .is_some_and(|id| id.order != egui::Order::Background)
+}
+
+/// A move and press can reach winit before egui gets another frame.
+/// Keep egui's capture decision, and supplement it only for a new press.
+/// Docked bars use the background layer, so check their physical inset too.
+fn overlay_owns_mouse(
+    ctx: &egui::Context,
+    consumed: bool,
+    pressed: bool,
+    point: Option<(f64, f64)>,
+    inset: u32,
+) -> bool {
+    consumed
+        || (pressed
+            && point.is_some_and(|(x, y)| y < f64::from(inset) || point_over_area(ctx, x, y)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batched_panel_presses_use_live_coordinates_before_the_next_frame() {
+        for scale in [1.0_f32, 1.25, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(scale);
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900., 600.),
+                    )),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(500., 400.))],
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::TopBottomPanel::top("toolbar")
+                        .exact_height(44.)
+                        .show(ctx, |_| {});
+                    egui::Window::new("Thumbnails")
+                        .fixed_pos(egui::pos2(10., 60.))
+                        .fixed_size(egui::vec2(200., 300.))
+                        .show(ctx, |ui| {
+                            ui.label("Folder / Subfolder");
+                        });
+                    egui::Area::new(egui::Id::new("menu"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(egui::pos2(300., 60.))
+                        .show(ctx, |ui| {
+                            ui.set_min_size(egui::vec2(100., 100.));
+                        });
+                });
+            }
+            // No egui render between the winit move and button down.
+            assert!(!ctx.wants_pointer_input());
+            let point = |x: f32, y: f32| Some(((x * scale) as f64, (y * scale) as f64));
+            let eats = |pressed, consumed, pt| {
+                overlay_owns_mouse(&ctx, consumed, pressed, pt, (44. * scale) as u32)
+            };
+            assert!(eats(true, false, point(50., 100.)), "path bar at {scale}");
+            assert!(eats(true, false, point(500., 20.)), "toolbar");
+            assert!(eats(true, false, point(330., 90.)), "menu");
+            assert!(!eats(true, false, point(500., 400.)), "canvas");
+            assert!(!eats(true, false, None), "pointer outside window");
+            assert!(
+                eats(true, true, point(500., 400.)),
+                "egui capture still wins"
+            );
+            assert!(
+                !eats(false, false, point(50., 100.)),
+                "never swallow a canvas drag or release"
+            );
+        }
+    }
 }
