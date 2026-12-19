@@ -1794,24 +1794,12 @@
         "dependencies": [],
         "details": "mf_poster::stream_info reads MF_MT_FRAME_RATE from the native type. Playback is fixed (MF_XVP_DISABLE_FRC, keep_source_timing); this is only the reported value. MF appears to treat DefaultDuration as a field duration. Options: the FFmpeg demuxer's avg_frame_rate, or measure from the first decoded timestamps. Don't simply double it: genuinely interlaced MKVs may be right.",
         "subtasks": []
-      },
-      {
-        "id": 193,
-        "title": "Check the FFmpeg route's HDR brightness against exact test cards",
-        "description": "The FFmpeg posters read the ffmpeg-encoded HDR cards exactly on scale, which suggests swscale's YUV to RGB has the inverse of the encoding error and would show correctly encoded HDR 2 to 4 percent dim (macOS MKV/WebM, Linux).",
-        "status": "pending",
-        "priority": "medium",
-        "dependencies": [
-          146
-        ],
-        "details": "ffmpeg's RGB to limited-range 10-bit conversion scales by about 879.7 rather than 876. The old card MP4s carry that error; Media Foundation and AVFoundation read them 1.02-1.04x. scripts/hdr/*-motion*.{mp4,mkv} and tests/fixtures/hdr/pq-card-4k.mp4 now carry exact codes (make_card.py --yuv). Run the FFmpeg poster and Session playback on those; if they read about 0.96-0.98x, fix the conversion (explicit range in the scaler, or the planar shader path) and then regenerate the old cards exactly.",
-        "subtasks": []
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T03:32:51.000Z",
-      "taskCount": 54,
+      "lastModified": "2026-12-19T06:13:24.705Z",
+      "taskCount": 57,
       "completedCount": 5,
       "tags": [
         "master"

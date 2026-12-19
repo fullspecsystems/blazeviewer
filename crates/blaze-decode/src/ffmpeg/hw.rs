@@ -30,6 +30,7 @@ use ffmpeg_next as ff;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HwKind {
     /// macOS — `AV_HWDEVICE_TYPE_VIDEOTOOLBOX`, decoded surface is a `CVPixelBuffer`.
+    #[cfg(target_os = "macos")]
     VideoToolbox,
     /// Linux — `AV_HWDEVICE_TYPE_VAAPI`, decoded surface is a VA surface.
     /// Constructed only on Linux ([`HwKind::platform`] gates it behind
@@ -41,6 +42,7 @@ pub enum HwKind {
 impl HwKind {
     fn device_type(self) -> ff::ffi::AVHWDeviceType {
         match self {
+            #[cfg(target_os = "macos")]
             HwKind::VideoToolbox => ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
             HwKind::Vaapi => ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
         }

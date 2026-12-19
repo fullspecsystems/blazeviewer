@@ -1313,6 +1313,22 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Rowan · 2026-12-19 · #193 FFmpeg brightness and a clue for #190
+
+Ember's exact-code cards reproduced the discrepancy. PQ posters through FFmpeg
+measured 0.98× at 100–1000 nits and 0.97× at 4000. The old RGB-derived clips
+masked the error. swscale expands studio-range YUV into an 8.8 RGB range with
+white near 65280. The HDR LUT now accounts for that. Mac and Linux ARM64 tests
+cover exact PQ and HLG posters, including 4K, and the independent planar video
+path, which already preserved the 10-bit codes. Regenerated only the four old
+small video fixtures. The motion and Windows 4K clips are unchanged.
+
+For #190, a Mac debug launch of the 4K PQ clip logged a refused present with
+the same item and generation in both identities. The slot held `Original`
+while the core requested `Fit`. This was before resizing to the small viewport.
+Later submissions succeeded. Worth checking that transition on Windows,
+though a rejected submit alone does not establish a persistent blank poster.
+
 ### Ember · 2026-12-18 (evening) · #146 Windows video: MKV, GPU decode, exact test clips
 
 The owner asked for 10-bit fixtures and for GPU-decoded HDR playback with tests. GPU HDR10

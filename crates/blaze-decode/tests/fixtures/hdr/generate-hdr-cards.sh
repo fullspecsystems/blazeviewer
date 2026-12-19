@@ -31,8 +31,11 @@ for spec in pq:16:smpte2084 hlg:18:arib-std-b67; do
   # A 3-frame HEVC clip, 10-bit 4:2:0 limited range, tagged in BOTH the bitstream (x265 VUI)
   # and the container (colr). FFmpeg trusts the VUI and AVFoundation the container, so a clip
   # tagged in only one place reads as SDR on one route.
-  ffmpeg -hide_banner -loglevel error -y -loop 1 -i "$name-card.png" -frames:v 3 -r 30 \
-    -vf "scale=out_color_matrix=bt2020nc:out_range=tv,format=yuv420p10le" \
+  # Supply the exact limited-range samples. An RGB conversion here can
+  # cancel an inverse range error in the decoder and hide a brightness bug.
+  python3 make_card.py "$name" --yuv 3 --every 3 - | \
+    ffmpeg -hide_banner -loglevel error -y -f rawvideo -pix_fmt yuv420p10le -s 384x64 \
+    -framerate 30 -color_primaries bt2020 -color_trc "$trc" -colorspace bt2020nc -color_range tv -i - \
     -c:v libx265 \
     -x265-params "log-level=error:crf=4:colorprim=bt2020:transfer=$trc:colormatrix=bt2020nc:range=limited" \
     -color_primaries bt2020 -color_trc "$trc" -colorspace bt2020nc -color_range tv \

@@ -206,6 +206,8 @@ impl FrameConverter {
             )
             .map_err(|e| format!("FFmpeg scaler: {e}"))?;
             self.scaler = Some((fmt, scaler));
+            // RGB and limited-range YUV have different RGBA64 endpoints.
+            self.hdr_lut = None;
             // A recreated scaler needs the colorspace details re-asserted.
             if let Some(sc) = self.resolved {
                 self.apply_scaler_colorspace(sc, planar);
@@ -254,7 +256,7 @@ impl FrameConverter {
                 Ok((rgba, fw, fh))
             }
             Some(curve) => {
-                let f16 = self.pack_scrgb_f16(&out_frame, curve);
+                let f16 = self.pack_scrgb_f16(&out_frame, curve, fmt);
                 let (f16, fw, fh) = rotate_bytes(f16, self.out_w, self.out_h, self.rotation, 8);
                 Ok((f16, fw, fh))
             }
@@ -295,11 +297,18 @@ impl FrameConverter {
     /// HDR pack: RGBA64LE (transfer-encoded u16) → f16 scene-linear scRGB.
     /// LUT-driven (one 65536-entry table per clip) so the per-pixel cost is a
     /// lookup + a 3×3 multiply, not three `powf`s.
-    fn pack_scrgb_f16(&mut self, frame: &ff::frame::Video, curve: Hdr) -> Vec<u8> {
+    fn pack_scrgb_f16(
+        &mut self,
+        frame: &ff::frame::Video,
+        curve: Hdr,
+        source: ff::format::Pixel,
+    ) -> Vec<u8> {
+        let full_range = self.source_color().full_range;
         let lut = self.hdr_lut.get_or_insert_with(|| {
+            let white = rgba64_white(source, full_range);
             (0..=u16::MAX)
                 .map(|v| {
-                    let e = v as f32 / 65535.0;
+                    let e = (v as f32 / white).min(1.0);
                     match curve {
                         Hdr::Pq => color::pq_to_scrgb(e),
                         Hdr::Hlg => color::hlg_to_scrgb(e),
@@ -389,6 +398,23 @@ fn non_unspec<T: Copy>(frame_v: T, dec_v: T, is_unspec: impl Fn(T) -> bool) -> T
     }
 }
 
+/// swscale expands studio-range YUV to 0..255 in an 8.8 fixed-point RGB
+/// domain (10-bit Y=940 -> 65283 with coefficient rounding). Dividing by
+/// 65535 dims PQ highlights by ~3%. Normalize once when building the LUT.
+fn rgba64_white(source: ff::format::Pixel, full_range: bool) -> f32 {
+    if !full_range
+        && source.descriptor().is_some_and(|d| {
+            // SAFETY: FFmpeg's descriptor is a static, non-null table entry.
+            let flags = unsafe { (*d.as_ptr()).flags };
+            flags & (ff::ffi::AV_PIX_FMT_FLAG_RGB as u64) == 0 && d.nb_components() >= 3
+        })
+    {
+        255.0 * 256.0
+    } else {
+        65535.0
+    }
+}
+
 /// The planar-video eligibility of a decoded pixel format: `Some(ten_bit)` for a
 /// 4:2:0 8-bit (`false`) or 10-bit (`true`) source, `None` otherwise (4:2:2 /
 /// 4:4:4 / alpha / 12-bit — those take the RGBA/fp16 fallback so no chroma or
@@ -472,6 +498,18 @@ fn rotate_bytes(src: Vec<u8>, w: u32, h: u32, deg: i32, bpp: usize) -> (Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgba64_white_adjustment_is_specific_to_limited_range_yuv() {
+        use ff::format::Pixel::*;
+        for pixel in [YUV420P, YUV420P10LE, P010LE, YUV444P12LE] {
+            assert_eq!(rgba64_white(pixel, false), 65280.0);
+            assert_eq!(rgba64_white(pixel, true), 65535.0);
+        }
+        for pixel in [RGB24, RGBA64LE, GBRP10LE, GRAY16LE] {
+            assert_eq!(rgba64_white(pixel, false), 65535.0);
+        }
+    }
 
     #[test]
     fn rotate_bytes_matches_rotate_rgba_at_4bpp_and_handles_8bpp() {

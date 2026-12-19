@@ -1163,6 +1163,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ffmpeg_exact_motion_frames() {
+        for (kind, transfer, codes) in [
+            (
+                "pq",
+                crate::VideoTransfer::Pq,
+                [64, 509, 573, 636, 723, 855],
+            ),
+            (
+                "hlg",
+                crate::VideoTransfer::Hlg,
+                [64, 499, 616, 721, 816, 940],
+            ),
+        ] {
+            for ext in [".mkv", ".mp4", "-4k.mp4"] {
+                let name = format!("{kind}-motion{ext}");
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../scripts/hdr")
+                    .join(&name);
+                let (msgs, events) = spawn_input_opts(VideoInput::Path(path), opts(true, true));
+                let frame = first_frame(&msgs, &events);
+                assert_eq!(frame.format, PixelFormat::P010);
+                assert_eq!(frame.color.transfer, transfer);
+                assert!(!frame.color.full_range);
+                let w = frame.width as usize;
+                let y = frame.height as usize / 2;
+                for (i, code) in codes.iter().enumerate() {
+                    let pos = 2 * (y * w + w * (2 * i + 1) / 12);
+                    let measured =
+                        u16::from_le_bytes(frame.pixels[pos..pos + 2].try_into().unwrap()) >> 6;
+                    assert_eq!(measured, *code, "{name}, patch {i}");
+                }
+            }
+        }
+    }
+
     /// Task #91 Phase 2: with the planar path on and P010 supported, an HDR PQ
     /// clip negotiates to **P010** frames (3 bytes/px) carrying the PQ transfer
     /// and a real peak — the raw YUV the GPU shader converts, not a CPU fp16 pack.

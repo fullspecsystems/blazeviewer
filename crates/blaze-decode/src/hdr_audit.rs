@@ -272,9 +272,7 @@ fn hdr_avif_and_heic_stills_decode_on_the_203_nit_scale() {
     }
 }
 
-/// HDR MP4/MOV posters on macOS (task #144's AVFoundation path). Measured +2–3% on PQ
-/// (2026-11-14; FFmpeg reads the same clip exactly) — about one just-noticeable step,
-/// most likely 10-bit range rounding in Apple's YCbCr conversion. Hence 5%, not 3%.
+/// HDR MP4/MOV posters on macOS (task #144's AVFoundation path).
 #[cfg(target_os = "macos")]
 #[test]
 fn avfoundation_hdr_posters_are_on_the_203_nit_scale() {
@@ -287,6 +285,39 @@ fn avfoundation_hdr_posters_are_on_the_203_nit_scale() {
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         let m = display_patches(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
         assert_on_scale(&format!("{name} poster"), &nits_for(name), &m, 0.05);
+    }
+}
+
+/// Exact limited-range 10-bit cards (#193). Unlike the older RGB-encoded
+/// fixtures these expose errors that cancel between the encoder and decoder.
+#[cfg(feature = "ffvideo")]
+#[test]
+fn ffmpeg_exact_motion_posters() {
+    for name in [
+        "pq-motion.mkv",
+        "hlg-motion.mkv",
+        "pq-motion-4k.mp4",
+        "hlg-motion-4k.mp4",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/hdr")
+            .join(name);
+        let input = crate::VideoInput::Path(path);
+        let small = crate::FitBox {
+            max_width: 1280,
+            max_height: 720,
+        };
+        for fit in [None, Some(small)] {
+            let img = crate::ff_decode_video_poster(
+                &input,
+                fit,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap();
+            let m = display_patches(&img).expect("HDR");
+            eprintln!("{}", line(name, &nits_for(name), Some(m.clone())));
+            assert_on_scale(name, &nits_for(name), &m, 0.01);
+        }
     }
 }
 
@@ -308,9 +339,8 @@ fn ffmpeg_hdr_posters_are_on_the_203_nit_scale() {
 }
 
 /// HDR posters through Media Foundation (Windows), #146: the chosen frame read again
-/// as P010 (NV12 for 8-bit) by `mf_poster::hdr_frame`. Within 4% on x64, 2026-12-18. The
-/// cards' own encoding sits 2 to 4 codes high (ffmpeg's RGB to 10-bit conversion, see
-/// `make_card.py`), which is most of that. The MKVs are posters only through the VUI.
+/// as P010 (NV12 for 8-bit) by `mf_poster::hdr_frame`. The MKVs carry the
+/// transfer function only in the video bitstream.
 #[cfg(windows)]
 #[test]
 fn media_foundation_hdr_posters_are_on_the_203_nit_scale() {

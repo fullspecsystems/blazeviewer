@@ -16,10 +16,11 @@ The first command prints the full table, including the native video posters
 the individual backends. Add `--features ffvideo` before `--lib` for the FFmpeg
 path where available.
 
-The audit's video cards were encoded from RGB by ffmpeg, whose limited-range
-10-bit conversion lands each patch 2 to 4 codes high, so native decoders read
-them 1 to 4% bright. The playback clips below, and the 4K cards, carry exact
-code values written by `make_card.py`.
+The audit and playback clips use exact limited-range YUV samples from
+`make_card.py`. Encoding from RGB previously moved the 10-bit patches two to
+four codes high and hid a matching conversion error in FFmpeg poster decoding.
+Run `cargo test -p blaze-decode --features ffvideo --lib ffmpeg_exact_motion`
+to check both the poster brightness and the planar playback codes.
 
 ## Window check
 

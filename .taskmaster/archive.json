@@ -4287,6 +4287,19 @@
         "subtasks": [],
         "updatedAt": "2026-12-19T03:32:51.000Z",
         "details": "a035915b. Hit-test the current pointer over egui layers and toolbar on presses, keeping existing capture and releases intact. Windows 11 ARM64 and Linux ARM64 ran batched input tests at 100%, 125% and 200% scaling. No interactive RDP session."
+      },
+      {
+        "id": 193,
+        "title": "Check the FFmpeg route's HDR brightness against exact test cards",
+        "description": "The FFmpeg posters read the ffmpeg-encoded HDR cards exactly on scale, which suggests swscale's YUV to RGB has the inverse of the encoding error and would show correctly encoded HDR 2 to 4 percent dim (macOS MKV/WebM, Linux).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [
+          146
+        ],
+        "details": "Reproduced a 2–3% brightness shortfall on exact PQ posters. Corrected limited-range YUV to RGBA64 normalization in the FFmpeg HDR LUT. Mac and Linux ARM64 pass the exact PQ/HLG checks for posters and planar playback. Replaced the four older RGB-derived video cards with exact codes. See export-plan.md Handoff.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T06:13:24.705Z"
       }
     ]
   }
