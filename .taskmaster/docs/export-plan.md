@@ -1313,6 +1313,17 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Rowan · 2026-12-19 · Retained poster on resize (separate from #190)
+
+Rechecked on Mac after Ember's `ab0b7c52`. When a full-resolution poster was
+already resident, both the resize and the settle asked for the Fit identity
+on an Original slot. The renderer correctly refused the bind. The core now
+binds that Original by its own identity, keeps live playback out of the swap,
+and lets a settled Fit replace a temporary Original without overriding zoom.
+Stamp-checking regression tests cover both paths. Debug Mac 4K PQ and HLG
+at 1800×900 → 1282×840 had no refusals after the fix. This test checks the
+renderer contract, without capturing screen pixels.
+
 ### Ember · 2026-12-19 · #190 a 4K video's poster never drew in a small window
 
 **Cause: timing, not 4K.** At launch the window's first resize settles 180 ms after it

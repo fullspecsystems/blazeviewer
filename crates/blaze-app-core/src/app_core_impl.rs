@@ -1289,13 +1289,16 @@ impl AppCore {
         // becomes the renderer's `held` across the settle's ring rebuild, bridging to the fresh
         // Lanczos Fit with no preview flash. `resize_hold` makes the settle's preview quality-
         // monotonic (see `drain_results`). Falls through to the old upscale+re-decode when no
-        // Original is held (radius 0, just-blazed, or excluded: RAW/SVG/video/gigapixel).
-        if let Some(item) = self.displayed_item {
-            if self.target_item == Some(item) {
-                if let Some(orig) = self.ring.original_slot(item) {
-                    self.resize_hold = Some(item);
-                    self.present_item(item, orig);
-                }
+        // Original is held. Never replace live movie or animation frames with the poster.
+        // This is an in-place swap. A fresh landing would reset zoom and expect a Fit
+        // stamp on the Original slot, causing the renderer to reject it on every resize.
+        if let Some(item) = self.displayed_item.filter(|&i| {
+            self.target_item == Some(i) && self.playback.is_none() && !self.video_showing()
+        }) {
+            if let Some(orig) = self.ring.original_slot(item) {
+                self.resize_hold = self
+                    .rebind_same_item(item, orig, blaze_core::RepKind::Original)
+                    .then_some(item);
             }
         }
         // A resize in flight pauses playback — freeze together, resume together.
@@ -2248,7 +2251,7 @@ impl AppCore {
         if let Some(item) = self.target_item {
             if self.displayed_item == Some(item) {
                 if let Some(slot) = self.ring.original_slot(item) {
-                    self.present_item(item, slot);
+                    self.present_item_as(item, slot, blaze_core::RepKind::Original);
                 }
             }
         }
@@ -2541,9 +2544,7 @@ impl AppCore {
         // Keep the derive (it is exactly what a zoom back out wants); just don't bind it.
         // House rule: background work may change residency or quality, never the presented
         // representation.
-        if self.presented_kind == Some(blaze_core::RepKind::Original)
-            && self.displayed_item == Some(item)
-        {
+        if self.keep_original_on_screen(item) {
             return true;
         }
         // Present the derived Fit explicitly (canonical `present_item` path). Not
@@ -2662,9 +2663,7 @@ impl AppCore {
         // touch the view (Codex).
         // #124: same guard as `try_gpu_derive_fit` -- a zoom-selected `Original` outranks a
         // freshly-sharpened `Fit`. The sharpen still happened and is banked for zoom-out.
-        if self.displayed_item == Some(item)
-            && self.presented_kind != Some(blaze_core::RepKind::Original)
-        {
+        if self.displayed_item == Some(item) && !self.keep_original_on_screen(item) {
             let expected = self.slot_identity(item, blaze_core::RepKind::Fit);
             if let Some(a) = self.renderer.as_mut() {
                 a.present_slot(dst, expected);
@@ -3446,6 +3445,14 @@ impl AppCore {
         blaze_core::RepKind::Original
     }
 
+    /// Preserve a deliberate full-resolution view, but let the settled Fit
+    /// replace an Original temporarily bound during a resize.
+    fn keep_original_on_screen(&self, item: usize) -> bool {
+        self.presented_kind == Some(blaze_core::RepKind::Original)
+            && self.displayed_item == Some(item)
+            && self.present_kind(item) == blaze_core::RepKind::Original
+    }
+
     /// The resident slot for [`present_kind`], falling back to the display slot.
     fn present_slot_for(&self, item: usize) -> Option<usize> {
         match self.present_kind(item) {
@@ -3869,6 +3876,12 @@ impl AppCore {
     }
 
     pub fn present_item(&mut self, item: usize, slot: usize) -> bool {
+        self.present_item_as(item, slot, self.display_kind())
+    }
+
+    /// The slot's representation is explicit because resize can temporarily
+    /// present the retained Original while the display mode is still Fit.
+    fn present_item_as(&mut self, item: usize, slot: usize, kind: blaze_core::RepKind) -> bool {
         // `present` = the whole event-loop-thread cost of one advance (rebind + title +
         // GPU-submit), the keypress fast path. It's the metric to watch for a hold-to-blaze
         // regression: the NS0 inversion (renderer behind `Box<dyn Renderer>`, window ops as
@@ -3888,7 +3901,7 @@ impl AppCore {
         // (so `target_pending` holds the pump awake), and retry on a later tick until a verified
         // bind or a terminal decode failure. Headless (`renderer = None`, unit tests) counts as
         // presented so the pure-core assertions hold.
-        let expected = self.slot_identity(item, self.present_kind(item));
+        let expected = self.slot_identity(item, kind);
         let presented = match self.renderer.as_mut() {
             Some(r) => {
                 r.set_view(view);
@@ -3919,11 +3932,7 @@ impl AppCore {
         }
         self.effects.push(contract::CoreEffect::SetTitle(title));
         self.ring.set_displayed(slot);
-        // #124: record WHICH representation is now on screen. `present_item` is the fresh
-        // landing path and `view_for` above reset zoom to 1.0, so the mode-derived answer is
-        // the correct one here. The background quality paths read this to avoid rebinding
-        // their derived `Fit` over a zoom-selected `Original`.
-        self.presented_kind = Some(self.display_kind());
+        self.presented_kind = Some(kind);
         // A fresh landing on a *different* photo re-arms the play hint. `anim_hint_shown_for`
         // is keyed to the item and only updated when landing on an animated one — so without
         // this, visiting a non-animated photo in between would leave it latched, and returning
@@ -4680,8 +4689,7 @@ impl AppCore {
                 // An Original upgraded in place (a model still redrawn at 100%) IS the
                 // representation on screen, so it re-presents too.
                 if self.displayed_item == Some(item)
-                    && (self.presented_kind != Some(blaze_core::RepKind::Original)
-                        || rk == blaze_core::RepKind::Original)
+                    && (!self.keep_original_on_screen(item) || rk == blaze_core::RepKind::Original)
                 {
                     let expected = blaze_core::SlotIdentity {
                         item,
@@ -8280,6 +8288,34 @@ mod tests {
     }
 
     #[test]
+    fn resize_binds_the_original_stamp_for_a_parked_poster_only() {
+        use blaze_core::{RepKind, Representation};
+        for playing in [false, true] {
+            let mut core = test_support::core_with_a_native_video();
+            if !playing {
+                core.video = None;
+            }
+            core.source = photos_named(&["a.mkv"]);
+            core.playlist = Playlist::new(1, 0);
+            core.target_item = Some(0);
+            core.view.mode = ScaleMode::Fit;
+            core.view.zoom = 1.5;
+            core.ring = ResidentRing::new(4);
+            make_resident(&mut core, 0, Representation::Original, &[0]);
+            let slot = core.ring.original_slot(0).unwrap();
+            let mut renderer = StampingRenderer::new(4);
+            renderer.stamps[slot] = Some(core.slot_identity(0, RepKind::Original));
+            core.renderer = Some(Box::new(renderer));
+
+            core.resize(1282, 840, 1.0);
+            assert_eq!(core.ring.original_slot(0), Some(slot));
+            assert_eq!(core.resize_hold, (!playing).then_some(0));
+            assert_eq!(core.presented_kind, (!playing).then_some(RepKind::Original));
+            assert_eq!(core.view.zoom, 1.5);
+        }
+    }
+
+    #[test]
     fn resize_without_a_held_original_does_not_arm_the_hold() {
         // No parked Original (radius 0 / just-blazed / an excluded item): the resize falls through
         // to the old upscale + async re-decode, and the quality-monotonic hold is never armed — so
@@ -8577,6 +8613,10 @@ mod tests {
 
         // What the settle runs (tick 4d):
         core.invalidate_geometry();
+        let mut renderer = StampingRenderer::new(core.ring.capacity());
+        let slot = core.ring.original_slot(0).unwrap();
+        renderer.stamps[slot] = Some(core.slot_identity(0, blaze_core::RepKind::Original));
+        core.renderer = Some(Box::new(renderer));
         core.refresh_after_geometry_change();
 
         assert!(
@@ -8584,6 +8624,11 @@ mod tests {
             "the retained Original re-presented at the new epoch — no decode needed"
         );
         assert_eq!(core.presented_epoch, Some(core.epoch));
+        assert_eq!(core.presented_kind, Some(blaze_core::RepKind::Original));
+        assert!(
+            !core.keep_original_on_screen(0),
+            "a settled Fit may replace it"
+        );
         assert!(
             core.ring.original_slot(0).is_some(),
             "and it is still resident in the compacted ring"

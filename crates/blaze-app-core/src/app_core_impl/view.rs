@@ -993,8 +993,7 @@ mod tests {
         core.zoom_step(3.0);
         let bound = core.ring.original_slot(0);
 
-        let declines = core.presented_kind == Some(blaze_core::RepKind::Original)
-            && core.displayed_item == Some(0);
+        let declines = core.keep_original_on_screen(0);
 
         assert!(declines, "the derive must decline to bind while zoomed");
         assert!((core.view.zoom - 3.0).abs() < 1e-6, "zoom survives");

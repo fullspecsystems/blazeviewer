@@ -39,6 +39,8 @@ with any pre-release suffix carried only by the tag.
   with multiple soundtracks.
 - If a video seek landed more than a second past the requested time, Blaze
   could stop correcting audio and video drift until the next seek.
+- Resizing a window could leave a photo or video preview blurry even when
+  Blaze already had the full-resolution image ready.
 - On Mac, the video info bar keeps its shape and filename truncation as it fades out.
 - On Mac, pressing Space after a video ends now consistently advances to the next item.
   Press `P` to replay the video.
