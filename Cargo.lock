@@ -1055,6 +1055,7 @@ dependencies = [
  "flate2",
  "hmac 0.12.1",
  "lzma-rust2",
+ "roxmltree 0.20.0",
  "ruzstd",
  "sevenz-rust2",
  "sha2 0.10.9",

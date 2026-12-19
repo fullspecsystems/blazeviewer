@@ -114,7 +114,10 @@ pub enum ScanUpdate {
     Batch(Resolved),
     Done,
     /// Terminal like Done, with a more useful message than "No images".
-    DiscFallback(&'static str),
+    DiscFallback {
+        reason: &'static str,
+        clips: PathBuf,
+    },
 }
 
 // ── Directory-scan resolvers + progress (NS0 5.6 Step 2b, migrated off the shell) ──
@@ -644,21 +647,21 @@ pub fn stream_scan(
                     use blaze_source::bluray::{main_feature, Unavailable};
                     match main_feature(entry.path(), || progress.is_cancelled()) {
                         Ok(movie) => feature = Some(Arc::new(movie)),
-                        Err(Unavailable::NotRecognized) => (),
-                        Err(Unavailable::Ambiguous) => {
-                            completion = ScanUpdate::DiscFallback(
-                                "No clear main feature. Open STREAM to browse clips.",
-                            )
-                        }
-                        Err(Unavailable::MultipleClips) => {
-                            completion = ScanUpdate::DiscFallback(
-                                "The movie spans multiple clips. Open STREAM to browse them.",
-                            )
-                        }
-                        Err(Unavailable::Unsupported) => {
-                            completion = ScanUpdate::DiscFallback(
-                                "Can't play this title as one movie. Open STREAM to browse clips.",
-                            )
+                        Err(why) => {
+                            let reason = match why {
+                                Unavailable::Ambiguous => "No clear main feature on this Blu-ray.",
+                                Unavailable::MultipleClips => {
+                                    "This Blu-ray movie spans several clips."
+                                }
+                                Unavailable::Unsupported => {
+                                    "Blaze can't play this Blu-ray as one movie."
+                                }
+                                Unavailable::NotRecognized => continue,
+                            };
+                            completion = ScanUpdate::DiscFallback {
+                                reason,
+                                clips: entry.path().join("STREAM"),
+                            };
                         }
                     }
                     if progress.is_cancelled() {
@@ -1489,7 +1492,7 @@ mod stream_video_tests {
     fn bluray_is_first_only_for_an_explicit_disc_folder() {
         use std::fs;
         let parent = std::env::temp_dir().join(format!("blaze_scanbd_{}", std::process::id()));
-        let root = parent.join("disc");
+        let root = parent.join("A. Film (2026)");
         let bd = root.join("BDMV");
         let streams = bd.join("STREAM");
         let clip = streams.join("00011.m2ts");
@@ -1543,8 +1546,32 @@ mod stream_video_tests {
         for dir in [&root, &bd] {
             let deck = scan(dir, false, open::Cursor::First);
             assert_eq!(deck.source.len(), 1);
+            assert_eq!(deck.source.name(0), "A. Film (2026) · Blu-ray · 1:00:00");
             assert_eq!(deck.source.path(0), None);
             assert_eq!(deck.source.media_path(0), Some(clip.as_path()));
+        }
+        let caption = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        fs::write(root.join("A. Film (2026).en.srt"), caption).unwrap();
+        fs::write(root.join("A. Film (2026).fr.forced.vtt"), b"WEBVTT").unwrap();
+        fs::write(root.join("A. Film (2026)2.en.srt"), b"wrong").unwrap();
+        fs::write(root.join("00011.eng.srt"), b"wrong").unwrap();
+        fs::create_dir_all(bd.join("META/DL")).unwrap();
+        fs::write(bd.join("META/DL/bdmt_eng.xml"),
+            r#"<disclib><discinfo><title><name>The Film - Blu-ray™</name></title></discinfo></disclib>"#).unwrap();
+        for dir in [&root, &bd] {
+            let deck = scan(dir, false, open::Cursor::First);
+            let source = deck.source.as_ref();
+            let tracks = crate::sidecar::discover(source, 0);
+            assert_eq!(tracks.len(), 2);
+            assert_eq!(tracks[0].language.as_deref(), Some("en"));
+            assert!(tracks[1].flags.forced);
+            assert_eq!(
+                source.sibling_bytes(0, "A. Film (2026).en.srt").unwrap(),
+                caption
+            );
+            assert!(source.sibling_bytes(0, "../elsewhere.srt").is_err());
+            assert_eq!(source.path(0), None);
+            assert_eq!(source.name(0), "The Film · Blu-ray · 1:00:00");
         }
         let extra = streams.join("00012.m2ts");
         let art = bd.join("META/DL/cover.jpg");
@@ -1628,7 +1655,7 @@ mod stream_video_tests {
                     );
                     prev = paths;
                 }
-                ScanUpdate::Done | ScanUpdate::DiscFallback(_) => finished = true,
+                ScanUpdate::Done | ScanUpdate::DiscFallback { .. } => finished = true,
             }
         }
         assert!(finished, "scan must complete");

@@ -301,6 +301,7 @@ impl AppCore {
             bg: crate::background::BackgroundOps::new(),
             dir_scan: None,
             scan_wire_gen: 0,
+            disc_fallback: None,
             archive_load: None,
             archive_wire_gen: 0,
             #[cfg(test)]

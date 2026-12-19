@@ -323,7 +323,11 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
     let mut renderer =
         egui_wgpu::Renderer::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, None, 1, false);
 
-    let frame = sample_frame(dark, tab, welcome);
+    let mut frame = sample_frame(dark, tab, welcome);
+    if std::env::var_os("PB_SHOT_DISC_NOTICE").is_some() {
+        frame.scan = None;
+        frame.disc_notice = Some((1, "This Blu-ray movie spans several clips."));
+    }
     // Linux renders the in-client menu bar, so inset the top-anchored panels below it (the
     // shell does this live in `render_overlay_frame`).
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -384,6 +388,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         }),
         info: None,
         scan: None,
+        disc_notice: None,
         welcome: None,
         failure: None,
         play_hint: None,
@@ -587,6 +592,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             tree: None,
             info: None,
             scan: None,
+            disc_notice: None,
             welcome: Some(panels_ui::WelcomePanel {
                 file_key: "O".into(),
                 folder_key: "\u{21e7}O".into(),
@@ -822,6 +828,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             tree: None,
             info: None,
             scan: None,
+            disc_notice: None,
             welcome: None,
             failure: None,
             play_hint: None,
@@ -872,6 +879,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             fade: 1.0,
         }),
         // The ambient scan pill (top-center) — a long sub-folder to exercise truncation.
+        disc_notice: None,
         scan: (!tree_only).then(|| panels_ui::ScanPill {
             name: "Pictures".into(),
             found: 1232945,

@@ -630,6 +630,8 @@ pub struct AppCore {
     /// `arm_dir_scan` mints the id, and because `OpId` is deliberately opaque. Monotonic; the
     /// per-scan channel makes it a defensive second check rather than the real staleness gate.
     pub scan_wire_gen: u64,
+    /// Only the current scan may offer a shortcut to its STREAM directory.
+    pub disc_fallback: Option<(u64, &'static str, std::path::PathBuf)>,
     /// Flicker-compare pin (task #43): the pinned photo's playlist index. `Y` flips
     /// between it and the current photo; the pin rides the prefetch want-list at
     /// top-2 priority so the flip is always a ring rebind, never a decode. RAM-only

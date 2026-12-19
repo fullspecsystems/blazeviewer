@@ -157,6 +157,10 @@ pub enum PanelAction {
     /// The scan pill's **Cancel** button — stop the in-flight folder scan (keeps what's
     /// streamed in so far). Applied by the shell as `cancel_scan_command`.
     CancelScan,
+    DiscNotice {
+        id: u64,
+        browse: bool,
+    },
     /// Export mode's panel (task #89, rung 2): a control changed — applied through the
     /// core's `export_set_*` setters (the core re-signals `PanelsChanged`).
     ExportFormat(FormatChoice),
@@ -415,6 +419,7 @@ pub struct PanelFrame {
     /// (scan state lives in `App::dir_scan`, not the core), so `snapshot` leaves it `None`
     /// and the shell fills it in `render_overlay_frame`.
     pub scan: Option<ScanPill>,
+    pub disc_notice: Option<(u64, &'static str)>,
     /// The welcome / empty-state surface, when no photos are open.
     pub welcome: Option<WelcomePanel>,
     /// The play hint (motion items). Shell-owned (flash/fade timing lives in the shell), so
@@ -526,6 +531,7 @@ impl PanelFrame {
             info,
             // Scan state is shell-owned; the shell sets this in `render_overlay_frame`.
             scan: None,
+            disc_notice: core.disc_notice(),
             welcome,
             // Shell-owned (fade timing); the shell sets this in `render_overlay_frame`.
             play_hint: None,
@@ -658,6 +664,31 @@ pub fn build(
     // (SwiftUI z-order) — drawn before Help so Help composites over it.
     if let Some(scan) = &frame.scan {
         scan_pill(ctx, &p, alpha, top, scan, actions);
+    } else if let (Some((id, reason)), None) = (frame.disc_notice, &frame.help) {
+        sdf_panel(
+            ctx,
+            &p,
+            alpha,
+            "blaze_disc_notice",
+            Align2::CENTER_TOP,
+            egui::vec2(0., EDGE + top),
+            f32::INFINITY,
+            SCAN_RADIUS,
+            egui::Margin::symmetric(SCAN_PAD_H, SCAN_PAD_V),
+            1.,
+            |ui| {
+                ui.set_max_width((screen.width() - 2. * (EDGE + SCAN_PAD_H)).max(120.));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(reason).color(p.text));
+                    if blaze_ui::primary_button(ui, &p, "Browse Clips").clicked() {
+                        actions.push(PanelAction::DiscNotice { id, browse: true });
+                    }
+                    if blaze_ui::secondary_button(ui, "Dismiss").clicked() {
+                        actions.push(PanelAction::DiscNotice { id, browse: false });
+                    }
+                });
+            },
+        );
     }
     // The welcome screen (empty deck). Help takes the center when up, so hide it then
     // (mirrors the SwiftUI `openPanelVisible && !helpVisible`).

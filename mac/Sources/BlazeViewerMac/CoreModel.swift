@@ -59,6 +59,7 @@ final class CoreModel {
     /// replaces the modal Scanning dialog and the old in-canvas chip — you keep browsing the
     /// photos already streaming in while the rest of a big folder scans. Refreshed each pump
     /// (a scan keeps the pump running) from the Rust worker handle.
+    private(set) var discNotice: (id: UInt64, reason: String)?
     private(set) var scanPillVisible = false
     private(set) var scanPillName = ""
     private(set) var scanPillFound = 0
@@ -1842,6 +1843,13 @@ final class CoreModel {
         drainEffects()
     }
 
+    func answerDiscNotice(_ id: UInt64, browse: Bool) {
+        guard discNotice?.id == id else { return }
+        discNotice = nil
+        core.answer_disc_notice(id, browse)
+        drainEffects()
+    }
+
     /// The ambient scan pill's (④) Cancel — stop the walk but keep everything that already
     /// streamed in (a "Scan stopped" toast confirms). Refresh so the pill hides at once.
     func scanPillCancel() {
@@ -2322,6 +2330,10 @@ final class CoreModel {
         }
         // The ambient scan pill (④): mirror the in-flight walk's live progress. Cheap reads
         // off the worker handle; `scanPillVisible` gates them (false when no scan is running).
+        let noticeID = core.disc_notice_id()
+        if noticeID != (discNotice?.id ?? 0) {
+            discNotice = noticeID == 0 ? nil : (noticeID, core.disc_notice_reason().toString())
+        }
         let pillVisible = core.scan_pill_visible()
         if pillVisible {
             scanPillName = core.scan_pill_name().toString()
@@ -3104,7 +3116,7 @@ final class CoreModel {
                 "tga", "qoi", "jxl", "svg", "svgz", "heic", "heif", "avif", "hdr", "exr",
                 "arw", "nef", "cr2", "cr3", "dng", "raf", "rw2", "orf", "srw", "pef", "raw",
                 "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg",
-                "mts", "m2ts", "3gp", "3g2",
+                "mts", "m2ts", "bdmv", "3gp", "3g2",
                 // 3D models, rendered to a still (#151). `3mf` and `step` resolve to whichever
                 // app's UTI owns them on this Mac (Bambu Studio's, or our imported one).
                 // OpenSCAD designs (#171) are built by the user's OpenSCAD; it declares no

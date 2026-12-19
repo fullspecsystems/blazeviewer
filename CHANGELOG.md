@@ -9,11 +9,14 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
-- Open a Blu-ray folder or its `BDMV` directory and press **P** to play
-  the main feature. The play button stays on the poster until you play
-  or move on. Press **Space** on the poster to browse artwork and other
-  clips. This works with unencrypted folder copies that have one clear
-  movie on a single complete clip.
+- Open a Blu-ray folder, its `BDMV` directory or `BDMV/index.bdmv`.
+  Blaze shows the disc title or folder name. Press **P** to play the
+  main feature or **Space** to browse artwork and extras. Playback needs
+  an unencrypted folder copy with one clear movie on a single complete
+  clip. For a split movie or competing titles, choose **Browse Clips**.
+- Use external text subtitles for a Blu-ray main feature. For a folder
+  named `Movie (2026)`, put `Movie (2026).en.srt` beside `BDMV` and choose
+  it in the subtitle menu.
 - Blu-ray main features show audio languages when the disc supplies them.
   If no track is marked forced or default, Blaze tries your computer’s
   preferred languages in order. You can still switch tracks during playback.

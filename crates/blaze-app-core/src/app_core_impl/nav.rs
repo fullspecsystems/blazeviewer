@@ -114,6 +114,7 @@ impl AppCore {
         if source.is_empty() {
             return;
         }
+        self.disc_fallback = None;
         let start = start.min(source.len() - 1);
         // Whether this is the *same* deck reshaped (a delete-advance, recursive toggle, or the
         // undo-restore reinsert) vs a genuinely new one (open, archive, folder switch). Deletion
@@ -290,6 +291,7 @@ impl AppCore {
     }
 
     pub fn advance(&mut self, nav: Nav) {
+        self.disc_fallback = None;
         // Any in-deck navigation ends an Open-Parent (⌘↑) climb: the next ⌘↑ must restart
         // from the folder you navigated to, not resume from the stale climb rung (which would
         // surprise-jump to a near-root folder). All photo nav — Next/Prev/Random and the

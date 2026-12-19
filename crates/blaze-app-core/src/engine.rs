@@ -1911,6 +1911,7 @@ mod tests {
     #[test]
     fn disc_poster_skips_a_long_black_intro() {
         let movie = blaze_source::bluray::MainFeature {
+            title: None,
             path: Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../blaze-decode/tests/fixtures/video/deep_seek_black_lead.mp4"),
             duration: Duration::from_secs(16),

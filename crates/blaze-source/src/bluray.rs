@@ -325,9 +325,73 @@ fn scan(folder: &Path, cancelled: &dyn Fn() -> bool) -> io::Result<Disc> {
     })
 }
 
+// Optional disc library metadata. Never follow a referenced filename or
+// use the names in the table of contents (often internal menu labels).
+fn parse_disc_name(xml: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 4096,
+        },
+    )
+    .ok()?;
+    let mut node = doc.root_element();
+    if !node.has_tag_name("disclib") {
+        return None;
+    }
+    for tag in ["discinfo", "title", "name"] {
+        node = node.children().find(|n| n.has_tag_name(tag))?;
+    }
+    let name = node.text()?.trim();
+    let name = name
+        .strip_suffix(" - Blu-ray™")
+        .or_else(|| name.strip_suffix(" - Blu-ray"))
+        .unwrap_or(name)
+        .trim();
+    if name.is_empty() || name.len() > 512 || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+fn disc_title(bd: &Path) -> Option<String> {
+    let meta = bd.join("META");
+    let dir = meta.join("DL");
+    if !meta.symlink_metadata().ok()?.is_dir() || !dir.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(dir).ok()?.take(128).flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.len() == 12
+            && name.starts_with("bdmt_")
+            && name.ends_with(".xml")
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            candidates.push((name != "bdmt_eng.xml", name, entry.path()));
+        }
+    }
+    candidates.sort();
+    const LIMIT: u64 = 128 * 1024;
+    candidates.into_iter().take(4).find_map(|(_, _, path)| {
+        let mut xml = String::new();
+        fs::File::open(path)
+            .ok()?
+            .take(LIMIT + 1)
+            .read_to_string(&mut xml)
+            .ok()?;
+        if xml.len() as u64 > LIMIT {
+            return None;
+        }
+        parse_disc_name(&xml)
+    })
+}
+
 /// One virtual, read-only movie backed by one complete transport stream.
 #[derive(Debug)]
 pub struct MainFeature {
+    pub title: Option<String>,
     pub path: PathBuf,
     pub duration: Duration,
     pub chapters: Vec<Duration>,
@@ -337,9 +401,30 @@ pub struct MainFeature {
 }
 
 impl MainFeature {
+    pub fn disc_root(&self) -> Option<&Path> {
+        let streams = self.path.parent()?;
+        let bd = streams.parent()?;
+        if !streams.file_name()?.eq_ignore_ascii_case("STREAM")
+            || !bd.file_name()?.eq_ignore_ascii_case("BDMV")
+        {
+            return None;
+        }
+        bd.parent()
+    }
+
     pub(crate) fn label(&self) -> String {
         let s = self.duration.as_secs();
-        let mut label = format!("Blu-ray · {}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+        let name = self
+            .title
+            .as_deref()
+            .or_else(|| self.disc_root()?.file_name()?.to_str());
+        let prefix = name.map_or_else(String::new, |name| format!("{name} · "));
+        let mut label = format!(
+            "{prefix}Blu-ray · {}:{:02}:{:02}",
+            s / 3600,
+            s / 60 % 60,
+            s % 60
+        );
         match self.chapters.len() {
             0 => (),
             1 => label.push_str(" · 1 chapter"),
@@ -467,6 +552,7 @@ fn verify_whole_movie(disc: &Disc, title: &Title, clip: &Segment) -> Option<Main
         return None;
     }
     Some(MainFeature {
+        title: disc_title(&disc.bd),
         path: path.clone(),
         duration: seconds(title.ticks()),
         chapters: title.chapters.iter().copied().map(seconds).collect(),
@@ -565,6 +651,25 @@ mod tests {
             chapters: vec![0],
             subpaths: false,
         }
+    }
+
+    #[test]
+    fn disc_name_is_bounded_and_does_not_mistake_a_menu_for_the_movie() {
+        let xml = r#"<disclib xmlns:di="urn:BDA:bdmv;discinfo"><di:discinfo>
+            <di:title><di:name> A &amp; B - Blu-ray™ </di:name></di:title>
+            <di:description><di:titleName>Menu</di:titleName></di:description>
+            </di:discinfo></disclib>"#;
+        assert_eq!(parse_disc_name(xml).as_deref(), Some("A & B"));
+        assert_eq!(parse_disc_name(&xml.replace("di:name", "di:other")), None);
+        assert_eq!(
+            parse_disc_name(&xml.replace("A &amp; B", &"X".repeat(700))),
+            None
+        );
+        assert_eq!(parse_disc_name("<disclib>"), None);
+        assert_eq!(
+            parse_disc_name(&format!("<!DOCTYPE disclib [<!ENTITY a 'b'>]>{xml}")),
+            None
+        );
     }
 
     #[test]

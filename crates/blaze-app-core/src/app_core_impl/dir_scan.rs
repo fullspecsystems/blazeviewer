@@ -14,6 +14,23 @@
 use super::*;
 
 impl AppCore {
+    pub fn disc_notice(&self) -> Option<(u64, &'static str)> {
+        self.disc_fallback
+            .as_ref()
+            .map(|(id, reason, _)| (*id, *reason))
+    }
+
+    /// A click from an outgoing overlay must never open a different disc.
+    pub fn answer_disc_notice(&mut self, id: u64, browse: bool) {
+        if self.disc_notice().is_some_and(|(current, _)| current == id) {
+            if let Some((_, _, clips)) = self.disc_fallback.take() {
+                if browse {
+                    self.open_dir(clips);
+                }
+            }
+        }
+    }
+
     /// Start a folder walk on a worker thread — **the production entry point** both shells
     /// call in place of their own `begin_dir_scan` copies.
     ///
@@ -193,6 +210,7 @@ impl AppCore {
         name: String,
     ) -> Option<(crate::background::OpId, crate::background::OpKind)> {
         // A fresh scan is a fresh universe: no stale tombstones from the previous deck.
+        self.disc_fallback = None;
         self.deleted.clear();
         let (id, superseded) = self.bg.begin(crate::background::OpKind::DirScan, self.now);
         // Stop whatever was displaced *here*, inside the transition, rather than trusting each
@@ -290,7 +308,7 @@ impl AppCore {
                         return ScanPoll::dialog(ScanDialogRequest::Close);
                     }
                 }
-                Ok((g, update @ (ScanUpdate::Done | ScanUpdate::DiscFallback(_)))) => {
+                Ok((g, update @ (ScanUpdate::Done | ScanUpdate::DiscFallback { .. }))) => {
                     if g != wire_gen {
                         continue;
                     }
@@ -303,8 +321,8 @@ impl AppCore {
                     self.bg.finish(id);
                     let never_bootstrapped = !self.scan_bootstrapped;
                     self.handle(contract::CoreEvent::ScanDone);
-                    if let ScanUpdate::DiscFallback(message) = update {
-                        self.show_toast(message);
+                    if let ScanUpdate::DiscFallback { reason, clips } = update {
+                        self.disc_fallback = Some((wire_gen, reason, clips));
                         return ScanPoll::dialog(ScanDialogRequest::Close);
                     }
                     return ScanPoll {
@@ -694,22 +712,62 @@ mod tests {
         );
     }
 
+    fn fallback(reason: &'static str) -> crate::scan::ScanUpdate {
+        crate::scan::ScanUpdate::DiscFallback {
+            reason,
+            clips: "Movie/BDMV/STREAM".into(),
+        }
+    }
+
     #[test]
-    fn bluray_fallback_replaces_empty_folder_notice_and_respects_scan_generation() {
+    fn bluray_fallback_can_open_the_right_stream_directory_only_once() {
         let (mut core, tx) = armed_scan_core();
-        core.native_toast = true;
-        tx.send((99, crate::scan::ScanUpdate::DiscFallback("stale")))
-            .unwrap();
-        tx.send((1, crate::scan::ScanUpdate::DiscFallback("Split feature")))
-            .unwrap();
+        tx.send((99, fallback("stale"))).unwrap();
+        tx.send((1, fallback("Split feature"))).unwrap();
         let poll = core.poll_dir_scan();
         assert_eq!(poll.dialog, ScanDialogRequest::Close);
         assert_eq!(poll.found_no_photos, None);
-        assert!(core.dir_scan.is_none());
-        assert_eq!(
-            core.toast_native.as_ref().map(|t| t.message.as_str()),
-            Some("Split feature")
-        );
+        assert_eq!(core.disc_notice(), Some((1, "Split feature")));
+        core.answer_disc_notice(99, true);
+        assert_eq!(core.disc_notice(), Some((1, "Split feature")));
+        core.answer_disc_notice(1, true);
+        core.answer_disc_notice(1, true);
+        assert!(core.disc_notice().is_none());
+        let scans: Vec<_> = core
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                contract::CoreEffect::BeginDirScan {
+                    source: blaze_core::open::Source::Scan { roots, .. },
+                    cursor: blaze_core::open::Cursor::First,
+                    ..
+                } => Some(roots),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(scans.len(), 1);
+        assert_eq!(scans[0], &[std::path::PathBuf::from("Movie/BDMV/STREAM")]);
+    }
+
+    #[test]
+    fn bluray_fallback_dismissal_and_new_scans_retire_the_offer() {
+        for dismiss in [true, false] {
+            let (mut core, tx) = armed_scan_core();
+            tx.send((1, fallback("Competing cuts"))).unwrap();
+            core.poll_dir_scan();
+            if dismiss {
+                core.answer_disc_notice(1, false);
+            } else {
+                let (_tx, rx) = std::sync::mpsc::channel();
+                core.arm_dir_scan(2, rx, crate::scan::ScanProgress::new(), "Elsewhere".into());
+            }
+            assert!(core.disc_notice().is_none());
+            core.answer_disc_notice(1, true);
+            assert!(!core
+                .effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::BeginDirScan { .. })));
+        }
     }
 
     /// A finished walk that found nothing hands the folder name back so the shell can toast

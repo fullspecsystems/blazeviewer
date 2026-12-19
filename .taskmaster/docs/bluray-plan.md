@@ -309,6 +309,29 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Rowan · #198 · Disc opening and subtitles**
+
+- The primary `BDMV/index.bdmv` routes through the same worker as opening
+  `BDMV`. No recursive discovery on ordinary files or library folders.
+  Read the disc library title from `META/DL/bdmt_*.xml`, preferring English
+  when available. Ignore menu labels, DTDs and referenced files. If the
+  title is absent, use the folder name above `BDMV`.
+- Sidecars share the existing text subtitle parser, picker and settings.
+  Match against that folder's full basename, including periods, independently
+  of the displayed title. The virtual movie still has no editable file path.
+- Split and ambiguous movies get a persistent **Browse Clips** offer.
+  It opens the exact STREAM directory recorded by the worker. A dismissed
+  or superseded offer cannot open an old directory. The title chooser and
+  joined playback are future work.
+- Mac Movie Lab checked a real SMB index with 16 chapters and separate
+  synthetic single- and two-clip folders. Use `BLAZE_DISC_TEST=1` with
+  `disc-sidecar` for a single English SRT visible at the start, or
+  `disc-browse` to wait 3.5 seconds then open STREAM on a split movie.
+  `BLAZE_DISC_TITLE` optionally checks for the expected name in the bar.
+- Ember, check an actual Windows x64 disc via the file picker and drag
+  and drop, title display, an external SRT and switching back to PGS.
+  Verify Browse Clips and Dismiss on a split movie at 125% display scale.
+
 **2026-12-19 · Rowan · #199 · Picture subtitles**
 
 - The folder sample exposed seven tracks with language labels, including

@@ -397,6 +397,7 @@ mod dovi_row_tests {
 fn disc_audio_labels_use_stream_id_not_menu_position() {
     // The fixture's one audio stream has id 2, index 1, menu row 0 and language und.
     let movie = blaze_source::bluray::MainFeature {
+        title: None,
         path: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video/color_with_tone.mp4"),
         duration: std::time::Duration::from_secs(1),

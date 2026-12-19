@@ -216,14 +216,28 @@ pub fn match_sidecars(
 /// Read-only and RAM-only; nothing is written and nothing is remembered (privacy #2 — a
 /// per-file subtitle choice would be a record of what you watched).
 pub fn discover(source: &dyn blaze_source::ItemSource, i: usize) -> Vec<SidecarMatch> {
-    let video_name = source.name(i).to_string();
+    // Match the full folder basename, including periods, independently
+    // of localized disc titles or numbered streams. The existing matcher
+    // removes exactly one extension.
+    let disc = source.feature(i).and_then(|movie| movie.disc_root());
+    let video_name = if let Some(root) = disc {
+        let Some(name) = root.file_name().and_then(|s| s.to_str()) else {
+            return Vec::new();
+        };
+        format!("{name}.m2ts")
+    } else {
+        source.name(i).to_string()
+    };
     // How to get *back* to a sibling later: a real path for a loose file, the archive +
     // entry name for an archive entry. Neither → nothing to reopen, so nothing to offer.
     enum Home {
         Dir(std::path::PathBuf),
         Archive(std::path::PathBuf),
     }
-    let home = match (source.path(i).and_then(|p| p.parent()), source.container()) {
+    let home = match (
+        disc.or_else(|| source.path(i).and_then(|p| p.parent())),
+        source.container(),
+    ) {
         (Some(dir), _) => Home::Dir(dir.to_path_buf()),
         (None, Some(archive)) => Home::Archive(archive.to_path_buf()),
         (None, None) => return Vec::new(),

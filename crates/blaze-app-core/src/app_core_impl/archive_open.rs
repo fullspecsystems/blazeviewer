@@ -48,6 +48,7 @@ impl AppCore {
         // Claim the shared generation space. Both flows are registered here now, which is what
         // lets the core cancel a displaced walk ITSELF rather than each shell remembering to
         // (task #126 §12.6 — the interim unconditional cancel in the shells retires with this).
+        self.disc_fallback = None;
         let (id, superseded) = self
             .bg
             .begin(crate::background::OpKind::ArchiveOpen, self.now);

@@ -368,7 +368,24 @@ struct ContentView: View {
             // photos while it walks. Shown only past the reveal delay (no flash on a fast
             // folder). Ignores the safe area so it clears the transparent titlebar strip.
             .overlay(alignment: .top) {
-                if model.scanPillVisible {
+                if let notice = model.discNotice, !model.helpVisible {
+                    HStack(spacing: 12) {
+                        Image(systemName: "opticaldisc")
+                        Text(notice.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        Button("Browse Clips") { model.answerDiscNotice(notice.id, browse: true) }
+                            .buttonStyle(.borderedProminent)
+                        Button { model.answerDiscNotice(notice.id, browse: false) } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .panelBackground(opacity: model.panelOpacity)
+                    .arrowCursorOnHover()
+                    .padding(edge)
+                } else if model.scanPillVisible {
                     ScanPillView(model: model)
                         .padding(.top, edge)
                         .transition(.move(edge: .top).combined(with: .opacity))

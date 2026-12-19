@@ -745,6 +745,7 @@ struct App {
     /// overlay when the door changes (task #105). `Some(None)` can't occur: `door_presented`
     /// implies a `displayed_item`.
     door_sig: Option<Option<usize>>,
+    disc_notice_id: Option<u64>,
     /// The last `play_hint_seq` the shell flashed, so a bump (a fresh motion item) re-arms the
     /// hint. Play-hint fade timing is shell-owned (the `native_play` seam): the core signals
     /// *when* + *what*, the shell renders + fades the egui pill.
@@ -1112,6 +1113,7 @@ impl App {
             bg: Default::default(),
             dir_scan: None,
             scan_wire_gen: 0,
+            disc_fallback: None,
             archive_load: None,
             archive_wire_gen: 0,
             target_item: None,
@@ -1311,6 +1313,7 @@ impl App {
             inspector_edge: None,
             overlay_dirty: false,
             door_sig: None,
+            disc_notice_id: None,
             overlay_active: false,
             #[cfg(all(unix, not(target_os = "macos")))]
             menu_nav: menu::MenuNav::default(),
@@ -1569,6 +1572,7 @@ impl App {
             // gate — egui only *consumes* a click actually over the pill, so panning the photo
             // elsewhere during a scan still works.
             || self.scan_pill_visible()
+            || self.core.disc_notice().is_some()
             // The welcome screen's Open buttons are interactive too.
             || self.core.open_panel_visible()
             // The play hint is interactive (hover pins it, click plays) while it's shown.
@@ -2311,6 +2315,7 @@ impl App {
             // The scan pill's Cancel button — same core path as File ▸ Stop Scanning (#131 A.2):
             // dispatch the action so the core runs cancel-keeps-partial + the "Scan stopped" toast.
             A::CancelScan => self.core.dispatch_action(Action::CancelScan),
+            A::DiscNotice { id, browse } => self.core.answer_disc_notice(id, browse),
             A::OpenFile => self.core.dispatch_action(Action::OpenFile),
             A::OpenFolder => self.core.dispatch_action(Action::OpenFolder),
             A::PlayPause => {
@@ -3508,6 +3513,14 @@ impl App {
     /// doesn't re-lay-out the overlay every batch. (The pill's own spinner already requests
     /// per-frame repaints while visible, so the live count stays current between ticks.)
     fn tick_chip(&mut self) {
+        let id = self.core.disc_notice().map(|(id, _)| id);
+        if id != self.disc_notice_id {
+            self.disc_notice_id = id;
+            self.overlay_dirty = true;
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
         let want = self.scan_pill_frame().map(|s| (s.name, s.current, s.found));
         if want == self.core.chip_sig {
             return;
@@ -5584,7 +5597,7 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
 /// images. Mirrors `blaze_app_core::video::VideoContainer`'s recognition list.
 const VIDEO_FILTER_EXTS: &[&str] = &[
     "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "mts", "m2ts",
-    "3gp", "3g2",
+    "bdmv", "3gp", "3g2",
 ];
 
 /// On Windows, point the window's title-bar/taskbar icon at the multi-size icon

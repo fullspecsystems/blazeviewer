@@ -95,6 +95,18 @@ pub fn plan(input: LaunchInput) -> OpenPlan {
             if files.len() == 1 {
                 let file = files.pop().expect("len == 1");
                 match file.parent() {
+                    // Route only the primary disc index through ordinary folder
+                    // discovery. The scan worker validates the layout and index.
+                    Some(parent)
+                        if file
+                            .file_name()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("index.bdmv"))
+                            && parent
+                                .file_name()
+                                .is_some_and(|s| s.eq_ignore_ascii_case("BDMV")) =>
+                    {
+                        plan(LaunchInput::Directory(parent.to_owned()))
+                    }
                     Some(parent) if !parent.as_os_str().is_empty() => OpenPlan {
                         source: Source::Scan {
                             roots: vec![parent.to_path_buf()],
@@ -136,6 +148,31 @@ pub fn resolve_cursor(ordered: &[PathBuf], cursor: &Cursor) -> usize {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn only_a_single_primary_disc_index_opens_the_disc() {
+        let bd = PathBuf::from("Film/BDMV");
+        let index = bd.join("index.bdmv");
+        assert_eq!(
+            plan(LaunchInput::Files(vec![index.clone()])),
+            plan(LaunchInput::Directory(bd.clone()))
+        );
+        for file in [
+            bd.join("BACKUP/index.bdmv"),
+            bd.join("MovieObject.bdmv"),
+            PathBuf::from("Film/index.bdmv"),
+        ] {
+            assert_eq!(
+                plan(LaunchInput::Files(vec![file.clone()])).cursor,
+                Cursor::At(file)
+            );
+        }
+        let both = vec![index, bd.join("STREAM/00001.m2ts")];
+        assert_eq!(
+            plan(LaunchInput::Files(both.clone())).source,
+            Source::Explicit(both)
+        );
+    }
 
     #[test]
     fn empty_launch_yields_empty_explicit_plan() {

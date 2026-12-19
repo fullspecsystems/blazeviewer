@@ -35,8 +35,10 @@ the published manual. Use the Git history of this file for earlier releases.
 
 **Unreleased · Rowan · Blu-ray folders**
 
-- For the movie guide, open an unencrypted disc folder or its `BDMV`
-  directory. The first item shows the main movie's poster and a generic
+- Open an unencrypted disc folder, its `BDMV` directory or its primary
+  `BDMV/index.bdmv`. The info bar uses the disc title when available,
+  otherwise the name of the folder that contains `BDMV`.
+  The first item shows the main movie's poster and a generic
   disc icon beside **Play Main Feature**. Click the hint or use the
   Play/Pause shortcut (P by default). The info line includes the duration
   and chapter count when available. Playback → Chapters works from the
@@ -53,10 +55,15 @@ the published manual. Use the Git history of this file for earlier releases.
   computer’s preferred languages in order. If none match, it uses the
   player’s usual choice. A manual pick always wins. This applies to the
   main feature opened from the folder. A loose M2TS may lack language tags.
-- Keep the scope narrow. Blaze needs one clear movie spanning an entire
-  clip. A split feature or competing cuts can still be browsed as clips
-  under `BDMV/STREAM`. No disc menus, physical or encrypted discs, ISO
-  images or DVD playback. Avoid using an official format logo in artwork.
+- For styled text, put a matching subtitle file beside `BDMV`. For example,
+  `Movie (2026)/Movie (2026).en.srt` follows the folder name even if the
+  disc title differs. Select it in the usual subtitle picker. Use subtitles
+  timed for this cut. Opening a loose clip still uses the clip filename.
+- Blaze needs one clear movie spanning an entire clip. For a recognized
+  disc with split or ambiguous titles, **Browse Clips** opens `BDMV/STREAM`
+  without starting a clip. Dismiss the notice to keep browsing where you are.
+  No disc menus, physical or encrypted discs, ISO images or DVD playback.
+  Avoid using an official format logo in artwork.
   The Mac playback check used an SMB copy. Other systems still need real
   playback checks with their installed codecs.
 

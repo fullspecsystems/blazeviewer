@@ -60,6 +60,7 @@ impl AppCore {
     /// or kicking a fresh decode) it starts playing the moment frames land. On a 3D model it
     /// starts or stops the turntable. On a still, `P` does nothing.
     pub fn toggle_play_pause(&mut self) {
+        self.disc_fallback = None;
         if self.playback.is_some() {
             // Was it parked at the end of a finite loop? Then toggling *restarts* from
             // frame 0 (so the audio must restart too, not resume mid-track).

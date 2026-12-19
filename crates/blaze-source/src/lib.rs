@@ -252,6 +252,13 @@ impl FsSource {
         Self::with_feature(paths, None)
     }
 
+    // A feature has no editable path. Its subtitles live beside BDMV.
+    fn sidecar_dir(&self, i: usize) -> Option<&Path> {
+        self.path(i)
+            .and_then(Path::parent)
+            .or_else(|| self.feature(i)?.disc_root())
+    }
+
     /// When present, slot zero is the disc. Only ordinary items have paths.
     pub fn with_feature(paths: Vec<PathBuf>, feature: Option<Arc<bluray::MainFeature>>) -> Self {
         let mut names = Vec::with_capacity(paths.len() + usize::from(feature.is_some()));
@@ -333,7 +340,7 @@ impl ItemSource for FsSource {
     /// The file names in item `i`'s own directory. One `read_dir`; directories are
     /// skipped (a sidecar is a file).
     fn sibling_names(&self, i: usize) -> Vec<String> {
-        let Some(dir) = self.path(i).and_then(Path::parent) else {
+        let Some(dir) = self.sidecar_dir(i) else {
             return Vec::new();
         };
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -357,10 +364,7 @@ impl ItemSource for FsSource {
     /// `../../etc/passwd` must not be readable through a sidecar lookup, however it got
     /// here.
     fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
-        let dir = self
-            .path(i)
-            .and_then(|p| p.parent())
-            .ok_or_else(out_of_range)?;
+        let dir = self.sidecar_dir(i).ok_or_else(out_of_range)?;
         if Path::new(name).components().count() != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

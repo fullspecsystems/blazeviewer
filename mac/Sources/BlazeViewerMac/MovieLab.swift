@@ -73,16 +73,57 @@ extension CoreModel {
         await wait(2)
         event("start")
         if env["BLAZE_DISC_TEST"] == "1" {
+            if env["BLAZE_SEQUENCE"] == "disc-browse" {
+                for _ in 0..<400 {
+                    if discNotice != nil { break }
+                    await wait(0.05)
+                }
+                guard let notice = discNotice else {
+                    event("disc-browse notice missing")
+                    NSApp.terminate(nil)
+                    return
+                }
+                await wait(3.5)
+                let held = discNotice?.id == notice.id && playHintKind != 5
+                answerDiscNotice(notice.id, browse: true)
+                for _ in 0..<240 {
+                    if currentImageFolder().hasSuffix("/STREAM") && playHintKind == 2 { break }
+                    await wait(0.05)
+                }
+                let browsed = currentImageFolder().hasSuffix("/STREAM") && playHintKind == 2
+                event("disc-browse passed=\(held && browsed && discNotice == nil && !videoShowing)")
+                NSApp.terminate(nil)
+                return
+            }
             // Wait for the actual folder worker, poster and chapter catalog on SMB.
             for _ in 0..<400 {
                 if playHintKind == 5 && chapterMenuID != 0 { break }
                 await wait(0.05)
             }
             refreshChapters()
-            let labelled = infoLineText.contains("Blu-ray") && infoLineText.contains("chapters")
+            let named = env["BLAZE_DISC_TITLE"].map { infoLineText.contains($0) } ?? true
+            let labelled = named && infoLineText.contains("Blu-ray") && infoLineText.contains("chapters")
             let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
+            if env["BLAZE_SEQUENCE"] == "disc-sidecar" {
+                // A generated short stream with a single external SRT covering the first seconds.
+                menuAction("play_pause")
+                for _ in 0..<200 {
+                    if videoPlaying && subtitleTrackRows().count > 2 { break }
+                    await wait(0.05)
+                }
+                let rows = subtitleTrackRows()
+                let found = rows.count == 3 && rows[2].label.contains("English")
+                if found { selectSubtitleTrack(2) }
+                for _ in 0..<80 {
+                    if subtitleImage != nil { break }
+                    await wait(0.05)
+                }
+                event("disc-sidecar passed=\(found && subtitleImage != nil && videoPlaying) rows=\(rows.count)")
+                NSApp.terminate(nil)
+                return
+            }
             if env["BLAZE_SEQUENCE"] == "disc-pgs" {
                 // Use row indices, position in seconds and original pixel widths.
                 // Do not record titles, paths, language names or frame contents.

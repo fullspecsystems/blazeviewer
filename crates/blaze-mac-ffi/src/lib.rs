@@ -1731,6 +1731,21 @@ impl AppCoreHandle {
     // polls these each pump while a scan is in flight; they read the Rust-side worker handle
     // directly (no core state), and cover both the pre- and post-bootstrap phases. ──
 
+    fn disc_notice_id(&self) -> u64 {
+        self.core.disc_notice().map_or(0, |(id, _)| id)
+    }
+
+    fn disc_notice_reason(&self) -> String {
+        self.core
+            .disc_notice()
+            .map_or("", |(_, reason)| reason)
+            .to_owned()
+    }
+
+    fn answer_disc_notice(&mut self, id: u64, browse: bool) {
+        self.core.answer_disc_notice(id, browse);
+    }
+
     /// Whether the ambient scan pill should show: a walk is in flight and has outlasted the
     /// reveal delay (a fast folder never flashes a pill).
     ///
@@ -5625,6 +5640,9 @@ mod ffi {
         fn scan_pill_found(&self) -> i64;
         fn scan_pill_current(&self) -> String;
         fn scan_pill_cancel(&mut self);
+        fn disc_notice_id(&self) -> u64;
+        fn disc_notice_reason(&self) -> String;
+        fn answer_disc_notice(&mut self, id: u64, browse: bool);
         fn settings_closed(&mut self);
         fn dialog_progress(&self) -> DialogProgressFfi;
         fn panel_opacity(&self) -> u8;
