@@ -296,7 +296,8 @@ impl FrameConverter {
 
     /// HDR pack: RGBA64LE (transfer-encoded u16) → f16 scene-linear scRGB.
     /// LUT-driven (one 65536-entry table per clip) so the per-pixel cost is a
-    /// lookup + a 3×3 multiply, not three `powf`s.
+    /// lookup + a 3×3 multiply, not three `powf`s. HLG's table gives scene light,
+    /// and its luminance OOTF adds one `powf` a pixel.
     fn pack_scrgb_f16(
         &mut self,
         frame: &ff::frame::Video,
@@ -311,7 +312,7 @@ impl FrameConverter {
                     let e = (v as f32 / white).min(1.0);
                     match curve {
                         Hdr::Pq => color::pq_to_scrgb(e),
-                        Hdr::Hlg => color::hlg_to_scrgb(e),
+                        Hdr::Hlg => blaze_color::hlg::scene(e),
                     }
                 })
                 .collect()
@@ -339,14 +340,21 @@ impl FrameConverter {
             .clamp(1, h.max(1));
         let rows_per = h.div_ceil(threads);
         let base_peak = self.peak;
+        let hlg = matches!(curve, Hdr::Hlg);
         let one_pixel = |src: &[u8], dst: &mut [u8], peak: &mut f32| {
             let r = lut[u16::from_le_bytes([src[0], src[1]]) as usize];
             let g = lut[u16::from_le_bytes([src[2], src[3]]) as usize];
             let b = lut[u16::from_le_bytes([src[4], src[5]]) as usize];
-            // Source-linear → sRGB-linear primaries.
-            let ro = m[0][0] * r + m[0][1] * g + m[0][2] * b;
-            let go = m[1][0] * r + m[1][1] * g + m[1][2] * b;
-            let bo = m[2][0] * r + m[2][1] * g + m[2][2] * b;
+            // Source-linear → sRGB-linear primaries, then HLG's OOTF.
+            let mut rgb = [
+                m[0][0] * r + m[0][1] * g + m[0][2] * b,
+                m[1][0] * r + m[1][1] * g + m[1][2] * b,
+                m[2][0] * r + m[2][1] * g + m[2][2] * b,
+            ];
+            if hlg {
+                rgb = blaze_color::hlg::ootf(rgb);
+            }
+            let [ro, go, bo] = rgb;
             *peak = peak.max(ro).max(go).max(bo);
             dst[0..2].copy_from_slice(&half::f16::from_f32(ro).to_le_bytes());
             dst[2..4].copy_from_slice(&half::f16::from_f32(go).to_le_bytes());

@@ -452,14 +452,16 @@ fn the_color_cards_encode_the_intended_colors() {
     }
 }
 
-/// The cards themselves: the reference maths (`pq_to_scrgb` / `hlg_to_scrgb`) reads the
-/// generator's code values back onto the 203-nit scale, so a failing backend test below is
-/// the backend, not the card.
+/// The cards themselves: the reference maths (`pq_to_scrgb`, and `blaze_color::hlg` on a
+/// grey) reads the generator's code values back onto the 203-nit scale, so a failing
+/// backend test below is the backend, not the card.
 #[test]
 fn the_cards_encode_the_intended_brightness() {
     for (name, decode) in [
         ("pq-card.png", crate::color::pq_to_scrgb as fn(f32) -> f32),
-        ("hlg-card.png", crate::color::hlg_to_scrgb),
+        ("hlg-card.png", |e| {
+            blaze_color::hlg::ootf([blaze_color::hlg::scene(e); 3])[0]
+        }),
     ] {
         let bytes = fixture(name);
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
@@ -482,7 +484,7 @@ fn the_cards_encode_the_intended_brightness() {
 ///
 /// macOS (Image I/O → `kCGColorSpaceExtendedLinearSRGB`): measured exactly on scale for
 /// PQ and HLG (2026-11-14) — Apple's extended-linear 1.0 *is* 203 nits, and its HLG uses
-/// the same 1000-nit reference OOTF as `hlg_to_scrgb`. Windows (WIC
+/// the same 1000-nit reference OOTF as `blaze_color::hlg`. Windows (WIC
 /// `128bppRGBAFloat`) returns scRGB, where 1.0 is 80 nits, and its own HLG curve:
 /// `wic::to_reference_white` rescales both (#146). Within 1% on x64, 2026-12-18.
 #[cfg(any(target_os = "macos", windows))]
@@ -587,6 +589,23 @@ fn media_foundation_hdr_posters_are_on_the_203_nit_scale() {
     }
 }
 
+/// The colour cards' PNGs, display and export. HLG went through a per-channel curve until
+/// 2026-12-19, which showed the pure blue patch 65% too bright.
+#[test]
+fn hdr_png_colors_decode_on_target() {
+    for name in ["pq-color.png", "hlg-color.png"] {
+        let bytes = fixture(name);
+        let img = crate::decode_named_bytes(name, &bytes, None, false)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: not HDR"));
+        assert_colors(&format!("{name} display"), &m, 0.01);
+        let src = crate::decode_named_bytes_for_export(name, &bytes)
+            .unwrap_or_else(|e| panic!("{name} export: {e}"));
+        let m = export_colors(&src).unwrap_or_else(|| panic!("{name}: export isn't HDR"));
+        assert_colors(&format!("{name} export"), &m, 0.01);
+    }
+}
+
 /// The colour cards through the OS decoders: WIC on Windows (whose HLG scales by
 /// luminance, `wic::to_reference_white`), Image I/O on macOS.
 #[cfg(any(target_os = "macos", windows))]
@@ -602,6 +621,56 @@ fn hdr_avif_and_heic_colors_decode_on_target() {
             .unwrap_or_else(|e| panic!("{name} export: {e}"));
         let m = export_colors(&src).unwrap_or_else(|| panic!("{name}: export isn't HDR"));
         assert_colors(&format!("{name} export"), &m, 0.03);
+    }
+}
+
+/// The colour clips' posters through Media Foundation: the matrix and primaries of a
+/// 10-bit, an 8-bit and a GPU-decoded 4K stream, and an MKV whose colour is only in the
+/// HEVC VUI (`vui.rs`). 8-bit chroma rounds to about 3%.
+#[cfg(windows)]
+#[test]
+fn media_foundation_hdr_poster_colors_are_on_target() {
+    for name in COLOR_CLIPS {
+        let img = crate::decode_video_poster(
+            &motion_path(name),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
+        assert_colors(&format!("{name} poster"), &m, 0.05);
+    }
+}
+
+/// The MP4 colour clips' posters through AVFoundation (macOS routes MKV elsewhere).
+#[cfg(target_os = "macos")]
+#[test]
+fn avfoundation_hdr_poster_colors_are_on_target() {
+    for name in COLOR_CLIPS.iter().filter(|n| n.ends_with(".mp4")) {
+        let img = crate::decode_video_poster(
+            &motion_path(name),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
+        assert_colors(&format!("{name} poster"), &m, 0.05);
+    }
+}
+
+/// The colour clips' posters through FFmpeg's `FrameConverter` (macOS MKV, Linux).
+#[cfg(feature = "ffvideo")]
+#[test]
+fn ffmpeg_hdr_poster_colors_are_on_target() {
+    for name in COLOR_CLIPS {
+        let img = crate::ff_decode_video_poster(
+            &crate::VideoInput::Path(motion_path(name)),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
+        assert_colors(&format!("{name} poster"), &m, 0.05);
     }
 }
 

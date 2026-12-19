@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::animation::MotionChunk;
-use crate::color::{hlg_to_scrgb, pq_to_scrgb};
+use crate::color::pq_to_scrgb;
 use crate::common::{finalize_hdr_scrgb, rotate_pixels};
 use crate::livephoto::{
     decode_live_motion_streaming, stream_hdr_frames, video_track_is_hdr, HdrFrame,
@@ -207,10 +207,12 @@ fn decode_hdr_poster(
 /// Encoded half-float → scene-linear scRGB (1.0 = 203 nits, BT.709 primaries) for one
 /// HDR stream: a 65536-entry table over every f16 bit pattern, so the PQ/HLG curve runs
 /// once per poster rather than per pixel (the FFmpeg path's LUT trick), plus the source →
-/// BT.709 primaries matrix (out-of-gamut colors go negative, as scRGB allows).
+/// BT.709 primaries matrix (out-of-gamut colors go negative, as scRGB allows). HLG's
+/// table gives scene light, finished per pixel by the luminance OOTF.
 struct HdrDecode {
     lut: Vec<f32>,
     matrix: [[f32; 3]; 3],
+    hlg: bool,
 }
 
 impl HdrDecode {
@@ -222,7 +224,7 @@ impl HdrDecode {
                 // NaN/inf bit patterns never come from a decoder; map them to black.
                 let e = if e.is_finite() { e } else { 0.0 };
                 if transfer == 18 {
-                    hlg_to_scrgb(e)
+                    blaze_color::hlg::scene(e)
                 } else {
                     pq_to_scrgb(e)
                 }
@@ -231,7 +233,11 @@ impl HdrDecode {
         // Linear transfer (code 8) so only the primaries matrix is taken — exactly the
         // FFmpeg path's `linear_primaries_matrix`.
         let matrix = ColorTransform::from_cicp(primaries, 8, 0, true).matrix;
-        Self { lut, matrix }
+        Self {
+            lut,
+            matrix,
+            hlg: transfer == 18,
+        }
     }
 
     /// One encoded RGBA16F pixel (8 bytes) → scene-linear BT.709 RGB.
@@ -239,11 +245,16 @@ impl HdrDecode {
         let ch = |i: usize| self.lut[u16::from_le_bytes([px[i], px[i + 1]]) as usize];
         let (r, g, b) = (ch(0), ch(2), ch(4));
         let m = &self.matrix;
-        [
+        let rgb = [
             m[0][0] * r + m[0][1] * g + m[0][2] * b,
             m[1][0] * r + m[1][1] * g + m[1][2] * b,
             m[2][0] * r + m[2][1] * g + m[2][2] * b,
-        ]
+        ];
+        if self.hlg {
+            blaze_color::hlg::ootf(rgb)
+        } else {
+            rgb
+        }
     }
 
     /// A whole frame as scene-linear f32 RGBA (opaque), for `finalize_hdr_scrgb`.

@@ -1313,6 +1313,80 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-19 · #146.7 colour patches on the HDR cards; HLG colours follow BT.2100
+
+**The cards.** New colour cards sit beside the exact grey fixtures, which are unchanged byte for
+byte (regenerating them with the new scripts gives identical PNGs, YUV and frames). Each is the
+grey card with a second row: red, green and blue at 0.75 of reference white, a warm mid tone
+(0.6, 0.4, 0.3), orange (2.4, 0.8, 0) above white, and BT.2020 green at 0.6, which is
+(−0.3526, 0.6797, −0.0603) in BT.709. Files: `{pq,hlg}-color.{png,avif,heic}` in
+`tests/fixtures/hdr`, and `scripts/hdr/{pq,hlg}-color-motion{.mp4,.mkv,-8bit.mp4,-4k.mp4}`.
+`make_card.py --color` writes them; `generate-hdr-cards.sh color` and `motion.sh color` make
+only these. The clips are exact BT.2020 YCbCr, checked back code for code at every patch.
+The AVIF and HEIC stills take libavif's and libheif's own RGB to YCbCr, so a matrix error in a
+decoder built on the same library would cancel there. HLG codes invert BT.2100's reference EOTF.
+Encoders: avifenc 1.0.4 and heif-enc 1.17.6 from WSL's Ubuntu 24.04 archive (`apt-get download`
+and `dpkg -x` into a scratch folder, no root), FFmpeg 7.1.1 with x265 for the clips. About
+310 KB of new fixtures, mostly the two 4K clips.
+
+**Checks.** `hdr_audit` has a reference test for the cards and colour tests for the HDR PNG,
+WIC / Image I/O stills, and MF, AVFoundation and FFmpeg posters. The window check has 14 colour
+cases (`pq.color.png` to `hlg.color.4k.mp4`). They model the hue-keeping roll-off and add
+`colour` and `gamut` faults; on Mac playback both are reported but don't fail, as with
+brightness. **The default list is now 28 cases**, about 8 minutes here; `--cases` still picks
+a subset.
+
+**Found: HLG was per channel.** PQ colour was right everywhere: primaries, the BT.2020 matrix
+(the MKV's comes only from the VUI), 8-bit NV12, GPU 4K, the roll-off's hue, and BT.2020 green
+keeps its negative red through the compositor. HLG AVIF and HEIC were right too, because WIC
+scales by luminance after `wic::to_reference_white`. But Blaze's own HLG curve applied the OOTF
+per channel. On grey that agrees with BT.2100; on colour the blue patch came out 65% too bright
+and red 26%. That affected the HDR PNG, every MF poster and playback through the planar shader,
+and by the same code the AVFoundation poster and FFmpeg's converter. Subtask 5's note that Apple
+uses "the same OOTF as `hlg_to_scrgb`" held only for grey.
+
+**Fix.** `blaze_color::hlg` is now the one definition: `scene`, then `ootf` on linear BT.709,
+which equals BT.2100's BT.2020 form because a primaries change keeps luminance. `png_hdr`,
+`mf_poster`, `ffmpeg/convert.rs`, `av_poster`, `yuv::planar_to_scene` and the WGSL planar
+shader use it. `hlg_to_scrgb` and `yuv::hlg_eotf` are gone. Cost: the CPU paths take Ys^0.2
+from a 4,097-entry table over √Ys, 24 ms per 4K frame single-threaded (68 ms with `powf`); the
+shader adds a dot and a `pow`.
+
+**Tests first.** `hdr_png_colors_decode_on_target` and
+`media_foundation_hdr_poster_colors_are_on_target` failed (HLG red 26% off).
+`planar_scene_matches_independent_reference`'s HLG reference, rewritten as BT.2100 states it in
+BT.2020, failed against the old shader (4.73 against 3.79). All pass now, with
+`planar_to_scene_hlg_colours_follow_bt2100` and `blaze_color::hlg`'s own tests. blaze-decode
+585, blaze-render 87, blaze-color 11, the window check's 13 self-tests, workspace Clippy and fmt.
+
+**Verified on Gremlin x64, physical HDR display** (white 4.95, headroom 2.53), release build of
+`dce6fff0` plus this change. **Window check: all 28 cases pass.** Before the fix all 14 colour
+cases ran: PQ passed everywhere, and HLG AVIF and HEIC passed. The HLG PNG failed, as did every
+HLG clip's poster, play and pause. After: every colour patch is within about 1% (8-bit
+about 2%), and the grey values match yesterday's exactly. Audit: every path within 0–3%.
+
+**Rowan's `dce6fff0` on Windows.** With `PB_DOOR_DIAG`, there was no `present_slot REFUSED`
+on a photo launch, which logged one yesterday. There was none on 4K PQ either, through a resize
+from 1800×900 to 1282×839 then next and back. That is log-level only, with no pixel capture of
+the resize.
+
+**Cross-platform debt (Mac, Linux).** Shared code: `blaze-color`, `png_hdr` (every platform),
+the planar shader (the Mac Session route, Linux), `ffmpeg/convert.rs` (ffvideo, not run here)
+and `av_poster` (Mac only). The macOS type-check from Windows with stub `cc`/`ar` (`cargo clippy
+--target aarch64-apple-darwin` on blaze-color, blaze-decode, blaze-render and blaze-app-core)
+proves they compile, not that they run. Please run `cargo test -p blaze-decode --lib hdr_audit`
+on the Mac (the AVFoundation colour test) and with `--features ffvideo` (the FFmpeg one), the
+blaze-render tests (the golden runs on Metal), and `check.sh` with the 28 cases. Saturated HLG
+colours get dimmer on PNGs, posters and Session playback. AVPlayer playback is Apple's, so
+I expect Mac posters to agree with it now; please say if they don't. Linux: `hdr_audit` with
+ffvideo.
+
+**Not verified.** Windows ARM64, GPUs other than NVIDIA, any Mac or Linux run. JXL has no
+colour card while it decodes as SDR.
+
+**Revert lever.** Two commits: the cards and checks, then "Decode HLG colour as BT.2100 does".
+The second reverts on its own and restores the per-channel curve; the cards stay and report it.
+
 ### Rowan · 2026-12-19 · Retained poster on resize (separate from #190)
 
 Rechecked on Mac after Ember's `ab0b7c52`. When a full-resolution poster was

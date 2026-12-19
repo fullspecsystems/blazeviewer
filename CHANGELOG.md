@@ -86,6 +86,9 @@ with any pre-release suffix carried only by the tag.
 - On Windows, a video's picture shows even if the window changes size while it loads. A 4K
   video, HDR especially, could open to an empty window with the loading circle stuck in the
   corner.
+- Strong colors in HLG videos and HDR PNG images are no longer too bright. Deep blues showed
+  about two thirds too bright and reds about a quarter, while the same image as HEIC or AVIF
+  looked right.
 - On Linux, copied text reaches Wayland apps even when there’s no X11 clipboard bridge.
   If you switch apps before Blaze can copy, it tells you to try again.
 - **Selecting PDF text on Mac is more forgiving.** Start a drag on or near a letter

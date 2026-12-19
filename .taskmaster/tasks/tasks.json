@@ -607,7 +607,7 @@
           {
             "id": 5,
             "title": "HLG",
-            "description": "Repeat with HLG cards against the OOTF-adjusted expected table. — macOS DONE: HLG cards decode on scale through Image I/O (Apple uses the same 1000-nit reference OOTF as hlg_to_scrgb), FFmpeg and AVFoundation. Windows owed with subtask 3.",
+            "description": "Repeat with HLG cards against the OOTF-adjusted expected table. — macOS DONE: HLG cards decode on scale through Image I/O (Apple uses the same 1000-nit reference OOTF as hlg_to_scrgb), FFmpeg and AVFoundation. Windows owed with subtask 3. || CORRECTION 2026-12-19 (Windows): 'the same OOTF as hlg_to_scrgb' held for grey only. hlg_to_scrgb applied the OOTF per channel; BT.2100's scales all three channels by the scene luminance, as Image I/O and WIC (after wic::to_reference_white) do. The colour cards (subtask 7) showed the per-channel paths (HDR PNG, MF/AVFoundation posters, FFmpeg's converter, the planar shader and its CPU twin) up to 65% too bright on saturated colours. All now use blaze_color::hlg (scene + ootf); hlg_to_scrgb is gone.",
             "status": "pending"
           },
           {
@@ -615,6 +615,13 @@
             "title": "Measure the HDR signal in real Blaze windows",
             "description": "Added scripts/hdr, ScreenCaptureKit on Mac and FP16 Windows Graphics Capture. Shared checks for brightness, clipping, neutral greys and verified play/pause. CI builds the probes and tests synthetic inputs only. See scripts/hdr/README.md.",
             "status": "done"
+          },
+          {
+            "id": 7,
+            "title": "Colour patches on the HDR cards (primaries, YUV matrix, hue of a highlight, wide gamut, HLG OOTF)",
+            "description": "DONE on Windows 2026-12-19. New colour cards beside the exact grey fixtures, which are unchanged byte for byte: the grey row over six colour patches (make_card.py --color; {pq,hlg}-color.{png,avif,heic} in tests/fixtures/hdr; scripts/hdr/{pq,hlg}-color-motion{.mp4,.mkv,-8bit.mp4,-4k.mp4} from motion.sh color, exact YUV checked back code for code). Targets in linear BT.709 x 203 nits: red, green, blue at 0.75, (0.6,0.4,0.3), orange (2.4,0.8,0) above white, BT.2020 green at 0.6 = (-0.3526,0.6797,-0.0603). HLG codes invert BT.2100's luminance OOTF. hdr_audit: the_color_cards_encode_the_intended_colors (reference maths) and colour tests for the PNG, WIC/Image I/O stills, MF, AVFoundation and FFmpeg posters. Window check: 14 colour cases (pq.color.png .. hlg.color.4k.mp4), colour and gamut faults, hue-keeping roll-off model; default now 28. Found and fixed: per-channel HLG (subtask 5's correction), shared blaze_color::hlg. PQ colour, the BT.2020 matrix (VUI-only MKV included), 8-bit NV12, GPU 4K, the hue-keeping roll-off and wide gamut through DWM were already right. Verified on Gremlin x64 physical HDR: all 28 window-check cases pass; audit within 0-3%. OWED on Mac: avfoundation_hdr_poster_colors_are_on_target, ffmpeg_hdr_poster_colors_are_on_target (ffvideo), check.sh with the colour cases (Mac playback reports colour without failing). Linux: the FFmpeg converter and HDR PNG through the same code.",
+            "status": "done",
+            "dependencies": []
           }
         ],
         "updatedAt": "2026-12-18"

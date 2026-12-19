@@ -19,7 +19,10 @@
 //!
 //! [`tonemap`] is the second resident: the hue-keeping HDR → SDR mapping that the export
 //! (`blaze-encode`), the clipboard path (`blaze-app-core`) and the renderer's SDR shader share.
+//! [`hlg`] is the third: BT.2100's HLG to display light, scaled by scene luminance, for the
+//! HDR PNG, poster and playback paths.
 
+pub mod hlg;
 pub mod tonemap;
 
 /// The YUV→RGB matrix families both media paths use (H.273 non-constant-luminance

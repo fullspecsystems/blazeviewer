@@ -384,25 +384,9 @@ pub fn pq_to_scrgb(e: f32) -> f32 {
     y * 10000.0 / SDR_WHITE_NITS
 }
 
-/// ARIB STD-B67 (HLG) → scene-linear scRGB, per-channel with the BT.2100
-/// nominal-peak OOTF (γ = 1.2, Lw = 1000 nits). Per-channel is the standard
-/// fast approximation of the luminance-based OOTF — fine for v1 SW playback
-/// (the HW path re-does this in-shader later).
-pub fn hlg_to_scrgb(e: f32) -> f32 {
-    const A: f32 = 0.178_832_77;
-    const B: f32 = 0.284_668_92; // 1 - 4a
-    const C: f32 = 0.559_910_7;
-    let e = e.clamp(0.0, 1.0);
-    // Inverse OETF → scene light [0,1].
-    let ys = if e <= 0.5 {
-        (e * e) / 3.0
-    } else {
-        (((e - C) / A).exp() + B) / 12.0
-    };
-    // OOTF → display light at the nominal 1000-nit peak.
-    let nits = 1000.0 * ys.max(0.0).powf(1.2);
-    nits / SDR_WHITE_NITS
-}
+// HLG has no per-channel curve here: BT.2100's OOTF scales a pixel by its scene luminance,
+// so it needs all three channels. Take scene light per channel from `blaze_color::hlg::scene`
+// (a table works), convert to BT.709, then `blaze_color::hlg::ootf`.
 
 #[cfg(test)]
 mod tests {
@@ -524,21 +508,6 @@ mod tests {
         );
         // Out-of-range input clamps, never NaNs.
         assert!(pq_to_scrgb(-1.0) == 0.0 && pq_to_scrgb(2.0).is_finite());
-    }
-
-    /// HLG anchors: black → 0, nominal peak (1.0) → 1000 nits, monotonic.
-    #[test]
-    fn hlg_decodes_the_reference_anchors() {
-        assert_eq!(hlg_to_scrgb(0.0), 0.0);
-        let peak = hlg_to_scrgb(1.0);
-        assert!(
-            (peak - 1000.0 / SDR_WHITE_NITS).abs() < 0.05,
-            "HLG 1.0 = 1000 nits, got {}",
-            peak * SDR_WHITE_NITS
-        );
-        let mid = hlg_to_scrgb(0.5);
-        let hi = hlg_to_scrgb(0.75);
-        assert!(0.0 < mid && mid < hi && hi < peak, "monotonic");
     }
 
     /// Each matrix row should sum to ~1: D65 source white must map to sRGB white

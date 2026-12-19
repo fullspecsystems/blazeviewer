@@ -278,7 +278,7 @@ pub unsafe fn set_planar_scaler_colorspace(
 // The curves themselves live in the always-compiled `crate::color` so the macOS
 // AVFoundation HDR poster (task #144, no FFmpeg) decodes with the same math; re-exported
 // here so the FFmpeg path and its callers keep their `color::` names.
-pub use crate::color::{hlg_to_scrgb, pq_to_scrgb, SDR_WHITE_NITS};
+pub use crate::color::{pq_to_scrgb, SDR_WHITE_NITS};
 
 /// 3×3 source-linear → sRGB-linear primaries matrix for an H.273 primaries
 /// code (BT.2020 → 709 for HDR video; identity for 709). Reuses the CICP

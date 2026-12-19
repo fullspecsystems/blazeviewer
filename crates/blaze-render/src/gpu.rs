@@ -90,20 +90,28 @@ fn pq_eotf(x: f32) -> f32 {
     return y * 10000.0 / 203.0;
 }
 
-// Hybrid Log-Gamma EOTF (inverse OETF + 1000-nit OOTF) -> scene-linear scRGB.
-fn hlg_eotf(x: f32) -> f32 {
+// Hybrid Log-Gamma's inverse OETF -> scene light in [0, 1]. BT.2100's OOTF needs the
+// pixel's luminance, so it runs after the primaries matrix (blaze_color::hlg).
+fn hlg_scene(x: f32) -> f32 {
     let a = 0.17883277;
     let b = 0.28466892;
     let c = 0.5599107;
     let e = clamp(x, 0.0, 1.0);
-    var ys: f32;
+    var s: f32;
     if (e <= 0.5) {
-        ys = (e * e) / 3.0;
+        s = (e * e) / 3.0;
     } else {
-        ys = (exp((e - c) / a) + b) / 12.0;
+        s = (exp((e - c) / a) + b) / 12.0;
     }
-    let nits = 1000.0 * pow(max(ys, 0.0), 1.2);
-    return nits / 203.0;
+    return max(s, 0.0);
+}
+
+// BT.2100's 1000-nit OOTF on linear BT.709 scene light: every channel scaled by the scene
+// luminance, 1000 nits x Ys^0.2, in multiples of 203 nits. Converting primaries first keeps
+// the luminance, so this matches the spec's BT.2020 form.
+fn hlg_ootf(s: vec3<f32>) -> vec3<f32> {
+    let ys = max(dot(vec3<f32>(0.2126, 0.7152, 0.0722), s), 0.0);
+    return s * (1000.0 / 203.0 * pow(ys, 0.2));
 }
 
 @fragment
@@ -132,8 +140,8 @@ fn fs_scene(in: VsOut) -> @location(0) vec4<f32> {
 //     (P010's `65535/64` code recovery). `yn=(y−y_black)·y_scale`, chroma centered.
 //   * YUV matrix: `r0.w / r1.w / r2.w / scale.z` = the four derived coefficients.
 //   * transfer (mode = `p1.w`): 0 = sRGB-like (no primaries matrix), 1 = parametric
-//     + matrix, 3 = PQ + matrix, 4 = HLG + matrix. The primaries matrix rides
-//     `r0/r1/r2.xyz`, applied AFTER the per-channel EOTF (BT.2020→709 for HDR).
+//     + matrix, 3 = PQ + matrix, 4 = HLG + matrix + luminance OOTF. The primaries matrix
+//     rides `r0/r1/r2.xyz`, applied AFTER the per-channel curve (BT.2020→709 for HDR).
 // The encoded R'G'B' is clamped to [0,1] BEFORE the EOTF (matching the CPU
 // functions); nothing is clamped after — the fp16 scene carries HDR/wide-gamut.
 // Applied EXACTLY once (planar frames arrive raw — the single-application
@@ -154,9 +162,9 @@ fn fs_scene_planar(in: VsOut) -> @location(0) vec4<f32> {
     ), vec3<f32>(0.0), vec3<f32>(1.0));
     let mode = cx.p1.w;
     var lin: vec3<f32>;
-    if (mode > 3.5) {                              // HLG + primaries matrix
-        let e = vec3<f32>(hlg_eotf(enc.r), hlg_eotf(enc.g), hlg_eotf(enc.b));
-        lin = vec3<f32>(dot(cx.r0.xyz, e), dot(cx.r1.xyz, e), dot(cx.r2.xyz, e));
+    if (mode > 3.5) {                              // HLG + primaries matrix + OOTF
+        let e = vec3<f32>(hlg_scene(enc.r), hlg_scene(enc.g), hlg_scene(enc.b));
+        lin = hlg_ootf(vec3<f32>(dot(cx.r0.xyz, e), dot(cx.r1.xyz, e), dot(cx.r2.xyz, e)));
     } else if (mode > 2.5) {                       // PQ + primaries matrix
         let e = vec3<f32>(pq_eotf(enc.r), pq_eotf(enc.g), pq_eotf(enc.b));
         lin = vec3<f32>(dot(cx.r0.xyz, e), dot(cx.r1.xyz, e), dot(cx.r2.xyz, e));
@@ -7366,15 +7374,25 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         (num / den).powf(1.0 / m1) * 10000.0 / 203.0
     }
 
-    fn ref_hlg(e: f32) -> f32 {
+    /// HLG's inverse OETF: scene light in [0, 1].
+    fn ref_hlg_scene(e: f32) -> f32 {
         let (a, b, c) = (0.17883277f32, 0.28466892, 0.5599107);
         let e = e.clamp(0.0, 1.0);
-        let ys = if e <= 0.5 {
+        let s = if e <= 0.5 {
             e * e / 3.0
         } else {
             (((e - c) / a).exp() + b) / 12.0
         };
-        1000.0 * ys.max(0.0).powf(1.2) / 203.0
+        s.max(0.0)
+    }
+
+    /// BT.2100's HLG reference EOTF as the spec writes it, in BT.2020: the OOTF scales
+    /// all three channels by the scene luminance (BT.2020 weights), 1,000 nits x Ys^0.2.
+    fn ref_hlg(e: [f32; 3]) -> [f32; 3] {
+        let s = e.map(ref_hlg_scene);
+        let ys = 0.2627 * s[0] + 0.6780 * s[1] + 0.0593 * s[2];
+        let k = 1000.0 * ys.max(0.0).powf(0.2) / 203.0;
+        s.map(|v| v * k)
     }
 
     /// Independent scene-linear scRGB for one planar code triple.
@@ -7427,7 +7445,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
                 ref_srgb_to_linear(eb),
             ],
             crate::PlanarTransfer::Pq => mat([ref_pq(er), ref_pq(eg), ref_pq(eb)]),
-            crate::PlanarTransfer::Hlg => mat([ref_hlg(er), ref_hlg(eg), ref_hlg(eb)]),
+            crate::PlanarTransfer::Hlg => mat(ref_hlg([er, eg, eb])),
             crate::PlanarTransfer::Parametric => unreachable!("not exercised by the golden"),
         }
     }

@@ -109,23 +109,6 @@ pub fn pq_eotf(e: f32) -> f32 {
     y * 10000.0 / SDR_WHITE_NITS
 }
 
-/// Hybrid Log-Gamma EOTF (inverse OETF + the nominal 1000-nit OOTF): encoded
-/// `[0,1]` → scene-linear scRGB (1.0 = 203 nits). Bit-identical to
-/// `blaze_decode::ffmpeg::color::hlg_to_scrgb` and the WGSL `hlg_eotf`.
-pub fn hlg_eotf(e: f32) -> f32 {
-    const A: f32 = 0.178_832_77;
-    const B: f32 = 0.284_668_92; // 1 - 4a
-    const C: f32 = 0.559_910_7;
-    let e = e.clamp(0.0, 1.0);
-    let ys = if e <= 0.5 {
-        (e * e) / 3.0
-    } else {
-        (((e - C) / A).exp() + B) / 12.0
-    };
-    let nits = 1000.0 * ys.max(0.0).powf(1.2);
-    nits / SDR_WHITE_NITS
-}
-
 /// Everything the convert (shader or CPU) needs: the matrix family plus whether
 /// the source is full-range (JPEG-style) or limited/video-range (16–235 luma).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,16 +222,24 @@ pub fn planar_to_scene(
             let eg = (yn - bq * un - cq * vn).clamp(0.0, 1.0);
             let eb = (yn + d * un).clamp(0.0, 1.0);
             if hdr {
-                // Per-channel EOTF → source-linear, then primaries matrix → scRGB.
+                // Per-channel curve → source-linear, then primaries matrix → scRGB. HLG's
+                // curve gives scene light, finished by the luminance OOTF (BT.2100).
+                let hlg = transfer == PlanarTransfer::Hlg;
                 let eotf = |e: f32| match transfer {
                     PlanarTransfer::Pq => pq_eotf(e),
-                    PlanarTransfer::Hlg => hlg_eotf(e),
+                    PlanarTransfer::Hlg => blaze_color::hlg::scene(e),
                     _ => unreachable!("is_hdr() guards this"),
                 };
                 let (lr, lg, lb) = (eotf(er), eotf(eg), eotf(eb));
-                let sr = m[0][0] * lr + m[0][1] * lg + m[0][2] * lb;
-                let sg = m[1][0] * lr + m[1][1] * lg + m[1][2] * lb;
-                let sb = m[2][0] * lr + m[2][1] * lg + m[2][2] * lb;
+                let mut rgb = [
+                    m[0][0] * lr + m[0][1] * lg + m[0][2] * lb,
+                    m[1][0] * lr + m[1][1] * lg + m[1][2] * lb,
+                    m[2][0] * lr + m[2][1] * lg + m[2][2] * lb,
+                ];
+                if hlg {
+                    rgb = blaze_color::hlg::ootf(rgb);
+                }
+                let [sr, sg, sb] = rgb;
                 for v in [sr, sg, sb, 1.0] {
                     out.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
                 }
@@ -379,10 +370,11 @@ mod tests {
         assert!(((s(512) - cc) * cs).abs() < 1e-4, "full C=512 → 0");
     }
 
-    /// PQ/HLG EOTFs hit their defining reference points (independent constants),
-    /// so the shader (which copies these) and the CPU convert agree with the spec.
+    /// The PQ EOTF hits its defining reference points (independent constants), so the
+    /// shader (which copies it) and the CPU convert agree with the spec. HLG's are
+    /// `blaze_color::hlg`'s tests.
     #[test]
-    fn pq_hlg_reference_points() {
+    fn pq_reference_points() {
         // PQ: code 0 → 0; the SMPTE-2084 code for 100 nits ≈ 0.508 → 100/203.
         assert!(pq_eotf(0.0).abs() < 1e-4);
         assert!(
@@ -393,12 +385,54 @@ mod tests {
             (pq_eotf(0.5081) - 100.0 / 203.0).abs() < 0.02,
             "PQ ~0.508 → 100 nits"
         );
-        // HLG: 0 → 0; 1.0 → 1000/203 (the baked 1000-nit OOTF peak).
-        assert!(hlg_eotf(0.0).abs() < 1e-4);
-        assert!(
-            (hlg_eotf(1.0) - 1000.0 / 203.0).abs() < 0.05,
-            "HLG 1.0 → 1000 nits"
-        );
+    }
+
+    /// The HDR colour card's HLG red, blue and BT.2020 green, at make_card.py's exact
+    /// 10-bit limited codes, land on their BT.709 targets. BT.2100's OOTF scales by the
+    /// scene luminance; the per-channel curve before it showed the blue 65% too bright.
+    #[test]
+    fn planar_to_scene_hlg_colours_follow_bt2100() {
+        let bt2020 = crate::ColorTransform {
+            matrix: [
+                [1.660_491, -0.587_641, -0.072_850],
+                [-0.124_550, 1.132_9, -0.008_349],
+                [-0.018_151, -0.100_579, 1.118_73],
+            ],
+            trc: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            enabled: true,
+        };
+        let store = |c: u32| ((c << 6) as u16).to_le_bytes();
+        for ((yc, uc, vc), want) in [
+            ((362, 405, 706), [0.75, 0.0, 0.0]),
+            ((213, 796, 533), [0.0, 0.0, 0.75]),
+            ((466, 293, 233), [-0.3526, 0.6797, -0.0603]),
+        ] {
+            let y: Vec<u8> = (0..4).flat_map(|_| store(yc)).collect();
+            let uv: Vec<u8> = [uc, vc].into_iter().flat_map(store).collect();
+            let f = planar_to_scene(
+                &y,
+                &uv,
+                2,
+                2,
+                PlanarFormat::P010,
+                YuvParams {
+                    matrix: YuvMatrix::Bt2020,
+                    full_range: false,
+                },
+                PlanarTransfer::Hlg,
+                &bt2020,
+                1.0,
+            );
+            assert!(f.hdr);
+            let ch = |o: usize| half::f16::from_le_bytes([f.bytes[o], f.bytes[o + 1]]).to_f32();
+            let got = [ch(0), ch(2), ch(4)];
+            for c in 0..3 {
+                assert!(
+                    (got[c] - want[c]).abs() < 0.015,
+                    "codes ({yc},{uc},{vc}): got {got:?}, want {want:?}"
+                );
+            }
+        }
     }
 
     /// A uniform P010 SDR frame round-trips through `planar_to_scene` (the CPU

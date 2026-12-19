@@ -13,7 +13,7 @@
 
 use std::sync::OnceLock;
 
-use crate::color::{hlg_to_scrgb, pq_to_scrgb, ColorTransform};
+use crate::color::{pq_to_scrgb, ColorTransform};
 
 const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
 const TRC_PQ: u8 = 16;
@@ -87,13 +87,14 @@ pub(crate) fn read_cicp(bytes: &[u8]) -> Option<PngCicp> {
     None
 }
 
-/// Code value (16-bit, full range) → scene-linear scRGB, one table per curve, built once
-/// per process (256 KB each): a lookup per sample instead of a `powf`.
+/// Code value (16-bit, full range) → linear light, one table per curve, built once per
+/// process (256 KB each): a lookup per sample instead of a `powf`. PQ gives scRGB; HLG
+/// gives scene light, which [`linear_scrgb`] finishes with the luminance OOTF.
 fn lut(transfer: u8) -> &'static [f32] {
     static PQ: OnceLock<Vec<f32>> = OnceLock::new();
     static HLG: OnceLock<Vec<f32>> = OnceLock::new();
     let (cell, curve): (_, fn(f32) -> f32) = if transfer == TRC_HLG {
-        (&HLG, hlg_to_scrgb)
+        (&HLG, blaze_color::hlg::scene)
     } else {
         (&PQ, pq_to_scrgb)
     };
@@ -118,16 +119,20 @@ pub(crate) fn linear_scrgb(img: &image::DynamicImage, cicp: &PngCicp) -> (Vec<f3
         let v = if cicp.full_range { v } else { widen(v) };
         lut[v as usize]
     };
+    let hlg = cicp.transfer == TRC_HLG;
     let mut out = Vec::with_capacity(rgba.as_raw().len());
     for px in rgba.pixels() {
         let [r, g, b, a] = px.0;
         let (r, g, b) = (code(r), code(g), code(b));
-        out.extend_from_slice(&[
+        let mut rgb = [
             m[0][0] * r + m[0][1] * g + m[0][2] * b,
             m[1][0] * r + m[1][1] * g + m[1][2] * b,
             m[2][0] * r + m[2][1] * g + m[2][2] * b,
-            a as f32 / 65535.0,
-        ]);
+        ];
+        if hlg {
+            rgb = blaze_color::hlg::ootf(rgb);
+        }
+        out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], a as f32 / 65535.0]);
     }
     (out, w, h)
 }

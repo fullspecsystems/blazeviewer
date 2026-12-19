@@ -505,9 +505,9 @@ fn rotate_cw(px: Vec<f32>, w: u32, h: u32, degrees: u32) -> (Vec<f32>, u32, u32)
 /// Raw 4:2:0 planes (Y, then interleaved UV; P010's high-aligned u16 unless the stream
 /// is 8-bit NV12) → scene-linear scRGB f32 RGBA. The CPU twin of
 /// `blaze_render::yuv::planar_to_scene`, which this crate can't depend on: the same
-/// range constants, matrix coefficients, encoded clamp, per-channel EOTF and primaries
-/// matrix. The EOTF runs through a table, since a native-size poster has millions of
-/// pixels.
+/// range constants, matrix coefficients, encoded clamp, per-channel curve, primaries
+/// matrix and, for HLG, the luminance OOTF. The curve runs through a table, since a
+/// native-size poster has millions of pixels.
 fn planes_to_scene(planes: &[u8], w: u32, h: u32, nc: &crate::mf_hw::NativeColor) -> Vec<f32> {
     let (w, h) = (w as usize, h as usize);
     let ten = !nc.eight_bit;
@@ -531,7 +531,7 @@ fn planes_to_scene(planes: &[u8], w: u32, h: u32, nc: &crate::mf_hw::NativeColor
         .map(|i| {
             let e = i as f32 / STEPS as f32;
             if hlg {
-                crate::color::hlg_to_scrgb(e)
+                blaze_color::hlg::scene(e)
             } else {
                 crate::color::pq_to_scrgb(e)
             }
@@ -560,12 +560,15 @@ fn planes_to_scene(planes: &[u8], w: u32, h: u32, nc: &crate::mf_hw::NativeColor
                 eotf(yn - bq * un - cq * vn),
                 eotf(yn + d * un),
             );
-            out.extend_from_slice(&[
+            let mut rgb = [
                 m[0][0] * r + m[0][1] * g + m[0][2] * b,
                 m[1][0] * r + m[1][1] * g + m[1][2] * b,
                 m[2][0] * r + m[2][1] * g + m[2][2] * b,
-                1.0,
-            ]);
+            ];
+            if hlg {
+                rgb = blaze_color::hlg::ootf(rgb);
+            }
+            out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 1.0]);
         }
     }
     out
