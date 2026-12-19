@@ -2246,6 +2246,9 @@ final class CoreModel {
         // BEFORE ticking, so a frame is never rendered — or left composited — at a stale
         // surface size (a no-op compare on the overwhelmingly common path).
         canvasView?.reconcileSizeIfNeeded()
+        if canvasEDR.pending, let layer = canvasLayer {
+            configureEDR(on: layer, surfaceReset: false)
+        }
         core.tick()
         drainEffects()
         // Reconcile the native video against the core's authority: if we hold a player the
@@ -2727,40 +2730,33 @@ final class CoreModel {
 
     func detachCanvas() {
         canvasLayer = nil
+        canvasEDR = CanvasEDR()
         core.detach_layer()
     }
 
-    /// The layer poke `blaze-app/src/hdr_surface.rs` does on the winit target — here the host
-    /// owns the layer, so it's plain Swift: an fp16 scRGB surface needs the layer tagged
-    /// extended-linear-sRGB (+ EDR on), and the roll-off needs the panel's real headroom
-    /// (macOS hard-clips above it; Windows' DWM tone-maps for you).
-    ///
-    /// Headroom comes from **the window's actual screen** — the winit port's known
-    /// multi-display bug: reading `NSScreen.main` made HDR "look totally broken" whenever
-    /// the main display was an SDR panel. Re-poked on every screen change and on display
-    /// parameter changes (HDR toggled on the same display — the winit build's leftover).
-    private func configureEDR(on layer: CAMetalLayer) {
+    @ObservationIgnored private var canvasEDR = CanvasEDR()
+
+    /// Attach and resize can reset the surface. On display notifications,
+    /// compare the final state of the window's own screen once per frame.
+    private func configureEDR(on layer: CAMetalLayer, surfaceReset: Bool = true) {
         canvasLayer = layer
-        guard core.wants_edr() else { return }
-        layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-        layer.wantsExtendedDynamicRangeContent = true
+        guard core.wants_edr() else {
+            canvasEDR = CanvasEDR()
+            return
+        }
         let screen = hostWindow?.screen ?? NSScreen.main
-        // POTENTIAL, not current: maximumExtendedDynamicRangeColorComponentValue sits at
-        // ~1.0 until EDR content is already on screen (it ramps up after), so reading it
-        // at attach rolled every highlight off toward SDR — the owner-reported "old
-        // build showed brighter highlights" regression vs winit's hdr_surface.rs, which
-        // reads the panel's potential capability. Match it.
-        let headroom = Float(
-            screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1.0)
-        core.set_edr_headroom(max(1.0, headroom))
+        // Current headroom can be ~1 until after HDR pixels reach the panel.
+        let potential = screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1
+        if let headroom = canvasEDR.configure(layer, potential: potential, surfaceReset: surfaceReset) {
+            core.set_edr_headroom(headroom)
+        }
     }
 
-    /// Re-assert the EDR colorspace + headroom for the window's current screen, then
-    /// repaint (the highlight roll-off changes with the headroom).
-    private func refreshEDR() {
-        guard let layer = canvasLayer else { return }
-        configureEDR(on: layer)
-        core.render()
+    /// Never acquire a Metal drawable inside AppKit's screen callbacks. A
+    /// burst across multiple displays blocked nextDrawable for seconds on
+    /// the main thread, starving both presentation and the audio queue.
+    private func scheduleEDRRefresh() {
+        if canvasEDR.invalidate() { kick() }
     }
 
     /// The attached canvas layer, kept weakly-by-convention (the view owns it; cleared in
@@ -3243,6 +3239,9 @@ final class CoreModel {
 
     @ObservationIgnored private var screenChangeObserver: NSObjectProtocol?
     @ObservationIgnored private var screenParamsObserver: NSObjectProtocol?
+    #if BLAZE_MOVIE_LAB
+    @ObservationIgnored private(set) var labDisplayChanges = 0
+    #endif
     @ObservationIgnored private var geometryObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var dragSettleTimer: Timer?
 
@@ -3276,9 +3275,7 @@ final class CoreModel {
             forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                // EDR first (immediate — an XDR↔SDR hop changes the roll-off headroom),
-                // then the size clamp (deferred until the drag settles).
-                self?.refreshEDR()
+                self?.scheduleEDRRefresh()
                 self?.clampToScreenWhenSettled()
             }
         }
@@ -3288,7 +3285,12 @@ final class CoreModel {
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshEDR() }
+            MainActor.assumeIsolated {
+                #if BLAZE_MOVIE_LAB
+                self?.labDisplayChanges += 1
+                #endif
+                self?.scheduleEDRRefresh()
+            }
         }
         // Remember the windowed frame across moves/resizes (#1 — the debounced save
         // lives in the core; a drag is not a write storm).

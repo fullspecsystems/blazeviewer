@@ -32,6 +32,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, changes in room lighting could freeze video and audio for several
+  seconds when multiple displays adjusted at once.
 - Video controls stay visible while you hover over them, drag the seek bar
   or choose a subtitle track.
 - Some HDR video previews were slightly too dim on Linux and on Mac when using FFmpeg.

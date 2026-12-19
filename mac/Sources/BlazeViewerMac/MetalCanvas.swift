@@ -17,6 +17,38 @@ func blazeTrace(_ message: @autoclosure () -> String) {
     FileHandle.standardError.write(Data("PB[\(t)] \(message())\n".utf8))
 }
 
+/// Coalesce screen notifications until the next frame. Only the host screen's
+/// potential headroom affects Blaze's highlight roll-off. Current headroom can
+/// vary as the panel adapts to ambient light or the content on screen.
+struct CanvasEDR {
+    private(set) var pending = false
+    private var applied: Float?
+
+    /// Whether the frame pump needs waking.
+    mutating func invalidate() -> Bool {
+        guard applied != nil, !pending else { return false }
+        pending = true
+        return true
+    }
+
+    /// Return a new renderer uniform only when the surface needs updating.
+    @MainActor
+    mutating func configure(
+        _ layer: CAMetalLayer, potential: CGFloat, surfaceReset: Bool = false
+    ) -> Float? {
+        pending = false
+        let headroom = max(1, Float(potential))
+        let space = CGColorSpace.extendedLinearSRGB
+        let retag = layer.colorspace?.name != space
+        guard surfaceReset || applied != headroom || retag || !layer.wantsExtendedDynamicRangeContent
+        else { return nil }
+        if retag { layer.colorspace = CGColorSpace(name: space) }
+        if !layer.wantsExtendedDynamicRangeContent { layer.wantsExtendedDynamicRangeContent = true }
+        applied = headroom
+        return headroom
+    }
+}
+
 /// The wgpu canvas: a plain layer-hosting NSView whose backing layer is a `CAMetalLayer`
 /// the Rust renderer draws into. Deliberately **not** `MTKView` — wgpu owns the drawable
 /// loop (`nextDrawable`/present), and MTKView's own drawable management would fight it.
@@ -99,7 +131,12 @@ final class MetalCanvasNSView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func makeBackingLayer() -> CALayer {
+        #if BLAZE_MOVIE_LAB
+        let layer = ProcessInfo.processInfo.environment["BLAZE_SEQUENCE"] == "display"
+            ? MovieLabMetalLayer() : CAMetalLayer()
+        #else
         let layer = CAMetalLayer()
+        #endif
         // Never stretch stale contents. When the window jumps size in one step (the F
         // fullscreen toggle), there is inevitably one composite where the layer already
         // has its new bounds but still shows the previous drawable: wgpu presents

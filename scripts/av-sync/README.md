@@ -7,9 +7,23 @@ build dependencies, Homebrew FFmpeg (including ffprobe) and Python 3.10+.
 ```sh
 scripts/av-sync/build-soak.sh
 python3 -B -m unittest discover -s scripts/av-sync
+python3 -B scripts/av-sync/soak.py --display /path/to/movie.mkv
 python3 -B scripts/av-sync/soak.py /path/to/movies --trial
 caffeinate -i python3 -B scripts/av-sync/soak.py /path/to/movies --hours 7
 ```
+
+The display check plays one file (at least 15 seconds long) for 12 seconds.
+It sends three bursts of six AppKit screen-parameter notifications inside
+the player. It changes no monitor settings and needs no sensor access.
+Use an MKV with audio to exercise the shared video and audio clocks.
+`display.json` must show 18 delivered notifications and **zero**
+`display_draws` (synchronous Metal drawable requests in those callbacks).
+The slowest burst is `display_max_us`. A burst taking 250 ms or more fails
+the check, as do the usual playback issues. Checking drawable requests
+catches the original bug even on an idle GPU. This simulates notification
+delivery, leaving real display transitions for a separate hardware check.
+In all modes, `screen_changes` counts notifications received during playback,
+including any injected by this test.
 
 The trial runs up to three short cases. The long run mixes pause, resume, a
 forward seek, a rapid series of seeks and switching audio tracks with up to

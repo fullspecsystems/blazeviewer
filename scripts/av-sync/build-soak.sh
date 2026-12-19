@@ -5,14 +5,23 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 scripts/build-swift-host.sh --debug --ffvideo
 sdk=$(xcrun --sdk macosx --show-sdk-version)
+bin=$(swift build --package-path mac -c debug --show-bin-path)
 swift build --package-path mac -c debug --product BlazeViewerMac \
   -Xswiftc -DBLAZE_MOVIE_LAB -Xlinker -platform_version -Xlinker macos \
   -Xlinker 14.0 -Xlinker "$sdk"
-bin=$(swift build --package-path mac -c debug --show-bin-path)
 base="target/swift-host/debug/Blaze Viewer.app/Contents"
 app="target/movie-lab/Blaze Movie Lab.app"
 mkdir -p "$app/Contents/MacOS"
-cp "$bin/BlazeViewerMac" "$app/Contents/MacOS/Blaze Movie Lab"
+staged=$(mktemp "$app/Contents/MacOS/lab.XXXXXXXX")
+trap 'rm -f "$staged"' EXIT
+cp -p "$bin/BlazeViewerMac" "$staged"
+# A concurrent swift test can relink the shared debug executable without the
+# lab flag. Never mark a normal viewer as a private, muted test runner.
+if ! LC_ALL=C grep -aFq 'BLAZE_MOVIE_FILE' "$staged"; then
+  echo "Movie Lab code missing. Rebuild after other Swift builds finish." >&2
+  exit 1
+fi
+mv "$staged" "$app/Contents/MacOS/Blaze Movie Lab"
 ditto "$base/Frameworks" "$app/Contents/Frameworks"
 cp "$base/Info.plist" "$app/Contents/"
 python3 - "$app/Contents/Info.plist" <<'PY'

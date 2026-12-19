@@ -6,6 +6,22 @@ from soak import Stats, analyze, media, select_cases
 
 
 class SoakTests(unittest.TestCase):
+    def test_display_burst_requires_delivery_and_flags_stalls(self):
+        stats = Stats({})
+        stats.observe("SOAK display count=6 draws=0 us=152", 1)
+        stats.observe("SOAK display count=6 draws=1 us=403000", 2)
+        stats.observe("SOAK display count=6 draws=0 us=150", 3)
+        stats.observe("SOAK screen_changes count=23", 4)
+        report = stats.report() | {"sequence": "display"}
+        self.assertEqual(report["screen_changes"], 23)
+        self.assertEqual(report["display_notifications"], 18)
+        self.assertEqual(report["display_max_us"], 403000)
+        self.assertIn("display_stall", analyze(report))
+        self.assertIn("display_draws", analyze(report))
+        self.assertNotIn("display_incomplete", analyze(report))
+        self.assertIn("display_incomplete", analyze({"sequence": "display"}))
+        self.assertNotIn("display_draws", analyze(report | {"display_draws": 0}))
+
     def test_clock_wait_after_seek_can_persist_despite_a_good_initial_pair(self):
         stats = Stats({"tracks": 1})
         base = "[blaze-video] session diag: dropped=0 rebuf=0 pos=15.2s sample_age_ms=5 "

@@ -5,6 +5,19 @@
 import AppKit
 import QuartzCore
 
+// Measure the operation that blocked on real displays. An uncongested
+// compositor can retire all the drawables quickly and hide a regression.
+final class MovieLabMetalLayer: CAMetalLayer {
+    private let lock = NSLock()
+    private var requests = 0
+    var drawableRequests: Int { lock.withLock { requests } }
+
+    override func nextDrawable() -> CAMetalDrawable? {
+        lock.withLock { requests += 1 }
+        return super.nextDrawable()
+    }
+}
+
 // Private, muted, single-case app driven by scripts/av-sync/soak.py.
 // Test the real commands and renderer. No key events or system media controls.
 extension CoreModel {
@@ -70,10 +83,32 @@ extension CoreModel {
             return
         }
         event("playing")
+        let initialChanges = labDisplayChanges
         let start = CACurrentMediaTime()
         let remaining = { seconds - (CACurrentMediaTime() - start) }
         await wait(2)
-        if env["BLAZE_SEQUENCE"] == "concert" {
+        if env["BLAZE_SEQUENCE"] == "display" {
+            guard let layer = canvasView?.layer as? MovieLabMetalLayer else {
+                event("failed")
+                NSApp.terminate(nil)
+                return
+            }
+            // Multiple ambient sensors can report in one AppKit turn. Exercise
+            // the actual observers, without changing any display settings.
+            for _ in 0..<3 {
+                let initial = layer.drawableRequests
+                let received = labDisplayChanges
+                let before = CACurrentMediaTime()
+                for _ in 0..<6 {
+                    NotificationCenter.default.post(
+                        name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+                }
+                let micros = Int((CACurrentMediaTime() - before) * 1_000_000)
+                let draws = layer.drawableRequests - initial
+                event("display count=\(labDisplayChanges - received) draws=\(draws) us=\(micros)")
+                await wait(1)
+            }
+        } else if env["BLAZE_SEQUENCE"] == "concert" {
             // Land just before the reported trouble spot. No other commands for
             // the rest of this case, so a delayed refill will be visible.
             seek(min(duration * 0.9, 58 * 60 + 30))
@@ -116,6 +151,7 @@ extension CoreModel {
             }
         }
         if remaining() > 0 { await wait(remaining()) }
+        event("screen_changes count=\(labDisplayChanges - initialChanges)")
         event("done")
         NSApp.terminate(nil)
     }

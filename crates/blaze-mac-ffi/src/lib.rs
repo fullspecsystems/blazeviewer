@@ -3156,6 +3156,9 @@ impl AppCoreHandle {
     fn set_edr_headroom(&mut self, headroom: f32) {
         if let Some(r) = self.core.renderer.as_mut() {
             r.set_edr_headroom(headroom);
+            // Repaint an idle photo or paused video on the upcoming tick.
+            // Attach/resize already draw immediately and consume this flag.
+            self.core.redraw_pending = true;
         }
     }
 

@@ -234,6 +234,14 @@ class Stats:
 
     def observe(self, line, t):
         c = self.count
+        if match := re.fullmatch(r"SOAK screen_changes count=(\d+)", line):
+            c["screen_changes"] = int(match[1])
+            return
+        if match := re.fullmatch(r"SOAK display count=(\d+) draws=(\d+) us=(\d+)", line):
+            c["display_notifications"] += int(match[1])
+            c["display_draws"] += int(match[2])
+            c["display_max_us"] = max(c["display_max_us"], int(match[3]))
+            return
         if match := re.fullmatch(r"SOAK frame pts=(\d+)", line):
             pts = int(match[1])
             c["frames"] += 1
@@ -406,6 +414,13 @@ class Stats:
 
 def analyze(r):
     issues = []
+    if r.get("sequence") == "display":
+        if r.get("display_notifications") != 18:
+            issues.append("display_incomplete")
+        if r.get("display_draws"):
+            issues.append("display_draws")
+        if r.get("display_max_us", 0) >= 250_000:
+            issues.append("display_stall")
     if not r.get("playing") or not r.get("playing_ticks"):
         issues.append("no_playback")
     if not r.get("done") or r.get("exit_code", 0):
@@ -460,9 +475,9 @@ def run_case(row, seconds, sequence, report, stop):
             sequence=sequence,
             elapsed=round(time.monotonic() - start),
             exit_code=code,
-            issues=analyze(r) if code is not None else [],
             trace=stats.trace,
         )
+        r["issues"] = analyze(r) if code is not None else []
         scratch = report.with_suffix(".tmp")
         scratch.write_text(json.dumps(r, indent=1))
         scratch.replace(report)
@@ -534,18 +549,35 @@ def run_case(row, seconds, sequence, report, stop):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
+    parser.add_argument("folder", type=Path, help="movie folder or one file with --display")
     parser.add_argument("--hours", type=float, default=7)
-    parser.add_argument("--trial", action="store_true", help="3 short cases including a track change")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--trial", action="store_true", help="3 short cases including a track change")
+    modes.add_argument("--display", action="store_true", help="exercise display changes on a movie")
     args = parser.parse_args()
     if not 0 < args.hours <= 24:
         parser.error("choose at most 24 hours")
-    if not args.folder.is_dir():
+    if args.display:
+        row = probe(args.folder.resolve()) if args.folder.is_file() else None
+        if not row or row["duration"] < 15:
+            parser.error("choose a video file at least 15 seconds long")
+    elif not args.folder.is_dir():
         parser.error("choose a mounted, readable directory")
     os.umask(0o077)
     out = LAB / datetime.now().strftime("run-%Y%m%d-%H%M%S")
     out.mkdir(parents=True)
     print(out.name, flush=True)
+    if args.display:
+        result = run_case(row, 12, "display", out / "display.json", out / "STOP")
+        keys = (
+            "display_notifications", "display_draws", "display_max_us",
+            "worst_gap_ms", "main_gaps", "underruns", "issues",
+        )
+        print(json.dumps({k: result.get(k, 0) for k in keys}), flush=True)
+        (out / "finished").write_text("1 display case\n")
+        if result["issues"]:
+            raise SystemExit(1)
+        return
     folder = args.folder.resolve()
     anchor = os.environ.pop("BLAZE_TEST_ANCHOR", "")
     rows = catalog(folder)

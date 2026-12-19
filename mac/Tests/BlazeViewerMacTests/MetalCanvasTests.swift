@@ -3,6 +3,43 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class MetalCanvasTests: XCTestCase {
+    @MainActor
+    func testScreenChangeBurstCoalescesWithoutReapplyingUnchangedHeadroom() {
+        var edr = CanvasEDR()
+        let layer = CAMetalLayer()
+        XCTAssertFalse(edr.invalidate(), "no active HDR surface")
+        XCTAssertEqual(edr.configure(layer, potential: 16, surfaceReset: true), 16)
+        XCTAssertFalse(edr.pending)
+        XCTAssertTrue(edr.invalidate())
+        for _ in 0..<100 {
+            XCTAssertFalse(edr.invalidate(), "only the first notice wakes the pump")
+        }
+        XCTAssertTrue(edr.pending)
+        XCTAssertNil(edr.configure(layer, potential: 16))
+        XCTAssertFalse(edr.pending)
+        XCTAssertTrue(edr.invalidate())
+        XCTAssertEqual(edr.configure(layer, potential: 2), 2, "XDR to another screen")
+        XCTAssertTrue(edr.invalidate())
+        XCTAssertEqual(edr.configure(layer, potential: 0), 1, "SDR floor")
+    }
+
+    @MainActor
+    func testScreenRefreshRepairsLayerAndReappliesAfterSurfaceReset() {
+        var edr = CanvasEDR()
+        let layer = CAMetalLayer()
+        XCTAssertEqual(edr.configure(layer, potential: 2, surfaceReset: true), 2)
+        layer.colorspace = nil
+        layer.wantsExtendedDynamicRangeContent = false
+        XCTAssertTrue(edr.invalidate())
+        XCTAssertEqual(edr.configure(layer, potential: 2), 2)
+        XCTAssertTrue(layer.wantsExtendedDynamicRangeContent)
+        XCTAssertEqual(layer.colorspace?.name, CGColorSpace.extendedLinearSRGB)
+        XCTAssertTrue(edr.invalidate())
+        XCTAssertEqual(edr.configure(layer, potential: 2, surfaceReset: true), 2)
+        XCTAssertFalse(edr.pending, "resize already handled the pending notification")
+        XCTAssertNil(edr.configure(layer, potential: 2))
+    }
+
     private final class FlippedHost: NSView {
         override var isFlipped: Bool { true }
     }
