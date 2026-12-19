@@ -195,8 +195,10 @@ final class NativeVideoPlayer {
                 guard let self else { return }
                 blazeTrace("native video \(self.sessionId): timeControl=\(player.timeControlStatus.rawValue) "
                     + "at=\(String(format: "%.3f", CMTimeGetSeconds(player.currentTime()))) revealed=\(self.revealed)")
-                guard self.revealed else { return }
-                self.model?.nativeVideoStateChanged(self.sessionId, state: stateCode(player))
+                guard let state = Self.stateCode(
+                    player.timeControlStatus, revealed: self.revealed, ended: self.ended
+                ) else { return }
+                self.model?.nativeVideoStateChanged(self.sessionId, state: state)
             }
         }
         endObs = NotificationCenter.default.addObserver(
@@ -209,6 +211,7 @@ final class NativeVideoPlayer {
                 self.ended = true
                 blazeTrace("native video \(self.sessionId): EOS — parking last frame")
                 self.model?.nativeVideoEnded(self.sessionId)
+                self.publishProgress()
             }
         }
         // Drive the info-line scrubber's position (the core keeps no video clock, so the
@@ -247,7 +250,15 @@ final class NativeVideoPlayer {
             sessionId,
             elapsed: pos.isFinite ? pos : 0,
             total: total.isFinite ? total : 0,
-            playing: player.timeControlStatus == .playing)
+            playing: !ended && player.timeControlStatus == .playing)
+    }
+
+    /// Scrubbing back from the parked frame leaves AVPlayer paused. Since its
+    /// rate doesn't change, there may be no KVO notification to tell the core.
+    private func leaveEndForSeek() {
+        guard ended else { return }
+        ended = false
+        model?.nativeVideoStateChanged(sessionId, state: 3)
     }
 
     /// Seek to `fraction` (0…1) of the duration — the info-line scrubber. Precise enough
@@ -256,8 +267,8 @@ final class NativeVideoPlayer {
         blazeTrace("native video \(sessionId): seek(toFraction: \(fraction)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
         let dur = item.duration
         guard dur.isNumeric, CMTimeGetSeconds(dur) > 0 else { return }
-        ended = false
         let secs = max(0.0, min(1.0, fraction)) * CMTimeGetSeconds(dur)
+        if fraction < 1 { leaveEndForSeek() }
         player.seek(
             to: CMTime(seconds: secs, preferredTimescale: 600),
             toleranceBefore: CMTime(seconds: 0.25, preferredTimescale: 600),
@@ -275,9 +286,9 @@ final class NativeVideoPlayer {
         let dur = item.duration
         guard dur.isNumeric else { return }
         let total = CMTimeGetSeconds(dur)
-        ended = false
         let target = max(
             0.0, min(total, CMTimeGetSeconds(player.currentTime()) + Double(deltaMs) / 1000.0))
+        if target < total { leaveEndForSeek() }
         player.seek(
             to: CMTime(seconds: target, preferredTimescale: 600),
             toleranceBefore: CMTime(seconds: 0.1, preferredTimescale: 600),
@@ -297,8 +308,8 @@ final class NativeVideoPlayer {
     func step(forward: Bool) {
         blazeTrace("native video \(sessionId): step(forward: \(forward)) at \(String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))")
         if player.timeControlStatus != .paused { player.pause() }
-        ended = false
         guard forward ? item.canStepForward : item.canStepBackward else { return }
+        if !forward { leaveEndForSeek() }
         item.step(byCount: forward ? 1 : -1)
         publishProgress()
     }
@@ -545,15 +556,18 @@ final class NativeVideoPlayer {
             NotificationCenter.default.removeObserver(endObs)
         }
     }
-}
 
-/// Map `AVPlayer.timeControlStatus` to the core's native-video state code
-/// (1 Buffering / 2 Playing / 3 Paused — matches `AppCore::native_video_state_changed`).
-private func stateCode(_ player: AVPlayer) -> UInt8 {
-    switch player.timeControlStatus {
-    case .playing: return 2
-    case .waitingToPlayAtSpecifiedRate: return 1
-    case .paused: return 3
-    @unknown default: return 0
+    /// AVPlayer can report .paused after DidPlayToEndTime. Keep the core at
+    /// Ended and release media keys until the user seeks back or replays.
+    nonisolated static func stateCode(
+        _ status: AVPlayer.TimeControlStatus, revealed: Bool, ended: Bool
+    ) -> UInt8? {
+        guard revealed, !ended else { return nil }
+        switch status {
+        case .playing: return 2
+        case .waitingToPlayAtSpecifiedRate: return 1
+        case .paused: return 3
+        @unknown default: return 0
+        }
     }
 }

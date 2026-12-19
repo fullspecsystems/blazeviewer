@@ -1,7 +1,15 @@
+import AVFoundation
 import XCTest
 @testable import BlazeViewerMac
 
 final class MediaPlaybackTests: XCTestCase {
+    func testLateAVPlayerPauseCannotReclaimFinishedMovie() {
+        XCTAssertNil(NativeVideoPlayer.stateCode(.paused, revealed: false, ended: false))
+        XCTAssertEqual(NativeVideoPlayer.stateCode(.paused, revealed: true, ended: false), 3)
+        XCTAssertNil(NativeVideoPlayer.stateCode(.paused, revealed: true, ended: true))
+        XCTAssertEqual(NativeVideoPlayer.stateCode(.playing, revealed: true, ended: false), 2)
+    }
+
     func testPosterAndUnstartedVideoLeaveOtherPlayersAlone() {
         var state = MediaPlaybackState()
         XCTAssertFalse(state.update(session: 0, playing: false))
