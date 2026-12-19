@@ -1313,6 +1313,15 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-19 · ARM64 PQ card codes (note only)
+
+Rowan reports that the scaled and rotated PQ card checks fail on the Windows ARM64
+Parallels VM: they read `[64, 507, 572, 635, 719, 851]` against the expected
+`CARD_4K_CODES` `[64, 509, 573, 636, 723, 855]`. They passed on Gremlin's RTX 5090
+when they landed. The virtual GPU's video processor is the likely difference, but
+the gap is 1–2 codes on the darker steps and 4 on the two brightest, so it is
+not plain rounding. Not investigated. Needs a real ARM64 GPU, or a tolerance decision.
+
 ### Ember · 2026-12-19 · #200 overlays stay readable over HDR content
 
 **The bug.** The owner saw the info line and panels go faint over `hlg_hevc.mkv`. A capture of

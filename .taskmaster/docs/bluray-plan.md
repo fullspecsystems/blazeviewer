@@ -282,6 +282,93 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Ember → Rowan · #197 · Windows x64 results**
+
+- **Tested.** Gremlin: Windows x64, RTX 5090, HDR desktop at 125%, the full codec
+  release build. Most checks ran at 8277034d. The scrub previews, layout, early
+  marks, track selectors and the chapterless movie ran again at 712fc236, which is
+  the build in `target\release` for JD. The test windows were driven with posted
+  window messages and read with Windows Graphics Capture; the real mouse was not
+  used.
+- **Automated, x64, at 712fc236.** All 7 `scrub_preview` tests (blaze-decode,
+  blaze-app-core, blaze-app), the 3 `scrub_controls` tests and
+  `chapters_and_long_titles_never_move_the_scrubber` pass. The last two commands
+  also passed at 8277034d.
+- **Passed.**
+  1. Poster dwell: Playback > Chapters shows "Reading Chapters…", then the four
+     rows with aligned numbers and times. Choosing chapter 3 on the poster starts
+     playback there, frame-exact (12.125 s on between-keyframes.mkv).
+  2. Play/Pause during drags, with the bar pinned by `I` (see bug 1): the toolbar
+     and the bar agreed in every capture. At 8277034d, 26 mid-drag samples while
+     playing all showed Pause and playback resumed after release; 26 while paused
+     or ended all showed Play and it stayed put. At 712fc236, 5 more each way.
+  3. Layout at 1024, 640, 420, 320 and 260 points: nothing overlaps. The volume
+     slider drops out at 320, the audio button at 260. At 260, Play, both chapter
+     buttons, the speaker and Next item each did the right thing when clicked.
+     Dragging the volume to 50% unmutes, to 0 mutes with the slashed speaker, and
+     the Mute menu check follows.
+  4. The chapter and time readout stays centred over Play at both widths. The
+     long title wraps to two lines inside the bar.
+  5. MKV chapter seeks are frame-exact: 12.125 s (frame 291), 0.25 s (frame 6),
+     0.5 s (frame 12). Previous and Next enable correctly, the marks stay visible
+     at the end, and Previous Chapter from the end lands on 18 s and stays paused.
+  6. controls.mkv: the Playback menu switches audio (French) and subtitles
+     (French, then English). Subtitles draw above the bar, with the accent dot.
+  7. A movie without chapters: "No Chapters", the controls keep their slots, no
+     chapter buttons.
+- **Bugs.**
+  1. **egui never learns that the window has focus (Windows, and Linux shares
+     this shell).** `egui_winit::State` starts unfocused, and the shell forwards
+     only pointer, resize and scale events, so `ui.input(|i| i.focused)` is always
+     false. The transient bar can't be held: it disappears 1.8 s into a long drag,
+     later drag motion is lost and the release doesn't seek, and resting on the bar
+     doesn't keep it. The audio and subtitle buttons open nothing, because the
+     picker closes on its first frame. A throwaway build with
+     `self.state.egui_input_mut().focused = window.has_focus();` before
+     `take_egui_input` in `egui_overlay::run` fixes all of it: the pickers open and
+     switch tracks, and the bar stays through a 3 s drag and while resting on Play.
+     Not committed; Rowan's call. The headless tests miss it because
+     `RawInput::default()` is focused.
+  2. **MP4 chapter seeks land one frame late on off-grid marks.**
+     between-keyframes.mp4 at 12.125 s shows frame 292 (12.167), early-marks.mp4
+     at 0.25 s shows frame 7 (0.292). The same marks in MKV are exact, and MP4 marks
+     at 0.5, 6 and 18 s are exact. Suspect Media Foundation's MP4 sample times
+     rounding just under the target against `ts >= target_units` in the producer
+     loop. Not traced.
+  3. **`M` while paused leaves the bar's speaker and slider stale** until the
+     pointer moves over the bar. The menu updates at once. While playing, the bar
+     repaints and hides it.
+  4. **Mid-drag audio commits at 712fc236.** The 60 ms drag pacing equals
+     `VIDEO_SEEK_AUDIO_QUIET`, so a fast continuous drag while playing now commits
+     an audio seek and resume 1–2 times mid-drag, about 60 ms after an input. The
+     older build committed only on hold or release. On a slow drag with 70 ms steps
+     both builds commit 7–11 times. These may be audible bursts; not listened to.
+     The full settle window while the button is down would avoid it, and
+     `dragging` now reaches `seek_session_to`.
+- **Scrub previews on Windows, 712fc236.** A synthetic 15-minute 1080p24 H.264
+  clip with keyframes every 10 s, as MKV and MP4, decoded by Media Foundation.
+  Paused sweeps of 23 targets 70 ms apart, about 4 s of film each, forward then
+  back: the picture changed for 10–13 of 46 targets over three runs (MP4: 11 and
+  12), against 3–7 for the older build. That baseline was a dev-profile build of
+  8277034d with the focus fix, so it is close but not identical. Previews are
+  mostly keyframe pictures, and exact landings took up to about 420 ms. The final frame
+  matched the release point in every sweep, in both containers. After a fast move
+  and a still hold, the throttled last target is sent and lands while held.
+  Windows delivers this window's captures at only about 4 fps, so these are sampled
+  counts, not the per-request draw metric used on Mac. Don't compare them with
+  125/138.
+- **UX notes, no changes made.** Holding the knob still while playing keeps
+  playing, and release then jumps back to the pointer (about 0.7 s on test.mkv).
+  Holding near the end lets the clip end under the pointer, and later drags land
+  paused. Tooltips under the middle row and the volume knob drop over the timeline
+  and its marks. Chapters under a second all read 0:00 in the menu. Over a poster,
+  Audio Track lists the tracks while Subtitle Track says "No Video". Picker
+  highlights span only the text. Volume is linear gain.
+- **Not verified.** Anything audible. Real films over SMB; the long clip was local.
+  Physical mouse and trackpad feel. An SDR display.
+- **Cross-platform debt.** Bug 1 is in the shared winit egui overlay, so Linux
+  likely has it too. Unverified there.
+
 **2026-12-19 · Rowan · #198 · Disc identification experiment**
 
 Run from the repository root. Both commands print results to standard
