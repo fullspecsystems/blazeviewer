@@ -72,6 +72,18 @@ extension CoreModel {
         }
         await wait(2)
         event("start")
+        if env["BLAZE_DISC_TEST"] == "1" {
+            // Wait for the actual folder worker, poster and chapter catalog on SMB.
+            for _ in 0..<400 {
+                if playHintKind == 5 && chapterMenuID != 0 { break }
+                await wait(0.05)
+            }
+            refreshChapters()
+            let labelled = infoLineText.contains("Blu-ray") && infoLineText.contains("chapters")
+            let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
+            event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
+            if !ready { NSApp.terminate(nil); return }
+        }
         if env["BLAZE_SEQUENCE"] == "chapter-poster" {
             // Open the menu before ever asking for playback. A chapter choice
             // should be the first and only command needed to start there.
@@ -101,7 +113,10 @@ extension CoreModel {
             videoBarHoverChanged(true)
             scrubbingChanged(true)
         }
-        if !videoShowing { toggleVideoPlay() }
+        if !videoShowing {
+            if env["BLAZE_DISC_TEST"] == "1" { triggerPlay() }
+            else { toggleVideoPlay() }
+        }
         for _ in 0..<120 {
             if videoPlaying { break }
             await wait(0.1)
@@ -159,20 +174,24 @@ extension CoreModel {
             await wait(0.3)
             let session = chapterSessionID
             let marks = chapters
-            let heldLayout = !chapterButtons
+            // A disc already has its full chapter list before the drag.
+            let heldLayout = env["BLAZE_DISC_TEST"] == "1" ? chapterButtons : !chapterButtons
             scrubbingChanged(false)
             let shownOnRelease = chapterButtons
             videoBarHoverChanged(false)
             event("chapter-controls held=\(heldLayout) shown-on-release=\(shownOnRelease)")
             func check(_ row: Int) async -> Bool {
-                for _ in 0..<60 {
+                // During an outstanding seek the thumb reflects the request.
+                // Wait for the decoder to display the actual landing as well.
+                if env["BLAZE_DISC_TEST"] == "1" { await wait(0.65) }
+                for _ in 0..<100 {
                     if !videoPlaying && activeChapter == row &&
                         abs(videoFraction * chapterDuration - marks[row].seconds) < 0.25 {
                         return true
                     }
                     await wait(0.05)
                 }
-                event("chapter-miss expected=\(row) observed=\(activeChapter) elapsed=\(videoFraction * duration)")
+                event("chapter-miss target=\(marks[row].seconds) expected=\(row) observed=\(activeChapter) elapsed=\(videoFraction * duration)")
                 return false
             }
             var passed = marks.count >= 4 && activeChapter == 0 && heldLayout && shownOnRelease && !videoPlaying
@@ -191,7 +210,7 @@ extension CoreModel {
                 await wait(0.35)
                 toggleVideoPlay()
                 for _ in 0..<100 {
-                    if !videoPlaying && videoFraction > 0.99 { break }
+                    if !videoPlaying && (1 - videoFraction) * chapterDuration < 0.1 { break }
                     await wait(0.05)
                 }
                 await wait(0.25)

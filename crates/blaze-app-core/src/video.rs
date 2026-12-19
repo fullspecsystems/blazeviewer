@@ -160,11 +160,15 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
 }
 
 /// What item `item` of `source` *is* — the dispatch the decode scheduler runs **before**
-/// any `source.bytes()` request. O(1) and pure: video is decided by the item **name's**
+/// any `source.bytes()` request. A virtual disc item always denotes a transport
+/// stream. Other video is decided by the item **name's**
 /// extension (the same rule the scanner/archive predicate admitted it under). The name
 /// covers both worlds — a filesystem item's file name and an archive entry's
 /// archive-relative name both end in the real extension (a `ItemSource` contract).
 pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
+    if source.feature(item).is_some() {
+        return LibraryItemKind::Video(VideoContainer::Avchd);
+    }
     if let Some(c) = source
         .name(item)
         .rsplit_once('.')

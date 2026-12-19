@@ -42,7 +42,7 @@ impl AppCore {
         let video = !motion && self.item_is_video(item);
         // Reuse the hint's classification. Never inflate a whole archive entry
         // just to look for chapters, or schedule extra work for a still.
-        if video && self.source.path(item).is_some() {
+        if video && self.source.media_path(item).is_some() {
             self.poster_probe = Some(item);
         }
         if motion || video || model || self.pdf_openable(item) {

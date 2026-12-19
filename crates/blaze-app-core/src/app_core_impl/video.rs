@@ -143,7 +143,7 @@ impl AppCore {
                 break;
             }
             if self.poster_inflight.contains_key(&item) // already in flight (also dedups this list)
-                || self.source.path(item).is_some() // loose file — the pool posters those
+                || self.source.media_path(item).is_some() // loose file — the pool posters those
                 || !self.preview_resident.contains(&item) // placeholder not resident yet
                 || !self.item_is_video(item)
             {
@@ -638,7 +638,7 @@ impl AppCore {
             // shares the same Arc, so both pipelines read ONE copy of the container.
             let media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>> =
                 std::sync::Arc::new(std::sync::OnceLock::new());
-            if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
+            if let Some(path) = self.source.media_path(item).map(Path::to_path_buf) {
                 let input = crate::video::VideoInput::Path(path);
                 let _ = media.set(input.clone());
                 std::thread::spawn(move || {
@@ -784,7 +784,7 @@ impl AppCore {
     /// Reached only for non-native containers (`macos_native_route` runs first).
     #[cfg(all(target_os = "macos", feature = "ffvideo"))]
     fn macos_sample_buffer_route(&self, item: usize) -> bool {
-        if !self.sample_buffer_opt_in || self.source.path(item).is_none() {
+        if !self.sample_buffer_opt_in || self.source.media_path(item).is_none() {
             return false;
         }
         match crate::video::item_kind(self.source.as_ref(), item) {
@@ -807,7 +807,7 @@ impl AppCore {
     /// falls back to the Session route.
     #[cfg(all(target_os = "macos", feature = "ffvideo"))]
     fn start_sample_buffer_video(&mut self, item: usize) {
-        let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
+        let Some(path) = self.source.media_path(item).map(Path::to_path_buf) else {
             // No file URL (archive) — not yet supported on this route. Force the
             // Session route (the flag is consumed there, so no re-entry here).
             self.video_ffmpeg_fallback = Some(item);
@@ -851,7 +851,7 @@ impl AppCore {
             .video_resume
             .get(&item)
             .map_or(0.0, |d| d.as_secs_f64());
-        if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
+        if let Some(path) = self.source.media_path(item).map(Path::to_path_buf) {
             self.video = Some(ActiveVideoBackend::Native(
                 crate::video_native::NativeVideoProxy::new(item, id, muted),
             ));

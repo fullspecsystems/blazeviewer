@@ -2245,6 +2245,7 @@ fn play_hint_panel(
     let (icon, label) = match frame.kind {
         1 => (Icon::LivePhoto, "Play"),
         3 => (Icon::File, "Open"),
+        5 => (Icon::MainFeature, "Play Main Feature"),
         4 => (Icon::Spin, "Spin"), // a 3D model's turntable (task #153)
         _ => (Icon::Play, "Play"),
     };

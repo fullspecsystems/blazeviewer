@@ -71,9 +71,20 @@ pub fn build_resolved(
     scan_root: Option<PathBuf>,
     recursive: bool,
 ) -> Resolved {
+    build_folder(paths, cursor, root, scan_root, recursive, None)
+}
+
+fn build_folder(
+    paths: Vec<PathBuf>,
+    cursor: &open::Cursor,
+    root: PathBuf,
+    scan_root: Option<PathBuf>,
+    recursive: bool,
+    feature: Option<Arc<blaze_source::bluray::MainFeature>>,
+) -> Resolved {
     let start = open::resolve_cursor(&paths, cursor);
     Resolved {
-        source: Arc::new(FsSource::new(paths)),
+        source: Arc::new(FsSource::with_feature(paths, feature)),
         root,
         scan_root,
         recursive,
@@ -102,6 +113,8 @@ pub fn archive_resolved(path: &Path, source: Arc<dyn ItemSource>) -> Resolved {
 pub enum ScanUpdate {
     Batch(Resolved),
     Done,
+    /// Terminal like Done, with a more useful message than "No images".
+    DiscFallback(&'static str),
 }
 
 // ── Directory-scan resolvers + progress (NS0 5.6 Step 2b, migrated off the shell) ──
@@ -294,15 +307,31 @@ pub fn ci_path_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
 /// `sort_by(ci_path_cmp)` order exactly. Symlinks are yielded but never followed, so the walk
 /// can't cycle. `recursive` sets the depth.
 pub fn image_walker(root: &Path, recursive: bool) -> walkdir::WalkDir {
+    folder_walker(root, recursive, false)
+}
+
+// Use the directory entries WalkDir already sorted for us. Put a potential
+// disc before the first published batch, even in a large folder of artwork.
+fn disc_dir(e: &walkdir::DirEntry) -> bool {
+    e.file_type().is_dir() && e.depth() == 1 && e.file_name() == "BDMV"
+}
+
+fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> walkdir::WalkDir {
     walkdir::WalkDir::new(root)
         .max_depth(if recursive { usize::MAX } else { 1 })
-        .sort_by(
-            |a, b| match (a.file_type().is_dir(), b.file_type().is_dir()) {
+        .sort_by(move |a, b| {
+            if disc_first && a.depth() == 1 && (a.file_type().is_dir() || b.file_type().is_dir()) {
+                let order = disc_dir(b).cmp(&disc_dir(a));
+                if !order.is_eq() {
+                    return order;
+                }
+            }
+            match (a.file_type().is_dir(), b.file_type().is_dir()) {
                 (false, true) => std::cmp::Ordering::Less,
                 (true, false) => std::cmp::Ordering::Greater,
                 _ => ci_name_cmp(a.file_name(), b.file_name()),
-            },
-        )
+            }
+        })
         .follow_links(false)
 }
 
@@ -573,8 +602,17 @@ pub fn stream_scan(
     // run resolves, so a companion .mov is never in a batch and later gone (task #79).
     // The explicitly-opened target is exempt — it must appear even if it's a companion.
     let mut filter = CompanionFilter::new(target.clone());
+    // Only enter a disc by opening it. Never probe a library recursively or
+    // steal the selection from an explicit file or multi-root open.
+    let discover = roots.len() == 1 && target.is_none();
+    let mut feature = None;
+    let mut completion = ScanUpdate::Done;
     'outer: for r in &roots {
-        for entry in image_walker(r, recursive) {
+        let inside = discover
+            && r.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"));
+        let mut walk = folder_walker(r, recursive, discover && !inside).into_iter();
+        while let Some(entry) = walk.next() {
             if progress.is_cancelled() {
                 break 'outer;
             }
@@ -583,8 +621,52 @@ pub fn stream_scan(
             };
             let ft = entry.file_type();
             if ft.is_dir() {
-                // Publish the directory now being walked (relative to its root) for the chip.
                 progress.set_current(rel_display(entry.path(), r));
+                let candidate = if inside {
+                    entry.depth() == 0
+                } else {
+                    discover && disc_dir(&entry)
+                };
+                if candidate {
+                    use blaze_source::bluray::{main_feature, Unavailable};
+                    match main_feature(entry.path(), || progress.is_cancelled()) {
+                        Ok(movie) => feature = Some(Arc::new(movie)),
+                        Err(Unavailable::NotRecognized) => (),
+                        Err(Unavailable::Ambiguous) => {
+                            completion = ScanUpdate::DiscFallback(
+                                "No clear main feature. Open STREAM to browse clips.",
+                            )
+                        }
+                        Err(Unavailable::MultipleClips) => {
+                            completion = ScanUpdate::DiscFallback(
+                                "The movie spans multiple clips. Open STREAM to browse them.",
+                            )
+                        }
+                        Err(Unavailable::Unsupported) => {
+                            completion = ScanUpdate::DiscFallback(
+                                "Can't play this title as one movie. Open STREAM to browse clips.",
+                            )
+                        }
+                    }
+                    if progress.is_cancelled() {
+                        return;
+                    }
+                    if feature.is_some() {
+                        progress.incr_found();
+                        // Keep the disc internals reachable through the folder
+                        // tree without prefetching hundreds of menu clips.
+                        if !inside && recursive {
+                            walk.skip_current_dir();
+                        }
+                    }
+                } else if inside
+                    && feature.is_some()
+                    && recursive
+                    && entry.depth() == 1
+                    && (entry.file_name() == "STREAM" || entry.file_name() == "BACKUP")
+                {
+                    walk.skip_current_dir();
+                }
             } else if ft.is_file() && admits_library_file(entry.path(), show_archives) {
                 for p in filter.push(entry.into_path()) {
                     progress.incr_found();
@@ -594,12 +676,13 @@ pub fn stream_scan(
                     paths.push(p);
                 }
                 if !gated && paths.len() > sent_len && last_emit.elapsed() >= SCAN_BATCH_INTERVAL {
-                    let snap = build_resolved(
+                    let snap = build_folder(
                         paths.clone(),
                         &cursor,
                         root.clone(),
                         scan_root.clone(),
                         recursive,
+                        feature.clone(),
                     );
                     if tx.send((generation, ScanUpdate::Batch(snap))).is_err() {
                         return; // receiver dropped — superseded; stop and free our buffers
@@ -617,11 +700,11 @@ pub fn stream_scan(
         paths.push(p);
     }
     // Final batch: the un-emitted remainder, or the only batch for a fast folder.
-    if !paths.is_empty() && (paths.len() > sent_len || sent_len == 0) {
-        let snap = build_resolved(paths, &cursor, root, scan_root, recursive);
+    if (!paths.is_empty() || feature.is_some()) && (paths.len() > sent_len || sent_len == 0) {
+        let snap = build_folder(paths, &cursor, root, scan_root, recursive, feature);
         let _ = tx.send((generation, ScanUpdate::Batch(snap)));
     }
-    let _ = tx.send((generation, ScanUpdate::Done));
+    let _ = tx.send((generation, completion));
 }
 
 // ── Archive open + top-level playlist resolution (NS0 5.6 Step 2c) ──
@@ -1387,6 +1470,85 @@ mod stream_video_tests {
     use super::*;
     use std::sync::mpsc;
 
+    #[test]
+    fn bluray_is_first_only_for_an_explicit_disc_folder() {
+        use std::fs;
+        let parent = std::env::temp_dir().join(format!("blaze_scanbd_{}", std::process::id()));
+        let root = parent.join("disc");
+        let bd = root.join("BDMV");
+        let streams = bd.join("STREAM");
+        let clip = streams.join("00011.m2ts");
+        let cover = root.join("cover.jpg");
+        for dir in ["STREAM", "PLAYLIST", "CLIPINF"] {
+            fs::create_dir_all(bd.join(dir)).unwrap();
+        }
+        fs::write(bd.join("index.bdmv"), b"INDX0200").unwrap();
+        fs::write(&clip, [0u8; 192]).unwrap();
+        let mut list = [0u8; 102];
+        list[..8].copy_from_slice(b"MPLS0200");
+        list[11] = 40;
+        list[15] = 96;
+        list[43] = 52;
+        list[47] = 1;
+        list[51] = 44;
+        list[52..61].copy_from_slice(b"00011M2TS");
+        list[68..72].copy_from_slice(&(3600_u32 * 45000).to_be_bytes());
+        list[99] = 2;
+        fs::write(bd.join("PLAYLIST/00001.mpls"), list).unwrap();
+        let mut info = [0u8; 106];
+        info[..8].copy_from_slice(b"HDMV0200");
+        info[11] = 80;
+        info[59] = 1;
+        info[83] = 22;
+        info[85] = 1;
+        info[90] = 1;
+        info[98..106].copy_from_slice(&list[64..72]);
+        fs::write(bd.join("CLIPINF/00011.clpi"), info).unwrap();
+        let scan = |dir: &Path, recursive, cursor| {
+            let (tx, rx) = mpsc::channel();
+            stream_scan(
+                vec![dir.to_owned()],
+                recursive,
+                true,
+                cursor,
+                dir.to_owned(),
+                Some(dir.to_owned()),
+                1,
+                ScanProgress::new(),
+                tx,
+            );
+            rx.into_iter()
+                .filter_map(|(_, u)| match u {
+                    ScanUpdate::Batch(r) => Some(r),
+                    _ => None,
+                })
+                .last()
+                .unwrap()
+        };
+        for dir in [&root, &bd] {
+            let deck = scan(dir, false, open::Cursor::First);
+            assert_eq!(deck.source.len(), 1);
+            assert_eq!(deck.source.path(0), None);
+            assert_eq!(deck.source.media_path(0), Some(clip.as_path()));
+        }
+        fs::write(&cover, b"x").unwrap();
+        let deck = scan(&root, true, open::Cursor::First);
+        assert_eq!(deck.start, 0);
+        assert!(deck.source.feature(0).is_some());
+        assert_eq!(deck.source.path(1), Some(cover.as_path()));
+        let deck = scan(&root, false, open::Cursor::At(cover.clone()));
+        assert_eq!(deck.source.path(deck.start), Some(cover.as_path()));
+        let deck = scan(&streams, false, open::Cursor::First);
+        assert_eq!(deck.source.path(0), Some(clip.as_path()));
+        let deck = scan(&parent, true, open::Cursor::First);
+        assert!(deck.source.feature(0).is_none());
+        assert_eq!(deck.source.len(), 2);
+        fs::write(bd.join("PLAYLIST/00002.mpls"), b"bad").unwrap();
+        let deck = scan(&root, false, open::Cursor::First);
+        assert_eq!(deck.source.path(0), Some(cover.as_path()));
+        fs::remove_dir_all(parent).unwrap();
+    }
+
     /// End-to-end task #79 phase 1 scan behavior on a real tree: loose videos are listed,
     /// a Live-Photo companion .mov never appears in ANY batch (not published-then-removed
     /// — never published), batches only grow, and the streamed result equals the sync
@@ -1436,7 +1598,7 @@ mod stream_video_tests {
                     );
                     prev = paths;
                 }
-                ScanUpdate::Done => finished = true,
+                ScanUpdate::Done | ScanUpdate::DiscFallback(_) => finished = true,
             }
         }
         assert!(finished, "scan must complete");

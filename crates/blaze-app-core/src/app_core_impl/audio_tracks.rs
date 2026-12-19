@@ -47,7 +47,7 @@ impl AppCore {
     pub fn audio_menu_rows(&mut self) -> Vec<crate::tracks::PickerRow> {
         if self
             .displayed_item
-            .is_some_and(|i| self.source.path(i).is_none())
+            .is_some_and(|i| self.source.media_path(i).is_none())
         {
             return self.audio_picker_rows();
         }

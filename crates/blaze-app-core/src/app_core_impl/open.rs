@@ -286,7 +286,7 @@ impl AppCore {
     fn adjacent_folder_item(&self, dir: i32) -> Option<usize> {
         let n = self.source.len();
         let c = self.displayed_item.filter(|&c| c < n)?;
-        let folder = |i: usize| self.source.path(i).and_then(Path::parent);
+        let folder = |i: usize| self.item_folder(i);
         let cur = folder(c)?.to_path_buf();
         if dir > 0 {
             (c + 1..n).find(|&i| folder(i) != Some(cur.as_path()))
@@ -341,7 +341,7 @@ impl AppCore {
     fn deck_spans_multiple_folders(&self) -> bool {
         let mut first: Option<&Path> = None;
         for i in 0..self.source.len() {
-            if let Some(f) = self.source.path(i).and_then(Path::parent) {
+            if let Some(f) = self.item_folder(i) {
                 match first {
                     None => first = Some(f),
                     Some(f0) if f0 != f => return true,

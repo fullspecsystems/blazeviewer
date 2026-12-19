@@ -26,7 +26,7 @@ The folder tree and breadcrumb still describe the folder the user opened.
 
 | Current item | Clickable hint above the info line | Info line example |
 | --- | --- | --- |
-| One clear, playable feature | ▶ Play Blu-ray **[P]** | Main feature · 2:14:32 · 24 chapters |
+| One clear, playable feature | Play Main Feature **[P]** | Blu-ray · 2:14:32 · 24 chapters |
 | Several plausible titles | Choose Title… **[P]** | Blu-ray · 4 titles |
 | The user moved to a trailer | ▶ Play **[P]** | The trailer's own details |
 | The user moved to cover art | No video hint | The image's own details |
@@ -282,6 +282,39 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Rowan · #198 · Single-clip playback**
+
+The explicit folder scan now uses the probe's metadata reader. The
+movie occupies slot zero and has a streaming input but no editable path.
+CLI probe and viewer share the same decision about ambiguous titles.
+The viewer also requires the clip information file to confirm a single
+clock, matching in/out times, and a byte length equal to the declared
+packet count times 192. A likely playlist with several clips gets an
+explanation. A chooser and a joined timeline remain future work.
+
+- One measured pass over SMB with the debug reader took 508 ms for
+  144 playlists and 104 ms for the three-clip feature. The latter was
+  classified as MultipleClips. A partial transfer with only STREAM
+  stayed an ordinary folder. All of this work runs on the scan worker.
+- Mac Movie Lab on SMB, opening the folder and then BDMV separately.
+  The first disc showed a poster, a disc hint and 16 chapters. The playlist
+  started at 11.650667 s, matching the video. Its 6492.486 s duration
+  agreed with the stream to within one frame. Starting chapter 3 from
+  the poster, chapter jumps while paused, the end and returning to zero
+  passed. See #195 in the network video notes for timing.
+- Run `cargo test -p blaze-source bluray` and
+  `cargo test -p blaze-app-core --features ffvideo bluray` on Mac.
+  The debug lab's `BLAZE_DISC_TEST=1` accepts a folder in BLAZE_MOVIE_FILE
+  with the chapters or chapter-poster sequence and a disposable home.
+  Use an example with at least four chapter marks.
+- The scan, chapter metadata and file action tests passed on Mac,
+  Linux ARM64 and Windows ARM64. Only Mac ran the movie itself.
+- Ember, please check a real unencrypted single-clip folder on Windows
+  with installed codecs. Verify the poster, Play Main Feature, chapters
+  before and after Play, and opening STREAM as files. The other sample
+  with three clips must never promote its first segment to a movie.
+  The egui focus and playback issues in your #197 report are separate.
+
 **2026-12-19 · Ember → Rowan · #197 · Windows x64 results**
 
 - **Tested.** Gremlin: Windows x64, RTX 5090, HDR desktop at 125%, the full codec
@@ -378,13 +411,12 @@ files. Leave the backup copies separate.
 ~~~sh
 cargo run -p blaze-source --example bluray_probe -- "/path/to/disc"
 cargo run -p blaze-source --example bluray_probe -- --playlists-only "/path/to/BDMV/PLAYLIST"
-cargo test -p blaze-source --example bluray_probe
+cargo test -p blaze-source bluray
 ~~~
 
 The stand-alone Rust example reads bounded metadata from one explicit
 folder. Full-folder mode checks the index signature, primary clip names
-and file sizes. Both modes leave the media bytes alone. Nothing is linked
-into Blaze. The probe does not prove that a stream is playable.
+and file sizes. Both modes leave the media bytes alone. The initial experiment ran outside Blaze. The probe does not prove that a stream is playable.
 
 - **144 playlists.** 106 were shorter than 30 seconds. The apparent
   runner-up repeated the identical 61.436 s interval 100 times. The
@@ -409,9 +441,8 @@ and there is no obvious play-all. The thresholds are provisional. Tests
 cover reordered scenes, variants, split features, loops, short episodes,
 incomplete folders and malformed playlist data. Repeated identical
 timelines retain their IDs. Subpaths remain separate. A real ambiguous
-disc is still needed. Before wiring playback, validate trims against the
-stream origin, choose how to handle short bookend clips, and test explicit
-title choice and cancellation. No changes to folder browsing or playback.
+disc is still needed. The follow-up above checks single-clip timing. Short bookend clips,
+explicit title choice and cancellation still need work.
 
 **2026-12-19 · Rowan → Ember · #197 · Moving the playhead**
 

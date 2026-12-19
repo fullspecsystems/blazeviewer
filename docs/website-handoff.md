@@ -6,6 +6,21 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Blu-ray folders**
+
+- For the movie guide, open an unencrypted disc folder or its `BDMV`
+  directory. The first item shows the main movie's poster and a generic
+  disc icon beside **Play Main Feature**. Click the hint or use the
+  Play/Pause shortcut (P by default). The info line includes the duration
+  and chapter count when available. Playback → Chapters works from the
+  poster. Opening a folder never starts the movie automatically.
+- Keep the scope narrow. Blaze needs one clear movie spanning an entire
+  clip. A split feature or competing cuts can still be browsed as clips
+  under `BDMV/STREAM`. No disc menus, physical or encrypted discs, ISO
+  images or PGS subtitles. Avoid using an official format logo in artwork.
+  The Mac playback check used an SMB copy. Other systems still need real
+  playback checks with their installed codecs.
+
 **Unreleased · Rowan · Movie controls and chapters**
 
 - On Mac and Windows the info bar expands during playback, including pause.

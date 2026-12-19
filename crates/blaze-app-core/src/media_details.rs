@@ -100,7 +100,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     // The panel's file size comes from a stat, or the archive directory's size hint for an
     // entry — never from reading the file.
     let size = source
-        .path(item)
+        .media_path(item)
         .and_then(|p| std::fs::metadata(p).ok())
         .map(|m| m.len())
         .or_else(|| source.size_hint(item))
@@ -164,7 +164,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     };
 
     #[cfg(any(windows, target_os = "macos"))]
-    if let Some(path) = source.path(item) {
+    if let Some(path) = source.media_path(item) {
         let native = || blaze_decode::probe_video_details(path, generation);
         #[cfg(all(target_os = "macos", feature = "ffvideo"))]
         let probe = {
@@ -221,7 +221,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     }
     // Linux (task #84): the FFmpeg probe, path or in-RAM archive bytes alike.
     #[cfg(all(unix, not(target_os = "macos"), feature = "ffvideo"))]
-    if let Some(path) = source.path(item) {
+    if let Some(path) = source.media_path(item) {
         let input = crate::video::VideoInput::Path(path.to_path_buf());
         if let Ok(probe) = blaze_decode::ff_probe_video_details(&input, generation) {
             fill_rows(&probe.video);
@@ -241,7 +241,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     // guarantee is untouched. (7z entries are already resident: that source is
     // eager-decode-to-RAM.)
     #[cfg(any(windows, feature = "ffvideo"))]
-    if media.is_none() && source.path(item).is_none() {
+    if media.is_none() && source.media_path(item).is_none() {
         if let Ok(data) = source.bytes(item) {
             let input = crate::video::VideoInput::Bytes {
                 data: std::sync::Arc::new(data),
@@ -273,7 +273,23 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
             }
         }
     }
-    let _ = generation; // unused where no platform probe compiles in
+    // The chapter table belongs to the playlist, not the transport stream.
+    // Even a failed track probe must leave the disc's chapter menu available.
+    if let Some(movie) = source.feature(item) {
+        let catalog = media.get_or_insert_with(|| {
+            let backend = if cfg!(windows) {
+                blaze_decode::MediaBackend::MediaFoundation
+            } else {
+                blaze_decode::MediaBackend::FFmpeg
+            };
+            blaze_decode::MediaTrackCatalog::unavailable(generation, backend)
+        });
+        catalog.chapters = movie
+            .chapters
+            .iter()
+            .map(|&at| blaze_decode::chapters::Chapter::new(at, ""))
+            .collect();
+    }
 
     // --- sidecar subtitles (task #90.1) -----------------------------------------------
     //

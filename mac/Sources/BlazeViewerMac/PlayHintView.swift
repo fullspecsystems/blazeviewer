@@ -28,6 +28,7 @@ struct PlayHintView: View {
         case 1: return "livephoto"
         case 3: return "doc.on.doc"
         case 4: return "rotate.3d"
+        case 5: return "opticaldisc"
         default: return "play.fill"
         }
     }
@@ -36,6 +37,7 @@ struct PlayHintView: View {
         switch model.playHintKind {
         case 3: return "Open"
         case 4: return "Spin"
+        case 5: return "Play Main Feature"
         default: return "Play"
         }
     }
@@ -48,7 +50,8 @@ struct PlayHintView: View {
             Text(label)
                 .font(.callout)
                 .foregroundStyle(.primary)
-            Keycap(text: "P")
+            let key = model.shortcut("play_pause")
+            if !key.isEmpty { Keycap(text: key) }
         }
         // The leading icon is inset the same as the top/bottom (it leads with a symbol, not
         // text, so it doesn't need the info line's roomier text gutter).

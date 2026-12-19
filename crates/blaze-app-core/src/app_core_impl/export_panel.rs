@@ -94,6 +94,9 @@ impl AppCore {
 
     /// Why `item` can't be exported, if it can't — the panel says it, Export… refuses.
     pub(crate) fn export_blocked(&self, item: usize) -> Option<String> {
+        if self.source.feature(item).is_some() {
+            return Some("Open the individual clip to export frames".into());
+        }
         if self.displayed_item == Some(item) && self.locked_pdf_presented() {
             return Some(self.current_decode_error());
         }

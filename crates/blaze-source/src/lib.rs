@@ -52,6 +52,7 @@ use sevenz_rust2::{
 };
 use zip::ZipArchive;
 
+pub mod bluray;
 mod kind;
 mod rar;
 mod rar4;
@@ -125,8 +126,20 @@ pub trait ItemSource: Send + Sync {
     /// A display name for item `i` (a file name, or the archive-relative entry
     /// path) for the title bar and info panel. It also carries the extension that
     /// `blaze_decode::decode_named_bytes` routes the ambiguous formats (RAW/SVG/TGA)
-    /// on, so it must end in the real extension. Out-of-range `i` returns `""`.
+    /// on, so files must end in the real extension. Virtual disc features
+    /// are typed independently of their display label. Out-of-range `i` returns `""`.
     fn name(&self, i: usize) -> &str;
+
+    /// A disc's main movie is a virtual item. Never expose its backing file
+    /// to operations such as Delete, Quick Sort, or rename through path().
+    fn feature(&self, _i: usize) -> Option<&Arc<bluray::MainFeature>> {
+        None
+    }
+
+    /// Read-only streaming input for posters, playback and media metadata.
+    fn media_path(&self, i: usize) -> Option<&Path> {
+        self.path(i)
+    }
 
     /// The real filesystem path of item `i`, when one exists: `Some` for
     /// [`FsSource`] (the info panel reads `fs::metadata` from it), `None` for
@@ -225,6 +238,7 @@ pub trait ItemSource: Send + Sync {
 /// already-scanned, already-ordered image paths; `bytes` is a `std::fs::read`.
 pub struct FsSource {
     passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
+    feature: Option<Arc<bluray::MainFeature>>,
     paths: Vec<PathBuf>,
     names: Vec<String>,
     /// Byte size, resolved at construction for **archives only** — see
@@ -235,7 +249,16 @@ pub struct FsSource {
 impl FsSource {
     /// Wrap an already-scanned, already-ordered list of image paths.
     pub fn new(paths: Vec<PathBuf>) -> Self {
-        let names = paths.iter().map(|p| display_name(p)).collect();
+        Self::with_feature(paths, None)
+    }
+
+    /// When present, slot zero is the disc. Only ordinary items have paths.
+    pub fn with_feature(paths: Vec<PathBuf>, feature: Option<Arc<bluray::MainFeature>>) -> Self {
+        let mut names = Vec::with_capacity(paths.len() + usize::from(feature.is_some()));
+        if let Some(movie) = &feature {
+            names.push(movie.label());
+        }
+        names.extend(paths.iter().map(|p| display_name(p)));
         // Archives display their **file size** where a photo shows its dimensions (task
         // #104: a door has no pixels to describe), and the readout is built on the
         // frame path — so the stat has to happen here, not there.
@@ -256,6 +279,7 @@ impl FsSource {
             .collect();
         Self {
             passwords: Default::default(),
+            feature,
             paths,
             names,
             sizes,
@@ -273,7 +297,16 @@ impl ItemSource for FsSource {
         Some(&self.passwords)
     }
     fn len(&self) -> usize {
-        self.paths.len()
+        self.names.len()
+    }
+
+    fn feature(&self, i: usize) -> Option<&Arc<bluray::MainFeature>> {
+        self.feature.as_ref().filter(|_| i == 0)
+    }
+
+    fn media_path(&self, i: usize) -> Option<&Path> {
+        self.path(i)
+            .or_else(|| self.feature(i).map(|m| m.path.as_path()))
     }
 
     fn name(&self, i: usize) -> &str {
@@ -285,17 +318,22 @@ impl ItemSource for FsSource {
     /// `None` for a photo or a video: nothing displays their size from here, and
     /// stat-ing them all would make every scan pay for it.
     fn size_hint(&self, i: usize) -> Option<u64> {
-        self.sizes.get(i).copied().flatten()
+        self.sizes
+            .get(i.checked_sub(usize::from(self.feature.is_some()))?)
+            .copied()
+            .flatten()
     }
 
     fn path(&self, i: usize) -> Option<&Path> {
-        self.paths.get(i).map(PathBuf::as_path)
+        self.paths
+            .get(i.checked_sub(usize::from(self.feature.is_some()))?)
+            .map(PathBuf::as_path)
     }
 
     /// The file names in item `i`'s own directory. One `read_dir`; directories are
     /// skipped (a sidecar is a file).
     fn sibling_names(&self, i: usize) -> Vec<String> {
-        let Some(dir) = self.paths.get(i).and_then(|p| p.parent()) else {
+        let Some(dir) = self.path(i).and_then(Path::parent) else {
             return Vec::new();
         };
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -320,8 +358,7 @@ impl ItemSource for FsSource {
     /// here.
     fn sibling_bytes(&self, i: usize, name: &str) -> io::Result<Vec<u8>> {
         let dir = self
-            .paths
-            .get(i)
+            .path(i)
             .and_then(|p| p.parent())
             .ok_or_else(out_of_range)?;
         if Path::new(name).components().count() != 1 {
@@ -334,7 +371,7 @@ impl ItemSource for FsSource {
     }
 
     fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
-        let path = self.paths.get(i).ok_or_else(out_of_range)?;
+        let path = self.path(i).ok_or_else(out_of_range)?;
         std::fs::read(path)
     }
 
@@ -343,7 +380,7 @@ impl ItemSource for FsSource {
     /// 39 MB entry (#106.5).
     fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
         use io::Read;
-        let path = self.paths.get(i).ok_or_else(out_of_range)?;
+        let path = self.path(i).ok_or_else(out_of_range)?;
         let mut buf = Vec::new();
         std::fs::File::open(path)?
             .take(max as u64)

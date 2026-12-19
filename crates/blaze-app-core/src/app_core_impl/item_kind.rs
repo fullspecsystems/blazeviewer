@@ -31,7 +31,7 @@ impl AppCore {
     /// playing — the hint's job is done), `1` = Live Photo (the livephoto mark), `2` = another
     /// animation (play ▶), `4` = a 3D model ready to turn (360°, reads *Spin*; task #153). An
     /// archive door has **no pill** — its affordance is the door card (task #105), which is the
-    /// only thing on screen for it. `3` opens a PDF.
+    /// only thing on screen for it. `3` opens a PDF and `5` plays a disc feature.
     /// Stays consistent with `maybe_show_anim_hint` (which bumps `play_hint_seq`): a fresh motion
     /// item is a Live Photo (→1) or has an `animated` container (→2), and a model shows the pill
     /// until the user turns, zooms or spins it (→0 once the live view is up).
@@ -42,7 +42,9 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return 0;
         };
-        if self.pdf_openable(item) {
+        if self.source.feature(item).is_some() {
+            5 // Play Main Feature
+        } else if self.pdf_openable(item) {
             3
         } else if self.is_live_photo(item) {
             1
@@ -148,6 +150,63 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{test_core, FakeArchive};
+
+    #[test]
+    fn bluray_is_playable_but_never_a_file_operation_target() {
+        let mut core = test_core();
+        let root = PathBuf::from("disc");
+        let stream = root.join("BDMV/STREAM/00011.m2ts");
+        let cover = root.join("cover.jpg");
+        let feature = Arc::new(blaze_source::bluray::MainFeature {
+            path: stream.clone(),
+            duration: Duration::from_secs(3600),
+            chapters: vec![Duration::ZERO, Duration::from_secs(600)],
+        });
+        let src = Arc::new(FsSource::with_feature(vec![cover.clone()], Some(feature)));
+        core.rebuild_playlist(src, root.clone(), Some(root.clone()), false, 0);
+        core.mark_resolved(0);
+        core.native_tree = true;
+        assert_eq!(core.breadcrumb_path(), Some(root.clone()));
+        assert_eq!(core.source.path(0), None);
+        assert_eq!(core.source.media_path(0), Some(stream.as_path()));
+        assert!(core.source.bytes(0).is_err());
+        assert!(core.source.bytes_prefix(0, 32).is_err());
+        assert_eq!(core.play_hint_kind(), 5);
+        assert!(core
+            .help_panel()
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .any(|(label, _)| label.contains("main feature")));
+        core.copy_path();
+        assert!(
+            crate::app_core_impl::test_support::clipboard_text_effects(&core)
+                .iter()
+                .any(|(s, _)| s == "disc")
+        );
+        assert!(core.item_is_video(0));
+        assert!(core.video.is_none());
+        assert!(!core.can_export());
+        core.request_delete_confirm();
+        assert!(core.pending_confirm_delete.is_none());
+        core.settings.quick_sort[0].folder = Some(root.join("sorted"));
+        core.quick_sort_to_slot(0);
+        assert!(core.quick_sort_queue.is_none());
+        let details = crate::media_details::probe_job(core.source.as_ref(), 0, 123);
+        let marks = details.media.unwrap().chapters;
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[1].start, Duration::from_secs(600));
+        core.mark_resolved(1);
+        assert_eq!(core.play_hint_kind(), 0);
+        assert_eq!(core.source.path(1), Some(cover.as_path()));
+        core.pending_delete = Some((core.now, 1));
+        core.flush_pending_delete();
+        assert_eq!(core.source.len(), 1);
+        assert_eq!(core.source.media_path(0), Some(stream.as_path()));
+        core.reinsert_after_restore(1, &cover);
+        assert_eq!(core.source.path(1), Some(cover.as_path()));
+        assert_eq!(core.source.path(0), None);
+    }
 
     /// pool-decoded poster lands at the launch epoch, MUST become resident AND be
     /// presented — exactly as a photo does. Reproduces the launch state

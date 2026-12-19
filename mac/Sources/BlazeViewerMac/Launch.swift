@@ -101,7 +101,9 @@ enum Launch {
         // An explicit playlist avoids folder scans, neighbor prefetch and
         // remembering a folder. Keep the media path out of the process argv.
         guard let file = ProcessInfo.processInfo.environment["BLAZE_MOVIE_FILE"] else { exit(64) }
-        for arg in ["--windowed", "--mute", "--scale", "fit", file, file] {
+        // Disc tests exercise a normal folder open in an isolated test home.
+        let disc = ProcessInfo.processInfo.environment["BLAZE_DISC_TEST"] == "1"
+        for arg in ["--windowed", "--mute", "--scale", "fit"] + (disc ? ["--info", file] : [file, file]) {
             vec.push(value: RustString(arg))
         }
         #endif

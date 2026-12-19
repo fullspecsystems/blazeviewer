@@ -307,7 +307,7 @@ fn still(
 
 /// The item as a video input: its path, or an archive entry's bytes.
 fn video_input(source: &dyn ItemSource, item: usize) -> Result<VideoInput, DecodeError> {
-    match source.path(item) {
+    match source.media_path(item) {
         Some(p) => Ok(VideoInput::Path(p.to_path_buf())),
         None => {
             let data = source

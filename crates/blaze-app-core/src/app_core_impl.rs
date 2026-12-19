@@ -1050,9 +1050,10 @@ impl AppCore {
             .filter_map(|i| r.source.path(i).map(Path::to_path_buf))
             .filter(|p| !self.deleted.contains(p))
             .collect();
-        let start = r.start.min(paths.len().saturating_sub(1));
+        let source = Arc::new(FsSource::with_feature(paths, r.source.feature(0).cloned()));
+        let start = r.start.min(source.len().saturating_sub(1));
         crate::scan::Resolved {
-            source: Arc::new(FsSource::new(paths)),
+            source,
             root: r.root,
             scan_root: r.scan_root,
             recursive: r.recursive,

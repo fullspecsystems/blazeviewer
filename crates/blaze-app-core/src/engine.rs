@@ -595,7 +595,7 @@ pub fn select_item(
 ) -> Result<blaze_decode::PosterSelection, DecodeError> {
     #[cfg(windows)]
     {
-        let input = match source.path(item) {
+        let input = match source.media_path(item) {
             Some(p) => blaze_decode::VideoInput::Path(p.to_path_buf()),
             // An archive entry: the container bytes are fetched into RAM for the
             // walk and dropped with the job (playback re-fetches its own Arc).
@@ -745,7 +745,7 @@ pub fn decode_item_cancellable(
                 return Ok(img);
             }
             #[cfg(any(windows, target_os = "macos"))]
-            if let Some(path) = source.path(item) {
+            if let Some(path) = source.media_path(item) {
                 match blaze_decode::decode_video_poster(path, fit, cancel) {
                     Ok(img) => return Ok(img),
                     Err(e) => {
@@ -773,7 +773,7 @@ pub fn decode_item_cancellable(
             // AVAssetImageGenerator round-trip below would never produce a poster —
             // FFmpeg posters it in-process from the entry's bytes (task #84 §8).
             #[cfg(all(target_os = "macos", feature = "ffvideo"))]
-            if source.path(item).is_none() && !container.macos_native() {
+            if source.media_path(item).is_none() && !container.macos_native() {
                 match source.bytes(item) {
                     Ok(data) => {
                         let input = blaze_decode::VideoInput::Bytes {
@@ -795,7 +795,7 @@ pub fn decode_item_cancellable(
             // alike (one in-process reader; the thumbs strip gets these for free).
             #[cfg(all(unix, not(target_os = "macos"), feature = "ffvideo"))]
             {
-                let input = match source.path(item) {
+                let input = match source.media_path(item) {
                     Some(p) => Some(blaze_decode::VideoInput::Path(p.to_path_buf())),
                     None => match source.bytes(item) {
                         Ok(data) => Some(blaze_decode::VideoInput::Bytes {
@@ -823,7 +823,7 @@ pub fn decode_item_cancellable(
             // decode worker drops after the poster (playback re-fetches and holds one
             // Arc for its session).
             #[cfg(windows)]
-            if source.path(item).is_none() {
+            if source.media_path(item).is_none() {
                 match source.bytes(item) {
                     Ok(data) => {
                         let input = blaze_decode::VideoInput::Bytes {
@@ -847,7 +847,7 @@ pub fn decode_item_cancellable(
             // preview→full upgrade — so mark this placeholder a *preview* to make that upgrade
             // land in place (`drain_results`). See .taskmaster/plans/macos-archive-video-posters.md.
             #[cfg(target_os = "macos")]
-            if source.path(item).is_none() {
+            if source.media_path(item).is_none() {
                 let mut ph = video_placeholder(container);
                 ph.is_preview = true;
                 return Ok(ph);

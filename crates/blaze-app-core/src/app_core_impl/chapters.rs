@@ -64,7 +64,7 @@ impl AppCore {
         }
         self.poster_probe = None;
         // Check again after the dwell. A deck rebuild can reuse an index.
-        if self.item_is_video(item) && self.source.path(item).is_some() {
+        if self.item_is_video(item) && self.source.media_path(item).is_some() {
             self.ensure_exif_cached(item);
         }
         None

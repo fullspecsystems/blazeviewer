@@ -107,9 +107,11 @@ impl AppCore {
         let mut paths: Vec<PathBuf> = (0..self.source.len())
             .filter_map(|i| self.source.path(i).map(Path::to_path_buf))
             .collect();
-        let at = index.min(paths.len());
-        paths.insert(at, path.to_path_buf());
-        let src: Arc<dyn ItemSource> = Arc::new(FsSource::new(paths));
+        let feature = self.source.feature(0).cloned();
+        let first = usize::from(feature.is_some());
+        let at = index.clamp(first, paths.len() + first);
+        paths.insert(at - first, path.to_path_buf());
+        let src: Arc<dyn ItemSource> = Arc::new(FsSource::with_feature(paths, feature));
         let root = self.root.clone();
         let scan_root = self.scan_root.clone();
         let recursive = self.recursive;

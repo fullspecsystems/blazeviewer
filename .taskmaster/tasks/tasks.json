@@ -1839,14 +1839,14 @@
       {
         "id": 198,
         "title": "Identify the main feature when opening a Blu-ray folder",
-        "description": "For an explicitly opened unencrypted Blu-ray folder, show a poster and Play Blu-ray hint. Offer a title choice for ambiguous cuts, episodes or decoy playlists.",
+        "description": "For an explicitly opened unencrypted Blu-ray folder, show a poster and Play Main Feature hint. Offer a title choice for ambiguous cuts, episodes or decoy playlists.",
         "status": "in-progress",
         "priority": "low",
         "dependencies": [],
-        "details": "2026-12-19: The standalone bluray_probe example and libbluray selected the same two likely features. One spans three clips. Review the detection gate and validate stream origins and trims before wiring playback. Keep the folder and sibling files accessible. Only offer playback for complete, supported titles. Review multi-clip playback separately. Never execute disc code or ship BD-J support. Preserve distinct clip orders and trims. Choose Title… must have no default when the movie is unclear, even if the library recommends a title. See .taskmaster/docs/bluray-plan.md.",
+        "details": "One clear movie on a whole clip now plays from a virtual first item. The Mac playback check passed with 16 chapters over SMB. Next verify real playback on Windows and Linux. Investigate a shared timeline for split features separately. Keep ordered edits distinct. Choose Title… must have no default for ambiguous discs, even if a library recommends a title. No disc code or BD-J. See .taskmaster/docs/bluray-plan.md.",
         "testStrategy": "Use single-clip films, episode discs, duplicate playlists, split features and damaged folders. Verify direct file opens, cancellation, safe virtual-item actions, no extra ordinary folder scans, and no silent partial playback. Simulate same-length playlists with different scene orders and a slightly longer decoy. Require explicit choice and no automatic picks.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T20:15:37.000Z"
+        "updatedAt": "2026-12-19T20:43:55.840Z"
       },
       {
         "id": 199,

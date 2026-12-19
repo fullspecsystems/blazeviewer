@@ -181,14 +181,24 @@ impl AppCore {
                 ],
             ),
             section(
-                "Animation",
+                "Playback",
                 vec![
-                    row("Play / pause", sc(Action::PlayPause)),
+                    row(
+                        if self
+                            .displayed_item
+                            .is_some_and(|i| self.source.feature(i).is_some())
+                        {
+                            "Play / pause main feature"
+                        } else {
+                            "Play / pause"
+                        },
+                        sc(Action::PlayPause),
+                    ),
                     row(
                         "Previous / next frame",
                         two(Action::FramePrev, Action::FrameNext),
                     ),
-                    row("Mute Live Photo audio", sc(Action::MuteLiveAudio)),
+                    row("Mute video and Live Photo audio", sc(Action::MuteLiveAudio)),
                     row("Subtitles on/off", sc(Action::ToggleSubtitles)),
                     row("Next subtitle track", sc(Action::SubtitleCycle)),
                 ],
@@ -615,9 +625,7 @@ impl AppCore {
     /// directory of its own (a flat, non-recursive scan). `None` for a source without a real
     /// path on disk (an archive entry).
     fn info_folder_name(&self) -> Option<String> {
-        let item = self.displayed_item?;
-        let path = self.source.path(item)?;
-        path.parent()?
+        self.current_folder_abs()?
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
     }

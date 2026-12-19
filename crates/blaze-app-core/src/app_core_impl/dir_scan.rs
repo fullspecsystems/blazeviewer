@@ -290,7 +290,7 @@ impl AppCore {
                         return ScanPoll::dialog(ScanDialogRequest::Close);
                     }
                 }
-                Ok((g, ScanUpdate::Done)) => {
+                Ok((g, update @ (ScanUpdate::Done | ScanUpdate::DiscFallback(_)))) => {
                     if g != wire_gen {
                         continue;
                     }
@@ -303,6 +303,10 @@ impl AppCore {
                     self.bg.finish(id);
                     let never_bootstrapped = !self.scan_bootstrapped;
                     self.handle(contract::CoreEvent::ScanDone);
+                    if let ScanUpdate::DiscFallback(message) = update {
+                        self.show_toast(message);
+                        return ScanPoll::dialog(ScanDialogRequest::Close);
+                    }
                     return ScanPoll {
                         dialog: ScanDialogRequest::Close,
                         found_no_photos: never_bootstrapped.then_some(scanned),
@@ -687,6 +691,24 @@ mod tests {
             core.poll_dir_scan().dialog,
             ScanDialogRequest::None,
             "a photo is on screen; a progress dialog would be an interruption"
+        );
+    }
+
+    #[test]
+    fn bluray_fallback_replaces_empty_folder_notice_and_respects_scan_generation() {
+        let (mut core, tx) = armed_scan_core();
+        core.native_toast = true;
+        tx.send((99, crate::scan::ScanUpdate::DiscFallback("stale")))
+            .unwrap();
+        tx.send((1, crate::scan::ScanUpdate::DiscFallback("Split feature")))
+            .unwrap();
+        let poll = core.poll_dir_scan();
+        assert_eq!(poll.dialog, ScanDialogRequest::Close);
+        assert_eq!(poll.found_no_photos, None);
+        assert!(core.dir_scan.is_none());
+        assert_eq!(
+            core.toast_native.as_ref().map(|t| t.message.as_str()),
+            Some("Split feature")
         );
     }
 

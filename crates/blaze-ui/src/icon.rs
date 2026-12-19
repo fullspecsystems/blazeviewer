@@ -68,6 +68,8 @@ pub enum Icon {
     LivePhoto,
     /// Animated-image mark (GIF/APNG/… in the info readout) — a film strip.
     Film,
+    /// The main movie in a disc folder.
+    MainFeature,
     /// An archive: the glyph on the **door card**'s Open button (task #105) and, on macOS,
     /// SF `doc.zipper`. Names the *meaning*, not the format — one glyph covers every archive
     /// kind, since the card names the format in text.
@@ -194,6 +196,7 @@ fn svg(icon: Icon, family: Family) -> &'static str {
         Icon::Images => glyph!("images"),
         Icon::LivePhoto => glyph!("livephoto"),
         Icon::Film => glyph!("film"),
+        Icon::MainFeature => glyph!("compact-disc"),
         Icon::Archive => glyph!("file-zipper"),
         Icon::Sliders => glyph!("sliders"),
         Icon::Brush => glyph!("brush"),
@@ -476,6 +479,7 @@ mod tests {
             Icon::MessageQuestion,
             Icon::LivePhoto,
             Icon::Film,
+            Icon::MainFeature,
             Icon::Sliders,
             Icon::Brush,
             Icon::Keyboard,

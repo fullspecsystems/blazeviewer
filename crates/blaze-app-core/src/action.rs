@@ -533,7 +533,7 @@ impl Action {
             Action::SlideshowToggle => "Slideshow",
             Action::SlideshowFaster => "Slideshow faster",
             Action::SlideshowSlower => "Slideshow slower",
-            Action::PlayPause => "Play/pause animation",
+            Action::PlayPause => "Play/pause video or animation",
             Action::FrameNext => "Next frame",
             Action::FramePrev => "Previous frame",
             Action::ChapterPrev => "Previous Chapter",

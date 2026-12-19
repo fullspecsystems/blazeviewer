@@ -40,6 +40,9 @@ impl AppCore {
         // the entry itself does.
         let entry = self.archive_pdf_entry().map(|(_, entry)| entry);
         let path = self.source.path(item).or_else(|| {
+            if self.source.feature(item).is_some() {
+                return Some(self.root.as_path());
+            }
             self.source.page(item)?;
             entry.is_none().then(|| self.source.container())?
         });

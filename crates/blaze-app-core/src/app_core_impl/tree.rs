@@ -141,7 +141,7 @@ impl AppCore {
         // opened root; clicking a row re-scopes to its prefix (the root row =
         // back to everything).
         if let Some(item) = self.displayed_item {
-            if self.source.path(item).is_none() {
+            if self.source.media_path(item).is_none() {
                 let full = self
                     .archive_scope
                     .as_ref()
@@ -165,11 +165,7 @@ impl AppCore {
         // A disk deck, anchored at the opened root (never above it — the up row is
         // the one deliberate exit); an empty deck browses from the root itself.
         let disk_dir: Option<PathBuf> = match self.displayed_item {
-            Some(item) => self
-                .source
-                .path(item)
-                .and_then(Path::parent)
-                .map(Path::to_path_buf),
+            Some(_) => self.current_folder_abs(),
             None => {
                 (!self.root.as_os_str().is_empty() && self.root.is_dir()).then(|| self.root.clone())
             }
@@ -326,7 +322,14 @@ impl AppCore {
     /// deck (`source.path` is `None` for an archive entry). Gates the Finder tree.
     pub fn current_folder_abs(&self) -> Option<PathBuf> {
         let item = self.displayed_item?;
-        self.source.path(item)?.parent().map(Path::to_path_buf)
+        self.item_folder(item).map(Path::to_path_buf)
+    }
+
+    pub(super) fn item_folder(&self, item: usize) -> Option<&Path> {
+        if self.source.feature(item).is_some() {
+            return Some(&self.root);
+        }
+        self.source.path(item)?.parent()
     }
 
     /// End the thumbnail path bar at the PDF itself, leaving its parent clickable.

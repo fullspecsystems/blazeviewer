@@ -9,6 +9,11 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- Open a Blu-ray folder or its `BDMV` directory and press **P** to play
+  the main feature. Blaze shows a poster and chapter marks when there’s
+  one clear movie on a single complete clip. Open `BDMV/STREAM` to browse
+  individual clips. This works with unencrypted folder copies.
+
 - Jump to a chapter from **Playback → Chapters** on Mac and Windows.
   You can choose where to start while the movie poster is still on screen.
   Hover over the timeline to see the chapter title and time centered above

@@ -99,9 +99,8 @@ impl AppCore {
             Some((archive, entry)) => (Some(archive), entry),
             None => (self.source.container(), name),
         };
-        let location = match (self.source.path(item), container) {
-            (Some(p), _) => p
-                .parent()
+        let location = match (self.item_folder(item), container) {
+            (Some(p), _) => Some(p)
                 .filter(|d| !d.as_os_str().is_empty())
                 .map(|d| d.display().to_string()),
             (None, Some(zip)) => {
