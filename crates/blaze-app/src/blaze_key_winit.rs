@@ -15,6 +15,12 @@ use winit::keyboard::KeyCode;
 
 use crate::blaze_key::BlazeKey;
 
+/// Only handle a media key the desktop delivered to this window. Holding
+/// it must not repeatedly pause and resume playback.
+pub fn media_toggle(code: KeyCode, repeat: bool) -> bool {
+    code == KeyCode::MediaPlayPause && !repeat
+}
+
 /// Translate a winit physical `KeyCode` into a [`BlazeKey`], or `None` if Blaze Viewer
 /// doesn't model that key (modifiers and any key outside the bindable set).
 pub fn from_winit(code: KeyCode) -> Option<BlazeKey> {
@@ -117,6 +123,14 @@ pub fn from_winit(code: KeyCode) -> Option<BlazeKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_play_pause_is_a_single_press_not_a_general_play_shortcut() {
+        assert!(media_toggle(KeyCode::MediaPlayPause, false));
+        assert!(!media_toggle(KeyCode::MediaPlayPause, true));
+        assert!(!media_toggle(KeyCode::KeyP, false));
+        assert_eq!(from_winit(KeyCode::MediaPlayPause), None);
+    }
 
     #[test]
     fn maps_representative_keys() {

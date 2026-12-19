@@ -312,12 +312,20 @@ impl AppCore {
             .and_then(ActiveVideoBackend::as_session_mut)
     }
 
-    /// `P` on a video item (task #79 phase 4): toggle the streaming session —
-    /// pause/resume while it runs, start (or restart after end/failure) otherwise.
-    /// On macOS (the `Native` backend) the session-op arms are inert — pause/
-    /// resume/replay of a live native player are wired with input parity (79.9
-    /// phase 3) via the `PauseVideo`/`ResumeVideo`/`SeekVideoFraction` commands;
-    /// the "start fresh" default still opens playback through `start_video_session`.
+    /// Target for a media key, or zero. Unlike the on-screen replay button, system
+    /// controls should release a finished clip. Keep the ID stable through seeks so
+    /// the shell can reject a delayed command after navigating to a different video.
+    pub fn media_session_id(&self) -> u64 {
+        use crate::video::VideoSessionState::*;
+        self.video
+            .as_ref()
+            .filter(|v| {
+                Some(v.item()) == self.displayed_item
+                    && matches!(v.state(), Opening | Buffering | Playing | Paused | Seeking)
+            })
+            .map_or(0, |v| v.session_id().0)
+    }
+
     /// Whether a **space** press should pause/resume the current video instead of
     /// navigating (task #94, the arrows-become-seek precedent): true while the
     /// displayed item has a live, non-terminal playback — begun (`Opening`/
@@ -327,13 +335,15 @@ impl AppCore {
     /// `nav_press` (the keyboard) consults this; the menu's "Next image" always
     /// navigates.
     pub fn space_toggles_video(&self) -> bool {
-        use crate::video::VideoSessionState::*;
-        self.video.as_ref().is_some_and(|v| {
-            Some(v.item()) == self.displayed_item
-                && matches!(v.state(), Opening | Buffering | Playing | Paused | Seeking)
-        })
+        self.media_session_id() != 0
     }
 
+    /// `P` on a video item (task #79 phase 4): toggle the streaming session —
+    /// pause/resume while it runs, start (or restart after end/failure) otherwise.
+    /// On macOS (the `Native` backend) the session-op arms are inert — pause/
+    /// resume/replay of a live native player are wired with input parity (79.9
+    /// phase 3) via the `PauseVideo`/`ResumeVideo`/`SeekVideoFraction` commands;
+    /// the "start fresh" default still opens playback through `start_video_session`.
     pub fn video_play_pause(&mut self, item: usize) {
         use crate::video::VideoSessionState::*;
         let existing = self.video.as_ref().map(|v| (v.item(), v.state()));
@@ -1670,6 +1680,33 @@ mod tests {
     use crate::app_core_impl::test_support::{
         core_with_a_native_video, seed_details, test_core, track,
     };
+
+    #[test]
+    fn media_controls_follow_only_the_current_live_session() {
+        use crate::video::VideoSessionState::*;
+        let mut core = core_with_a_native_video();
+        assert_eq!(core.media_session_id(), 7);
+        core.displayed_item = Some(1);
+        assert_eq!(core.media_session_id(), 0);
+        core.displayed_item = Some(0);
+        for (state, expected) in [
+            (Paused, 7),
+            (Seeking, 7),
+            (Buffering, 7),
+            (Playing, 7),
+            (Ended, 0),
+            (Failed, 0),
+            (Stopped, 0),
+        ] {
+            let Some(ActiveVideoBackend::Native(p)) = core.video.as_mut() else {
+                unreachable!()
+            };
+            p.on_state_changed(blaze_decode::VideoSessionId(7), state);
+            assert_eq!(core.media_session_id(), expected, "{state:?}");
+        }
+        core.video = None;
+        assert_eq!(core.media_session_id(), 0);
+    }
 
     /// **Regression.** Subtitles gated on `video_session_active()`, which is false for the
     /// Native backend. When the macOS sample-buffer route became the default for MKV/WebM,

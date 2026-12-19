@@ -9,6 +9,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- Use your keyboard’s **Play/Pause** key during video playback. On Mac it works
+  in the background while Blaze is the active player in Now Playing. On Windows
+  and Linux it works when the desktop sends the key to the focused Blaze window.
 - **View PDFs in the Linux AppImage.** Press `P` on a multi-page PDF to browse pages
   and thumbnails, even inside archives. Saved form fields are visible on the page.
   Drag over text and press Ctrl+C to copy it, or press `T` to see the page’s text.

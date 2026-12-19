@@ -1387,6 +1387,10 @@ impl AppCoreHandle {
         self.core.video_showing()
     }
 
+    fn media_session_id(&self) -> u64 {
+        self.core.media_session_id()
+    }
+
     /// The session's playhead / duration in seconds (`0` = none/unknown) and
     /// whether it's actively playing — the SwiftUI scrubber's raw inputs, read
     /// each pump while a session is active (~display rate; cheap).
@@ -5293,6 +5297,7 @@ mod ffi {
         // enable check. video_session_active() is false for MKV/WebM and would disable the
         // flyout for exactly the files that carry subtitle tracks.
         fn video_showing(&self) -> bool;
+        fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
         fn video_session_duration_secs(&self) -> f64;
         fn video_session_playing(&self) -> bool;

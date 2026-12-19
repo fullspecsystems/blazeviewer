@@ -6,6 +6,20 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Rowan · Keyboard Play/Pause**
+
+- Playback and shortcuts guides can mention the hardware Play/Pause key. Start
+  the video normally with `P`. The key pauses or resumes a running video. It
+  won't start a poster, animation, PDF or slideshow. Space and `P` are unchanged.
+- On Mac, Blaze stays available while paused and in the background if macOS
+  still has it selected in Now Playing. Leaving the video or reaching the end
+  releases the controls. For the Privacy Guide, Blaze shares the playback state
+  and video media type with Now Playing. It supplies no filename, path, artwork
+  or playhead position.
+- Windows and Linux respond only if the desktop delivers the key to the focused
+  Blaze window. Some systems reserve it for a system player. Don't promise
+  background playback control on those platforms.
+
 **0.8.1 · Rowan · Copy, Quick Sort, Describe, thumbnails and playback**
 
 - **Copy Image** carries a sanitized RGB profile for supported still photos on Mac

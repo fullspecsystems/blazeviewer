@@ -101,6 +101,12 @@ final class CoreModel {
     /// Whether the displayed item plays through the core's `VideoSession` (the FFmpeg
     /// route) — edge-tracked in `pump()` to reset the scrubber on a fresh session.
     @ObservationIgnored private var sessionVideoActive = false
+    @ObservationIgnored private lazy var mediaPlayback = MediaPlaybackControls { [weak self] id, command in
+        guard let self, command.shouldToggle(
+            session: id, current: core.media_session_id(), playing: core.video_session_playing()
+        ) else { return }
+        toggleVideoPlay()
+    }
     /// True while the user is actively dragging the info-line scrubber. A drag captures the
     /// pointer, so canvas hover moves stop and the reveal flash would decay mid-drag — the
     /// pump keeps the controls up while this is set (not `@Published`; only `pump()` reads it).
@@ -315,6 +321,7 @@ final class CoreModel {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.mediaPlayback.update(session: 0, playing: false)
                 guard let report = self?.core.metrics_report().toString(), !report.isEmpty
                 else { return }
                 try? FileHandle.standardOutput.write(contentsOf: Data("\n\(report)".utf8))
@@ -2360,9 +2367,14 @@ final class CoreModel {
         // `info_line_visible()` folds both in). An in-flight scrubber drag also pins it
         // up: the drag captures the pointer, so the hover flash would decay out from
         // under the user's own knob (see `videoScrubbing`).
-        let controls =
-            (infoVis || videoScrubbing || videoPickerOpen)
-            && (nativeVideo != nil || sampleBufferVideo != nil || sessionVideo)
+        let hasVideo = nativeVideo != nil || sampleBufferVideo != nil || sessionVideo
+        let controls = (infoVis || videoScrubbing || videoPickerOpen) && hasVideo
+        // Remote controls outlive the info bar. Use the proxy's current transport
+        // state on native playback, even between AVPlayer's scrubber updates.
+        mediaPlayback.update(
+            session: hasVideo ? core.media_session_id() : 0,
+            playing: sessionVideo ? videoPlaying : (hasVideo && core.video_session_playing())
+        )
         if controls != videoControlsVisible {
             withAnimation(Layout.chromeFade) { videoControlsVisible = controls }
         }

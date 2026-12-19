@@ -4479,6 +4479,12 @@ impl ApplicationHandler for App {
                             self.dialog = None;
                         }
                         // Anything else: swallow. A modal dialog never drives the viewer.
+                    } else if blaze_key_winit::media_toggle(code, repeat) {
+                        // Don't let the multi-purpose P action open a poster, a PDF
+                        // or an animation when there's no video to pause or resume.
+                        if self.core.media_session_id() != 0 {
+                            self.core.dispatch_action(Action::PlayPause);
+                        }
                     } else if let Some(key) = blaze_key_winit::from_winit(code) {
                         // Translate to a shell-neutral `CoreEvent` and let the core resolve +
                         // route it (`handle`: repeat-gate + ⌘-no-fall-through, then one-shot →
