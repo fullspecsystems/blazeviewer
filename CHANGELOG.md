@@ -48,6 +48,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Dragging through a long movie could leave the picture frozen until you
+  stopped moving. Blaze now shows nearby frames during slow seeks and
+  refines the picture at your chosen time.
 - The Play/Pause button stays on Pause while you scrub a playing video
   and on Play while you scrub a paused video.
 - On Mac, opening a file from Finder or `open -a` could launch Blaze

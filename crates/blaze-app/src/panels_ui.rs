@@ -186,7 +186,10 @@ pub enum PanelAction {
     PlayPause,
     /// The info line's playback bar was clicked/dragged (task #79 follow-up):
     /// seek the active video to this fraction of its duration.
-    SeekVideo(f32),
+    SeekVideo {
+        fraction: f32,
+        dragging: bool,
+    },
     /// Pin the transient playback row while hovering or dragging its scrubber.
     VideoControlsHeld(bool),
     /// The playback row's play/pause button — toggle the video (same as `P`).
@@ -1437,13 +1440,23 @@ fn info_line(
                             // Re-seek only on real movement (≥ 1 px), so holding
                             // still doesn't flood the producer with reseeks.
                             let sent = egui::Id::new("blaze_video_bar_sent");
-                            let last: Option<f32> = ui.data(|d| d.get_temp(sent));
-                            if last.is_none_or(|l| (l - frac).abs() * bar.width() >= 1.0)
-                                || resp.clicked()
+                            let last: Option<(f32, f64)> = ui.data(|d| d.get_temp(sent));
+                            let now = ui.input(|i| i.time);
+                            let dragging = resp.dragged() && !resp.drag_stopped();
+                            // As on Mac, let the decoder work for 60 ms between
+                            // drag targets. Never throttle a click or release.
+                            if resp.clicked()
                                 || resp.drag_stopped()
+                                || last.is_none_or(|(f, t)| {
+                                    (f - frac).abs() * bar.width() >= 1.0
+                                        && (!dragging || now - t >= 0.06)
+                                })
                             {
-                                ui.data_mut(|d| d.insert_temp(sent, frac));
-                                actions.push(PanelAction::SeekVideo(frac));
+                                ui.data_mut(|d| d.insert_temp(sent, (frac, now)));
+                                actions.push(PanelAction::SeekVideo {
+                                    fraction: frac,
+                                    dragging,
+                                });
                             }
                         }
                     }
@@ -5296,6 +5309,63 @@ mod tests {
                 });
             });
         }
+    }
+
+    #[test]
+    fn scrub_preview_only_during_motion_and_release_is_never_throttled() {
+        let width = 900.;
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 500.));
+        let mut line = info("film.mkv", InfoLineAlign::Center);
+        line.progress = Some(InfoProgress {
+            session: 7,
+            level: 70,
+            multiple: true,
+            subtitles: true,
+            picker: None,
+            chapters: Some(ChapterBar::sample()),
+            elapsed: "0:42".into(),
+            total: Some("9:01".into()),
+            fraction: 0.1,
+            show_pause: false,
+            playing: false,
+            held: None,
+        });
+        // The Area's first pass measures the invisible content. Paint the
+        // visible frame whose hit regions egui will use for the press.
+        run_info(&ctx, screen, &line);
+        run_info(&ctx, screen, &line);
+        let bar = info_rect(&ctx);
+        let pointer = |time, dx, pressed: Option<bool>| {
+            let pos = egui::pos2(bar.center().x + dx, bar.bottom() - INFO_INSET - 8.);
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                });
+            }
+            let mut actions = vec![];
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| info_line(ctx, &Palette::new(true), 255, &line, &mut actions),
+            );
+            actions.into_iter().find_map(|a| match a {
+                PanelAction::SeekVideo { dragging, .. } => Some(dragging),
+                _ => None,
+            })
+        };
+        assert_eq!(pointer(1., 0., Some(true)), Some(false));
+        assert_eq!(pointer(1.07, 50., None), Some(true));
+        assert_eq!(pointer(1.08, 80., None), None);
+        assert_eq!(pointer(1.09, 90., Some(false)), Some(false));
     }
 
     #[test]

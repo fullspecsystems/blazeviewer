@@ -3826,7 +3826,7 @@ final class CoreModel {
     /// through the core's fractional seek (task #84 §8 — the same `video_seek_fraction`
     /// the winit shell's playback bar uses). The play/pause button routes through the
     /// core action so it matches `P`.
-    func seekVideoFraction(_ fraction: Double) {
+    func seekVideoFraction(_ fraction: Double, dragging: Bool = false) {
         if let nv = nativeVideo {
             nv.seek(toFraction: fraction)  // AVPlayer owns its clock; no pin (plan §H3)
         } else if let sbv = sampleBufferVideo {
@@ -3836,7 +3836,7 @@ final class CoreModel {
             videoFraction = fraction
             sbv.seek(toFraction: fraction)
         } else if sessionVideoActive {
-            core.video_seek_fraction(Float(fraction))
+            core.video_seek_fraction(Float(fraction), dragging)
             kick()
             drainEffects()
         }

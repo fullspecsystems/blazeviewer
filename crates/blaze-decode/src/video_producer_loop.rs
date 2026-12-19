@@ -148,12 +148,67 @@ pub(crate) trait VideoProducerBackend {
 /// dropped (channel disconnect), or the backend fails. `backend` is dropped on the way
 /// out, which is where mandatory teardown runs (`impl Drop`).
 pub(crate) fn run<B: VideoProducerBackend>(
+    backend: B,
+    opened: Opened,
+    session_id: VideoSessionId,
+    generation: SeekGeneration,
+    events: Sender<VideoProducerEvent>,
+    msgs: Receiver<VideoProducerMsg>,
+) {
+    // Give accurate seeks a head start. A fast local clip usually lands in
+    // this time, avoiding a flash of an earlier picture on every movement.
+    run_with_preview_delay(
+        backend,
+        opened,
+        session_id,
+        generation,
+        events,
+        msgs,
+        Duration::from_millis(25),
+    );
+}
+
+/// Consume the whole burst of credits and keep only its latest seek.
+/// When idle, wait for work on the same channel that carries Stop.
+/// Returns false on stop/disconnect.
+fn drain_commands(
+    msgs: &Receiver<VideoProducerMsg>,
+    credits: &mut usize,
+    pending: &mut Option<VideoProducerMsg>,
+    wait: bool,
+) -> bool {
+    loop {
+        let msg = if wait && *credits == 0 && pending.is_none() {
+            match msgs.recv() {
+                Ok(m) => m,
+                Err(_) => return false,
+            }
+        } else {
+            match msgs.try_recv() {
+                Ok(m) => m,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                Err(_) => return false,
+            }
+        };
+        match msg {
+            VideoProducerMsg::Stop => return false,
+            VideoProducerMsg::Credit => *credits += 1,
+            seek @ VideoProducerMsg::SeekTo { .. } => {
+                *pending = Some(seek);
+                *credits = 0;
+            }
+        }
+    }
+}
+
+fn run_with_preview_delay<B: VideoProducerBackend>(
     mut backend: B,
     opened: Opened,
     session_id: VideoSessionId,
     generation: SeekGeneration,
     events: Sender<VideoProducerEvent>,
     msgs: Receiver<VideoProducerMsg>,
+    preview_delay: Duration,
 ) {
     let fail = |error: String| {
         let _ = events.send(VideoProducerEvent::Failed { session_id, error });
@@ -174,37 +229,23 @@ pub(crate) fn run<B: VideoProducerBackend>(
     // by channel order.
     let mut gen = generation;
     let mut credits: usize = 0;
-    let mut pending: Option<(Duration, SeekGeneration)> = None;
+    let mut pending = None;
 
     'outer: loop {
         // 1. Absorb messages; block only when there is nothing to do.
-        loop {
-            let msg = if credits == 0 && pending.is_none() {
-                match msgs.recv() {
-                    Ok(m) => m,
-                    Err(_) => break 'outer,
-                }
-            } else {
-                match msgs.try_recv() {
-                    Ok(m) => m,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(_) => break 'outer,
-                }
-            };
-            match msg {
-                VideoProducerMsg::Stop => break 'outer,
-                VideoProducerMsg::Credit => credits += 1,
-                VideoProducerMsg::SeekTo { target, generation } => {
-                    pending = Some((target, generation));
-                    credits = 0;
-                }
-            }
+        if !drain_commands(&msgs, &mut credits, &mut pending, true) {
+            break;
         }
 
         // 2. Land a pending seek: keyframe ≤ target (or a short forward hop), decode
         // forward to the first frame ≥ it. A newer SeekTo supersedes every stage; a
         // superseded landing never publishes a frame.
-        if let Some((target, g)) = pending.take() {
+        if let Some(VideoProducerMsg::SeekTo {
+            target,
+            generation: g,
+            preview_window,
+        }) = pending.take()
+        {
             gen = g;
             // A seek supersedes any negotiation-primed first frame — never flash it.
             backend.invalidate_primed();
@@ -222,22 +263,20 @@ pub(crate) fn run<B: VideoProducerBackend>(
             let demux = seek_t0.elapsed();
             let mut runup = 0u32; // frames decoded then discarded en route to target
             let mut landed: Option<(i64, Vec<u8>)> = None;
+            // A drag can spend one credit on an early frame while the
+            // exact seek continues. Skip short hops from the old position.
+            let mut preview_from = (!forward && !preview_window.is_zero())
+                .then(|| backend.target_units(target.saturating_sub(preview_window)));
             loop {
-                // Watch for supersede/stop between decodes (latest-value).
-                match msgs.try_recv() {
-                    Ok(VideoProducerMsg::Stop) => break 'outer,
-                    Ok(VideoProducerMsg::Credit) => credits += 1,
-                    Ok(VideoProducerMsg::SeekTo { target, generation }) => {
-                        pending = Some((target, generation));
-                        credits = 0;
-                        break;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                    Err(_) => break 'outer,
+                // Drain the credit burst. Reading one per frame could hide
+                // a newer seek behind up to a full queue of old credits.
+                let wait = runup == 0 && preview_from.is_some();
+                if !drain_commands(&msgs, &mut credits, &mut pending, wait) {
+                    break 'outer;
                 }
-                // Decode WITHOUT converting: run-up frames are discarded, so we never
-                // pay their readback + downscale + tone-map (the seek stall). Only the
-                // landing frame is converted.
+                if pending.is_some() {
+                    continue 'outer;
+                }
                 match backend.decode_raw() {
                     Ok(Some((ts, raw))) => {
                         if ts >= target_units {
@@ -252,7 +291,24 @@ pub(crate) fn run<B: VideoProducerBackend>(
                             landed = Some((ts, pixels));
                             break;
                         }
-                        // Keyframe→target run-up: drop the raw frame (no convert).
+                        // Far outside one pointer step? Keep this seek precise.
+                        // Otherwise use the frame reached when the budget expires.
+                        if preview_from.is_some_and(|first| ts < first) {
+                            preview_from = None;
+                        }
+                        if preview_from.is_some() && seek_t0.elapsed() >= preview_delay {
+                            preview_from = None;
+                            // Best effort only. An unusable preview must not
+                            // prevent the ordinary accurate seek from landing.
+                            if let Ok(pixels) = backend.convert(raw) {
+                                let frame = backend.make_frame(session_id, gen, ts, pixels);
+                                if events.send(VideoProducerEvent::Preview(frame)).is_err() {
+                                    break 'outer;
+                                }
+                                credits -= 1;
+                            }
+                        }
+                        // All other run-up frames skip conversion and readback.
                         runup += 1;
                     }
                     Ok(None) => {
@@ -274,15 +330,8 @@ pub(crate) fn run<B: VideoProducerBackend>(
                 // The landing frame consumes a credit like any other (the session
                 // granted fresh ones right behind the SeekTo). Block for one if needed
                 // — Stop/SeekTo still interrupt.
-                while credits == 0 && pending.is_none() {
-                    match msgs.recv() {
-                        Ok(VideoProducerMsg::Credit) => credits += 1,
-                        Ok(VideoProducerMsg::SeekTo { target, generation }) => {
-                            pending = Some((target, generation));
-                            credits = 0;
-                        }
-                        Ok(VideoProducerMsg::Stop) | Err(_) => break 'outer,
-                    }
+                if !drain_commands(&msgs, &mut credits, &mut pending, true) {
+                    break 'outer;
                 }
                 if pending.is_some() {
                     continue 'outer; // superseded before publish — never flash it
@@ -605,6 +654,10 @@ mod tests {
 
     /// Spawn the shared loop on a thread with a `MockBackend` built from `mock`.
     fn spawn(mock: MockBackendSpec) -> Harness {
+        spawn_with_delay(mock, None)
+    }
+
+    fn spawn_with_delay(mock: MockBackendSpec, delay: Option<Duration>) -> Harness {
         let (tx, msg_rx) = channel();
         let (ev_tx, rx) = channel();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -630,7 +683,19 @@ mod tests {
             frame_bytes: 16,
         };
         let handle = std::thread::spawn(move || {
-            run(backend, opened, SID, SeekGeneration::FIRST, ev_tx, msg_rx);
+            if let Some(delay) = delay {
+                run_with_preview_delay(
+                    backend,
+                    opened,
+                    SID,
+                    SeekGeneration::FIRST,
+                    ev_tx,
+                    msg_rx,
+                    delay,
+                );
+            } else {
+                run(backend, opened, SID, SeekGeneration::FIRST, ev_tx, msg_rx);
+            }
         });
         Harness {
             tx,
@@ -689,8 +754,85 @@ mod tests {
     fn credit() -> VideoProducerMsg {
         VideoProducerMsg::Credit
     }
+    #[test]
+    fn scrub_preview_spends_one_credit_and_still_lands_precisely() {
+        let h = spawn_with_delay(
+            MockBackendSpec::clip(&[0])
+                .frames(every_100ms(10))
+                .forward_budget(0),
+            Some(Duration::ZERO),
+        );
+        h.expect_opened();
+        h.send(VideoProducerMsg::SeekTo {
+            target: Duration::from_millis(750),
+            generation: SeekGeneration(2),
+            preview_window: Duration::from_secs(1),
+        });
+        h.send(credit());
+        let VideoProducerEvent::Preview(p) = h.recv() else {
+            panic!("missing scrub preview")
+        };
+        assert_eq!(p.seek_generation, SeekGeneration(2));
+        assert_eq!(p.pts, Duration::ZERO);
+        h.send(credit());
+        let f = h.recv_frame();
+        assert_eq!(f.seek_generation, p.seek_generation);
+        assert_eq!(f.pts, Duration::from_millis(800));
+    }
+
+    #[test]
+    fn scrub_preview_skips_fast_landings() {
+        let h = spawn_with_delay(
+            MockBackendSpec::clip(&[0])
+                .frames(every_100ms(10))
+                .forward_budget(0),
+            Some(Duration::MAX),
+        );
+        h.expect_opened();
+        h.send(VideoProducerMsg::SeekTo {
+            target: Duration::from_millis(750),
+            generation: SeekGeneration(2),
+            preview_window: Duration::from_secs(1),
+        });
+        h.send(credit());
+        assert_eq!(h.recv_frame().pts, Duration::from_millis(800));
+    }
+
+    #[test]
+    fn scrub_preview_skips_a_distant_keyframe_on_a_fine_drag() {
+        let h = spawn_with_delay(
+            MockBackendSpec::clip(&[0])
+                .frames(every_100ms(10))
+                .forward_budget(0),
+            Some(Duration::ZERO),
+        );
+        h.expect_opened();
+        h.send(VideoProducerMsg::SeekTo {
+            target: Duration::from_millis(750),
+            generation: SeekGeneration(2),
+            preview_window: Duration::from_millis(200),
+        });
+        h.send(credit());
+        assert_eq!(h.recv_frame().pts, Duration::from_millis(800));
+    }
+
+    #[test]
+    fn scrub_preview_new_seek_interrupts_runup_even_behind_credits() {
+        let mut messages = vec![(1, credit()); 12];
+        messages.extend([(1, seek(100, 2)), (1, credit())]);
+        let h = spawn(
+            MockBackendSpec::clip(&[0])
+                .frames(every_100ms(10))
+                .inject(messages),
+        );
+        h.expect_opened();
+        h.send(seek(750, 1));
+        assert_eq!(h.recv_frame().seek_generation, SeekGeneration(2));
+    }
+
     fn seek(ms: u64, g: u64) -> VideoProducerMsg {
         VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(ms),
             generation: SeekGeneration(g),
         }

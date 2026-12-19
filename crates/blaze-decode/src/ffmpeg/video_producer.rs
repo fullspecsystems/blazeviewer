@@ -938,6 +938,7 @@ mod tests {
 
         let g1 = SeekGeneration(1);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(500),
             generation: g1,
         })
@@ -962,11 +963,13 @@ mod tests {
         let g2 = SeekGeneration(2);
         let g3 = SeekGeneration(3);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(100),
             generation: g2,
         })
         .unwrap();
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(700),
             generation: g3,
         })
@@ -1002,6 +1005,7 @@ mod tests {
         }
         let g1 = SeekGeneration(1);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::ZERO,
             generation: g1,
         })
@@ -1350,6 +1354,7 @@ mod tests {
         }
         let g1 = SeekGeneration(1);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(500),
             generation: g1,
         })
@@ -1397,6 +1402,7 @@ mod tests {
             let _ = msgs.send(VideoProducerMsg::Credit);
             match events.recv_timeout(Duration::from_secs(30)) {
                 Ok(VideoProducerEvent::Frame(_)) | Ok(VideoProducerEvent::Opened { .. }) => {}
+                Ok(VideoProducerEvent::Preview(_)) => panic!("preview outside a drag"),
                 Ok(VideoProducerEvent::EndOfStream { .. })
                 | Ok(VideoProducerEvent::Failed { .. })
                 | Err(_) => done = true,

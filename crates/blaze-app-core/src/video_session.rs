@@ -378,6 +378,7 @@ impl VideoSession {
         }
         self.drain_events(&mut update);
         if self.state.is_terminal() {
+            update.present = None;
             return update;
         }
 
@@ -536,6 +537,15 @@ impl VideoSession {
         self.seek_to(target, now, None)
     }
 
+    /// While dragging, tolerate at most one pointer step of error, capped
+    /// at ten seconds. A fine adjustment must not jump back a whole GOP.
+    pub(crate) fn scrub_to(&mut self, target: Duration, now: Instant) -> Option<Duration> {
+        let window = target
+            .abs_diff(self.desired_position(now))
+            .min(Duration::from_secs(10));
+        self.seek_with_preview(target, now, None, window)
+    }
+
     /// Replay from the top (P on an ended clip): a seek to 0 that resumes.
     pub fn replay(&mut self, now: Instant) -> Option<Duration> {
         self.seek_to(Duration::ZERO, now, Some(true))
@@ -553,6 +563,16 @@ impl VideoSession {
         target: Duration,
         now: Instant,
         resume: Option<bool>,
+    ) -> Option<Duration> {
+        self.seek_with_preview(target, now, resume, Duration::ZERO)
+    }
+
+    fn seek_with_preview(
+        &mut self,
+        target: Duration,
+        now: Instant,
+        resume: Option<bool>,
+        preview_window: Duration,
     ) -> Option<Duration> {
         use VideoSessionState::*;
         if matches!(self.state, Opening | Failed | Stopped) {
@@ -594,6 +614,7 @@ impl VideoSession {
         let _ = self.to_producer.send(VideoProducerMsg::SeekTo {
             target,
             generation: self.generation,
+            preview_window,
         });
         if self.state != VideoSessionState::Seeking {
             self.state = VideoSessionState::Seeking;
@@ -913,6 +934,17 @@ impl VideoSession {
                         if frame_bytes > 0 {
                             self.frame_bytes = frame_bytes;
                         }
+                    }
+                }
+                Ok(VideoProducerEvent::Preview(frame)) => {
+                    if frame.session_id != self.id || frame.seek_generation != self.generation {
+                        continue;
+                    }
+                    self.credits_out = self.credits_out.saturating_sub(1);
+                    // Bypass the playback queue entirely. A precise landing
+                    // in this same poll will replace the preview before draw.
+                    if self.state == VideoSessionState::Seeking && frame.is_well_formed() {
+                        update.present = Some(frame);
                     }
                 }
                 Ok(VideoProducerEvent::Frame(frame)) => {
@@ -1892,6 +1924,85 @@ mod tests {
         assert!(s.poll(t0 + Duration::from_millis(34)).present.is_some());
     }
 
+    #[test]
+    fn scrub_preview_is_visual_only_until_the_target_lands() {
+        for playing in [false, true] {
+            let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+            let now = Instant::now();
+            opened(&io, 60_000);
+            for pts in [0, 33] {
+                io.events
+                    .send(VideoProducerEvent::Frame(frame(pts)))
+                    .unwrap();
+            }
+            s.poll(now);
+            if !playing {
+                s.pause(now);
+            }
+            let target = Duration::from_secs(20);
+            s.scrub_to(target, now).unwrap();
+            let mut preview = frame(15_000);
+            preview.seek_generation = SeekGeneration(1);
+            io.events
+                .send(VideoProducerEvent::Preview(preview))
+                .unwrap();
+            let u = s.poll(now);
+            assert_eq!(u.present.unwrap().pts, Duration::from_secs(15));
+            assert!(u.seek_landed.is_none());
+            assert_eq!(s.state(), VideoSessionState::Seeking);
+            assert_eq!(s.desired_position(now), target);
+            assert_eq!(s.play_intent(), playing);
+            assert_eq!(s.current_pts, Some(Duration::ZERO));
+            for pts in [20_000, 20_033] {
+                let mut landed = frame(pts);
+                landed.seek_generation = SeekGeneration(1);
+                io.events.send(VideoProducerEvent::Frame(landed)).unwrap();
+            }
+            let u = s.poll(now);
+            assert_eq!(u.present.unwrap().pts, target);
+            assert_eq!(u.seek_landed, Some(target));
+            assert_eq!(s.play_intent(), playing);
+        }
+    }
+
+    #[test]
+    fn scrub_preview_rejects_stale_and_malformed_pixels_and_prioritizes_landing() {
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let now = Instant::now();
+        opened(&io, 60_000);
+        s.poll(now);
+        s.scrub_to(Duration::from_secs(10), now).unwrap();
+        s.scrub_to(Duration::from_secs(30), now).unwrap();
+        for (session, generation, valid) in [
+            (SID, 1, true),
+            (VideoSessionId(99), 2, true),
+            (SID, 2, false),
+        ] {
+            let mut f = frame(7000);
+            f.session_id = session;
+            f.seek_generation = SeekGeneration(generation);
+            if !valid {
+                f.pixels.clear();
+            }
+            io.events.send(VideoProducerEvent::Preview(f)).unwrap();
+            assert!(s.poll(now).present.is_none());
+        }
+        for pts in [28_000, 30_000, 30_033] {
+            let mut f = frame(pts);
+            f.seek_generation = SeekGeneration(2);
+            io.events
+                .send(if pts < 30_000 {
+                    VideoProducerEvent::Preview(f)
+                } else {
+                    VideoProducerEvent::Frame(f)
+                })
+                .unwrap();
+        }
+        let u = s.poll(now);
+        assert_eq!(u.present.unwrap().pts, Duration::from_secs(30));
+        assert_eq!(u.seek_landed, Some(Duration::from_secs(30)));
+    }
+
     /// Phase 6: a seek while playing flushes, bumps the generation (stale frames
     /// can never present), lands on the new-generation frame, and resumes.
     #[test]
@@ -1921,7 +2032,12 @@ mod tests {
         let mut fresh = 0;
         while let Ok(m) = io.msgs.try_recv() {
             match m {
-                VideoProducerMsg::SeekTo { target, generation } => {
+                VideoProducerMsg::SeekTo {
+                    target,
+                    generation,
+                    preview_window,
+                } => {
+                    assert!(preview_window.is_zero());
                     assert_eq!(target, Duration::from_secs(10));
                     assert_eq!(generation, SeekGeneration(1));
                     saw_seek = true;

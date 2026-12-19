@@ -204,7 +204,7 @@ impl AppCore {
                 position,
             });
         } else {
-            self.seek_session_to(position);
+            self.seek_session_to(position, false);
         }
     }
 }

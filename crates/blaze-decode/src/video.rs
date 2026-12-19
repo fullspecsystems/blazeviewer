@@ -372,6 +372,9 @@ pub enum VideoProducerEvent {
         frame_bytes: u64,
     },
     Frame(VideoFrame),
+    /// A drag-only picture on the way to the target. Spends one credit
+    /// but never starts playback or moves the audio clock.
+    Preview(VideoFrame),
     EndOfStream {
         session_id: VideoSessionId,
         seek_generation: SeekGeneration,
@@ -402,6 +405,9 @@ pub enum VideoProducerMsg {
     SeekTo {
         target: Duration,
         generation: SeekGeneration,
+        /// Permit an early picture this far before the target while dragging.
+        /// Zero for normal seeks. The final landing is always precise.
+        preview_window: Duration,
     },
     /// Tear down now. Channel disconnection means the same thing.
     Stop,

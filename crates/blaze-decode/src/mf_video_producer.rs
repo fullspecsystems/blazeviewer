@@ -1078,6 +1078,7 @@ mod tests {
         // past the cap), backward (recreate). Each diag line names which path ran.
         let seek = |ms: u64, g: u64| {
             msgs.send(VideoProducerMsg::SeekTo {
+                preview_window: Duration::ZERO,
                 target: Duration::from_millis(ms),
                 generation: SeekGeneration(g),
             })
@@ -1184,6 +1185,7 @@ mod tests {
         // Seek to 0.5 s (fixture is ~1 s @ 30 fps).
         let g1 = SeekGeneration(1);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(500),
             generation: g1,
         })
@@ -1208,11 +1210,13 @@ mod tests {
         let g2 = SeekGeneration(2);
         let g3 = SeekGeneration(3);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(100),
             generation: g2,
         })
         .unwrap();
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(700),
             generation: g3,
         })
@@ -1250,6 +1254,7 @@ mod tests {
         // Replay: seek to 0 on the parked producer.
         let g1 = SeekGeneration(1);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::ZERO,
             generation: g1,
         })
@@ -1598,6 +1603,7 @@ mod tests {
         // …then a seek, which exercises the fresh-reader reopen from the bytes.
         let g1 = SeekGeneration(1);
         msgs.send(VideoProducerMsg::SeekTo {
+            preview_window: Duration::ZERO,
             target: Duration::from_millis(500),
             generation: g1,
         })

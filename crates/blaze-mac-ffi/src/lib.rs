@@ -1499,8 +1499,8 @@ impl AppCoreHandle {
 
     /// Absolute scrubber seek to `frac` of the duration — the Session twin of the
     /// native player's `seek(toFraction:)`; no-op on the Native backend.
-    fn video_seek_fraction(&mut self, frac: f32) {
-        self.core.video_seek_fraction(frac);
+    fn video_seek_fraction(&mut self, frac: f32, dragging: bool) {
+        self.core.video_seek_fraction(frac, dragging);
     }
 
     // ── Session-video audio (task #84 §7, plan §7/1E): the FFmpeg audio decoder
@@ -5424,7 +5424,7 @@ mod ffi {
         fn video_session_duration_secs(&self) -> f64;
         fn video_shows_pause(&self) -> bool;
         fn video_session_playing(&self) -> bool;
-        fn video_seek_fraction(&mut self, frac: f32);
+        fn video_seek_fraction(&mut self, frac: f32, dragging: bool);
         // Session-video audio (task #84 §7, plan §7/1E): the FFmpeg decoder is
         // owned OFF the main actor behind a usize pointer — the host opens it via
         // open_stashed_session_audio() (input stashed Rust-side by StartVideoAudio)

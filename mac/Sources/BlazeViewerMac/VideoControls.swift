@@ -347,7 +347,7 @@ struct VideoScrubber: View {
                             if now.timeIntervalSince(lastSeek) >= seekInterval {
                                 lastSeek = now
                                 lastSeekedFraction = f
-                                model.seekVideoFraction(f)
+                                model.seekVideoFraction(f, dragging: true)
                             }
                         }
                     }

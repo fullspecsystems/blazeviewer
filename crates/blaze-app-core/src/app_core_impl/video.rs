@@ -951,7 +951,8 @@ impl AppCore {
     /// Absolute seek from the playback bar (a click/drag on the info line's bar,
     /// task #79 follow-up): `frac` of the clip's duration. Same seek semantics as
     /// the keyboard — playing resumes at the target, paused shows it and stays.
-    pub fn video_seek_fraction(&mut self, frac: f32) {
+    /// Only pointer movement may show an approximate picture on the way.
+    pub fn video_seek_fraction(&mut self, frac: f32, dragging: bool) {
         let Some(v) = self.session_ref() else {
             return; // macOS drives seeks through the native player (79.9 phase 3)
         };
@@ -959,13 +960,18 @@ impl AppCore {
             return; // no duration → no bar to click
         };
         let target = Duration::from_secs_f64(d.as_secs_f64() * f64::from(frac.clamp(0.0, 1.0)));
-        self.seek_session_to(target);
+        self.seek_session_to(target, dragging);
     }
 
-    pub(super) fn seek_session_to(&mut self, target: Duration) {
+    pub(super) fn seek_session_to(&mut self, target: Duration, dragging: bool) {
         let now = self.now;
         let Some(v) = self.session_mut() else { return };
-        if v.session.seek_to(target, now, None).is_none() {
+        let seek = if dragging {
+            v.session.scrub_to(target, now)
+        } else {
+            v.session.seek_to(target, now, None)
+        };
+        if seek.is_none() {
             return;
         }
         // 1D: drag spam coalesces exactly like held keys — commit on settle.
@@ -2485,7 +2491,7 @@ mod tests {
         seed_details(&mut core, 0, Some(catalog), Some(false));
         let id = core.video_controls_session_id();
         // The scrubber reaches the end. The producer has no more frames.
-        core.video_seek_fraction(1.);
+        core.video_seek_fraction(1., false);
         io.events
             .send(VideoProducerEvent::EndOfStream {
                 session_id: VideoSessionId(id),
@@ -3502,7 +3508,7 @@ mod tests {
             }
             assert_eq!(core.motion_playing(), playing);
             for fraction in [0.2, 0.8, 0.4] {
-                core.video_seek_fraction(fraction);
+                core.video_seek_fraction(fraction, true);
                 core.poll_video();
                 assert_eq!(
                     core.video.as_ref().unwrap().state(),

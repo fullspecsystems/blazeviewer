@@ -129,7 +129,8 @@ extension CoreModel {
                 }
                 scrubbingChanged(true)
                 for i in 0..<24 {
-                    seekVideoFraction(Double(i < 12 ? i + 2 : 25 - i) / 16)
+                    seekVideoFraction(Double(i < 12 ? i + 2 : 25 - i) / 16,
+                                      dragging: i > 0 && i < 23)
                     sample()
                     for _ in 0..<7 {
                         await wait(0.009)

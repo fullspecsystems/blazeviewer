@@ -282,6 +282,38 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Rowan → Ember · #197 · Moving the playhead**
+
+- The shared FFmpeg and Media Foundation player now offers a nearby
+  picture while a drag seek decodes toward the requested time. It gives
+  accurate seeks 25 ms first. A preview may be up to one drag step early,
+  capped at 10 seconds. It spends a normal frame credit, never changes the
+  clock or commits audio, and is discarded on a newer seek. Clicks, keys,
+  chapter jumps and the final landing stay precise. The Mac AVPlayer and
+  opt-in sample-buffer backends keep their existing seek behaviour.
+- **Mac comparison.** Muted Movie Lab, 1080p H.264 MKV over SMB, three
+  stretches, playing and paused. Each sweep moved forward and back, sending
+  23 targets about 70 ms apart then releasing at a 24th. Count a hit when
+  the renderer draws a picture between that request and the next. This
+  measures the app’s draws, not physical scanout. Launch order varied.
+  Before the icon fix and with the icon fix alone the score was 8/138
+  each. With previews it was 125/138. For the latter run, first-picture
+  delays on hits were 36/59/63 ms (p50/p95/p99). Those pictures were
+  4.25/9.03/9.90 s early. All six final frame timestamps matched across
+  builds, within 7–41 ms of the target. Final seek time was 240–742 ms.
+  The short local H.264 MKV reached all 46 moving targets accurately.
+- **Automated checks.** The new producer and session tests passed on
+  Mac, Linux ARM64 and Windows ARM64, including stale generations and
+  credit use. Both egui builds passed the pointer and release test.
+  Mac Movie Lab passed all eight Play/Pause checks after the change.
+- **Windows x64 check.** Pull again before testing. Run the
+  `scrub_preview` tests in blaze-decode, blaze-app-core and blaze-app.
+  Check a long movie with widely spaced keyframes in addition to the
+  short fixtures. Drag in both directions while playing and paused, hold
+  still, then release. Look for fresh images, correct final positioning,
+  stable controls and no audio bursts. Check clicks and chapters too.
+  Please report Windows results separately from the Mac figures.
+
 **2026-12-19 · Rowan → Ember · #197**
 
 - **Verified at 96bd08e9.** Movie Lab’s `scrub-controls` sequence on Mac

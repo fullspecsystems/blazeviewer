@@ -2319,7 +2319,9 @@ impl App {
             }
             A::PlayHintHover(hovered) => self.play_hint_hovered = hovered,
             // The playback bar was clicked/dragged — seek the video to that fraction.
-            A::SeekVideo(frac) => self.core.video_seek_fraction(frac),
+            A::SeekVideo { fraction, dragging } => {
+                self.core.video_seek_fraction(fraction, dragging)
+            }
             A::VideoControlsHeld(held) => {
                 self.core.set_video_controls_held(held);
                 // The overlay runs after the core chose its wake. On release a
