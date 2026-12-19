@@ -145,7 +145,8 @@ impl AppCore {
         // A description of a different frame is stale: drop it so the panel shows the
         // describing state, not the old frame's text.
         self.descriptions.remove(&item);
-        let describer = match self.describer_from_settings() {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let describer = match self.describer_from_settings(&cancel) {
             Ok(describer) => describer,
             Err(why) => {
                 self.descriptions.insert(item, Err(why));
@@ -160,6 +161,7 @@ impl AppCore {
         // Bake the in-RAM rotation override: the model should see the pixels upright.
         let rot = self.capture_rotation(item, &frame);
         let (tx, rx) = std::sync::mpsc::channel();
+        let worker_cancel = cancel.clone();
         std::thread::spawn(move || {
             let _ = tx.send(crate::describe::describe_job(
                 source.as_ref(),
@@ -168,6 +170,7 @@ impl AppCore {
                 rot,
                 &prompt,
                 describer.as_ref(),
+                &worker_cancel,
             ));
         });
         self.describe_scan = Some(crate::describe::DescribeScan {
@@ -175,13 +178,14 @@ impl AppCore {
             item,
             frame: key,
             copy_when_done: false,
+            cancel,
             rx,
         });
     }
 
     /// Pick up a finished describe (called each tick). A result from before a playlist
-    /// rebuild is dropped (indices reassigned); a result for an item merely navigated away
-    /// from still caches (item-keyed, so a revisit is instant).
+    /// rebuild is dropped. Cache completed results, but disconnect a still-running request
+    /// after navigation unless the user explicitly asked to copy its answer.
     pub fn poll_describe_scan(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let outcome = {
@@ -190,6 +194,11 @@ impl AppCore {
             };
             match s.rx.try_recv() {
                 Ok(result) => Some((s.gen, s.item, s.frame, s.copy_when_done, result)),
+                Err(TryRecvError::Empty)
+                    if !s.copy_when_done && self.displayed_item != Some(s.item) =>
+                {
+                    None
+                }
                 Err(TryRecvError::Empty) => return, // still describing
                 Err(TryRecvError::Disconnected) => None, // worker died
             }
@@ -280,7 +289,10 @@ impl AppCore {
     ///
     /// `Err` is the one-line message the panel shows instead (no backend, or why Apple's
     /// model can't be used right now).
-    fn describer_from_settings(&self) -> Result<Box<dyn crate::describe::Describer>, String> {
+    fn describer_from_settings(
+        &self,
+        cancel: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Box<dyn crate::describe::Describer>, String> {
         use crate::describe::{Describer, LocalEndpoint, OnHost};
         use crate::settings::DescribeBackend;
         const NO_BACKEND: &str = "No description backend is set up (Settings ▸ AI Descriptions).";
@@ -293,11 +305,13 @@ impl AppCore {
         let endpoint = || -> Option<Box<dyn Describer>> {
             let url = self.settings.describe_endpoint.trim();
             (!url.is_empty()).then(|| -> Box<dyn Describer> {
-                Box::new(LocalEndpoint::new(
+                let mut backend = LocalEndpoint::new(
                     url.to_string(),
                     self.settings.describe_model.clone(),
                     self.settings.describe_max_tokens,
-                ))
+                );
+                backend.cancel = cancel.clone();
+                Box::new(backend)
             })
         };
         let host = self.host_describer.as_ref();
@@ -414,6 +428,7 @@ mod tests {
         tx.send(r).unwrap();
         core.describe_scan = Some(crate::describe::DescribeScan {
             gen: core.describe_gen,
+            cancel: Default::default(),
             item,
             frame: Default::default(),
             copy_when_done: false,
@@ -559,7 +574,7 @@ mod tests {
     /// Run whichever describer the policy picked on an empty image.
     fn describe_with_policy(core: &AppCore) -> Result<Result<String, DescribeError>, String> {
         let image = crate::describe::PreparedImage { jpeg: Vec::new() };
-        core.describer_from_settings()
+        core.describer_from_settings(&Default::default())
             .map(|d| d.describe(&image, "Describe it."))
     }
 
@@ -703,6 +718,84 @@ mod tests {
         core.dispatch_action(Action::DescribeImage);
         assert_eq!(core.panels.inspector, Some(InspectorTab::Describe));
         assert!(core.descriptions.contains_key(&0), "the describe ran");
+    }
+
+    // Start a real request, read it in full, then leave the worker awaiting the model.
+    // Only the checked-in test JPEG ever goes to this loopback socket.
+    fn stalled_describe() -> (AppCore, std::net::TcpStream) {
+        use std::io::{BufRead, BufReader, Read};
+        use std::time::{Duration, Instant};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut core = test_core();
+        core.source = Arc::new(blaze_source::FsSource::new(vec![std::path::Path::new(
+            env!("CARGO_MANIFEST_DIR"),
+        )
+        .join("tests/fixtures/orient6.jpg")]));
+        core.settings.describe_backend = DescribeBackend::LocalEndpoint;
+        core.settings.describe_endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        core.displayed_item = Some(0);
+        core.ensure_describe_scan(Some("Describe it".into()));
+        let end = Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
+            }
+            assert!(Instant::now() < end, "no request from the describe worker");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut request = BufReader::new(&stream);
+        let mut len = None;
+        for line in request.by_ref().lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        request.read_exact(&mut vec![0; len.unwrap()]).unwrap();
+        (core, stream)
+    }
+
+    #[test]
+    fn describe_navigation_disconnects_an_abandoned_model_request() {
+        use std::io::Read;
+        let (mut core, mut stream) = stalled_describe();
+        core.displayed_item = Some(1);
+        core.poll_describe_scan();
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0, "the model must see EOF");
+        assert!(core.describe_scan.is_none() && core.descriptions.is_empty());
+    }
+
+    #[test]
+    fn describe_requested_copy_survives_navigation_and_a_slow_response() {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let (mut core, mut stream) = stalled_describe();
+        core.dispatch_action(Action::CopyDescription);
+        core.displayed_item = Some(1);
+        core.poll_describe_scan();
+        std::thread::sleep(Duration::from_millis(350));
+        let body = r#"{"choices":[{"message":{"content":"Bicycle"},"finish_reason":"stop"}]}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(3);
+        while core.describe_scan.is_some() {
+            core.poll_describe_scan();
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(clipboard_text_effects(&core)[0].0, "Bicycle");
     }
 
     #[test]

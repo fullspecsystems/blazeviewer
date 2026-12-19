@@ -66,6 +66,7 @@ fn main() {
         blaze_render::Rotation::default(),
         &prompt,
         &backend,
+        &Default::default(),
     ) {
         Ok(text) => println!("described in {:?}:\n\n{text}", t0.elapsed()),
         Err(e) => {

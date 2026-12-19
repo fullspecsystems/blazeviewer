@@ -15,10 +15,14 @@
 //! written to disk.
 //!
 //! **Testability:** the request building, response parsing, URL joining, and error
-//! mapping are pure functions with unit tests; only the socket call itself isn't
-//! exercised in-process (that's the dev example / live smoke).
+//! mapping are pure functions. Loopback tests exercise cancellation and slow replies.
 
-use std::sync::mpsc::Receiver;
+mod transport;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::Receiver,
+    Arc,
+};
 
 use base64::Engine as _;
 use blaze_render::Rotation;
@@ -41,6 +45,13 @@ pub struct DescribeScan {
     /// describe was still in flight) — the `image_text::TextScan::copy_when_done` shape.
     pub copy_when_done: bool,
     pub rx: Receiver<Result<String, DescribeError>>,
+    pub(crate) cancel: Arc<AtomicBool>,
+}
+
+impl Drop for DescribeScan {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Longest edge (px) the endpoint image is downscaled to before encoding — enough for a
@@ -255,13 +266,23 @@ pub fn describe_job(
     rot: Rotation,
     prompt: &str,
     describer: &dyn Describer,
+    cancel: &AtomicBool,
 ) -> Result<String, DescribeError> {
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let img = crate::frame_capture::capture(source, item, frame, &cancel)
+    let check = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err(DescribeError::Prep("cancelled".into()))
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    let img = crate::frame_capture::capture(source, item, frame, cancel)
         .map_err(|e| DescribeError::Prep(format!("can't read this image ({e})")))?;
+    check()?;
     let rgba = to_clipboard_rgba8(&img);
     let (rgba, w, h) = rotate_rgba8(&rgba, img.width, img.height, rot);
     let prepared = prepare_image(rgba, w, h)?;
+    check()?;
     describer.describe(&prepared, prompt)
 }
 
@@ -274,6 +295,7 @@ pub struct LocalEndpoint {
     pub model: String,
     /// Response length cap (max tokens) — the settings' `describe_max_tokens`.
     pub max_tokens: u32,
+    pub(crate) cancel: Arc<AtomicBool>,
 }
 
 impl LocalEndpoint {
@@ -282,6 +304,7 @@ impl LocalEndpoint {
             base_url: base_url.into(),
             model: model.into(),
             max_tokens,
+            cancel: Default::default(),
         }
     }
 }
@@ -302,7 +325,11 @@ impl Describer for LocalEndpoint {
             // useful thing a failed describe can show.
             .http_status_as_error(false)
             .build();
-        let agent = ureq::Agent::new_with_config(config);
+        let agent = ureq::Agent::with_parts(
+            config,
+            transport::Cancellable(self.cancel.clone()),
+            ureq::unversioned::resolver::DefaultResolver::default(),
+        );
         let key = thinker_key(&self.base_url, &self.model);
         let mut thinks = thinkers().lock().is_ok_and(|t| t.contains(&key));
         let result = run_adaptive(preset, &mut thinks, &mut |max_tokens| {
