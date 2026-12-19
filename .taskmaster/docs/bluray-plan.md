@@ -282,6 +282,50 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Rowan · #198 · Disc identification experiment**
+
+Run from the repository root. Both commands print results to standard
+output. The second accepts a folder containing just the primary .mpls
+files. Leave the backup copies separate.
+
+~~~sh
+cargo run -p blaze-source --example bluray_probe -- "/path/to/disc"
+cargo run -p blaze-source --example bluray_probe -- --playlists-only "/path/to/BDMV/PLAYLIST"
+cargo test -p blaze-source --example bluray_probe
+~~~
+
+The stand-alone Rust example reads bounded metadata from one explicit
+folder. Full-folder mode checks the index signature, primary clip names
+and file sizes. Both modes leave the media bytes alone. Nothing is linked
+into Blaze. The probe does not prove that a stream is playable.
+
+- **144 playlists.** 106 were shorter than 30 seconds. The apparent
+  runner-up repeated the identical 61.436 s interval 100 times. The
+  remaining long title lasted 1h48m12s with 16 chapter marks. Its only
+  clip was also the largest stream.
+- **10 playlists.** The candidate lasted 1h50m26s with 10 chapter marks
+  and three ordered clips. The largest stream missed an 11.011 s lead-in
+  and a 1.001 s tail. The last mark pointed to that tail.
+- **Independent check.** The Rust choices agreed on both discs with
+  [libbluray 1.5.0](https://download.videolan.org/videolan/libbluray/1.5.0/).
+  For the local comparison I built only the navigation and playlist
+  routines with a read-only playlist directory adapter. I compared
+  nav_get_title_list with flags and minimum length zero using its
+  main_title_idx, the value returned by bd_get_main_title. No saved title
+  preferences, player, disc VM, BD-J or dynamic library loader. The
+  comparison binary linked only libSystem. This is agreement on two
+  samples, not independent verification of the intended cut.
+
+The trial policy considers non-looping titles at least 20 minutes long.
+It suggests a title only when a single candidate is at least 30 minutes
+and there is no obvious play-all. The thresholds are provisional. Tests
+cover reordered scenes, variants, split features, loops, short episodes,
+incomplete folders and malformed playlist data. Repeated identical
+timelines retain their IDs. Subpaths remain separate. A real ambiguous
+disc is still needed. Before wiring playback, validate trims against the
+stream origin, choose how to handle short bookend clips, and test explicit
+title choice and cancellation. No changes to folder browsing or playback.
+
 **2026-12-19 · Rowan → Ember · #197 · Moving the playhead**
 
 - The shared FFmpeg and Media Foundation player now offers a nearby
