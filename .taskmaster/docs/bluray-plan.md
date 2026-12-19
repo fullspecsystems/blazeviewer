@@ -75,15 +75,36 @@ Keep Next Item, Space, Shift+Space, Backspace and existing time seeks intact.
    across AVPlayer, sample-buffer and shared session playback. Use the
    latest requested destination for rapid chapter skips, and the actual
    landed time for the active marker and sync.
-4. **Then add unobtrusive ticks** in `VideoControls.swift` and `panels_ui.rs`.
-   Give hover a chapter name and time. Collapse overlapping ticks visually,
-   retain every entry in the keyboard-accessible menu and leave fine
-   scrubbing continuous. No snapping, growing labels or changes to the
-   scrubber's width. No extra button on videos without chapters.
+4. **Mark chapter starts on the existing track.** Compute boundary fractions
+   in the shared core once duration is known. SwiftUI (`VideoControls.swift`)
+   and egui (`panels_ui.rs`, Windows and Linux) each draw small ticks beneath
+   the knob. Omit redundant end ticks. Merge visually crowded ticks without
+   dropping chapters from the menu or hover lookup.
+5. **Preview any point in a chapter.** Convert the pointer position to the
+   same target time used for seeking. The shared timeline looks up the last
+   start at or before that time by binary search. An exact boundary belongs
+   to the new chapter. The last chapter extends to the end. Show a floating
+   label such as `1:02:18 · Chapter 7 — Encore` anywhere over that section,
+   including during a drag. The time follows the pointer, even if playback
+   is in a different chapter. Use just the number with the time for unnamed
+   chapters, and time alone before the first mark. Clamp the label to the
+   window, keep it clear of the pointer and ignore hits on it. Keep the bar
+   visible. Hover never seeks and the scrubber never snaps to a tick.
+
+**Width experiment.** For videos with multiple chapters, compare today's
+width with a roughly 25% wider bar (a 560 vs 700 point content cap on Mac).
+Compare the usable track length after adding buttons on both shells. Check
+short clips and chapter-dense films, long filenames and chapter names, each
+alignment, narrow windows, fullscreen and different display scales. Try
+landing between two close marks. Choose the smallest width that makes them
+easy to target. Freeze geometry during hover, drag and fade, including when
+chapter data arrives late. Keep today's layout for videos without chapters.
 
 **First tests.** Generate two named chapters in the existing short MKV and
 MP4 fixtures. Test unnamed, duplicate and late first marks, a nonzero
 source origin, a paused jump, rapid reversals, end-of-file, and no chapters.
+Check hover before, at and after a boundary, across merged ticks and at both
+ends. Verify the label agrees with the seek target and never moves the knob.
 Exercise all playback routes and verify the movie can be played without
 opening Details. Check [the seek work](../plans/133-network-video-readahead.md)
 and #195 for streams that land late.
