@@ -15,7 +15,35 @@
 
 use std::collections::HashMap;
 
-use blaze_decode::PosterChoice;
+use blaze_decode::{FitBox, PosterChoice};
+
+/// How far a decode-to-fit may miss the fit and still count as made for it: the same
+/// rounding slack `decode_is_definitive_full` gives every display decode.
+const FIT_SLACK: u32 = 4;
+
+/// Whether a poster cut for the fit `walked` is, within [`FIT_SLACK`], the picture a cut
+/// for the fit `now` would make (#190). The window settling a few pixels off its first
+/// size mid-walk must not cost the walk; a real resize, a mode change or a thumb-sized
+/// cut must still recut. Fit mode both times only: `None` is a native decode.
+pub fn cut_still_fits(
+    (w, h): (u32, u32),
+    (orig_w, orig_h): (u32, u32),
+    walked: Option<FitBox>,
+    now: Option<FitBox>,
+) -> bool {
+    let (Some(_), Some(fit)) = (walked, now) else {
+        return false;
+    };
+    if orig_w == 0 || orig_h == 0 {
+        return false;
+    }
+    let scale = (fit.max_width as f64 / orig_w as f64)
+        .min(fit.max_height as f64 / orig_h as f64)
+        .min(1.0);
+    let want_w = (orig_w as f64 * scale).round() as u32;
+    let want_h = (orig_h as f64 * scale).round() as u32;
+    w.abs_diff(want_w) <= FIT_SLACK && h.abs_diff(want_h) <= FIT_SLACK
+}
 
 /// Which consumer wants this movie's poster right now. The selection job's
 /// scheduling class is `Display` iff any display demand exists; a thumb-only
@@ -56,6 +84,12 @@ pub struct PosterSelector {
     /// parked pre-install from replaying such a video forever. Content-inherent:
     /// survives `reopen` (artifact re-needs), cleared by `reset`/`forget`.
     original_blocked: std::collections::HashSet<usize>,
+    /// A finished walk's display artifact was dropped as cut for an old size
+    /// (the window resized mid-walk) while display demand was live, and no
+    /// emission pass has run since (#190). Its choice is `Chosen`, so the next
+    /// pass recuts it as a replay; this says a pass is owed, because nothing else
+    /// may prompt one. Cleared by [`begin_pass`](Self::begin_pass).
+    recut: bool,
 }
 
 impl PosterSelector {
@@ -69,6 +103,7 @@ impl PosterSelector {
     pub fn reset(&mut self, content_gen: u64) {
         self.items.clear();
         self.original_blocked.clear();
+        self.recut = false;
         self.content_gen = content_gen;
     }
 
@@ -162,12 +197,26 @@ impl PosterSelector {
         self.items.remove(&item);
     }
 
+    /// A walk's display artifact was dropped for being cut at an old size while
+    /// the poster is still wanted: the next emission pass must run to recut it
+    /// from the choice (#190). Before, the placeholder stayed up until some
+    /// unrelated event happened to plan again.
+    pub fn ask_recut(&mut self) {
+        self.recut = true;
+    }
+
+    /// Whether an emission pass is owed to recut a dropped display artifact.
+    pub fn recut_pending(&self) -> bool {
+        self.recut
+    }
+
     /// Start an emission pass: clear every `Selecting` entry's demand bits so
     /// this pass's [`want`](Self::want) calls rebuild the union from the LIVE
     /// consumers (phase-1 review finding 3: demand recorded once was historical
     /// — a consumer that left kept its bit forever, mis-classing the job and
     /// poisoning the wrong failed set on error).
     pub fn begin_pass(&mut self) {
+        self.recut = false; // this pass recuts every Chosen item it still shows
         for sel in self.items.values_mut() {
             if let Selection::Selecting { thumb, display } = sel {
                 *thumb = false;
@@ -259,6 +308,90 @@ mod tests {
         s.end_pass();
         assert_eq!(s.demands(5), (false, false));
         assert!(s.want(5, Demand::Display), "absent again — fresh walk");
+    }
+
+    fn fit(w: u32, h: u32) -> Option<FitBox> {
+        Some(FitBox {
+            max_width: w,
+            max_height: h,
+        })
+    }
+
+    #[test]
+    fn a_cut_a_few_pixels_off_the_settled_fit_still_fits() {
+        let uhd = (3840, 2160);
+        // The startup case: cut for the first size, the window settles 2 px off it.
+        assert!(cut_still_fits(
+            (1280, 720),
+            uhd,
+            fit(1280, 720),
+            fit(1282, 721)
+        ));
+        assert!(cut_still_fits(
+            (1282, 721),
+            uhd,
+            fit(1282, 721),
+            fit(1280, 719)
+        ));
+        // A real resize, either way.
+        assert!(!cut_still_fits(
+            (1244, 700),
+            uhd,
+            fit(1280, 700),
+            fit(1282, 721)
+        ));
+        assert!(!cut_still_fits(
+            (1282, 721),
+            uhd,
+            fit(1282, 721),
+            fit(2560, 1440)
+        ));
+        assert!(!cut_still_fits(
+            (2560, 1440),
+            uhd,
+            fit(2560, 1440),
+            fit(1282, 721)
+        ));
+        // A thumb-sized cut (a promoted thumb-only walk) is never the display poster.
+        assert!(!cut_still_fits(
+            (512, 288),
+            uhd,
+            fit(512, 512),
+            fit(1282, 721)
+        ));
+        // Fill/1:1 shows native pixels; a fitted cut never stands in for them.
+        assert!(!cut_still_fits((1282, 721), uhd, fit(1282, 721), None));
+        assert!(!cut_still_fits((3840, 2160), uhd, None, fit(1282, 721)));
+        // A small clip is never upscaled: its native size fits any bigger window.
+        assert!(cut_still_fits(
+            (640, 360),
+            (640, 360),
+            fit(1280, 720),
+            fit(1920, 1080)
+        ));
+        // Unknown original dimensions: recut rather than guess.
+        assert!(!cut_still_fits(
+            (1280, 720),
+            (0, 0),
+            fit(1280, 720),
+            fit(1282, 721)
+        ));
+    }
+
+    #[test]
+    fn a_dropped_artifact_owes_one_pass_and_the_pass_pays_it() {
+        // #190: a walk's Fit cut for an old window size is dropped; the next
+        // emission pass recuts it from the choice, so a pass is owed until one runs.
+        let mut s = PosterSelector::default();
+        s.reset(1);
+        assert!(!s.recut_pending());
+        s.ask_recut();
+        assert!(s.recut_pending(), "the drop asks for a pass");
+        s.begin_pass();
+        assert!(!s.recut_pending(), "the pass is the recut");
+        s.ask_recut();
+        s.reset(2);
+        assert!(!s.recut_pending(), "a new deck owes nothing");
     }
 
     #[test]

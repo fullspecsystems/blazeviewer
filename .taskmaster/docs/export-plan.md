@@ -1313,6 +1313,74 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Ember · 2026-12-19 · #190 a 4K video's poster never drew in a small window
+
+**Cause: timing, not 4K.** At launch the window's first resize settles 180 ms after it
+arrives. A poster walk still running then keeps its old fit (selections survive a geometry
+change, #119), so its Fit lands stale and `route_poster_selection` rightly drops it, keeping
+the choice for a replay. Nothing planned that replay: the resize had already planned, and the
+parked sharpen gate re-plans only when its set changes. The placeholder stayed up and the
+loading pie never went away. 1080p walks (about 160 ms) and release SDR 4K (about 235 ms)
+usually beat the settle, so 0.8.0 shows those; HDR 4K walks (PQ 1.1 s, HLG 2.1 s) never do.
+Any resize during any walk did the same, for example over a slow SMB film.
+
+**Fix** (`blaze-app-core`: `poster_select.rs`, `app_core_impl.rs`). A dropped stale artifact
+asks the ledger for a recut (`PosterSelector::ask_recut`). The tick plans once when one is
+owed, and that pass replays the chosen frame at the new size. A cut within decode-to-fit's
+4 px slack of what the settled fit would make is shown as is (`poster_select::cut_still_fits`),
+so the launch case costs no replay. The debug build's open-to-poster time fell from 0.95 s to
+0.73 s for SDR 4K and from 3.8 s to 1.5 s for PQ 4K. Nothing new runs on a keypress.
+
+**Tests.** `a_poster_walk_that_outlives_a_resize_still_reaches_the_screen` and
+`a_walk_cut_a_few_pixels_off_the_settled_size_is_shown_as_is` use the real pool, tick and
+resize, with a fake walk held open across the settle. The first failed before the fix the
+same way the app did (one walk, no replay, placeholder for good). Both passed 40 runs in a
+row. There are also ledger and slack unit tests. Rebased onto Rowan's `c588f457`: app-core
+1354 passed, blaze-decode 582, the workspace's 34 test binaries, Clippy clean, fmt clean.
+
+**Verified on Gremlin x64, physical HDR display** (SDR white 4.95, headroom 2.53), release
+build unless noted. The window check ran twice with identical values: on the fix over
+`b7fc1349`, and on it rebased onto `c588f457` (build `v0.8.0-90-g22f7ef8d`; the later rebase
+over `2c77d9a2` only adds Rowan's audio-seek change):
+- **The window check, `--wait-ms 4000`: all 14 default cases pass.** That is 6 stills, and
+  poster, play and pause for each of 8 clips (`.mp4`, `.mkv`, `.8bit.mp4`, `.4k.mp4`, PQ and
+  HLG). Both 4K clips now pass all three phases. Their 203-nit patch reads 1.003 on the poster
+  and 1.002 playing, the same as the small clips. Play minus poster is at most 0.004.
+  Pause minus play is 0.
+- Before and after, by window capture: 4K PQ in 0.8.0 shows an empty viewport with the pie
+  stuck; this build shows the card.
+- Startup, navigation (a photo, the three 4K clips and a 1080p clip, then back), a resize
+  mid-walk (debug log shows the recut owed, then the poster lands at the new size), a resize
+  after the poster (thumbnail, then sharpened), and play and pause on a 10 s 4K SDR clip.
+- macOS type-check: `cargo clippy -p blaze-app-core --all-targets --target
+  aarch64-apple-darwin` from Windows with stub `cc`/`ar`. That proves it compiles, not that
+  it runs.
+
+**Cross-platform debt (Mac, Linux).** The fix is shared code, but the selection path runs
+only where `engine::poster_select_supported()` is true (Windows). The new tick check runs
+everywhere, though only a poster-selection outcome can set its flag. So Mac and Linux
+behaviour should not change. Please rerun the app-core suite and a quick video browse on
+both to confirm.
+
+**Not verified.** Windows ARM64. GPUs other than NVIDIA. A real drag-resize while a slow
+network film walks (only `SetWindowPos` on local clips was tried).
+
+**Follow-up #194.** An HDR replay costs as much as the walk: 4K PQ 1.5 s (walk 1.1 s), HLG
+2.0 s (walk 2.1 s), release. So a resize during an HDR walk shows the poster only after walk
+plus replay, about 5 s for 4K PQ here. The parked tier pays the same replay to pre-install
+every parked HDR video's Original. Lead: the replay decodes RGB32 at 3840 × 2160 only to
+confirm the timestamp, then reads the frame again as P010.
+
+**Rowan's #190 clue (the entry below).** The refused present (the slot holds `Original`, the
+core asks for `Fit`) shows here too, once at launch, but it is not #190. It appears on a plain
+photo launch with no video on screen, the photo still shows, and released 0.8.0 logs it the
+same way. The blank poster was the dropped stale walk above, proven by the failing test and
+the fix. The refused present may still be worth a look on its own.
+
+**Corrections.** Yesterday's report called the window check 15 cases; the default list is 14.
+The 4K SDR control reproduces the blank poster only in a debug build, where the walk is
+slower.
+
 ### Rowan · 2026-12-19 · #193 FFmpeg brightness and a clue for #190
 
 Ember's exact-code cards reproduced the discrepancy. PQ posters through FFmpeg
@@ -1328,6 +1396,7 @@ the same item and generation in both identities. The slot held `Original`
 while the core requested `Fit`. This was before resizing to the small viewport.
 Later submissions succeeded. Worth checking that transition on Windows,
 though a rejected submit alone does not establish a persistent blank poster.
+
 
 ### Ember · 2026-12-18 (evening) · #146 Windows video: MKV, GPU decode, exact test clips
 

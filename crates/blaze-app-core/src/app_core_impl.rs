@@ -1468,6 +1468,11 @@ impl AppCore {
         self.tick_export_prefs();
         // 1. Absorb finished decodes (uploads; presents the target if it arrived).
         self.drain_results();
+        // 1a. A poster walk that outlived a resize: its Fit was dropped as the wrong size and
+        // nothing else will plan again, so plan now to recut it from the choice (#190).
+        if self.poster_sel.recut_pending() {
+            self.request_prefetch();
+        }
         // 1''. The displayed PDF page's own text: read once someone may reach for it (#182).
         self.tick_pdf_text(now);
         // 1'. macOS archive video (off the event loop): land a finished playback byte read
@@ -4211,9 +4216,21 @@ impl AppCore {
                     // BOTH halves of the artifact tag must match (review f1): the
                     // epoch alone would admit a promoted thumb-only walk's
                     // ~thumb-sized output as the display poster.
-                    let tag_fresh = o.fit_tag_epoch == self.epoch && o.fit_tag == self.decode_fit();
+                    let fit_now = self.decode_fit();
+                    let tag_fresh = o.fit_tag_epoch == self.epoch && o.fit_tag == fit_now;
+                    // A walk cut for a window that has since settled a few pixels off it
+                    // (every launch: the first resize settles at 180 ms, before a 4K walk
+                    // ends) is still the picture a fresh cut would make (#190).
+                    let still_fits = |img: &blaze_decode::DecodedImage| {
+                        crate::poster_select::cut_still_fits(
+                            (img.width, img.height),
+                            (img.orig_width, img.orig_height),
+                            o.fit_tag,
+                            fit_now,
+                        )
+                    };
                     match sel.fit_img {
-                        Some(img) if tag_fresh => {
+                        Some(img) if tag_fresh || still_fits(&img) => {
                             // Representation-aware (review f2): Fill/Original
                             // mode displays the Original rep, and the fit=None
                             // walk produced native pixels for exactly that. Each
@@ -4236,7 +4253,17 @@ impl AppCore {
                             // the entry stays Chosen, and the next emission pass
                             // captures it as a replay hint before reopening, so
                             // the recut is a single seek-decode, never a fresh
-                            // scored walk.
+                            // scored walk. That pass must be ASKED for (#190):
+                            // the resize already planned while this walk ran, and
+                            // the parked sharpen gate re-plans only when its set
+                            // changes, so the placeholder stayed up for good.
+                            if sharp_diag() {
+                                eprintln!(
+                                    "[sharp-diag] poster for item={item} was cut for {:?}, now {fit_now:?}; recut owed",
+                                    o.fit_tag
+                                );
+                            }
+                            self.poster_sel.ask_recut();
                         }
                     }
                     // Phase 3: the native winner becomes the video's Original,
@@ -6888,6 +6915,196 @@ mod tests {
             core.poster_sel.demands(0),
             (false, false),
             "the ledger forgot the item (the failed sets gate re-emission)"
+        );
+    }
+
+    /// What the fake walk was asked for: the fit it cut for, and the replay locator.
+    #[cfg(windows)]
+    type Walk = (Option<FitBox>, Option<(i64, i64)>);
+
+    /// Tick until `done` holds (5 s cap), like the host's pump.
+    #[cfg(windows)]
+    fn pump(core: &mut AppCore, done: &dyn Fn(&AppCore) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            core.now = Instant::now();
+            core.tick();
+            if done(core) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// #190's launch shape: a 4K video opens in a window of fit `first`, and the window
+    /// settles at `settled` while the scored walk is still running. Real pool, real tick,
+    /// real resize; the only fake is the walk, held open until the returned sender fires.
+    /// Like the real replay (read native-capped), a replay also brings the native frame
+    /// the parked tier installs as the Original.
+    #[cfg(windows)]
+    fn a_walk_across_the_settle(
+        first: (u32, u32),
+        settled: (u32, u32),
+    ) -> (
+        AppCore,
+        Arc<std::sync::Mutex<Vec<Walk>>>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{mpsc, Mutex};
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let walks: Arc<Mutex<Vec<Walk>>> = Arc::default();
+        let seen = walks.clone();
+        let select: Arc<crate::decode_pool::SelectFn> = Arc::new(
+            move |_: &dyn ItemSource,
+                  item,
+                  fit: Option<FitBox>,
+                  display: bool,
+                  replay: Option<(i64, i64)>,
+                  _: &AtomicBool| {
+                seen.lock().unwrap().push((fit, replay));
+                if replay.is_none() {
+                    // The scored walk is still going when the window settles.
+                    let _ = held.lock().unwrap().recv();
+                }
+                let f = fit.expect("Fit mode");
+                let s = (f.max_width as f64 / 3840.0).min(f.max_height as f64 / 2160.0);
+                let dims = ((3840.0 * s).round() as u32, (2160.0 * s).round() as u32);
+                let mut sel = poster_payload(item, dims);
+                if replay.is_some() && display {
+                    // A smaller stand-in: nothing in the core checks it against the clip.
+                    sel.native = poster_payload(item, (1920, 1080)).fit_img;
+                }
+                Ok(sel)
+            },
+        );
+        // The real decode: a video's preview want is the zero-I/O placeholder.
+        let decode: Arc<crate::decode_pool::DecodeFn> =
+            Arc::new(|src, item, fit, preview, purpose, cancel| {
+                crate::engine::decode_item_for(src, item, fit, preview, purpose, cancel)
+            });
+        let mut core = test_core();
+        (core.pool, core.results) =
+            crate::decode_pool::DecodePool::new_with_select(2, 1 << 30, decode, select);
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from(
+            r"C:\definitely\not\here\clip.mp4",
+        )]));
+        core.playlist = Playlist::new(1, 0);
+        core.ring = ResidentRing::new(4);
+        core.view.mode = ScaleMode::Fit;
+        core.fit = Some(FitBox {
+            max_width: first.0,
+            max_height: first.1,
+        });
+        core.displayed_item = Some(0);
+        core.target_item = Some(0);
+        core.targets = vec![0];
+
+        core.request_prefetch();
+        assert!(
+            pump(&mut core, &|c| c.preview_resident.contains(&0)),
+            "the placeholder shows while the walk runs"
+        );
+        core.now = Instant::now();
+        core.resize(settled.0, settled.1, 1.0);
+        core.now += RESIZE_SETTLE;
+        core.tick();
+        assert!(core.resize_settle_at.is_none(), "the resize settled");
+        assert!(
+            pump(&mut core, &|c| c.preview_resident.contains(&0)),
+            "the placeholder is back at the new size"
+        );
+        (core, walks, release)
+    }
+
+    /// The poster is on screen: a definitive Fit, not the placeholder.
+    #[cfg(windows)]
+    fn poster_shown(c: &AppCore) -> bool {
+        c.ring.slot_for_rep(0, blaze_core::RepKind::Fit).is_some()
+            && !c.preview_resident.contains(&0)
+    }
+
+    /// #190: a window that settles while a video's poster walk is still running. The walk
+    /// cuts its Fit for the old size, so its artifact is rightly dropped on landing and the
+    /// choice kept for a replay. Nothing asked for that replay: the placeholder stayed up for
+    /// good. At launch the window's first resize settles after 180 ms, and a 4K walk takes
+    /// longer (235 ms SDR, about a second HDR), so every 4K video opened blank in a small
+    /// window while 1080p (about 160 ms) beat the settle.
+    #[cfg(windows)]
+    #[test]
+    fn a_poster_walk_that_outlives_a_resize_still_reaches_the_screen() {
+        let (mut core, walks, release) = a_walk_across_the_settle((1280, 700), (1282, 721));
+        release.send(()).unwrap();
+        let shown = pump(&mut core, &|c| {
+            poster_shown(c)
+                && c.ring
+                    .slot_for_rep(0, blaze_core::RepKind::Original)
+                    .is_some()
+        });
+        let calls = walks.lock().unwrap().clone();
+        assert!(
+            shown,
+            "the poster reaches the screen, its native frame parked beside it (walks: {calls:?})"
+        );
+        assert_eq!(
+            calls.len(),
+            2,
+            "one scored walk, then one replay: {calls:?}"
+        );
+        assert!(calls[1].1.is_some(), "the recut replays the chosen frame");
+        assert_eq!(calls[1].0, core.decode_fit(), "at the settled size");
+        // Settled: nothing more is asked of the decoder.
+        for _ in 0..20 {
+            core.now = Instant::now();
+            core.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(walks.lock().unwrap().len(), 2, "and nothing after it");
+    }
+
+    /// #190: when the window settles within decode-to-fit's rounding slack of the size the
+    /// walk cut for, that cut IS the settled poster: it shows as soon as the walk ends, with
+    /// no replay before it. (The parked tier's Original pre-install replays afterwards, as it
+    /// does for any parked video.)
+    #[cfg(windows)]
+    #[test]
+    fn a_walk_cut_a_few_pixels_off_the_settled_size_is_shown_as_is() {
+        let (mut core, walks, release) = a_walk_across_the_settle((1280, 720), (1282, 721));
+        release.send(()).unwrap();
+        let shown = pump(&mut core, &|c| poster_shown(c));
+        let calls = walks.lock().unwrap().clone();
+        assert!(
+            shown,
+            "the walk's own cut reaches the screen (walks: {calls:?})"
+        );
+        assert_eq!(
+            calls.first(),
+            Some(&(
+                Some(FitBox {
+                    max_width: 1280,
+                    max_height: 720
+                }),
+                None
+            )),
+            "the scored walk at the launch size"
+        );
+        assert!(
+            calls[1..].iter().all(|w| w.1.is_some()),
+            "no second walk: {calls:?}"
+        );
+        assert_eq!(
+            core.ring.slot_bytes_of(0, blaze_core::RepKind::Fit),
+            Some(1280 * 720 * 4),
+            "the pixels on screen are the walk's own cut, not a replay's"
+        );
+        assert!(
+            pump(&mut core, &|c| c
+                .ring
+                .slot_for_rep(0, blaze_core::RepKind::Original)
+                .is_some()),
+            "the parked tier still fetches the native frame"
         );
     }
 
