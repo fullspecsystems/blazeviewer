@@ -298,10 +298,11 @@ fn ffmpeg_hdr_posters_are_on_the_203_nit_scale() {
     }
 }
 
-/// HDR posters through Media Foundation (Windows) — the other open half of #146.
+/// HDR posters through Media Foundation (Windows), #146: the chosen frame read again
+/// as P010 (NV12 for 8-bit) by `mf_poster::hdr_frame`. Within 4% on x64, 2026-12-18,
+/// with the committed 8-bit clips.
 #[cfg(windows)]
 #[test]
-#[ignore = "task #146, the Windows half: run with --ignored; if it passes, drop this attribute"]
 fn media_foundation_hdr_posters_are_on_the_203_nit_scale() {
     for name in CLIPS {
         let img = crate::decode_video_poster(

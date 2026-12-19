@@ -191,6 +191,18 @@ fn cut_selection(
     want_native: bool,
 ) -> Result<crate::PosterSelection, DecodeError> {
     let cut = |src: &DecodedImage, to: FitBox| -> Result<DecodedImage, DecodeError> {
+        if src.format == PixelFormat::Rgba16F {
+            // An HDR poster: cut in linear light, as an HDR still is fitted.
+            let floats = src
+                .pixels
+                .chunks_exact(2)
+                .map(|b| half::f16::from_le_bytes([b[0], b[1]]).to_f32())
+                .collect();
+            let mut img =
+                common::finalize_hdr_scrgb(floats, src.width, src.height, src.codec, Some(to))?;
+            (img.orig_width, img.orig_height) = (src.orig_width, src.orig_height);
+            return Ok(img);
+        }
         let (px, w, h) = common::downscale_to_fit(src.pixels.clone(), src.width, src.height, to)?;
         Ok(DecodedImage {
             width: w,
@@ -322,6 +334,28 @@ pub fn decode_video_poster_replay(
                     "replay missed the chosen frame".into(),
                 ));
             }
+            let hdr = match is_hdr_stream(&reader, info.height) {
+                true => hdr_poster(
+                    input,
+                    target,
+                    (w, h),
+                    None,
+                    info.codec,
+                    (disp_w, disp_h),
+                    cancel,
+                )?,
+                false => None,
+            };
+            if let Some(img) = hdr {
+                let choice = crate::PosterChoice {
+                    origin_hns,
+                    relative_hns,
+                    native_w: disp_w,
+                    native_h: disp_h,
+                    content_hdr: true,
+                };
+                return cut_selection(img, choice, fit, thumb_fit, true, want_native);
+            }
             let img = DecodedImage {
                 width: w,
                 height: h,
@@ -348,6 +382,199 @@ pub fn decode_video_poster_replay(
         })();
         retire_reader(reader);
         result
+    }
+}
+
+/// An HDR (PQ/HLG) clip's frame at `target_hns` as scene-linear scRGB f32 RGBA (1.0 =
+/// 203 nits, BT.709 primaries), the shape `common::finalize_hdr_scrgb` takes. The walk
+/// scores MF's RGB32 output, which clamps HDR to SDR and tints it (#146), so the chosen
+/// frame is read again raw: P010, or NV12 for a known 8-bit stream, the same rule as
+/// playback. `Ok(None)` for an SDR clip. `dims` asks for the walk's size.
+unsafe fn hdr_frame(
+    input: &crate::VideoInput,
+    target_hns: i64,
+    dims: (u32, u32),
+    cancel: &AtomicBool,
+) -> Result<Option<(Vec<f32>, u32, u32)>, DecodeError> {
+    let deadline = Instant::now() + REPLAY_DEADLINE;
+    let reader = open_video_reader(input)?;
+    let result = (|| {
+        let info = stream_info(&reader)?;
+        let nc = crate::mf_hw::native_color(&reader, info.height);
+        if !matches!(
+            nc.transfer,
+            crate::VideoTransfer::Pq | crate::VideoTransfer::Hlg
+        ) {
+            return Ok(None);
+        }
+        let negotiate = if nc.eight_bit {
+            crate::mf_hw::negotiate_nv12
+        } else {
+            crate::mf_hw::negotiate_p010
+        };
+        let (w, h) = negotiate(&reader, Some(dims))
+            .or_else(|_| negotiate(&reader, None))
+            .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+        if w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0 {
+            return Err(DecodeError::Corrupt("HDR poster: odd frame size".into()));
+        }
+        let pos = propvariant_i8(target_hns.max(0));
+        reader
+            .SetCurrentPosition(&windows::core::GUID::zeroed(), &pos)
+            .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+        let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let mut last = None;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(DecodeError::Corrupt("cancelled".into()));
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            let (mut flags, mut ts_hns) = (0u32, 0i64);
+            let mut sample = None;
+            reader
+                .ReadSample(
+                    video,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    Some(&mut ts_hns),
+                    Some(&mut sample),
+                )
+                .map_err(map_read_err)?;
+            if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
+                break;
+            }
+            let Some(sample) = sample else { continue };
+            let reached = ts_hns >= target_hns;
+            last = Some((sample, ts_hns));
+            if reached {
+                break;
+            }
+        }
+        let (sample, ts) =
+            last.ok_or_else(|| DecodeError::Corrupt("HDR poster: no frames".into()))?;
+        if ts < target_hns || ts.saturating_sub(target_hns) > REPLAY_TOLERANCE_HNS {
+            return Err(DecodeError::Corrupt(
+                "HDR poster: missed the chosen frame".into(),
+            ));
+        }
+        let planes = if nc.eight_bit {
+            crate::mf_hw::sample_to_nv12(&sample, w, h)
+        } else {
+            crate::mf_hw::sample_to_p010(&sample, w, h)
+        }
+        .map_err(|e| DecodeError::Corrupt(format!("Media Foundation: {e}")))?;
+        Ok(Some((planes_to_scene(&planes, w, h, &nc), w, h)))
+    })();
+    retire_reader(reader);
+    result
+}
+
+/// Raw 4:2:0 planes (Y, then interleaved UV; P010's high-aligned u16 unless the stream
+/// is 8-bit NV12) → scene-linear scRGB f32 RGBA. The CPU twin of
+/// `blaze_render::yuv::planar_to_scene`, which this crate can't depend on: the same
+/// range constants, matrix coefficients, encoded clamp, per-channel EOTF and primaries
+/// matrix. The EOTF runs through a table, since a native-size poster has millions of
+/// pixels.
+fn planes_to_scene(planes: &[u8], w: u32, h: u32, nc: &crate::mf_hw::NativeColor) -> Vec<f32> {
+    let (w, h) = (w as usize, h as usize);
+    let ten = !nc.eight_bit;
+    const S: f32 = 65535.0 / 64.0; // P010 sample → 10-bit code
+    let (y_black, y_scale, c_center, c_scale) = match (ten, nc.full_range) {
+        (true, true) => (0.0, S / 1023.0, 32768.0 / 65535.0, S / 1023.0),
+        (true, false) => (4096.0 / 65535.0, S / 876.0, 32768.0 / 65535.0, S / 896.0),
+        (false, true) => (0.0, 1.0, 128.0 / 255.0, 1.0),
+        (false, false) => (16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0),
+    };
+    let (a, bq, cq, d) = match nc.yuv_matrix {
+        crate::YuvMatrix::Bt601 => blaze_color::YuvMatrix::Bt601,
+        crate::YuvMatrix::Bt709 => blaze_color::YuvMatrix::Bt709,
+        crate::YuvMatrix::Bt2020 => blaze_color::YuvMatrix::Bt2020,
+    }
+    .coeffs();
+    let m = crate::ColorTransform::from_cicp(nc.primaries, 8, 0, true).matrix;
+    const STEPS: usize = 16384;
+    let hlg = nc.transfer == crate::VideoTransfer::Hlg;
+    let lut: Vec<f32> = (0..=STEPS)
+        .map(|i| {
+            let e = i as f32 / STEPS as f32;
+            if hlg {
+                crate::color::hlg_to_scrgb(e)
+            } else {
+                crate::color::pq_to_scrgb(e)
+            }
+        })
+        .collect();
+    let eotf = |e: f32| lut[(e.clamp(0.0, 1.0) * STEPS as f32).round() as usize];
+    let bytes = if ten { 2 } else { 1 };
+    let (luma, uv) = planes.split_at((w * h * bytes).min(planes.len()));
+    let read = |plane: &[u8], i: usize| -> f32 {
+        if ten {
+            u16::from_le_bytes([plane[i * 2], plane[i * 2 + 1]]) as f32 / 65535.0
+        } else {
+            plane[i] as f32 / 255.0
+        }
+    };
+    let mut out = Vec::with_capacity(w * h * 4);
+    for row in 0..h {
+        let uv_base = (row / 2) * w; // interleaved samples per chroma row
+        for col in 0..w {
+            let yn = (read(luma, row * w + col) - y_black) * y_scale;
+            let i = uv_base + (col & !1);
+            let un = (read(uv, i) - c_center) * c_scale;
+            let vn = (read(uv, i + 1) - c_center) * c_scale;
+            let (r, g, b) = (
+                eotf(yn + a * vn),
+                eotf(yn - bq * un - cq * vn),
+                eotf(yn + d * un),
+            );
+            out.extend_from_slice(&[
+                m[0][0] * r + m[0][1] * g + m[0][2] * b,
+                m[1][0] * r + m[1][1] * g + m[1][2] * b,
+                m[2][0] * r + m[2][1] * g + m[2][2] * b,
+                1.0,
+            ]);
+        }
+    }
+    out
+}
+
+/// Whether the open reader's stream is PQ/HLG: only those pay for [`hdr_poster`]'s
+/// second reader.
+unsafe fn is_hdr_stream(reader: &IMFSourceReader, height: u32) -> bool {
+    matches!(
+        crate::mf_hw::native_color(reader, height).transfer,
+        crate::VideoTransfer::Pq | crate::VideoTransfer::Hlg
+    )
+}
+
+/// The HDR version of a chosen poster frame of an HDR clip, at `fit` (or the walk's
+/// size). `Ok(None)` for an HDR read that fails: the SDR poster still stands.
+/// Cancellation propagates.
+fn hdr_poster(
+    input: &crate::VideoInput,
+    target_hns: i64,
+    walk: (u32, u32),
+    fit: Option<FitBox>,
+    codec: &'static str,
+    disp: (u32, u32),
+    cancel: &AtomicBool,
+) -> Result<Option<DecodedImage>, DecodeError> {
+    match unsafe { hdr_frame(input, target_hns, walk, cancel) } {
+        Ok(Some((floats, w, h))) => {
+            let to = fit.unwrap_or(FitBox {
+                max_width: walk.0,
+                max_height: walk.1,
+            });
+            let mut img = common::finalize_hdr_scrgb(floats, w, h, codec, Some(to))?;
+            (img.orig_width, img.orig_height) = disp;
+            Ok(Some(img))
+        }
+        Ok(None) => Ok(None),
+        Err(e) if e.is_cancelled() => Err(e),
+        Err(_) => Ok(None),
     }
 }
 
@@ -731,6 +958,32 @@ unsafe fn poster_inner(
     let ((rgba, bw, bh), best_ts) = best
         .take()
         .ok_or_else(|| DecodeError::Corrupt("video decoded no frames".into()))?;
+    let origin = origin.unwrap_or(0);
+    // An HDR clip's poster: the same frame, read again as HDR. The native walk keeps
+    // the walk's size, as below.
+    let hdr_fit = if native_walk { None } else { fit };
+    let hdr = match is_hdr_stream(reader, info.height) {
+        true => hdr_poster(
+            input,
+            best_ts,
+            (bw, bh),
+            hdr_fit,
+            info.codec,
+            (disp_w, disp_h),
+            cancel,
+        )?,
+        false => None,
+    };
+    if let Some(img) = hdr {
+        let choice = crate::PosterChoice {
+            origin_hns: origin,
+            relative_hns: (best_ts - origin).max(0),
+            native_w: disp_w,
+            native_h: disp_h,
+            content_hdr: true,
+        };
+        return Ok((img, choice));
+    }
 
     // If the processor already scaled, this fit is a no-op; the native-size
     // fallback path pays one Lanczos here (posters are off the hot path). The
@@ -743,14 +996,13 @@ unsafe fn poster_inner(
             None => (rgba, bw, bh),
         }
     };
-    let origin = origin.unwrap_or(0);
     let choice = crate::PosterChoice {
         origin_hns: origin,
         relative_hns: (best_ts - origin).max(0),
         native_w: disp_w,
         native_h: disp_h,
-        // MF posters are RGB32: PQ/HLG content is SDR-clamped by the processor
-        // by design (mf_video.rs) — the pixels here are never HDR scene values.
+        // RGB32: an SDR clip, or an HDR one whose raw re-read failed. MF SDR-clamps
+        // PQ/HLG here, so these pixels are never HDR scene values.
         content_hdr: false,
     };
     Ok((

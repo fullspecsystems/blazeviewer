@@ -1388,8 +1388,27 @@ renderer's decision on Windows as well.
 With SDR white at 1.0 the Mac's math is unchanged, but that is unverified there.
 Please build the Mac host and rerun the window check.
 
-**Still open, next: posters.** MF posters are RGB32: PQ is tinted SDR and HLG near
-black. They need the chosen frame read again as P010/NV12 and converted to scRGB.
+**HDR posters, in the third commit.** The walk still scores MF's RGB32 frames.
+For a PQ/HLG stream (checked on the reader that's already open, so SDR clips
+open no second reader), `mf_poster::hdr_frame` reads the chosen frame again by
+timestamp, as P010 or NV12 for 8-bit. `planes_to_scene` mirrors
+`blaze_render::yuv::planar_to_scene`: the same range constants, `blaze_color`
+coefficients, encoded clamp, PQ/HLG via `color.rs` (through a 16k-entry table)
+and primaries matrix. The result goes through `finalize_hdr_scrgb`, and
+`content_hdr` is true. The replay path does the same, so frame capture (Export or
+Copy of a paused HDR frame) now gets HDR pixels too. Not checked in Export's UI.
+`cut_selection` cuts half-float winners in linear light. Any HDR read failure
+keeps the SDR poster, and cancellation propagates.
+- Audit: the MF poster test passes and runs by default. PQ is 1.02–1.04× and
+  HLG 1.00–1.02×, with the 8-bit clips.
+- **Full window check on the physical HDR desktop: everything passes.** PQ and
+  HLG in PNG, AVIF and HEIC; both MP4 posters, playback and pause. PQ playback
+  minus poster ≤ 0.008, HLG 0. The counter advances on play and holds on pause.
+  One earlier run reported the HLG clip "incomplete: card not found" once. A
+  rerun passed, and posters sampled at 1, 2, 3 and 6 s were already final, so it
+  was a capture timing miss.
+- The re-encoded 10-bit clips (Main 10) also give posters equal to playback:
+  PQ 2.784 against 2.783, HLG 1.768 against 1.768.
 
 ### 2026-12-18 · #146 · Capture the actual viewer window
 

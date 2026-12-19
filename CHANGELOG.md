@@ -37,6 +37,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, HDR photos in HEIC and AVIF show at the right brightness. They were about
   2.5 times too bright, and HLG photos far brighter than that.
 - On Windows, 8-bit HDR videos play in color instead of green.
+- On Windows, an HDR video's still frame shows in HDR with the same colors as playback.
+  It was dim and tinted, and HLG videos showed nearly black.
 - **HDR on Windows follows your SDR brightness setting.** HDR photos and videos put
   their white at the brightness you chose for SDR content in Windows' HDR settings,
   like the rest of your screen, with highlights above it up to your display's peak.
