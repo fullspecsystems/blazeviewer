@@ -29,6 +29,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Quick Sort now keeps Undo and failed moves in the folder where you started them.
+  Undo runs in the background, and undoing a move immediately no longer lists the photo twice.
+  Blaze only retries a failed move by copying when moving between drives.
 - On Mac, dragging the window by the toolbar could also turn the 3D model you were viewing.
 - Pressing Quick Sort or Delete twice in quick succession could move, copy or delete
   the next photo before you saw it. Blaze now ignores extra presses until it shows the next photo.

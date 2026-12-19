@@ -18,7 +18,7 @@
 //! synchronous shape.
 
 use super::*;
-use crate::quick_sort::{SortDone, SortJob, SortMode, SortQueue};
+use crate::quick_sort::{SortDone, SortJob, SortMode, SortQueue, SortWork};
 
 impl AppCore {
     /// **Quick Sort** (`1`–`7`, `Shift+1`–`Shift+7`): file the displayed photo into slot
@@ -70,7 +70,7 @@ impl AppCore {
             mode: slot.mode,
             slot_label: label.clone(),
         };
-        if !self.quick_sort_queue().submit(job) {
+        if !self.quick_sort_queue().submit(SortWork::File(job)) {
             self.show_toast("Sort failed");
             return;
         }
@@ -89,24 +89,54 @@ impl AppCore {
 
     /// The worker, spawned on first use so a session that never sorts (and every headless
     /// test that only exercises the guards) starts no thread.
-    fn quick_sort_queue(&mut self) -> &SortQueue {
+    fn quick_sort_queue(&mut self) -> &mut SortQueue {
         self.quick_sort_queue.get_or_insert_with(SortQueue::new)
     }
 
     /// Apply every sort that finished since the last tick. Called from `tick`; a no-op when the
     /// worker was never started or nothing has completed.
     pub fn poll_quick_sort(&mut self) {
-        let Some(queue) = self.quick_sort_queue.as_ref() else {
-            return;
-        };
-        for done in queue.drain() {
-            self.finish_quick_sort(done);
+        while let Some((current, done)) = self.quick_sort_queue.as_mut().and_then(SortQueue::poll) {
+            match done {
+                SortDone::Filed(job, result) => {
+                    self.finish_quick_sort(current, job, result);
+                }
+                SortDone::Undone {
+                    index,
+                    from,
+                    name,
+                    mode,
+                    result,
+                } => {
+                    if result.is_err() {
+                        self.show_toast("Couldn't undo the sort");
+                    } else if current {
+                        if mode == SortMode::Move {
+                            self.restore_sorted_photo(index, &from);
+                        }
+                        self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
+                    }
+                }
+            }
         }
     }
 
-    /// One completed sort: record the undo entry, or put the item back and say what went wrong.
-    fn finish_quick_sort(&mut self, done: SortDone) {
-        let SortDone { job, result } = done;
+    fn restore_sorted_photo(&mut self, index: usize, path: &Path) {
+        // An immediate Undo can beat the delayed advance. Finish retiring the
+        // old item before putting it back, and don't duplicate a rescanned path.
+        self.flush_pending_delete();
+        self.deleted.remove(path);
+        if !(0..self.source.len()).any(|i| self.source.path(i) == Some(path)) {
+            self.reinsert_after_restore(index, path);
+        }
+    }
+
+    fn finish_quick_sort(
+        &mut self,
+        current: bool,
+        job: SortJob,
+        result: Result<crate::quick_sort::SortOutcome, String>,
+    ) {
         let name = crate::engine::file_name_of(&job.src.to_string_lossy());
         match result {
             Ok(outcome) => {
@@ -118,6 +148,9 @@ impl AppCore {
                         "Sorted, but {} sidecar file(s) stayed behind",
                         outcome.sidecar_failures
                     ));
+                }
+                if !current {
+                    return;
                 }
                 self.undo_stack.push(UndoAction::Sorted {
                     index: job.index,
@@ -134,9 +167,8 @@ impl AppCore {
                 // A Move already retired the item from the deck on the keypress. The file is
                 // still on disk, so put it back where it was rather than leaving the user with
                 // a photo that silently vanished from the deck but not from the folder.
-                if job.mode == SortMode::Move {
-                    self.flush_pending_delete();
-                    self.reinsert_after_restore(job.index, &job.src);
+                if current && job.mode == SortMode::Move {
+                    self.restore_sorted_photo(job.index, &job.src);
                 }
             }
         }
@@ -153,19 +185,15 @@ impl AppCore {
         name: String,
         mode: SortMode,
     ) {
-        match crate::quick_sort::undo_sort(&from, &to, &sidecars, mode) {
-            Ok(()) => {
-                if mode == SortMode::Move {
-                    self.reinsert_after_restore(index, &from);
-                }
-                self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
-            }
-            Err(e) => {
-                eprintln!("undo sort failed: {}: {e}", to.display());
-                // The file is still safely at its sorted location either way; the entry is
-                // spent, matching how a failed undelete reports and moves on.
-                self.show_toast("Couldn't undo the sort");
-            }
+        if !self.quick_sort_queue().submit(SortWork::Undo {
+            index,
+            from,
+            to,
+            sidecars,
+            name,
+            mode,
+        }) {
+            self.show_toast("Couldn't undo the sort");
         }
     }
 }
@@ -244,6 +272,93 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the quick-sort worker never reported");
+    }
+
+    fn drain_worker(core: &mut AppCore) {
+        for _ in 0..200 {
+            core.poll_quick_sort();
+            if !core.quick_sort_queue.as_ref().unwrap().busy() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("worker did not finish");
+    }
+
+    #[test]
+    fn a_slow_sort_cannot_edit_a_different_folder_or_its_undo_history() {
+        for fails in [false, true] {
+            let t = TempTree::new(if fails { "old_failed" } else { "old_ok" });
+            let src = t.write("src/a.jpg", "old");
+            let dest = if fails {
+                t.write("blocked", "file")
+            } else {
+                t.path("out")
+            };
+            let mut core = test_core();
+            configure(&mut core, 0, &dest, SortMode::Move);
+            core.source = Arc::new(FsSource::new(vec![src.clone()]));
+            core.mark_resolved(0);
+            core.quick_sort_to_slot(0);
+            let other = t.write("new/b.jpg", "new");
+            core.rebuild_playlist(
+                Arc::new(FsSource::new(vec![other.clone()])),
+                t.path("new"),
+                None,
+                false,
+                0,
+            );
+            // Hold delivery until the replacement folder is installed, even on a fast disk.
+            drain_worker(&mut core);
+            assert_eq!(src.exists(), fails);
+            assert!(core.undo_stack.is_empty());
+            assert_eq!(core.source.len(), 1);
+            assert_eq!(core.source.path(0), Some(other.as_path()));
+        }
+    }
+
+    #[test]
+    fn undo_finishes_on_disk_without_inserting_into_a_reopened_folder() {
+        let t = TempTree::new("undo_reopen");
+        let src = t.write("src/a.jpg", "pixels");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("out"), SortMode::Move);
+        core.root = t.path("src");
+        core.source = Arc::new(FsSource::new(vec![src.clone()]));
+        core.mark_resolved(0);
+        core.quick_sort_to_slot(0);
+        core.flush_pending_delete();
+        settle(&mut core);
+        core.undo();
+        assert!(core.quick_sort_queue.as_ref().unwrap().busy());
+        for folder in ["new", "src"] {
+            let other = t.write(&format!("{folder}/b.jpg"), "other");
+            core.rebuild_playlist(
+                Arc::new(FsSource::new(vec![other])),
+                t.path(folder),
+                None,
+                false,
+                0,
+            );
+        }
+        drain_worker(&mut core);
+        assert_eq!(std::fs::read(&src).unwrap(), b"pixels");
+        assert_eq!(core.source.len(), 1);
+        assert_eq!(core.source.path(0), Some(t.path("src/b.jpg").as_path()));
+    }
+
+    #[test]
+    fn a_sort_keeps_an_idle_host_polling_until_delivery() {
+        let t = TempTree::new("poll");
+        let mut core = test_core();
+        configure(&mut core, 0, &t.path("out"), SortMode::Copy);
+        core.source = Arc::new(FsSource::new(vec![t.write("src/a.jpg", "pixels")]));
+        core.mark_resolved(0);
+        assert!(!core.work_pending());
+        core.quick_sort_to_slot(0);
+        assert!(core.work_pending());
+        settle(&mut core);
+        assert!(!core.work_pending());
     }
 
     #[test]
@@ -506,7 +621,16 @@ mod tests {
         assert!(!src.exists());
 
         core.undo();
-
+        assert!(
+            core.work_pending(),
+            "Undo returns before the worker result is applied"
+        );
+        drain_worker(&mut core);
+        assert_eq!(
+            core.source.len(),
+            1,
+            "no duplicate before the advance delay"
+        );
         assert_eq!(
             std::fs::read_to_string(&src).expect("restored"),
             "pixels",
@@ -537,7 +661,7 @@ mod tests {
         settle(&mut core);
 
         core.undo();
-
+        drain_worker(&mut core);
         assert!(src.exists(), "the original was never ours to move");
         assert!(!dest.join("a.jpg").exists(), "the copy we made is gone");
     }

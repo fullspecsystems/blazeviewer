@@ -205,6 +205,9 @@ impl AppCore {
         // (different root) clears the whole stack.
         if !same_root {
             self.undo_stack.clear();
+            if let Some(queue) = &mut self.quick_sort_queue {
+                queue.new_deck();
+            }
         }
         // Invalidate the ring + bump the epoch (discards in-flight old decodes), then refill
         // around the new current photo. No synchronous decode on the event loop (task #18

@@ -490,18 +490,15 @@ pub fn move_file(from: &Path, to: &Path) -> Result<(), String> {
 
 /// [`move_file`] with the rename injected, so a test can force the cross-volume path without
 /// needing two real filesystems.
-///
-/// The fallback deliberately ignores *why* the rename failed rather than matching on
-/// `ErrorKind::CrossesDevices` (still unstable, and platforms disagree on which errno they
-/// raise). A copy that then also fails reports **its own** error — the rename's `EXDEV` would
-/// only mislead. The source is never removed until the copy has succeeded.
 pub fn move_file_with(
     from: &Path,
     to: &Path,
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    if rename(from, to).is_ok() {
-        return Ok(());
+    match rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        Err(e) => return Err(e.to_string()),
     }
     std::fs::copy(from, to).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::remove_file(from) {
@@ -527,11 +524,57 @@ pub struct SortJob {
     pub slot_label: String,
 }
 
-/// A finished sort, reported back to the event loop.
-#[derive(Debug)]
-pub struct SortDone {
-    pub job: SortJob,
-    pub result: Result<SortOutcome, String>,
+/// All edits share the same FIFO, including Undo. Otherwise undo can race
+/// a later move that is choosing a free destination or reading sidecars.
+pub(crate) enum SortWork {
+    File(SortJob),
+    Undo {
+        index: usize,
+        from: PathBuf,
+        to: PathBuf,
+        sidecars: Vec<(PathBuf, PathBuf)>,
+        name: String,
+        mode: SortMode,
+    },
+}
+
+pub(crate) enum SortDone {
+    Filed(SortJob, Result<SortOutcome, String>),
+    Undone {
+        index: usize,
+        from: PathBuf,
+        name: String,
+        mode: SortMode,
+        result: Result<(), String>,
+    },
+}
+
+impl SortWork {
+    fn run(self) -> SortDone {
+        match self {
+            Self::File(job) => {
+                let result = perform(&job.src, &job.dest_dir, job.mode);
+                SortDone::Filed(job, result)
+            }
+            Self::Undo {
+                index,
+                from,
+                to,
+                sidecars,
+                name,
+                mode,
+            } => {
+                let result = undo_sort(&from, &to, &sidecars, mode);
+                SortDone::Undone {
+                    index,
+                    from,
+                    name,
+                    mode,
+                    result,
+                }
+            }
+        }
+    }
 }
 
 /// The quick-sort worker: **one** thread draining a queue, plus the channel results come back
@@ -545,44 +588,69 @@ pub struct SortDone {
 /// is the filesystem, which does not go faster for being asked concurrently. It also makes
 /// undo order equal press order, which is what the user expects from a stack.
 pub struct SortQueue {
-    jobs: std::sync::mpsc::Sender<SortJob>,
-    done: std::sync::mpsc::Receiver<SortDone>,
+    jobs: std::sync::mpsc::Sender<(u64, SortWork)>,
+    done: std::sync::mpsc::Receiver<(u64, SortDone)>,
+    // Both counters belong to the event loop. Count even completed jobs until
+    // the UI consumes their results, so the last result cannot sleep forever.
+    pending: usize,
+    deck: u64,
 }
 
 impl SortQueue {
-    /// Spawn the worker.
     pub fn new() -> SortQueue {
-        let (jobs_tx, jobs_rx) = std::sync::mpsc::channel::<SortJob>();
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<SortDone>();
+        let (jobs, rx) = std::sync::mpsc::channel::<(u64, SortWork)>();
+        let (tx, done) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("blaze-quick-sort".into())
             .spawn(move || {
-                // Ends when the sender drops (app teardown) — nothing to join, nothing to
-                // flush: every job either completed or never started, and neither state
-                // needs persisting (privacy #2 — no on-disk queue).
-                while let Ok(job) = jobs_rx.recv() {
-                    let result = perform(&job.src, &job.dest_dir, job.mode);
-                    if done_tx.send(SortDone { job, result }).is_err() {
-                        break; // the core is gone
+                for (deck, work) in rx {
+                    if tx.send((deck, work.run())).is_err() {
+                        break;
                     }
                 }
             })
             .expect("spawn the quick-sort worker");
         SortQueue {
-            jobs: jobs_tx,
-            done: done_rx,
+            jobs,
+            done,
+            pending: 0,
+            deck: 0,
         }
     }
 
-    /// Queue a sort. Returns `false` only if the worker died, which the caller reports rather
-    /// than silently dropping the user's keypress.
-    pub fn submit(&self, job: SortJob) -> bool {
-        self.jobs.send(job).is_ok()
+    pub(crate) fn submit(&mut self, work: SortWork) -> bool {
+        if self.jobs.send((self.deck, work)).is_err() {
+            return false;
+        }
+        self.pending += 1;
+        true
     }
 
-    /// Every sort that has finished since the last call. Never blocks — called from `tick`.
-    pub fn drain(&self) -> Vec<SortDone> {
-        self.done.try_iter().collect()
+    pub(crate) fn busy(&self) -> bool {
+        self.pending != 0
+    }
+
+    /// Same lifetime as Undo history. An ordinary sort itself rebuilds
+    /// the playlist, so content_gen would reject the sort's own result.
+    pub(crate) fn new_deck(&mut self) {
+        self.deck = self.deck.wrapping_add(1);
+    }
+
+    pub(crate) fn poll(&mut self) -> Option<(bool, SortDone)> {
+        if !self.busy() {
+            return None;
+        }
+        match self.done.try_recv() {
+            Ok((deck, done)) => {
+                self.pending -= 1;
+                Some((deck == self.deck, done))
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending = 0;
+                None
+            }
+        }
     }
 }
 
@@ -1263,6 +1331,18 @@ mod tests {
     }
 
     #[test]
+    fn a_denied_rename_does_not_copy_and_delete() {
+        let t = TempTree::new("denied");
+        let src = t.write("src/a.jpg", "pixels");
+        let dst = t.path("src/b.jpg");
+        let result = move_file_with(&src, &dst, |_, _| {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+        assert!(result.is_err());
+        assert!(src.exists() && !dst.exists());
+    }
+
+    #[test]
     fn move_file_falls_back_to_copy_when_the_rename_cannot_cross() {
         let t = TempTree::new("exdev");
         let src = t.write("src/a.jpg", "bytes");
@@ -1271,7 +1351,7 @@ mod tests {
 
         // Force the cross-volume path without needing a second filesystem.
         let out = move_file_with(&src, &dst, |_, _| {
-            Err(std::io::Error::other("simulated EXDEV"))
+            Err(std::io::ErrorKind::CrossesDevices.into())
         });
 
         assert!(out.is_ok(), "the copy fallback carried it: {out:?}");
@@ -1287,7 +1367,7 @@ mod tests {
         let dst = t.path("nope/deeper/a.jpg");
 
         let out = move_file_with(&src, &dst, |_, _| {
-            Err(std::io::Error::other("simulated EXDEV"))
+            Err(std::io::ErrorKind::CrossesDevices.into())
         });
 
         assert!(out.is_err(), "reports the copy's own error");

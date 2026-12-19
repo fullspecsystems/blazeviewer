@@ -522,6 +522,7 @@ impl AppCore {
             || self.video.as_ref().is_some_and(|v| v.needs_frame_pacing())
             // A delete waiting out a retiring video reader (bounded retry).
             || self.pending_delete_retry.is_some()
+            || self.quick_sort_queue.as_ref().is_some_and(|q| q.busy())
             // A tree-io job (the folder tree's read_dir derivation / a Go sibling
             // lookup) keeps the loop polling so `tick` installs it when it lands.
             || self.tree_io.is_some()
