@@ -2351,8 +2351,8 @@ final class CoreModel {
         if let sa = sessionAudio, Date().timeIntervalSince(sessionAudioSampledAt) >= 0.25 {
             sessionAudioSampledAt = Date()
             sa.topUp()
-            let (state, position) = sa.sample()
-            core.video_audio_clock(sa.sessionId, state, position)
+            let sample = sa.sample()
+            core.video_audio_clock(sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1)
         }
         // The playback row shows while a video is active — native OR session-backed —
         // and the info line is on: either the persistent `i` line or the transient

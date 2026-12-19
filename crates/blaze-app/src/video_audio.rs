@@ -257,6 +257,7 @@ mod imp {
                 state,
                 position,
                 sampled_at_monotonic: Duration::ZERO, // delivered immediately
+                output_latency: None,
             })
         }
     }

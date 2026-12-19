@@ -250,6 +250,7 @@ impl WasapiAudio {
             state,
             position: Duration::from_nanos(self.shared.position_nanos.load(Ordering::Acquire)),
             sampled_at_monotonic: Duration::ZERO, // delivered immediately after sampling
+            output_latency: None,
         })
     }
 }

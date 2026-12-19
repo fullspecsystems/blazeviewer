@@ -247,6 +247,9 @@ pub struct VideoSession {
     has_audio: Option<bool>,
     /// The latest shell audio-clock sample and when it arrived here.
     audio_last: Option<(AudioClockSample, Instant)>,
+    /// Frame PTS and signed pacing adjustment at the instant of audio_last.
+    /// Comparing that audio sample with a *later* frame would invent up to 250 ms of drift.
+    sync_pair: Option<(Duration, f64)>,
     /// Audio is broken (player failed): playback continues silently on the
     /// monotonic clock — never a session failure.
     audio_failed: bool,
@@ -317,6 +320,7 @@ impl VideoSession {
             started: false,
             has_audio: None,
             audio_last: None,
+            sync_pair: None,
             audio_failed: false,
             audio_wait_since: None,
             resume_after_seek: true,
@@ -479,6 +483,8 @@ impl VideoSession {
                             let since = *self.starved_since.get_or_insert(now);
                             if now.saturating_duration_since(since) >= STARVATION_REBUFFER {
                                 self.starved_since = None;
+                                self.trace_sync("rebuffer", now);
+                                self.sync_pair = None;
                                 self.rebuffers += 1; // the diag's freeze counter
                                 self.clock.freeze(now);
                                 self.transition(Buffering, &mut update);
@@ -527,7 +533,7 @@ impl VideoSession {
     pub fn seek_to(
         &mut self,
         target: Duration,
-        _now: Instant,
+        now: Instant,
         resume: Option<bool>,
     ) -> Option<Duration> {
         use VideoSessionState::*;
@@ -558,6 +564,14 @@ impl VideoSession {
         self.credits_out = 0;
         self.eos = false;
         self.starved_since = None;
+        if crate::app_core_impl::blaze_trace() {
+            eprintln!(
+                "[blaze-video] seek target_ms={:.1} {}",
+                target.as_secs_f64() * 1000.0,
+                self.sync_diag(now)
+            );
+        }
+        self.sync_pair = None;
         self.desired_seek = Some(target);
         self.audio_seek_ack = Some(target);
         // Freeze the clock AT the target: the HUD shows where we're going while
@@ -641,6 +655,8 @@ impl VideoSession {
         if self.state == VideoSessionState::Playing {
             self.starved_since = None;
             self.clock.freeze(now);
+            self.trace_sync("pause", now);
+            self.sync_pair = None;
             self.state = VideoSessionState::Paused;
         }
     }
@@ -650,6 +666,7 @@ impl VideoSession {
         if self.state == VideoSessionState::Paused {
             let pos = self.clock.position;
             self.clock.run_from(pos, now);
+            self.trace_sync("resume", now);
             self.state = VideoSessionState::Playing;
         }
     }
@@ -717,6 +734,12 @@ impl VideoSession {
         if sample.session_id != self.id {
             return; // a straggler from a replaced player must not re-anchor us
         }
+        let previous = self.audio_last.map(|(s, _)| s.state);
+        if sample.state == AudioClockState::Buffering && previous == Some(AudioClockState::Playing)
+        {
+            self.trace_sync("audio-buffering", now);
+        }
+        self.sync_pair = None;
         if sample.state == AudioClockState::Failed {
             self.audio_failed = true;
             self.audio_last = None;
@@ -725,6 +748,7 @@ impl VideoSession {
         // The audio "ack" after a seek (plan step 6): until a sample lands near
         // the target, its position is the stale pre-seek one — record readiness
         // but apply no correction (a stale sample must not yank the clock back).
+        let waiting = self.audio_seek_ack.is_some();
         if let Some(target) = self.audio_seek_ack {
             let gap = sample.position.abs_diff(target);
             if gap <= Duration::from_secs(1) {
@@ -734,6 +758,7 @@ impl VideoSession {
                 return;
             }
         }
+        let mut discontinuity = false;
         if self.state == VideoSessionState::Playing && sample.state == AudioClockState::Playing {
             let target = sample.position;
             let current = self.clock.position(now);
@@ -744,6 +769,7 @@ impl VideoSession {
                 current - target
             };
             if gap >= AUDIO_HARD_REANCHOR {
+                discontinuity = true;
                 self.clock.run_from(target, now);
             } else if gap > Duration::ZERO {
                 let step = gap.min(MAX_AUDIO_CORRECTION);
@@ -754,8 +780,56 @@ impl VideoSession {
                 };
                 self.clock.run_from(corrected, now);
             }
+            let step = self.clock.position(now).as_secs_f64() - current.as_secs_f64();
+            self.sync_pair = self.current_pts.map(|pts| (pts, step));
         }
         self.audio_last = Some((sample, now));
+        if discontinuity {
+            self.trace_sync("reanchor", now);
+        }
+        if waiting {
+            self.trace_sync("seek-ack", now);
+        } else if sample.state == AudioClockState::Playing && previous != Some(sample.state) {
+            self.trace_sync("audio-playing", now);
+        }
+    }
+
+    fn trace_sync(&self, event: &str, now: Instant) {
+        if crate::app_core_impl::blaze_trace() {
+            eprintln!(
+                "[blaze-video] {event} pos={:.1}s {}",
+                self.position(now).as_secs_f64(),
+                self.sync_diag(now)
+            );
+        }
+    }
+
+    /// Positive av_ms means picture ahead of sound. Both timestamps refer to the same
+    /// tick. This measures frame selection, not physical scanout or speaker delivery.
+    /// Only format for opt-in tracing, never on the per-frame presentation path.
+    pub(crate) fn sync_diag(&self, now: Instant) -> String {
+        let Some((audio, at)) = self.audio_last else {
+            return "sync=no_sample".into();
+        };
+        let age = now.saturating_duration_since(at).as_millis();
+        if self.audio_seek_ack.is_some() {
+            return format!(
+                "sync=seek_wait audio_ms={:.1} sample_age_ms={age}",
+                audio.position.as_secs_f64() * 1000.0
+            );
+        }
+        let Some((pts, step)) = self.sync_pair else {
+            return format!("sync=unpaired audio={:?} sample_age_ms={age}", audio.state);
+        };
+        let offset = (pts.as_secs_f64() - audio.position.as_secs_f64()) * 1000.0;
+        let output = audio.output_latency.map_or_else(
+            || "unknown".into(),
+            |d| format!("{:.1}", d.as_secs_f64() * 1000.0),
+        );
+        format!(
+            "av_ms={offset:+.1} output_ms={output} correction_ms={:+.1} sample_age_ms={age}",
+            step * 1000.0
+        )
     }
 
     /// Whether the stream has an audio track (from `Opened`; `None` = unknown yet).
@@ -975,6 +1049,7 @@ mod tests {
             state,
             position: Duration::from_millis(pos_ms),
             sampled_at_monotonic: Duration::ZERO,
+            output_latency: None,
         }
     }
 
@@ -1734,8 +1809,22 @@ mod tests {
         s.on_audio_clock(audio_sample(0, AudioClockState::Paused), t0);
         s.poll(t0); // → Playing at position 0
 
+        // The last picture can lag even if the *clock* caught up. Sample once and
+        // report the same pair later, independently of when the diagnostic prints.
+        assert!(!s.sync_diag(t0).contains("av_ms="));
         // Audio 200 ms ahead: within the smooth band → one bounded step (50 ms).
-        s.on_audio_clock(audio_sample(200, AudioClockState::Playing), t0);
+        let mut a = audio_sample(200, AudioClockState::Playing);
+        a.output_latency = Some(Duration::from_millis(17));
+        s.on_audio_clock(a, t0);
+        let line = s.sync_diag(t0 + Duration::from_millis(180));
+        for field in [
+            "av_ms=-200.0",
+            "output_ms=17.0",
+            "correction_ms=+50.0",
+            "sample_age_ms=180",
+        ] {
+            assert!(line.contains(field), "{line}");
+        }
         let pos = s.position(t0);
         assert_eq!(
             pos,
@@ -1751,6 +1840,8 @@ mod tests {
             "hard re-anchor"
         );
 
+        assert!(s.sync_diag(t0).contains("correction_ms=+2000.0"));
+        assert!(s.sync_diag(t0).contains("av_ms=-2050.0"));
         // A foreign session's straggler sample must not touch the clock.
         let mut foreign = audio_sample(30_000, AudioClockState::Playing);
         foreign.session_id = VideoSessionId(999);
@@ -1760,6 +1851,9 @@ mod tests {
         // Audio behind: bounded step backward (never a big visible jump).
         s.on_audio_clock(audio_sample(1_900, AudioClockState::Playing), t0);
         assert_eq!(s.position(t0), Duration::from_millis(2_000));
+        assert!(s.sync_diag(t0).contains("correction_ms=-50.0"));
+        s.on_audio_clock(audio_sample(1_900, AudioClockState::Buffering), t0);
+        assert!(!s.sync_diag(t0).contains("av_ms="));
     }
 
     /// Phase 5: an audio failure flips to permanent silent fallback — playback
@@ -1938,6 +2032,8 @@ mod tests {
             "stale audio ignored, got {:?}",
             s.position(t0)
         );
+        assert!(!s.sync_diag(t0).contains("av_ms="));
+        assert!(s.sync_diag(t0).contains("seek_wait"));
         // Once audio lands near the target, corrections resume (hard band).
         s.on_audio_clock(audio_sample(30_400, AudioClockState::Playing), t0);
         s.on_audio_clock(audio_sample(31_000, AudioClockState::Playing), t0);
@@ -2190,6 +2286,7 @@ mod tests {
                     state: AudioClockState::Failed,
                     position: Duration::ZERO,
                     sampled_at_monotonic: Duration::ZERO,
+                    output_latency: None,
                 },
                 Instant::now(),
             );

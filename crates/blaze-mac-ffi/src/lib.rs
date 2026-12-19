@@ -1415,7 +1415,13 @@ impl AppCoreHandle {
     /// Host → core: one audio clock sample (the shell half of the clock bridge
     /// the winit shell implements in `video_audio.rs`). `state`: 0 Opening,
     /// 1 Playing, 2 Paused, 3 Buffering, 4 Ended, 5 Failed, 6 Absent.
-    fn video_audio_clock(&mut self, session_id: u64, state: u8, position_secs: f64) {
+    fn video_audio_clock(
+        &mut self,
+        session_id: u64,
+        state: u8,
+        position_secs: f64,
+        latency_secs: f64,
+    ) {
         use blaze_app_core::video::{AudioClockSample, AudioClockState, VideoSessionId};
         let state = match state {
             1 => AudioClockState::Playing,
@@ -1430,6 +1436,7 @@ impl AppCoreHandle {
             session_id: VideoSessionId(session_id),
             state,
             position: std::time::Duration::from_secs_f64(position_secs.max(0.0)),
+            output_latency: std::time::Duration::try_from_secs_f64(latency_secs).ok(),
             sampled_at_monotonic: std::time::Duration::ZERO, // delivered immediately
         });
     }
@@ -5344,7 +5351,13 @@ mod ffi {
         fn demux_state(ptr: usize) -> u8;
         fn demux_seek(ptr: usize, secs: f64);
         fn demux_free(ptr: usize);
-        fn video_audio_clock(&mut self, session_id: u64, state: u8, position_secs: f64);
+        fn video_audio_clock(
+            &mut self,
+            session_id: u64,
+            state: u8,
+            position_secs: f64,
+            latency_secs: f64,
+        );
         fn context_menu(&mut self);
 
         // The native Help panel (task #54, mac-first): on a PanelsChanged marker call

@@ -583,35 +583,37 @@ final class SessionAudioPlayer {
         return true
     }
 
-    /// One clock sample: (state, played position in seconds). The position is the
+    /// One clock sample: (state, played position, measured output latency in seconds). The position is the
     /// rendered sample time since the last anchor minus the output's presentation
     /// latency — the plan's "position actually played", not PCM bytes written.
     /// States: 0 Opening, 1 Playing, 2 Paused, 3 Buffering, 4 Ended, 5 Failed.
-    func sample() -> (state: UInt8, positionSecs: Double) {
-        if failed { return (5, epochSecs) }  // Failed
-        if !opened { return (0, 0) }  // Opening — the async open is still in flight
+    func sample() -> (state: UInt8, positionSecs: Double, latencySecs: Double?) {
+        if failed { return (5, epochSecs, nil) }  // Failed
+        if !opened { return (0, 0, nil) }  // Opening — the async open is still in flight
         // A track switch in flight: Buffering at the captured playhead (the node is
         // stopped, so the live player time would read 0). The core applies no clock
         // corrections on a Buffering sample — video plays on, audio rejoins at the
         // playhead when the transaction commits (macos-video-smoothness §2).
-        if switching { return (3, switchPlayhead) }
+        if switching { return (3, switchPlayhead, nil) }
         var played = 0.0
+        var outputLatency: Double?
         if let nodeTime = node.lastRenderTime,
             let playerTime = node.playerTime(forNodeTime: nodeTime),
             playerTime.isSampleTimeValid
         {
             let latency = engine.outputNode.presentationLatency
+            outputLatency = latency
             played = max(0, Double(playerTime.sampleTime) / rate - latency)
         }
         let position = epochSecs + played
         // A transient stall (slow network read): report Buffering at the frozen
         // position so the core doesn't treat the stalled clock as authoritative
         // (plan 1G) — it re-anchors when a chunk lands and playback resumes.
-        if rebuffering && !sourceDrained { return (3, position) }  // Buffering
+        if rebuffering && !sourceDrained { return (3, position, outputLatency) }  // Buffering
         // Ended only on a CLEAN drain (Eof): a Failed read latched `failed` above,
         // so a corrupt tail reports Failed, never a silent Ended (R12).
-        if sourceDrained && inFlight == 0 { return (4, position) }  // Ended
-        return (paused ? 2 : 1, position)  // Paused : Playing
+        if sourceDrained && inFlight == 0 { return (4, position, outputLatency) }  // Ended
+        return (paused ? 2 : 1, position, outputLatency)  // Paused : Playing
     }
 
     /// Full teardown: gate stragglers, stop rendering, drop the engine. The Rust

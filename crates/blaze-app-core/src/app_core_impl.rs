@@ -135,7 +135,7 @@ fn hud_row(r: DetailRow) -> Row {
 
 /// `PB_TRACE=1` → present/draw diagnostics to stderr (dev-only; zero cost when off
 /// after the first check). Pairs with the Swift host's `blazeTrace` size reports.
-fn blaze_trace() -> bool {
+pub(crate) fn blaze_trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("PB_TRACE").is_some())
 }

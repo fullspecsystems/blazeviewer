@@ -342,6 +342,8 @@ pub struct AudioClockSample {
     pub position: Duration,
     /// Monotonic time the position was read, relative to the session clock epoch.
     pub sampled_at_monotonic: Duration,
+    /// Device latency already subtracted by the player, when known. Diagnostic only.
+    pub output_latency: Option<Duration>,
 }
 
 // ---------------------------------------------------------------------------

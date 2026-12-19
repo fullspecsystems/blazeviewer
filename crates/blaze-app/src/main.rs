@@ -3712,6 +3712,7 @@ impl App {
                                     state: blaze_app_core::video::AudioClockState::Failed,
                                     position: Duration::ZERO,
                                     sampled_at_monotonic: Duration::ZERO,
+                                    output_latency: None,
                                 });
                         }
                     }

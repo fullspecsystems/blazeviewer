@@ -1197,10 +1197,11 @@ impl AppCore {
                     .filter(|(id, _, _)| *id == session_id)
                     .map_or(0, |(_, _, n)| n);
                 eprintln!(
-                    "[blaze-video] session diag: dropped={dropped} (+{}) rebuf={} pos={:.1}s",
+                    "[blaze-video] session diag: dropped={dropped} (+{}) rebuf={} pos={:.1}s {}",
                     dropped.saturating_sub(prev),
                     v.session.rebuffers(),
-                    v.session.position(now).as_secs_f64()
+                    v.session.position(now).as_secs_f64(),
+                    v.session.sync_diag(now)
                 );
                 self.video_diag_last = Some((session_id, now, dropped));
             }
