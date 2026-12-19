@@ -29,6 +29,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, the video info bar keeps its shape and filename truncation as it fades out.
 - On Mac, a gap in the audio during MKV playback could leave the picture ahead of the sound.
   Blaze now resumes at the last audio sample it played. Seeking also clears the old audio queue.
 - Copy Image keeps supported wide-gamut color profiles on Mac and Windows.

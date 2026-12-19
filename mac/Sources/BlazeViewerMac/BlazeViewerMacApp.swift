@@ -387,7 +387,10 @@ struct ContentView: View {
             // alignment picks (right by default). Non-interactive; the toast rides above it.
             .overlay(alignment: infoLineAlignment(model.infoLineAlign)) {
                 if model.infoLineVisible {
-                    InfoLineView(model: model)
+                    // Capture the layout at the transition boundary. SwiftUI retains the
+                    // outgoing view while its opacity falls, even after controls turn off.
+                    let playbackRow = model.videoControlsVisible
+                    InfoLineView(model: model, playbackRow: playbackRow)
                         .onGeometryChange(for: CGRect.self) {
                             $0.frame(in: .named(Self.contentSpace))
                         } action: { infoLineFrame = $0 }
@@ -396,7 +399,7 @@ struct ContentView: View {
                         // Interactive only when the video playback row is present (its
                         // play/pause + scrubber need clicks/drags); otherwise the corner pill
                         // stays click-through so it never swallows canvas input (task 79.9).
-                        .allowsHitTesting(model.videoControlsVisible)
+                        .allowsHitTesting(playbackRow)
                         // Explicit (was the implicit default) so it reads the same as the
                         // corner panels; the fade is driven by `withAnimation` in the model.
                         .transition(.opacity)

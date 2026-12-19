@@ -8,6 +8,7 @@ import SwiftUI
 
 struct InfoLineView: View {
     let model: CoreModel
+    let playbackRow: Bool
 
     // The pill's geometry. The codec badge is inset from the pill by ~`inset` on the top,
     // right, and bottom (its own vertical padding makes it about the row height, and the pill's
@@ -23,7 +24,7 @@ struct InfoLineView: View {
     static let animationMark = "square.stack.3d.forward.dottedline"
 
     var body: some View {
-        if model.videoControlsVisible {
+        if playbackRow {
             // Two-row pill: the summary on top, the interactive playback row below. A
             // reasonable min width so the scrubber is usable on short configs, capped so a
             // long filename truncates rather than spanning the screen; the summary centers
