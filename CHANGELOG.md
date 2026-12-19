@@ -33,6 +33,8 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - Some HDR video previews were slightly too dim on Linux and on Mac when using FFmpeg.
+- Seeking in Blu-ray transport streams over a network could briefly freeze playback
+  while Blaze reread several seconds of audio and video.
 - On Mac, the video info bar keeps its shape and filename truncation as it fades out.
 - On Mac, pressing Space after a video ends now consistently advances to the next item.
   Press `P` to replay the video.

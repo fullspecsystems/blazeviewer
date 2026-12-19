@@ -262,6 +262,9 @@ impl FfAudioDecoder {
         if rate == 0 || channels == 0 {
             return Err("audio track has no format".into());
         }
+        if time_base.0 <= 0 || time_base.1 <= 0 {
+            return Err("audio track has an invalid time base".into());
+        }
         let stream = opened
             .ctx()
             .streams()
@@ -467,10 +470,11 @@ impl FfAudioDecoder {
         // which then blew the op-deadline watchdog and corrupted the demuxer (the
         // owner's "audio never recovers after a network seek", plan §7/1E). Seeking
         // by -1 uses the video Cues (~20-40 ms) and the forward-discard below still
-        // lands the audio precisely on `target` (audio units, within a GOP). The
-        // coarse target ignores a container start offset — harmless: a keyframe ≤
-        // av_target lands at or before the audio target, and the discard corrects.
-        let av_target = (to.as_secs_f64() * f64::from(ff::ffi::AV_TIME_BASE)) as i64;
+        // lands the audio precisely on `target` (audio units, within a GOP).
+        // Both steps need the same absolute timestamp. Seeking by elapsed time
+        // alone makes us reread the stream's start offset on every seek (often
+        // many seconds of interleaved video for a Blu-ray transport stream).
+        let av_target = demux_target_us(target, self.time_base);
         self.input.set_op_deadline(Some(OP_DEADLINE));
         let rc = unsafe {
             ff::ffi::avformat_seek_file(
@@ -555,6 +559,12 @@ impl FfAudioDecoder {
     }
 }
 
+/// avformat_seek_file with stream index -1 uses AV_TIME_BASE units.
+fn demux_target_us(pts: i64, time_base: (i32, i32)) -> i64 {
+    use ff::Rescale;
+    pts.rescale(time_base, (1, ff::ffi::AV_TIME_BASE))
+}
+
 /// Fold interleaved multichannel PCM to stereo, appending to `out`. FFmpeg's
 /// default channel order is FL FR FC LFE BL BR (then side/extra pairs): center
 /// and LFE feed both sides, surrounds their own side at −3 dB, with the
@@ -600,6 +610,16 @@ fn fold_to_stereo(samples: &[f32], src_ch: usize, out: &mut Vec<f32>) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn demux_seek_uses_the_same_absolute_timestamp_as_audio_discard() {
+        // Transport stream begins at 11.65 s on a 90 kHz clock. Seeking to
+        // movie second 20 must skip the same initial offset as the audio reader.
+        let absolute = 1_048_500 + 20 * 90_000;
+        assert_eq!(demux_target_us(absolute, (1, 90_000)), 31_650_000);
+        assert_eq!(demux_target_us(20_000, (1, 1000)), 20_000_000);
+        assert_eq!(demux_target_us(-48, (1, 48_000)), -1000);
+    }
 
     fn fixture(name: &str) -> PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

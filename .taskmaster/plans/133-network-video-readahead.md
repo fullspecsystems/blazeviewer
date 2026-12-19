@@ -218,6 +218,20 @@ Integration (real fixtures — these DO exercise the ring now):
 
 ## Handoff
 
+### Rowan · 2026-12-19 · A separate post-seek pause in transport streams
+
+An eight-track Blu-ray stream on SMB started at 11.65 s. Audio already discarded
+to the correct absolute timestamp, but its coarse seek used elapsed time alone.
+The extra read through interleaved video delayed the first audio sample. Use
+the same timestamp in the demuxer's time base, keeping the video index and the
+existing precise discard. Twelve matched targets per build, alternating builds,
+gave 293 → 3.7 ms p50 and 370 → 34 ms p95/p99 for the first audio read after
+seeking. These numbers exclude the seek itself and may include warm caches.
+
+In the muted Mac player the worst selected-frame gaps in three short runs
+were 1083, 875 and 92 ms before, then 92, 83 and 92 ms with the change. The
+symptom is intermittent. This is separate from the reported MKV pause below.
+
 ### Rowan · 2026-12-18 · Investigating a pause after seeking on Mac
 
 Picture and sound both stopped for 3–4 seconds during MKV playback over SMB,
