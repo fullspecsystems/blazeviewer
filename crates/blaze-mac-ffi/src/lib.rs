@@ -2388,7 +2388,7 @@ impl AppCoreHandle {
     // Swift pulls the pixels only when the generation changes — the `thumb_rgba` contract.──
 
     /// Bumped whenever the overlay changes; `0` = nothing showing. Swift caches its
-    /// `NSImage` against this and skips the pixel pull when it's unchanged — which is
+    /// `CGImage` against this and skips the pixel pull when it's unchanged — which is
     /// almost every frame, since a cue lives for seconds.
     fn subtitle_gen(&self) -> u64 {
         self.core.subtitles.gen()

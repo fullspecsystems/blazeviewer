@@ -1915,7 +1915,7 @@ mod tests {
                 .join("../blaze-decode/tests/fixtures/video/deep_seek_black_lead.mp4"),
             duration: Duration::from_secs(16),
             chapters: vec![Duration::ZERO],
-            audio_languages: Default::default(),
+            stream_languages: Default::default(),
         };
         let source = blaze_source::FsSource::with_feature(vec![], Some(std::sync::Arc::new(movie)));
         let img = decode_item(&source, 0, None, false).unwrap();

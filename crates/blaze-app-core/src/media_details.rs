@@ -401,7 +401,7 @@ fn disc_audio_labels_use_stream_id_not_menu_position() {
             .join("../blaze-decode/tests/fixtures/video/color_with_tone.mp4"),
         duration: std::time::Duration::from_secs(1),
         chapters: vec![],
-        audio_languages: std::sync::Arc::new(std::collections::BTreeMap::from([
+        stream_languages: std::sync::Arc::new(std::collections::BTreeMap::from([
             (1, "spa".into()),
             (2, "eng".into()),
         ])),

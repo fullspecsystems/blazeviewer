@@ -110,7 +110,7 @@ pub fn track_summary(track: &MediaTrack) -> String {
     // 7. An honest note on what we cannot render, so a listed track never reads as an
     //    offer. Last, so it is the final word on the row. (Bitmap/unsupported subtitles
     //    are shown in Details but will never be selectable in the #99 picker.)
-    if track.kind == TrackKind::Subtitle && !track.capability.is_renderable_text() {
+    if track.kind == TrackKind::Subtitle && !track.capability.is_renderable_subtitle() {
         parts.push("Unsupported".to_string());
     }
 
@@ -251,7 +251,7 @@ pub fn subtitle_picker_rows(
     use crate::subtitle::SubtitleChoice;
 
     let showing = selection.resolve(catalog, audio_language).map(|t| t.id);
-    crate::subtitle::picker_choices(catalog)
+    let mut rows: Vec<PickerRow> = crate::subtitle::picker_choices(catalog)
         .into_iter()
         .map(|choice| match choice {
             SubtitleChoice::Off => PickerRow {
@@ -274,7 +274,22 @@ pub fn subtitle_picker_rows(
                 active: showing == Some(id),
             },
         })
-        .collect()
+        .collect();
+    // A disc can carry two indistinguishable English streams. Number
+    // duplicates in stream order without guessing accessibility labels.
+    let mut counts = std::collections::HashMap::new();
+    for row in rows.iter().skip(2) {
+        counts.entry(row.label.clone()).or_insert((0, 0)).0 += 1;
+    }
+    for row in rows.iter_mut().skip(2) {
+        if let Some((total, n)) = counts.get_mut(&row.label) {
+            if *total > 1 {
+                *n += 1;
+                row.label.push_str(&format!(" {n}"));
+            }
+        }
+    }
+    rows
 }
 
 /// The **audio** picker's rows: every playable audio track (task #99).
@@ -693,6 +708,31 @@ mod tests {
         rows.iter()
             .map(|r| format!("{}{}", if r.active { "✓ " } else { "" }, r.label))
             .collect()
+    }
+
+    #[test]
+    fn pgs_tracks_are_numbered_only_for_identical_picker_labels() {
+        let t = subtitle("PGS", TrackCapability::Pgs);
+        let mut second = t.clone();
+        second.id.local_id = 1;
+        let mut third = t.clone();
+        third.id.local_id = 2;
+        third.language = Some("fra".into());
+        let c = catalog(
+            TrackSet::complete(vec![]),
+            TrackSet::complete(vec![t, second, third]),
+        );
+        let rows = subtitle_picker_rows(&c, &SubtitleSelection::off(), None);
+        assert_eq!(
+            picker_labels(&rows),
+            vec![
+                "✓ Off",
+                "Automatic",
+                "English · PGS 1",
+                "English · PGS 2",
+                "French · PGS"
+            ]
+        );
     }
 
     /// **The invariant the FFI rests on:** row *i* is `picker_choices()[i]`. Selecting a row

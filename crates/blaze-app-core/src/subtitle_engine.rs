@@ -6,18 +6,20 @@
 //! rasterizer (`blaze_hud::subtitle`) draws it. Both shells then read [`Self::bitmap`] +
 //! [`Self::rect`] and composite — the wgpu overlay on winit, a SwiftUI overlay on macOS.
 //!
-//! **Nothing expensive happens on the event loop.** Two jobs go to workers:
+//! **Nothing expensive happens on the event loop.** Workers handle three jobs:
 //! - Building the rasterizer — `FontSystem::new()` is **261 ms** (spike). Built **once**,
 //!   lazily, and kept: paying that per video would be worse than paying it once.
 //! - Loading cues — an `fs::read` for a sidecar, or a **full walk of the container** for
-//!   an embedded stream (39 s on the corpus MKV over SMB).
+//!   an embedded text stream (39 s on the corpus MKV over SMB).
+//! - PGS uses a bounded, seekable reader. Only the current picture is
+//!   presented, with a short queue for upcoming changes and clears.
 //!
 //! Until they land, no subtitle draws. A cue arriving 200 ms into the first play of a
 //! session is invisible; a frozen window is not.
 //!
 //! ## Cues stream; they do not arrive in a lump
 //!
-//! An embedded stream's reader hands cues over **as it finds them**, in presentation
+//! An embedded text stream's reader hands cues over **as it finds them**, in presentation
 //! order, and it walks the file ~70× faster than playback consumes it — so the first cue
 //! is on screen in well under a second and the reader stays far ahead of the playhead
 //! forever. Waiting for the whole 39 s read would be indistinguishable from broken. A
@@ -43,6 +45,9 @@ use blaze_source::ItemSource;
 
 use crate::cues::{CueTrack, SubtitleCue};
 use crate::subtitle::{place, Rect, SubtitleSelection, SubtitleStyle};
+
+#[cfg(feature = "ffprobe")]
+mod pictures;
 
 /// Which track's cues are loaded / loading: an item plus a track's `local_id`.
 ///
@@ -99,6 +104,8 @@ pub struct SubtitleEngine {
     /// stops `ensure_loaded` from starting another.
     loaded_for: Option<TrackKey>,
     load: Option<CueLoad>,
+    #[cfg(feature = "ffprobe")]
+    pictures: Option<pictures::Pictures>,
     /// Bumped whenever the bitmap changes, so a shell can skip an unchanged transfer
     /// (the `thumb_gen` pattern). `0` = nothing to show.
     gen: u64,
@@ -203,6 +210,10 @@ impl SubtitleEngine {
 
     /// Is a worker still doing something? Keeps the tick alive so results land promptly.
     pub fn working(&self) -> bool {
+        #[cfg(feature = "ffprobe")]
+        if let Some(p) = &self.pictures {
+            return p.working();
+        }
         self.raster_rx.is_some() || self.load.is_some()
     }
 
@@ -261,6 +272,12 @@ impl SubtitleEngine {
     /// Stop showing, without forgetting the track. Idempotent — calling it every tick
     /// while nothing is showing costs one `Option` check.
     pub fn hide(&mut self) {
+        // Missing geometry or clock invalidates a picture too. Rebuild it
+        // at the current playhead when the presentation resumes.
+        #[cfg(feature = "ffprobe")]
+        if self.pictures.take().is_some() {
+            self.loaded_for = None;
+        }
         if self.bitmap.is_some() {
             self.bitmap = None;
             self.rect = None;
@@ -284,16 +301,8 @@ impl SubtitleEngine {
         deck_gen: u64,
         catalog: Option<&MediaTrackCatalog>,
         audio_language: Option<&str>,
+        _media: Option<&blaze_decode::video::VideoInput>,
     ) {
-        // The rasterizer: once, ever. 261 ms is worth paying a single time.
-        if self.raster.is_none() && self.raster_rx.is_none() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(SubtitleRasterizer::new());
-            });
-            self.raster_rx = Some(rx);
-        }
-
         let Some(catalog) = catalog else {
             self.trace(|| "waiting: the track catalog hasn't been probed yet".into());
             return;
@@ -306,14 +315,46 @@ impl SubtitleEngine {
             self.trace(|| format!("no track resolved from {n} subtitle track(s)"));
             // Not an error — "show nothing" is a normal answer. But it must actually
             // show nothing, including forgetting a track selected a moment ago.
-            self.cues = None;
-            self.loaded_for = None;
-            self.load = None;
+            self.clear_item();
             return;
         };
         let key: TrackKey = (item, track.id.local_id);
-
-        // Warm, or already in flight for this exact track in this exact generation.
+        #[cfg(feature = "ffprobe")]
+        if track.capability == blaze_decode::tracks::TrackCapability::Pgs {
+            let forced_only = !self.selection.enabled && !track.flags.forced;
+            let opacity = (self.style.opacity.clamp(0., 1.) * 255.).round() as u8;
+            let Some(TrackLocator::FfStream(stream)) = catalog.locator(track.id) else {
+                self.clear_item();
+                return;
+            };
+            let spec = pictures::Spec {
+                deck_gen,
+                stream: *stream,
+                forced_only,
+                opacity,
+            };
+            if self.loaded_for == Some(key)
+                && self.pictures.as_ref().is_some_and(|p| p.spec == spec)
+            {
+                return;
+            }
+            self.clear_item();
+            let Some(input) = _media.cloned().or_else(|| {
+                source
+                    .media_path(item)
+                    .map(|p| blaze_decode::video::VideoInput::Path(p.to_owned()))
+            }) else {
+                return;
+            };
+            self.pictures = Some(pictures::Pictures::new(input, spec));
+            self.loaded_for = Some(key);
+            return;
+        }
+        #[cfg(feature = "ffprobe")]
+        if self.pictures.is_some() {
+            self.clear_item();
+        }
+        self.rasterizer_mut();
         if self.loaded_for == Some(key) {
             return;
         }
@@ -329,7 +370,7 @@ impl SubtitleEngine {
         };
         let codec_raw = track.codec_raw.clone();
         let forced = track.flags.forced;
-        let path = source.path(item).map(|p| p.to_path_buf());
+        let path = source.media_path(item).map(|p| p.to_path_buf());
         let name = track.language.clone().unwrap_or_else(|| "?".into());
 
         // Replacing the Option cancels any previous read (see `CueLoad::drop`) — a track
@@ -435,9 +476,17 @@ impl SubtitleEngine {
         scale: f32,
     ) -> bool {
         let before = self.gen;
-        // Off means off — the earliest possible exit, and zero work when subtitles aren't
-        // in use (the plan's "zero per-frame work when off").
-        if !self.selection.enabled {
+        #[cfg(feature = "ffprobe")]
+        if let Some(pictures) = self.pictures.as_mut() {
+            if pictures.update(t, video, scale, &mut self.bitmap, &mut self.rect) {
+                self.gen = self.gen.wrapping_add(1).max(1);
+            }
+            return self.gen != before;
+        }
+        // The only cue load that can survive Off is a matching forced track.
+        if !self.selection.enabled
+            && !(self.selection.always_forced && self.active_track().is_some())
+        {
             self.hide();
             return self.gen != before;
         }
@@ -646,6 +695,70 @@ mod tests {
                 h: 400.0,
             },
         )
+    }
+
+    #[cfg(feature = "ffprobe")]
+    #[test]
+    fn pgs_engine_paused_seek_resize_clear_and_cancel() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/multitrack.mkv");
+        let input = blaze_decode::video::VideoInput::Path(path.clone());
+        let catalog = blaze_decode::ff_probe_tracks(&input, 7).unwrap();
+        let source: Arc<dyn ItemSource> = Arc::new(blaze_source::FsSource::new(vec![path]));
+        let mut e = SubtitleEngine::new(SubtitleSelection::track(catalog.subtitles.tracks[2].id));
+        e.style.opacity = 0.5;
+        let vp = (1000., 500.);
+        let video = Rect {
+            x: 100.,
+            y: 50.,
+            w: 640.,
+            h: 640.,
+        };
+        let load = |e: &mut SubtitleEngine, ms: u64| {
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                e.ensure_loaded(&source, 0, 7, Some(&catalog), None, None);
+                e.update(Duration::from_millis(ms), vp, video, None, 2.);
+                if !e.working() {
+                    break;
+                }
+                assert!(std::time::Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        };
+        load(&mut e, 400);
+        assert!(e.raster.is_none() && e.raster_rx.is_none());
+        let b = e.bitmap().unwrap();
+        assert_eq!((b.w, b.h), (8, 8));
+        assert_eq!(b.rgba, [128; 256]);
+        assert_eq!(
+            e.rect(),
+            Some(Rect {
+                x: 190.,
+                y: 165.,
+                w: 40.,
+                h: 40.
+            })
+        );
+        assert!(!e.update(Duration::from_millis(401), vp, video, None, 2.));
+        assert!(e.update(Duration::from_millis(402), vp, video, None, 1.));
+        assert_eq!(e.rect().unwrap().w, 80.);
+        // Resuming from a paused seek can move the reported time back
+        // within the very same caption. Do not flash or restart the reader.
+        assert!(!e.update(Duration::from_millis(370), vp, video, None, 1.));
+        assert!(e.bitmap().is_some());
+        assert!(!e.working());
+        load(&mut e, 800);
+        assert!(e.bitmap().is_none());
+        load(&mut e, 300);
+        assert!(e.bitmap().is_some());
+        e.hide();
+        load(&mut e, 300);
+        assert!(e.bitmap().is_some());
+        e.selection = SubtitleSelection::off();
+        load(&mut e, 300);
+        assert!(e.bitmap().is_none());
+        assert_eq!(e.active_track(), None);
     }
 
     /// Off means off — and it exits before touching the rasterizer, so subtitles cost
@@ -917,7 +1030,7 @@ mod tests {
             selection: SubtitleSelection::automatic(),
             ..Default::default()
         };
-        e.ensure_loaded(&source, 0, 7, Some(&catalog), Some("en"));
+        e.ensure_loaded(&source, 0, 7, Some(&catalog), Some("en"), None);
         assert!(e.load.is_some(), "a load was started");
 
         // Wait for the worker rather than sleeping a magic number.
@@ -1044,7 +1157,7 @@ mod tests {
             catalog.set_locator(id, locator);
         }
         e.selection = SubtitleSelection::track(catalog.subtitles.tracks[0].id);
-        e.ensure_loaded(&source, 1, 3, Some(&catalog), Some("en"));
+        e.ensure_loaded(&source, 1, 3, Some(&catalog), Some("en"), None);
 
         assert!(old.load(Ordering::Relaxed), "the old read is cancelled");
         assert_eq!(
@@ -1068,7 +1181,7 @@ mod tests {
         };
         // An empty catalog resolves to nothing.
         let catalog = empty_catalog(0);
-        e.ensure_loaded(&source, 0, 0, Some(&catalog), Some("en"));
+        e.ensure_loaded(&source, 0, 0, Some(&catalog), Some("en"), None);
         assert!(e.cues.is_none());
         assert_eq!(e.loaded_for, None);
     }
@@ -1082,7 +1195,7 @@ mod tests {
             selection: SubtitleSelection::automatic(),
             ..Default::default()
         };
-        e.ensure_loaded(&source, 0, 0, None, None);
+        e.ensure_loaded(&source, 0, 0, None, None, None);
         assert!(e.load.is_none());
         assert!(e.cues.is_none());
     }

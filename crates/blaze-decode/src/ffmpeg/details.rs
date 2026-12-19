@@ -56,7 +56,7 @@ pub fn ff_probe_tracks(
     Ok(super::tracks::catalog_from_input(
         opened.ctx(),
         generation,
-        input.disc_audio_languages(),
+        input.disc_stream_languages(),
     ))
 }
 
@@ -96,7 +96,7 @@ fn details_of(
     // One open serves both reads: the catalog walks the same already-parsed stream
     // table `video_facts` selected from.
     let tracks =
-        super::tracks::catalog_from_input(opened.ctx(), generation, input.disc_audio_languages());
+        super::tracks::catalog_from_input(opened.ctx(), generation, input.disc_stream_languages());
     let video = stream_info(opened, &facts)?;
     Ok(VideoDetailsProbe { video, tracks })
 }

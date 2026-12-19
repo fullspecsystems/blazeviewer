@@ -451,7 +451,8 @@ pub trait Renderer {
 
     /// Set or clear the **subtitle overlay** (task #90.5): the rasterized cue block from
     /// `blaze_app_core::SubtitleEngine`, drawn at an absolute `x`/`y` in **physical px**
-    /// (top-left origin).
+    /// (top-left origin). Destination is [x, y, width, height]. Picture captions
+    /// keep their native texture size and scale with the video's rectangle.
     ///
     /// Unlike every other overlay here, this one is **not** an inset from an edge — a
     /// subtitle tracks the *picture*, not the window, so the core places it (see
@@ -463,7 +464,7 @@ pub trait Renderer {
     /// the other CPU overlays use — it composites through its own premultiplied-blend
     /// pipeline. Composited above the photo/video but **below** all chrome, so a toast or
     /// the info line stays readable over a cue. `None` hides it.
-    fn set_subtitle_overlay(&mut self, panel: Option<(&[u8], u32, u32)>, x: f32, y: f32);
+    fn set_subtitle_overlay(&mut self, panel: Option<(&[u8], u32, u32)>, destination: [f32; 4]);
 
     /// The renderer's wgpu device, so the shell can build an `egui-wgpu` renderer that
     /// **shares** this device (task #54 Phase 4: the egui rich-panel overlay renders

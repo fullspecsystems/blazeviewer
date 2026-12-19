@@ -276,7 +276,7 @@ impl FfAudioDecoder {
             // R10: an explicit, tested track-selection policy, not blind `best(Audio)`.
             let (index, reason) = match chosen {
                 Some(i) => (i, "user selection"),
-                None => select_audio_stream(ctx, input.disc_audio_languages())
+                None => select_audio_stream(ctx, input.disc_stream_languages())
                     .ok_or("no audio track")?,
             };
             if diag() {

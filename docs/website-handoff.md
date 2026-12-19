@@ -6,6 +6,27 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · PGS subtitles**
+
+- In the movie guide and subtitle settings, include embedded PGS in MKV,
+  M2TS and Blu-ray main features. Use the usual track picker, C to toggle
+  dialogue or Shift+C to cycle tracks. Two otherwise identical rows read
+  **English · PGS 1** and **English · PGS 2**. A number alone tells you
+  nothing about SDH or forced translations.
+- PGS stores pictures. Lettering, outlines, colors and placement come
+  from the movie. The artwork scales with the video. Overall opacity works.
+  Font and other text preferences still apply when returning to a text
+  track. Prefer an equivalent text track for automatic selection when
+  language, accessibility flags and default status match.
+- With dialogue off, **Always show forced subtitles** follows the audio
+  language. An explicitly forced track takes precedence. Otherwise Blaze
+  can show individual forced objects in a matching PGS track. Disc language
+  labels come from the clip information when the folder was opened as a
+  main feature. A loose M2TS can lack labels.
+- Leave OCR, independent picture sizing, DVD/VobSub and standalone SUP
+  files out of the current guide. The planned comparison mode is for a
+  later prototype.
+
 **Unreleased · Rowan · Blu-ray folders**
 
 - For the movie guide, open an unencrypted disc folder or its `BDMV`
@@ -29,7 +50,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - Keep the scope narrow. Blaze needs one clear movie spanning an entire
   clip. A split feature or competing cuts can still be browsed as clips
   under `BDMV/STREAM`. No disc menus, physical or encrypted discs, ISO
-  images or PGS subtitles. Avoid using an official format logo in artwork.
+  images or DVD playback. Avoid using an official format logo in artwork.
   The Mac playback check used an SMB copy. Other systems still need real
   playback checks with their installed codecs.
 

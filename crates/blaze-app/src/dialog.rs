@@ -2788,6 +2788,7 @@ fn subtitles_tab(
             "How automatic subtitles work ↗",
             blaze_app_core::documentation::SUBTITLES,
         );
+        ui.weak("PGS subtitles are pictures. You can adjust their opacity. The font and outline are part of the image.");
     });
     ui.add_space(pbui::SECTION_GAP);
 

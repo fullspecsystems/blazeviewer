@@ -667,7 +667,7 @@ mod tests {
         fn set_toast(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
         fn set_pie(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
         fn set_tree(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
-        fn set_subtitle_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: f32, _: f32) {}
+        fn set_subtitle_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: [f32; 4]) {}
         fn device(&self) -> &blaze_render::wgpu::Device {
             unreachable!("headless test double")
         }

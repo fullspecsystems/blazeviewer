@@ -1852,13 +1852,13 @@
         "id": 199,
         "title": "Display embedded Blu-ray PGS picture subtitles",
         "description": "Make supported PGS tracks selectable with the existing subtitle controls on MKV and M2TS. Preserve authored positioning, colour and transparency.",
-        "status": "pending",
+        "status": "review",
         "priority": "low",
         "dependencies": [],
-        "details": "Start with the multitrack.mkv fixture and check decoder availability in each package. Extend the shared subtitle engine with bounded, seek-aware picture events. Reuse the SwiftUI and wgpu overlays, preserve text styling and distinguish forced tracks from forced objects. See .taskmaster/docs/bluray-plan.md.",
+        "details": "Shared Rust PGS decoder over FFmpeg packet streams. The original picture scales with the video in SwiftUI and wgpu. Verified the MKV fixture on three platforms and seven labeled tracks on a real Blu-ray folder on macOS. Check real Windows x64 playback, including HDR and forced signs. See .taskmaster/docs/bluray-plan.md for the handoff and the separate future OCR comparison mode.",
         "testStrategy": "Test timed replacement and clearing, multiple objects, palette and alpha changes, forced signs, paused seeks and stale tracks. Compare real captions at native size, 2× and reduced size on SDR and HDR. Measure SMB reads and peak memory.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T16:17:22.903Z"
+        "updatedAt": "2026-12-19T21:57:09.761Z"
       },
       {
         "id": 200,

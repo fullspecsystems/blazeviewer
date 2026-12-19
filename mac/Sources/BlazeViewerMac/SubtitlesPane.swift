@@ -67,6 +67,10 @@ struct SubtitlesPane: View {
                     }
                     GuideLink(title: "How automatic subtitles work", destination: Documentation.subtitles)
                 }
+                Text("PGS subtitles are pictures. You can adjust their opacity. The font and outline are part of the image.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Text") {

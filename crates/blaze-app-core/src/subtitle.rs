@@ -270,6 +270,12 @@ fn forced_for_audio<'a>(
         .iter()
         .filter(|t| renderable(t))
         .find(|t| t.flags.forced && same_language(t, audio))
+        .or_else(|| {
+            catalog.subtitles.tracks.iter().find(|t| {
+                t.capability == blaze_decode::tracks::TrackCapability::Pgs
+                    && same_language(t, audio)
+            })
+        })
 }
 
 /// The app's own choice of **dialogue** track, in preference order.
@@ -297,10 +303,24 @@ fn automatic<'a>(
     // 2. Any full track.
     // 3. Only forced tracks exist. Something you can read beats nothing, and it is what you
     //    asked for by pressing `C`.
-    renderable()
+    // Keep the author's language order. Only prefer text to a picture
+    // within an otherwise equivalent choice.
+    let first = renderable()
         .find(|t| t.flags.default && !t.flags.forced)
         .or_else(|| renderable().find(|t| !t.flags.forced))
-        .or_else(|| renderable().next())
+        .or_else(|| renderable().next())?;
+    if !first.capability.is_renderable_text() {
+        if let Some(lang) = first.language.as_deref() {
+            if let Some(text) = renderable().find(|t| {
+                t.capability.is_renderable_text()
+                    && t.flags == first.flags
+                    && same_language(t, lang)
+            }) {
+                return Some(text);
+            }
+        }
+    }
+    Some(first)
 }
 
 /// The renderable track best matching a remembered preference, or `None` when this film
@@ -329,7 +349,12 @@ fn best_for_preference<'a>(
         let score = rank * 4
             + u8::from(t.flags.forced == pref.forced) * 2
             + u8::from(t.flags.hearing_impaired == pref.hearing_impaired);
-        if best.is_none_or(|(_, b)| score > b) {
+        if best.is_none_or(|(other, b)| {
+            score > b
+                || (score == b
+                    && !other.capability.is_renderable_text()
+                    && t.capability.is_renderable_text())
+        }) {
             best = Some((t, score));
         }
     }
@@ -377,7 +402,7 @@ fn preference_of(t: &MediaTrack) -> Option<SubtitlePreference> {
 /// `Shift+C` cannot drift apart. Surfaces may *hide* rows (the menu omits `Off`, which its
 /// own toggle owns) but must never *renumber* them.
 ///
-/// Only renderable tracks appear: a PGS track we cannot draw would be an offer we can't
+/// Only renderable tracks appear: a bitmap track we cannot draw would be an offer we can't
 /// honour. When there are none, the list is just `[Off]` — `Automatic` with nothing to
 /// resolve to would be a row that does nothing.
 pub fn picker_choices(catalog: &MediaTrackCatalog) -> Vec<SubtitleChoice> {
@@ -421,15 +446,18 @@ pub fn next_track(catalog: &MediaTrackCatalog, showing: Option<TrackId>) -> Opti
     }
 }
 
-/// The language of the audio the user is hearing — what [`automatic`]'s forced rule matches
-/// against.
-///
-/// *Which* audio track is playing is #99's business (nothing switches them yet), so this
-/// answers with the container author's default and falls back to the first. That is the
-/// honest best answer rather than a placeholder: it is exactly right for the overwhelming
-/// majority of files, which carry one audio track — and when it is wrong, the cost is that
-/// the forced rule misses and we fall through to the ordinary chain, not that we show the
-/// wrong language's signs.
+/// Forced signs follow the selected audio. Use the catalog default
+/// only until the player has identified its active stream.
+pub fn selected_audio_language(
+    catalog: &MediaTrackCatalog,
+    active: Option<TrackId>,
+) -> Option<&str> {
+    if let Some(track) = catalog.audio.tracks.iter().find(|t| Some(t.id) == active) {
+        return track.language.as_deref();
+    }
+    audio_language_of(catalog)
+}
+
 pub fn audio_language_of(catalog: &MediaTrackCatalog) -> Option<&str> {
     catalog
         .audio
@@ -441,7 +469,7 @@ pub fn audio_language_of(catalog: &MediaTrackCatalog) -> Option<&str> {
 }
 
 fn renderable(t: &MediaTrack) -> bool {
-    t.capability.is_renderable_text()
+    t.capability.is_renderable_subtitle()
 }
 
 /// Do the track and the audio speak the same language? Compared through the shared display
@@ -449,6 +477,7 @@ fn renderable(t: &MediaTrack) -> bool {
 /// one language rather than two.
 fn same_language(track: &MediaTrack, audio: &str) -> bool {
     match &track.language {
+        Some(l) if l.eq_ignore_ascii_case(audio) => true,
         Some(l) => language_display(l).eq_ignore_ascii_case(&language_display(audio)),
         None => false,
     }
@@ -984,7 +1013,28 @@ mod tests {
 
     // -- selection ----------------------------------------------------------
 
-    /// Owner decision: Off means off. A forced track does NOT leak through.
+    #[test]
+    fn pgs_dialogue_is_selectable_and_forced_signs_follow_audio() {
+        let p = sub(0, Some("en"), false, TrackCapability::Pgs);
+        let t = sub(1, Some("en"), false, TrackCapability::SupportedText);
+        let c = catalog(vec![p.clone(), t.clone()]);
+        assert_eq!(picker_choices(&c).len(), 4);
+        assert_eq!(
+            SubtitleSelection::automatic().resolve(&c, None).unwrap().id,
+            t.id
+        );
+        assert_eq!(
+            SubtitleSelection::track(p.id).resolve(&c, None).unwrap().id,
+            p.id
+        );
+        let mut off = SubtitleSelection::off();
+        off.always_forced = true;
+        assert_eq!(off.resolve_display(&c, Some("eng")).unwrap().id, p.id);
+        assert!(off.resolve_display(&c, Some("fr")).is_none());
+        off.always_forced = false;
+        assert!(off.resolve_display(&c, Some("eng")).is_none());
+    }
+
     #[test]
     fn off_shows_nothing_not_even_forced() {
         let c = catalog(vec![sub(

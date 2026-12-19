@@ -1787,16 +1787,16 @@ fn toast_quad_vertices(
 /// *text's* box on screen, not the bitmap's, so a soft drop shadow is allowed to bleed off
 /// the top edge rather than shoving the words down to keep it.
 fn subtitle_quad_vertices(
-    panel_w: u32,
-    panel_h: u32,
+    panel_w: f32,
+    panel_h: f32,
     screen_w: u32,
     screen_h: u32,
     x: f32,
     y: f32,
 ) -> [Vertex; 4] {
     let (sw, sh) = (screen_w as f32, screen_h as f32);
-    let x1 = x + panel_w as f32;
-    let y1 = y + panel_h as f32;
+    let x1 = x + panel_w;
+    let y1 = y + panel_h;
     let x0n = (x / sw) * 2.0 - 1.0;
     let x1n = (x1 / sw) * 2.0 - 1.0;
     let y_top = 1.0 - (y / sh) * 2.0;
@@ -2696,8 +2696,8 @@ struct OverlayDraw {
 struct SubtitleDraw {
     bind_group: wgpu::BindGroup,
     vbuf: wgpu::Buffer,
-    panel_w: u32,
-    panel_h: u32,
+    panel_w: f32,
+    panel_h: f32,
     /// Top-left origin in physical px. See [`subtitle_quad_vertices`] for why `y` may be
     /// negative.
     x: f32,
@@ -4158,7 +4158,7 @@ impl Renderer for WgpuRenderer {
     ///
     /// Re-uploaded only when the core says the bitmap changed (its `gen` token) — a cue
     /// holds on screen for seconds, so this runs on a cue change, never per frame.
-    fn set_subtitle_overlay(&mut self, panel: Option<(&[u8], u32, u32)>, x: f32, y: f32) {
+    fn set_subtitle_overlay(&mut self, panel: Option<(&[u8], u32, u32)>, destination: [f32; 4]) {
         self.subtitle = match panel {
             Some((rgba, w, h)) => {
                 let scale = UI_SCALE;
@@ -4175,6 +4175,7 @@ impl Renderer for WgpuRenderer {
                     scale,
                     None, // UI bitmap — never mipped
                 );
+                let [x, y, w, h] = destination;
                 let vbuf = self
                     .device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -6948,10 +6949,19 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     /// The subtitle quad is the one overlay placed at an absolute point rather than an
     /// inset, so its px→NDC conversion is the whole contract with `subtitle::place`.
     #[test]
+    fn picture_subtitle_fractional_destination_samples_the_full_texture() {
+        let v = subtitle_quad_vertices(100.5, 20.25, 201, 81, 50.25, 40.5);
+        assert_eq!(v[0].pos, [-0.5, 0.0]);
+        assert_eq!(v[2].pos, [0.5, -0.5]);
+        assert_eq!(v[0].uv, [0., 0.]);
+        assert_eq!(v[2].uv, [1., 1.]);
+    }
+
+    #[test]
     fn subtitle_quad_maps_pixels_to_ndc() {
         // A 100×20 block at (50, 80) on a 200×100 screen: x 50..150 → NDC -0.5..0.5,
         // y 80..100 → NDC -0.6..-1.0 (NDC +y is up, pixels count down).
-        let v = subtitle_quad_vertices(100, 20, 200, 100, 50.0, 80.0);
+        let v = subtitle_quad_vertices(100., 20., 200, 100, 50.0, 80.0);
         assert_eq!(v[0].pos, [-0.5, -0.6], "top-left");
         assert_eq!(v[1].pos, [0.5, -0.6], "top-right");
         assert_eq!(v[2].pos, [0.5, -1.0], "bottom-right");
@@ -6967,7 +6977,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     #[test]
     fn subtitle_quad_accepts_a_negative_origin() {
         // A 20px block at y = -10 straddles the top edge: 10px off-screen, 10px on.
-        let v = subtitle_quad_vertices(100, 20, 200, 100, 50.0, -10.0);
+        let v = subtitle_quad_vertices(100., 20., 200, 100, 50.0, -10.0);
         assert_eq!(
             v[0].pos[1], 1.2,
             "top edge sits above NDC +1 (clipped away)"
@@ -7036,7 +7046,9 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         let mut upload = StagingUpload::new();
         let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("probe-vbuf"),
-            contents: bytemuck::cast_slice(&subtitle_quad_vertices(w, h, w, h, 0.0, 0.0)),
+            contents: bytemuck::cast_slice(&subtitle_quad_vertices(
+                w as f32, h as f32, w, h, 0.0, 0.0,
+            )),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let ibuf = index_buffer(&device);
@@ -7381,8 +7393,8 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     /// would stretch with the window.
     #[test]
     fn subtitle_quad_rederives_ndc_on_resize() {
-        let narrow = subtitle_quad_vertices(100, 20, 200, 100, 50.0, 80.0);
-        let wide = subtitle_quad_vertices(100, 20, 400, 100, 50.0, 80.0);
+        let narrow = subtitle_quad_vertices(100., 20., 200, 100, 50.0, 80.0);
+        let wide = subtitle_quad_vertices(100., 20., 400, 100, 50.0, 80.0);
         let span = |v: &[Vertex; 4]| v[1].pos[0] - v[0].pos[0];
         assert_eq!(span(&narrow), 1.0, "100px of 200 = half the screen");
         assert_eq!(span(&wide), 0.5, "100px of 400 = a quarter");

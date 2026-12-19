@@ -131,7 +131,7 @@ fn read_track(
 ) -> MediaTrack {
     let par = stream.parameters();
     let codec_raw = codec_name(par.id());
-    let language = stream_language(stream, if kind == TrackKind::Audio { disc } else { None });
+    let language = stream_language(stream, disc);
     // The container's own per-track title — often the *only* thing marking a commentary.
     let title = metadata(stream, c"title")
         .map(|t| t.trim().to_string())
@@ -145,7 +145,11 @@ fn read_track(
         ),
         TrackKind::Subtitle => (
             tracks::subtitle_codec_display(&codec_raw),
-            tracks::subtitle_capability(&codec_raw),
+            if cfg!(feature = "ffprobe") && codec_raw == "hdmv_pgs_subtitle" {
+                TrackCapability::Pgs
+            } else {
+                tracks::subtitle_capability(&codec_raw)
+            },
             None,
         ),
     };
@@ -415,10 +419,13 @@ mod tests {
         assert!(s[1].flags.forced);
         assert!(s[1].flags.hearing_impaired);
 
-        // The bitmap track: listed honestly, classified as un-renderable.
+        // A picture track is selectable, but never goes through text shaping.
         assert_eq!(s[2].codec_raw, "hdmv_pgs_subtitle");
         assert_eq!(s[2].codec, "PGS");
-        assert_eq!(s[2].capability, TrackCapability::Bitmap);
+        assert_eq!(
+            s[2].capability.is_renderable_subtitle(),
+            cfg!(feature = "ffprobe")
+        );
         assert!(!s[2].capability.is_renderable_text());
         assert_eq!(s[2].language.as_deref(), Some("spa"));
 

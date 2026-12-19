@@ -72,7 +72,9 @@ pub enum TrackCapability {
     SupportedText,
     /// Markup/styled text (ASS/SSA). Renderable as text; styling is out of scope for #90.
     StyledText,
-    /// Bitmap subtitles (PGS, VobSub, DVB). Would need image compositing, not text
+    /// HDMV artwork on a demuxer that exposes PGS packets.
+    Pgs,
+    /// Unavailable bitmap subtitles (VobSub, DVB, or a native probe). Would need image compositing, not text
     /// shaping — listed in Details, never offered as a functional picker row.
     Bitmap,
     /// Recognized but not renderable by us (embedded captions, teletext, unknown ids).
@@ -80,8 +82,11 @@ pub enum TrackCapability {
 }
 
 impl TrackCapability {
-    /// Whether #90 can put this track's payload on screen as text. Drives the
-    /// "Unsupported" note in Details and the picker's disabled rows.
+    pub fn is_renderable_subtitle(self) -> bool {
+        self.is_renderable_text() || self == Self::Pgs
+    }
+
+    /// Whether this track should go through the text rasterizer.
     pub fn is_renderable_text(self) -> bool {
         matches!(
             self,

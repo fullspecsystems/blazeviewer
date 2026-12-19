@@ -3,11 +3,8 @@
 //!
 //! Track selection, the picker rows, and the per-tick cue update.
 //!
-//! ⚠ `cues.rs::active_at` is the single source of truth for subtitle timing, and `blaze-hud` is
-//! a rasterizer only. Neither invariant may be worked around from here — the layering was
-//! audited clean and is called out as such in the technical-debt audit.
-//!
-//! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
+//! Text uses the cue timeline and font rasterizer. Picture streams
+//! maintain their own bounded display state on the same playback clock.
 
 use super::*;
 
@@ -46,7 +43,10 @@ impl AppCore {
         let showing = self
             .subtitles
             .selection
-            .resolve(catalog, crate::subtitle::audio_language_of(catalog))
+            .resolve(
+                catalog,
+                crate::subtitle::selected_audio_language(catalog, self.audio_active),
+            )
             .map(|t| t.id);
         let Some(next) = crate::subtitle::next_track(catalog, showing) else {
             // Nothing to step through. Say so rather than no-op'ing: a key that does
@@ -75,21 +75,22 @@ impl AppCore {
         else {
             return; // nothing to choose from, and no catalog to read a preference out of
         };
-        // The label through the same `track_summary` the Details panel uses (#98) — two
-        // formatters would drift. Built before the mutable borrows below.
+        // Use the exact menu label so cycling between duplicate languages
+        // also announces the track number.
         let label = match choice {
             SubtitleChoice::Off => "Subtitles off".to_string(),
             SubtitleChoice::Automatic => "Subtitles automatic".to_string(),
-            SubtitleChoice::Track(id) => catalog
-                .subtitles
-                .tracks
-                .iter()
-                .find(|t| t.id == id)
-                .map(crate::tracks::track_summary)
+            SubtitleChoice::Track(_) => crate::subtitle::picker_choices(catalog)
+                .into_iter()
+                .zip(crate::tracks::subtitle_picker_rows(
+                    catalog,
+                    &self.subtitles.selection,
+                    None,
+                ))
+                .find_map(|(c, row)| (c == choice).then_some(row.label))
                 .unwrap_or_else(|| "Subtitles on".into()),
         };
-        let catalog = catalog.clone(); // ends the borrow of `exif_cache`
-        self.subtitles.selection.apply(choice, &catalog);
+        self.subtitles.selection.apply(choice, catalog);
 
         let on = self.subtitles.selection.enabled;
         // `settings.subtitles` is the on/off preference `C` persists; keep it honest when a
@@ -126,7 +127,7 @@ impl AppCore {
         crate::tracks::subtitle_picker_rows(
             catalog,
             &self.subtitles.selection,
-            crate::subtitle::audio_language_of(catalog),
+            crate::subtitle::selected_audio_language(catalog, self.audio_active),
         )
     }
 
@@ -190,12 +191,6 @@ impl AppCore {
             self.subtitles.clear_item();
             return;
         };
-        // Cost of `always_forced` being on by default, stated honestly: a video now pays the
-        // ~20 ms header probe below and the one-per-session 261 ms rasterizer build even with
-        // subtitles off. Both are off-thread and behind `video_showing()`, so **the photo path
-        // is untouched** — which is the property that actually matters here. Turning the
-        // setting off restores "off costs nothing" exactly.
-        //
         // The track catalog is the Details probe's, and it is what holds the container's
         // own subtitle streams *and* the sidecars beside it in one id namespace — so
         // subtitles cannot select anything until it lands. Drive the probe rather than
@@ -213,8 +208,14 @@ impl AppCore {
             ..
         } = self;
         let catalog = exif_cache.get(&item).and_then(|d| d.media.as_ref());
-        let audio_lang = catalog.and_then(crate::subtitle::audio_language_of);
-        subtitles.ensure_loaded(&source, item, deck_gen, catalog, audio_lang);
+        let audio_lang =
+            catalog.and_then(|c| crate::subtitle::selected_audio_language(c, self.audio_active));
+        let media = self
+            .video
+            .as_ref()
+            .and_then(|v| v.as_session())
+            .and_then(|s| s.media.get());
+        subtitles.ensure_loaded(&source, item, deck_gen, catalog, audio_lang, media);
 
         let Some((x, y, w, h, _rot)) = self.video_placement() else {
             self.subtitles
@@ -299,6 +300,18 @@ mod tests {
             .iter()
             .map(|r| format!("{}{}", if r.active { "✓ " } else { "" }, r.label))
             .collect()
+    }
+
+    #[test]
+    fn identical_pgs_rows_are_distinguishable_even_in_the_toast() {
+        let mut first = sub(1, "eng");
+        first.codec = "PGS".into();
+        first.capability = blaze_decode::TrackCapability::Pgs;
+        let mut second = first.clone();
+        second.id.local_id = 2;
+        let mut core = core_with_subtitle_tracks(vec![first, second]);
+        core.select_subtitle_row(3);
+        assert_eq!(core.toast_native.unwrap().message, "English · PGS 2");
     }
 
     /// The picker lists Off, Automatic, then the file's tracks; selecting a row applies it.

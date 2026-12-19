@@ -60,6 +60,8 @@ pub mod details;
 pub mod init;
 pub mod io;
 pub mod pcm;
+#[cfg(feature = "ffprobe")]
+pub mod pictures;
 pub mod probe;
 pub mod read_stats;
 pub mod readahead;

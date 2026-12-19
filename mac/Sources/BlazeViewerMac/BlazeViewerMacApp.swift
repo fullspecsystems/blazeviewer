@@ -211,7 +211,10 @@ struct ContentView: View {
             // and leaves the panels / scrim / info line untouched.
             .overlay(alignment: .topLeading) {
                 if let img = model.subtitleImage {
-                    Image(nsImage: img)
+                    Image(decorative: img, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: model.subtitleRect.width, height: model.subtitleRect.height)
                         .offset(x: model.subtitleRect.minX, y: model.subtitleRect.minY)
                         .allowsHitTesting(false)
                 }

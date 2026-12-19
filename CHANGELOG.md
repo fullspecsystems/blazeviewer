@@ -18,6 +18,11 @@ with any pre-release suffix carried only by the tag.
   If no track is marked forced or default, Blaze tries your computer’s
   preferred languages in order. You can still switch tracks during playback.
 
+- Watch embedded PGS picture subtitles in Blu-ray folders, M2TS clips
+  and MKV files. Choose a track in the movie controls or press **C**.
+  Blaze keeps the original lettering, colors and placement. The subtitle
+  opacity setting also applies to pictures.
+
 - Jump to a chapter from **Playback → Chapters** on Mac and Windows.
   You can choose where to start while the movie poster is still on screen.
   Hover over the timeline to see the chapter title and time centered above

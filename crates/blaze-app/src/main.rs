@@ -1830,13 +1830,14 @@ impl App {
         // multiplying back is the inverse, not an approximation.
         let s = viewport.scale_factor.max(0.01);
         match (subtitles.bitmap(), subtitles.rect()) {
-            (Some(b), Some(rect)) => {
-                r.set_subtitle_overlay(Some((&b.rgba, b.w, b.h)), rect.x * s, rect.y * s)
-            }
+            (Some(b), Some(rect)) => r.set_subtitle_overlay(
+                Some((&b.rgba, b.w, b.h)),
+                [rect.x * s, rect.y * s, rect.w * s, rect.h * s],
+            ),
             // `gen` moved but there is nothing to show: the cue ended, subtitles were
             // switched off, or the video stopped. Clearing is the whole point of routing
             // every such case through one exit (post-mortem bug #1 — a frozen cue).
-            _ => r.set_subtitle_overlay(None, 0.0, 0.0),
+            _ => r.set_subtitle_overlay(None, [0.; 4]),
         }
     }
 

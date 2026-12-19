@@ -83,6 +83,76 @@ extension CoreModel {
             let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
+            if env["BLAZE_SEQUENCE"] == "disc-pgs" {
+                // Use row indices, position in seconds and original pixel widths.
+                // Do not record titles, paths, language names or frame contents.
+                menuAction("play_pause")
+                for _ in 0..<240 {
+                    if videoPlaying && subtitleTrackRows().count > 3 { break }
+                    await wait(0.05)
+                }
+                let rows = subtitleTrackRows()
+                let labels = rows.dropFirst(2).map(\.label)
+                var passed = videoPlaying && labels.count > 1 &&
+                    labels.allSatisfy { $0.contains(" · PGS") } && Set(labels).count == labels.count
+                event("disc-pgs labels=\(passed) tracks=\(labels.count)")
+                if !passed { NSApp.terminate(nil); return }
+                menuAction("play_pause")
+                await wait(0.4)
+                func expect(_ width: Int) async -> Bool {
+                    for _ in 0..<120 {
+                        let pixels = subtitleImage?.width ?? 0
+                        let canvas = CGFloat(Double(env["BLAZE_PGS_CANVAS"] ?? "") ?? 1920)
+                        let scale = hostWindow?.backingScaleFactor ?? 1
+                        let expected = CGFloat(width) * CGFloat(videoPlacement().w) / canvas
+                        if pixels == width && abs(subtitleRect.width * scale - expected) < 0.5 {
+                            event("disc-pgs width=\(width) points=\(Int(subtitleRect.width))")
+                            return true
+                        }
+                        await wait(0.05)
+                    }
+                    event("disc-pgs miss=\(width) actual=\(subtitleImage?.width ?? 0) pos=\(videoFraction * duration)")
+                    return false
+                }
+                let steps = (env["BLAZE_PGS_STEPS"] ?? "").split(separator: ",")
+                if steps.isEmpty { passed = false }
+                for (index, step) in steps.enumerated() {
+                    let fields = step.split(separator: "/")
+                    guard fields.count == 3, let row = Int(fields[0]), rows.indices.contains(row),
+                          let seconds = Double(fields[1]), let width = Int(fields[2]) else { passed = false; break }
+                    selectSubtitleTrack(row)
+                    if seconds >= 0 { seek(seconds) }
+                    await wait(0.35)
+                    if !(await expect(width)) { passed = false; break }
+                    if index == 0, let win = hostWindow, env["BLAZE_PGS_RESIZE"] == "1" {
+                        // 520 pt minimum on a Retina display.
+                        for px in [1040, 1920, 3840, 1282] {
+                            let w = CGFloat(px) / win.backingScaleFactor
+                            win.setContentSize(NSSize(width: w, height: w * 0.6 + 60))
+                            await wait(0.35)
+                            let actual = Int(videoPlacement().w.rounded())
+                            event("disc-pgs requested=\(px) video=\(actual)")
+                            if abs(actual - px) > 2 { passed = false }
+                            if !(await expect(width)) { passed = false }
+                        }
+                    }
+                }
+                if passed && !videoPlaying, let end = Double(env["BLAZE_PGS_CLEAR"] ?? "") {
+                    menuAction("play_pause")
+                    for _ in 0..<300 {
+                        if subtitleImage == nil { break }
+                        await wait(0.025)
+                    }
+                    let actual = videoFraction * duration
+                    passed = abs(actual - end) < 0.2 && subtitleImage == nil
+                    event("disc-pgs live-clear=\(actual) passed=\(passed)")
+                    menuAction("play_pause")
+                    await wait(0.35)
+                }
+                event("disc-pgs passed=\(passed && videoShowing && !videoPlaying)")
+                NSApp.terminate(nil)
+                return
+            }
             if env["BLAZE_SEQUENCE"] == "disc-audio" {
                 // Check the actual menu and decoder against the expected
                 // audio rows without recording file names or track titles.

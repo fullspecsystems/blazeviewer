@@ -91,3 +91,10 @@ path = "fuzz_targets/vui.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "pgs"
+path = "fuzz_targets/pgs.rs"
+test = false
+doc = false
+bench = false

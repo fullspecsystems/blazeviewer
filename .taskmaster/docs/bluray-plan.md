@@ -224,33 +224,55 @@ real samples. Automatically shifting the artwork into the letterbox can
 detach translations from objects. Keep [text placement](90-presenter-and-style-contract.md)
 unchanged. No OCR, AI, VobSub, DVB or standalone SUP in the first pass.
 
-1. **Decode a real cue.** Start with the hand-built PGS stream in
-   `crates/blaze-decode/tests/fixtures/video/multitrack.mkv`. Check for
-   `AV_CODEC_ID_HDMV_PGS_SUBTITLE` in each packaged FFmpeg. The Windows
-   allowlist in `scripts/setup-libheif.ps1` needs `pgssub`. Verify the
-   resulting DLLs on x64 and ARM64. Give supported PGS its own capability
-   in `blaze-decode/src/tracks.rs`. Keep other bitmap formats unsupported.
-2. **Handle changes and clears.** Use [FFmpeg's PGS decoder](https://ffmpeg.org/doxygen/trunk/pgssubdec_8c_source.html)
-   on a worker. Treat a timed display set as a replacement, including
-   multiple positioned rectangles, palette changes, alpha and forced
-   flags. A zero-object set removes the previous picture. Test forced
-   objects inside an otherwise ordinary PGS stream separately from tracks
-   flagged forced by the container. Never turn on the entire dialogue
-   track to show one forced sign.
-3. **Keep memory and I/O bounded.** Extend `subtitle_engine.rs` with
-   timed picture events alongside text. Avoid retaining decoded images for
-   a whole movie or rereading it from zero after a seek. Reuse playback
-   packets where practical. Provide a bounded, cancellable reader for
-   other playback routes. On seek or track switch, discard stale work and
-   rebuild the active display from an earlier complete state. Clear on
-   stop, navigation and failed recovery. Test late seeks on SMB, especially
-   when the next subtitle is minutes away.
-4. **Reuse both presenters.** Map the subtitle canvas to the displayed
-   video rectangle, clip correctly and composite in authored order. Scale
-   premultiplied pixels to avoid bright fringes. Produce the existing
-   premultiplied RGBA8 overlay and placement rect for SwiftUI and wgpu.
-   Start with the cropped union of visible objects, with checked bounds
-   and a byte budget. Rebuild on change only. Avoid text shaping for PGS.
+### Implementation
+
+The packaged FFmpeg demuxers already expose PGS packets. Windows omits
+the optional picture decoder, so all three builds use the shared Rust
+decoder in `blaze-decode/src/pgs.rs`. There is no new native dependency.
+The synthetic `multitrack.mkv` fixture covers the whole path from stream
+discovery through rendering and the timed clear. The `pgs` fuzz target
+takes a raw sequence of segments.
+
+- Read picture timestamps relative to the video origin. Keep one epoch
+  of indexed objects and palettes, with a 16 MiB object budget and a
+  maximum 4096 × 2160 plane. A composition produces one premultiplied
+  RGBA8 image covering the visible rectangles in authored order. An empty
+  composition clears the image. Track-level forced and per-object forced
+  are separate cases.
+- A dedicated FFmpeg reader tracks video timestamps even in silence. It
+  waits on a one-slot channel, with another pending event in the player.
+  The trade-off is a second demux pass while reading subtitles, including
+  forced signs. Measure read traffic on uncached shares before optimizing.
+  A future shared packet source must also work with native players that
+  do not expose their packets.
+- Backward seeks and large jumps discard the old channel and cancel its
+  reader. After a short scrub delay, seek on the video index with eight
+  seconds of pre-roll and coalesce earlier displays. A sign that began
+  before that window can be missing until the next complete display set.
+  Treat an unusable seek as empty. Never scan from zero to a late target.
+- Both presenters map the original bitmap into the video rectangle.
+  SwiftUI uses the CGImage directly and wgpu samples into a scaled quad.
+  The ordinary text renderer and its styling stay separate.
+
+### Later OCR prototype · #204
+
+Keep **Original** as the default. Offer **Text** with automatic fallback
+and an opt-in **Compare** view. In Compare, show the original picture
+and the actual native styled rendering at the same time. Start with
+stacked rows so line breaks and punctuation are easy to compare. Keep
+the original visible through late, uncertain or failed recognition.
+Indicate a fallback explicitly so the same picture cannot be mistaken
+for a perfect OCR result. A flip between modes is useful in addition to
+the simultaneous view. Pause, seek, track changes, replacements and clears
+must affect both together. Drop a late result for any superseded cue.
+
+Evaluate music symbols, accents, non-Latin and mixed scripts, line breaks,
+speaker labels, italics and missing font glyphs in the final rendering.
+Do not transliterate unfamiliar text or silently replace unrenderable
+characters. Keep the comparison local and in memory. Evaluate DVD
+subpictures separately with real low-resolution samples. Their decoder,
+palette and aspect correction need their own tests before reusing this
+presentation and comparison path. Leave OCR outside the 0.9.0 scope.
 
 **Visual review.** Compare the same line as text and as a realistic 1080p
 bitmap at native size, reduced size and 2× enlargement. Check a sign and
@@ -282,6 +304,31 @@ Before shipping, update the changelog, keyboard help and website handoff
 for the behaviours actually verified on each platform.
 
 ## Handoff
+
+**2026-12-19 · Rowan · #199 · Picture subtitles**
+
+- The folder sample exposed seven tracks with language labels, including
+  two distinct English rows. For three tracks at two times, the locations
+  and alpha values of all visible pixels matched an independent decode
+  by FFmpeg. The check wrote no movie frames or captions to disk.
+- In 24 fresh reader processes on macOS, time to recover the active
+  caption was 32 / 132 / 225 ms at p50 / p95 / p99. Peak process RSS
+  was 38 / 40 / 41 MiB. This repeated two positions across three tracks
+  on a warm SMB share. It excludes the scrub delay and presentation time.
+- The muted Mac Movie Lab run selected both English tracks on a paused
+  frame, sought into silence and a later caption, toggled Off, resumed,
+  sought backward and checked a live clear. Repeat using the `disc-pgs`
+  sequence with `BLAZE_PGS_STEPS` set to a comma-separated list of
+  `row/seconds/sourceWidth` triples. Use -1 seconds to keep the playhead
+  and 0 width for a clear. `BLAZE_PGS_CLEAR` gives the expected playback
+  time in seconds for a live clear after the last step. Set
+  `BLAZE_PGS_RESIZE=1` for a paused 1040 / 1920 / 3840 pixel check.
+- The MKV fixture and shared engine tests passed on Apple silicon, Linux
+  ARM64 and Windows ARM64 with the existing trimmed Windows libraries.
+  Still check actual Windows x64 playback and SDR/HDR appearance. Test
+  forced translations on more discs. A matching PGS track can carry
+  individual forced signs, but a disc can also store an unmarked track
+  of translations with no flags to distinguish it.
 
 **2026-12-19 · Ember → Rowan · #197 · Fixes for the four Windows bugs**
 

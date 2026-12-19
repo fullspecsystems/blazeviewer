@@ -179,6 +179,8 @@ pub mod text_cue;
 // The media-track catalog (task #98): the platform-neutral audio/subtitle track
 // description every backend produces. Pure data + pure maps.
 pub mod chapters;
+#[cfg(any(feature = "ffprobe", test, feature = "fuzz-internals"))]
+pub mod pgs;
 pub mod tracks;
 pub mod video;
 // The shared credit/seek/select loop behind the `VideoProducerBackend` seam
@@ -226,6 +228,8 @@ pub use ffmpeg::details::ff_probe_tracks;
 // never a video one — so the trimmed Windows build serves it.
 #[cfg(feature = "ffprobe")]
 pub use ffmpeg::cues::{ff_read_subtitle_cues, ff_stream_subtitle_cues};
+#[cfg(feature = "ffprobe")]
+pub use ffmpeg::pictures::{ff_stream_pgs, PictureEvent};
 // The stream-facts probes read the video codec's colour metadata through a decoder, so
 // they belong to the builds that have one. Windows deliberately uses Media Foundation
 // for these instead — same reader that decodes its posters.

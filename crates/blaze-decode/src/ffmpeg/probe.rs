@@ -236,10 +236,14 @@ pub fn dovi_summary(stream: &ff::format::stream::Stream) -> Option<crate::video:
 /// sample bytes on mov-family containers — on Matroska the payload bytes are
 /// read before the discard check, so it is hygiene there, not traffic.
 pub fn discard_all_except(ctx: &mut ff::format::context::Input, keep: usize) {
+    keep_streams(ctx, &[keep]);
+}
+
+pub(super) fn keep_streams(ctx: &mut ff::format::context::Input, keep: &[usize]) {
     unsafe {
         let fmt = ctx.as_mut_ptr();
         for i in 0..(*fmt).nb_streams as usize {
-            if i == keep {
+            if keep.contains(&i) {
                 continue;
             }
             let st = *(*fmt).streams.add(i);

@@ -166,7 +166,7 @@ pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> V
     if let Some(movie) = source.feature(item) {
         VideoInput::BluRay {
             path: path.to_owned(),
-            audio_languages: movie.audio_languages.clone(),
+            stream_languages: movie.stream_languages.clone(),
         }
     } else {
         VideoInput::Path(path.to_owned())

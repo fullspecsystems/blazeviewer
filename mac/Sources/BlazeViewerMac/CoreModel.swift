@@ -160,7 +160,7 @@ final class CoreModel {
     /// shadow, background, placement — and hands us a bitmap and a rect. The whole Swift
     /// side is "draw this image there", so macOS and winit can never disagree about what a
     /// subtitle looks like.
-    private(set) var subtitleImage: NSImage?
+    private(set) var subtitleImage: CGImage?
     private(set) var subtitleRect: CGRect = .zero
     /// The generation of `subtitleImage`. A cue lives for seconds, so this is unchanged on
     /// nearly every frame — and an unchanged generation transfers no pixels.
@@ -1439,12 +1439,12 @@ final class CoreModel {
                   // composites outline/shadow/background itself and emits premultiplied
                   // pixels; reading them as straight alpha halos every glyph edge.
                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                  provider: provider, decode: nil, shouldInterpolate: false,
+                  provider: provider, decode: nil, shouldInterpolate: true,
                   intent: .defaultIntent)
         else { return }
-        // Size in *points* = the core's rect, so the extra pixels land on the Retina grid
-        // instead of being thrown away — this is what makes the text sharp.
-        subtitleImage = NSImage(cgImage: cg, size: subtitleRect.size)
+        // Keep the original canvas pixels. SwiftUI samples these once into
+        // the logical destination, even across display-scale changes.
+        subtitleImage = cg
     }
 
     func thumbName(_ i: Int) -> String { core.thumb_name(UInt(i)).toString() }

@@ -35,7 +35,7 @@ pub enum VideoInput {
     /// Carry them to both readers even if Play beats the metadata probe.
     BluRay {
         path: std::path::PathBuf,
-        audio_languages: std::sync::Arc<std::collections::BTreeMap<u16, String>>,
+        stream_languages: std::sync::Arc<std::collections::BTreeMap<u16, String>>,
     },
     /// An in-RAM container. `name` must end in the real extension — it routes
     /// the container handler lookup (byte streams have no URL to sniff) and
@@ -48,11 +48,11 @@ pub enum VideoInput {
 
 impl VideoInput {
     #[cfg(feature = "ffmpeg")]
-    pub(crate) fn disc_audio_languages(&self) -> Option<&std::collections::BTreeMap<u16, String>> {
+    pub(crate) fn disc_stream_languages(&self) -> Option<&std::collections::BTreeMap<u16, String>> {
         match self {
             Self::BluRay {
-                audio_languages, ..
-            } => Some(audio_languages),
+                stream_languages, ..
+            } => Some(stream_languages),
             _ => None,
         }
     }
