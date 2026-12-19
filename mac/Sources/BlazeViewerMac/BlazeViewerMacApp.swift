@@ -488,6 +488,9 @@ struct ContentView: View {
                 model.refreshPanelOpacity()  // the saved "Panel opacity" for the chrome
                 model.refreshGlassToolbar()  // the saved "Transparent toolbar" default (#59)
                 model.openLaunchPathIfAny()
+                #if BLAZE_AV_SYNC_QA
+                Task { await model.exerciseSessionAudio() }
+                #endif
                 model.openSettingsAction = { openSettings() }
                 model.runFSmokeIfRequested()
             }

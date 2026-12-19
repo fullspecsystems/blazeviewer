@@ -21,6 +21,13 @@ class SessionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sustained"):
                 analyze(trace([0]*20 + [signed]*3 + [0]*20), 5)
 
+    def test_check_needs_recovery_before_pause_and_after_the_last_seek(self):
+        missing_recovery = ["session audio underrun", "[blaze-video] session diag: av_ms=+312.0 sample_age_ms=10"]
+        with self.assertRaisesRegex(ValueError, "refill"):
+            analyze(missing_recovery + trace([10]*10), 5)
+        with self.assertRaisesRegex(ValueError, "seek"):
+            analyze(trace([10]*10) + ["[blaze-video] seek target_ms=1300"], 5)
+
     def test_missing_events_stale_audio_and_short_runs_do_not_pass(self):
         good = trace([1]*10)
         for invalid in [good[2:], good[:-8], good[:5]+good[6:],

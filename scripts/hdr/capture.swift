@@ -27,18 +27,6 @@ struct Capture {
             togglePlayback(pid)
             return
         }
-        if args[2] == "seek-left" || args[2] == "seek-right" {
-            // The Session player seeks while the arrow is held. Target only the test PID.
-            let code: CGKeyCode = args[2] == "seek-left" ? 123 : 124
-            for down in [true, false] {
-                guard let key = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
-                else { fail("Could not create test key") }
-                key.flags = []
-                key.postToPid(pid)
-                usleep(30_000)
-            }
-            return
-        }
         guard CGPreflightScreenCaptureAccess() else {
             fail("Screen recording permission unavailable for this terminal")
         }

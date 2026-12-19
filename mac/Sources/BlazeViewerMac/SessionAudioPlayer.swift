@@ -15,6 +15,9 @@ import BlazeSeek
 /// Callbacks are delivered back on the main actor in FIFO order (one
 /// `DispatchQueue.main.async` per result), so buffers schedule in decode order.
 final class OwnedAudioDecoder: @unchecked Sendable {
+    #if BLAZE_AV_SYNC_QA
+    private var testReads = 0  // serial feeder queue only
+    #endif
     /// The serial feeder queue that owns `ptr`. `userInitiated` — audio refill is
     /// latency-sensitive, but it is off the main thread.
     private let queue = DispatchQueue(
@@ -75,6 +78,11 @@ final class OwnedAudioDecoder: @unchecked Sendable {
                 DispatchQueue.main.async { then([], 2) }
                 return
             }
+            #if BLAZE_AV_SYNC_QA
+            // Outlast the 750 ms lookahead on the feeder queue, with video still running.
+            self.testReads += 1
+            if self.testReads == 14 { Thread.sleep(forTimeInterval: 1.35) }
+            #endif
             let rv = session_audio_read(self.ptr, maxFrames)
             let n = Int(rv.len())
             let samples =
