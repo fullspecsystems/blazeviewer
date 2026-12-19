@@ -3454,11 +3454,14 @@ impl App {
     /// out, the write result comes back as a `CoreEvent` and the core owns the toast.)
     fn write_clipboard(&mut self, payload: contract::ClipboardPayload) {
         match payload {
-            contract::ClipboardPayload::Image { rgba, w, h, file } => {
-                let wrote = match file {
-                    Some(path) => clipboard::set_image_and_file(w, h, &rgba, &path),
-                    None => clipboard::set_image(w, h, &rgba),
-                };
+            contract::ClipboardPayload::Image {
+                rgba,
+                w,
+                h,
+                file,
+                icc,
+            } => {
+                let wrote = clipboard::set_image(w, h, &rgba, file.as_deref(), icc.as_deref());
                 match wrote {
                     // Icon-only pill (the clipboard glyph says it all).
                     Ok(()) => self

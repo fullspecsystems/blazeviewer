@@ -299,6 +299,8 @@ pub enum ClipboardPayload {
         w: u32,
         h: u32,
         file: Option<PathBuf>,
+        /// Sanitized RGB profile for the pixel buffer. None means sRGB.
+        icc: Option<Vec<u8>>,
     },
     /// Plain text — a file path, an archive entry's name, or text recognized in the
     /// photo (task #45). `toast` overrides the shell's default "Copied …" feedback

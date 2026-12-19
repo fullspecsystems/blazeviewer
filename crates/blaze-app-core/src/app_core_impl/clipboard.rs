@@ -13,47 +13,16 @@ use super::*;
 impl AppCore {
     /// Copy the current photo to the OS clipboard (`Ctrl+C` / Edit ▸ Copy, task #27).
     ///
-    /// Decodes the original at **full resolution** here — not the fit-downscaled ring
-    /// texture — so a paste lands at native size. For a photo this is a synchronous decode on
-    /// the event-loop thread, which is fine: Copy is an explicit, infrequent user command
-    /// (like the modal file picker), not the nav hot path. **A video or a playing animation
-    /// copies the frame on screen** (task #81) and captures it off the event loop — even a
-    /// video's poster, whose walk can take seconds. Any in-RAM rotation override is baked
-    /// into the copied pixels so the clipboard is WYSIWYG.
+    /// The worker captures the full-size source, including its colour when the
+    /// clipboard supports it. Snapshots and PDF pages offer only the rendered image.
     pub fn copy_image(&mut self) {
         if self.reject_locked_pdf() {
             return;
         }
-        let Some(item) = self.displayed_item else {
-            return; // empty state — nothing to copy
-        };
-        let frame = self.frame_target(item);
-        let is_video = matches!(
-            crate::video::item_kind(self.source.as_ref(), item),
-            crate::video::LibraryItemKind::Video(_)
-        );
-        if is_video || !frame.is_still() || blaze_decode::pdf::is_pdf(self.source.name(item)) {
+        if let Some(item) = self.displayed_item {
+            let frame = self.frame_target(item);
             self.copy_frame(item, frame);
-            return;
         }
-        let img = match decode_item(self.source.as_ref(), item, None, false) {
-            Ok(img) => img,
-            Err(e) => {
-                eprintln!("copy: decode failed: {}: {e}", self.source.name(item));
-                self.show_toast("Copy failed");
-                return;
-            }
-        };
-        let rgba = to_clipboard_rgba8(&img);
-        let rot = self.rotations.get(&item).copied().unwrap_or_default();
-        let (rgba, w, h) = rotate_rgba8(&rgba, img.width, img.height, rot);
-        // Offer the source file as CF_HDROP too when there is one; an archive entry
-        // has no file on disk, so it gets an image-only copy (pixels still paste). The
-        // pure decode + rotate prep stays here; the platform write is the shell's job.
-        let file = self.source.path(item).map(|p| p.to_path_buf());
-        self.effects.push(contract::CoreEffect::WriteClipboard(
-            contract::ClipboardPayload::Image { rgba, w, h, file },
-        ));
     }
 
     /// Copy the current photo's **file path** to the clipboard as text (Shift+Ctrl+C /

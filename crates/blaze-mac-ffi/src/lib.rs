@@ -1262,6 +1262,14 @@ impl AppCoreHandle {
         }
     }
 
+    /// Sanitized RGB ICC bytes, or empty for sRGB.
+    fn clipboard_image_profile(&self) -> Vec<u8> {
+        match &self.pending_clipboard {
+            Some(contract::ClipboardPayload::Image { icc: Some(icc), .. }) => icc.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The on-disk file to offer alongside the pixels ("" for an archive entry).
     fn clipboard_image_file(&self) -> String {
         match &self.pending_clipboard {
@@ -5240,6 +5248,7 @@ mod ffi {
         fn take_clipboard_text(&mut self) -> String;
         fn clipboard_image_width(&self) -> u32;
         fn clipboard_image_height(&self) -> u32;
+        fn clipboard_image_profile(&self) -> Vec<u8>;
         fn clipboard_image_file(&self) -> String;
         fn take_clipboard_image(&mut self) -> Vec<u8>;
 

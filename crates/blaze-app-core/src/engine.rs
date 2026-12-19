@@ -1381,16 +1381,21 @@ pub fn srgb_oetf(c: f32) -> f32 {
 
 /// Convert a decoded image to a straight-alpha RGBA8 buffer for the clipboard.
 ///
-/// - `Rgba8` is taken as-is (source-encoded sRGB). The DIB clipboard format carries
-///   no ICC profile, so a wide-gamut source pastes interpreted as sRGB — a
-///   documented v1 limitation.
+/// - Convert tagged `Rgba8` pixels to sRGB when the caller cannot carry
+///   their profile. Profile-aware still copies use the export path instead.
 /// - `Rgba16F` (HDR scene-linear scRGB) is tone-mapped to SDR sRGB8 with the same
 ///   hue-keeping map as the export and the SDR present pass (`blaze_color::tonemap`: negative
 ///   (out-of-sRGB) channels clipped, then extended Reinhard on the brightest channel at the
 ///   image `peak`), then sRGB-encoded.
 pub fn to_clipboard_rgba8(img: &DecodedImage) -> Vec<u8> {
     match img.format {
-        PixelFormat::Rgba8 => img.pixels.clone(),
+        PixelFormat::Rgba8 => {
+            let mut pixels = img.pixels.clone();
+            if img.color.enabled {
+                blaze_decode::bake_color(&mut pixels, &img.color);
+            }
+            pixels
+        }
         PixelFormat::Rgba16F => {
             let lw = img.peak.max(1.0);
             let px_count = (img.width as usize) * (img.height as usize);

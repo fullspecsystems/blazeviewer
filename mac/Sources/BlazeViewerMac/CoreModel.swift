@@ -3983,38 +3983,22 @@ final class CoreModel {
         let w = Int(core.clipboard_image_width())
         let h = Int(core.clipboard_image_height())
         let file = core.clipboard_image_file().toString()
+        let icc = core.clipboard_image_profile()
+        let profile = icc.len() == 0 ? nil : Data(bytes: UnsafeRawPointer(icc.as_ptr()), count: icc.len())
         let rgba = core.take_clipboard_image()
         guard w > 0, h > 0, rgba.len() == w * h * 4 else { return }
         let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
-        guard let provider = CGDataProvider(data: data as CFData),
-              let cg = CGImage(
-                  width: w,
-                  height: h,
-                  bitsPerComponent: 8,
-                  bitsPerPixel: 32,
-                  bytesPerRow: w * 4,
-                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
-                  provider: provider,
-                  decode: nil,
-                  shouldInterpolate: false,
-                  intent: .defaultIntent
-              )
-        else {
+        guard let tiff = ClipboardImage.tiff(width: w, height: h, pixels: data, profile: profile) else {
             toast("Copy failed")
             return
         }
-        let image = NSImage(cgImage: cg, size: NSSize(width: w, height: h))
-        pb.clearContents()
         let item = NSPasteboardItem()
-        if let tiff = image.tiffRepresentation {
-            item.setData(tiff, forType: .tiff)
-        }
+        item.setData(tiff, forType: .tiff)
         if !file.isEmpty {
             item.setString(URL(fileURLWithPath: file).absoluteString, forType: .fileURL)
         }
-        pb.writeObjects([item])
-        toast("Copied image")
+        pb.clearContents()
+        toast(pb.writeObjects([item]) ? "Copied image" : "Copy failed")
     }
 
     /// `CoreEffect::SetWindowMode` — the borderless fullscreen **speed mode** (F), NOT

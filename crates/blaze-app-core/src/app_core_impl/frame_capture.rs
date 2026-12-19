@@ -157,10 +157,8 @@ impl AppCore {
         crate::frame_capture::rgba8_image(f.rgba.clone(), f.width, f.height, pb.codec(), pb.color())
     }
 
-    /// Copy Image for a video or animation frame (task #81): capture on a worker, then
-    /// write the clipboard when it lands ([`poll_frame_copy`](Self::poll_frame_copy)). The
-    /// in-RAM rotation is baked in. Image-only — offering the video file too would make
-    /// file-preferring apps (Messages, Mail, Slack) paste the whole movie.
+    /// Snapshot the frame and rotation at press time. Full-size decode, colour
+    /// preparation and rotation all run on the existing copy worker.
     pub(super) fn copy_frame(&mut self, item: usize, frame: FrameSource) {
         if matches!(frame, FrameSource::Video { .. }) && !crate::frame_capture::CAN_CAPTURE_VIDEO {
             self.show_toast("Copying video frames isn't supported in this build");
@@ -168,18 +166,13 @@ impl AppCore {
         }
         let source = Arc::clone(&self.source);
         let rot = self.capture_rotation(item, &frame);
+        let still = frame.is_still();
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("blaze-frame-copy".into())
             .spawn(move || {
                 crate::export_worker::lower_thread_priority();
-                let cancel = std::sync::atomic::AtomicBool::new(false);
-                let result = crate::frame_capture::capture(source.as_ref(), item, &frame, &cancel)
-                    .map(|img| {
-                        let rgba = to_clipboard_rgba8(&img);
-                        rotate_rgba8(&rgba, img.width, img.height, rot)
-                    })
-                    .map_err(|e| e.to_string());
+                let result = crate::frame_capture::copy_pixels(source.as_ref(), item, &frame, rot);
                 let _ = tx.send(result);
             });
         if spawned.is_err() {
@@ -187,8 +180,10 @@ impl AppCore {
             return;
         }
         // A second Copy replaces the first (its receiver drops; that worker's send fails).
-        self.frame_capture.copy = Some(crate::frame_capture::CopyCapture { item, rx });
-        self.show_toast("Copying frame…");
+        self.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx });
+        if !still {
+            self.show_toast("Copying frame…");
+        }
     }
 
     /// Land a finished frame copy (called each tick).
@@ -199,25 +194,12 @@ impl AppCore {
             Some(Ok(r)) => r,
             Some(Err(TryRecvError::Disconnected)) => Err("the capture worker stopped".into()),
         };
-        let item = self.frame_capture.copy.take().map(|c| c.item);
+        self.frame_capture.copy = None;
         match result {
-            Ok((rgba, w, h)) => self.effects.push(contract::CoreEffect::WriteClipboard(
-                contract::ClipboardPayload::Image {
-                    rgba,
-                    w,
-                    h,
-                    file: None,
-                },
-            )),
-            Err(why) => {
-                if let Some(item) = item {
-                    eprintln!(
-                        "copy: frame capture failed: {}: {why}",
-                        self.source.name(item)
-                    );
-                }
-                self.show_toast("Copy failed — couldn't read that frame");
-            }
+            Ok(payload) => self
+                .effects
+                .push(contract::CoreEffect::WriteClipboard(payload)),
+            Err(_) => self.show_toast("Copy failed"),
         }
     }
 }
@@ -257,6 +239,64 @@ mod tests {
             core.poll_export();
             core.poll_text_scan();
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn clipboard_p3_still_keeps_rotation_and_the_file_reference() {
+        let path = std::env::temp_dir().join(format!("blaze-copy-p3-{}.png", std::process::id()));
+        let mut info = png::Info::with_size(2, 1);
+        info.color_type = png::ColorType::Rgba;
+        info.icc_profile = Some(blaze_encode::icc::display_p3_profile().into());
+        let px = [180, 110, 60, 255, 32, 96, 200, 128];
+        {
+            let encoder =
+                png::Encoder::with_info(std::fs::File::create(&path).unwrap(), info).unwrap();
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&px)
+                .unwrap();
+        }
+        let mut core = test_core();
+        core.source = Arc::new(FsSource::new(vec![path.clone()]));
+        core.displayed_item = Some(0);
+        core.rotations.insert(0, Rotation::R90);
+        core.copy_image();
+        assert!(
+            core.frame_capture.copy.is_some(),
+            "full resolution copy must leave the event loop"
+        );
+        pump(&mut core, |c| c.frame_capture.copy.is_none());
+        std::fs::remove_file(&path).unwrap();
+        let payload = core
+            .effects
+            .iter()
+            .find_map(|effect| match effect {
+                contract::CoreEffect::WriteClipboard(p) => Some(p),
+                _ => None,
+            })
+            .unwrap();
+        let contract::ClipboardPayload::Image {
+            rgba,
+            w,
+            h,
+            file,
+            icc,
+        } = payload
+        else {
+            panic!("image expected")
+        };
+        assert_eq!((*w, *h), (1, 2));
+        assert_eq!(file.as_ref(), Some(&path));
+        if cfg!(any(windows, target_os = "macos")) {
+            assert_eq!(rgba, &px);
+            let profile = icc.as_deref().expect("P3 profile");
+            assert!(blaze_decode::ColorTransform::from_icc(profile).matrix[0][0] > 1.15);
+        } else {
+            assert!(icc.is_none());
+            assert!(rgba[0] > 180 && rgba[1] < 110 && rgba[2] < 60);
+            assert_eq!(rgba[7], 128);
         }
     }
 
@@ -320,6 +360,7 @@ mod tests {
                 w,
                 h,
                 file,
+                ..
             }) => Some((rgba.clone(), *w, *h, file.clone())),
             _ => None,
         });

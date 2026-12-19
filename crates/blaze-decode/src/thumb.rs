@@ -120,7 +120,7 @@ fn derive_f16(img: DecodedImage, fit: FitBox) -> Option<DecodedImage> {
 /// Bake a tagged SDR source's color into the buffer in place: per channel,
 /// TRC-decode to linear, 3×3 matrix to BT.709 primaries, sRGB-encode. The CPU
 /// mirror of the scene shader's path for RGBA8 sources.
-fn bake_color(pixels: &mut [u8], ct: &ColorTransform) {
+pub fn bake_color(pixels: &mut [u8], ct: &ColorTransform) {
     for px in pixels.chunks_exact_mut(4) {
         let lin = [
             trc_eval(px[0] as f32 / 255.0, &ct.trc),

@@ -23,44 +23,20 @@
 // The pure pixel transforms migrated to blaze-app-core::engine (NS0 5.5 / Phase B) with the
 // `copy_image` orchestration method; the shell keeps only the Win32/arboard writes here.
 
-/// Write the image (pixels, CF_DIBV5) **and** a reference to its file (CF_HDROP) to
-/// the OS clipboard. `rgba` is straight-alpha `width×height`; `path` is the source
-/// file. See the module docs for the two-format rationale.
+/// The Windows pasteboard carries both the pixels and an optional source file.
 #[cfg(windows)]
-pub fn set_image_and_file(
+pub use win::set as set_image;
+
+/// arboard takes untagged pixels. The capture worker converts them to sRGB.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn set_image(
     width: u32,
     height: u32,
     rgba: &[u8],
-    path: &std::path::Path,
+    _path: Option<&std::path::Path>,
+    icc: Option<&[u8]>,
 ) -> Result<(), String> {
-    win::set(width, height, rgba, Some(path))
-}
-
-/// Write only the image (CF_DIBV5), with no CF_HDROP file reference — for sources
-/// that have no standalone file on disk (an image inside an archive). A paste still
-/// lands the pixels; there's just no file to drag into a folder.
-#[cfg(windows)]
-pub fn set_image(width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
-    win::set(width, height, rgba, None)
-}
-
-/// Linux (and other non-Windows, non-macOS): write the image **pixels** via `arboard`
-/// (Wayland/X11 data-control). The CF_HDROP-style file reference is a Windows/macOS extra —
-/// a paste still lands the pixels — so this mirror copies just the image, ignoring `path`.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn set_image_and_file(
-    width: u32,
-    height: u32,
-    rgba: &[u8],
-    _path: &std::path::Path,
-) -> Result<(), String> {
-    set_image(width, height, rgba)
-}
-
-/// Linux image-only write. `rgba` is straight-alpha `width×height` RGBA8, exactly the layout
-/// `arboard::ImageData` expects; arboard encodes it for the platform pasteboard.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn set_image(width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    debug_assert!(icc.is_none());
     let image = arboard::ImageData {
         width: width as usize,
         height: height as usize,
@@ -88,8 +64,14 @@ mod win {
     /// `'sRGB'` little-endian — `LCS_sRGB` for `BITMAPV5HEADER::bV5CSType`.
     const LCS_SRGB: u32 = 0x7352_4742;
 
-    pub fn set(width: u32, height: u32, rgba: &[u8], path: Option<&Path>) -> Result<(), String> {
-        let dib = dibv5_blob(width, height, rgba);
+    pub fn set(
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        path: Option<&Path>,
+        icc: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let dib = dibv5_blob(width, height, rgba, icc);
         // Archive entries have no file on disk, so there's no CF_HDROP to offer.
         let hdrop = path.map(hdrop_blob);
         // SAFETY: standard clipboard sequence; every HGLOBAL handed to a successful
@@ -139,10 +121,27 @@ mod win {
         Ok(hmem)
     }
 
+    #[test]
+    fn clipboard_profile_follows_bottom_up_pixels() {
+        let profile = [9, 8, 7, 6];
+        let blob = dibv5_blob(1, 2, &[1, 2, 3, 255, 4, 5, 6, 255], Some(&profile));
+        let field = |i| u32::from_le_bytes(blob[i..i + 4].try_into().unwrap());
+        assert_eq!(field(56), 0x4d42_4544);
+        assert_eq!(field(112), 124 + 8);
+        assert_eq!(field(116), 4);
+        assert_eq!(&blob[124..132], &[6, 5, 4, 255, 3, 2, 1, 255]);
+        assert_eq!(&blob[132..], &profile);
+    }
+
     /// `BITMAPV5HEADER` + bottom-up, opaque BGRA pixels. Forced opaque (alpha = 255)
     /// for broad paste compatibility — clipboard transparency is unreliable across
     /// apps, and photos are opaque anyway.
-    fn dibv5_blob(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    fn dibv5_blob(width: u32, height: u32, rgba: &[u8], icc: Option<&[u8]>) -> Vec<u8> {
+        // Packed DIBs put embedded profile data AFTER the bitmap bits.
+        // https://learn.microsoft.com/windows/win32/api/wingdi/ns-wingdi-bitmapv5header
+        const PROFILE_EMBEDDED: u32 = 0x4d42_4544; // 'MBED'
+        let header_len = std::mem::size_of::<BITMAPV5HEADER>();
+        let profile = icc.unwrap_or_default();
         let (w, h) = (width as usize, height as usize);
         let hdr = BITMAPV5HEADER {
             bV5Size: std::mem::size_of::<BITMAPV5HEADER>() as u32,
@@ -152,10 +151,21 @@ mod win {
             bV5BitCount: 32,
             bV5Compression: BI_RGB,
             bV5SizeImage: (w * h * 4) as u32,
-            bV5CSType: LCS_SRGB,
+            bV5CSType: if profile.is_empty() {
+                LCS_SRGB
+            } else {
+                PROFILE_EMBEDDED
+            },
+            bV5ProfileData: if profile.is_empty() {
+                0
+            } else {
+                (header_len + rgba.len()) as u32
+            },
+            bV5ProfileSize: profile.len() as u32,
+            bV5Intent: windows::Win32::Graphics::Gdi::LCS_GM_IMAGES as u32,
             ..Default::default()
         };
-        let mut out = Vec::with_capacity(std::mem::size_of::<BITMAPV5HEADER>() + w * h * 4);
+        let mut out = Vec::with_capacity(header_len + rgba.len() + profile.len());
         // SAFETY: BITMAPV5HEADER is repr(C), POD; read its bytes verbatim.
         let hdr_bytes = unsafe {
             std::slice::from_raw_parts(
@@ -175,6 +185,7 @@ mod win {
                 out.push(255);
             }
         }
+        out.extend_from_slice(profile);
         out
     }
 

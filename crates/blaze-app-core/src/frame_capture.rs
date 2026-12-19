@@ -134,13 +134,81 @@ impl FrameSource {
     }
 }
 
-/// A captured frame ready for the clipboard: rotated straight-alpha RGBA8, width, height.
-pub type ClipboardFrame = (Vec<u8>, u32, u32);
-
-/// A Copy Image capture in flight: the captured frame arrives on `rx`.
+/// The worker owns the source and file reference from the instant of Copy.
+/// Never look up the original index in a potentially different playlist on delivery.
 pub struct CopyCapture {
-    pub item: usize,
-    pub rx: std::sync::mpsc::Receiver<Result<ClipboardFrame, String>>,
+    pub rx: std::sync::mpsc::Receiver<Result<crate::contract::ClipboardPayload, String>>,
+}
+
+/// Preserve an RGB profile only on pasteboards with a way to carry it. Use
+/// Export's sanitizer so the pixel representation contains no source metadata.
+/// Formats refused by export retain the normal viewer capture path.
+fn profiled_still(
+    source: &dyn ItemSource,
+    item: usize,
+    rot: blaze_render::Rotation,
+) -> Option<(DecodedImage, Vec<u8>)> {
+    let bytes = source.bytes(item).ok()?;
+    let src = blaze_decode::decode_named_bytes_for_export(
+        &crate::engine::item_decode_name(source, item),
+        &bytes,
+    )
+    .ok()?;
+    let spec = blaze_encode::PrepareSpec::full(crate::export::quarter_turns(rot), true);
+    let prepared = blaze_encode::prepare(src, &spec).ok()?;
+    let img = blaze_decode::export::display_from_export_image(&prepared);
+    let icc = match prepared.color {
+        blaze_encode::OutputColor::Icc(profile)
+            if blaze_encode::icc::data_color_space(&profile)
+                == Some(blaze_encode::icc::IccSpace::Rgb) =>
+        {
+            profile
+        }
+        blaze_encode::OutputColor::Srgb => Vec::new(),
+        _ => return None,
+    };
+    Some((img, icc))
+}
+
+pub(crate) fn copy_pixels(
+    source: &dyn ItemSource,
+    item: usize,
+    frame: &FrameSource,
+    rot: blaze_render::Rotation,
+) -> Result<crate::contract::ClipboardPayload, String> {
+    let still = frame.is_still()
+        && matches!(
+            crate::video::item_kind(source, item),
+            crate::video::LibraryItemKind::Image
+        )
+        && !blaze_decode::pdf::is_pdf(source.name(item));
+    let file = if still {
+        source.path(item).map(std::path::Path::to_path_buf)
+    } else {
+        None
+    };
+    if still && cfg!(any(windows, target_os = "macos")) {
+        if let Some((img, profile)) = profiled_still(source, item, rot) {
+            return Ok(crate::contract::ClipboardPayload::Image {
+                rgba: img.pixels,
+                w: img.width,
+                h: img.height,
+                file,
+                icc: (!profile.is_empty()).then_some(profile),
+            });
+        }
+    }
+    // Untagged pasteboards and captures with no ICC need actual sRGB bytes.
+    let img = capture(source, item, frame, &AtomicBool::new(false)).map_err(|e| e.to_string())?;
+    let rgba = crate::engine::to_clipboard_rgba8(&img);
+    let (rgba, w, h) = crate::engine::rotate_rgba8(&rgba, img.width, img.height, rot);
+    Ok(crate::contract::ClipboardPayload::Image {
+        rgba,
+        w,
+        h,
+        file,
+        icc: None,
+    })
 }
 
 /// `AppCore::frame_capture` — the one field this subsystem adds.
