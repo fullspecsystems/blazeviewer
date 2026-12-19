@@ -92,13 +92,14 @@ pub(crate) fn read_cicp(bytes: &[u8]) -> Option<PngCicp> {
 /// gives scene light, which [`linear_scrgb`] finishes with the luminance OOTF.
 fn lut(transfer: u8) -> &'static [f32] {
     static PQ: OnceLock<Vec<f32>> = OnceLock::new();
-    static HLG: OnceLock<Vec<f32>> = OnceLock::new();
-    let (cell, curve): (_, fn(f32) -> f32) = if transfer == TRC_HLG {
-        (&HLG, blaze_color::hlg::scene)
-    } else {
-        (&PQ, pq_to_scrgb)
-    };
-    cell.get_or_init(|| (0..=u16::MAX).map(|v| curve(v as f32 / 65535.0)).collect())
+    if transfer == TRC_HLG {
+        return crate::color::hlg_scene_lut();
+    }
+    PQ.get_or_init(|| {
+        (0..=u16::MAX)
+            .map(|v| pq_to_scrgb(v as f32 / 65535.0))
+            .collect()
+    })
 }
 
 /// Narrow-range ("video") RGB → full range: 16..235 (scaled to 16 bits) → 0..65535.

@@ -14,9 +14,9 @@
 //! Color handling differs from WIC in one way: WIC hands back source-native pixels,
 //! but CoreGraphics color-manages on draw. So we draw into a **Display-P3** context
 //! (8-bit SDR) — preserving the P3 gamut for any source — and carry a fixed
-//! **P3 → BT.709** transform for the in-shader CMS. HDR (PQ/HLG) draws into an
-//! **extended-linear-sRGB** float context (scene-linear, extended range), matching
-//! the renderer's scRGB intermediate.
+//! **P3 → BT.709** transform for the in-shader CMS. PQ draws into an
+//! **extended-linear-sRGB** float context. HLG uses the same BT.2100
+//! conversion as the video and PNG paths.
 
 use std::ffi::c_void;
 
@@ -172,6 +172,8 @@ extern "C" {
 extern "C" {
     static kCGColorSpaceDisplayP3: CFStringRef;
     static kCGColorSpaceExtendedLinearSRGB: CFStringRef;
+    static kCGColorSpaceITUR_2100_HLG: CFStringRef;
+    fn CGColorSpaceIsHLGBased(space: CGColorSpaceRef) -> bool;
     fn CGImageGetWidth(image: CGImageRef) -> usize;
     fn CGImageGetHeight(image: CGImageRef) -> usize;
     fn CGColorSpaceCreateWithName(name: CFStringRef) -> CGColorSpaceRef;
@@ -334,8 +336,9 @@ unsafe fn imageio_decode_rgba8_p3(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32, u3
 }
 
 /// Decode an HDR (PQ/HLG) frame to **extended-linear-sRGB f32** (scene-linear,
-/// BT.709 primaries, extended range), top-down. CoreGraphics applies the PQ/HLG
-/// decode + gamut conversion; we keep the float values for the HDR output path.
+/// BT.709 primaries, extended range), top-down. CoreGraphics' HLG → linear
+/// conversion puts saturated blue 46% above the reference on our test card.
+/// Keep HLG encoded through the draw and apply the shared luminance gain.
 /// `unsafe` because it drives CoreGraphics.
 unsafe fn imageio_decode_hdr(bytes: &[u8]) -> Option<(Vec<f32>, u32, u32, u32)> {
     let (img, orientation) = create_cgimage(bytes)?;
@@ -347,7 +350,13 @@ unsafe fn imageio_decode_hdr(bytes: &[u8]) -> Option<(Vec<f32>, u32, u32, u32)> 
         }
         let count = w.checked_mul(h)?.checked_mul(4)?;
         let stride = w.checked_mul(16)?; // 4 channels * f32
-        let space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+        let source = CGImageGetColorSpace(img);
+        let hlg = !source.is_null() && CGColorSpaceIsHLGBased(source);
+        let space = CGColorSpaceCreateWithName(if hlg {
+            kCGColorSpaceITUR_2100_HLG
+        } else {
+            kCGColorSpaceExtendedLinearSRGB
+        });
         if space.is_null() {
             return None;
         }
@@ -376,6 +385,22 @@ unsafe fn imageio_decode_hdr(bytes: &[u8]) -> Option<(Vec<f32>, u32, u32, u32)> 
         };
         CGContextDrawImage(ctx, rect, img);
         CGContextRelease(ctx);
+        if hlg {
+            let scene = crate::color::hlg_scene_lut();
+            let matrix = ColorTransform::from_cicp(9, 8, 0, true).matrix;
+            for p in floats.chunks_exact_mut(4) {
+                let alpha = p[3];
+                if alpha > 0.0 {
+                    // The bitmap context premultiplies. Undo that before the
+                    // transfer curve, then restore it in the linear output.
+                    let scale = 65535.0 / alpha;
+                    let [r, g, b] =
+                        [p[0], p[1], p[2]].map(|v| scene[(v * scale + 0.5) as u16 as usize]);
+                    let rgb = matrix.map(|m| m[0] * r + m[1] * g + m[2] * b);
+                    p[..3].copy_from_slice(&blaze_color::hlg::ootf(rgb).map(|v| v * alpha));
+                }
+            }
+        }
         Some((floats, w as u32, h as u32, orientation))
     })();
     CGImageRelease(img);

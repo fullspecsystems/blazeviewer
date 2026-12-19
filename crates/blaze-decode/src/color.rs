@@ -388,6 +388,17 @@ pub fn pq_to_scrgb(e: f32) -> f32 {
 // so it needs all three channels. Take scene light per channel from `blaze_color::hlg::scene`
 // (a table works), convert to BT.709, then `blaze_color::hlg::ootf`.
 
+/// Scene light for full-range 16-bit HLG codes, shared by HDR PNG and
+/// Image I/O. Apply the luminance-dependent gain after converting primaries.
+pub(crate) fn hlg_scene_lut() -> &'static [f32] {
+    static HLG: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    HLG.get_or_init(|| {
+        (0..=u16::MAX)
+            .map(|v| blaze_color::hlg::scene(v as f32 / 65535.0))
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

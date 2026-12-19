@@ -1313,6 +1313,31 @@ confirmed directly). **All accepted.**
 
 ## Handoff
 
+### Rowan · 2026-12-19 · Mac and Linux checks after Ember's `593aeba7`
+
+The new colour cards found two bugs that grey patches missed.
+
+- Mac Image I/O in a linear context gave 1.092 for a blue patch intended
+  to be 0.75. Draw HLG into an ITU-R 2100 HLG context, then apply the same
+  scene LUT and luminance gain as PNG. AVIF/HEIC display and export now
+  pass the 3% test. PQ stays on the linear context.
+- Both Linux AppImage builders use libswscale 9.1.100. Its bilinear 1:1
+  YUV420 → RGBA64 shortcut corrupted chroma. Red read as (513, 0, 495)
+  instead of (513, 310, 205) in a standalone conversion of the PQ card.
+  Sample chroma directly at that size on 9.1. Scaled, planar and SDR
+  output are unchanged. The Mac bundle's 9.5.103 and Homebrew's 10.1.102
+  passed with the old filter. Linux ARM64, 100 unscaled UHD conversions,
+  p50/p95/p99 CPU ms for the swscale step alone were 10.61/10.92/10.98
+  bilinear (wrong), 21.33/21.86/21.96 bicubic and 10.33/10.73/10.99 point.
+
+The 8-bit PQ card encodes blue as YCbCr (65, 166, 135), or 0.7753 after
+quantization. AVFoundation's 0.794 is 2.4% high against that encoded value.
+The audit uses the actual 8-bit targets and retains the 5% limit. Added
+scaled 4K colour coverage for FFmpeg. Mac native + FFmpeg HDR checks and
+Linux ARM64 + emulated x64 FFmpeg checks passed. Renderer tests passed on
+Metal and Linux ARM64 lavapipe. Mac window checker self-tests passed.
+The 28 visible Mac window checks still need an interactive run.
+
 ### Ember · 2026-12-19 · #146.7 colour patches on the HDR cards; HLG colours follow BT.2100
 
 **The cards.** New colour cards sit beside the exact grey fixtures, which are unchanged byte for

@@ -33,6 +33,9 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - Some HDR video previews were slightly too dim on Linux and on Mac when using FFmpeg.
+- On Linux, full-size HDR video previews could show the wrong colors, turning reds purple.
+- On Mac, saturated colors in HLG AVIF and HEIC images were too bright on screen
+  and when exported.
 - Seeking in Blu-ray transport streams over a network could briefly freeze playback
   while Blaze reread several seconds of audio and video.
 - On Mac, the Audio menu could be empty when playing an MTS or M2TS file

@@ -232,12 +232,40 @@ fn export_colors(src: &blaze_encode::ExportSource) -> Option<Colors> {
     }))
 }
 
+/// Compare 8-bit video to the light encoded in the actual limited-range
+/// (Y, Cb, Cr) triplets. Chroma rounding alone shifts PQ blue by 3.4%.
+/// Independent reference: invert BT.2020 NCL, apply ST 2084 or BT.2100
+/// (1000 nits, gamma 1.2), then convert to linear BT.709 / 203 nits.
+fn color_targets(label: &str) -> Colors {
+    if label.contains("pq-color-motion-8bit.mp4") {
+        [
+            [0.7453, 0.0021, -0.0004],  // (93, 110, 151)
+            [0.0168, 0.7374, 0.0033],   // (126, 107, 119)
+            [-0.0001, -0.0006, 0.7753], // (65, 166, 135)
+            [0.5985, 0.3914, 0.2868],   // (124, 124, 131)
+            [2.4121, 0.7834, 0.0],      // (142, 103, 138)
+            [-0.3440, 0.6631, -0.0589], // (94, 85, 74)
+        ]
+    } else if label.contains("hlg-color-motion-8bit.mp4") {
+        [
+            [0.7453, 0.0020, 0.0],      // (91, 101, 176)
+            [-0.0054, 0.7468, -0.0018], // (149, 84, 106)
+            [-0.0010, 0.0, 0.7411],     // (53, 199, 133)
+            [0.6017, 0.4067, 0.2981],   // (149, 119, 134)
+            [2.3445, 0.8105, -0.0029],  // (177, 75, 146)
+            [-0.3580, 0.6903, -0.0613], // (117, 73, 58)
+        ]
+    } else {
+        COLOR
+    }
+}
+
 /// Each patch's worst channel error as a fraction of the patch's largest target channel, so
 /// a red patch's green and blue answer to its red.
-fn color_errors(measured: &Colors) -> [f32; 6] {
+fn color_errors(measured: &Colors, target: &Colors) -> [f32; 6] {
     std::array::from_fn(|k| {
-        let peak = COLOR[k].iter().fold(0f32, |m, v| m.max(v.abs()));
-        (0..3).fold(0f32, |m, c| m.max((measured[k][c] - COLOR[k][c]).abs())) / peak
+        let peak = target[k].iter().fold(0f32, |m, v| m.max(v.abs()));
+        (0..3).fold(0f32, |m, c| m.max((measured[k][c] - target[k][c]).abs())) / peak
     })
 }
 
@@ -245,7 +273,7 @@ fn color_line(label: &str, measured: Option<Colors>) -> String {
     let Some(m) = measured else {
         return format!("{label:<34} SDR (not decoded as HDR)");
     };
-    let errors = color_errors(&m);
+    let errors = color_errors(&m, &color_targets(label));
     let worst = errors.iter().fold(0f32, |a, &b| a.max(b));
     let cells: Vec<String> = m
         .iter()
@@ -278,11 +306,12 @@ fn color_decoded_line(label: &str, img: Result<DecodedImage, crate::DecodeError>
 /// Every channel of every colour patch within `tol` of the target, relative to the patch's
 /// largest channel.
 fn assert_colors(label: &str, measured: &Colors, tol: f32) {
-    for (k, e) in color_errors(measured).iter().enumerate() {
+    let target = color_targets(label);
+    for (k, e) in color_errors(measured, &target).iter().enumerate() {
         assert!(
             *e < tol,
             "{label}: colour patch {k} ({:?}) is {:.1}% off\n{}",
-            COLOR[k],
+            target[k],
             e * 100.0,
             color_line(label, Some(*measured))
         );
@@ -663,14 +692,24 @@ fn avfoundation_hdr_poster_colors_are_on_target() {
 #[test]
 fn ffmpeg_hdr_poster_colors_are_on_target() {
     for name in COLOR_CLIPS {
-        let img = crate::ff_decode_video_poster(
-            &crate::VideoInput::Path(motion_path(name)),
-            None,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
-        assert_colors(&format!("{name} poster"), &m, 0.05);
+        let input = crate::VideoInput::Path(motion_path(name));
+        let fit = crate::FitBox {
+            max_width: 1280,
+            max_height: 720,
+        };
+        for size in [None, Some(fit)] {
+            if size.is_some() && !name.contains("4k") {
+                continue;
+            }
+            let img = crate::ff_decode_video_poster(
+                &input,
+                size,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let m = display_colors(&img).unwrap_or_else(|| panic!("{name}: poster isn't HDR"));
+            assert_colors(&format!("{name} poster {}px", img.width), &m, 0.05);
+        }
     }
 }
 

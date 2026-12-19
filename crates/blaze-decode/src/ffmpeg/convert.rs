@@ -195,14 +195,21 @@ impl FrameConverter {
         // (Re)create the scaler when the source pixel format materializes or
         // changes mid-stream (output geometry / negotiated format never move).
         if self.scaler.as_ref().map(|(f, _)| *f) != Some(fmt) {
+            // With 1:1 luma, libswscale 9.1's bilinear YUV420 → RGBA64
+            // shortcut corrupts chroma (red becomes magenta). Use the
+            // source chroma sample directly at native size on that version.
+            // Keep bilinear for actual scaling. 9.5 and 10.1 pass the colour
+            // cards as-is. Planar playback bypasses this RGB conversion.
+            let filter = if dst_fmt == ff::format::Pixel::RGBA64LE
+                && (self.src_w, self.src_h) == (self.out_w, self.out_h)
+                && ff::software::scaling::version() >> 8 == (9 << 8 | 1)
+            {
+                ScaleFlags::POINT
+            } else {
+                ScaleFlags::BILINEAR
+            };
             let scaler = Scaler::get(
-                fmt,
-                self.src_w,
-                self.src_h,
-                dst_fmt,
-                self.out_w,
-                self.out_h,
-                ScaleFlags::BILINEAR,
+                fmt, self.src_w, self.src_h, dst_fmt, self.out_w, self.out_h, filter,
             )
             .map_err(|e| format!("FFmpeg scaler: {e}"))?;
             self.scaler = Some((fmt, scaler));
