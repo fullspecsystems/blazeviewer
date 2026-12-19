@@ -116,17 +116,18 @@ and #195 for streams that land late.
 
 **First experiment.** Given an explicitly selected unencrypted disc folder,
 report a clear choice, ambiguous titles or no supported feature. Include
-duration, chapters, clip count and the reason for the result. Use metadata
-alone. Compare against the
-largest stream as a baseline. This is the small part. A live player is not
-needed to evaluate the guess.
+duration, chapters, clip count and the reason for the result. Compare
+metadata alone against a baseline of picking the largest stream. Score
+the first experiment without implementing playback.
 
 - Try [libbluray's title and playlist API](https://videolan.videolan.me/libbluray/bluray_8h.html)
   with Java disabled. Compare `bd_get_main_title` with plausible candidates
   from the title list. Deduplicate identical ordered clip ranges and angles,
   preserving genuinely different edits. Duration is a useful hint. A large
   stream can be an extra, and the longest playlist can be a play-all edition.
-- Treat playlist obfuscation as ambiguity. Equal runtimes, chapter counts
+- Treat [playlist obfuscation](https://www.makemkv.com/bdjava/) as
+  ambiguity. Some [John Wick editions](https://forum.makemkv.com/forum/viewtopic.php?t=26282)
+  are reported examples. Equal runtimes, chapter counts
   and even the same set of clips can describe different scene orders.
   Preserve distinct orders, repeated segments and trims. Neither a library
   recommendation nor a slight duration lead settles competing sequences.
@@ -138,8 +139,10 @@ needed to evaluate the guess.
   the first row. Allow cancellation. Keep the user's choice in memory only.
 - For competing cuts, episodes or decoys, offer a scrollable list sorted
   by duration with chapter count and playlist number. Let the viewer jump
-  to a known playlist number in a long list. Show a
-  distinct play-all entry when known. Use real titles when present. Never
+  to a known playlist number in a long list, including the number of a
+  duplicate folded into another entry. Once selected, reuse that title on
+  replay within the open disc. Keep **Blu-ray Titles** available to change
+  it. Show a distinct play-all entry when known. Use real titles when present. Never
   invent labels such as “Director's Cut”. Do not silently substitute an extra
   when the recommended feature cannot be played.
 - Before taking a shipping dependency, check the pinned library build,
