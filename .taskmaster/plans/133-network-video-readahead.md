@@ -218,6 +218,21 @@ Integration (real fixtures — these DO exercise the ring now):
 
 ## Handoff
 
+### Rowan · 2026-12-18 · Investigating a pause after seeking on Mac
+
+Picture and sound both stopped for 3–4 seconds during MKV playback over SMB,
+then resumed in sync. No trace was running. Packet timestamps were continuous.
+Replaying the same stretch through the FFmpeg video producer and audio decoder at
+normal speed yielded 1,950 frames in 78 seconds with about 5 ms worst lateness.
+This was a warm read without a window or audio device. The cause is still open.
+
+For the next occurrence, run `python3 scripts/av-sync/watch.py` from the checkout
+after building the Mac release. Open the movie in the new instance, then quit it
+to stop. The terminal shows elapsed time, playback events, session counters and
+slow reads or pump ticks. The launcher filters stderr in memory and writes no
+log. Compare the change in `rebuf`, source read time, window fill and audio
+underruns around the pause before adjusting buffering.
+
 ### Rowan · 2026-12-18 · Related Mac A/V drift #143, separate from read-ahead
 
 A real output node kept counting silence past the end of the available PCM. With
