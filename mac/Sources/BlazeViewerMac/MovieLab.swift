@@ -72,6 +72,12 @@ extension CoreModel {
         }
         await wait(2)
         event("start")
+        if env["BLAZE_SEQUENCE"] == "chapters" {
+            // Let the probe land during a scrub. Release the mouse without
+            // leaving the bar, just as a user parking over the timeline would.
+            videoBarHoverChanged(true)
+            scrubbingChanged(true)
+        }
         if !videoShowing { toggleVideoPlay() }
         for _ in 0..<120 {
             if videoPlaying { break }
@@ -91,6 +97,11 @@ extension CoreModel {
             await wait(0.3)
             let session = chapterSessionID
             let marks = chapters
+            let heldLayout = !chapterButtons
+            scrubbingChanged(false)
+            let shownOnRelease = chapterButtons
+            videoBarHoverChanged(false)
+            event("chapter-controls held=\(heldLayout) shown-on-release=\(shownOnRelease)")
             func check(_ row: Int) async -> Bool {
                 for _ in 0..<60 {
                     if !videoPlaying && activeChapter == row &&
@@ -102,7 +113,7 @@ extension CoreModel {
                 event("chapter-miss expected=\(row) observed=\(activeChapter) elapsed=\(videoFraction * duration)")
                 return false
             }
-            var passed = marks.count >= 4 && activeChapter == 0 && chapterButtons && !videoPlaying
+            var passed = marks.count >= 4 && activeChapter == 0 && heldLayout && shownOnRelease && !videoPlaying
             if passed {
                 menuAction("chapter_next")
                 menuAction("chapter_next")

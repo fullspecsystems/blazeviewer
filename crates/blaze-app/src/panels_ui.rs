@@ -1035,14 +1035,18 @@ const INFO_BAR_HIT_PAD: f32 = 6.0;
 const INFO_PLAY_SIZE: f32 = 12.0;
 
 fn chapter_controls<'a>(ctx: &egui::Context, pr: &'a InfoProgress) -> Option<&'a ChapterBar> {
-    // When a late probe arrives, keep the old layout until the pointer leaves
-    // the transient controls or releases a drag on the permanent bar.
+    // The release event still computes the final seek from this frame's
+    // geometry. After that, show late chapters even if the pointer stays put.
     let key = egui::Id::new("blaze_chapter_layout");
     let wide = ctx.screen_rect().width() >= 440.;
-    let in_use = pr.held == Some(true) || ctx.input(|i| i.pointer.any_down());
-    let show = wide
-        && pr.chapters.as_ref().is_some_and(|c| c.marks.len() > 1)
-        && (!in_use || ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)));
+    let mut show = wide && pr.chapters.as_ref().is_some_and(|c| c.marks.len() > 1);
+    if show && !ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)) {
+        let (down, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
+        if released {
+            ctx.request_repaint();
+        }
+        show = !down && !released;
+    }
     ctx.data_mut(|d| d.insert_temp(key, show));
     pr.chapters.as_ref().filter(|_| show)
 }
@@ -5220,11 +5224,33 @@ mod tests {
             previous: false,
             next: true,
         });
-        // A probe completing underneath a held scrub must not move that scrub.
+        // The transient bar stays held while hovering after mouse-up.
+        // Only a press should defer the new layout.
         line.progress.as_mut().unwrap().held = Some(true);
-        run_info(&ctx, screen(900.), &line);
+        let pos = info_rect(&ctx).center();
+        let press = |pressed| {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen(900.)),
+                events: vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                info_line(ctx, &Palette::new(true), 255, &line, &mut Vec::new())
+            });
+        };
+        press(true);
         assert_eq!(info_rect(&ctx).width(), baseline);
-        line.progress.as_mut().unwrap().held = Some(false);
+        press(false);
+        assert_eq!(
+            info_rect(&ctx).width(),
+            baseline,
+            "final seek uses old geometry"
+        );
         run_info(&ctx, screen(900.), &line);
         assert!(info_rect(&ctx).width() >= baseline + 2.0 * (INFO_PLAY_SIZE + INFO_BAR_GAP));
         run_info(&ctx, screen(340.), &line);

@@ -1883,13 +1883,25 @@
         "testStrategy": "blaze-render ui_over_backdrop probes through the real pipelines for the HUD, subtitle and egui layers: a_panel_over_an_hdr_highlight_looks_as_it_does_over_sdr_white, a_saturated_highlight_under_a_panel_keeps_its_hue and overlays_keep_their_white_on_an_sdr_display_showing_hdr failed before the fix; the_picture_beside_an_overlay_keeps_its_highlights guards the uncovered picture. Live: WGC capture of old and new release builds on the physical HDR display with hlg_hevc.mkv, the info line and the Help panel, plus resize and playback. OWED: the Mac overlay layers through the same present pass (EDR white 1.0); an SDR Windows display (only the headless test covers it); Linux.",
         "subtasks": [],
         "updatedAt": "2026-12-19T17:38:26.000Z"
+      },
+      {
+        "id": 201,
+        "title": "Adjust playback speed for tutorials and spoken audio",
+        "description": "Let viewers slow down or speed up playback while keeping voices at their natural pitch. Make normal speed easy to restore.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Explore a Playback menu and assignable shortcuts. Keep plain double arrows available for rate changes. Chapter and next-item symbols have an end bar. Compare native and FFmpeg playback before settling on rates and controls.",
+        "testStrategy": "Check speech quality, audio and video sync, subtitle timing, chapter jumps, pause, seeking and return to 1× on long and short files. Confirm that changing speed never skips an item.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T17:52:11.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T17:34:00.094Z",
-      "taskCount": 63,
-      "completedCount": 6,
+      "lastModified": "2026-12-19T17:52:11.000Z",
+      "taskCount": 65,
+      "completedCount": 7,
       "tags": [
         "master"
       ]

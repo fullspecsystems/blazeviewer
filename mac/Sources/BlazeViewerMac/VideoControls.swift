@@ -24,7 +24,7 @@ struct VideoPlaybackRow: View {
     }
 
     private func transport(withChapters: Bool) -> some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 6) {
             if withChapters { chapterButton(forward: false) }
             Button(action: { model.toggleVideoPlay() }) {
                 Image(systemName: model.videoPlaying ? "pause.fill" : "play.fill")
@@ -46,10 +46,12 @@ struct VideoPlaybackRow: View {
             // `skip_next` action ⇧Space dispatches. No prev twin: Backspace still
             // navigates backward unchanged (owner call, 2026-07-24).
             Button(action: { model.menuAction("skip_next") }) {
-                Image(systemName: model.chapterButtons ? "arrow.right.to.line" : "forward.end.fill")
+                // One triangle to a stop skips a chapter, two skip the file.
+                // Keep this distinct even on a narrow bar or a chapterless clip.
+                Image(systemName: "forward.end.alt.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.primary)
-                    .frame(width: 18, height: 20)
+                    .frame(width: 24, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -61,13 +63,11 @@ struct VideoPlaybackRow: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            if model.chapterButtons {
-                ViewThatFits(in: .horizontal) {
-                    transport(withChapters: true)
+            ViewThatFits(in: .horizontal) {
+                transport(withChapters: model.chapterButtons)
+                if model.chapterButtons {
                     transport(withChapters: false)
                 }
-            } else {
-                transport(withChapters: false)
             }
 
             // Elapsed time — its width is RESERVED to the total's width (the widest it can

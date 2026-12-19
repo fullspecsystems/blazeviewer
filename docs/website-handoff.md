@@ -14,7 +14,9 @@ the published manual. Use the Git history of this file for earlier releases.
   in Keyboard Shortcuts if desired. Neither has a default binding.
 - Previous restarts the chapter after three seconds. Earlier, it goes back
   one. Next stops at the final chapter. Next Item and Shift+Space keep their
-  usual meaning. Both chapter commands preserve pause.
+  usual meaning. Both chapter commands preserve pause. On Mac, one triangle
+  with an end bar skips a chapter. Two with an end bar skip to the next item,
+  even when the video has no chapters.
 - Hover or drag on the timeline for the title and time. Unnamed marks get a
   chapter number. A narrow window may hide the two extra buttons. Videos
   without marks keep the existing bar.

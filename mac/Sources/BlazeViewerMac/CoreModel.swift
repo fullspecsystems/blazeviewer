@@ -99,7 +99,10 @@ final class CoreModel {
     private(set) var videoFraction = 0.0
     private(set) var videoPlaying = false
     private(set) var chapters: [MovieChapter] = []
-    private(set) var chapterButtons = false
+    // Freeze the timeline's endpoints for a drag. Hovering pins the bar
+    // against fading but must not hide buttons when a late probe finishes.
+    private var scrubChapterButtons: Bool?
+    var chapterButtons: Bool { scrubChapterButtons ?? (chapters.count > 1) }
     private(set) var canPreviousChapter = false
     private(set) var canNextChapter = false
     private(set) var chapterDuration = 0.0
@@ -116,9 +119,8 @@ final class CoreModel {
     // A tooltip, a scrubber drag and a popover can all stop canvas mouse moves.
     // Only the last interaction to end should restart the bar's fade timer.
     @ObservationIgnored private var videoBarHovered = false
-    @ObservationIgnored private var videoScrubbing = false
     @ObservationIgnored private var videoPickerOpen = false
-    private var videoBarInUse: Bool { videoBarHovered || videoScrubbing || videoPickerOpen }
+    private var videoBarInUse: Bool { videoBarHovered || scrubChapterButtons != nil || videoPickerOpen }
 
     /// While a scrubber seek is settling, the fraction the knob (and time label) should hold
     /// — the *target* — so a ~20 Hz progress report at the pre-seek position can't snap the
@@ -3708,8 +3710,6 @@ final class CoreModel {
         if playing != videoPlaying { videoPlaying = playing }
     }
 
-    /// Zero the scrubber for a fresh video so it never inherits the previous clip's position
-    /// (and never glides down to 0). Plain assignments → instant.
     func setNativeChapters(_ session: UInt64, _ marks: [MovieChapter]) {
         guard nativeVideo?.sessionId == session, !marks.isEmpty else { return }
         let input = new_chapter_input()
@@ -3747,18 +3747,17 @@ final class CoreModel {
                 MovieChapter(seconds: core.chapter_seconds(UInt(row)), title: core.chapter_title(UInt(row)).toString())
             }
         }
-        if !videoBarInUse && chapterButtons != (count > 1) { chapterButtons = count > 1 }
         let previous = core.can_step_chapter(false)
         let next = core.can_step_chapter(true)
         if previous != canPreviousChapter { canPreviousChapter = previous }
         if next != canNextChapter { canNextChapter = next }
     }
 
+    /// A fresh video must never inherit the previous clip's position.
     private func resetVideoControls() {
         chapterSession = 0
         chapters = []
         chapterDuration = 0
-        chapterButtons = false
         canNextChapter = false
         canPreviousChapter = false
         videoElapsed = "0:00"
@@ -3814,13 +3813,11 @@ final class CoreModel {
 
     func videoBarHoverChanged(_ over: Bool) {
         videoBarHovered = over
-        if !over { refreshChapters() }
         updateVideoBarHold()
     }
 
     func scrubbingChanged(_ active: Bool) {
-        videoScrubbing = active
-        if !active { refreshChapters() }
+        scrubChapterButtons = active ? chapterButtons : nil
         updateVideoBarHold()
     }
 
@@ -3832,7 +3829,7 @@ final class CoreModel {
     func releaseVideoBar() {
         guard videoBarInUse else { return }
         videoBarHovered = false
-        videoScrubbing = false
+        scrubChapterButtons = nil
         videoPickerOpen = false
         updateVideoBarHold()
     }
