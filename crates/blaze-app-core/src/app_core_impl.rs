@@ -4715,6 +4715,14 @@ impl AppCore {
                     );
                     self.metrics.record("upload", t0.elapsed());
                 }
+                #[cfg(debug_assertions)]
+                if movie_lab() && uploaded && self.source.feature(item).is_some() && !is_hdr(img) {
+                    let (mean, contrast) = blaze_decode::video::luma_stats_rgba8(&img.pixels, 8);
+                    eprintln!(
+                        "SOAK disc upload={}x{} mean={mean:.3} contrast={contrast:.3}",
+                        img.width, img.height
+                    );
+                }
                 if !uploaded {
                     // #109.4 fail-loud bridge: the renderer refused the upload (an out-of-
                     // bounds slot — its ring and this one have desynced capacities). Marking

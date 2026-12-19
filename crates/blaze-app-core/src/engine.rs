@@ -746,21 +746,33 @@ pub fn decode_item_cancellable(
             }
             #[cfg(any(windows, target_os = "macos"))]
             if let Some(path) = source.media_path(item) {
-                match blaze_decode::decode_video_poster(path, fit, cancel) {
+                let native = || blaze_decode::decode_video_poster(path, fit, cancel);
+                #[cfg(all(target_os = "macos", feature = "ffvideo"))]
+                let poster = {
+                    let ffmpeg = || {
+                        let input = blaze_decode::VideoInput::Path(path.to_path_buf());
+                        blaze_decode::ff_decode_video_poster(&input, fit, cancel)
+                    };
+                    // AVFoundation can "succeed" with a completely black first
+                    // second of M2TS. Use playback's reader here too so the
+                    // normal poster walk can seek past the disc's opening fade.
+                    let prefer_ffmpeg = container == crate::video::VideoContainer::Avchd;
+                    let first = if prefer_ffmpeg { ffmpeg() } else { native() };
+                    first.or_else(|e| {
+                        if cancel.load(Ordering::Relaxed) {
+                            Err(e)
+                        } else if prefer_ffmpeg {
+                            native()
+                        } else {
+                            ffmpeg()
+                        }
+                    })
+                };
+                #[cfg(not(all(target_os = "macos", feature = "ffvideo")))]
+                let poster = native();
+                match poster {
                     Ok(img) => return Ok(img),
                     Err(e) => {
-                        // macOS + ffvideo (task #84 §8, owner keep-both decision):
-                        // AVFoundation stays primary; FFmpeg posters only what it
-                        // refuses (MKV/WebM/… — the same split as playback).
-                        #[cfg(all(target_os = "macos", feature = "ffvideo"))]
-                        {
-                            let input = blaze_decode::VideoInput::Path(path.to_path_buf());
-                            if let Ok(img) =
-                                blaze_decode::ff_decode_video_poster(&input, fit, cancel)
-                            {
-                                return Ok(img);
-                            }
-                        }
                         // A cancelled walk (superseded thumb/prefetch job) is routine
                         // churn, not a failure — over SMB it floods the console.
                         if !e.is_cancelled() {
@@ -1890,6 +1902,23 @@ mod tests {
         assert_eq!(companion_motion(&solo), None);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// AVFoundation can open a transport stream and still hand back a black
+    /// poster. Use the dark-lead fixture as the virtual title's media so the
+    /// test also exercises dispatch without an editable filesystem path.
+    #[cfg(all(target_os = "macos", feature = "ffvideo"))]
+    #[test]
+    fn disc_poster_skips_a_long_black_intro() {
+        let movie = blaze_source::bluray::MainFeature {
+            path: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../blaze-decode/tests/fixtures/video/deep_seek_black_lead.mp4"),
+            duration: Duration::from_secs(16),
+            chapters: vec![Duration::ZERO],
+        };
+        let source = blaze_source::FsSource::with_feature(vec![], Some(std::sync::Arc::new(movie)));
+        let img = decode_item(&source, 0, None, false).unwrap();
+        assert!(blaze_decode::video::poster_frame_bright_enough(&img.pixels));
     }
 
     /// Task #79 phase 1: a video item resolves to the placeholder WITHOUT any bytes

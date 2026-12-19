@@ -14,6 +14,12 @@ the published manual. Use the Git history of this file for earlier releases.
   Play/Pause shortcut (P by default). The info line includes the duration
   and chapter count when available. Playback → Chapters works from the
   poster. Opening a folder never starts the movie automatically.
+- **Play Main Feature** stays visible until you play or navigate away.
+  From the poster use **Space** (Next) to browse artwork and extra clips,
+  even with subfolder scanning off. Previous returns to the poster from
+  the first asset. The main stream appears just once. Open `BDMV/STREAM`
+  directly to browse all the raw clips. During playback Space still
+  pauses and resumes.
 - Keep the scope narrow. Blaze needs one clear movie spanning an entire
   clip. A split feature or competing cuts can still be browsed as clips
   under `BDMV/STREAM`. No disc menus, physical or encrypted discs, ISO

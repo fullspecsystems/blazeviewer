@@ -3520,32 +3520,41 @@ impl App {
 
     /// Drive the egui play hint's flash / hold / fade (the `native_play` seam). The core bumps
     /// `play_hint_seq` on a fresh motion item; the shell flashes the pill, holds it
-    /// [`PLAY_HINT_HOLD`] (pinned indefinitely while the pointer hovers it), then fades it out.
-    /// Returns the pill's data for this overlay frame, and marks the overlay dirty while it's
-    /// animating so the fade actually renders. `None` when nothing is shown.
-    fn tick_play_hint(&mut self, now: Instant) -> Option<panels_ui::PlayHintFrame> {
+    /// [`PLAY_HINT_HOLD`], then fades it out. Hover and the main feature pin
+    /// the hint. Return the visible kind and opacity, or `None` when hidden.
+    fn tick_play_hint(&mut self, now: Instant) -> Option<(u8, f32)> {
         self.play_hint_wake = None;
         let kind = self.core.play_hint_kind();
-        // Fresh motion item → flash.
-        if kind != 0 && self.core.play_hint_seq != self.play_hint_seq {
+        // The main feature stays actionable even after the ordinary hold
+        // expires. Drop its pinned state before landing on another clip.
+        let feature = kind == 5;
+        if !feature && kind != 0 && self.play_hint_kind == 5 {
+            self.play_hint_shown = None;
+        }
+        if kind != 0
+            && (self.core.play_hint_seq != self.play_hint_seq
+                || (feature && (self.play_hint_kind != kind || self.play_hint_shown.is_none())))
+        {
             self.play_hint_seq = self.core.play_hint_seq;
             self.play_hint_shown = Some(now);
             self.play_hint_fade_out = None;
             self.play_hint_kind = kind;
         }
-        let shown = self.play_hint_shown?;
+        let mut shown = self.play_hint_shown?;
         if kind != 0 {
             self.play_hint_kind = kind;
         }
         if self.play_hint_hovered && kind != 0 {
             // Hover pins it fully open and restarts the hold clock (so un-hover resumes the
             // countdown from now).
-            self.play_hint_shown = Some(now - PLAY_HINT_FADE_IN);
+            shown = now - PLAY_HINT_FADE_IN;
+            self.play_hint_shown = Some(shown);
             self.play_hint_fade_out = None;
         } else if kind == 0 && self.play_hint_fade_out.is_none() {
             // The item stopped being a motion item (played / advanced) → fade out.
             self.play_hint_fade_out = Some(now);
-        } else if self.play_hint_fade_out.is_none()
+        } else if !feature
+            && self.play_hint_fade_out.is_none()
             && now.duration_since(shown) >= PLAY_HINT_FADE_IN + PLAY_HINT_HOLD
         {
             // The hold elapsed → auto fade out.
@@ -3566,11 +3575,8 @@ impl App {
                 (now.duration_since(shown).as_secs_f32() / PLAY_HINT_FADE_IN.as_secs_f32()).min(1.0)
             }
         };
-        self.overlay_dirty = true; // keep re-rendering while it animates
-                                   // Schedule the next wake so the animation self-drives — the Linux redraw self-pump
-                                   // stalls, so without an explicit wake the pill freezes mid-fade until the next input
-                                   // event. Fading in/out → next frame; holding fully open → the hold-expiry that starts
-                                   // the fade-out; hover-pinned → none (a pointer event re-ticks it).
+        // Drive the fades even without input. A fully visible pinned
+        // hint needs neither a timer nor an overlay rebuild.
         const ANIM_FRAME: Duration = Duration::from_millis(16);
         self.play_hint_wake = if self.play_hint_fade_out.is_some() {
             Some(now + ANIM_FRAME)
@@ -3578,14 +3584,12 @@ impl App {
             None
         } else if now.duration_since(shown) < PLAY_HINT_FADE_IN {
             Some(now + ANIM_FRAME)
+        } else if feature {
+            None
         } else {
             Some(shown + PLAY_HINT_FADE_IN + PLAY_HINT_HOLD)
         };
-        Some(panels_ui::PlayHintFrame {
-            kind: self.play_hint_kind,
-            shortcut: self.core.shortcut_for(Action::PlayPause),
-            alpha,
-        })
+        Some((self.play_hint_kind, alpha))
     }
 
     /// Esc / window-close: shut down with a perceived-*instant* exit, writing
@@ -5339,7 +5343,18 @@ impl ApplicationHandler for App {
         // Drive the egui play hint's flash/fade (after the core tick bumped `play_hint_seq`);
         // stash this frame's pill for `render_overlay_frame` and dirty the overlay while it
         // animates.
-        self.play_hint_frame = self.tick_play_hint(now);
+        let hint = self.tick_play_hint(now);
+        // Reuse the label while pinned. An overlay refresh (including a
+        // settings edit) picks up the current Play/Pause shortcut.
+        let last = self.play_hint_frame.as_ref().map(|f| (f.kind, f.alpha));
+        if last != hint || (hint.is_some() && self.overlay_dirty) {
+            self.play_hint_frame = hint.map(|(kind, alpha)| panels_ui::PlayHintFrame {
+                kind,
+                shortcut: self.core.shortcut_for(Action::PlayPause),
+                alpha,
+            });
+            self.overlay_dirty = true;
+        }
 
         // The archive door card (task #105). The overlay is retained and only rebuilt when
         // it is dirty, so adding the card to `PanelFrame` would never make it appear, change

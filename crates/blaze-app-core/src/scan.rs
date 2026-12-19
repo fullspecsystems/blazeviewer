@@ -607,11 +607,18 @@ pub fn stream_scan(
     let discover = roots.len() == 1 && target.is_none();
     let mut feature = None;
     let mut completion = ScanUpdate::Done;
-    'outer: for r in &roots {
+    let mut roots = roots.into_iter();
+    let mut disc_assets = None;
+    // A recognized disc is one browsable unit even in flat mode. Walk its
+    // assets last so any files alongside BDMV keep their normal positions.
+    'outer: while let Some(r) = roots.next().or_else(|| disc_assets.take()) {
+        let assets = feature.is_some();
         let inside = discover
+            && !assets
             && r.file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("BDMV"));
-        let mut walk = folder_walker(r, recursive, discover && !inside).into_iter();
+        let mut walk =
+            folder_walker(&r, recursive || assets, discover && !inside && !assets).into_iter();
         while let Some(entry) = walk.next() {
             if progress.is_cancelled() {
                 break 'outer;
@@ -621,7 +628,13 @@ pub fn stream_scan(
             };
             let ft = entry.file_type();
             if ft.is_dir() {
-                progress.set_current(rel_display(entry.path(), r));
+                progress.set_current(rel_display(entry.path(), &r));
+                if assets {
+                    if entry.depth() == 1 && entry.file_name() == "BACKUP" {
+                        walk.skip_current_dir();
+                    }
+                    continue;
+                }
                 let candidate = if inside {
                     entry.depth() == 0
                 } else {
@@ -653,21 +666,23 @@ pub fn stream_scan(
                     }
                     if feature.is_some() {
                         progress.incr_found();
-                        // Keep the disc internals reachable through the folder
-                        // tree without prefetching hundreds of menu clips.
-                        if !inside && recursive {
+                        disc_assets = Some(entry.into_path());
+                        if inside {
+                            break; // restart BDMV in asset mode
+                        }
+                        if recursive {
                             walk.skip_current_dir();
                         }
                     }
-                } else if inside
-                    && feature.is_some()
-                    && recursive
-                    && entry.depth() == 1
-                    && (entry.file_name() == "STREAM" || entry.file_name() == "BACKUP")
-                {
-                    walk.skip_current_dir();
                 }
             } else if ft.is_file() && admits_library_file(entry.path(), show_archives) {
+                // The virtual title already represents this exact stream.
+                if feature
+                    .as_ref()
+                    .is_some_and(|movie| movie.path == entry.path())
+                {
+                    continue;
+                }
                 for p in filter.push(entry.into_path()) {
                     progress.incr_found();
                     if gated && target.as_ref() == Some(&p) {
@@ -1531,8 +1546,23 @@ mod stream_video_tests {
             assert_eq!(deck.source.path(0), None);
             assert_eq!(deck.source.media_path(0), Some(clip.as_path()));
         }
+        let extra = streams.join("00012.m2ts");
+        let art = bd.join("META/DL/cover.jpg");
+        fs::create_dir_all(art.parent().unwrap()).unwrap();
+        fs::write(&extra, b"x").unwrap();
+        fs::write(&art, b"x").unwrap();
+        for dir in [&root, &bd] {
+            for recursive in [false, true] {
+                let deck = scan(dir, recursive, open::Cursor::First);
+                assert_eq!(deck.source.len(), 3, "feature once, artwork and extra");
+                assert_eq!(deck.source.media_path(0), Some(clip.as_path()));
+                assert_eq!(deck.source.path(1), Some(art.as_path()));
+                assert_eq!(deck.source.path(2), Some(extra.as_path()));
+            }
+        }
         fs::write(&cover, b"x").unwrap();
         let deck = scan(&root, true, open::Cursor::First);
+        assert_eq!(deck.source.len(), 4);
         assert_eq!(deck.start, 0);
         assert!(deck.source.feature(0).is_some());
         assert_eq!(deck.source.path(1), Some(cover.as_path()));
@@ -1542,7 +1572,7 @@ mod stream_video_tests {
         assert_eq!(deck.source.path(0), Some(clip.as_path()));
         let deck = scan(&parent, true, open::Cursor::First);
         assert!(deck.source.feature(0).is_none());
-        assert_eq!(deck.source.len(), 2);
+        assert_eq!(deck.source.len(), 4);
         fs::write(bd.join("PLAYLIST/00002.mpls"), b"bad").unwrap();
         let deck = scan(&root, false, open::Cursor::First);
         assert_eq!(deck.source.path(0), Some(cover.as_path()));

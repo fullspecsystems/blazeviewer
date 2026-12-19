@@ -36,7 +36,7 @@ impl AppCore {
     /// item is a Live Photo (→1) or has an `animated` container (→2), and a model shows the pill
     /// until the user turns, zooms or spins it (→0 once the live view is up).
     pub fn play_hint_kind(&self) -> u8 {
-        if self.playback.is_some() {
+        if self.playback.is_some() || self.video.is_some() {
             return 0; // engaged — no hint while it plays/pauses
         }
         let Some(item) = self.displayed_item else {
@@ -186,6 +186,15 @@ mod tests {
         );
         assert!(core.item_is_video(0));
         assert!(core.video.is_none());
+        core.video = Some(crate::video_native::ActiveVideoBackend::Native(
+            crate::video_native::NativeVideoProxy::new(0, crate::video::VideoSessionId(1), false),
+        ));
+        assert_eq!(
+            core.play_hint_kind(),
+            0,
+            "hide during playback, even on pause"
+        );
+        core.video = None;
         assert!(!core.can_export());
         core.request_delete_confirm();
         assert!(core.pending_confirm_delete.is_none());
@@ -196,6 +205,15 @@ mod tests {
         let marks = details.media.unwrap().chapters;
         assert_eq!(marks.len(), 2);
         assert_eq!(marks[1].start, Duration::from_secs(600));
+        core.handle(contract::CoreEvent::KeyDown {
+            key: BlazeKey::Space,
+            mods: contract::Modifiers::NONE,
+            repeat: false,
+        });
+        core.handle(contract::CoreEvent::KeyUp {
+            key: BlazeKey::Space,
+        });
+        assert_eq!(core.target_item, Some(1), "Space advances off the feature");
         core.mark_resolved(1);
         assert_eq!(core.play_hint_kind(), 0);
         assert_eq!(core.source.path(1), Some(cover.as_path()));

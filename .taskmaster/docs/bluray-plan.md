@@ -32,9 +32,10 @@ The folder tree and breadcrumb still describe the folder the user opened.
 | The user moved to cover art | No video hint | The image's own details |
 
 Show only known facts. The examples use the default binding. Use the current
-shortcut, the usual fade and hover behaviour, and the same action for the
-pill, keyboard, menu and toolbar. After the hint fades the disc stays
-identifiable and playable. A title list remains reachable under **Playback →
+shortcut and the same action for the pill, keyboard, menu and toolbar.
+Keep Play Main Feature visible on the poster until playback or navigation.
+Ordinary clips keep their timed hints. Space advances from the poster to
+the next asset, even in flat mode. A future title list belongs under **Playback →
 Blu-ray Titles** even when we have a strong guess. While playing, `P` resumes
 its usual play/pause job. No autoplay on folder entry.
 
@@ -297,21 +298,32 @@ explanation. A chooser and a joined timeline remain future work.
   classified as MultipleClips. A partial transfer with only STREAM
   stayed an ordinary folder. All of this work runs on the scan worker.
 - Mac Movie Lab on SMB, opening the folder and then BDMV separately.
-  The first disc showed a poster, a disc hint and 16 chapters. The playlist
+  The first check confirmed a poster was presented, a disc hint and 16
+  chapters. It missed that the selected frame was black. The playlist
   started at 11.650667 s, matching the video. Its 6492.486 s duration
   agreed with the stream to within one frame. Starting chapter 3 from
   the poster, chapter jumps while paused, the end and returning to zero
   passed. See #195 in the network video notes for timing.
+- Follow-up after the owner noticed the black screen. The native Mac reader
+  accepted the black opening second. Route MTS/M2TS through the FFmpeg
+  poster search first, retaining the native fallback. The debug lab measured
+  mean luma 0.185 and standard deviation 0.210 on the 1282 × 720 upload.
+  The new disc-assets sequence passed from both entry points on SMB,
+  including hover exit, waiting 3.5 seconds, Next, Previous, Play and Pause.
+  The folder scan appends supported files under BDMV, skipping BACKUP and
+  the already represented movie. It leaves explicit file opens alone.
 - Run `cargo test -p blaze-source bluray` and
   `cargo test -p blaze-app-core --features ffvideo bluray` on Mac.
   The debug lab's `BLAZE_DISC_TEST=1` accepts a folder in BLAZE_MOVIE_FILE
-  with the chapters or chapter-poster sequence and a disposable home.
+  with the chapters, chapter-poster or disc-assets sequence and a disposable home.
   Use an example with at least four chapter marks.
 - The scan, chapter metadata and file action tests passed on Mac,
   Linux ARM64 and Windows ARM64. Only Mac ran the movie itself.
 - Ember, please check a real unencrypted single-clip folder on Windows
   with installed codecs. Verify the poster, Play Main Feature, chapters
-  before and after Play, and opening STREAM as files. The other sample
+  before and after Play, Space and Previous before playback, and opening
+  STREAM as files. Check the image itself and wait past the usual three
+  seconds to confirm that the button stays visible. The other sample
   with three clips must never promote its first segment to a movie.
   The egui focus and playback issues in your #197 report are separate.
 

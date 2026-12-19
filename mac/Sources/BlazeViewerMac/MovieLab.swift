@@ -83,6 +83,41 @@ extension CoreModel {
             let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
+            if env["BLAZE_SEQUENCE"] == "disc-assets" {
+                // Cross the normal 3 s expiry after a hover exit, browse a real
+                // asset, then return and start the film with the P action.
+                playHintHover(true)
+                playHintHover(false)
+                await wait(3.5)
+                let pinned = playHintVisible && playHintKind == 5
+                menuAction("next")
+                for _ in 0..<160 {
+                    if !infoLineText.contains("Blu-ray") && !infoLineText.isEmpty { break }
+                    await wait(0.05)
+                }
+                let advanced = !infoLineText.contains("Blu-ray") && !infoLineText.isEmpty &&
+                    !(playHintVisible && playHintKind == 5)
+                event("disc pinned=\(pinned) advanced=\(advanced)")
+                if !advanced { NSApp.terminate(nil); return }
+                menuAction("prev")
+                for _ in 0..<160 {
+                    if playHintVisible && playHintKind == 5 { break }
+                    await wait(0.05)
+                }
+                let back = playHintVisible && playHintKind == 5 && infoLineText.contains("Blu-ray")
+                if back { menuAction("play_pause") }
+                for _ in 0..<240 {
+                    if !back || videoPlaying { break }
+                    await wait(0.05)
+                }
+                let playing = videoPlaying && !playHintVisible
+                if playing { toggleVideoPlay() }
+                await wait(0.5)
+                let paused = videoShowing && !videoPlaying && !playHintVisible
+                event("disc back=\(back) playing=\(playing) paused=\(paused) passed=\(pinned && advanced && back && playing && paused)")
+                NSApp.terminate(nil)
+                return
+            }
         }
         if env["BLAZE_SEQUENCE"] == "chapter-poster" {
             // Open the menu before ever asking for playback. A chapter choice
@@ -101,7 +136,7 @@ extension CoreModel {
                 await wait(0.05)
             }
             let elapsed = videoFraction * chapterDuration
-            let passed = ready && videoPlaying && trackCatalogReady && activeChapter == 2 &&
+            let passed = ready && videoPlaying && !playHintVisible && trackCatalogReady && activeChapter == 2 &&
                 chapterSessionID != menu && abs(elapsed - start) < 1
             event("chapter-poster ready=\(ready) target=\(start) elapsed=\(elapsed) passed=\(passed)")
             NSApp.terminate(nil)

@@ -1863,9 +1863,11 @@ final class CoreModel {
         schedulePlayHintFade()
     }
 
-    /// Auto-hide after 3s — but only if the pointer isn't holding it open.
+    /// The main feature is a persistent play target until playback or navigation.
     private func schedulePlayHintFade() {
         playHintFadeTask?.cancel()
+        playHintFadeTask = nil
+        guard playHintKind != 5 else { return }
         playHintFadeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard let self, !Task.isCancelled, !self.playHintHovered else { return }
@@ -2431,8 +2433,11 @@ final class CoreModel {
             // width, which shifted the layout mid-fade).
             if playHintVisible { hidePlayHint() }
         } else {
-            if phKind != playHintKind { playHintKind = phKind }
-            if phSeq != playHintSeq {
+            if phKind != playHintKind {
+                if playHintKind == 5 { hidePlayHint() }
+                playHintKind = phKind
+            }
+            if phSeq != playHintSeq || (phKind == 5 && !playHintVisible) {
                 playHintSeq = phSeq
                 showPlayHint()
             }

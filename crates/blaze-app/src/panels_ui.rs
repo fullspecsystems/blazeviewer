@@ -346,8 +346,8 @@ pub struct WelcomePanel {
 #[derive(Clone)]
 pub struct PlayHintFrame {
     /// `1` = Live Photo (livephoto glyph), `2` = animation (play ▶), `4` = a 3D model (360°,
-    /// reads *Spin*). An archive door has no pill: its whole affordance is the door card
-    /// (task #105).
+    /// reads *Spin*), `5` = the persistent main feature button. Archive doors
+    /// have their own card (task #105).
     pub kind: u8,
     /// The keyboard shortcut hint for play/pause (e.g. `P`).
     pub shortcut: String,
