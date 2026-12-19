@@ -83,6 +83,43 @@ extension CoreModel {
             let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
+            if env["BLAZE_SEQUENCE"] == "disc-audio" {
+                // Check the actual menu and decoder against the expected
+                // audio rows without recording file names or track titles.
+                let expected = (env["BLAZE_AUDIO_LANGUAGES"] ?? "").components(separatedBy: ",")
+                let first = Int(env["BLAZE_AUDIO_DEFAULT"] ?? "0") ?? 0
+                let other = Int(env["BLAZE_AUDIO_SWITCH"] ?? "1") ?? 1
+                let rows = audioTrackRows()
+                let labelled = rows.count == expected.count && zip(rows, expected).allSatisfy {
+                    !$1.isEmpty && $0.label.hasPrefix($1 + " · ")
+                }
+                event("disc-audio rows=\(rows.count) labelled=\(labelled)")
+                guard labelled, rows.indices.contains(first), rows.indices.contains(other), first != other else {
+                    NSApp.terminate(nil)
+                    return
+                }
+                menuAction("play_pause")
+                func activeRow() -> Int { audioTrackRows().first(where: { $0.active })?.id ?? -1 }
+                for _ in 0..<200 {
+                    if videoPlaying && activeRow() >= 0 { break }
+                    await wait(0.05)
+                }
+                let initial = activeRow()
+                var passed = videoPlaying && initial == first
+                for row in [other, first] where passed {
+                    selectAudioTrack(row)
+                    for _ in 0..<160 {
+                        if activeRow() == row { break }
+                        await wait(0.05)
+                    }
+                    await wait(0.4)
+                    passed = activeRow() == row && videoPlaying
+                    event("disc-audio selected=\(activeRow())")
+                }
+                event("disc-audio initial=\(initial) passed=\(passed)")
+                NSApp.terminate(nil)
+                return
+            }
             if env["BLAZE_SEQUENCE"] == "disc-assets" {
                 // Cross the normal 3 s expiry after a hover exit, browse a real
                 // asset, then return and start the film with the P action.

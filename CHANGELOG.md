@@ -14,6 +14,9 @@ with any pre-release suffix carried only by the tag.
   or move on. Press **Space** on the poster to browse artwork and other
   clips. This works with unencrypted folder copies that have one clear
   movie on a single complete clip.
+- Blu-ray main features show audio languages when the disc supplies them.
+  If no track is marked forced or default, Blaze tries your computer’s
+  preferred languages in order. You can still switch tracks during playback.
 
 - Jump to a chapter from **Playback → Chapters** on Mac and Windows.
   You can choose where to start while the movie poster is still on screen.

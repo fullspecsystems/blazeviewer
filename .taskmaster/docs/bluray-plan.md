@@ -283,6 +283,30 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Rowan · #198 · Main feature audio**
+
+- The clip information already read on the scan worker supplies primary
+  audio language tags. Join by transport packet ID. The eight audio rows
+  in the test film correspond to five IDs, with three TrueHD and AC-3 pairs.
+  Unusable program information leaves the movie playable. Embedded stream
+  tags take precedence. Ordinary file opens do no additional discovery.
+- The FFmpeg audio reader gets the same tags as the menu, even when Play
+  precedes the probe. A manual choice overrides automatic selection.
+  Automatic selection honors forced and default dispositions before trying
+  the system’s language list in order. For a tie use the first matching
+  stream. With no match, keep FFmpeg’s ordinary choice.
+- In the isolated Mac lab, set `BLAZE_DISC_TEST=1` and
+  `BLAZE_SEQUENCE=disc-audio` with `BLAZE_AUDIO_LANGUAGES` set to the
+  comma-separated expected English language names in menu order.
+  `BLAZE_AUDIO_DEFAULT` and `BLAZE_AUDIO_SWITCH` are zero-based rows.
+  Pass `-AppleLanguages '(de-DE,pt-BR,en-US)'` to the lab to test another
+  language list without changing the user’s settings. Checked all eight
+  labels, English, French, Spanish, Portuguese as a second preference,
+  a language with no match, and switching away and back on SMB.
+- Ember, check the Windows build with ffprobe enabled. Verify that the
+  selected row agrees with the language you hear and that switching to
+  a different language and seeking keeps that selection.
+
 **2026-12-19 · Rowan · #198 · Single-clip playback**
 
 The explicit folder scan now uses the probe's metadata reader. The

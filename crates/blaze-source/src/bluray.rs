@@ -331,6 +331,9 @@ pub struct MainFeature {
     pub path: PathBuf,
     pub duration: Duration,
     pub chapters: Vec<Duration>,
+    /// ISO 639-2 tags by transport packet ID. A TrueHD stream and its
+    /// AC-3 core can be two menu rows with the same ID.
+    pub audio_languages: std::sync::Arc<BTreeMap<u16, String>>,
 }
 
 impl MainFeature {
@@ -370,6 +373,38 @@ fn whole_clip(info: &[u8], segment: &Segment, bytes: u64) -> bool {
         && dword(&seq[14..]) == Some(0)
         && dword(&seq[18..]) == Some(segment.start)
         && dword(&seq[22..]) == Some(segment.end)
+}
+
+// CLPI ProgramInfo is optional for playback. Only use one coherent
+// program for the entire clip, never mix IDs across program changes.
+fn audio_languages(info: &[u8]) -> Option<BTreeMap<u16, String>> {
+    let offset = dword(info.get(12..)?)? as usize;
+    let section = info.get(offset..)?;
+    let program = section.get(4..)?.get(..dword(section)? as usize)?;
+    if offset < 60 || *program.get(1)? != 1 || dword(program.get(2..)?)? != 0 {
+        return None;
+    }
+    let mut entries = program.get(10..)?;
+    let mut languages = BTreeMap::new();
+    for _ in 0..program[8] {
+        let pid = word(entries)? as u16;
+        let len = usize::from(*entries.get(2)?);
+        let coding = entries.get(3..3 + len)?;
+        entries = &entries[3 + len..];
+        // Primary audio coding types (LPCM, Dolby and DTS). Video,
+        // graphics and secondary streams have different semantics.
+        if !matches!(coding.first(), Some(0x80..=0x86)) || !(1..0x1fff).contains(&pid) {
+            continue;
+        }
+        let tag = coding.get(2..5)?;
+        if tag.iter().all(u8::is_ascii_alphabetic) {
+            let code = std::str::from_utf8(tag).ok()?.to_ascii_lowercase();
+            if languages.insert(pid, code).is_some() {
+                return None;
+            }
+        }
+    }
+    Some(languages)
 }
 
 fn seconds(ticks: u64) -> Duration {
@@ -433,6 +468,7 @@ fn verify_whole_movie(disc: &Disc, title: &Title, clip: &Segment) -> Option<Main
         path: path.clone(),
         duration: seconds(title.ticks()),
         chapters: title.chapters.iter().copied().map(seconds).collect(),
+        audio_languages: std::sync::Arc::new(audio_languages(&info).unwrap_or_default()),
     })
 }
 
@@ -675,6 +711,35 @@ mod tests {
         info[98..106].copy_from_slice(&data[64..72]);
         fs::write(bd.join("CLIPINF/00011.clpi"), &info).unwrap();
         (root, data, info)
+    }
+
+    #[test]
+    fn clip_languages_follow_packet_ids_and_ignore_truncated_tables() {
+        let mut info = vec![0u8; 106];
+        info[15] = 106;
+        // One program, five streams. Entries have different lengths. Both
+        // a PGS stream and a malformed audio language must be ignored.
+        let mut program = vec![0, 1, 0, 0, 0, 0, 1, 0, 5, 0];
+        program.extend_from_slice(&[0x10, 0x11, 3, 0x1b, 0x61, 0x30]);
+        program.extend_from_slice(b"\x11\x02\x05\x81\x61spa");
+        program.extend_from_slice(b"\x12\x00\x04\x90fra");
+        program.extend_from_slice(b"\x11\x01\x05\x83\x61x\x00x");
+        program.extend_from_slice(b"\x11\x00\x06\x83\x61ENG\x00");
+        info.extend_from_slice(&(program.len() as u32).to_be_bytes());
+        info.extend_from_slice(&program);
+        assert_eq!(
+            audio_languages(&info).unwrap(),
+            BTreeMap::from([(0x1100, "eng".to_owned()), (0x1102, "spa".to_owned())])
+        );
+        for end in 0..info.len() {
+            assert!(audio_languages(&info[..end]).is_none());
+        }
+        let mut duplicate = info.clone();
+        let last = duplicate.len() - 8;
+        duplicate[last] = 2;
+        assert!(audio_languages(&duplicate).is_none());
+        info[111] = 2;
+        assert!(audio_languages(&info).is_none());
     }
 
     #[test]

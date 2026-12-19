@@ -20,6 +20,12 @@ the published manual. Use the Git history of this file for earlier releases.
   the first asset. The main stream appears just once. Open `BDMV/STREAM`
   directly to browse all the raw clips. During playback Space still
   pauses and resumes.
+- For a Blu-ray main feature, Audio shows languages from the disc when
+  available. Some TrueHD tracks have a separate AC-3 option in the same
+  language. Blaze honors a forced or default track first, then tries the
+  computer’s preferred languages in order. If none match, it uses the
+  player’s usual choice. A manual pick always wins. This applies to the
+  main feature opened from the folder. A loose M2TS may lack language tags.
 - Keep the scope narrow. Blaze needs one clear movie spanning an entire
   clip. A split feature or competing cuts can still be browsed as clips
   under `BDMV/STREAM`. No disc menus, physical or encrypted discs, ISO

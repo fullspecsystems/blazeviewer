@@ -168,9 +168,9 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         let native = || blaze_decode::probe_video_details(path, generation);
         #[cfg(all(target_os = "macos", feature = "ffvideo"))]
         let probe = {
-            use crate::video::{item_kind, LibraryItemKind, VideoInput};
+            use crate::video::{item_kind, LibraryItemKind};
             let ffmpeg = || {
-                let input = VideoInput::Path(path.to_path_buf());
+                let input = crate::video::file_input(source, item, path);
                 blaze_decode::ff_probe_video_details(&input, generation)
             };
             // Match the playback route. AVFoundation can successfully probe a
@@ -213,7 +213,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         // locators; MF's own catalog — the no-ffprobe fallback — keeps MF's.)
         #[cfg(all(windows, feature = "ffprobe"))]
         {
-            let input = crate::video::VideoInput::Path(path.to_path_buf());
+            let input = crate::video::file_input(source, item, path);
             if let Ok(tracks) = blaze_decode::ff_probe_tracks(&input, generation) {
                 media = Some(tracks);
             }
@@ -222,7 +222,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     // Linux (task #84): the FFmpeg probe, path or in-RAM archive bytes alike.
     #[cfg(all(unix, not(target_os = "macos"), feature = "ffvideo"))]
     if let Some(path) = source.media_path(item) {
-        let input = crate::video::VideoInput::Path(path.to_path_buf());
+        let input = crate::video::file_input(source, item, path);
         if let Ok(probe) = blaze_decode::ff_probe_video_details(&input, generation) {
             fill_rows(&probe.video);
             media = Some(probe.tracks);
@@ -390,6 +390,28 @@ mod dovi_row_tests {
             );
         }
     }
+}
+
+#[cfg(all(test, any(feature = "ffvideo", all(windows, feature = "ffprobe"))))]
+#[test]
+fn disc_audio_labels_use_stream_id_not_menu_position() {
+    // The fixture's one audio stream has id 2, index 1, menu row 0 and language und.
+    let movie = blaze_source::bluray::MainFeature {
+        path: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../blaze-decode/tests/fixtures/video/color_with_tone.mp4"),
+        duration: std::time::Duration::from_secs(1),
+        chapters: vec![],
+        audio_languages: std::sync::Arc::new(std::collections::BTreeMap::from([
+            (1, "spa".into()),
+            (2, "eng".into()),
+        ])),
+    };
+    let source = blaze_source::FsSource::with_feature(vec![], Some(std::sync::Arc::new(movie)));
+    let cat = probe_job(&source, 0, 7).media.unwrap();
+    assert_eq!(cat.audio.tracks[0].language.as_deref(), Some("eng"));
+    assert!(crate::tracks::audio_picker_rows(&cat, None)[0]
+        .label
+        .contains("English"));
 }
 
 /// Windows track-catalog wiring (task #100).

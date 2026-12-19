@@ -53,7 +53,11 @@ pub fn ff_probe_tracks(
     // `FfInput::open` already ran avformat_find_stream_info, so the stream table is
     // parsed and the catalog is a pure read over it.
     let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
-    Ok(super::tracks::catalog_from_input(opened.ctx(), generation))
+    Ok(super::tracks::catalog_from_input(
+        opened.ctx(),
+        generation,
+        input.disc_audio_languages(),
+    ))
 }
 
 /// The **Details** probe (task #98): basic facts + the full track catalog, from one
@@ -67,7 +71,7 @@ pub fn ff_probe_video_details(
     generation: u64,
 ) -> Result<VideoDetailsProbe, DecodeError> {
     let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
-    details_of(&mut opened, generation)
+    details_of(&mut opened, generation, input)
 }
 
 /// [`ff_probe_video_details`] within `budget`, counted from this call, the open included (a
@@ -80,17 +84,19 @@ pub fn ff_probe_video_details_within(
 ) -> Result<VideoDetailsProbe, DecodeError> {
     let mut opened = FfInput::open_within(input, None, budget).map_err(DecodeError::Corrupt)?;
     // The deadline stays armed through the reads below.
-    details_of(&mut opened, generation)
+    details_of(&mut opened, generation, input)
 }
 
 fn details_of(
     opened: &mut FfInput<'static>,
     generation: u64,
+    input: &VideoInput,
 ) -> Result<VideoDetailsProbe, DecodeError> {
     let facts = video_facts(opened.ctx()).map_err(DecodeError::Corrupt)?;
     // One open serves both reads: the catalog walks the same already-parsed stream
     // table `video_facts` selected from.
-    let tracks = super::tracks::catalog_from_input(opened.ctx(), generation);
+    let tracks =
+        super::tracks::catalog_from_input(opened.ctx(), generation, input.disc_audio_languages());
     let video = stream_info(opened, &facts)?;
     Ok(VideoDetailsProbe { video, tracks })
 }

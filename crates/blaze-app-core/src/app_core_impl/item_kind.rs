@@ -161,6 +161,7 @@ mod tests {
             path: stream.clone(),
             duration: Duration::from_secs(3600),
             chapters: vec![Duration::ZERO, Duration::from_secs(600)],
+            audio_languages: Default::default(),
         });
         let src = Arc::new(FsSource::with_feature(vec![cover.clone()], Some(feature)));
         core.rebuild_playlist(src, root.clone(), Some(root.clone()), false, 0);

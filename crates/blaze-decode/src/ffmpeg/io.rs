@@ -313,7 +313,7 @@ impl<'a> FfInput<'a> {
             (std::ptr::null_mut(), std::ptr::null_mut());
         let mut ra: *mut RaCursor = std::ptr::null_mut();
         let url = match input {
-            VideoInput::Path(p) => {
+            VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => {
                 if playback {
                     if let Some(ring) = start_readahead(p) {
                         let buf = ffi::av_malloc(AVIO_BUF_SIZE) as *mut u8;

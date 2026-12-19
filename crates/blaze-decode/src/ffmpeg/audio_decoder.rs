@@ -82,7 +82,8 @@ struct AudioCandidate {
 /// container's audio streams instead of FFmpeg's blind `best(Audio)`.
 ///
 /// Order of intent: an explicitly **forced** track wins (a rare but deliberate
-/// "play this" signal), then the container's **default** track, then FFmpeg's
+/// "play this" signal), then the container's **default** track, then a
+/// matching system language for a Blu-ray feature, then FFmpeg's
 /// `best` heuristic (channel count / bitrate — passed in as `best`), then the
 /// first audio stream as a last resort. Returns the chosen index plus a short
 /// reason for `PB_VIDEO_DIAG`.
@@ -93,12 +94,19 @@ struct AudioCandidate {
 /// (plan §5.2), and we never silently downgrade a track that plays fine. This
 /// seam picks one stream index at open; in-session track switching stays a
 /// non-goal but is not precluded.
-fn choose_audio(cands: &[AudioCandidate], best: Option<usize>) -> Option<(usize, &'static str)> {
+fn choose_audio(
+    cands: &[AudioCandidate],
+    preferred: Option<usize>,
+    best: Option<usize>,
+) -> Option<(usize, &'static str)> {
     if let Some(c) = cands.iter().find(|c| c.forced) {
         return Some((c.index, "forced disposition"));
     }
     if let Some(c) = cands.iter().find(|c| c.default) {
         return Some((c.index, "default disposition"));
+    }
+    if let Some(i) = preferred {
+        return Some((i, "preferred disc language"));
     }
     if let Some(b) = best {
         return Some((b, "best heuristic"));
@@ -106,10 +114,40 @@ fn choose_audio(cands: &[AudioCandidate], best: Option<usize>) -> Option<(usize,
     cands.first().map(|c| (c.index, "first audio track"))
 }
 
+// Compare primary languages through the same ISO 639 aliases as the menu.
+// Keep stream order on a tie: the main mix precedes its compatibility
+// stream, and a film can have a commentary in the same language.
+fn preferred_audio(
+    languages: &[(usize, impl AsRef<str>)],
+    preferences: impl IntoIterator<Item = impl AsRef<str>>,
+) -> Option<usize> {
+    fn primary(tag: &str) -> String {
+        let code = tag
+            .split(['-', '_'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        crate::tracks::language_display(&code)
+    }
+    for tag in preferences {
+        let wanted = primary(tag.as_ref());
+        if let Some((index, _)) = languages
+            .iter()
+            .find(|(_, lang)| primary(lang.as_ref()) == wanted)
+        {
+            return Some(*index);
+        }
+    }
+    None
+}
+
 /// Apply [`choose_audio`] over a live FFmpeg input: collect the audio streams'
 /// dispositions in stream order and fold in FFmpeg's `best(Audio)` pick as the
 /// heuristic fallback. `None` when the container carries no audio.
-fn select_audio_stream(ctx: &ff::format::context::Input) -> Option<(usize, &'static str)> {
+fn select_audio_stream(
+    ctx: &ff::format::context::Input,
+    disc: Option<&std::collections::BTreeMap<u16, String>>,
+) -> Option<(usize, &'static str)> {
     use ff::format::stream::Disposition;
     let cands: Vec<AudioCandidate> = ctx
         .streams()
@@ -127,7 +165,23 @@ fn select_audio_stream(ctx: &ff::format::context::Input) -> Option<(usize, &'sta
         .streams()
         .best(ff::media::Type::Audio)
         .map(|s| s.index());
-    choose_audio(&cands, best)
+    let preferred = disc.and_then(|languages| {
+        if cands.len() < 2 || cands.iter().any(|c| c.default || c.forced) {
+            return None;
+        }
+        let tagged: Vec<_> = ctx
+            .streams()
+            .filter(|s| s.parameters().medium() == ff::media::Type::Audio)
+            .filter_map(|s| {
+                Some((
+                    s.index(),
+                    super::tracks::stream_language(&s, Some(languages))?,
+                ))
+            })
+            .collect();
+        preferred_audio(&tagged, sys_locale::get_locales())
+    });
+    choose_audio(&cands, preferred, best)
 }
 
 pub struct FfAudioDecoder {
@@ -222,7 +276,8 @@ impl FfAudioDecoder {
             // R10: an explicit, tested track-selection policy, not blind `best(Audio)`.
             let (index, reason) = match chosen {
                 Some(i) => (i, "user selection"),
-                None => select_audio_stream(ctx).ok_or("no audio track")?,
+                None => select_audio_stream(ctx, input.disc_audio_languages())
+                    .ok_or("no audio track")?,
             };
             if diag() {
                 eprintln!("[blaze-video] audio track: stream #{index} ({reason})");
@@ -1068,6 +1123,25 @@ mod tests {
         assert!(rms(&chunk) > 0.05);
     }
 
+    #[test]
+    fn disc_language_preference_before_the_heuristic() {
+        let languages = [
+            (1, "eng"),
+            (2, "eng"),
+            (3, "fra"),
+            (4, "fra"),
+            (5, "spa"),
+            (6, "por"),
+            (7, "por"),
+            (8, "eng"),
+        ];
+        assert_eq!(preferred_audio(&languages, ["en-US"]), Some(1));
+        assert_eq!(preferred_audio(&languages, ["de", "fr_CA", "en"]), Some(3));
+        assert_eq!(preferred_audio(&languages, ["pt-BR"]), Some(6));
+        assert_eq!(preferred_audio(&languages, ["ja"]), None);
+        assert_eq!(preferred_audio(&[(3, "fre")], ["fr"]), Some(3));
+    }
+
     /// R10 track-selection policy: forced beats default beats best-heuristic
     /// beats first; a container with one audio track just picks it.
     #[test]
@@ -1079,26 +1153,46 @@ mod tests {
         };
         // Forced wins even over a later default track.
         assert_eq!(
-            choose_audio(&[cand(1, true, false), cand(2, false, true)], Some(1),),
+            choose_audio(
+                &[cand(1, true, false), cand(2, false, true)],
+                Some(1),
+                Some(1)
+            ),
             Some((2, "forced disposition"))
         );
         // No forced → the container's default track, over FFmpeg's `best`.
         assert_eq!(
-            choose_audio(&[cand(1, false, false), cand(3, true, false)], Some(1),),
+            choose_audio(
+                &[cand(1, false, false), cand(3, true, false)],
+                Some(1),
+                Some(1)
+            ),
             Some((3, "default disposition"))
         );
-        // No disposition → fall back to FFmpeg's best-heuristic pick.
         assert_eq!(
-            choose_audio(&[cand(1, false, false), cand(2, false, false)], Some(2)),
+            choose_audio(
+                &[cand(1, false, false), cand(2, false, false)],
+                Some(1),
+                Some(2)
+            ),
+            Some((1, "preferred disc language"))
+        );
+        // No disposition or language preference → FFmpeg's best-heuristic pick.
+        assert_eq!(
+            choose_audio(
+                &[cand(1, false, false), cand(2, false, false)],
+                None,
+                Some(2)
+            ),
             Some((2, "best heuristic"))
         );
         // No disposition and no best → the first audio stream.
         assert_eq!(
-            choose_audio(&[cand(4, false, false), cand(5, false, false)], None),
+            choose_audio(&[cand(4, false, false), cand(5, false, false)], None, None),
             Some((4, "first audio track"))
         );
         // No audio at all.
-        assert_eq!(choose_audio(&[], None), None);
+        assert_eq!(choose_audio(&[], None, None), None);
     }
 
     /// `AudioError` classifies recovery (plan 1G): a watchdog/cancel abort is
@@ -1118,7 +1212,7 @@ mod tests {
     fn select_audio_stream_picks_the_lone_track() {
         let mut opened = FfInput::open(&VideoInput::Path(fixture("color_with_tone.mp4")), None)
             .expect("open input");
-        let picked = select_audio_stream(opened.ctx());
+        let picked = select_audio_stream(opened.ctx(), None);
         assert!(matches!(picked, Some((_, _))), "found an audio stream");
     }
 
@@ -1131,7 +1225,7 @@ mod tests {
             .expect("open audio");
         let mut opened = FfInput::open(&VideoInput::Path(fixture("color_with_tone.mp4")), None)
             .expect("open input");
-        let (want, _) = select_audio_stream(opened.ctx()).expect("a policy pick");
+        let (want, _) = select_audio_stream(opened.ctx(), None).expect("a policy pick");
         assert_eq!(
             d.stream_index(),
             want,
@@ -1174,7 +1268,7 @@ mod tests {
         let path = fixture("color_with_tone.mp4");
         let expected = {
             let mut o = FfInput::open(&VideoInput::Path(path.clone()), None).expect("open");
-            select_audio_stream(o.ctx()).expect("policy").0
+            select_audio_stream(o.ctx(), None).expect("policy").0
         };
         // Way past the end of the stream table.
         let d = FfAudioDecoder::open_track(&VideoInput::Path(path.clone()), u16::MAX, Some(99))

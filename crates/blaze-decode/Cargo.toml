@@ -55,6 +55,7 @@ rawloader = "0.37.1"
 # `software-resampling` pulls libswresample for the ffvideo audio decoder (plan §7).
 # (NOT `resampling` — that one maps to the long-removed libavresample.)
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"], optional = true }
+sys-locale = { version = "0.3", optional = true }
 # Photoshop .psd is decoded in-crate (`src/psd.rs`): the merged composite in the
 # final image-data section is a small, well-specified format (planar channels, raw
 # or PackBits/RLE), and both `psd` (panicked on real files) and `zune-psd` (no
@@ -96,7 +97,7 @@ livephoto = ["ffmpeg"]
 # demuxers-only vcpkg build (31.98 -> 35.04 MB release exe; vs +16.42 MB untrimmed).
 #
 # Implied by `ffvideo`, which needs the same probes and adds decoding on top.
-ffprobe = ["ffmpeg"]
+ffprobe = ["ffmpeg", "dep:sys-locale"]
 # Cross-platform streaming video via FFmpeg (task #84): the `VideoProducerEvent`/`Msg`
 # producer + poster for the containers/codecs the OS backends can't handle — ALL
 # video on Linux (which has no OS backend), MKV/WebM/VP8/VP9/AV1 fallback on macOS.

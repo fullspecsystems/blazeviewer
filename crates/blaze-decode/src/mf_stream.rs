@@ -235,7 +235,9 @@ pub(crate) enum ReaderSource {
 impl ReaderSource {
     pub(crate) unsafe fn new(input: &VideoInput) -> windows::core::Result<ReaderSource> {
         Ok(match input {
-            VideoInput::Path(p) => ReaderSource::Url(HSTRING::from(p.as_os_str())),
+            VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => {
+                ReaderSource::Url(HSTRING::from(p.as_os_str()))
+            }
             VideoInput::Bytes { data, name } => {
                 ReaderSource::Stream(mf_byte_stream(data.clone(), name)?)
             }

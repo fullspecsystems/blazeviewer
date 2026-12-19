@@ -638,8 +638,8 @@ impl AppCore {
             // shares the same Arc, so both pipelines read ONE copy of the container.
             let media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>> =
                 std::sync::Arc::new(std::sync::OnceLock::new());
-            if let Some(path) = self.source.media_path(item).map(Path::to_path_buf) {
-                let input = crate::video::VideoInput::Path(path);
+            if let Some(path) = self.source.media_path(item) {
+                let input = crate::video::file_input(self.source.as_ref(), item, path);
                 let _ = media.set(input.clone());
                 std::thread::spawn(move || {
                     run_platform_video_producer(
@@ -2439,7 +2439,7 @@ mod tests {
                 );
                 assert_eq!(name, "folder/clip.mp4");
             }
-            VideoInput::Path(_) => {
+            VideoInput::Path(_) | VideoInput::BluRay { .. } => {
                 panic!("an archive entry must start audio from bytes, not a path")
             }
         }

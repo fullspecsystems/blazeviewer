@@ -22,7 +22,11 @@ use crate::tracks::{
 /// `generation` is the probe epoch the caller is minting this catalog in; every
 /// [`TrackId`] carries it, so a result that lands after the user has navigated away is
 /// rejected rather than resolving against a different file's tracks.
-pub fn catalog_from_input(ctx: &ff::format::context::Input, generation: u64) -> MediaTrackCatalog {
+pub fn catalog_from_input(
+    ctx: &ff::format::context::Input,
+    generation: u64,
+    disc: Option<&std::collections::BTreeMap<u16, String>>,
+) -> MediaTrackCatalog {
     let mut audio = Vec::new();
     let mut subtitles = Vec::new();
     let mut locators = Vec::new();
@@ -37,7 +41,7 @@ pub fn catalog_from_input(ctx: &ff::format::context::Input, generation: u64) -> 
         // `local_id` is the real stream index: it is already unique within the container,
         // and keeping it aligned with the locator makes a mismatch impossible.
         let local_id = stream.index() as u64;
-        let track = read_track(&stream, kind, generation, local_id);
+        let track = read_track(&stream, kind, generation, local_id, disc);
         locators.push((local_id, TrackLocator::FfStream(stream.index())));
         match kind {
             TrackKind::Audio => audio.push(track),
@@ -106,17 +110,28 @@ fn chapter_time(
     Some(std::time::Duration::from_nanos(ns.try_into().ok()?))
 }
 
+/// Transport packet IDs are independent of the stream index. FFmpeg
+/// may expose multiple audio streams with the very same packet ID.
+pub(super) fn stream_language(
+    stream: &ff::format::stream::Stream,
+    disc: Option<&std::collections::BTreeMap<u16, String>>,
+) -> Option<String> {
+    metadata(stream, c"language")
+        .as_deref()
+        .and_then(tracks::normalize_lang)
+        .or_else(|| tracks::normalize_lang(disc?.get(&u16::try_from(stream.id()).ok()?)?))
+}
+
 fn read_track(
     stream: &ff::format::stream::Stream,
     kind: TrackKind,
     generation: u64,
     local_id: u64,
+    disc: Option<&std::collections::BTreeMap<u16, String>>,
 ) -> MediaTrack {
     let par = stream.parameters();
     let codec_raw = codec_name(par.id());
-    let language = metadata(stream, c"language")
-        .as_deref()
-        .and_then(tracks::normalize_lang);
+    let language = stream_language(stream, if kind == TrackKind::Audio { disc } else { None });
     // The container's own per-track title — often the *only* thing marking a commentary.
     let title = metadata(stream, c"title")
         .map(|t| t.trim().to_string())
@@ -319,7 +334,7 @@ mod tests {
     fn catalog(name: &str) -> MediaTrackCatalog {
         let mut input =
             super::super::io::FfInput::open(&VideoInput::Path(fixture(name)), None).expect("open");
-        catalog_from_input(input.ctx(), 42)
+        catalog_from_input(input.ctx(), 42, None)
     }
 
     #[test]
@@ -339,7 +354,7 @@ mod tests {
             name: "patched.mkv".into(),
         };
         let mut input = super::super::io::FfInput::open(&input, None).expect("open");
-        let cat = catalog_from_input(input.ctx(), 1);
+        let cat = catalog_from_input(input.ctx(), 1, None);
         assert_eq!(
             cat.audio.tracks[1].title.as_deref(),
             Some("Director\u{FFFD}s Commentary")

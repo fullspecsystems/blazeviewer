@@ -159,6 +159,20 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
     blaze_source::archive_kind(path).map(LibraryItemKind::Archive)
 }
 
+/// Give the catalog probe and the audio worker the same disc metadata.
+/// Neither needs to reopen CLIPINF or wait for the other to finish.
+#[cfg(any(windows, feature = "ffvideo"))]
+pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> VideoInput {
+    if let Some(movie) = source.feature(item) {
+        VideoInput::BluRay {
+            path: path.to_owned(),
+            audio_languages: movie.audio_languages.clone(),
+        }
+    } else {
+        VideoInput::Path(path.to_owned())
+    }
+}
+
 /// What item `item` of `source` *is* — the dispatch the decode scheduler runs **before**
 /// any `source.bytes()` request. A virtual disc item always denotes a transport
 /// stream. Other video is decided by the item **name's**

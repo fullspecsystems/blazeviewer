@@ -31,6 +31,12 @@ use crate::{ColorTransform, PixelFormat};
 pub enum VideoInput {
     /// A file on disk, streamed by the platform reader.
     Path(std::path::PathBuf),
+    /// Same streaming file with the clip's packet IDs from the disc scan.
+    /// Carry them to both readers even if Play beats the metadata probe.
+    BluRay {
+        path: std::path::PathBuf,
+        audio_languages: std::sync::Arc<std::collections::BTreeMap<u16, String>>,
+    },
     /// An in-RAM container. `name` must end in the real extension — it routes
     /// the container handler lookup (byte streams have no URL to sniff) and
     /// names the item in error copy.
@@ -41,10 +47,20 @@ pub enum VideoInput {
 }
 
 impl VideoInput {
+    #[cfg(feature = "ffmpeg")]
+    pub(crate) fn disc_audio_languages(&self) -> Option<&std::collections::BTreeMap<u16, String>> {
+        match self {
+            Self::BluRay {
+                audio_languages, ..
+            } => Some(audio_languages),
+            _ => None,
+        }
+    }
+
     /// The item's display name, for error/log copy.
     pub fn display_name(&self) -> String {
         match self {
-            VideoInput::Path(p) => p.display().to_string(),
+            VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => p.display().to_string(),
             VideoInput::Bytes { name, .. } => name.clone(),
         }
     }
@@ -54,7 +70,9 @@ impl VideoInput {
 impl std::fmt::Debug for VideoInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            VideoInput::Path(p) => f.debug_tuple("Path").field(p).finish(),
+            VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => {
+                f.debug_tuple("Path").field(p).finish()
+            }
             VideoInput::Bytes { data, name } => f
                 .debug_struct("Bytes")
                 .field("len", &data.len())

@@ -946,6 +946,7 @@ dependencies = [
  "proptest",
  "rawloader",
  "resvg",
+ "sys-locale",
  "unicode-bidi",
  "unicode-segmentation",
  "windows 0.62.2",

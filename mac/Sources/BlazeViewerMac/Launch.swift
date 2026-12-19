@@ -76,7 +76,13 @@ enum Launch {
     /// the shared parser reads it as a path to open and (if it doesn't exist yet, which is
     /// the normal case for an output directory) exits on a usage error before the flag's
     /// feature ever runs.
+    #if BLAZE_MOVIE_LAB
+    // Foundation consumes this per-process override. Keep it out of the
+    // file list when testing the system language without changing Settings.
+    private static let hostDevFlagsWithValue: Set<String> = ["--pb-door-shot", "-AppleLanguages"]
+    #else
     private static let hostDevFlagsWithValue: Set<String> = ["--pb-door-shot"]
+    #endif
 
     /// The full argv, argv[0] included — clap consumes the first element as the program
     /// name, so this must NEVER be `dropFirst()`'d (it would eat the first real flag or
