@@ -373,7 +373,11 @@ struct VideoScrubber: View {
                     hoverFraction = nil
                 }
             }
-            .overlay(alignment: .bottomLeading) {
+            // The track is inset by a knob radius on both sides. Center
+            // the preview over the full row so its clock stays over Play
+            // while the pointer moves and the chapter title changes width.
+            .frame(width: width, alignment: .leading)
+            .overlay(alignment: .bottom) {
                 if let f = dragging ? dragFraction : hoverFraction, model.chapterDuration > 0,
                    !model.chapters.isEmpty {
                     let seconds = f * model.chapterDuration
@@ -390,10 +394,6 @@ struct VideoScrubber: View {
                     .fixedSize()
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
-                    .alignmentGuide(.leading) { size in
-                        -MovieChapters.previewX(
-                            pointer: knobRadius + f * usable, width: size.width, track: width)
-                    }
                     .offset(y: -78)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

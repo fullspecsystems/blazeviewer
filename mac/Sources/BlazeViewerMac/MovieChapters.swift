@@ -22,10 +22,6 @@ enum MovieChapters {
         return positions
     }
 
-    static func previewX(pointer: CGFloat, width: CGFloat, track: CGFloat) -> CGFloat {
-        max(0, min(pointer - width / 2, track - width))
-    }
-
     static func load(_ asset: AVAsset) async -> [MovieChapter] {
         var groups = (try? await asset.loadChapterMetadataGroups(
             bestMatchingPreferredLanguages: Locale.preferredLanguages)) ?? []

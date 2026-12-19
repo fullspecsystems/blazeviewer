@@ -1080,6 +1080,7 @@ use playback::CONTROL_HEIGHT;
 fn paint_chapters(
     ui: &egui::Ui,
     p: &Palette,
+    pill: egui::Rect,
     bar: egui::Rect,
     chapters: &ChapterBar,
     hover: Option<egui::Pos2>,
@@ -1122,25 +1123,18 @@ fn paint_chapters(
         egui::Order::Tooltip,
         egui::Id::new("video_chapter_preview"),
     ));
-    let screen = ui.ctx().screen_rect();
     let mut job = egui::text::LayoutJob::simple(
         text,
         FontId::proportional(12.),
         Color32::WHITE,
-        (screen.width() - 32.).clamp(40., 260.),
+        (pill.width() - 20.).clamp(40., 260.),
     );
     job.halign = egui::Align::Center;
     let galley = layer.layout_job(job);
     let size = galley.size() + egui::vec2(20., 10.);
-    let left =
-        (pos.x - size.x * 0.5).clamp(screen.left(), (screen.right() - size.x).max(screen.left()));
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(
-            left,
-            bar.top() - size.y - 42. - CONTROL_HEIGHT - INFO_ROW_GAP,
-        ),
-        size,
-    );
+    // The pointer chooses the time. The readout stays centered over Play.
+    let rect =
+        Align2::CENTER_BOTTOM.anchor_size(pill.center_top() - egui::vec2(0., INFO_INSET), size);
     layer.rect_filled(rect, 9., Color32::from_black_alpha(218));
     layer.galley(
         rect.center() - galley.rect.center().to_vec2(),
@@ -1468,7 +1462,7 @@ fn info_line(
                         } else {
                             None
                         };
-                        paint_chapters(ui, p, bar, c, hover);
+                        paint_chapters(ui, p, rect, bar, c, hover);
                     }
                     // The position knob: a round grab handle riding the fill's
                     // leading edge, slightly enlarged under the pointer.
@@ -5212,14 +5206,50 @@ mod tests {
         });
         run_info(&ctx, screen(900.), &line);
         let baseline = info_rect(&ctx).width();
-        let marks = [0, 30]
-            .map(|s| blaze_decode::chapters::Chapter::new(std::time::Duration::from_secs(s), ""));
+        let marks = [(0, "Opening"), (30, "The long way home")].map(|(s, title)| {
+            blaze_decode::chapters::Chapter::new(std::time::Duration::from_secs(s), title)
+        });
         line.progress.as_mut().unwrap().chapters = Some(ChapterBar {
             marks: marks.into(),
             duration: std::time::Duration::from_secs(60),
             previous: false,
             next: true,
         });
+        // The preview stays over Play, even near the ends of the timeline
+        // and when the chapter title changes width.
+        run_info(&ctx, screen(900.), &line);
+        let pill = info_rect(&ctx);
+        for (x, title) in [
+            (pill.left() + 80., "Opening"),
+            (pill.right() - 80., "The long way home"),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(screen(900.)),
+                events: vec![egui::Event::PointerMoved(egui::pos2(
+                    x,
+                    pill.bottom() - INFO_INSET - 7.,
+                ))],
+                ..Default::default()
+            };
+            let frame = ctx.run(input, |ctx| {
+                info_line(ctx, &Palette::new(true), 255, &line, &mut Vec::new())
+            });
+            let preview = frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with(title) => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .expect("chapter and time at the hovered position");
+            assert!(preview.bottom() < pill.top());
+            assert!(
+                (preview.center().x - pill.center().x).abs() <= 1.,
+                "{preview:?} over {pill:?}"
+            );
+        }
         line.progress.as_mut().unwrap().held = Some(true);
         line.main = "a-very-long-title-".repeat(32);
         run_info(&ctx, screen(900.), &line);

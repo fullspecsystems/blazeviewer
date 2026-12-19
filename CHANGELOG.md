@@ -11,8 +11,8 @@ with any pre-release suffix carried only by the tag.
 
 - Jump to a chapter from **Playback → Chapters** on Mac and Windows.
   You can choose where to start while the movie poster is still on screen.
-  Hover over the playback bar for the chapter title and time, or use the
-  chapter buttons beside Play. Both commands can be assigned shortcuts.
+  Hover over the timeline to see the chapter title and time centered above
+  Play. Use the chapter buttons beside Play or assign keyboard shortcuts.
   The single triangles skip chapters. The double triangles move between files.
   You can still jump back to a chapter after the movie ends.
 
