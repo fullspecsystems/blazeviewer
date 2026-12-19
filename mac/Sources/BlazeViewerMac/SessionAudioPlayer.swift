@@ -132,11 +132,10 @@ final class OwnedAudioDecoder: @unchecked Sendable {
 /// (connect, start, play, scheduleBuffer — Swift `catch` can't see those) runs
 /// inside the `BlazeCatchException` shim.
 ///
-/// The clock: `playerNode.playerTime(forNodeTime:)` gives the sample time actually
-/// **rendered** (it freezes on pause and resets on `stop()`, i.e. on seek), minus
-/// the output's `presentationLatency` — the honest "what's coming out of the
-/// speaker" position, anchored at the media position of the first buffer scheduled
-/// since the last (re)anchor. Samples flow to the core ~4×/s from `CoreModel.pump()`.
+/// The clock counts PCM rendered minus the output's presentation latency. A player
+/// node also counts silence if its queue empties. SessionAudioTimeline caps the
+/// clock at the last supplied frame and reanchors on refill. The core samples
+/// this position about four times per second from CoreModel.pump().
 @MainActor
 final class SessionAudioPlayer {
     /// Identity from the core; a command/sample for a different session is ignored
@@ -152,14 +151,8 @@ final class SessionAudioPlayer {
     private var rate: Double = 0
     private var channels: UInt32 = 0
 
-    /// Media position (seconds) of the first sample scheduled since the last
-    /// (re)anchor — `playerTime.sampleTime` counts from there.
-    private var epochSecs: Double = 0
-    /// Buffers scheduled and not yet completed.
-    private var inFlight = 0
-    /// Read requests dispatched to the feeder queue and not yet returned — counted
-    /// alongside `inFlight` so the lookahead target is respected across the async gap.
-    private var reading = 0
+    private var timeline = SessionAudioTimeline(anchor: 0)
+    private var lookahead = SessionAudioQueue()
     /// The decoder is drained; when the last buffer completes the clock reports Ended.
     private var sourceDrained = false
     /// A transient decoder stall is in progress (slow network read, plan 1G): reads
@@ -173,7 +166,7 @@ final class SessionAudioPlayer {
     private var muted: Bool
     /// Bumped on every seek; a read/seek completion from an older generation is
     /// dropped (post-seek staleness — never schedule superseded audio).
-    private var seekGen: UInt64 = 0
+    private var seekGen: UInt64 { lookahead.generation }
     /// A seek requested before open completed — applied once the decoder is up.
     private var pendingSeek: Double?
     /// The container audio stream actually playing (`nil` until open lands, or no
@@ -200,7 +193,6 @@ final class SessionAudioPlayer {
     /// ~250 ms per buffer, 3 in flight → ~750 ms of scheduled lookahead. (Tunable
     /// against corpus/seek data per the plan; not hard-locked here.)
     private var chunkFrames: UInt32 { rate > 0 ? UInt32(rate / 4) : 4800 }
-    private static let targetInFlight = 3
 
     /// Kicks off the decoder open **off the main actor** and returns immediately.
     /// The clock reports `Opening` until `finishOpen` lands; a no-audio / open /
@@ -269,8 +261,7 @@ final class SessionAudioPlayer {
             applySeek(target)
             return
         }
-        topUp()
-        if !paused { startNode() }
+        topUp()  // The first successful read starts playback if requested.
     }
 
     /// Recover after the engine stopped out from under us — a device/format change
@@ -294,17 +285,14 @@ final class SessionAudioPlayer {
     }
 
     /// Pull-and-schedule until the lookahead target is met. Main-actor; issues
-    /// reads to the feeder queue (`reading` tracks the in-flight ones so we don't
-    /// over-issue across the async gap). Called from finishOpen, buffer
+    /// reads to the feeder queue within the shared budget. Called from finishOpen, buffer
     /// completions, seeks, and the pump.
     func topUp() {
         // `!switching`: a refill issued mid-switch would target the replacement
         // decoder under a stale generation — droppable but wasteful; the commit's
         // seek re-arms feeding.
         guard opened, !failed, !sourceDrained, !switching else { return }
-        while inFlight + reading < Self.targetInFlight {
-            reading += 1
-            let gen = seekGen
+        while let gen = lookahead.reserve() {
             decoder.read(chunkFrames) { [weak self] samples, state in
                 MainActor.assumeIsolated {
                     self?.onRead(samples: samples, state: state, gen: gen)
@@ -316,13 +304,13 @@ final class SessionAudioPlayer {
     /// A feeder-queue read returned (main actor). Drop it if a seek superseded it,
     /// map its state (R12: Failed ≠ Eof), else deinterleave + schedule it.
     private func onRead(samples: [Float], state: UInt8, gen: UInt64) {
-        reading -= 1
         guard gen == seekGen, !failed else { return }  // superseded / stopped
         if state == 2 {  // Failed — a decode error, distinct from a clean end (R12)
             failed = true
             return
         }
         if samples.isEmpty {
+            lookahead.complete(gen)
             if state == 3 {
                 // Transient stall (slow network read, plan 1G): rebuffer and keep
                 // trying — the pump re-tops-up. NOT end-of-stream.
@@ -352,12 +340,20 @@ final class SessionAudioPlayer {
             }
         }
         buf.frameLength = AVAudioFrameCount(frames)
+        let first = timeline.needsBuffer
+        let rendered = renderedFrames() ?? 0
+        let restart = timeline.append(frames: frames, rendered: rendered, rate: rate)
+        if restart {
+            // No queued PCM remains. Reset the node's time origin so the silence
+            // during an underrun can't permanently pull video ahead of audio.
+            blazeTrace("session audio underrun, resuming at \(timeline.anchor)s")
+            node.stop()
+        }
         let scheduleError = BlazeCatchException { [node] in
             node.scheduleBuffer(buf) { [weak self] in
                 // The node's completion fires on an AVAudioEngine thread, NOT main.
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.inFlight -= 1
+                    guard let self, self.lookahead.complete(gen) else { return }
                     self.topUp()
                 }
             }
@@ -366,7 +362,7 @@ final class SessionAudioPlayer {
             failed = true
             return
         }
-        inFlight += 1
+        if !paused && (first || restart) { startNode() }
         topUp()
     }
 
@@ -379,6 +375,8 @@ final class SessionAudioPlayer {
     }
 
     private func startNode() {
+        // play() on an empty node starts counting silence before the decoder returns.
+        guard !timeline.needsBuffer, !switching, !node.isPlaying else { return }
         if BlazeCatchException({ [node] in node.play() }) != nil { failed = true }
     }
 
@@ -412,19 +410,17 @@ final class SessionAudioPlayer {
     }
 
     private func applySeek(_ target: Double) {
+        lookahead.flush()
+        timeline = SessionAudioTimeline(anchor: target)
         node.stop()
-        inFlight = 0
-        reading = 0
         sourceDrained = false
         rebuffering = false
-        seekGen &+= 1  // invalidate in-flight reads and any older seek
         let gen = seekGen
         decoder.seek(target) { [weak self] anchor in
             MainActor.assumeIsolated {
                 guard let self, gen == self.seekGen, !self.failed else { return }
-                self.epochSecs = anchor
+                self.timeline = SessionAudioTimeline(anchor: anchor)
                 self.topUp()
-                if !self.paused { self.startNode() }
             }
         }
     }
@@ -464,11 +460,10 @@ final class SessionAudioPlayer {
         let oldStream = activeAudioStream
         switching = true
         switchPlayhead = playhead
-        seekGen &+= 1 // superseded reads/seeks die before touching the graph
+        lookahead.flush() // superseded reads/seeks die before touching the graph
         let gen = seekGen
         node.stop() // flush the old track's lookahead — it must not play over the switch
-        inFlight = 0
-        reading = 0
+        timeline = SessionAudioTimeline(anchor: playhead)
         sourceDrained = false
         rebuffering = false
         decoder.setTrack(ffStream) { [weak self] ok, rate, channels, stream in
@@ -583,36 +578,36 @@ final class SessionAudioPlayer {
         return true
     }
 
+    private func renderedFrames() -> Int64? {
+        guard let time = node.lastRenderTime, let player = node.playerTime(forNodeTime: time),
+              player.isSampleTimeValid else { return nil }
+        return player.sampleTime
+    }
+
     /// One clock sample: (state, played position, measured output latency in seconds). The position is the
     /// rendered sample time since the last anchor minus the output's presentation
     /// latency — the plan's "position actually played", not PCM bytes written.
     /// States: 0 Opening, 1 Playing, 2 Paused, 3 Buffering, 4 Ended, 5 Failed.
     func sample() -> (state: UInt8, positionSecs: Double, latencySecs: Double?) {
-        if failed { return (5, epochSecs, nil) }  // Failed
+        if failed { return (5, timeline.anchor, nil) }  // Failed
         if !opened { return (0, 0, nil) }  // Opening — the async open is still in flight
         // A track switch in flight: Buffering at the captured playhead (the node is
         // stopped, so the live player time would read 0). The core applies no clock
         // corrections on a Buffering sample — video plays on, audio rejoins at the
         // playhead when the transaction commits (macos-video-smoothness §2).
         if switching { return (3, switchPlayhead, nil) }
-        var played = 0.0
-        var outputLatency: Double?
-        if let nodeTime = node.lastRenderTime,
-            let playerTime = node.playerTime(forNodeTime: nodeTime),
-            playerTime.isSampleTimeValid
-        {
-            let latency = engine.outputNode.presentationLatency
-            outputLatency = latency
-            played = max(0, Double(playerTime.sampleTime) / rate - latency)
-        }
-        let position = epochSecs + played
+        let rendered = renderedFrames()
+        let outputLatency = rendered.map { _ in engine.outputNode.presentationLatency }
+        let position = timeline.position(rendered: rendered ?? 0, rate: rate, latency: outputLatency ?? 0)
         // A transient stall (slow network read): report Buffering at the frozen
         // position so the core doesn't treat the stalled clock as authoritative
         // (plan 1G) — it re-anchors when a chunk lands and playback resumes.
-        if rebuffering && !sourceDrained { return (3, position, outputLatency) }  // Buffering
+        if !sourceDrained && (rebuffering || (!paused && timeline.needsBuffer)) {
+            return (3, position, outputLatency)
+        }
         // Ended only on a CLEAN drain (Eof): a Failed read latched `failed` above,
         // so a corrupt tail reports Failed, never a silent Ended (R12).
-        if sourceDrained && inFlight == 0 { return (4, position, outputLatency) }  // Ended
+        if sourceDrained && lookahead.isEmpty { return (4, position, outputLatency) }  // Ended
         return (paused ? 2 : 1, position, outputLatency)  // Paused : Playing
     }
 
