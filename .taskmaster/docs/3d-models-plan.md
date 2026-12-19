@@ -331,6 +331,26 @@ port it.
 
 ## Handoff
 
+### 2026-12-18 — Mac toolbar drags and 3D models (#164.5, Rowan)
+
+- **Cause.** The full-size Metal view under the glass toolbar accepted a press in
+  empty toolbar space while AppKit moved the window. As the window caught up
+  with the pointer the model turned back, sometimes with a throw on release.
+  Moving the window programmatically missed the bug. Start a real drag in the gap
+  between the title and the controls.
+- **Fix in `d49373c7`.** The canvas leaves hits above the top of
+  `contentLayoutRect` to AppKit. A drag that starts on the canvas can continue
+  across that boundary. No change to model controls or rendering.
+- **Verified on macOS 27.** Turned an asymmetric STL, let it settle, dragged
+  the toolbar in both axes and compared the 920 × 668 canvas below it with
+  the settled view. Before the fix, 25 of 27 captures differed and the final
+  pose changed. In both debug and release builds after the fix, all 27
+  and the final pose matched exactly. On the release build I also started a
+  drag just below the bar and continued across it. The model kept turning and
+  the window stayed put. The Mac host tests cover the toolbar boundary and
+  borderless mode.
+- **Scope.** Swift host only. No Windows or Linux follow-up.
+
 ### 2026-12-11 — 0.7.0 on Windows: tipping, the 1:1 hand-off, lighting (Windows session, recorded by the Mac session)
 
 The Windows session's results for the runtime checks the two 2026-12-09 entries below asked

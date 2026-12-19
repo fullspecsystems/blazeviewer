@@ -6,6 +6,12 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.8.1 · Mac window dragging · `d49373c7`**
+
+The 3D guide's controls stay the same. Drag the model to turn it. Drag empty
+space in the toolbar to move the window without turning the model. This fixes
+a Mac glass toolbar issue. Windows and Linux controls are unchanged.
+
 **0.8.1 · Windows review complete · 2026-12-18**
 
 Rowan accepted Ember's fix in `8197925b` on both Windows architectures.
