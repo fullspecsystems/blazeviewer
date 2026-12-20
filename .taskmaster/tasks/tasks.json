@@ -1776,15 +1776,15 @@
       },
       {
         "id": 202,
-        "title": "Consider a main-feature-only view for Blu-ray and DVD folders",
-        "description": "Let viewers who just want the movie hide disc artwork, menu clips and extras from Next, Previous and Thumbnails when opening a recognized disc.",
+        "title": "Group video disc folders during browsing and allow direct access to the files",
+        "description": "Proposed Settings → Video → Group video disc folders (on by default). When browsing a library, each recognized Blu-ray or DVD gets one item. Opening an individual file or inner folder always shows the underlying media. Turn grouping off to browse all supported files throughout the library.",
         "status": "deferred",
         "priority": "low",
         "dependencies": [],
-        "details": "Possible home in Settings → Video, alongside Playback and Subtitles. Consider “Show disc extras” (on by default) with a description of which assets it affects. Compare with a per-view toggle before implementing. Scope to explicit disc opens where a main feature is identified. Keep every episode on TV discs, avoid an empty view on bonus and ambiguous discs, and preserve normal folder browsing and explicit opens of assets, VIDEO_TS or BDMV/STREAM.",
-        "testStrategy": "Test DVD and Blu-ray folders with and without a main feature, episodic and bonus discs, incomplete copies, both recursive settings, Space and Backspace, Thumbnails, explicit clip opens and returning to the disc. Verify changing the setting never hides the only playable title or an episode.",
+        "details": "Apply the same grouping to Thumbnails, Space, Backspace, held navigation and shuffle. Respect the normal recursion boundary. Recognize disc structure cheaply off the event thread and resolve playlists, titles and posters on demand. Skip disc internals such as BDMV, CERTIFICATE, VIDEO_TS, backups and bundled DVD-ROM assets only for recognized discs. Preserve unrelated sibling media. P plays a clear main feature. Offer a title list in authored order for TV, bonus or ambiguous discs, retaining access to extras and Browse Clips when needed. Never guess a movie or hide the only usable media on incomplete copies. An explicit open inside the disc (including BDMV, STREAM, VIDEO_TS or DVD-ROM) should browse supported files directly regardless of the preference, scoped to that open. Up to the grouped parent should return to that disc. Keep a deliberate way to play the authored disc when grouping is off. Today scan.rs promotes titles only on direct opens and treats BDMV and VIDEO_TS as disc aliases. Resolve that distinction for explicit folder opens. Standalone .m2ts is supported. Standalone .vob needs file recognition, picker and playback coverage beyond the existing DVD title path.",
+        "testStrategy": "Cover root, recursive parent, multi-root and direct file or subfolder opens with both setting values and recursion on and off. Check one library item per recognized disc, ordinary files alongside, all episodes on a TV disc, bonus and ambiguous discs, partial copies and unrelated folders named BDMV. Exercise Space, Backspace, held navigation, shuffle, Thumbnails, returning to the parent, and opening individual .m2ts and .vob files on each platform. Verify a large library scan reads no movie data for unvisited discs and cancels promptly.",
         "subtasks": [],
-        "updatedAt": "2026-12-20T18:57:21.597Z"
+        "updatedAt": "2026-12-20T19:00:44.943Z"
       },
       {
         "id": 205,
@@ -1862,7 +1862,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T18:57:21.597Z",
+      "lastModified": "2026-12-20T19:00:44.943Z",
       "taskCount": 67,
       "completedCount": 3,
       "tags": [
