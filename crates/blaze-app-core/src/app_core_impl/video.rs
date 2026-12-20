@@ -988,10 +988,12 @@ impl AppCore {
         self.seek_session_held(target, preview, held);
     }
 
-    /// The last request is already decoding the precise release point. A
-    /// preview is only an interim picture, so don't restart that decode.
+    /// Finish at the latest pointer target. Only restart the decode if
+    /// the last movement was waiting for an earlier preview.
     pub fn end_video_scrub(&mut self) {
+        let now = self.now;
         if let Some(v) = self.session_mut() {
+            v.session.finish_scrub(now);
             v.scrub_dragging = false;
         }
     }
@@ -3810,7 +3812,8 @@ mod tests {
                     "toolbar agrees with movie bar"
                 );
             }
-            frames(3, 4000);
+            core.end_video_scrub();
+            frames(2, 4000);
             core.poll_video();
             assert_eq!(core.video_playing(), playing);
             assert_eq!(core.motion_playing(), playing);

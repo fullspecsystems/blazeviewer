@@ -544,9 +544,55 @@ fn whole_clip(info: &[u8], segment: &Segment, bytes: u64) -> bool {
         && dword(&seq[22..]) == Some(segment.end)
 }
 
+/// Used only by the directory worker. Some STREAM entries are interactive
+/// graphics. Limit the extra metadata reads to small candidates, and keep
+/// everything unless the matching program positively identifies only IG.
+pub fn menu_graphics_only(path: &Path) -> bool {
+    fn check(path: &Path) -> Option<bool> {
+        if !path.extension()?.eq_ignore_ascii_case("m2ts") {
+            return None;
+        }
+        let dir = path.parent()?;
+        let bd = dir.parent()?;
+        if !dir.file_name()?.eq_ignore_ascii_case("STREAM")
+            || !bd.file_name()?.eq_ignore_ascii_case("BDMV")
+        {
+            return None;
+        }
+        let id = number(path.file_stem()?.to_str()?.as_bytes())?;
+        let bytes = path.symlink_metadata().ok()?.len();
+        if bytes == 0 || bytes > 256 * 1024 {
+            return None;
+        }
+        let folder = bd.join("CLIPINF");
+        let clpi = folder.join(format!("{id:05}.clpi"));
+        if !folder.symlink_metadata().ok()?.is_dir() || !clpi.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut info = Vec::new();
+        fs::File::open(clpi)
+            .ok()?
+            .take(8192)
+            .read_to_end(&mut info)
+            .ok()?;
+        if !matches!(info.get(..8)?, b"HDMV0100" | b"HDMV0200" | b"HDMV0300")
+            || u64::from(dword(info.get(56..)?)?) * 192 != bytes
+        {
+            return None;
+        }
+        let mut only_ig = true;
+        let count = visit_streams(&info, |pid, coding| {
+            only_ig &= (0x1400..=0x141f).contains(&pid) && coding.len() >= 4 && coding[0] == 0x91;
+            Some(())
+        })?;
+        Some(count > 0 && only_ig)
+    }
+    check(path) == Some(true)
+}
+
 // CLPI ProgramInfo is optional for playback. Only use one coherent
 // program for the entire clip, never mix IDs across program changes.
-fn stream_languages(info: &[u8]) -> Option<BTreeMap<u16, String>> {
+fn visit_streams(info: &[u8], mut visit: impl FnMut(u16, &[u8]) -> Option<()>) -> Option<u8> {
     let offset = dword(info.get(12..)?)? as usize;
     let section = info.get(offset..)?;
     let program = section.get(4..)?.get(..dword(section)? as usize)?;
@@ -554,19 +600,26 @@ fn stream_languages(info: &[u8]) -> Option<BTreeMap<u16, String>> {
         return None;
     }
     let mut entries = program.get(10..)?;
-    let mut languages = BTreeMap::new();
     for _ in 0..program[8] {
         let pid = word(entries)? as u16;
         let len = usize::from(*entries.get(2)?);
         let coding = entries.get(3..3 + len)?;
         entries = &entries[3 + len..];
+        visit(pid, coding)?;
+    }
+    Some(program[8])
+}
+
+fn stream_languages(info: &[u8]) -> Option<BTreeMap<u16, String>> {
+    let mut languages = BTreeMap::new();
+    visit_streams(info, |pid, coding| {
         if !(1..0x1fff).contains(&pid) {
-            continue;
+            return Some(());
         }
         let tag = match coding.first() {
             Some(0x80..=0x86) => coding.get(2..5)?, // Primary audio
             Some(0x90) => coding.get(1..4)?,        // Presentation graphics
-            _ => continue,
+            _ => return Some(()),
         };
         if tag.iter().all(u8::is_ascii_alphabetic) {
             let code = std::str::from_utf8(tag).ok()?.to_ascii_lowercase();
@@ -574,7 +627,8 @@ fn stream_languages(info: &[u8]) -> Option<BTreeMap<u16, String>> {
                 return None;
             }
         }
-    }
+        Some(())
+    })?;
     Some(languages)
 }
 
@@ -946,8 +1000,8 @@ mod tests {
         assert_eq!(result.unwrap()[0].ids, [42]);
     }
 
-    fn disc_fixture() -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
-        let root = std::env::temp_dir().join(format!("blaze-whole-{}", std::process::id()));
+    fn disc_fixture(tag: &str) -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
+        let root = std::env::temp_dir().join(format!("blaze-whole-{tag}-{}", std::process::id()));
         let bd = root.join("BDMV");
         for dir in ["PLAYLIST", "CLIPINF", "STREAM"] {
             fs::create_dir_all(bd.join(dir)).unwrap();
@@ -968,6 +1022,31 @@ mod tests {
         info[98..106].copy_from_slice(&data[64..72]);
         fs::write(bd.join("CLIPINF/00011.clpi"), &info).unwrap();
         (root, data, info)
+    }
+
+    #[test]
+    fn disc_menu_assets_require_positive_graphics_only_evidence() {
+        let (root, _, mut info) = disc_fixture("menu");
+        let bd = root.join("BDMV");
+        let path = bd.join("STREAM/00011.m2ts");
+        let clpi = bd.join("CLIPINF/00011.clpi");
+        assert!(!menu_graphics_only(&path));
+        info[15] = 106;
+        info.extend_from_slice(&[
+            0, 0, 0, 17, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0x14, 0, 4, 0x91, b'e', b'n', b'g',
+        ]);
+        fs::write(&clpi, &info).unwrap();
+        assert!(menu_graphics_only(&path));
+        fs::write(&clpi, &info[..info.len() - 1]).unwrap();
+        assert!(!menu_graphics_only(&path));
+        info[123] = 0x1b; // Tiny video extras still count.
+        fs::write(&clpi, &info).unwrap();
+        assert!(!menu_graphics_only(&path));
+        info[123] = 0x91;
+        info[59] = 2;
+        fs::write(&clpi, &info).unwrap();
+        assert!(!menu_graphics_only(&path));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1005,7 +1084,7 @@ mod tests {
 
     #[test]
     fn feature_requires_a_whole_file_and_rebases_the_disc_clock() {
-        let (root, mut data, info) = disc_fixture();
+        let (root, mut data, info) = disc_fixture("movie");
         let bd = root.join("BDMV");
         let mut movie = main_feature(&bd, || false).unwrap();
         assert_eq!(movie.path, bd.join("STREAM/00011.m2ts"));

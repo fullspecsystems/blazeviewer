@@ -268,6 +268,10 @@ pub struct VideoSession {
     /// relative to this (the intent), not to whatever last landed. Cleared on
     /// landing.
     desired_seek: Option<Duration>,
+    // Preserve one in-flight reposition until it yields a picture. At most
+    // one newer pointer target waits, and mouse-up bypasses this entirely.
+    preview_pending: bool,
+    scrub_target: Option<Duration>,
     /// Ignore audio-clock corrections until a sample lands near this target: a
     /// straggler sample carrying the pre-seek position must not yank the clock
     /// back (the audio "ack" of the plan's seek step 6).
@@ -330,6 +334,8 @@ impl VideoSession {
             audio_wait_since: None,
             resume_after_seek: true,
             desired_seek: None,
+            preview_pending: false,
+            scrub_target: None,
             audio_seek_ack: None,
             frame_interval: None,
             starved_since: None,
@@ -387,6 +393,17 @@ impl VideoSession {
             return update;
         }
 
+        if self.preview_pending && (update.present.is_some() || !self.queue.is_empty() || self.eos)
+        {
+            self.preview_pending = false;
+            if let Some(target) = self.scrub_target.take() {
+                // An exact frame can serve as the preview too. Never start
+                // the clock or commit audio at this superseded position.
+                update.present = self.queue.pop_front().or(update.present);
+                self.scrub_to(target, now);
+                return update;
+            }
+        }
         use VideoSessionState::*;
         // A bounded fall-through loop so a promotion chains into its consequence
         // within ONE poll (Opening→Buffering when events arrived before the first
@@ -533,7 +550,7 @@ impl VideoSession {
     /// a held key scrubs the intent even while landings lag behind. Returns the
     /// clamped target (for the shell's audio seek + OSD).
     pub fn seek_by(&mut self, back: bool, step: Duration, now: Instant) -> Option<Duration> {
-        let base = self.desired_seek.unwrap_or_else(|| self.position(now));
+        let base = self.desired_position(now);
         let target = if back {
             base.saturating_sub(step)
         } else {
@@ -545,6 +562,11 @@ impl VideoSession {
     /// While dragging, tolerate at most one pointer step of error, capped
     /// at ten seconds. A fine adjustment must not jump back a whole GOP.
     pub(crate) fn scrub_to(&mut self, target: Duration, now: Instant) -> Option<Duration> {
+        if self.preview_pending && self.state == VideoSessionState::Seeking {
+            let target = self.clamp_target(target);
+            self.scrub_target = (self.desired_seek != Some(target)).then_some(target);
+            return Some(target);
+        }
         let window = target
             .abs_diff(self.desired_position(now))
             .min(Duration::from_secs(10));
@@ -572,6 +594,19 @@ impl VideoSession {
         self.seek_with_preview(target, now, resume, Duration::ZERO)
     }
 
+    pub(crate) fn finish_scrub(&mut self, now: Instant) {
+        if let Some(target) = self.scrub_target.take() {
+            self.seek_to(target, now, None);
+        }
+        self.preview_pending = false;
+    }
+
+    fn clamp_target(&self, target: Duration) -> Duration {
+        self.duration.map_or(target, |d| {
+            target.min(d.saturating_sub(Duration::from_millis(100)))
+        })
+    }
+
     fn seek_with_preview(
         &mut self,
         target: Duration,
@@ -585,10 +620,9 @@ impl VideoSession {
         }
         // Clamp inside the end: MF errors (0xC00D36E5) on a past-EOS position
         // rather than clamping, so the session clamps FIRST (spike-verified).
-        let target = match self.duration {
-            Some(d) => target.min(d.saturating_sub(Duration::from_millis(100))),
-            None => target,
-        };
+        let target = self.clamp_target(target);
+        self.preview_pending = !preview_window.is_zero();
+        self.scrub_target = None;
         // Resume intent: keep a playing clip playing; a paused seek stays paused
         // but shows its landing frame. Chained seeks keep the original intent.
         self.resume_after_seek = resume.unwrap_or_else(|| self.play_intent());
@@ -633,7 +667,9 @@ impl VideoSession {
     /// The desired seek target if one is in flight, else the current position —
     /// what the OSD shows and what the next relative seek steps from.
     pub fn desired_position(&self, now: Instant) -> Duration {
-        self.desired_seek.unwrap_or_else(|| self.position(now))
+        self.scrub_target
+            .or(self.desired_seek)
+            .unwrap_or_else(|| self.position(now))
     }
 
     /// The target clock can lead the displayed picture through both the
@@ -1936,6 +1972,55 @@ mod tests {
     }
 
     #[test]
+    fn slow_scrub_keeps_one_preview_alive_and_releases_precisely() {
+        // The producer needs 240 ms per reposition, the pointer moves every 60 ms.
+        // Restarting on every move yields no pictures during the drag.
+        for preview in [true, false] {
+            let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+            let mut now = Instant::now();
+            opened(&io, 60_000);
+            s.poll(now);
+            let mut sent = SeekGeneration(0);
+            let mut pictures = 0;
+            for step in 1..=46 {
+                let target = Duration::from_secs(step);
+                s.scrub_to(target, now).unwrap();
+                assert_eq!(s.desired_position(now), target);
+                if step == 1 {
+                    sent = s.generation;
+                }
+                now += Duration::from_millis(60);
+                if step % 4 == 0 {
+                    let mut f = frame((step - 3) * 1000);
+                    f.seek_generation = sent;
+                    io.events
+                        .send(if preview {
+                            VideoProducerEvent::Preview(f)
+                        } else {
+                            VideoProducerEvent::Frame(f)
+                        })
+                        .unwrap();
+                    let u = s.poll(now);
+                    assert!(u.seek_landed.is_none());
+                    pictures += usize::from(u.present.is_some());
+                    sent = s.generation;
+                }
+            }
+            assert_eq!(pictures, 11);
+            s.seek_to(Duration::from_secs(49), now, Some(false))
+                .unwrap();
+            for (gen, ms) in [(sent, 45_000), (s.generation, 49_000)] {
+                let mut f = frame(ms);
+                f.seek_generation = gen;
+                io.events.send(VideoProducerEvent::Frame(f)).unwrap();
+            }
+            let u = s.poll(now);
+            assert_eq!(u.present.unwrap().pts, Duration::from_secs(49));
+            assert_eq!(s.desired_position(now), Duration::from_secs(49));
+        }
+    }
+
+    #[test]
     fn scrub_preview_is_visual_only_until_the_target_lands() {
         for playing in [false, true] {
             let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
@@ -1982,7 +2067,7 @@ mod tests {
         let now = Instant::now();
         opened(&io, 60_000);
         s.poll(now);
-        s.scrub_to(Duration::from_secs(10), now).unwrap();
+        s.seek_to(Duration::from_secs(10), now, None).unwrap();
         s.scrub_to(Duration::from_secs(30), now).unwrap();
         for (session, generation, valid) in [
             (SID, 1, true),

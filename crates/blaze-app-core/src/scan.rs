@@ -679,6 +679,15 @@ pub fn stream_scan(
                     }
                 }
             } else if ft.is_file() && admits_library_file(entry.path(), show_archives) {
+                // Leave an explicitly requested stream accessible.
+                if (assets
+                    || r.file_name()
+                        .is_some_and(|n| n.eq_ignore_ascii_case("STREAM")))
+                    && target.is_none()
+                    && blaze_source::bluray::menu_graphics_only(entry.path())
+                {
+                    continue;
+                }
                 // The virtual title already represents this exact stream.
                 if feature
                     .as_ref()
