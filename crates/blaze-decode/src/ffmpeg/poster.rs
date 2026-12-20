@@ -360,11 +360,16 @@ fn poster_inner(
     };
     let mut best = Best::new();
 
-    // The head walk, then — only if it found nothing good — the shallow→deep seeks
-    // past the intro. The policy itself is SHARED (task #121,
-    // `poster_walk::walk_poster`): this backend supplies only the mechanics. Both
-    // outcomes assemble from `best` (the fallback is the least-black frame).
-    let _good = walk_poster(&mut walk, &mut best, deadline).map_err(|e| match e {
+    // Only a recognized main feature warrants a seek past a bright
+    // opening card. Leave extras, short titles and quick previews alone.
+    let feature =
+        matches!(input, VideoInput::Dvd(t) if t.main && t.duration >= Duration::from_secs(1200));
+    let result = if feature && !open_counts {
+        crate::poster_walk::walk_dvd_feature_poster(&mut walk, &mut best, deadline)
+    } else {
+        walk_poster(&mut walk, &mut best, deadline)
+    };
+    result.map_err(|e| match e {
         DecodeError::Corrupt(m) | DecodeError::NothingToShow(m) => m,
         DecodeError::Unsupported => "unsupported".to_string(),
     })?;

@@ -171,10 +171,56 @@ pub fn walk_poster<B: PosterBackend>(
     best: &mut Best<B::Frame>,
     deadline: Instant,
 ) -> Result<bool, DecodeError> {
+    walk_with_intro(backend, best, deadline, false)
+}
+
+/// Only for long DVD main titles. Warning cards often pass the visual
+/// judge. Keep the head in reserve and try one scored burst in the film.
+#[cfg(any(test, feature = "ffvideo", all(windows, feature = "ffprobe")))]
+pub(crate) fn walk_dvd_feature_poster<B: PosterBackend>(
+    backend: &mut B,
+    best: &mut Best<B::Frame>,
+    deadline: Instant,
+) -> Result<bool, DecodeError> {
+    walk_with_intro(backend, best, deadline, true)
+}
+
+fn walk_with_intro<B: PosterBackend>(
+    backend: &mut B,
+    best: &mut Best<B::Frame>,
+    deadline: Instant,
+    skip_intro: bool,
+) -> Result<bool, DecodeError> {
     // Phase 1 — the cheap head walk from the start. A clip that opens on content (Live
     // Photos, home video) settles here with no seeking at all; a logo-on-black / fade-in
     // leaves `best` weak and falls through.
     match backend.scan(POSTER_HEAD_FRAMES, best, deadline)? {
+        ScanOutcome::Good if skip_intro => {
+            if backend.cancelled() {
+                return Err(cancelled_err());
+            }
+            if Instant::now() < deadline {
+                match backend.seek(Duration::from_secs(150)) {
+                    Ok(()) => {
+                        // A bad sector later in the movie must not cost us a
+                        // valid poster. Replace only on a successful burst.
+                        let mut scene = Best::new();
+                        if matches!(
+                            backend.scan(POSTER_BURST_FRAMES, &mut scene, deadline),
+                            Ok(ScanOutcome::Good)
+                        ) {
+                            *best = scene;
+                        }
+                    }
+                    Err(SeekError::Cancelled) => return Err(cancelled_err()),
+                    Err(SeekError::Refused | SeekError::Failed) => {}
+                }
+            }
+            if backend.cancelled() {
+                return Err(cancelled_err());
+            }
+            return Ok(true);
+        }
         ScanOutcome::Good => return Ok(true),
         ScanOutcome::Stop => return Ok(false),
         ScanOutcome::Exhausted => {}
@@ -360,6 +406,25 @@ mod tests {
 
     fn far_deadline() -> Instant {
         Instant::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn dvd_feature_prefers_a_scored_scene_but_keeps_the_head_if_unavailable() {
+        for (seek, later, expected) in [
+            (Ok(()), Burst::good(1_500_000_000), 1_500_000_000),
+            (Ok(()), Burst::exhausted(0.0, 1_500_000_000), 10),
+            (Err(SeekError::Refused), Burst::good(100), 10),
+        ] {
+            let mut b = FakeBackend::new(
+                Some(Duration::from_secs(7200)),
+                vec![Burst::good(10), later],
+            )
+            .with_seeks(vec![seek]);
+            let mut best = Best::new();
+            walk_dvd_feature_poster(&mut b, &mut best, far_deadline()).unwrap();
+            assert_eq!(b.seek_targets(), [Duration::from_secs(150)]);
+            assert_eq!(best.take(), Some((expected, expected)));
+        }
     }
 
     /// A clip that opens on content settles in the head walk — and must issue **no seeks**.

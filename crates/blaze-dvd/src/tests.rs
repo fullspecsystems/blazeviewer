@@ -242,3 +242,82 @@ fn dvd_trailing_partial_sector_does_not_hide_a_complete_earlier_title() {
     assert_eq!(result.titles[0].number, 1);
     assert!(!result.titles[0].main);
 }
+
+#[test]
+fn dvd_episode_omits_only_a_terminal_navigation_cell_and_its_mark() {
+    let tmp = disc();
+    vob(&tmp, "VTS_01_1.VOB", LEN);
+    let dir = Directory::open(tmp.path(), &|| false).unwrap();
+    let mut set = Set::load(&dir, 1, &|| false).unwrap();
+    let bytes = fs::read(tmp.path().join("VIDEO_TS.IFO")).unwrap();
+    let offset = VmgIfo::parse(&bytes).unwrap().tt_srpt_sector as usize * DVD_SECTOR;
+    let entry = &TtSrpt::parse(&bytes[offset..]).unwrap().entries[1];
+    let i = usize::from(set.ifo.entry_pgcn_for_title(2).unwrap() - 1);
+    let cells = &mut set.ifo.pgcs[i].cells;
+    cells[0].playback_time.minutes = 20;
+    let end = &mut cells[2];
+    end.category_byte0 = 0x02; // STC discontinuity, plain non-interleaved cell
+    end.playback_time.seconds = 0;
+    end.playback_time.frames = 15;
+    end.first_vobu_start_sector = 0;
+    end.last_vobu_start_sector = 0;
+    end.last_vobu_end_sector = 3;
+    let title = set.title(entry, 2).unwrap();
+    assert_eq!(title.chapters, [0, 1_205_204].map(Duration::from_millis));
+    assert_eq!(title.duration, Duration::from_millis(1_209_208));
+    assert_eq!(title.extents.len(), 2);
+    assert!(title.extents.iter().all(|e| e.offset >= 4 * SECTOR));
+
+    // Neither a real reset in a Play All title nor a programme segment
+    // that happens to be at the start of the set is safe to discard.
+    set.ifo.pgcs[i].cells[2].playback_time.seconds = 10;
+    assert_eq!(set.title(entry, 2).unwrap_err(), Unavailable::Unsupported);
+    set.ifo.pgcs[i].cells[2].playback_time.seconds = 0;
+    set.ifo.pgcs[i].cells[2].last_vobu_end_sector = 900;
+    assert_eq!(set.title(entry, 2).unwrap_err(), Unavailable::Unsupported);
+    set.ifo.pgcs[i].cells[2].last_vobu_end_sector = 3;
+    set.ifo.pgcs[i].cells[0].playback_time.minutes = 0;
+    set.ifo.pgcs[i].cells[2].playback_time.frames = 0;
+    set.ifo.pgcs[i].cells[2].playback_time.seconds = 1;
+    set.ifo.pgcs[i].cells[2].last_vobu_end_sector = 4;
+    assert_eq!(set.title(entry, 2).unwrap().chapters.len(), 2);
+    set.ifo.pgcs[i].cells.swap(1, 2);
+    assert_eq!(set.title(entry, 2).unwrap_err(), Unavailable::Unsupported);
+
+    // Bonus clips can share a short closing card before the same end
+    // marker. A real clock reset without that shared tail is unsupported.
+    set.ifo.pgcs[i].cells.swap(1, 2);
+    let card = &mut set.ifo.pgcs[i].cells[1];
+    card.category_byte0 = 2;
+    card.playback_time.seconds = 3;
+    card.first_vobu_start_sector = 7000;
+    card.last_vobu_start_sector = 7040;
+    card.last_vobu_end_sector = 7049;
+    let end = &mut set.ifo.pgcs[i].cells[2];
+    end.first_vobu_start_sector = 7050;
+    end.last_vobu_start_sector = 7050;
+    end.last_vobu_end_sector = 7053;
+    assert_eq!(set.title(entry, 2).unwrap_err(), Unavailable::Unsupported);
+    let other = set.ifo.pgcs[i].clone();
+    set.ifo.pgcs.push(other);
+    assert_eq!(set.title(entry, 2).unwrap().chapters, [Duration::ZERO]);
+}
+
+#[test]
+fn dvd_one_second_navigation_does_not_round_up_to_a_playable_title() {
+    let tmp = disc();
+    vob(&tmp, "VTS_01_1.VOB", LEN);
+    let dir = Directory::open(tmp.path(), &|| false).unwrap();
+    let mut set = Set::load(&dir, 1, &|| false).unwrap();
+    let bytes = fs::read(tmp.path().join("VIDEO_TS.IFO")).unwrap();
+    let offset = VmgIfo::parse(&bytes).unwrap().tt_srpt_sector as usize * DVD_SECTOR;
+    let entry = &TtSrpt::parse(&bytes[offset..]).unwrap().entries[0];
+    let i = usize::from(set.ifo.entry_pgcn_for_title(1).unwrap() - 1);
+    let cell = &mut set.ifo.pgcs[i].cells[0];
+    cell.playback_time.seconds = 1;
+    cell.last_vobu_start_sector = 4;
+    cell.last_vobu_end_sector = 4;
+    assert_eq!(set.title(entry, 1).unwrap_err(), Unavailable::Unsupported);
+    set.ifo.pgcs[i].cells[0].last_vobu_end_sector = 1204;
+    assert!(set.title(entry, 1).is_ok(), "keep a short real clip");
+}

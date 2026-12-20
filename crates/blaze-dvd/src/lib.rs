@@ -132,6 +132,46 @@ struct Set {
     ends: Vec<u64>,
 }
 
+// Some discs give a black end marker a chapter or even a title of
+// its own. Check sector count as well as nominal time, before the NTSC
+// conversion turns a one-second placeholder into a 1.001 s title.
+fn navigation_marker(c: &oxideav_dvd::ifo::CellPlaybackInfo) -> bool {
+    c.category().stc_discontinuity
+        && c.playback_time.to_nanoseconds() <= 1_000_000_000
+        && c.last_vobu_end_sector
+            .checked_sub(c.first_vobu_start_sector)
+            .is_some_and(|n| n < 5)
+}
+
+// A set of bonus clips may all reset to the same short closing card
+// immediately before the marker. Require both ranges to match another
+// programme chain. Never drop an arbitrary short movie segment.
+fn shared_closing_card(vts: &VtsIfo, pgc: &oxideav_dvd::ifo::Pgc) -> bool {
+    let [.., card, end] = &pgc.cells[..] else {
+        return false;
+    };
+    navigation_marker(end)
+        && card.category().stc_discontinuity
+        && card.playback_time.to_nanoseconds() <= 3_000_000_000
+        && card
+            .last_vobu_end_sector
+            .checked_sub(card.first_vobu_start_sector)
+            .is_some_and(|n| n < 64)
+        && card.last_vobu_end_sector.checked_add(1) == Some(end.first_vobu_start_sector)
+        && vts.pgcs.iter().any(|other| {
+            if std::ptr::eq(other, pgc) {
+                return false;
+            }
+            let [.., a, b] = &other.cells[..] else {
+                return false;
+            };
+            a.first_vobu_start_sector == card.first_vobu_start_sector
+                && a.last_vobu_end_sector == card.last_vobu_end_sector
+                && b.first_vobu_start_sector == end.first_vobu_start_sector
+                && b.last_vobu_end_sector == end.last_vobu_end_sector
+        })
+}
+
 impl Set {
     fn load(dir: &Directory, number: u8, cancel: &impl Fn() -> bool) -> Option<Self> {
         let prefix = format!("VTS_{number:02}_");
@@ -201,7 +241,8 @@ impl Set {
         let mut duration = Duration::ZERO;
         let mut extents = Vec::new();
         let mut len = 0u64;
-        for cell in cells {
+        let mut end_marks = 0;
+        for (index, cell) in cells.iter().enumerate() {
             let c = pgc
                 .cells
                 .get(usize::from(cell.cell).checked_sub(1).ok_or(Unsupported)?)
@@ -210,16 +251,31 @@ impl Set {
             if cell.pgcn != first
                 || cat.interleaved
                 || cat.block_type != CellBlockType::Normal
-                || (len > 0 && cat.stc_discontinuity)
                 || c.still_time != 0
                 || cell.last_sector < cell.first_sector
             {
                 return Err(Unsupported);
             }
-            if marks
+            let chapter = marks
                 .next_if(|m| m.pgcn == first && m.pgn == u16::from(cell.program))
-                .is_some()
-            {
+                .is_some();
+            let remaining = cells.len() - index;
+            if remaining == 1 && navigation_marker(c) {
+                end_marks += usize::from(chapter);
+                break;
+            }
+            if len > 0 && cat.stc_discontinuity {
+                if remaining == 2
+                    && usize::from(cell.cell) + 1 == pgc.cells.len()
+                    && cells[index + 1].cell == cell.cell.saturating_add(1)
+                    && shared_closing_card(vts, pgc)
+                {
+                    end_marks += usize::from(chapter);
+                    continue;
+                }
+                return Err(Unsupported);
+            }
+            if chapter {
                 chapters.push(duration);
             }
             // NTSC counts nominal 30 fps frames. Playback timestamps run
@@ -249,7 +305,7 @@ impl Set {
         }
         if duration < Duration::from_secs(1)
             || marks.next().is_some()
-            || chapters.len() != usize::from(entry.chapter_count)
+            || chapters.len() + end_marks != usize::from(entry.chapter_count)
         {
             return Err(Unsupported);
         }
