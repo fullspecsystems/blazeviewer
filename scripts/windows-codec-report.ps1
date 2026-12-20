@@ -1,6 +1,6 @@
 # Read the Appx registrations of the identity running the tests. An extension
 # installed for a desktop user need not be visible to a service account.
-# Run in Windows PowerShell for its built-in Appx module. No installation or
+# Use the runner's usual pwsh and the Windows Appx module. No installation or
 # licence changes here. The actual WIC/MF decode tests remain authoritative.
 $session = (Get-Process -Id $PID).SessionId
 Write-Host "Windows codec inventory for $env:USERNAME (session $session)"

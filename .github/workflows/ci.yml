@@ -69,7 +69,7 @@ jobs:
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\bin"
       - name: Report Windows codecs registered for the runner
-        shell: powershell
+        shell: pwsh
         run: ./scripts/windows-codec-report.ps1
       # A persistent checkout from before *.pdf was marked binary can retain
       # CRLF conversions even after reset --hard. They invalidate PDF offsets.
@@ -181,7 +181,7 @@ jobs:
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\bin"
       - name: Report Windows codecs registered for the runner
-        shell: powershell
+        shell: pwsh
         run: ./scripts/windows-codec-report.ps1
       - name: Install Rust (rustup bootstrap; version from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
