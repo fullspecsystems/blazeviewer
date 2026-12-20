@@ -1562,6 +1562,7 @@ impl AppCoreHandle {
             export_enabled: s.export_enabled,
             reveal_last_export_enabled: s.reveal_last_export_enabled,
             reveal_enabled: s.reveal_enabled,
+            file_actions_enabled: s.file_actions_enabled,
             cancel_scan_enabled: s.cancel_scan_enabled,
             undo_enabled: s.undo.is_some(),
             undo_label: s.undo.as_deref().unwrap_or("Undo").to_string(),
@@ -3116,6 +3117,7 @@ impl AppCoreHandle {
             self.core.settings.subtitles,
             self.core.can_save_rotation(),
             self.core.can_reveal(),
+            self.core.can_modify_file(),
             self.core.dir_scan.is_some(),
             self.core
                 .undo_stack
@@ -4095,11 +4097,12 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             )
         }
         // The right-click photo context menu (task #41): the host builds the popup from
-        // these flags (has_image, has_motion, can_reveal, fullscreen).
+        // these flags, including separate reveal and file modification permissions.
         C::ShowContextMenu(s) => E::ShowContextMenu(
             s.has_image,
             s.has_motion,
             s.can_reveal,
+            s.can_modify_file,
             s.fullscreen,
             s.compare_pinned,
             s.compare_pinned_here,
@@ -5064,9 +5067,9 @@ mod ffi {
         // help_refresh() then read help_visible() + help_row_* and update the view.
         PanelsChanged,
         // Pop the photo context menu at the cursor: (has_image, has_motion, can_reveal,
-        // fullscreen, compare_pinned, compare_pinned_here, can_export) — the curated item
+        // can_modify_file, fullscreen, compare_pinned, compare_pinned_here, can_export) — the curated item
         // set mirrors menu.rs build_context_menu.
-        ShowContextMenu(bool, bool, bool, bool, bool, bool, bool),
+        ShowContextMenu(bool, bool, bool, bool, bool, bool, bool, bool),
         // Present a chrome dialog by kind ("about" | "settings" | "confirm" | "message" |
         // "password" | "loading" | "scanning"). "about" = the standard NSApp panel;
         // "settings" opens the Settings window; the rest carry their text via
@@ -5309,6 +5312,7 @@ mod ffi {
         export_enabled: bool,
         reveal_last_export_enabled: bool,
         reveal_enabled: bool,
+        file_actions_enabled: bool,
         cancel_scan_enabled: bool,
         undo_enabled: bool,
         undo_label: String,

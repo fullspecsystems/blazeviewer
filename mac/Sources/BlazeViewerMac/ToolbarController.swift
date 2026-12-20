@@ -105,8 +105,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 item.isEnabled = s.compare_toggle_enabled
             case .pin:
                 item.isEnabled = s.compare_pin_enabled
-            case .reveal, .delete:
-                item.isEnabled = s.reveal_enabled // both need a real on-disk file
+            case .reveal:
+                item.isEnabled = s.reveal_enabled
+            case .delete:
+                item.isEnabled = s.file_actions_enabled
             default:
                 break
             }

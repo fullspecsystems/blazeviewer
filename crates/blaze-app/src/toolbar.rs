@@ -72,7 +72,7 @@ pub struct ToolbarState {
     pub info_full: bool,
     /// Folder-tree panel visible.
     pub tree_visible: bool,
-    /// The current item is a real on-disk file (Delete/Reveal apply).
+    /// The current item is an individual file that can be deleted.
     pub can_delete: bool,
 }
 

@@ -619,9 +619,7 @@ pub struct BuiltMenu {
     /// File ▸ Show Last Export in File Explorer (task #89) — enabled once something was
     /// exported this session.
     pub reveal_last_export: MenuItem,
-    /// The File ▸ Show in Finder/Explorer item. Returned so the app can enable it only when
-    /// the displayed photo is a real on-disk file (see `AppCore::can_reveal`); it greys out
-    /// for archive entries + the empty deck. Starts disabled (empty deck at launch).
+    /// File ▸ Show in File Explorer. Enabled for individual files and Blu-ray features.
     pub reveal: MenuItem,
     /// File ▸ Stop Scanning. Returned so the app can enable it only while a folder scan is
     /// streaming in (see `App::refresh_cancel_scan_menu_item`). Starts disabled.
@@ -1123,11 +1121,11 @@ pub fn menu_bar_spec(
                     s.reveal_enabled,
                 ),
                 sep(),
-                item(MenuAction::Delete, "Delete\tDel", true),
+                item(MenuAction::Delete, "Delete\tDel", s.file_actions_enabled),
                 item(
                     MenuAction::DeletePermanently,
                     "Delete Permanently\tShift+Del",
-                    true,
+                    s.file_actions_enabled,
                 ),
                 sep(),
                 item(MenuAction::Settings, "Settings…\tCtrl+,", true),
@@ -1596,7 +1594,7 @@ pub fn menu_nav_key(nav: &mut MenuNav, groups: &[MenuGroup], key: MenuKey) -> Me
 /// ids, so a click dispatches through the same [`action_for`] → [`Action`] path as the bar
 /// (no parallel wiring) — muda ids need not be unique across menus. The set is curated from
 /// [`ContextMenuState`](crate::contract::ContextMenuState): **Play** only when the photo has
-/// motion, **Show in Finder/Explorer** only for a real on-disk file. Works in the borderless
+/// motion, **Show in Finder/Explorer** for files and disc folders. Works in the borderless
 /// fullscreen speed mode too, where the menu bar is hidden — its whole point.
 pub fn build_context_menu(
     state: &crate::contract::ContextMenuState,
@@ -1654,10 +1652,8 @@ pub fn build_context_menu(
         &item(ids::COPY_IMAGE_DETAILS, "Copy Image Details"),
         &item(ids::COPY_IMAGE_TEXT, "Copy Text from Image"),
     ]);
-    // Quick Sort (task #136), matching the Mac's right-click flyout. Offered whenever the
-    // item is a real on-disk file — the same predicate as Reveal, since a slot moves a
-    // file and an archive entry has none to move.
-    if state.can_reveal {
+    // Quick Sort moves individual files only. A disc can be revealed but never moved.
+    if state.can_modify_file {
         let sub = Submenu::new("Quick Sort", true);
         fill_quick_sort(&sub, quick_sort_slots, keymap);
         let _ = menu.append_items(&[&sep(), &sub]);
@@ -1682,7 +1678,7 @@ pub fn build_context_menu(
     if state.can_export {
         let _ = menu.append(&item(ids::EXPORT, "Export…"));
     }
-    // Reveal only for a real on-disk file (archive entries have no path). The label follows
+    // Reveal a file or disc folder (archive entries have no path). The label follows
     // the platform idiom, matching the File-menu item.
     if state.can_reveal {
         let reveal_label = "Show in File Explorer";

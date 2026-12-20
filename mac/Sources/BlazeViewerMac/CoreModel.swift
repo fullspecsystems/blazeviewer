@@ -1522,7 +1522,7 @@ final class CoreModel {
     /// `CoreEffect::ShowContextMenu` — the curated per-photo popup (task #41), mirroring
     /// menu.rs `build_context_menu`. Items dispatch by the same Action ids as the menu bar.
     fileprivate func popContextMenu(
-        hasImage: Bool, hasMotion: Bool, canReveal: Bool, fullscreen: Bool,
+        hasImage: Bool, hasMotion: Bool, canReveal: Bool, canModifyFile: Bool, fullscreen: Bool,
         comparePinned: Bool, comparePinnedHere: Bool, canExport: Bool
     ) {
         guard hasImage, let (event, view) = pendingContextMenuEvent else { return }
@@ -1582,10 +1582,8 @@ final class CoreModel {
         }
         // Quick Sort (task #136) — the mouse route to the feature, which otherwise has none.
         // **One row**, not one per slot: this menu is already eighteen items, and a flyout
-        // keeps the whole feature to a single line of it. Only offered when the item is a
-        // real file on disk (same `canReveal` predicate the menu bar uses); an archive entry
-        // simply doesn't show it, rather than showing a dead submenu.
-        if canReveal {
+        // keeps the whole feature to a single line of it. Only individual files can move.
+        if canModifyFile {
             let holder = NSMenuItem(title: "Quick Sort", action: nil, keyEquivalent: "")
             let sub = NSMenu(title: "Quick Sort")
             sub.autoenablesItems = false
@@ -3038,12 +3036,12 @@ final class CoreModel {
             refreshThumbs()
             syncToolbar() // the folder-tree / inspector toggle state lives here, not MenuState
         case .ShowContextMenu(
-            let hasImage, let hasMotion, let canReveal, let fullscreen,
+            let hasImage, let hasMotion, let canReveal, let canModifyFile, let fullscreen,
             let comparePinned, let comparePinnedHere, let canExport
         ):
             popContextMenu(
                 hasImage: hasImage, hasMotion: hasMotion,
-                canReveal: canReveal, fullscreen: fullscreen,
+                canReveal: canReveal, canModifyFile: canModifyFile, fullscreen: fullscreen,
                 comparePinned: comparePinned, comparePinnedHere: comparePinnedHere,
                 canExport: canExport
             )

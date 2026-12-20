@@ -14,6 +14,9 @@ with any pre-release suffix carried only by the tag.
   main feature or **Space** to browse artwork and extras. Playback needs
   an unencrypted folder copy with one clear movie on a single complete
   clip. For a split movie or competing titles, choose **Browse Clips**.
+- **Show in Finder** and **Show in File Explorer** select the folder
+  containing `BDMV` when you're viewing the main feature. **Copy File
+  Path** copies that same folder's path.
 - Use external text subtitles for a Blu-ray main feature. For a folder
   named `Movie (2026)`, put `Movie (2026).en.srt` beside `BDMV` and choose
   it in the subtitle menu.

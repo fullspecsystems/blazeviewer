@@ -188,9 +188,10 @@ pub struct MenuState {
     /// File ▸ Show Last Export in Finder/Explorer (task #89): something was exported this
     /// session.
     pub reveal_last_export_enabled: bool,
-    /// File ▸ Show in Finder/Explorer — enabled only for a real on-disk file (not an
-    /// archive entry or the empty deck).
+    /// File ▸ Show in Finder/Explorer selects an individual file or Blu-ray folder.
     pub reveal_enabled: bool,
+    /// Quick Sort and Delete apply only to individual files.
+    pub file_actions_enabled: bool,
     /// File ▸ Stop Scanning — enabled only while a folder scan is streaming in.
     pub cancel_scan_enabled: bool,
     /// Edit ▸ Undo — the dynamic title/enabled state mirroring the top of the undo
@@ -265,9 +266,10 @@ pub struct ContextMenuState {
     /// The current photo has a motion component (animated container / Live Photo) → include
     /// the Play/Pause item.
     pub has_motion: bool,
-    /// The current photo is a real on-disk file (not an archive entry) → include Show in
-    /// Finder/Explorer.
+    /// Show in Finder/Explorer can select the file or Blu-ray folder.
     pub can_reveal: bool,
+    /// Quick Sort needs an individual file.
+    pub can_modify_file: bool,
     /// Currently in the borderless fullscreen speed mode → the Fullscreen item reads
     /// "Exit Fullscreen" (else "Enter Fullscreen"). Especially useful in fullscreen, where
     /// the menu bar is hidden and the only other way out is a keyboard shortcut.
@@ -538,12 +540,11 @@ pub enum CoreEffect {
     /// Stop speaking at once (navigation, a held nav key, the Describe tab closing, or the
     /// setting turned off). Harmless when nothing is playing.
     StopSpeech,
-    /// Reveal a file in the OS file manager — open its containing folder and select it
+    /// Reveal a file or disc folder in the OS file manager — open its parent and select it
     /// (macOS `NSWorkspace`/`open -R`, Windows `explorer /select`, Linux best-effort
     /// `xdg-open <dir>`). An explicit user command on a path already being viewed: it only
     /// launches the file manager, never reads pixels or writes a trace (privacy #2, same
-    /// category as Copy File Path). The core validates a real on-disk file exists before
-    /// emitting this; the shell runs the per-OS launch behind a small helper.
+    /// category as Copy File Path). The shell handles the platform-specific launch.
     RevealPath(PathBuf),
     /// Show the right-click **photo context menu** at the cursor (task #41). The core emits
     /// this on a secondary-click over a photo, carrying the item description; the shell builds

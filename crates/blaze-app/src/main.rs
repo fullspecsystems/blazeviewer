@@ -555,8 +555,7 @@ struct App {
     export_item: Option<muda::MenuItem>,
     /// File ▸ Show Last Export in File Explorer (task #89), enabled once something exported.
     reveal_last_export_item: Option<muda::MenuItem>,
-    /// The File ▸ Show in Finder/Explorer menu item, enabled only when a real on-disk file
-    /// is displayed (greyed out for archive entries + the empty deck; see `AppCore::can_reveal`).
+    /// The File ▸ Show in Finder/Explorer menu item, enabled for files and Blu-ray features.
     reveal_item: Option<muda::MenuItem>,
     /// The File ▸ Stop Scanning menu item, enabled only while a folder scan is streaming in.
     cancel_scan_item: Option<muda::MenuItem>,
@@ -1649,7 +1648,7 @@ impl App {
         let counter = self.core.display_counter();
         let tree_visible = self.core.tree_panel_visible();
         let slideshow_interval = self.core.slideshow.interval;
-        // The menu-state toggles (info line / Details tab / reveal-enabled) — the same source
+        // The menu-state toggles (info line / Details tab / file actions) — the same source
         // the native menu checkmarks read, so the toolbar's on-states can't drift from them.
         let ms = self.current_menu_state();
         // Translucency experiment (#61): the toolbar rides the same *Info panel opacity* slider
@@ -1668,7 +1667,7 @@ impl App {
             info_basic: ms.info_basic,
             info_full: ms.info_full,
             tree_visible,
-            can_delete: ms.reveal_enabled,
+            can_delete: ms.file_actions_enabled,
         }
     }
 
@@ -2990,6 +2989,7 @@ impl App {
             self.core.settings.subtitles,
             self.core.can_save_rotation(),
             self.core.can_reveal(),
+            self.core.can_modify_file(),
             self.core.dir_scan.is_some(),
             // `None` = nothing to undo (disabled "Undo"); `Some(label)` = enabled w/ label.
             self.core.undo_stack.last().map(UndoAction::menu_label),
@@ -6957,6 +6957,7 @@ mod tests {
             false, // subtitles
             false, // save_rotation_enabled
             false, // reveal_enabled
+            false, // file_actions_enabled
             false, // cancel_scan_enabled
             None,
             false,
@@ -6980,6 +6981,7 @@ mod tests {
                 false, // subtitles
                 false, // save_rotation_enabled
                 false, // reveal_enabled
+                false, // file_actions_enabled
                 false, // cancel_scan_enabled
                 None,
                 false,
@@ -7009,6 +7011,7 @@ mod tests {
                 false, // subtitles
                 false, // save_rotation_enabled
                 false, // reveal_enabled
+                false, // file_actions_enabled
                 false, // cancel_scan_enabled
                 None,
                 false,
@@ -7076,6 +7079,7 @@ mod tests {
             false, // subtitles
             false, // save_rotation_enabled
             false, // reveal_enabled
+            false, // file_actions_enabled
             false, // cancel_scan_enabled
             Some("Undo Save Rotation".to_string()),
             false,
@@ -7100,6 +7104,7 @@ mod tests {
             true,  // subtitles
             true,  // save_rotation_enabled
             true,  // reveal_enabled
+            true,  // file_actions_enabled
             true,  // cancel_scan_enabled
             None,
             true,    // native_fullscreen_engaged
@@ -7112,7 +7117,7 @@ mod tests {
         assert!(all_on.mute_live_audio);
         assert!(all_on.subtitles);
         assert!(all_on.save_rotation_enabled);
-        assert!(all_on.reveal_enabled);
+        assert!(all_on.reveal_enabled && all_on.file_actions_enabled);
         assert!(all_on.cancel_scan_enabled);
         assert!(all_on.native_fullscreen_engaged);
         assert!(all_on.compare_pin_enabled);
@@ -7129,6 +7134,7 @@ mod tests {
                 && !b.subtitles
                 && !b.save_rotation_enabled
                 && !b.reveal_enabled
+                && !b.file_actions_enabled
                 && !b.cancel_scan_enabled
                 && !b.native_fullscreen_engaged
                 && !b.compare_pin_enabled
@@ -7152,6 +7158,7 @@ mod tests {
                 false, // subtitles
                 false, // save_rotation_enabled
                 false, // reveal_enabled
+                false, // file_actions_enabled
                 false, // cancel_scan_enabled
                 None,
                 false,
@@ -7192,6 +7199,7 @@ mod tests {
             false, // subtitles
             false, // save_rotation_enabled
             false, // reveal_enabled
+            false, // file_actions_enabled
             false, // cancel_scan_enabled
             None,
             false,

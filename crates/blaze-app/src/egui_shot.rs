@@ -346,6 +346,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             recursive: true,
             save_rotation_enabled: true,
             reveal_enabled: true,
+            file_actions_enabled: true,
             compare_pin_enabled: true,
             undo: Some("Undo Rotate photo.jpg".to_string()),
             ..Default::default()

@@ -27,7 +27,8 @@ impl AppCore {
 
     /// Copy the current photo's **file path** to the clipboard as text (Shift+Ctrl+C /
     /// Edit ▸ Copy File Path; ⇧⌘C on macOS). The full path for a filesystem source, or
-    /// the document path for a PDF page, or the entry name for an archive. An explicit user
+    /// the disc folder for a Blu-ray feature, the document path for a PDF page,
+    /// or the entry name for an archive. An explicit user
     /// command — never the view path. Uses the cross-platform text clipboard (arboard),
     /// separate from the image clipboard (`clipboard.rs`).
     pub fn copy_path(&mut self) {
@@ -35,14 +36,11 @@ impl AppCore {
             return; // empty state — nothing to copy
         };
         // A page has no editable path. Copy the PDF's path without making pages
-        // targets for the file commands that share the reveal/delete predicate.
+        // targets for file commands.
         // A PDF from an archive has no path of its own: its pages copy the entry's name, as
         // the entry itself does.
         let entry = self.archive_pdf_entry().map(|(_, entry)| entry);
-        let path = self.source.path(item).or_else(|| {
-            if self.source.feature(item).is_some() {
-                return Some(self.root.as_path());
-            }
+        let path = self.reveal_path().or_else(|| {
             self.source.page(item)?;
             entry.is_none().then(|| self.source.container())?
         });
@@ -60,24 +58,28 @@ impl AppCore {
         ));
     }
 
-    /// Whether **Show in Finder/Explorer** is available: the displayed photo is a real
-    /// file on disk (not an archive entry, not the empty deck). Drives the File-menu
-    /// item's enabled state (`menu_state_from` / `apply_menu_state`), mirroring
-    /// [`can_save_rotation`](Self::can_save_rotation).
+    /// A Blu-ray feature represents the folder containing BDMV, even if the
+    /// scan started inside BDMV. Never give file edits the folder or stream.
+    fn reveal_path(&self) -> Option<&Path> {
+        let item = self.displayed_item?;
+        self.source
+            .path(item)
+            .or_else(|| self.source.feature(item)?.disc_root())
+    }
+
     pub fn can_reveal(&self) -> bool {
+        self.reveal_path().is_some()
+    }
+
+    /// Quick Sort and Delete require an individual file.
+    pub fn can_modify_file(&self) -> bool {
         self.displayed_item
             .is_some_and(|item| self.source.path(item).is_some())
     }
 
-    /// **Show in Finder/Explorer** (File menu): reveal the displayed photo in the OS file
-    /// manager — its containing folder open, the file selected. Only a real on-disk file can
-    /// be revealed; an archive entry or the empty deck toasts instead. An explicit user
-    /// command that only launches the file manager on a path already being viewed — no pixel
-    /// read, no persistent trace (privacy #2, same category as Copy File Path). The platform
-    /// launch is the shell's job (`CoreEffect::RevealPath`).
+    /// Ask the shell to select the file or disc folder in its parent.
     pub fn reveal_in_file_manager(&mut self) {
-        let path = self.displayed_item.and_then(|item| self.source.path(item));
-        match path {
+        match self.reveal_path() {
             Some(p) => self
                 .effects
                 .push(contract::CoreEffect::RevealPath(p.to_path_buf())),

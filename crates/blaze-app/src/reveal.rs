@@ -1,9 +1,9 @@
-//! Reveal a file in the OS file manager — the shell side of
+//! Reveal a file or Blu-ray folder in the OS file manager — the shell side of
 //! [`CoreEffect::RevealPath`](blaze_app_core::contract::CoreEffect::RevealPath) (task #40).
 //!
-//! "Reveal" = open the file's **containing folder** with the file **selected**, the
+//! "Reveal" = open the item's **parent folder** with the item **selected**, the
 //! platform idiom behind macOS *Show in Finder* / Windows *Show in File Explorer*. The
-//! core validates there's a real on-disk file before emitting the effect; this just
+//! core supplies the file or disc path when emitting the effect. This just
 //! launches the native file manager on that path — a read-only, privacy-safe user
 //! command (privacy #2, same category as Copy File Path), never the view path.
 //!

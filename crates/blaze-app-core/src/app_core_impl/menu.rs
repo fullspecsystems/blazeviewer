@@ -31,6 +31,7 @@ impl AppCore {
         subtitles: bool,
         save_rotation_enabled: bool,
         reveal_enabled: bool,
+        file_actions_enabled: bool,
         cancel_scan_enabled: bool,
         undo: Option<String>,
         native_fullscreen_engaged: bool,
@@ -69,6 +70,7 @@ impl AppCore {
             export_enabled: false, // the shells set it from `can_export()`
             reveal_last_export_enabled: false, // the shells set it from `last_export`
             reveal_enabled,
+            file_actions_enabled,
             cancel_scan_enabled,
             undo,
             native_fullscreen_engaged,
@@ -98,8 +100,7 @@ impl AppCore {
 
     /// Right-click over the photo (task #41): ask the shell to pop up the **photo context
     /// menu** at the cursor. Fills a shell-neutral [`contract::ContextMenuState`] from live
-    /// state (Play only when the photo has motion, Show in Finder/Explorer only for a real
-    /// on-disk file) and pushes [`contract::CoreEffect::ShowContextMenu`]. Over the empty
+    /// state and pushes [`contract::CoreEffect::ShowContextMenu`]. Over the empty
     /// deck there's nothing per-photo to offer, so no menu is shown.
     pub fn show_context_menu(&mut self) {
         let Some(item) = self.displayed_item else {
@@ -108,7 +109,8 @@ impl AppCore {
         let state = contract::ContextMenuState {
             has_image: true,
             has_motion: self.has_motion(item) || self.item_is_video(item),
-            can_reveal: self.source.path(item).is_some(),
+            can_reveal: self.can_reveal(),
+            can_modify_file: self.can_modify_file(),
             fullscreen: !self.windowed,
             compare_pinned: self.compare_pin.is_some(),
             compare_pinned_here: self.compare_pin == Some(item),

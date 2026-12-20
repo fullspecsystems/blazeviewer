@@ -152,6 +152,67 @@ mod tests {
     use crate::app_core_impl::test_support::{test_core, FakeArchive};
 
     #[test]
+    fn bluray_reveals_the_disc_folder_even_when_opened_via_bdmv() {
+        let mut core = test_core();
+        let disc = PathBuf::from("Movies").join("A Movie (2026)");
+        let bd = disc.join("BDMV");
+        let extra = bd.join("STREAM/00002.m2ts");
+        let feature = Arc::new(blaze_source::bluray::MainFeature {
+            title: Some("A Movie".into()),
+            path: bd.join("STREAM/00001.m2ts"),
+            duration: Duration::from_secs(3600),
+            chapters: vec![],
+            stream_languages: Default::default(),
+        });
+        let src = Arc::new(FsSource::with_feature(vec![extra.clone()], Some(feature)));
+        for root in [&disc, &bd] {
+            core.rebuild_playlist(src.clone(), root.clone(), Some(root.clone()), false, 0);
+            for (item, expected) in [(0, &disc), (1, &extra)] {
+                core.mark_resolved(item);
+                assert!(core.can_reveal());
+                assert_eq!(core.can_modify_file(), item == 1);
+                core.show_context_menu();
+                let Some(contract::CoreEffect::ShowContextMenu(menu)) = core.effects.pop() else {
+                    panic!("missing context menu");
+                };
+                assert!(menu.can_reveal);
+                assert_eq!(menu.can_modify_file, item == 1);
+                core.dispatch_action(Action::RevealInFileManager);
+                assert!(matches!(core.effects.pop(),
+                    Some(contract::CoreEffect::RevealPath(p)) if p == *expected));
+                core.copy_path();
+                assert!(matches!(core.effects.pop(),
+                    Some(contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text { text, .. }))
+                        if text == expected.to_string_lossy()));
+            }
+        }
+    }
+
+    #[test]
+    fn reveal_does_not_fall_back_to_the_root_for_an_archive_or_empty_deck() {
+        let mut core = test_core();
+        assert!(!core.can_reveal());
+        let archive = PathBuf::from("images.zip");
+        let src = Arc::new(FakeArchive {
+            names: vec!["one.jpg".into()],
+            container: archive.clone(),
+        });
+        core.rebuild_playlist(src, archive, None, false, 0);
+        core.mark_resolved(0);
+        assert!(!core.can_reveal());
+        core.show_context_menu();
+        let Some(contract::CoreEffect::ShowContextMenu(menu)) = core.effects.pop() else {
+            panic!("missing context menu");
+        };
+        assert!(!menu.can_reveal && !menu.can_modify_file);
+        core.dispatch_action(Action::RevealInFileManager);
+        assert!(!core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::RevealPath(_))));
+    }
+
+    #[test]
     fn bluray_is_playable_but_never_a_file_operation_target() {
         let mut core = test_core();
         let root = PathBuf::from("disc");

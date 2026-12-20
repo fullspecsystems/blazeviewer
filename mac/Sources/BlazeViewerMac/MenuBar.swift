@@ -49,11 +49,6 @@ final class MenuBar: NSObject {
     /// Whether the displayed item is a real file on disk, from the last `SetMenuState`.
     /// Cached because the Quick Sort rows are built in `menuNeedsUpdate`, which gets no
     /// state argument.
-    ///
-    /// Deliberately the **same predicate** as Show in Finder (`reveal_enabled`): both ask
-    /// "is there a real on-disk file for the current item?", which is false for an archive
-    /// entry and for the empty deck. If the two ever need to diverge, split the flag then
-    /// rather than now.
     private var canQuickSort = false
     /// Whether live video owns the Next keys, from the last `SetMenuState` (task #142).
     /// Cached because the badges are also refreshed outside `sync` (install, a Settings
@@ -173,7 +168,9 @@ final class MenuBar: NSObject {
         items["export"]?.isEnabled = s.export_enabled
         items["reveal_last_export"]?.isEnabled = s.reveal_last_export_enabled
         items["reveal"]?.isEnabled = s.reveal_enabled
-        canQuickSort = s.reveal_enabled // same predicate — see the property's doc
+        canQuickSort = s.file_actions_enabled
+        items["delete"]?.isEnabled = s.file_actions_enabled
+        items["delete_permanent"]?.isEnabled = s.file_actions_enabled
         items["cancel_scan"]?.isEnabled = s.cancel_scan_enabled
         items["undo"]?.isEnabled = s.undo_enabled
         items["undo"]?.title = s.undo_label.toString()
