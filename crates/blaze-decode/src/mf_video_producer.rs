@@ -60,6 +60,31 @@ fn should_hop(reader_pos: Option<i64>, abs_target: i64) -> bool {
     reader_pos.is_some_and(|p| abs_target > p && abs_target - p <= FORWARD_HOP_MAX_HNS)
 }
 
+/// How far back each fallback positioning steps, and how many it tries. Media
+/// Foundation's transport-stream source over SMB lands on a coarse grid: on a 1:50
+/// Blu-ray clip, positions 1 to 20 s before the end gave end-of-stream with no frame,
+/// 0.5 s before was refused, and 30 s before landed 25 s early. Stepping back finds the
+/// last landing that still has frames; the run-up then decodes forward to the target.
+const FALLBACK_STEP_HNS: i64 = 10 * 10_000_000;
+const FALLBACK_STEPS: u32 = 6;
+/// A refused position this close to the start reads forward from the start instead.
+/// A one-second Blu-ray tail clip refuses every position, even zero.
+const FALLBACK_FROM_START_HNS: i64 = 10 * 10_000_000;
+
+/// The position for fallback `step` (1-based) before `target`, or `None` when there
+/// is nothing earlier left to try.
+fn fallback_position(target: i64, step: u32) -> Option<i64> {
+    if step == 0 || step > FALLBACK_STEPS || target <= 0 {
+        return None;
+    }
+    let previous = target.saturating_sub(FALLBACK_STEP_HNS * i64::from(step - 1));
+    (previous > 0).then(|| {
+        target
+            .saturating_sub(FALLBACK_STEP_HNS * i64::from(step))
+            .max(0)
+    })
+}
+
 /// `PB_VIDEO_DIAG=1` — the Windows seek path had no instrumentation (the "measure,
 /// never guess" gap task #4 called out). One line per seek: hop-vs-recreate, run-up
 /// frame count, and wall time — so a slow SMB seek is a measurement, not a guess.
@@ -131,9 +156,48 @@ struct MfBackend {
     /// A planar session's first frame (timestamp, pixels), decoded during
     /// [`open`](MfBackend::open) to prove the path works, and served by the first read.
     primed: Option<(i64, Vec<u8>)>,
+    /// A keyframe seek's target and the fallback steps tried, until its first frame.
+    /// End of stream before any frame means Media Foundation positioned past the
+    /// frames it can deliver ([`fallback_position`]).
+    fresh_seek: Option<(i64, u32)>,
 }
 
 impl MfBackend {
+    /// A keyframe seek reached end of stream before its first frame: open a reader at
+    /// the next fallback position, so the run-up can decode forward to the target.
+    /// False once the steps run out, or the seek has already delivered a frame.
+    fn reposition_earlier(&mut self) -> bool {
+        while let Some((target, step)) = self.fresh_seek.take() {
+            let Some(earlier) = fallback_position(target, step + 1) else {
+                return false;
+            };
+            self.fresh_seek = Some((target, step + 1));
+            let reopened = unsafe {
+                reopen_at(
+                    &self.input,
+                    (self.w, self.h),
+                    earlier,
+                    self.manager.as_ref(),
+                    self.kind,
+                    self.tags,
+                )
+            };
+            if video_diag() {
+                eprintln!(
+                    "[blaze-video] seek to {:.1}s found no frame; retrying from {:.1}s",
+                    target as f64 / 1e7,
+                    earlier as f64 / 1e7
+                );
+            }
+            if let Ok((reader, k)) = reopened {
+                self.kind = k;
+                self.active = Some(reader);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Open + negotiate on the **producer thread** (MF readers are `!Send`). Returns
     /// the backend and the [`Opened`] facts the shared loop publishes; every error
     /// path retires any reader it opened before returning.
@@ -392,6 +456,7 @@ impl MfBackend {
             reader_pos: primed.as_ref().map(|&(ts, _)| ts),
             tags,
             primed,
+            fresh_seek: None,
         };
         Ok((backend, opened))
     }
@@ -423,6 +488,7 @@ impl VideoProducerBackend for MfBackend {
             match unsafe { read_one(reader, self.w, self.h, &mut self.kind) }? {
                 Read1::Frame { ts, pixels } => {
                     self.reader_pos = Some(ts); // the live reader advanced (hop reference)
+                    self.fresh_seek = None;
                     return Ok(Some((ts, pixels)));
                 }
                 Read1::Gap => continue,
@@ -452,6 +518,7 @@ impl VideoProducerBackend for MfBackend {
                     // Track position even for discarded run-up frames, so a supersede
                     // mid-run-up leaves `reader_pos` truthful for the next hop.
                     self.reader_pos = Some(ts);
+                    self.fresh_seek = None;
                     return Ok(Some((ts, sample)));
                 }
                 Read1Raw::Gap => continue,
@@ -461,6 +528,9 @@ impl VideoProducerBackend for MfBackend {
                         retire_reader(r);
                     }
                     self.reader_pos = None;
+                    if self.reposition_earlier() {
+                        continue;
+                    }
                     return Ok(None);
                 }
             }
@@ -506,6 +576,7 @@ impl VideoProducerBackend for MfBackend {
         // The fresh reader sits on a keyframe ≤ target; its exact ts isn't known until
         // the first read, so a subsequent hop must not trust a stale position.
         self.reader_pos = None;
+        self.fresh_seek = Some((target_units, 0));
         Ok(())
     }
 
@@ -822,11 +893,48 @@ unsafe fn reopen_at(
         }
     };
     let pos = crate::mf_poster::propvariant_i8(position_hns.max(0));
-    if let Err(e) = reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &pos) {
-        retire_reader(reader);
-        return Err(mf_open_msg(e));
+    let Err(mut error) = reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &pos) else {
+        return Ok((reader, new_kind));
+    };
+    // A refused position. The fresh reader still sits at its start, so near the start
+    // the run-up can decode forward from there: a one-second Blu-ray tail clip refuses
+    // every position, even zero. Elsewhere, step back as for end of stream (the last
+    // half second of a long clip is refused too).
+    let mut step = 0;
+    while is_invalid_position(&error) {
+        if position_hns <= FALLBACK_FROM_START_HNS {
+            if video_diag() {
+                eprintln!(
+                    "[blaze-video] seek to {:.1}s refused; decoding forward from the start",
+                    position_hns as f64 / 1e7
+                );
+            }
+            return Ok((reader, new_kind));
+        }
+        step += 1;
+        let Some(earlier) = fallback_position(position_hns, step) else {
+            break;
+        };
+        if video_diag() {
+            eprintln!(
+                "[blaze-video] seek to {:.1}s refused; retrying from {:.1}s",
+                position_hns as f64 / 1e7,
+                earlier as f64 / 1e7
+            );
+        }
+        let pos = crate::mf_poster::propvariant_i8(earlier);
+        match reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &pos) {
+            Ok(()) => return Ok((reader, new_kind)),
+            Err(e) => error = e,
+        }
     }
-    Ok((reader, new_kind))
+    retire_reader(reader);
+    Err(mf_open_msg(error))
+}
+
+/// `MF_E_INVALID_POSITION`: Media Foundation refused the position itself.
+fn is_invalid_position(e: &windows::core::Error) -> bool {
+    e.code().0 as u32 == 0xC00D_36E5
 }
 
 /// Re-read the negotiated output geometry/stride after a media-type-change tick.
@@ -852,6 +960,29 @@ mod tests {
 
     const SID: VideoSessionId = VideoSessionId(42);
     const GEN: SeekGeneration = SeekGeneration::FIRST;
+
+    #[test]
+    fn only_an_invalid_position_falls_back() {
+        let code = |c: u32| windows::core::Error::from_hresult(windows::core::HRESULT(c as i32));
+        assert!(is_invalid_position(&code(0xC00D_36E5)));
+        // Any other refusal still fails the seek (E_FAIL, MF_E_INVALIDREQUEST).
+        assert!(!is_invalid_position(&code(0x8000_4005)));
+        assert!(!is_invalid_position(&code(0xC00D_36B2)));
+    }
+
+    #[test]
+    fn fallback_positions_step_back_to_the_start_and_stop() {
+        let s = 10_000_000i64;
+        let steps: Vec<_> = (1..=7).map(|n| fallback_position(6612 * s, n)).collect();
+        assert_eq!(steps[0], Some(6602 * s));
+        assert_eq!(steps[5], Some(6552 * s));
+        assert_eq!(steps[6], None, "six steps at most");
+        // Near the start: one step clamps to zero, then nothing earlier is left.
+        assert_eq!(fallback_position(4 * s, 1), Some(0));
+        assert_eq!(fallback_position(4 * s, 2), None);
+        assert_eq!(fallback_position(0, 1), None);
+        assert_eq!(fallback_position(9 * s, 0), None);
+    }
 
     fn fixture() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

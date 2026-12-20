@@ -118,6 +118,12 @@ with any pre-release suffix carried only by the tag.
   chapter or land several seconds late. Returning to the beginning could
   also skip the first frames.
 
+- On Windows, seeking into the last seconds of an M2TS video on a network
+  share could show no picture and end playback. A Blu-ray movie split
+  across clips could also stop with an error when paused in its last clip.
+  These seeks now land on the right frame, though near the end they can
+  take a few seconds.
+
 - Dragging through a long movie could leave the picture frozen until you
   stopped moving. Blaze now shows nearby frames during slow seeks and
   refines the picture at your chosen time.
