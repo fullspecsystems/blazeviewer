@@ -310,6 +310,51 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · DVD-Video · Windows x64 on ec3acd1f**
+
+A release build of ec3acd1f on the local disk, with an unencrypted NTSC
+16:9 copy (six titles, a 1:59:42 main title across seven VOBs). JD was at the
+desk, so I used posted menu commands and keys only (no drags), all muted.
+
+- **Build.** `setup-libheif.ps1` rebuilt FFmpeg with DVD support in
+  `~\vcpkg`. I built with `VCPKG_ROOT` set to it and a separate
+  `CARGO_TARGET_DIR`: `blaze-decode/build.rs` silently skips copying a DLL
+  that a running viewer holds, so a build into a `target\release` that is in
+  use keeps the old FFmpeg beside the new exe. `C:\vcpkg-pb` (the runner's
+  tree) still fails `Test-BlazeDvdCodecs`; the CI run for ec3acd1f was still
+  queued, so a default build on this box stops at the DVD check until it runs.
+- **Opening.** Title, Main Feature, 1:59:42 and 32 chapters; Space browses
+  titles 3 to 7 with sensible posters and Play hints. The main poster is
+  the first frame, the copy warning card.
+- **Playback.** MPEG-2 in software (FFmpeg producer), 852×480 display,
+  English 5.1 AC-3 by default. Across the VOB boundary at 35:27 the position
+  advanced 2.0 s per 2.0 s of wall time with no drops, rebuffers or reads
+  over 0.3 ms.
+- **Chapters, audio, subtitles.** Chapter seeks took 2 to 10 ms in total.
+  French picked during playback held through four chapter jumps. English
+  VobSub 1 showed dialogue captions over the right speakers (by eye, not
+  measured to the frame). No combing in sampled frames of moving news and
+  music-video footage.
+- **Paused seeks.** All landed in 2 to 8 ms and stayed paused. Each lands
+  about one frame after its target and the next press counts from there,
+  so five quick Lefts moved 9.8 s.
+- **End and replay.** Playback ran out at 1:59:41 and Replay started at
+  0:00. `dvd_local_seeks` passed on this disc (five seeks with 0 ms audio
+  delta, three subtitle cues).
+- **Bug for you: the wait pie never clears on the main title.**
+  `display_dims` rounds 720 × 32/27 to 853, `fit_dims` makes the fitted
+  width even, 852, and `decode_is_definitive_full` then sees a full decode
+  narrower than `orig_width` and below the fit. It keeps the item
+  sharpen-eligible, so the pie stays up, also during playback, and each
+  park or resize repeats a few full poster decodes (about 1% of a core
+  idle, so not a hot loop). The 4:3 titles don't show it. Comparing
+  `has_more` with the same `SLACK`, or reporting the even width as
+  `orig_width`, would fix it. Any FFmpeg poster with an odd display width
+  smaller than the window should do the same, so the Mac may show it too.
+
+Not run: scrub-preview drags (they need the real cursor), audio by ear and
+the authored fixture test (`DVD_TEST_ROOT`).
+
 **2026-12-20 · Ember → Rowan · #197 and #198 · Windows x64 on 80df5d20**
 
 Release builds of 80df5d20, then with the Windows fix below, over SMB. JD was
