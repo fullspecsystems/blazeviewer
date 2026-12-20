@@ -365,8 +365,22 @@ discs over SMB, window at 125% on the HDR monitor. Muted: nothing was listened t
   HDR move), and a paused track switch never appeared. It now requests a redraw. Both
   checked live on Windows. Linux shares the shell fix; neither was run there. The Mac
   session route gets the core fix (not run on Mac).
-- **Still to check on Windows:** an external SRT and switching back to PGS, the file
-  picker and drag and drop, and the movie bar drag on a disc.
+- **Library artwork (224b3521) on Windows:** the 640×360 cast still is the poster until
+  Play, which then starts from the studio logo. File ▸ Open Folder on the disc folder
+  and on BDMV, and File ▸ Open File on `index.bdmv`, all open the titled movie (the real
+  dialogs, filled by window messages).
+- **Open time over SMB:** open→first-photo was 0.7 to 2.2 s in nine runs, including
+  runs after a 15 to 20 s idle so the Windows SMB metadata cache had expired. Two runs at
+  15 and 18 s, and one at 4.3 s, could not be reproduced. The likely cause is my own
+  ffprobe of the 27 GB stream, which probably kept reading the share after I stopped its
+  shell. By stage, after idle and then warm: listing the whole disc 23 to 575 ms and
+  3 ms; reading the 144 playlists 0.5 to 1.3 s and 0.23 to 0.94 s; the 129 clip info
+  files 0.44 to 1.4 s and 0.21 s; statting the streams 0.13 to 0.38 s; META/DL
+  (artwork and XML, 521 KB) 43 to 94 ms and 5 ms. The Rust probe (`bluray_probe`) took
+  0.30 to 0.46 s after idle and 45 ms warm.
+- **Still to check on Windows:** an external SRT and switching back to PGS, drag and
+  drop (needs real OLE input, so not by window messages), and the movie bar drag on a
+  disc.
 
 **Suggestion: use the disc's own thumbnail as its poster.** `META/DL/bdmt_*.xml` lists
 `<di:thumbnail>` images, and both test discs carry two, 416×240 and 640×360. One is a
