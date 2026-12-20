@@ -420,6 +420,7 @@ impl MfBackend {
         // the FFmpeg planar path's `video_color_info_planar`). An 8-bit HDR stream's
         // NV12 is just as raw, so it gets the same treatment.
         let raw_hdr = || VideoColorInfo {
+            dovi: None,
             transform: crate::ColorTransform::from_cicp(nc.primaries, 8, 0, true),
             cicp: None,
             full_range: nc.full_range,
@@ -433,6 +434,7 @@ impl MfBackend {
             // NV12 (or a 10-bit SDR stream's P010): raw YUV, the renderer applies matrix +
             // range once (SDR).
             OutKind::Nv12 | OutKind::P010 => VideoColorInfo {
+                dovi: None,
                 transform: info.color,
                 cicp: None,
                 full_range: nc.full_range,
@@ -442,6 +444,7 @@ impl MfBackend {
             },
             // RGB32: MF already applied matrix + range (fields inert); SDR-clamped.
             OutKind::Rgb32 { .. } => VideoColorInfo {
+                dovi: None,
                 transform: info.color,
                 cicp: None,
                 full_range: true,

@@ -143,6 +143,7 @@ pub fn sdr_transform(sc: &SourceColor) -> ColorTransform {
 /// single-application contract), the transform carries primaries/transfer.
 pub fn video_color_info_rgb(sc: &SourceColor) -> VideoColorInfo {
     VideoColorInfo {
+        dovi: None,
         transform: sdr_transform(sc),
         cicp: Some((sc.primaries, sc.transfer, sc.matrix)),
         full_range: true,
@@ -162,6 +163,7 @@ pub fn video_color_info_rgb(sc: &SourceColor) -> VideoColorInfo {
 pub fn video_color_info_planar(sc: &SourceColor, hdr_peak: f32) -> VideoColorInfo {
     match sc.hdr {
         Some(hdr) => VideoColorInfo {
+            dovi: None,
             // Primaries matrix (BT.2020→709) with a linear TRC — the shader inverts
             // PQ/HLG itself, so the TRC here is unused; only the matrix matters.
             transform: ColorTransform::from_cicp(sc.primaries, 8, 0, true),
@@ -184,6 +186,7 @@ pub fn video_color_info_planar(sc: &SourceColor, hdr_peak: f32) -> VideoColorInf
                 VideoTransfer::SrgbLike
             };
             VideoColorInfo {
+                dovi: None,
                 transform,
                 cicp: Some((sc.primaries, sc.transfer, sc.matrix)),
                 full_range: sc.full_range,

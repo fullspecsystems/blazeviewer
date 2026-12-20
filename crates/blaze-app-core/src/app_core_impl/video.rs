@@ -782,13 +782,15 @@ impl AppCore {
     /// green/purple tint). AVPlayer and the opted-in sample-buffer presenter decode
     /// DoVi natively, so only a Session backend warns. Called from
     /// `start_video_session` (probe already cached) and `poll_details_probe` (probe
-    /// landing mid-playback); `dovi_warned` makes it once per item.
+    /// landing mid-playback) and when the first frame confirms fallback.
     pub(super) fn maybe_warn_dovi(&mut self, item: usize) {
         let session_here = self
             .video
             .as_ref()
             .and_then(|v| v.as_session())
-            .is_some_and(|s| s.item == item);
+            .is_some_and(|s| {
+                s.item == item && s.dovi_output == Some(crate::video_session::DoviOutput::Base)
+            });
         let incompatible = self
             .exif_cache
             .get(&item)
@@ -1725,6 +1727,28 @@ impl AppCore {
     /// correct tone-map on SDR, never an RGBA8 clip.
     pub(super) fn present_video_frame(&mut self, frame: &blaze_decode::VideoFrame) {
         let item = self.video.as_ref().map(|v| v.item());
+        if let Some(active) = self
+            .video
+            .as_mut()
+            .and_then(ActiveVideoBackend::as_session_mut)
+        {
+            use crate::video_session::DoviOutput;
+            let output = match frame.color.dovi.as_ref() {
+                None => DoviOutput::Base,
+                Some(p) if p.enhancement.is_some() => DoviOutput::Enhanced,
+                Some(_) => DoviOutput::Mapped,
+            };
+            if active.dovi_output.replace(output) != Some(output) {
+                let index = active.item;
+                self.maybe_warn_dovi(index);
+                if self.slot_content() == Some(SlotContent::Details)
+                    && self.displayed_item == Some(index)
+                {
+                    self.emit_panels_changed();
+                    self.show_overlay();
+                }
+            }
+        }
         // The metadata half of a present (owner report 2026-07-16): video frames
         // stream around `present_item`, and the first frame's `mark_resolved`
         // below makes a still-decoding poster skip its own present when it lands

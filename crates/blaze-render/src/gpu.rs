@@ -787,6 +787,10 @@ fn planar_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 /// Texture + sampler + uniform at 0–2 and a second filterable texture at 3: the planar
 /// scene layout, and the present layout (the intermediate at 0, the UI layer at 3).
 fn two_texture_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
+    video_layout(device, label, false)
+}
+
+fn video_layout(device: &wgpu::Device, label: &str, dovi: bool) -> wgpu::BindGroupLayout {
     let texture = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -797,28 +801,33 @@ fn two_texture_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout 
         },
         count: None,
     };
+    let uniform = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let entries = [
+        texture(0),
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        uniform(2),
+        texture(3),
+        uniform(4),
+        texture(5),
+        texture(6),
+    ];
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
-        entries: &[
-            texture(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            texture(3),
-        ],
+        entries: if dovi { &entries } else { &entries[..4] },
     })
 }
 
@@ -1345,6 +1354,94 @@ fn present_format(
     Some((fallback, preferred == wgpu::TextureFormat::Rgba16Float))
 }
 
+fn planar_pipeline(
+    device: &wgpu::Device,
+    scene_mod: &wgpu::ShaderModule,
+    planar_bgl: &wgpu::BindGroupLayout,
+    quad_buffers: &[wgpu::VertexBufferLayout<'_>],
+    entry_point: &str,
+) -> wgpu::RenderPipeline {
+    let planar_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("blaze-scene-planar-layout"),
+        bind_group_layouts: &[planar_bgl],
+        push_constant_ranges: &[],
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("blaze-scene-planar-pipeline"),
+        layout: Some(&planar_layout),
+        vertex: wgpu::VertexState {
+            module: scene_mod,
+            entry_point: "vs_main",
+            compilation_options: Default::default(),
+            buffers: quad_buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: scene_mod,
+            entry_point,
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: INTERMEDIATE_FORMAT,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+// Compile only when the first mapped frame arrives. Stills and ordinary
+// movies use exactly the same layouts, shaders and upload sizes as before.
+struct DoviPipeline {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+}
+impl DoviPipeline {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blaze-dovi"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}\n{}", SCENE_WGSL, include_str!("dovi.wgsl")).into(),
+            ),
+        });
+        let layout = video_layout(device, "dovi", true);
+        let buffers = [wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &ATTRS,
+        }];
+        let pipeline = planar_pipeline(device, &module, &layout, &buffers, "fs_dovi");
+        Self { layout, pipeline }
+    }
+}
+struct DoviSlot {
+    params: wgpu::Buffer,
+    el: Option<(wgpu::Texture, wgpu::Texture)>,
+}
+impl DoviSlot {
+    fn dimensions(&self) -> Option<(u32, u32)> {
+        self.el.as_ref().map(|(y, _)| (y.width(), y.height()))
+    }
+    fn upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        uploader: &mut dyn UploadStrategy,
+        picture: &blaze_color::dovi::Picture,
+    ) {
+        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&picture.mapping.rows));
+        if let (Some((y, uv)), Some(frame)) = (&self.el, &picture.enhancement) {
+            let (w, h) = (frame.width, frame.height);
+            let (luma, chroma) = frame.pixels.split_at(w as usize * h as usize * 2);
+            uploader.upload(device, queue, y, luma, w, h);
+            uploader.upload(device, queue, uv, chroma, w / 2, h / 2);
+        }
+    }
+}
+
 fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Pipelines {
     let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("blaze-scene"),
@@ -1519,37 +1616,13 @@ fn build_pipelines(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -
     // generalized `fs_scene_planar` entry point (one pipeline for NV12 and P010 —
     // both are filterable-float textures, so one bind-group layout serves both).
     let planar_bgl = planar_bgl(device);
-    let planar_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("blaze-scene-planar-layout"),
-        bind_group_layouts: &[&planar_bgl],
-        push_constant_ranges: &[],
-    });
-    let scene_planar = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("blaze-scene-planar-pipeline"),
-        layout: Some(&planar_layout),
-        vertex: wgpu::VertexState {
-            module: &scene_mod,
-            entry_point: "vs_main",
-            compilation_options: Default::default(),
-            buffers: &quad_buffers,
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &scene_mod,
-            entry_point: "fs_scene_planar",
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: INTERMEDIATE_FORMAT,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-        cache: None,
-    });
-
+    let scene_planar = planar_pipeline(
+        device,
+        &scene_mod,
+        &planar_bgl,
+        &quad_buffers,
+        "fs_scene_planar",
+    );
     Pipelines {
         scene,
         scene_planar,
@@ -2346,6 +2419,7 @@ fn upload_image_reusable(
         ],
     });
     *slot = Some(ReuseSlot {
+        dovi: None,
         tex,
         uv_tex: None,
         color_buf,
@@ -2372,6 +2446,7 @@ fn upload_image_reusable(
 fn upload_planar_reusable(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    dovi: Option<&blaze_color::dovi::Picture>,
     bgl: &wgpu::BindGroupLayout,
     uploader: &mut dyn UploadStrategy,
     slot: &mut Option<ReuseSlot>,
@@ -2395,7 +2470,13 @@ fn upload_planar_reusable(
         (wgpu::TextureFormat::R8Unorm, wgpu::TextureFormat::Rg8Unorm)
     };
     let uniform = ColorUniform::new_planar(color, mode, scale, &yuv, ten_bit);
-    if let Some(s) = slot.as_ref() {
+    if let Some(s) = slot.as_ref().filter(|s| match (&s.dovi, dovi) {
+        (None, None) => true,
+        (Some(slot), Some(pic)) => {
+            slot.dimensions() == pic.enhancement.as_ref().map(|el| (el.width, el.height))
+        }
+        _ => false,
+    }) {
         if let Some(uv_tex) = s
             .uv_tex
             .as_ref()
@@ -2404,6 +2485,9 @@ fn upload_planar_reusable(
             uploader.upload(device, queue, &s.tex, y, img_w, img_h);
             uploader.upload(device, queue, uv_tex, uv, img_w / 2, img_h / 2);
             queue.write_buffer(&s.color_buf, 0, bytemuck::bytes_of(&uniform));
+            if let (Some(slot), Some(pic)) = (&s.dovi, dovi) {
+                slot.upload(device, queue, uploader, pic);
+            }
             return ReuseOutcome::Reused;
         }
     }
@@ -2441,29 +2525,74 @@ fn upload_planar_reusable(
         contents: bytemuck::bytes_of(&uniform),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
+    let mut bindings = Vec::with_capacity(if dovi.is_some() { 7 } else { 4 });
+    bindings.extend([
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&y_view),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: color_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::TextureView(&uv_view),
+        },
+    ]);
+    let extra = dovi.map(|pic| {
+        let el = pic.enhancement.as_ref().map(|e| {
+            (
+                plane("dv-y", e.width, e.height, y_fmt),
+                plane("dv-uv", e.width / 2, e.height / 2, uv_fmt),
+            )
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dv-mapping"),
+            size: std::mem::size_of_val(&pic.mapping.rows) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let slot = DoviSlot { params, el };
+        slot.upload(device, queue, uploader, pic);
+        slot
+    });
+    let views = extra.as_ref().and_then(|s| s.el.as_ref()).map(|(l, c)| {
+        (
+            l.create_view(&Default::default()),
+            c.create_view(&Default::default()),
+        )
+    });
+    if let Some(slot) = &extra {
+        let (l, c) = views
+            .as_ref()
+            .map_or((&y_view, &uv_view), |(y, uv)| (y, uv));
+        bindings.extend([
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: slot.params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(l),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(c),
+            },
+        ]);
+    }
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("planar-bg-reuse"),
         layout: bgl,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&y_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: color_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&uv_view),
-            },
-        ],
+        entries: &bindings,
     });
     *slot = Some(ReuseSlot {
+        dovi: extra,
         tex: y_tex,
         uv_tex: Some(uv_tex),
         color_buf,
@@ -3133,6 +3262,7 @@ pub struct WgpuRenderer {
     /// Phase 2 P010 — video frames from the hardware-decode producer; YUV→RGB +
     /// transfer happen in `fs_scene_planar`).
     scene_planar_pipeline: wgpu::RenderPipeline,
+    dovi_pipeline: Option<DoviPipeline>,
     planar_bgl: wgpu::BindGroupLayout,
     /// What `bind_group` currently holds — picks the scene pipeline for the
     /// single-image draw (`set_image` sets `Rgba`, ring slots are always RGBA).
@@ -3154,6 +3284,7 @@ enum SceneKind {
     Rgba,
     /// A planar (NV12 / P010) two-plane video frame — the `scene_planar` pipeline.
     Planar,
+    Dovi,
 }
 
 /// See [`WgpuRenderer::reuse`]. Same-queue submission order makes the in-place
@@ -3165,6 +3296,7 @@ enum SceneKind {
 /// aren't `Clone`): the renderer's `bind_group` field is the one built against
 /// this slot's texture — a [`ReuseOutcome::Reused`] means "keep it".
 struct ReuseSlot {
+    dovi: Option<DoviSlot>,
     tex: wgpu::Texture,
     /// The NV12 chroma plane (`Rg8Unorm`, half-res) when this slot holds a video
     /// frame's two-plane layout (task 79.10); `None` for the RGBA formats. `tex`
@@ -3453,6 +3585,7 @@ impl WgpuRenderer {
             tree: None,
             egui: None,
             scene_planar_pipeline: pipelines.scene_planar,
+            dovi_pipeline: None,
             planar_bgl: pipelines.planar_bgl,
             scene_kind: SceneKind::Rgba,
             supports_p010,
@@ -4060,10 +4193,19 @@ impl Renderer for WgpuRenderer {
         let hdr = p.transfer.is_hdr();
         let scale = self.scene_scale(hdr);
         let mode = planar_mode(p.transfer);
+        let layout = if p.dovi.is_some() {
+            &self
+                .dovi_pipeline
+                .get_or_insert_with(|| DoviPipeline::new(&self.device))
+                .layout
+        } else {
+            &self.planar_bgl
+        };
         match upload_planar_reusable(
             &self.device,
             &self.queue,
-            &self.planar_bgl,
+            p.dovi,
+            layout,
             self.upload.as_mut(),
             &mut self.reuse,
             y,
@@ -4079,7 +4221,11 @@ impl Renderer for WgpuRenderer {
             ReuseOutcome::Rebuilt(bg) => self.bind_group = bg,
             ReuseOutcome::Reused => {}
         }
-        self.scene_kind = SceneKind::Planar;
+        self.scene_kind = if p.dovi.is_some() {
+            SceneKind::Dovi
+        } else {
+            SceneKind::Planar
+        };
         self.blank = false;
         self.message = None;
         self.held = None; // a live video frame supersedes any held still
@@ -4839,6 +4985,10 @@ impl Renderer for WgpuRenderer {
             // an NV12 two-plane frame (task 79.10) — pick its pipeline to match, or
             // the bind-group layout mismatch is a validation error.
             let single = || match self.scene_kind {
+                SceneKind::Dovi => (
+                    &self.dovi_pipeline.as_ref().unwrap().pipeline,
+                    &self.bind_group,
+                ),
                 SceneKind::Planar => (&self.scene_planar_pipeline, &self.bind_group),
                 SceneKind::Rgba => (&self.scene_pipeline, &self.bind_group),
             };
@@ -5056,6 +5206,7 @@ pub fn render_offscreen_nv12(
             y,
             uv,
             present: crate::PlanarPresentation {
+                dovi: None,
                 format: crate::PlanarFormat::Nv12,
                 transfer: crate::PlanarTransfer::SrgbLike,
                 yuv: params,
@@ -5101,7 +5252,7 @@ enum OffscreenSource<'a> {
     Planar {
         y: &'a [u8],
         uv: &'a [u8],
-        present: crate::PlanarPresentation,
+        present: crate::PlanarPresentation<'a>,
     },
 }
 
@@ -5160,6 +5311,7 @@ async fn render_offscreen_async(
         OffscreenSource::Hdr { peak, .. } => *peak,
         _ => 1.0,
     };
+    let dv;
     let (scene_pipeline, bind_group) = match source {
         OffscreenSource::Hdr { image, .. } => (
             &pipelines.scene,
@@ -5194,11 +5346,13 @@ async fn render_offscreen_async(
             ),
         ),
         OffscreenSource::Planar { y, uv, present } => {
+            dv = present.dovi.map(|_| DoviPipeline::new(&device));
             let mut slot = None;
             let ReuseOutcome::Rebuilt(bg) = upload_planar_reusable(
                 &device,
                 &queue,
-                &pipelines.planar_bgl,
+                present.dovi,
+                dv.as_ref().map_or(&pipelines.planar_bgl, |d| &d.layout),
                 &mut upload,
                 &mut slot,
                 y,
@@ -5213,7 +5367,10 @@ async fn render_offscreen_async(
             ) else {
                 unreachable!("a fresh slot always rebuilds");
             };
-            (&pipelines.scene_planar, bg)
+            (
+                dv.as_ref().map_or(&pipelines.scene_planar, |d| &d.pipeline),
+                bg,
+            )
         }
     };
     let vbuf = vertex_buffer(&device, view, img_w, img_h, screen_w, screen_h);
@@ -5375,7 +5532,7 @@ async fn render_offscreen_async(
 pub fn render_offscreen_planar_scene(
     y: &[u8],
     uv: &[u8],
-    present: crate::PlanarPresentation,
+    present: crate::PlanarPresentation<'_>,
     img_w: u32,
     img_h: u32,
     screen_w: u32,
@@ -5389,7 +5546,7 @@ pub fn render_offscreen_planar_scene(
 async fn render_offscreen_planar_scene_async(
     y: &[u8],
     uv: &[u8],
-    present: crate::PlanarPresentation,
+    present: crate::PlanarPresentation<'_>,
     img_w: u32,
     img_h: u32,
     screen_w: u32,
@@ -5412,10 +5569,12 @@ async fn render_offscreen_planar_scene_async(
     let pipelines = build_pipelines(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut upload = StagingUpload::new();
     let mut slot = None;
+    let dv = present.dovi.map(|_| DoviPipeline::new(&device));
     let ReuseOutcome::Rebuilt(bind_group) = upload_planar_reusable(
         &device,
         &queue,
-        &pipelines.planar_bgl,
+        present.dovi,
+        dv.as_ref().map_or(&pipelines.planar_bgl, |d| &d.layout),
         &mut upload,
         &mut slot,
         y,
@@ -5475,7 +5634,7 @@ async fn render_offscreen_planar_scene_async(
     draw_scene(
         &mut encoder,
         &intermediate_view,
-        &pipelines.scene_planar,
+        dv.as_ref().map_or(&pipelines.scene_planar, |d| &d.pipeline),
         &bind_group,
         &vbuf,
         &ibuf,
@@ -7929,6 +8088,60 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         (y, uv)
     }
 
+    #[test]
+    fn dovi_scene_uses_the_frame_mapping_and_only_a_matched_residual() {
+        use blaze_color::dovi::{Enhancement, Mapping, Picture};
+        let _guard = crate::gpu_test_lock();
+        let (y, uv) = uniform_planar(32, 16, true, 512, 384, 256);
+        for fel in [false, true] {
+            let mut mapping = Mapping::identity();
+            // Piecewise polynomial luma, second-order MMR U, V passthrough.
+            mapping.rows[12] = [0.75, 0.25, 0., 0.];
+            mapping.rows[68] = [1., 2., 0.125, 0.];
+            mapping.rows[69] = [0., 0., 0., 1.];
+            mapping.rows[71] = [0., 0., 1., 0.];
+            mapping.rows[6][0] = 0.0625;
+            let mut want = [0.375, 0.375, 0.25];
+            let enhancement = fel.then(|| {
+                mapping.rows[7] = [512., 1. / 4096., 0., 0.125];
+                let (mut pixels, uv) = uniform_planar(16, 8, true, 544, 512, 512);
+                pixels.extend(uv);
+                want[0] += 31.5 / 4096.;
+                Enhancement {
+                    width: 16,
+                    height: 8,
+                    pixels,
+                }
+            });
+            let picture = Picture {
+                mapping,
+                enhancement,
+            };
+            let p = PlanarPresentation {
+                format: crate::PlanarFormat::P010,
+                transfer: crate::PlanarTransfer::Pq,
+                color: ColorTransform::srgb(),
+                yuv: crate::YuvParams {
+                    matrix: crate::YuvMatrix::Bt2020,
+                    full_range: false,
+                },
+                peak: 5.,
+                dovi: Some(&picture),
+            };
+            if let Some(scene) = render_offscreen_planar_scene(&y, &uv, p, 32, 16, 32, 16) {
+                for pixel in scene {
+                    for i in 0..3 {
+                        let expected = crate::yuv::pq_eotf(want[i]);
+                        assert!(
+                            (pixel[i] - expected).abs() < 0.001,
+                            "{fel} {pixel:?} expected {expected} at {i}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// The golden: the GPU `fs_scene_planar` path (read back from the fp16 scene
     /// intermediate) matches the independent reference across bit depth × range ×
     /// matrix × transfer, for a spread of code triples. On an adapter without
@@ -8002,6 +8215,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
                         _ => ColorTransform::srgb(),
                     };
                     let present = PlanarPresentation {
+                        dovi: None,
                         format: if case.ten {
                             crate::PlanarFormat::P010
                         } else {
@@ -8090,6 +8304,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         let first = upload_planar_reusable(
             &device,
             &queue,
+            None,
             &planar_layout,
             &mut uploader,
             &mut slot,
@@ -8110,6 +8325,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         let second = upload_planar_reusable(
             &device,
             &queue,
+            None,
             &planar_layout,
             &mut uploader,
             &mut slot,

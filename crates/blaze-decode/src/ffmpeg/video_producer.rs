@@ -133,6 +133,10 @@ struct Reader {
     deinterlace: bool,
     fields: Option<super::deinterlace::Fields>,
     conv: FrameConverter,
+    /// Retained only until make_frame consumes the converted picture.
+    dovi: Option<Arc<blaze_color::dovi::Picture>>,
+    allow_dovi: bool,
+    layer: Option<super::dovi::layer::Layer>,
     /// HDR tone-map peak (scene-linear scRGB) from container metadata, resolved
     /// once at open (task #91 Phase 2 §2D). `≥ 1.0`; drives HDR frames' `peak`.
     hdr_peak: f32,
@@ -200,7 +204,20 @@ impl Reader {
         }
         // Task #133 slice 3 (video-kept only — see the helper's scope guard):
         // skip demuxing the streams this reader ignores.
-        super::probe::discard_all_except(opened.ctx(), facts.index);
+        let layer = if options.planar
+            && options.supports_p010
+            && super::dovi::enabled()
+            && facts.rotation == 0
+        {
+            super::dovi::layer::Layer::open(opened.ctx(), &facts)
+        } else {
+            None
+        };
+        if let Some(index) = layer.as_ref().and_then(|el| el.index) {
+            super::probe::keep_streams(opened.ctx(), &[facts.index, index]);
+        } else {
+            super::probe::discard_all_except(opened.ctx(), facts.index);
+        }
         // Build the decoder context from stream parameters, then try to attach
         // a hardware decode device (VideoToolbox/VAAPI) before opening. The
         // parameters are copied into the context, so no borrow of `opened`
@@ -279,6 +296,9 @@ impl Reader {
             deinterlace: options.deinterlace,
             fields: None,
             conv,
+            dovi: None,
+            layer,
+            allow_dovi: super::dovi::enabled() && codec_id == ff::codec::Id::HEVC,
             hdr_peak,
             packet: ff::Packet::empty(),
             eof_sent: false,
@@ -292,13 +312,11 @@ impl Reader {
         };
         // Negotiate the output format (task #91 Phase 2, Codex P0): the planar-vs-RGBA
         // decision needs the ACTUAL first decoded frame (pixel format after HW
-        // transfer), so — only when the planar path is even a candidate — decode +
-        // convert the first frame now, retain it in `initial`, and serve it on the
-        // first credit. When planar is off, `output_format` is known at open
-        // (RGBA/fp16), so this is skipped and `Opened` reports it directly (no added
-        // latency). Runs here, on the producer thread, so the shared loop never sees
+        // transfer). HEVC reshaping can likewise promote a CPU fallback to fp16.
+        // Retain the first converted frame in `initial` for the first credit.
+        // Runs here, on the producer thread, so the shared loop never sees
         // pixel-format probing (task #130, plan §5.1).
-        if options.planar {
+        if options.planar || reader.allow_dovi {
             match reader.next_frame() {
                 Ok(Some((ts, px))) => {
                     reader.origin.get_or_insert(ts);
@@ -341,7 +359,12 @@ impl Reader {
             // Format-aware (task 79.10 / #91): an fp16 HDR clip charges 8 bytes/px, a
             // P010 clip 3 bytes/px — the negotiated (post-prime) format, so the
             // session's byte budget matches the frames it will receive.
-            frame_bytes: reader.conv.output_format().frame_bytes(out_w, out_h) as u64,
+            frame_bytes: reader.conv.output_format().frame_bytes(out_w, out_h) as u64
+                + if reader.layer.is_some() {
+                    1920 * 1080 * 3
+                } else {
+                    0
+                },
         };
         Ok((reader, opened_info))
     }
@@ -386,6 +409,22 @@ impl Reader {
         let (rgba, _, _) = match super::hw::transfer_if_hw(frame)? {
             Some(sw) => self.conv.convert(&sw)?,
             None => self.conv.convert(frame)?,
+        };
+        self.dovi = if self.allow_dovi && self.conv.output_format() == PixelFormat::P010 {
+            if let Some(el) = &mut self.layer {
+                el.pair(frame).map(Arc::new)
+            } else {
+                super::dovi::mapping(frame)
+                    .filter(|m| !m.has_residual())
+                    .map(|mapping| {
+                        Arc::new(blaze_color::dovi::Picture {
+                            mapping,
+                            enhancement: None,
+                        })
+                    })
+            }
+        } else {
+            self.conv.mapped.take()
         };
         Ok(rgba)
     }
@@ -470,6 +509,26 @@ impl Reader {
             };
             match read_result {
                 Ok(()) => {
+                    if let Some(el) = &mut self.layer {
+                        if Some(self.packet.stream()) == el.index {
+                            el.feed(Some(&self.packet));
+                            fed += 1;
+                            continue;
+                        }
+                        if self.packet.stream() == self.facts.index {
+                            if el.index.is_none() {
+                                el.embedded(&self.packet);
+                            }
+                            el.delayed.push_back(std::mem::replace(
+                                &mut self.packet,
+                                ff::Packet::empty(),
+                            ));
+                            if el.delayed.len() <= super::dovi::layer::LOOKAHEAD {
+                                continue;
+                            }
+                            self.packet = el.delayed.pop_front().unwrap();
+                        }
+                    }
                     if self.packet.stream() == self.facts.index {
                         fed += 1;
                         if self.decoder.send_packet(&self.packet).is_err() {
@@ -483,6 +542,13 @@ impl Reader {
                     }
                 }
                 Err(ff::Error::Eof) => {
+                    if let Some(el) = &mut self.layer {
+                        if let Some(last) = el.delayed.pop_front() {
+                            let _ = self.decoder.send_packet(&last);
+                            continue;
+                        }
+                        el.feed(None);
+                    }
                     let _ = self.decoder.send_eof();
                     self.eof_sent = true;
                 }
@@ -528,6 +594,10 @@ impl Reader {
             return Err(format!("video seek failed: {}", ff::Error::from(rc)));
         }
         self.decoder.flush();
+        if let Some(el) = &mut self.layer {
+            el.flush();
+        }
+        self.dovi = None;
         self.fields = None;
         self.eof_sent = false;
         self.parked = false;
@@ -642,7 +712,7 @@ impl VideoProducerBackend for Reader {
     ) -> VideoFrame {
         let (w, h) = self.conv.display_dims();
         let format = self.conv.output_format();
-        let color = match format {
+        let mut color = match format {
             // Planar NV12/P010 (task #91 Phase 2): pixels are raw YUV — the renderer
             // applies matrix + range + transfer + primaries in-shader exactly once.
             PixelFormat::Nv12 | PixelFormat::P010 => {
@@ -654,6 +724,7 @@ impl VideoProducerBackend for Reader {
             PixelFormat::Rgba16F => {
                 let sc = self.conv.source_color();
                 VideoColorInfo {
+                    dovi: None,
                     transform: crate::ColorTransform::srgb(),
                     cicp: Some((sc.primaries, sc.transfer, sc.matrix)),
                     full_range: true,
@@ -672,6 +743,15 @@ impl VideoProducerBackend for Reader {
                 })
                 .clone(),
         };
+        if let Some(picture) = self.dovi.take() {
+            if format == PixelFormat::P010 {
+                color.transfer = crate::VideoTransfer::Pq;
+                color.transform = crate::ColorTransform::from_cicp(9, 8, 0, true);
+            }
+            let peak = crate::color::pq_to_scrgb(picture.mapping.rows[6][3]);
+            color.peak = if peak > 1. { peak } else { self.hdr_peak };
+            color.dovi = Some(picture);
+        }
         let origin = self.origin.unwrap_or(0);
         VideoFrame {
             session_id,
@@ -1260,6 +1340,69 @@ mod tests {
             supports_p010: p010,
             deinterlace: true,
         }
+    }
+
+    /// The real producer, after hardware decode, including reordered frames.
+    #[test]
+    #[ignore = "set PB_DOVI_TEST to an HEVC DoVi movie and BLAZE_DV_KIND to single or dual"]
+    fn dovi_local_playback() {
+        let path = std::path::PathBuf::from(std::env::var_os("PB_DOVI_TEST").unwrap());
+        let dual = std::env::var("BLAZE_DV_KIND").as_deref() == Ok("dual");
+        let input = VideoInput::Path(path);
+        let (mut reader, _) = Reader::open(
+            &input,
+            None,
+            Arc::new(AtomicBool::new(false)),
+            opts(true, true),
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        let mut count = 0;
+        let mut mapped = 0;
+        let n = std::env::var("BLAZE_DV_FRAMES")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(48)
+            .clamp(1, 10000);
+        let mut times = Vec::with_capacity(n);
+        for _ in 0..n {
+            let t = std::time::Instant::now();
+            let Some((ts, px)) = reader.read_frame().unwrap() else {
+                break;
+            };
+            let f = reader.make_frame(VideoSessionId(1), SeekGeneration::FIRST, ts, px);
+            assert_eq!(f.format, PixelFormat::P010);
+            times.push(t.elapsed().as_micros());
+            count += 1;
+            if f.color
+                .dovi
+                .as_ref()
+                .is_some_and(|p| p.enhancement.is_some() == dual)
+            {
+                mapped += 1;
+            }
+        }
+        eprintln!(
+            "mapped {mapped}/{count} dual={dual} after {:?} hw={}",
+            start.elapsed(),
+            reader._hw.is_some()
+        );
+        assert!(count > 0);
+        times.sort_unstable();
+        eprintln!(
+            "frame µs p50={} p95={} p99={}",
+            times[count / 2],
+            times[count * 95 / 100],
+            times[count * 99 / 100]
+        );
+        assert_eq!(
+            mapped,
+            if super::super::dovi::enabled() {
+                count
+            } else {
+                0
+            }
+        );
     }
 
     fn spawn_planar(

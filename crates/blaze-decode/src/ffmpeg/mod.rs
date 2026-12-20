@@ -57,6 +57,7 @@ pub mod color;
 pub mod convert;
 pub mod cues;
 pub mod details;
+mod dovi;
 pub mod init;
 pub mod io;
 pub mod pcm;

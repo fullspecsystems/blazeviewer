@@ -1,0 +1,223 @@
+//! Opt-in, read-only checks. Use the two Chromium Glass Blowing Profile
+//! 5 / 8.1 clips or a local dual-track UHD stream (BLAZE_DV_KIND=dual).
+#![cfg(feature = "ffvideo")]
+use blaze_decode::*;
+use std::{
+    sync::{atomic::AtomicBool, mpsc::channel, Arc},
+    time::Duration,
+};
+
+#[test]
+#[ignore = "PB_DOVI_TEST points to a clear Dolby Vision video"]
+fn mapped_playback_and_seek() {
+    let dual = std::env::var("BLAZE_DV_KIND").as_deref() == Ok("dual");
+    let input = VideoInput::Path(std::env::var_os("PB_DOVI_TEST").unwrap().into());
+    let (cmd, msgs) = channel();
+    let (events, receiver) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = std::thread::spawn({
+        let input = input.clone();
+        let cancel = stop.clone();
+        move || {
+            run_ff_video_producer(
+                &input,
+                None,
+                VideoSessionId(1),
+                SeekGeneration::FIRST,
+                events,
+                msgs,
+                cancel,
+                VideoProducerOptions {
+                    planar: true,
+                    supports_p010: true,
+                    deinterlace: true,
+                },
+            )
+        }
+    });
+    let next = || {
+        cmd.send(VideoProducerMsg::Credit).unwrap();
+        loop {
+            match receiver.recv_timeout(Duration::from_secs(30)).unwrap() {
+                VideoProducerEvent::Opened { .. } => continue,
+                VideoProducerEvent::Frame(f) => return f,
+                e => panic!("{e:?}"),
+            }
+        }
+    };
+    let f = next();
+    let p = f.color.dovi.as_ref().expect("first frame metadata");
+    assert_eq!(p.enhancement.is_some(), dual);
+    assert!(f.is_well_formed());
+    let (y, uv) = f.pixels.split_at((f.width * f.height * 2) as usize);
+    let info = blaze_app_core::engine::render_planar_present(f.format, &f.color);
+    let out = blaze_render::gpu::render_offscreen_planar_scene(
+        y, uv, info, f.width, f.height, f.width, f.height,
+    )
+    .expect("P010 adapter");
+    assert!(out.iter().flatten().all(|v| v.is_finite()));
+    let luma = out
+        .iter()
+        .map(|v| v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722)
+        .sum::<f32>()
+        / out.len() as f32;
+    eprintln!("First image: {}×{} mean Y {luma:.4}", f.width, f.height);
+    if std::env::var_os("BLAZE_DV_REFERENCE_STDIN").is_some() {
+        compare_reference(&out)
+    }
+    if !dual {
+        let poster = ff_decode_frame_at(&input, Duration::ZERO, &stop).unwrap();
+        assert_eq!(poster.format, PixelFormat::Rgba16F);
+        let mut errors = Vec::new();
+        for (gpu, rgb) in out
+            .iter()
+            .step_by(113)
+            .zip(poster.pixels.chunks_exact(8).step_by(113))
+        {
+            for c in 0..3 {
+                let cpu = half::f16::from_le_bytes([rgb[c * 2], rgb[c * 2 + 1]]).to_f32();
+                errors.push((gpu[c] - cpu).abs() / (1. + cpu.abs()));
+            }
+        }
+        errors.sort_by(f32::total_cmp);
+        let p99 = errors[errors.len() * 99 / 100];
+        eprintln!("99th percentile RGB difference {p99}");
+        assert!(p99 < 0.02);
+    }
+    for (i, secs) in (if dual {
+        [425.467, 6352.847, 17.]
+    } else {
+        [0.33, 0.65, 0.05]
+    })
+    .into_iter()
+    .enumerate()
+    {
+        let generation = SeekGeneration(i as u64 + 1);
+        cmd.send(VideoProducerMsg::SeekTo {
+            target: Duration::from_secs_f64(secs),
+            generation,
+            preview_window: Duration::ZERO,
+        })
+        .unwrap();
+        let mut matches = 0;
+        for j in 0..48 {
+            let landed = next();
+            assert_eq!(landed.seek_generation, generation);
+            assert!(landed.is_well_formed());
+            if landed
+                .color
+                .dovi
+                .as_ref()
+                .is_some_and(|d| d.enhancement.is_some() == dual)
+            {
+                matches += 1;
+                if dual && j == 0 {
+                    compare_layers(&landed);
+                }
+            }
+        }
+        eprintln!("at {secs}: {matches}/48 mapped");
+        assert_eq!(matches, 48);
+    }
+    cmd.send(VideoProducerMsg::Stop).unwrap();
+    worker.join().unwrap();
+}
+
+/// Compare a sparse grid against the scalar reference, including the
+/// half-size residual. No screenshots or movie pixels leave memory.
+fn compare_layers(f: &VideoFrame) {
+    let p = f.color.dovi.as_ref().unwrap();
+    let el = p.enhancement.as_ref().unwrap();
+    let (w, h) = (f.width as usize, f.height as usize);
+    let (y, uv) = f.pixels.split_at(w * h * 2);
+    let info = blaze_app_core::engine::render_planar_present(f.format, &f.color);
+    let gpu = blaze_render::gpu::render_offscreen_planar_scene(
+        y, uv, info, f.width, f.height, f.width, f.height,
+    )
+    .unwrap();
+    let mut errors = Vec::new();
+    let mut change = 0.;
+    let mut peak = 0_f32;
+    for y in (4..h - 4).step_by(19) {
+        for x in (4..w - 4).step_by(17) {
+            let codes = |pixels: &[u8], scale: usize| {
+                std::array::from_fn(|ch| {
+                    let is_y = ch == 0;
+                    let step = if is_y { scale } else { 2 * scale };
+                    let pos = |i: usize| (i as f32 + 0.5) / step as f32 - 0.5;
+                    let sample = |i: usize, j: usize| {
+                        let n = j * (w / step) + i;
+                        let k = 2 * if is_y {
+                            n
+                        } else {
+                            (w / scale) * (h / scale) + 2 * n + ch - 1
+                        };
+                        u16::from_le_bytes([pixels[k], pixels[k + 1]]) as f32 / 64.
+                    };
+                    let mix = |a: f32, b: f32, t: f32| a + t * (b - a);
+                    let (u, v) = (pos(x), pos(y));
+                    let i = u as usize;
+                    let j = v as usize;
+                    let row = |r| mix(sample(i, r), sample(i + 1, r), u.fract());
+                    mix(row(j), row(j + 1), v.fract())
+                })
+            };
+            let base = codes(&f.pixels, 1).map(|v| v / 1024.);
+            let composed = p.mapping.to_scene(base, Some(codes(&el.pixels, 2)), pq);
+            let plain = p.mapping.to_scene(base, None, pq);
+            for c in 0..3 {
+                peak = peak.max(composed[c]);
+                change += (plain[c] - composed[c]).abs();
+                errors.push((gpu[y * w + x][c] - composed[c]).abs() / (1. + composed[c].abs()));
+            }
+        }
+    }
+    errors.sort_by(f32::total_cmp);
+    let p99 = errors[errors.len() * 99 / 100];
+    eprintln!(
+        "Dual-layer peak {peak:.4} total absolute EL contribution {change:.5} p99 error {p99:.6}"
+    );
+    assert!(peak.is_finite() && p99 < 0.02);
+}
+
+fn pq(code: f32) -> f32 {
+    let a = (code as f64).powf(32. / 2523.);
+    (10000. / 203.
+        * ((a - 3424. / 4096.).max(0.) / (2413. / 128. - 2392. / 128. * a)).powf(16384. / 2610.))
+        as f32
+}
+
+/// Optional independent oracle. Pipe a matching full-range gbrp16le
+/// BT.2020 PQ picture from the libplacebo filter on stdin. Compare in
+/// linear sRGB after accounting for its RGB gamut clipping.
+fn compare_reference(image: &[[f32; 4]]) {
+    use std::io::Read;
+    let n = image.len();
+    let mut data = vec![0u8; n * 6];
+    std::io::stdin().read_exact(&mut data).unwrap();
+    let mut error = Vec::new();
+    for (i, pixel) in image.iter().enumerate().step_by(113) {
+        let sample = |channel: usize| {
+            let j = (i + channel * n) * 2;
+            pq(u16::from_le_bytes([data[j], data[j + 1]]) as f32 / 65535.)
+        };
+        let (g, b, r) = (sample(0), sample(1), sample(2));
+        let rgb = [
+            1.66049 * r - 0.58764 * g - 0.07285 * b,
+            -0.12455 * r + 1.13290 * g - 0.00835 * b,
+            -0.01815 * r - 0.10058 * g + 1.11873 * b,
+        ];
+        for c in 0..3 {
+            error.push((rgb[c] - pixel[c]).abs() / (1. + rgb[c].abs()));
+        }
+    }
+    error.sort_by(f32::total_cmp);
+    let at = |p| error[error.len() * p / 100usize];
+    eprintln!(
+        "libplacebo normalized RGB error p50={:.6} p95={:.6} p99={:.6}",
+        at(50usize),
+        at(95usize),
+        at(99usize)
+    );
+    assert!(at(99usize) < 0.05);
+}

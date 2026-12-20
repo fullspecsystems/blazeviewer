@@ -22,6 +22,7 @@
 //! [`hlg`] is the third: BT.2100's HLG to display light, scaled by scene luminance, for the
 //! HDR PNG, poster and playback paths.
 
+pub mod dovi;
 pub mod hlg;
 pub mod tonemap;
 

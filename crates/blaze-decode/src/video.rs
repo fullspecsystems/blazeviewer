@@ -264,6 +264,9 @@ impl VideoTransfer {
 /// carries primaries + transfer only, never the matrix.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoColorInfo {
+    /// Per-frame mapping for the P010 shader. On linear fp16 it records
+    /// which mapping was already applied by the scalar converter.
+    pub dovi: Option<std::sync::Arc<blaze_color::dovi::Picture>>,
     /// Source→sRGB transform for the emitted pixels, applied in-shader — same
     /// mechanism as stills ([`crate::DecodedImage::color`]); primaries + transfer.
     pub transform: ColorTransform,
@@ -291,6 +294,7 @@ impl VideoColorInfo {
     /// sRGB passthrough — the assumption when a source carries no color metadata.
     pub fn srgb() -> Self {
         VideoColorInfo {
+            dovi: None,
             transform: ColorTransform::srgb(),
             cicp: None,
             full_range: true,
@@ -356,6 +360,12 @@ impl VideoFrame {
     /// The byte count this frame charges against the session's queue budget.
     pub fn byte_len(&self) -> u64 {
         self.pixels.len() as u64
+            + self
+                .color
+                .dovi
+                .as_ref()
+                .and_then(|p| p.enhancement.as_ref())
+                .map_or(0, |el| el.pixels.len() as u64)
     }
 
     /// Structural sanity: pixel buffer matches the declared geometry/format (and
@@ -369,7 +379,22 @@ impl VideoFrame {
             .format
             .checked_frame_bytes(self.width, self.height)
             .is_some_and(|n| self.pixels.len() == n);
-        self.width > 0 && self.height > 0 && even_ok && len_ok
+        let layer_ok = self.color.dovi.as_ref().is_none_or(|pic| {
+            (self.format == PixelFormat::P010
+                || (self.format == PixelFormat::Rgba16F && pic.enhancement.is_none()))
+                && pic.mapping.has_residual() == pic.enhancement.is_some()
+                && pic.enhancement.as_ref().is_none_or(|el| {
+                    el.width > 0
+                        && el.height > 0
+                        && el.width <= 1920
+                        && el.height <= 1080
+                        && el.width.is_multiple_of(2)
+                        && el.height.is_multiple_of(2)
+                        && PixelFormat::P010.checked_frame_bytes(el.width, el.height)
+                            == Some(el.pixels.len())
+                })
+        });
+        self.width > 0 && self.height > 0 && even_ok && len_ok && layer_ok
     }
 }
 
@@ -1117,6 +1142,37 @@ mod tests {
         let mut short = nv12(4, 2);
         short.pixels.pop();
         assert!(!short.is_well_formed());
+    }
+
+    #[test]
+    fn dovi_frame_budget_includes_only_complete_paired_planes() {
+        use blaze_color::dovi::{Enhancement, Mapping, Picture};
+        let mut f = frame(4, 4);
+        f.format = PixelFormat::P010;
+        f.pixels = vec![0; 48];
+        let mut mapping = Mapping::identity();
+        mapping.rows[7] = [512., 0.0001, 0., 0.125];
+        f.color.dovi = Some(std::sync::Arc::new(Picture {
+            mapping,
+            enhancement: None,
+        }));
+        assert!(!f.is_well_formed());
+        let set = |f: &mut VideoFrame, w, h, n| {
+            std::sync::Arc::get_mut(f.color.dovi.as_mut().unwrap())
+                .unwrap()
+                .enhancement = Some(Enhancement {
+                width: w,
+                height: h,
+                pixels: vec![0; n],
+            });
+        };
+        set(&mut f, 2, 2, 12);
+        assert!(f.is_well_formed());
+        assert_eq!(f.byte_len(), 60);
+        set(&mut f, 2, 2, 11);
+        assert!(!f.is_well_formed());
+        set(&mut f, 1, 4, 12);
+        assert!(!f.is_well_formed());
     }
 
     #[test]

@@ -338,9 +338,64 @@ The opt-in FFmpeg check decodes HDR frames and reads audio at chapters 2
 and 13. Also check playback and seek on the native Windows path, the
 audio languages and PGS. Do not infer the channel count from the folder
 name. The sample's TrueHD stream probes as six channels.
-No enhancement-layer rendering is implied.
+Check Details during playback for **Profile 7** and **Dolby Vision
+mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
+
+**2026-12-20 · Rowan → Ember · Dolby Vision HEVC**
+
+- The FFmpeg video worker reads decoded picture metadata through the
+  linked libavutil headers. Profile 5, 8.1 and minimum-enhancement 7
+  can use the mapping alone. The GPU and the scalar stills path share
+  the same parameters. Profiles with a full enhancement layer require
+  a supported P010 playback path. Their stills keep the HDR10 base.
+- For 3840×2160 Profile 7, accept a separate half-size HEVC stream
+  (UHD PIDs 0x1011 and 0x1015) or nested UNSPEC63 units in a length-prefixed
+  track. Match raw presentation timestamps, clear both queues on seek,
+  and keep only the base if a pair is unavailable. The renderer uses
+  bilinear sampling, inverse quantization and colour transforms. Blaze
+  handles the display mapping. No Dolby display trims or TV passthrough.
+- On the Mac the UHD sample paired 480/480 frames twice. At the start
+  of playback the producer took 4.40–4.45 ms at p50, 5.99–6.23 at p95
+  and 9.56–9.62 at p99 versus 3.28/4.64/6.95 ms with `BLAZE_DOVI=0`.
+  This measures worker decode and conversion only. The UHD and two
+  full-enhancement MKVs also paired 48/48 after each of three seeks.
+  Offscreen Metal versus scalar p99 absolute error divided by
+  (1 + absolute reference) was below 0.001. This checks consistency,
+  not reference-display accuracy.
+- For the first frames of the two Glass Blowing samples the independent
+  libplacebo comparison gave 0.00904 and 0.01679 p99 normalized channel
+  error. To repeat, pipe the full-size reference into the compiled
+  integration-test binary with `BLAZE_DV_REFERENCE_STDIN=1` and
+  `--ignored --nocapture`. Generate the reference in memory with FFmpeg
+  using `-vf libplacebo=apply_dolbyvision=1:format=gbrp16le:colorspace=gbr:color_primaries=bt2020:color_trc=smpte2084:range=pc:peak_detect=0:tonemapping=clip:gamut_mode=clip -frames:v 1 -an -f rawvideo -pix_fmt gbrp16le pipe:1`.
+  AVAssetReader's raw half-float output also varied by profile and
+  transfer settings. It is unsuitable as a direct numerical reference
+  for this comparison.
+- Reproduce with `PB_DOVI_TEST` pointing to the movie file, e.g.
+  `$BLAZE_UHD_FOLDER/BDMV/STREAM/00005.m2ts`. Set `BLAZE_DV_KIND=dual`
+  for those full-enhancement samples or `single` for the short
+  [Chromium test clips](https://chromium.googlesource.com/chromium/src/media/+/f970ac1ce7f1ccd618b000a006aa1bc80714eff9/test/data/README.md).
+  The dual seek check uses the chapter times above and 17 s.
+  See [ETSI GS CCM 001 §5.4](https://www.etsi.org/deliver/etsi_gs/CCM/001_099/001/01.01.01_60/gs_ccm001v010101p.pdf#page=20)
+  for the composer and [Dolby's layer distinction](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_differ_mel_non.html).
+
+```sh
+BLAZE_DV_FRAMES=480 cargo test --locked -p blaze-decode --features ffvideo --lib dovi_local_playback -- --ignored --nocapture
+cargo test --locked -p blaze-app-core --features ffvideo --test dovi -- --ignored --nocapture
+```
+
+**Windows follow-up.** Media Foundation continues to supply ordinary
+pictures. Its P010 path shares the renderer, but it currently supplies
+no per-picture mapping. The Windows FFmpeg build includes the HEVC
+parser and lacks the HEVC decoder. First check whether hardware and
+software MF deliver unchanged P010 codes for Profile 5 at full size
+and scaled. Check matching presentation timestamps across B-frames
+and seeks before attaching any colour metadata. Use Profile 8.1
+as the backwards-compatible control. Keep the existing HDR10 path
+for unmatched Profile 7 frames. Track the quiet TrueHD mix separately
+in #211.
 
 **2026-12-20 · Rowan → Ember · Disc titles, continuation and UHD**
 

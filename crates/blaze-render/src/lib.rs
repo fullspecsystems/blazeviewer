@@ -38,7 +38,9 @@ pub use wgpu;
 /// YUV matrix + range, the primaries/parametric `color` transform, and the HDR
 /// tone-map `peak`. A typed argument rather than a long parameter list (Codex).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PlanarPresentation {
+pub struct PlanarPresentation<'a> {
+    /// Frame-local Dolby Vision parameters. Borrowed only for this upload.
+    pub dovi: Option<&'a blaze_color::dovi::Picture>,
     /// Storage precision of the two planes (NV12 8-bit / P010 16-bit).
     pub format: PlanarFormat,
     /// Transfer function to invert (SDR sRGB/parametric, or HDR PQ/HLG).
@@ -214,6 +216,7 @@ pub trait Renderer {
             width,
             height,
             PlanarPresentation {
+                dovi: None,
                 format: PlanarFormat::Nv12,
                 transfer,
                 yuv,

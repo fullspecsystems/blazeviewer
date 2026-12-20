@@ -944,6 +944,7 @@ dependencies = [
  "miniz_oxide",
  "moxcms",
  "pdftext",
+ "pkg-config",
  "png 0.18.1",
  "proptest",
  "rawloader",

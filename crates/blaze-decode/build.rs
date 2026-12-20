@@ -27,6 +27,25 @@ fn main() {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
+    #[cfg(feature = "ffvideo")]
+    {
+        println!("cargo:rerun-if-changed=csrc/dovi.c");
+        let mut c = cc::Build::new();
+        if target_os == "windows" {
+            let (root, triplet) = vcpkg_tree();
+            c.include(format!("{root}/installed/{triplet}/include"));
+        } else if let Some(dir) = std::env::var_os("FFMPEG_DIR") {
+            c.include(std::path::PathBuf::from(dir).join("include"));
+        } else {
+            let util = pkg_config::Config::new()
+                .cargo_metadata(false)
+                .probe("libavutil")
+                .expect("ffvideo needs libavutil headers");
+            c.includes(util.include_paths);
+        }
+        c.file("csrc/dovi.c").compile("blaze_dovi");
+    }
+
     if target_os == "macos" {
         println!("cargo:rerun-if-changed=csrc/pdf_annotations.m");
         cc::Build::new()

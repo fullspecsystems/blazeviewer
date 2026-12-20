@@ -258,6 +258,29 @@ impl AppCore {
                     label: tag.clone(),
                     value: truncate_exif_value(val),
                 });
+                if tag == "Dolby Vision" {
+                    use crate::video_session::DoviOutput;
+                    if let Some(output) = self
+                        .video
+                        .as_ref()
+                        .and_then(|v| v.as_session())
+                        .filter(|v| v.item == item)
+                        .and_then(|v| v.dovi_output)
+                    {
+                        let value = match output {
+                            DoviOutput::Base if details.dovi_incompatible => {
+                                "Base layer only · incorrect colours"
+                            }
+                            DoviOutput::Base => "Base layer only",
+                            DoviOutput::Mapped => "Dolby Vision mapping",
+                            DoviOutput::Enhanced => "Dolby Vision mapping + enhancement layer",
+                        };
+                        rows.push(DetailRow::Pair {
+                            label: "Playback".into(),
+                            value: value.into(),
+                        });
+                    }
+                }
             }
             // The video's audio + subtitle tracks (task #98), under the basic facts.
             // Completeness-driven, so a probe that failed reads as "details

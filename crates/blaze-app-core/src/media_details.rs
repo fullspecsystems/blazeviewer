@@ -375,8 +375,8 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 #[cfg(any(windows, target_os = "macos", all(unix, feature = "ffvideo")))]
 pub(crate) fn dovi_row_value(dovi: &blaze_decode::DoviSummary) -> String {
     let base = match dovi.bl_compat_id {
-        0 => "colors unsupported",
-        1 => "HDR10-compatible base layer",
+        0 => "requires colour mapping",
+        1 | 6 => "HDR10-compatible base layer",
         2 => "SDR-compatible base layer",
         4 => "HLG-compatible base layer",
         _ => "base-layer compatible",
@@ -400,7 +400,14 @@ mod dovi_row_tests {
             bl_compat_id: 0,
         };
         assert!(p5.base_layer_incompatible());
-        assert_eq!(dovi_row_value(&p5), "Profile 5 — colors unsupported");
+        assert_eq!(dovi_row_value(&p5), "Profile 5 — requires colour mapping");
+        assert_eq!(
+            dovi_row_value(&blaze_decode::DoviSummary {
+                profile: 7,
+                bl_compat_id: 6
+            }),
+            "Profile 7 — HDR10-compatible base layer"
+        );
 
         let p8 = blaze_decode::DoviSummary {
             profile: 8,

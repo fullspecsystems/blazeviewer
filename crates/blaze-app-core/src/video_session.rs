@@ -161,8 +161,18 @@ pub struct DiscPart {
     pub start: Duration,
 }
 
+/// What the last presented frame actually used. The source profile
+/// alone cannot tell us whether the decoder delivered usable metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoviOutput {
+    Base,
+    Mapped,
+    Enhanced,
+}
+
 /// An in-app video playback: the session plus the item it plays (`AppCore::video`).
 pub struct ActiveVideo {
+    pub dovi_output: Option<DoviOutput>,
     pub part: Option<DiscPart>,
     /// The controls belong to the logical movie across reader changes.
     pub controls_id: VideoSessionId,
@@ -243,6 +253,7 @@ impl ActiveVideo {
     /// fills it — synchronously for a path, from the fetch thread for bytes).
     pub fn new(session: VideoSession, item: usize) -> Self {
         ActiveVideo {
+            dovi_output: None,
             part: None,
             controls_id: session.id,
             audio_choice: None,

@@ -117,7 +117,14 @@ fn stream_info(
         .ctx()
         .streams()
         .find(|s| s.index() == facts.index)
-        .and_then(|s| super::probe::dovi_summary(&s));
+        .and_then(|s| super::probe::dovi_summary(&s))
+        // A dual-track UHD transport has no MP4 configuration record.
+        .or_else(|| {
+            super::dovi::uhd_stream(opened.ctx(), facts).map(|_| crate::DoviSummary {
+                profile: 7,
+                bl_compat_id: 6,
+            })
+        });
     Ok(VideoStreamInfo {
         codec: facts.codec,
         width: facts.width,

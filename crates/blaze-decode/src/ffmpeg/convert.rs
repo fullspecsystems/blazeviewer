@@ -62,7 +62,9 @@ pub struct FrameConverter {
     /// actual (post-HW-transfer) pixel format (Codex P0). `None` until then; then
     /// one of `Nv12` / `P010` (planar path) or `Rgba8` / `Rgba16F` (fallback).
     planar_out: Option<PixelFormat>,
-    scaler: Option<(ff::format::Pixel, Scaler)>,
+    /// Some when the last conversion baked the transform into linear pixels.
+    pub(super) mapped: Option<std::sync::Arc<blaze_color::dovi::Picture>>,
+    scaler: Option<((ff::format::Pixel, ff::format::Pixel), Scaler)>,
     /// HDR: encoded-u16 → scene-linear LUT (256 KiB, built once per clip).
     hdr_lut: Option<Box<[f32]>>,
     /// HDR: source-linear → sRGB-linear primaries matrix.
@@ -109,6 +111,7 @@ impl FrameConverter {
             allow_p010,
             planar_out: None,
             scaler: None,
+            mapped: None,
             hdr_lut: None,
             hdr_matrix: color::linear_primaries_matrix(dec_sc.primaries),
             peak: 1.0,
@@ -174,10 +177,33 @@ impl FrameConverter {
         let fmt = frame.format();
         // Negotiate the output format once, from the ACTUAL decoded pixel format
         // (Codex P0 — it isn't reliably known at open, esp. after HW transfer).
-        if self.planar_out.is_none() {
-            self.planar_out = Some(self.negotiate_format(fmt));
-        }
-        let out_fmt = self.planar_out.expect("negotiated above");
+        let output = self
+            .planar_out
+            .unwrap_or_else(|| self.negotiate_format(fmt));
+        // A Profile 5 source can signal no ordinary HDR transfer at all.
+        // Decide on the first picture, before advertising the frame budget.
+        self.mapped = None;
+        let mapping = if !output.is_planar_video()
+            && planar_kind(fmt) == Some(true)
+            && super::dovi::enabled()
+            && self.planar_out != Some(PixelFormat::Rgba8)
+        {
+            super::dovi::mapping(frame).filter(|m| !m.has_residual())
+        } else {
+            None
+        };
+        let out_fmt = if mapping.is_some() {
+            self.planar_out = Some(PixelFormat::Rgba16F);
+            // Preserve the raw code values through scale. The scalar composer
+            // consumes P010 just as the GPU would and produces linear RGBA.
+            PixelFormat::P010
+        } else {
+            if output == PixelFormat::Rgba16F && self.hdr.is_none() {
+                return Err("missing Dolby Vision colour metadata".into());
+            }
+            self.planar_out = Some(output);
+            output
+        };
         let planar_ten = match out_fmt {
             PixelFormat::Nv12 => Some(false),
             PixelFormat::P010 => Some(true),
@@ -194,7 +220,7 @@ impl FrameConverter {
         let planar = planar_ten.is_some();
         // (Re)create the scaler when the source pixel format materializes or
         // changes mid-stream (output geometry / negotiated format never move).
-        if self.scaler.as_ref().map(|(f, _)| *f) != Some(fmt) {
+        if self.scaler.as_ref().map(|(f, _)| *f) != Some((fmt, dst_fmt)) {
             // With 1:1 luma, libswscale 9.1's bilinear YUV420 → RGBA64
             // shortcut corrupts chroma (red becomes magenta). Use the
             // source chroma sample directly at native size on that version.
@@ -212,7 +238,7 @@ impl FrameConverter {
                 fmt, self.src_w, self.src_h, dst_fmt, self.out_w, self.out_h, filter,
             )
             .map_err(|e| format!("FFmpeg scaler: {e}"))?;
-            self.scaler = Some((fmt, scaler));
+            self.scaler = Some(((fmt, dst_fmt), scaler));
             // RGB and limited-range YUV have different RGBA64 endpoints.
             self.hdr_lut = None;
             // A recreated scaler needs the colorspace details re-asserted.
@@ -249,6 +275,21 @@ impl FrameConverter {
         scaler
             .run(frame, &mut out_frame)
             .map_err(|e| format!("FFmpeg scale: {e}"))?;
+        if let Some(mapping) = mapping {
+            let pixels = super::dovi::scene_fp16(&out_frame, &mapping);
+            self.peak = self.peak.max(color::pq_to_scrgb(mapping.rows[6][3]));
+            self.mapped = Some(std::sync::Arc::new(blaze_color::dovi::Picture {
+                mapping,
+                enhancement: None,
+            }));
+            return Ok(rotate_bytes(
+                pixels,
+                self.out_w,
+                self.out_h,
+                self.rotation,
+                8,
+            ));
+        }
         // Planar (the task #91 Phase 2 fast path): tight-pack Y + interleaved UV
         // and hand off raw — the GPU does YUV + range + transfer + primaries. No
         // CPU color pass (R6), no per-frame thread fan-out (R8), no rotate (the

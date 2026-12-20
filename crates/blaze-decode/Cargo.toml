@@ -95,7 +95,7 @@ ffprobe = ["ffmpeg", "ffmpeg-next/filter", "dep:sys-locale"]
 # producer + poster for the containers/codecs the OS backends can't handle — ALL
 # video on Linux (which has no OS backend), MKV/WebM/VP8/VP9/AV1 fallback on macOS.
 # Off by default (ADR-015). Windows takes only `ffprobe`.
-ffvideo = ["ffmpeg", "ffprobe"]
+ffvideo = ["ffmpeg", "ffprobe", "dep:pkg-config"]
 # Animated AVIF (avis) playback on Windows via a vcpkg static dav1d (task #76). OFF by
 # default: links a native C lib (ADR-015). build.rs sets the `av1_dav1d` cfg the backend
 # gates on and compiles the C accessor shim (csrc/dav1d_shim.c) against the pinned vcpkg
@@ -106,10 +106,9 @@ dav1d = []
 fuzz-internals = ["dep:lopdf"]
 
 [build-dependencies]
-# Compiles the dav1d shim when `--features dav1d` targets Windows. Unconditional: build
-# scripts can't cfg-gate on features (they only see CARGO_FEATURE_* env vars at run
-# time), so an optional `cc` would break every feature-off build of build.rs itself.
+# The Apple and dav1d bridges use cc, as does the libavutil accessor.
 cc = "1"
+pkg-config = { version = "0.3", optional = true }
 
 [dev-dependencies]
 # Test fixtures: encode JPEGs / PNGs to decode back (the encoders live in blaze-encode now), and

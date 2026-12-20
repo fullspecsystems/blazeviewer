@@ -98,3 +98,10 @@ path = "fuzz_targets/pgs.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dovi_nal"
+path = "fuzz_targets/dovi_nal.rs"
+test = false
+doc = false
+bench = false

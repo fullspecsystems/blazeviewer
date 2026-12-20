@@ -126,8 +126,27 @@ pub fn fuzz_vui(bytes: &[u8]) {
     let _ = vui::from_annex_b(vui::Codec::H264, bytes);
 }
 // Colour tags from a video stream's SPS, which Media Foundation's Matroska source ignores.
+#[cfg(any(
+    feature = "ffvideo",
+    all(windows, feature = "ffprobe"),
+    test,
+    feature = "fuzz-internals"
+))]
+mod dovi_nal;
 #[cfg(any(windows, test, feature = "fuzz-internals"))]
 mod vui;
+
+#[cfg(feature = "fuzz-internals")]
+#[doc(hidden)]
+pub fn fuzz_dovi_nal(data: &[u8]) {
+    let mut out = Vec::new();
+    for n in 1..=4 {
+        if dovi_nal::unpack(data, n, &mut out).is_some() {
+            assert!(out.starts_with(&[0, 0, 0, 1]));
+            assert!(out.len() <= data.len().saturating_mul(2));
+        }
+    }
+}
 // Shared ISOBMFF/`colr` parsing for the HEVC/AV1 container backends (WIC, Image I/O,
 // libheif). Only compiled where one of them is — keeps non-HEIC targets (e.g. a
 // libheif-less Linux bench build) dead-code-free.

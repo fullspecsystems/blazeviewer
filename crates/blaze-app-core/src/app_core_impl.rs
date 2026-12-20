@@ -6149,6 +6149,20 @@ mod tests {
                 .is_some_and(|v| v.as_session().is_some()),
             "MKV plays on the Session route"
         );
+        assert!(core.toast_native.is_none(), "wait for an actual frame");
+        use crate::video_session::DoviOutput;
+        let set = |core: &mut AppCore, output| {
+            core.video
+                .as_mut()
+                .unwrap()
+                .as_session_mut()
+                .unwrap()
+                .dovi_output = Some(output);
+            core.maybe_warn_dovi(0);
+        };
+        set(&mut core, DoviOutput::Mapped);
+        assert!(core.toast_native.is_none(), "successfully mapped");
+        set(&mut core, DoviOutput::Base);
         let toast = core.toast_native.as_ref().expect("the warning toast fires");
         assert!(
             toast.message.contains("Dolby Vision"),

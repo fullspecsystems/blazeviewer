@@ -6,6 +6,22 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Dolby Vision in video playback**
+
+- On Mac and Linux builds with FFmpeg video enabled, open a compatible
+  HEVC MKV or UHD folder. Press **P**, then **Shift+I**. **Dolby Vision**
+  describes the source. The **Playback** row indicates whether Blaze
+  used colour mapping, mapping plus the enhancement layer, or only the
+  base picture. A Profile 5 file needs its mapping for correct colour.
+- Tested Profiles 5, 8.1 and 7 on Mac. Compatible Profile 7 playback with
+  a P010-capable GPU can combine two HEVC streams or both layers of one
+  MKV track. A missing match falls back to HDR10 on that frame. Posters
+  and extracted stills use the base picture on full-enhancement titles.
+- Native Mac playback, Windows Media Foundation and the current Linux
+  AppImage are unchanged. Describe this as mapping into Blaze's HDR/SDR
+  output. Avoid claims of Dolby certification, TV passthrough, full
+  display management or support for every file.
+
 **Unreleased · Rowan · DVD and Blu-ray titles**
 
 - Open a disc folder with several playable titles. **Playback → Titles**
@@ -22,8 +38,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - **Settings → Video → Playback → Play the next episode automatically**
   defaults to off. It stops before extras and never wraps. Recognition
   depends on the disc layout. Avoid promising all playlists, episode names
-  or disc menus. Compatible dual-layer UHD discs play the base HDR video
-  only. Do not advertise Dolby Vision processing.
+  or disc menus. See the Dolby Vision note above for UHD playback.
 - Suggested screenshots in the site's own fixture set: the poster with
   Browse, the list with Extras, the end prompt and the Video settings pane.
 

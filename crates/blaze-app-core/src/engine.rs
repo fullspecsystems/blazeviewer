@@ -478,8 +478,9 @@ pub fn render_yuv(c: &blaze_decode::VideoColorInfo) -> blaze_render::YuvParams {
 pub fn render_planar_present(
     format: PixelFormat,
     color: &blaze_decode::VideoColorInfo,
-) -> blaze_render::PlanarPresentation {
+) -> blaze_render::PlanarPresentation<'_> {
     blaze_render::PlanarPresentation {
+        dovi: color.dovi.as_deref(),
         format: match format {
             PixelFormat::P010 => blaze_render::PlanarFormat::P010,
             _ => blaze_render::PlanarFormat::Nv12,
