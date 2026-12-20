@@ -1866,15 +1866,15 @@
         "status": "pending",
         "priority": "high",
         "dependencies": [],
-        "details": "Compare identical passages and the same selected track with a trusted reference player. Trace gains from FFmpeg through the stereo fold and player volume into the output device. Verify dialogue from the centre channel, surround layout, LFE handling, headroom and possible double attenuation. Compare TrueHD with the AC-3 core and stereo tracks. Fix any mapping or gain error first. If the mix itself is very dynamic, evaluate optional dialogue enhancement or night mode with peak limiting, preserving original dynamics by default.",
+        "details": "2026-12-20 Mac measurements at 24223505, before the player's volume control. English TrueHD 5.1(side), stream 2 at 48 kHz. Two 60 s excerpts starting at 425.467 and 6352.846 seconds measured −31.4 and −41.2 LUFS from FfAudioDecoder::open_track with the stereo cap. FFmpeg's float stereo conversion measured −22.1 and −31.9 LUFS on the same passages. True peaks were −16.3 and −22.1 dBTP in Blaze versus −7.0 and −12.8 dBTP in the reference. The fixed guard in fold_to_stereo is 1/(1 + √2 + 0.5) ≈ 0.343 (−9.29 dB), despite the comment quoting 0.414. Emulating the existing coefficients reproduced both measurements. Test the loudest moments before changing headroom. Full-scale correlated signals can clip, especially on 7.1. Compare identical passages and the same selected track with a trusted reference player. Trace gains from FFmpeg through the stereo fold and player volume into the output device. Verify dialogue from the centre channel, surround layout, LFE handling, headroom and possible double attenuation. Compare TrueHD with the AC-3 core and stereo tracks. Fix any mapping or gain error first. If the mix itself is very dynamic, evaluate optional dialogue enhancement or night mode with peak limiting, preserving original dynamics by default.",
         "testStrategy": "Measure per-channel and stereo levels, dialogue loudness and true peaks on matched passages. Use synthetic isolated-channel tones for 5.1 side/back and 7.1 plus stereo and mono controls. Check macOS, Windows and Linux output paths, track changes, seeks, mute, clipping, sync and CPU cost. Keep media read-only. No persistent audio analysis or viewing history.",
         "subtasks": [],
-        "updatedAt": "2026-12-20T21:54:03.496Z"
+        "updatedAt": "2026-12-20T22:20:53.051Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T21:54:03.496Z",
+      "lastModified": "2026-12-20T22:20:53.051Z",
       "taskCount": 68,
       "completedCount": 3,
       "tags": [
