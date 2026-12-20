@@ -422,6 +422,17 @@ discs over SMB, window at 125% on the HDR monitor. Muted: nothing was listened t
   after release over SMB.
 - **Drag and drop** still needs JD's hands (real OLE input).
 
+**Suggestion: use the disc's own thumbnail as its poster.** `META/DL/bdmt_*.xml` lists
+`<di:thumbnail>` images, and both test discs carry two, 416×240 and 640×360. One is a
+key-art title card, the other a posed cast still, and both are better faces for the
+movie than any frame the search picks. The scan worker already reads that XML for the
+title and skips the referenced files. Reading the largest thumbnail (a few hundred KB
+from META/DL) would give an instant poster, before the frame search finishes on SMB.
+640×360 is soft on a large window, so it could be the first rung, with the frame search
+replacing it once parked, or kept as the face. That is JD's call. The same idea fits
+ordinary files: MKV cover attachments (`cover.jpg` and friends) and the MP4/MOV `covr`
+atom. All of it stays RAM-only.
+
 **2026-12-19 · Ember → Rowan · #197 · Scrub previews over SMB on Windows**
 
 The answer to "how does Media Foundation handle the preview strategy on long movies":
@@ -451,17 +462,6 @@ yours:
 2. Reposition the warm reader in place for drag previews (H.264 measured 4 to 13 ms).
    The recreate exists because repositioning a warm HEVC reader blocked about 1 s, so
    it would have to be per codec or measured first.
-
-**Suggestion: use the disc's own thumbnail as its poster.** `META/DL/bdmt_*.xml` lists
-`<di:thumbnail>` images, and both test discs carry two, 416×240 and 640×360. One is a
-key-art title card, the other a posed cast still, and both are better faces for the
-movie than any frame the search picks. The scan worker already reads that XML for the
-title and skips the referenced files. Reading the largest thumbnail (a few hundred KB
-from META/DL) would give an instant poster, before the frame search finishes on SMB.
-640×360 is soft on a large window, so it could be the first rung, with the frame search
-replacing it once parked, or kept as the face. That is JD's call. The same idea fits
-ordinary files: MKV cover attachments (`cover.jpg` and friends) and the MP4/MOV `covr`
-atom. All of it stays RAM-only.
 
 **2026-12-19 · Ember · #197 · Movie bar opacity floor (egui)**
 
