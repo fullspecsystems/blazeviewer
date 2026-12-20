@@ -246,9 +246,8 @@ is for.
    > now makes the same pin check and re-runs setup on a mismatch.
 
    > ⚠️ **`dist\feed` is a *cumulative* feed, and `vpk` merges whatever it finds there — including a
-   > different product.** On 0.2.1 the dir still held the PhotoBlaze packages, so `releases.win.json`
-   > advertised PhotoBlaze 0.1.0/0.1.1/0.2.0 *beside* BlazeViewer 0.2.1 and vpk built a delta **across
-   > the packId rename** (PhotoBlaze 0.2.0 → BlazeViewer 0.2.1). Upload sends the whole directory, so
+   > different product.** During the 0.2.1 rename, old packages left in this directory
+   > caused a delta across package IDs. Upload sends the whole directory, so
    > that would have published the old product to the new feed. `vpk` keys deltas on channel+version,
    > **not packId**. Check `dist\feed` holds only this product before packing.
 

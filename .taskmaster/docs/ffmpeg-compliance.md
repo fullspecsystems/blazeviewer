@@ -1,6 +1,6 @@
 # FFmpeg compliance manifest (task #77 / #84 phase 7)
 
-The concrete LGPL-compliance deliverable for bundling FFmpeg in PhotoBlaze, per the
+The concrete LGPL-compliance deliverable for bundling FFmpeg in Blaze Viewer, per the
 `cross-platform-ffmpeg-video.md` plan §9-dist. Covers **what** is bundled, **how** it is
 licensed and built, and **why** the distribution is compliant — plus the owner tasks that
 remain before a public/commercial ship.
@@ -9,9 +9,9 @@ remain before a public/commercial ship.
 
 | Platform | FFmpeg? | Linkage | Source of the libs |
 |---|---|---|---|
-| **macOS** | yes (task #84) | **shared dylibs** in `PhotoBlaze.app/Contents/Frameworks` | `scripts/build-ffmpeg-macos.sh` (pinned source, LGPL config) |
+| **macOS** | yes (task #84) | **shared dylibs** in `Blaze Viewer.app/Contents/Frameworks` | `scripts/build-ffmpeg-macos.sh` (pinned source, LGPL config) |
 | **Linux** | yes | **shared `.so`** in the AppImage's `usr/lib` | `scripts/release-linux.sh` (system/distro FFmpeg, bundled by linuxdeploy) |
-| **Windows** | **yes** — demux/metadata only (task #100, 2026-07-14) | **shared DLLs** beside the exe (`x64-windows` / `arm64-windows` vcpkg triplets, task #77) | pinned vcpkg tree; the ffmpeg port is moved to the pin in `scripts/ffmpeg-windows.psd1` (task #141) and trimmed to demux-only by `scripts/setup-libheif.ps1` |
+| **Windows** | yes | **shared DLLs** beside the exe (`x64-windows` / `arm64-windows`) | vcpkg with the pin in `scripts/ffmpeg-windows.psd1` and the decoder list in `scripts/setup-libheif.ps1` |
 
 The compliance argument below holds on all three platforms: **FFmpeg is a shared library the
 user can replace.**
@@ -29,7 +29,7 @@ task #77 moved it (with libheif/libde265) to DLLs, validated in the shipped 0.2.
   v2.1+**. The build script asserts this after `configure` (aborts if `CONFIG_GPL=yes` or
   `CONFIG_NONFREE=yes` appears in `config.mak`), so a GPL/nonfree build can never ship
   silently.
-- **Encoders and muxers are disabled** — PhotoBlaze only ever *decodes*. This also removes the
+- **Encoders and muxers are disabled** — Blaze Viewer uses FFmpeg for reading media. This also removes the
   components most likely to be GPL (x264/x265 wrappers) and narrows the license surface.
 - All decoders/demuxers/parsers stay enabled (see *Format coverage* below), so codec support
   matches the Homebrew build the Rust side is validated against — no format silently dropped.
@@ -83,10 +83,9 @@ changes the script applies to that tree's `ports\ffmpeg` on every run:
   the release key `FCF9 86EA … D676 58D8`, and GitHub's tag archive (what vcpkg downloads, pinned
   by SHA512) matches it file for file. The archive adds only `.gitignore` / `.gitattributes`, and
   the tarball adds only `VERSION`.
-- **Demux/metadata only (task #100):** `--disable-everything` plus the file protocol, the
-  container demuxers, the subtitle decoders, and the audio decoders (audio playback and named
-  channel layouts both need them). No video decoders, encoders, muxers, filters, network or
-  programs. The exact list is the `PhotoBlaze task #100` block in `setup-libheif.ps1`.
+- **Windows configuration.** The trim enables file input, container demuxers,
+  subtitle and audio decoders, and MPEG-1/2 video for DVDs. See the task #100
+  block and DVD adjustments in `scripts/setup-libheif.ps1`.
 
 Shipped beside the exe: the import closure of `blazeviewer.exe`, which `release-windows.ps1`
 computes with dumpbin rather than a fixed list. Measured on x64 at 8.1.3 (2026-11-13):
@@ -98,8 +97,8 @@ computes with dumpbin rather than a fixed list. Measured on x64 at 8.1.3 (2026-1
 | `avutil-60.dll` | 0.84 MB | exe |
 | `swresample-6.dll` | 0.12 MB | avcodec |
 
-vcpkg also builds `swscale-9.dll`, but nothing imports it, so it is not shipped. At run time the
-DLLs report `av_version_info` 8.1.3 and `avcodec_license` "LGPL version 2.1 or later".
+These measurements predate DVD playback. Check the current import closure,
+including `swscale-9.dll`, when auditing the packaged build.
 
 ## Bundled components (macOS)
 
@@ -177,10 +176,9 @@ resolve it; it flags it.
 3. **Clean-machine validation** — `otool -L` closure (the bundle script's audit, run automatically
    during the build) + a launch on a Mac **without** Homebrew FFmpeg, confirming playback with
    zero external dependency. **Owner-run** (needs a second/clean machine).
-4. **PGP-verify** the pinned tarball (the sha256 is verified on fetch; a PGP check against
-   FFmpeg's release signature is the extra belt); decide **universal vs arm64-only** —
-   arm64-only matches the app's single slice (ADR-021), so this defaults settled unless an
-   x86_64 build is ever wanted.
+4. **Done for 8.1.3.** The pinned macOS tarball's release signature was checked
+   as recorded above. Repeat the signature check when changing the pin.
+   The build checks SHA-256 on fetch and targets arm64 (ADR-021).
 5. **Patent-licensing decision** (above) for public/commercial distribution. **Owner decision.**
 6. **Linux audit** — the AppImage already bundles FFmpeg shared; add the clean-container `ldd` +
    isolated-launch per-codec check the plan calls for (dynamically-loaded codec libs may not be

@@ -161,7 +161,7 @@ jobs:
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: cargo test -p blaze-app-core --features ffprobe --locked
 
-  # Windows ARM64 (the Fusion VM on the Mac, task #75): NATIVE aarch64 execution of the
+  # Windows ARM64 (the Parallels VM on the Mac, task #75): NATIVE aarch64 execution of the
   # workspace tests — the value is running on ARM64, not re-linting (fmt/clippy are
   # platform-identical and already gated by the x64 lane). Toggled by the repo variable
   # WIN_ARM64_RUNNER (gh variable set WIN_ARM64_RUNNER --body 1) so the job doesn't
@@ -212,10 +212,8 @@ jobs:
       # The shipped native features must not rot on the ARM64 channel either
       # (task #76 / #100): ensure the arm64 vcpkg libs, then run the feature-on tests.
       # First run on a fresh VM pays the vcpkg C build; cached after that.
-      # ⚠ FFmpeg on arm64-windows is UNVERIFIED — no ARM64 box was available when #100
-      # landed, and vcpkg's ffmpeg port has real arm64 history (assembly, cpu-detect).
-      # This lane is where that gets proven; if the port fails here, that is the finding,
-      # not a flake. The DLL triplet (task #77) is likewise unproven on arm64.
+      # Use the shipping arm64-windows DLL triplet. A matching FFmpeg
+      # version may still predate the DVD MPEG decoders.
       # Pinned-FFmpeg check: see the x64 lane's step.
       - name: Ensure libheif + dav1d + ffmpeg (vcpkg arm64; check FFmpeg pin and DVD support)
         id: native

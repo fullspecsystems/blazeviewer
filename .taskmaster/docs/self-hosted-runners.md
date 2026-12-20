@@ -11,8 +11,9 @@ unmetered, and the actual target hardware. Releases (signing included) build loc
 | Lane | Runs on | Labels |
 |---|---|---|
 | `windows` | GREMLIN (the Windows dev box), runner in `C:\actions-runner` | `self-hosted, Windows, X64` |
-| `mac-swift` | the M2 Max (setup below) | `self-hosted, macOS, ARM64` |
-| `core-linux` | `ubuntu-latest` (hosted, ~0.5 min at 1×) | `continue-on-error` until the account's billing works again |
+| `windows-arm64` | Windows 11 in Parallels, enabled for releases | `self-hosted, Windows, ARM64` |
+| `mac-swift` | Mac, when registered | `self-hosted, macOS, ARM64` |
+| `linux-gate` | OrbStack on the same Mac | `self-hosted, macOS, ARM64` |
 
 Runner state persists between runs, so the GitHub cache actions were removed from the
 self-hosted lanes: the runner's `_work` tree keeps cargo's target warm, and libheif
@@ -69,14 +70,11 @@ a rebuild or a second Windows box):
    $url = gh api repos/PowerShell/PowerShell/releases/latest --jq '.assets[] | select(.name | test("win-x64.msi$")) | .browser_download_url'
    Invoke-WebRequest -Uri $url -OutFile "C:\Windows\Temp\pwsh.msi"
    Start-Process msiexec.exe -ArgumentList "/i C:\Windows\Temp\pwsh.msi /quiet /norestart ADD_PATH=1" -Wait
-   Restart-Service "actions.runner.jdlien-photoblaze.GREMLIN-win"   # picks up the new machine PATH
+   Get-Service actions.runner.*.GREMLIN-win | Restart-Service   # picks up the new machine PATH
    ```
-   > ⚠ **Service name after the 2026-07-14 repo rename.** The runner's Windows service name is
-   > derived from `<owner>-<repo>` at *registration* time, so the runner registered before the
-   > rename is still called `actions.runner.jdlien-photoblaze.GREMLIN-win` on GREMLIN, even
-   > though the repo is now `fullspecsystems/blazeviewer`. Re-registering it (step 5) renames the
-   > service to `actions.runner.fullspecsystems-blazeviewer.GREMLIN-win`. Use whichever matches
-   > the box you're on — `Get-Service actions.runner.*` to see which exists.
+   The service name records the repository at registration time. An older
+   registration may still use a previous owner or repository name. Check
+   `Get-Service actions.runner.*.GREMLIN-win` before restarting it.
 5. **Register (or re-register) the runner as a service.** Tokens are single-use and expire in
    an hour, so fetch a fresh one for each of the remove/register calls:
    ```powershell
@@ -95,9 +93,7 @@ a rebuild or a second Windows box):
      --runasservice --windowslogonaccount gh-runner --windowslogonpassword $plainPw
    Remove-Variable plainPw, securePw
    ```
-6. **Verify** (a runner re-registered after the rename is
-   `actions.runner.fullspecsystems-blazeviewer.GREMLIN-win`; one registered before it is still
-   `actions.runner.jdlien-photoblaze.GREMLIN-win` — `Get-Service actions.runner.*` shows which):
+6. **Verify the service and its account.**
    `Get-Service actions.runner.*.GREMLIN-win` → `Running`/`Auto`;
    `Get-CimInstance Win32_Service -Filter "Name LIKE 'actions.runner.%.GREMLIN-win'"
    | select Name,StartName` → `.\gh-runner`; `gh api repos/fullspecsystems/blazeviewer/actions/runners` shows
@@ -121,17 +117,28 @@ Gotchas learned setting this up (still apply):
   Mac, from GREMLIN itself, or via `workflow_dispatch` all land on the same runner pool. There
   is no direct Mac-to-Windows connection; each runner independently long-polls GitHub.
 
+### Checking Windows codecs
+
+The two Windows jobs report the four Store extensions visible to the account
+running the tests. Look for HEVC Video, AV1 Video, HEIF Image and MPEG-2 Video
+in **Report Windows codecs registered for the runner**. Run
+`pwsh -NoProfile -File scripts/windows-codec-report.ps1` in a desktop session
+to compare. Installing a codec for the desktop user may leave it unavailable
+to the service. The inventory is diagnostic. The WIC and Media Foundation
+tests check actual decoding, including the MPEG-2 still in a Blu-ray stream.
+If the registrations match, compare actual decoding in the two sessions.
+
+After a workspace test failure, look at the native setup and test steps too.
+The vcpkg DLLs are separately provisioned. The DVD check inspects the
+configured codecs even when the FFmpeg version already matches. A passing
+native suite cannot override a failed workspace suite.
+
 ## Windows ARM64 runner (task #75)
 
-A Windows 11 ARM64 guest VM on the Mac (Fusion/UTM/Parallels all evaluated — Parallels
-won on speed/graphics; the hypervisor doesn't matter to this section, it's all guest-OS
-config), so the workspace tests run **natively on aarch64-pc-windows-msvc** (the x64
-build already runs on Snapdragon machines via Prism emulation, but emulation taxes the
-SIMD decode paths — the thing PhotoBlaze exists for; a native lane keeps an ARM64 build
-honest before it ever ships). Distinct from GREMLIN: this lane only runs tests
-(fmt/clippy are platform-identical and stay on the x64 lane); no libheif/vcpkg yet
-(`arm64-windows-static-md` triplet is the known follow-up risk when release builds
-become a goal).
+The Parallels VM runs the workspace tests natively on Windows 11 ARM64.
+The runner uses the `arm64-windows` DLL triplet for libheif, dav1d and FFmpeg.
+It runs the render tests serially to fit the VM GPU budget. The x64 lane
+handles formatting and Clippy. Keep ARM64 disabled between releases.
 
 **⚠ `ring` needs `clang` on this target, not just MSVC.** The `ring` crate (pulled in
 transitively — rustls/reqwest etc.) hard-requires clang to compile its assembly on
@@ -197,12 +204,8 @@ Setup, in order:
    The `windows-arm64` job is `if`-gated on that variable so a paused/unregistered VM
    never leaves CI runs queued open — **set it back to `0` whenever the VM will be off
    for a while**, and jobs skip cleanly instead of hanging.
-4. Optional, only for the Live Photo corpus tests (they self-skip otherwise): install
-   **HEVC Video Extensions** from the Store and copy `test-images/live/` over.
-
-The default runner labels (`self-hosted, Windows, ARM64`) match the lane. Fusion note:
-the VM must be *running* for jobs to pick up — suspend counts as offline (which is
-exactly what the toggle variable is for).
+4. Check the codec inventory and decoder results as on x64. Keep the VM
+   running while testing. A suspended VM appears offline.
 
 ## macOS runner (to do on the Mac)
 
@@ -288,24 +291,7 @@ hard 10 s cap (both `check-linux.sh` and `release-linux-docker.sh` use it), turn
 into an actionable failure. Keep both fixes: the preflight cuts the rate, the reaper closes the
 class.
 
-## Cutting a release locally (both installers)
+## Cutting a release locally
 
-1. Roll `CHANGELOG.md`, bump `crates/blaze-app/Cargo.toml`, tag + push as usual
-   (CLAUDE.md → "Cutting a release"). The tag still fires release.yml, which fails
-   while hosted billing is down — ignore it, or delete the workflow runs.
-2. **Windows box:** `pwsh scripts/release-windows.ps1` → `dist\PhotoBlaze-<v>-x86_64.msi`
-   (+ `.sha256`). Signing needs either `AZURE_*` service-principal vars in
-   `.env.release` or an `az login` session (role: Trusted Signing Certificate Profile
-   Signer). Without either it produces an unsigned MSI and says so.
-3. **Mac:** `./scripts/release-macos.sh --release` → `dist/PhotoBlaze-<v>.dmg`
-   (+ `.sha256`), signed + notarized + stapled (keychain identity + notary profile).
-4. Publish from either machine with both artifacts in `dist/`:
-
-```bash
-bash scripts/changelog-section.sh <version> > /tmp/notes.md
-gh release create v<version> dist/PhotoBlaze-*.msi* dist/PhotoBlaze-*.dmg* \
-  --title v<version> --notes-file /tmp/notes.md   # add --prerelease for -beta tags
-```
-
-5. Verify like CLAUDE.md says: both installers + `.sha256` attached, DMG stapled
-   (`xcrun stapler validate`), MSI signature (`signtool verify /pa`).
+Use the [release checklist](release-checklist.md) for the five artifacts,
+including both Windows Velopack channels. Keep hosted release builds off.
