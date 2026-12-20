@@ -139,7 +139,11 @@ Write-Host "==> cargo $($buildArgs -join ' ')" -ForegroundColor Cyan
 cargo @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
-$Exe = "target\$profileName\blazeviewer.exe"
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+$Exe = Join-Path $target "$profileName\blazeviewer.exe"
+if ($withFfmpeg -and -not (Test-BlazeDvdCodecs (Split-Path $Exe))) {
+    throw "The DLLs beside $Exe are missing DVD support. Close any running Blaze Viewer or tests and rebuild. Check for stale FFmpeg DLLs in the output folder."
+}
 Write-Host "==> Built $Exe" -ForegroundColor Green
 if (-not $withFfmpeg -and -not ($NoNative -or $NoHeif)) {
     Write-Host "    (no FFmpeg — films with AC-3/E-AC-3/DTS audio will play SILENT; drop -NoFfmpeg for sound)" -ForegroundColor Yellow

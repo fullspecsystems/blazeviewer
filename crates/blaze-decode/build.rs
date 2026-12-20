@@ -194,20 +194,25 @@ fn copy_vcpkg_dlls(root: &str, triplet: &str) {
         let Some(name) = src.file_name() else {
             continue;
         };
+        // Switching vcpkg trees can leave a newer, same-size DLL with a
+        // different codec set. This runs at build time only.
+        let contents = std::fs::read(&src).ok();
         for dst_dir in [profile_dir.clone(), profile_dir.join("deps")] {
             if !dst_dir.is_dir() {
                 continue;
             }
             let dst = dst_dir.join(name);
-            // Copy when absent or stale. Racing cargo jobs can both land here, and a failed
-            // copy is not fatal — the loader will say so at run time, loudly.
-            let fresh = std::fs::metadata(&dst)
-                .ok()
-                .zip(entry.metadata().ok())
-                .and_then(|(d, s)| Some((d.modified().ok()?, s.modified().ok()?)))
-                .is_some_and(|(d, s)| d >= s);
-            if !fresh {
-                let _ = std::fs::copy(&src, &dst);
+            if contents
+                .as_ref()
+                .is_some_and(|bytes| std::fs::read(&dst).as_ref().ok() == Some(bytes))
+            {
+                continue;
+            }
+            if let Err(err) = std::fs::copy(&src, &dst) {
+                println!("cargo:warning=Could not refresh {} ({err}). An old DLL may lack codecs. Close running viewers and tests, then rebuild.", dst.display());
+                // The failed copy doesn't change either DLL. Ask Cargo to
+                // retry on the next build, even if no source files changed.
+                println!("cargo:rerun-if-changed={out}/retry-dll-copy");
             }
         }
     }
