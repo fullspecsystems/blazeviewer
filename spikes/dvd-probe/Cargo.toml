@@ -1,0 +1,10 @@
+[package]
+name = "dvd-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+oxideav-dvd = { version = "=0.0.6", default-features = false }
+
+[workspace]
