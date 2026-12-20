@@ -191,12 +191,12 @@ extension CoreModel {
                 // Do not record titles, paths, language names or frame contents.
                 menuAction("play_pause")
                 for _ in 0..<240 {
-                    if videoPlaying && subtitleTrackRows().count > 3 { break }
+                    if videoPlaying && subtitleTrackRows().count >= 3 { break }
                     await wait(0.05)
                 }
                 let rows = subtitleTrackRows()
                 let labels = rows.dropFirst(2).map(\.label)
-                var passed = videoPlaying && labels.count > 1 &&
+                var passed = videoPlaying && !labels.isEmpty &&
                     labels.allSatisfy { $0.contains(" · PGS") } && Set(labels).count == labels.count
                 event("disc-pgs labels=\(passed) tracks=\(labels.count)")
                 if !passed { NSApp.terminate(nil); return }

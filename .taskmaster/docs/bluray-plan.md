@@ -310,6 +310,20 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan · Final seek position and split-title timing**
+
+- On the single-clip disc over SMB, five of six drags landed at 812.186 s
+  for a target of 811.561 s. Drag seeks skipped FFmpeg's transport-stream
+  preroll, so a preview could land on the following keyframe and stay there
+  on mouse-up. Applying the same preroll as a precise seek landed all six
+  repeats at 811.560 s. The three paused drags showed 21, 22 and 22
+  intermediate frames. MF uses the default start position as before.
+- On the split movie, a chapter selected from the poster landed within
+  16 ms. Previous, Next, all ten marks at the end, and stable controls
+  across clip changes passed. The 431 px caption at movie time 316.011 s
+  cleared at 318.589 s (expected 318.568 s). The PGS test now handles
+  a disc with just one subtitle track.
+
 **2026-12-20 · Rowan → Ember · #198 · Whole clips on one movie timeline**
 
 - Pull main and repeat the real-disc checks. The three-clip movie should

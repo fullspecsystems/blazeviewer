@@ -272,7 +272,10 @@ fn run_with_preview_delay<B: VideoProducerBackend>(
             // Hop only if the landing frame is still ahead of the reader. Asking with
             // the slackened threshold refuses a hop past a frame it already consumed.
             let forward = backend.can_decode_forward(land_units);
-            let (start, mut retry) = if !forward && preview_window.is_zero() {
+            // A drag's last request may also be its release point. Keep
+            // transport stream preroll even when an early picture is allowed,
+            // or a paused release can land an entire GOP late.
+            let (start, mut retry) = if !forward {
                 backend.seek_starts(target_units)
             } else {
                 (target_units, None)
@@ -498,6 +501,7 @@ mod tests {
         parked: bool,
         origin: Option<i64>,
         last_ts: i64,
+        needs_preroll: bool,
         forward_budget: i64,
         log: Arc<Mutex<Vec<Call>>>,
         /// Timing hook: after the Nth (1-based) `decode_raw` call, self-send this
@@ -582,8 +586,25 @@ mod tests {
                 && target_units - self.last_ts <= self.forward_budget
         }
 
+        fn seek_starts(&self, target: i64) -> (i64, Option<i64>) {
+            if self.needs_preroll {
+                (target - 300, None)
+            } else {
+                (target, None)
+            }
+        }
+
         fn seek(&mut self, target_units: i64) -> Result<(), String> {
             self.note(Call::Seek(target_units));
+            if self.needs_preroll {
+                // A transport stream can only decode from the next keyframe.
+                self.pos = self
+                    .frames
+                    .iter()
+                    .position(|f| f.keyframe && f.ts >= target_units)
+                    .unwrap_or(self.frames.len());
+                return Ok(());
+            }
             self.primed = None;
             self.primed_eos = false;
             self.parked = false;
@@ -715,6 +736,7 @@ mod tests {
             parked: false,
             origin: mock.primed, // a primed frame anchors the origin, like FFmpeg
             last_ts: mock.primed.unwrap_or(0),
+            needs_preroll: mock.needs_preroll,
             forward_budget: mock.forward_budget,
             log: log.clone(),
             inject: mock.inject,
@@ -756,6 +778,7 @@ mod tests {
         frames: Vec<Frame>,
         primed: Option<i64>,
         primed_eos: bool,
+        needs_preroll: bool,
         forward_budget: i64,
         inject: Vec<(usize, VideoProducerMsg)>,
     }
@@ -775,6 +798,7 @@ mod tests {
                     .collect(),
                 primed: None,
                 primed_eos: false,
+                needs_preroll: false,
                 forward_budget: 4_000,
                 inject: Vec::new(),
             }
@@ -824,6 +848,33 @@ mod tests {
         let f = h.recv_frame();
         assert_eq!(f.seek_generation, p.seek_generation);
         assert_eq!(f.pts, Duration::from_millis(800));
+    }
+
+    #[test]
+    fn scrub_release_in_a_transport_stream_does_not_land_on_the_next_keyframe() {
+        let mut spec = MockBackendSpec::clip(&[0, 500, 600, 700, 800, 900, 1000]).forward_budget(0);
+        spec.needs_preroll = true;
+        spec.frames[1].keyframe = true;
+        spec.frames[6].keyframe = true;
+        let h = spawn_with_delay(spec, Some(Duration::ZERO));
+        h.expect_opened();
+        h.send(VideoProducerMsg::SeekTo {
+            target: Duration::from_millis(750),
+            generation: SeekGeneration(2),
+            preview_window: Duration::from_secs(1),
+        });
+        h.send(credit());
+        h.send(credit());
+        let first = h.recv();
+        let landing = match first {
+            VideoProducerEvent::Preview(p) => {
+                assert_eq!(p.pts, Duration::from_millis(500));
+                h.recv_frame()
+            }
+            VideoProducerEvent::Frame(f) => f,
+            _ => panic!("missing landing"),
+        };
+        assert_eq!(landing.pts, Duration::from_millis(800));
     }
 
     #[test]

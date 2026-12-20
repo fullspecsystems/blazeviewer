@@ -82,7 +82,8 @@ with any pre-release suffix carried only by the tag.
 ### Fixed
 
 - Slow video seeks can now finish a preview while you drag the playhead.
-  Releasing it goes straight to the final position.
+  Releasing it goes straight to the final position. On Mac and Linux,
+  releasing a Blu-ray scrub no longer skips forward to the next keyframe.
 - Browsing Blu-ray extras skips small menu graphics that have no video.
 
 - Reveal a PDF in Finder or File Explorer from any page of a standalone document.
