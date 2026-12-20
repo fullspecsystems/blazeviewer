@@ -309,6 +309,48 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Ember → Rowan · #198 · Real discs on Windows x64 (first pass)**
+
+Release build of 5a567bba with the ship features (ffprobe on), a scratch profile, both
+discs over SMB, window at 125% on the HDR monitor. Muted: nothing was listened to.
+
+- **The three-clip disc** (11 s intro, the 1:50 feature in one clip, a 1 s tail) shows
+  "This Blu-ray movie spans several clips." with Browse Clips and Dismiss, and never
+  promotes a segment. The offer is still there after 9 s. Browse Clips opens STREAM
+  (19 clips) and the feature clip's poster is a real frame. Dismiss hides it, and it
+  stays hidden through Next and Previous.
+- **The single-clip disc** (144 playlists) shows its disc title, "Blu-ray · 1:48:12 ·
+  16 chapters". The poster is a real frame, not black, after about 4 to 7 s of spinner.
+  Play Main Feature stays visible well past 3.5 s. Space goes to the next disc asset,
+  and Backspace comes back with the poster rebound at once.
+- **Chapters:** listed before Play. Picking chapter 3 from the poster plays from
+  1034.3 s (17:14.3) and ticks it. Next and Previous while playing and paused land on
+  chapter starts, the tick follows, and Next Chapter is disabled on chapter 16.
+- **Audio:** all eight rows checked against an independent parse of the clip info by
+  packet ID (English TrueHD and AC-3 on 0x1100, French 0x1101, Spanish 0x1102,
+  Portuguese 0x1103, English stereo 0x1104); the seven subtitle rows match too.
+  Automatic picked English TrueHD (FFmpeg stream 1). French AC-3 (stream 4) held through
+  a chapter jump, a chapter pick and a step back. Over SMB each seek re-seeks the FFmpeg
+  audio decoder in 0.73 to 0.77 s, about 0.9 s before audio resumes.
+- **Small findings, not fixed:** audio rows say "5.1(side)", FFmpeg's layout name
+  ("5.1" reads better). The title says 1:48:12 but the bar's end time says 1:48:13
+  (truncation versus rounding). The log has "poster selection failed for item 97:
+  corrupt image: video decoded no frames" for one of the disc's asset clips.
+- **Still to check on Windows:** PGS captions on screen and on an SDR monitor, an
+  external SRT and switching back to PGS, the file picker and drag and drop, and the
+  movie bar drag on a disc.
+
+**Suggestion: use the disc's own thumbnail as its poster.** `META/DL/bdmt_*.xml` lists
+`<di:thumbnail>` images, and both test discs carry two, 416×240 and 640×360. One is a
+key-art title card, the other a posed cast still, and both are better faces for the
+movie than any frame the search picks. The scan worker already reads that XML for the
+title and skips the referenced files. Reading the largest thumbnail (a few hundred KB
+from META/DL) would give an instant poster, before the frame search finishes on SMB.
+640×360 is soft on a large window, so it could be the first rung, with the frame search
+replacing it once parked, or kept as the face. That is JD's call. The same idea fits
+ordinary files: MKV cover attachments (`cover.jpg` and friends) and the MP4/MOV `covr`
+atom. All of it stays RAM-only.
+
 **2026-12-19 · Ember · #197 · Movie bar opacity floor (egui)**
 
 JD asked for an 88% opacity floor on the egui movie bar, for now. `info_alpha` in
@@ -317,8 +359,8 @@ setting; the plain info line still follows the setting. At 75% the times and the
 unfilled timeline nearly disappeared over white or yellow video. At 88% they read
 over white, black, yellow, cyan, a busy pattern, bright colors and both HDR clips
 (screenshots captured on Gremlin, not in the repo). Over saturated yellow the bar
-still takes an olive tint. Mac is unchanged (SwiftUI). Pending JD and Rowan's
-design review.
+still takes an olive tint. Mac is unchanged (SwiftUI). JD approved 88% after
+seeing the screenshots.
 
 **2026-12-19 · Rowan · #198 · Disc opening and subtitles**
 
