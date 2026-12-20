@@ -1164,6 +1164,11 @@ mod tests {
     #[test]
     fn pdf_passwords_require_an_action_and_unlock_the_face() {
         let mut c = test_core();
+        // Unlock schedules fresh decodes. The headless worker always fails
+        // those with "headless", racing the two obsolete lock outcomes this
+        // test injects. Only the latter belong in this test's results queue.
+        let (tx, rx) = std::sync::mpsc::channel();
+        c.results = rx;
         let path = fixture("locked.pdf");
         c.source = Arc::new(FsSource::new(vec![
             path.clone(),
@@ -1205,7 +1210,6 @@ mod tests {
         assert!(!c.thumbs.failed.contains(&1));
         // Old failures can already be in the result channel when the
         // password is proven. Neither display nor thumbnail may relock.
-        let tx = c.pool.test_sender();
         for purpose in [
             crate::decode_pool::Purpose::Display,
             crate::decode_pool::Purpose::Thumb,
