@@ -108,6 +108,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- On Mac, Quick Look could time out on very small H.264 videos before
+  showing a picture.
 - The loading indicator could keep spinning on widescreen DVDs and other
   videos whose displayed width or height rounds down by a pixel.
 - Seeking across a clip boundary in a paused Blu-ray movie keeps it paused.

@@ -74,8 +74,9 @@ pub fn ff_decode_video_poster_within(
 /// retries software; `PB_NO_HWACCEL` forces it). Shared with `frame_at`.
 pub(super) fn decoder_for(
     ctx: &mut ff::format::context::Input,
-    index: usize,
+    facts: &VideoFacts,
 ) -> Result<(ff::decoder::Video, Option<super::hw::HwSession>), DecodeError> {
+    let index = facts.index;
     let corrupt = |e: String| DecodeError::Corrupt(e);
     let params = ctx
         .streams()
@@ -85,7 +86,17 @@ pub(super) fn decoder_for(
     let codec_id = params.id();
     let mut cctx = ff::codec::context::Context::from_parameters(params)
         .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
-    let mut hw = super::hw::try_enable(&mut cctx, codec_id);
+    // On a tiny H.264 source, starting VideoToolbox can use up the
+    // entire Quick Look deadline. Use the coded size, never the fit box:
+    // a small preview of a large movie still needs hardware decoding.
+    let tiny = cfg!(target_os = "macos")
+        && codec_id == ff::codec::Id::H264
+        && u64::from(facts.width) * u64::from(facts.height) <= 320 * 240;
+    let mut hw = if tiny {
+        None
+    } else {
+        super::hw::try_enable(&mut cctx, codec_id)
+    };
     match cctx.decoder().video() {
         Ok(d) => Ok((d, hw)),
         // A rare HW-attached open failure: drop the device and retry pure software
@@ -315,7 +326,7 @@ fn poster_inner(
         deadline.saturating_duration_since(std::time::Instant::now()),
     ));
     let facts = video_facts(opened.ctx())?;
-    let (decoder, hw) = decoder_for(opened.ctx(), facts.index).map_err(|e| e.to_string())?;
+    let (decoder, hw) = decoder_for(opened.ctx(), &facts).map_err(|e| e.to_string())?;
 
     // Output geometry: fit the SAR-corrected display dims, then map back to
     // pre-rotation axes for the scaler (the converter rotates after).
@@ -441,6 +452,17 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/video")
             .join(name)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn small_posters_skip_videotoolbox_setup() {
+        let input = VideoInput::Path(fixture("multitrack.mkv"));
+        let mut opened = FfInput::open(&input, None).unwrap();
+        let facts = video_facts(opened.ctx()).unwrap();
+        assert_eq!((facts.width, facts.height), (64, 64));
+        let (_decoder, hw) = decoder_for(opened.ctx(), &facts).unwrap();
+        assert!(hw.is_none());
     }
 
     /// Local A/B over scripts/ql-corpus.sh's video samples. One warm-up
