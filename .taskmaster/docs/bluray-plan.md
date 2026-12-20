@@ -352,9 +352,21 @@ discs over SMB, window at 125% on the HDR monitor. Muted: nothing was listened t
   ("5.1" reads better). The title says 1:48:12 but the bar's end time says 1:48:13
   (truncation versus rounding). The log has "poster selection failed for item 97:
   corrupt image: video decoded no frames" for one of the disc's asset clips.
-- **Still to check on Windows:** PGS captions on screen and on an SDR monitor, an
-  external SRT and switching back to PGS, the file picker and drag and drop, and the
-  movie bar drag on a disc.
+- **PGS on screen:** English PGS 1 draws over the picture with the track toast, lifts
+  above the movie bar when paused, and matches on the SDR monitor. The captions measure
+  235 of 255 on both: the disc's palette white is Y=218, so that grey is the disc's
+  own, not a range error.
+- **Two fixes, 25d05b9e.** Resizing over a paused video left the loading pie spinning,
+  since no frame re-stamped the new geometry epoch. The deferred refresh now marks the
+  held frame resolved (core; test
+  `a_resize_over_a_paused_video_leaves_no_loading_pie`). And the winit shell set a
+  changed caption without a redraw, so while paused a resize kept the old caption rect
+  re-projected into the new surface (half size and off-centre after an HDR to SDR to
+  HDR move), and a paused track switch never appeared. It now requests a redraw. Both
+  checked live on Windows. Linux shares the shell fix; neither was run there. The Mac
+  session route gets the core fix (not run on Mac).
+- **Still to check on Windows:** an external SRT and switching back to PGS, the file
+  picker and drag and drop, and the movie bar drag on a disc.
 
 **Suggestion: use the disc's own thumbnail as its poster.** `META/DL/bdmt_*.xml` lists
 `<di:thumbnail>` images, and both test discs carry two, 416×240 and 640×360. One is a
