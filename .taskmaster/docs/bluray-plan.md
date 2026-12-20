@@ -362,11 +362,17 @@ mapping + enhancement layer** on a P010-capable Mac.
   measured −12.9 LUFS (−0.9 dBTP), or −17.3 (−2.0 dBTP) in Night mode.
   The uncapped reference hit +2.5 dBTP around 9643.3 s. AC-3 stream 3
   at 425.467 and 9610 s measured −22.2 and −13.3 LUFS after the fix.
-- Windows keeps the WASAPI direct speaker map. A stereo mix-format
-  fallback now folds the centre too. Test the fallback with a centre
-  tone if available. Check mute, volume, seeking and switching between
-  stereo and surround, then retry with Night mode. Do not change
-  system volume. Linux keeps native PipeWire channel counts.
+- On the Mac, with Night mode on, switching TrueHD → AC-3 and then
+  jumping a chapter gave sampled playback clocks 12–21 ms apart.
+  Synthetic 48 kHz 5.1 processing for one second of audio took
+  355/487/534 µs p50/p95/p99 in normal mode and 455/606/999 µs in
+  Night mode across 160 release-optimized runs, excluding decoding.
+- Windows ARM64, muted WASAPI test with a centre-only 5.1 fixture.
+  Direct output kept all six channels. Forcing the stereo fallback
+  (`PB_AUDIO_MIX_SINK=1`) measured equal left/right levels before
+  mute, both with and without Night mode. Track switching, the clock,
+  the Video settings panel and Clippy passed. Linux retains the native
+  PipeWire channel count. All these checks ran without audible output.
 
 **2026-12-20 · Rowan → Ember · Dolby Vision HEVC**
 
