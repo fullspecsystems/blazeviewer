@@ -951,6 +951,20 @@ impl AppCore {
         }
     }
 
+    /// Use the verified playlist for the main feature's timeline. A
+    /// transport stream can include a few extra audio packets at EOF.
+    /// Keep the decoder's own duration for decoding and end-of-stream.
+    pub(super) fn timeline_duration(
+        &self,
+        item: usize,
+        stream: Option<Duration>,
+    ) -> Option<Duration> {
+        self.source
+            .feature(item)
+            .map(|movie| movie.duration)
+            .or(stream)
+    }
+
     /// Absolute seek from the playback bar (a click/drag on the info line's bar,
     /// task #79 follow-up): `frac` of the clip's duration. Same seek semantics as
     /// the keyboard — playing resumes at the target, paused shows it and stays.
@@ -967,11 +981,19 @@ impl AppCore {
         let Some(v) = self.session_ref() else {
             return; // macOS drives seeks through the native player (79.9 phase 3)
         };
-        let Some(d) = v.session.duration else {
+        let Some(d) = self.timeline_duration(v.item, v.session.duration) else {
             return; // no duration → no bar to click
         };
         let target = Duration::from_secs_f64(d.as_secs_f64() * f64::from(frac.clamp(0.0, 1.0)));
         self.seek_session_held(target, preview, held);
+    }
+
+    /// The last request is already decoding the precise release point. A
+    /// preview is only an interim picture, so don't restart that decode.
+    pub fn end_video_scrub(&mut self) {
+        if let Some(v) = self.session_mut() {
+            v.scrub_dragging = false;
+        }
     }
 
     pub(super) fn seek_session_to(&mut self, target: Duration, dragging: bool) {
@@ -1080,7 +1102,11 @@ impl AppCore {
         if self.arm_video_line_flash() {
             return;
         }
-        let osd = match self.video.as_ref().and_then(|v| v.duration()) {
+        let osd = match self
+            .video
+            .as_ref()
+            .and_then(|v| self.timeline_duration(v.item(), v.duration()))
+        {
             Some(d) => format!(
                 "{} / {}",
                 crate::video::format_video_duration(target),
@@ -1647,7 +1673,9 @@ impl AppCore {
             return None;
         }
         let pos = v.session.desired_position(self.now);
-        let (total, fraction) = match v.session.duration {
+        let duration = self.timeline_duration(v.item, v.session.duration);
+        let pos = duration.map_or(pos, |d| pos.min(d));
+        let (total, fraction) = match duration {
             Some(d) if !d.is_zero() => (
                 Some(crate::video::format_video_duration(d)),
                 (pos.as_secs_f32() / d.as_secs_f32()).clamp(0.0, 1.0),
@@ -1678,7 +1706,10 @@ impl AppCore {
     pub fn video_session_elapsed_secs(&self) -> f64 {
         match self.session_ref() {
             Some(v) if self.video_session_active() => {
-                v.session.desired_position(self.now).as_secs_f64()
+                let pos = v.session.desired_position(self.now);
+                self.timeline_duration(v.item, v.session.duration)
+                    .map_or(pos, |d| pos.min(d))
+                    .as_secs_f64()
             }
             _ => 0.0,
         }
@@ -1728,9 +1759,10 @@ impl AppCore {
     /// scrubber renders duration-less streams without a bar, like the native path).
     pub fn video_session_duration_secs(&self) -> f64 {
         match self.session_ref() {
-            Some(v) if self.video_session_active() => {
-                v.session.duration.map(|d| d.as_secs_f64()).unwrap_or(0.0)
-            }
+            Some(v) if self.video_session_active() => self
+                .timeline_duration(v.item, v.session.duration)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0),
             _ => 0.0,
         }
     }
@@ -3588,6 +3620,28 @@ mod tests {
     }
 
     #[test]
+    fn disc_progress_uses_the_playlist_across_a_rounding_boundary() {
+        let (mut core, _io) = transient_video_bar();
+        let movie = blaze_source::bluray::MainFeature {
+            artwork: Default::default(),
+            title: None,
+            path: "test.m2ts".into(),
+            duration: Duration::from_millis(9_486),
+            chapters: vec![],
+            stream_languages: Default::default(),
+        };
+        core.source = Arc::new(blaze_source::FsSource::with_feature(
+            vec![],
+            Some(Arc::new(movie)),
+        ));
+        assert_eq!(core.video_session_duration_secs(), 9.486);
+        assert_eq!(
+            core.video_progress_row().unwrap().total.as_deref(),
+            Some("0:09")
+        );
+    }
+
+    #[test]
     fn a_playing_drag_keeps_audio_paused_until_release() {
         use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
         let (mut core, io) = transient_video_bar();
@@ -3661,6 +3715,19 @@ mod tests {
             1,
             "release commits audio once, promptly"
         );
+        core.effects.clear();
+        core.video_scrub_fraction(0.7, false, true);
+        frames(8, 7000);
+        core.poll_video();
+        core.now += Duration::from_millis(75);
+        core.poll_video();
+        assert_eq!(audio_seeks(&core), 0);
+        // A click or release at the last preview must wake the audio commit
+        // without sending a second seek or waiting for the long timeout.
+        core.end_video_scrub();
+        core.poll_video();
+        assert_eq!(audio_seeks(&core), 1);
+        assert!(core.video_playing());
     }
 
     #[test]

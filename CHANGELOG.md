@@ -74,6 +74,15 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Mac, audio could briefly resume while dragging the playhead in an
+  MKV or Blu-ray movie. Releasing the playhead at the last preview now
+  lets audio resume without repeating the seek.
+- Seeking in a Blu-ray movie over a network reads less unnecessary data
+  while locating the new position.
+- Blu-ray main features use the same running time in the title, Details
+  and playback controls. Audio tracks show **5.1** for side surround mixes.
+- On Windows, some single-frame Blu-ray extras had no preview.
+
 - On Windows, Blaze no longer closes when you move its window between an HDR display
   and an SDR one. The background around photos also shows its chosen color on HDR
   displays, where it was too dark.

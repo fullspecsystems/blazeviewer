@@ -365,15 +365,19 @@ extension CoreModel {
                     if movieShowsPause != shouldPlay { wrong += 1 }
                 }
                 scrubbingChanged(true)
+                var scrub = MovieScrub()
                 for i in 0..<24 {
-                    seekVideoFraction(Double(i < 12 ? i + 2 : 25 - i) / 16,
-                                      dragging: i > 0 && i < 23)
+                    let fraction = Double(i < 12 ? i + 2 : 25 - i) / 16
+                    if let step = scrub.change(to: fraction, at: CACurrentMediaTime()) {
+                        scrubVideo(step)
+                    }
                     sample()
                     for _ in 0..<7 {
                         await wait(0.009)
                         sample()
                     }
                 }
+                scrubVideo(scrub.end(at: 2.0 / 16))
                 scrubbingChanged(false)
                 for _ in 0..<40 {
                     await wait(0.01)

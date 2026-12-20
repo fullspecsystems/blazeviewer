@@ -530,32 +530,7 @@ impl FfAudioDecoder {
         // alone makes us reread the stream's start offset on every seek (often
         // many seconds of interleaved video for a Blu-ray transport stream).
         let av_target = demux_target_us(target, self.time_base);
-        self.input.set_op_deadline(Some(OP_DEADLINE));
-        let rc = unsafe {
-            ff::ffi::avformat_seek_file(
-                self.input.ctx().as_mut_ptr(),
-                -1,
-                i64::MIN,
-                av_target,
-                av_target,
-                0,
-            )
-        };
-        let rc = if rc < 0 {
-            unsafe {
-                ff::ffi::avformat_seek_file(
-                    self.input.ctx().as_mut_ptr(),
-                    -1,
-                    i64::MIN,
-                    av_target,
-                    i64::MAX,
-                    0,
-                )
-            }
-        } else {
-            rc
-        };
-        self.input.set_op_deadline(None);
+        let rc = self.input.seek_playback(-1, av_target, OP_DEADLINE);
         if rc < 0 {
             // A watchdog/cancel abort mid-seek is transient (a slow network seek) —
             // recoverable; anything else is a real seek failure (plan 1G).

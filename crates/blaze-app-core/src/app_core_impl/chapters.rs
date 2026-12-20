@@ -128,7 +128,7 @@ impl AppCore {
                 .and_then(|e| e.media.as_ref())
                 .map_or(&[][..], |c| c.chapters.as_ref()),
         };
-        match video.duration() {
+        match self.timeline_duration(video.item(), video.duration()) {
             Some(d) => &marks[..marks.partition_point(|c| c.start < d)],
             None => &[],
         }
@@ -142,7 +142,10 @@ impl AppCore {
             return None;
         }
         let catalog = self.exif_cache.get(&player.item)?.media.as_ref()?;
-        Some((Arc::clone(&catalog.chapters), player.session.duration?))
+        Some((
+            Arc::clone(&catalog.chapters),
+            self.timeline_duration(player.item, player.session.duration)?,
+        ))
     }
 
     /// Active chapter follows the landed clock, including while a seek is pending.

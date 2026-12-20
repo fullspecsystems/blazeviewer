@@ -422,6 +422,29 @@ impl<'a> FfInput<'a> {
         unsafe { self.ctx().as_mut_ptr() }
     }
 
+    /// Seek at or before the target, relaxing the upper bound at a stream
+    /// boundary. MPEG-TS searches by reading timestamps at multiple offsets.
+    /// Avoid doing a full playback fill at every discarded search position.
+    #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
+    pub fn seek_playback(&mut self, stream: i32, target: i64, budget: Duration) -> i32 {
+        let probe = !self.ra.is_null() && self.ctx().format().name() == "mpegts";
+        if probe {
+            // The cursor belongs to this input until Drop. Never retain a
+            // reference across libav's mutable AVIO callbacks.
+            unsafe { &*self.ra }.ring.set_probing(true);
+        }
+        self.set_op_deadline(Some(budget));
+        let ctx = self.ctx_ptr();
+        let seek = |max| unsafe { ffi::avformat_seek_file(ctx, stream, i64::MIN, target, max, 0) };
+        let rc = seek(target);
+        let rc = if rc < 0 { seek(i64::MAX) } else { rc };
+        self.set_op_deadline(None);
+        if probe {
+            unsafe { &*self.ra }.ring.set_probing(false);
+        }
+        rc
+    }
+
     /// Arm (or clear, with `None`) the watchdog for the next blocking libav
     /// operation: the interrupt callback aborts once the budget elapses. Callers
     /// wrap each read/decode/seek burst so hostile input can't pin the thread.

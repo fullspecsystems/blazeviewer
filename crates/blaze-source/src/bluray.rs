@@ -497,7 +497,7 @@ impl MainFeature {
     }
 
     pub(crate) fn label(&self) -> String {
-        let s = self.duration.as_secs();
+        let s = self.duration.as_secs_f64().round() as u64;
         let name = self
             .title
             .as_deref()
@@ -1007,9 +1007,11 @@ mod tests {
     fn feature_requires_a_whole_file_and_rebases_the_disc_clock() {
         let (root, mut data, info) = disc_fixture();
         let bd = root.join("BDMV");
-        let movie = main_feature(&bd, || false).unwrap();
+        let mut movie = main_feature(&bd, || false).unwrap();
         assert_eq!(movie.path, bd.join("STREAM/00011.m2ts"));
         assert_eq!(movie.duration.as_secs(), 3600);
+        movie.duration = Duration::from_millis(3_599_750);
+        assert!(movie.label().contains("1:00:00"));
         assert_eq!(movie.chapters, [std::time::Duration::from_secs(1)]);
         assert!(main_feature(&bd, || true).is_err());
         for end in 0..info.len() {

@@ -310,6 +310,36 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-19 · Rowan → Ember · #197 and #198 · Seeks, labels and menu stills**
+
+- Mac now sends the held state on the precise press and every scrub preview.
+  Mouse-up at the last requested position frees audio without reissuing the
+  seek. The session still has the 250 ms settle fallback. Movie Lab passed
+  playing and paused on MKV and MP4. The MKV audio log showed one commit
+  per drag. The title, Details and timeline now use the verified playlist
+  duration, which can differ slightly from the container. Track labels
+  shorten 5.1(side) and retain the raw layout in the catalog.
+- FFmpeg's MPEG-TS timestamp search visited distant offsets. The ring
+  started a 1 MiB read and could prefetch more at every probe. While
+  searching, the filler reads up to 64 KiB at a time and waits while bytes
+  remain. Playback resumes normal buffering immediately after the seek.
+  Mac SMB comparison on the single-clip feature, two runs per build in
+  B/A/A/B order, eight jumps each on streams 1 and 4. For the 32 seeks per
+  build, median/p95 elapsed through the first 4,800 samples dropped from
+  52/304 ms to 28/99 ms. Landing positions matched at millisecond precision.
+  Network caching and concurrent load varied. This measures the decoder,
+  excluding the UI settle and audio device. Long-GOP MKV preroll (#196)
+  is separate.
+- Windows ARM64 reproduced Media Foundation returning EOF before the first
+  compressed sample in both 00082 and 00083, even at native size. Each
+  has one MPEG-2 picture and one dedicated PCR. An in-memory retry appending
+  only that clock packet recovered both posters. 00081 and 00085 still pass.
+  The synthetic 1080p fixture reproduced the failure before the fix.
+- Ember, please check the same extras on x64, compare first audio after
+  chapter seeks with your previous timings, and check the runtime at the
+  end of the movie. The opt-in `net_seek_read_timing` decoder test accepts
+  a transport stream in `PB_NET_TEST_MKV` with the `ffprobe` feature.
+
 **2026-12-19 · Rowan → Ember · #198 · Disc artwork**
 
 JD chose to keep the largest usable library JPEG until Play. The scanner

@@ -55,8 +55,11 @@ pub fn track_summary(track: &MediaTrack) -> String {
         // *count* — we never infer "5.1" from `channels == 6`.
         match (&fmt.layout, fmt.channels) {
             (Some(layout), _) if !layout.is_empty() => {
+                // Side vs rear surrounds are a decoder detail for the usual
+                // 5.1 mix. Preserve other qualifiers such as 7.1(wide).
+                let layout = if layout == "5.1(side)" { "5.1" } else { layout };
                 if codec.is_empty() {
-                    codec = layout.clone();
+                    codec = layout.to_owned();
                 } else {
                     codec = format!("{codec} {layout}");
                 }
@@ -463,6 +466,15 @@ mod tests {
     }
 
     #[test]
+    fn side_surround_layout_has_a_short_label_but_keeps_the_stream_fact() {
+        let t = audio("TrueHD", 6, Some("5.1(side)"), 48000);
+        assert_eq!(track_summary(&t), "English · TrueHD 5.1 · 48 kHz");
+        assert_eq!(t.audio.unwrap().layout.as_deref(), Some("5.1(side)"));
+        let wide = audio("DTS", 8, Some("7.1(wide)"), 48000);
+        assert!(track_summary(&wide).contains("7.1(wide)"));
+    }
+
+    #[test]
     fn full_audio_track_reads_language_codec_layout_rate_default() {
         let mut t = audio("DTS-HD MA", 6, Some("5.1"), 48000);
         t.flags.default = true;
@@ -502,7 +514,7 @@ mod tests {
         assert!(!track_summary(&t).contains("5.1"));
         // A named layout folds onto the codec token instead.
         let named = audio("AC-3", 6, Some("5.1(side)"), 48000);
-        assert_eq!(track_summary(&named), "English · AC-3 5.1(side) · 48 kHz");
+        assert_eq!(track_summary(&named), "English · AC-3 5.1 · 48 kHz");
         // Mono is singular.
         assert_eq!(
             track_summary(&audio("AAC", 1, None, 44100)),
@@ -528,7 +540,7 @@ mod tests {
         t.title = Some("Director's Commentary".into());
         t.flags.commentary = true;
         let s = track_summary(&t);
-        assert_eq!(s, "French · AC-3 5.1(side) · 48 kHz · Commentary");
+        assert_eq!(s, "French · AC-3 5.1 · 48 kHz · Commentary");
         assert_eq!(s.matches("Commentary").count(), 1, "{s}");
     }
 

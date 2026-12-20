@@ -443,34 +443,9 @@ impl Reader {
     /// In-place keyframe seek to `target_units`: demuxer to a keyframe ≤ target,
     /// decoder flushed, EOS/parked state cleared.
     fn seek_to_keyframe(&mut self, target_units: i64) -> Result<(), String> {
-        self.input.set_op_deadline(Some(OP_DEADLINE));
-        let rc = unsafe {
-            ff::ffi::avformat_seek_file(
-                self.input.ctx().as_mut_ptr(),
-                self.facts.index as i32,
-                i64::MIN,
-                target_units,
-                target_units,
-                0,
-            )
-        };
-        let rc = if rc < 0 {
-            // Nothing at/before the target (e.g. a start-offset edge): allow
-            // landing past it — the forward decode publishes the first frame.
-            unsafe {
-                ff::ffi::avformat_seek_file(
-                    self.input.ctx().as_mut_ptr(),
-                    self.facts.index as i32,
-                    i64::MIN,
-                    target_units,
-                    i64::MAX,
-                    0,
-                )
-            }
-        } else {
-            rc
-        };
-        self.input.set_op_deadline(None);
+        let rc = self
+            .input
+            .seek_playback(self.facts.index as i32, target_units, OP_DEADLINE);
         if rc < 0 {
             return Err(format!("video seek failed: {}", ff::Error::from(rc)));
         }

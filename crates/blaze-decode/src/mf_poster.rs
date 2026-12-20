@@ -927,6 +927,75 @@ impl PosterBackend for MfPosterBackend<'_> {
     }
 }
 
+/// A Blu-ray menu still can consist of one picture and one dedicated
+/// program clock reference (PCR). Media Foundation can report EOF before
+/// delivering even a compressed sample for these. Repeating the clock-only
+/// packet gives its demuxer a second clock boundary without adding a picture.
+/// Only the temporary poster reader sees these bytes.
+fn disc_still_input(input: &crate::VideoInput) -> Option<crate::VideoInput> {
+    use crate::VideoInput;
+    use std::io::Read;
+    const LIMIT: usize = 2 * 1024 * 1024;
+    const PACKET: usize = 192;
+    let mut bytes = match input {
+        VideoInput::Path(path) => {
+            if !path.extension()?.eq_ignore_ascii_case("m2ts") {
+                return None;
+            }
+            let file = std::fs::File::open(path).ok()?;
+            let size = file.metadata().ok()?;
+            if !size.is_file() || size.len() > LIMIT as u64 {
+                return None;
+            }
+            let mut bytes = Vec::with_capacity(size.len() as usize + PACKET);
+            file.take(LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
+            bytes
+        }
+        VideoInput::Bytes { data, name }
+            if data.len() <= LIMIT && Path::new(name).extension()?.eq_ignore_ascii_case("m2ts") =>
+        {
+            data.as_ref().clone()
+        }
+        _ => return None,
+    };
+    if bytes.len() > LIMIT || !bytes.len().is_multiple_of(PACKET) {
+        return None;
+    }
+    let mut clock = None;
+    let mut video_starts = 0;
+    for (i, packet) in bytes.chunks_exact(PACKET).enumerate() {
+        // Four-byte arrival timestamp, then a 188-byte transport packet.
+        if packet[4] != 0x47 {
+            return None;
+        }
+        let pid = u16::from_be_bytes([packet[5] & 0x1f, packet[6]]);
+        match pid {
+            0x1001 => {
+                // Dedicated PCR, adaptation field only, no payload.
+                if clock.is_some()
+                    || packet[7] & 0x30 != 0x20
+                    || packet[8] != 183
+                    || packet[9] & 0x10 == 0
+                {
+                    return None;
+                }
+                clock = Some(i * PACKET);
+            }
+            0x1011 if packet[5] & 0x40 != 0 => video_starts += 1,
+            _ => {}
+        }
+    }
+    if video_starts != 1 {
+        return None;
+    }
+    let start = clock?;
+    bytes.extend_from_within(start..start + PACKET);
+    Some(VideoInput::Bytes {
+        data: std::sync::Arc::new(bytes),
+        name: "still.m2ts".into(),
+    })
+}
+
 unsafe fn poster_inner(
     reader: &IMFSourceReader,
     input: &crate::VideoInput,
@@ -973,7 +1042,7 @@ unsafe fn poster_inner(
     // seeks past the intro (the feature-film case). That policy is SHARED (task
     // #121, `poster_walk::walk_poster`); this module supplies only the mechanics.
     // Either outcome assembles from `best`: the fallback is the least-black frame.
-    let origin = {
+    let mut origin = {
         let mut backend = MfPosterBackend {
             head: reader,
             positioned: None,
@@ -990,6 +1059,31 @@ unsafe fn poster_inner(
         // before the fit below — as prompt as the old per-burst `retire_reader`.
     };
 
+    if best.is_empty()
+        && info.codec == "MPEG-2"
+        && !cancel.load(Ordering::Relaxed)
+        && Instant::now() < deadline
+    {
+        if let Some(still) = disc_still_input(input) {
+            let retry = open_video_reader(&still)?;
+            let result = negotiate_rgb32(&retry, Some((w, h)))
+                .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))
+                .and_then(|size| {
+                    burst(
+                        &retry,
+                        size,
+                        false,
+                        8,
+                        &mut best,
+                        &mut origin,
+                        cancel,
+                        deadline,
+                    )
+                });
+            retire_reader(retry);
+            result?;
+        }
+    }
     let ((rgba, bw, bh), best_ts) = best
         .take()
         .ok_or_else(|| DecodeError::Corrupt("video decoded no frames".into()))?;
@@ -1358,6 +1452,55 @@ mod tests {
         let dur = info.duration.expect("mp4 reports duration");
         assert!(dur > Duration::from_millis(800) && dur < Duration::from_millis(1500));
         assert!(!info.has_audio);
+    }
+
+    #[test]
+    fn disc_still_retry_appends_only_the_clock_and_rejects_other_inputs() {
+        let data = std::fs::read(fixture("disc-still.m2ts")).unwrap();
+        let from_bytes = |buf: Vec<u8>| crate::VideoInput::Bytes {
+            data: std::sync::Arc::new(buf),
+            name: "still.M2TS".into(),
+        };
+        let retry = disc_still_input(&from_bytes(data.clone())).unwrap();
+        let crate::VideoInput::Bytes { data: padded, .. } = &retry else {
+            panic!()
+        };
+        assert_eq!(&padded[..data.len()], data);
+        assert_eq!(&padded[data.len()..], &data[3 * 192..4 * 192]);
+        assert!(disc_still_input(&retry).is_none());
+        assert!(disc_still_input(&from_bytes(data[1..].to_vec())).is_none());
+        let mut two = data.clone();
+        two.extend_from_slice(&data[4 * 192..5 * 192]);
+        assert!(disc_still_input(&from_bytes(two)).is_none());
+        let mut payload = data;
+        payload[3 * 192 + 7] |= 0x10;
+        assert!(disc_still_input(&from_bytes(payload)).is_none());
+    }
+
+    #[test]
+    fn disc_menu_still_with_one_clock_packet_has_a_poster() {
+        let input = crate::VideoInput::Path(fixture("disc-still.m2ts"));
+        let cancel = AtomicBool::new(false);
+        let fit = FitBox {
+            max_width: 160,
+            max_height: 90,
+        };
+        let result = match decode_video_poster_select(&input, Some(fit), fit, false, true, &cancel)
+        {
+            Err(DecodeError::Corrupt(message))
+                if message.starts_with("no codec for this video") =>
+            {
+                eprintln!("MPEG-2 decoder unavailable on this Windows installation");
+                return;
+            }
+            result => result.expect("single-picture M2TS poster"),
+        };
+        let poster = result.fit_img.unwrap();
+        assert_eq!((poster.orig_width, poster.orig_height), (1920, 1080));
+        assert_eq!((poster.width, poster.height), (160, 90));
+        assert_eq!(poster.codec, "MPEG-2");
+        assert!(crate::video::poster_frame_bright_enough(&poster.pixels));
+        assert_eq!(poster.pixels, result.thumb_img.unwrap().pixels);
     }
 
     #[test]

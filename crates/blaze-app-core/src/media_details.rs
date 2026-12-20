@@ -159,7 +159,11 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
             };
             video_format = Some((w, h, info.codec));
         }
-        if let Some(d) = info.duration {
+        if let Some(d) = source
+            .feature(item)
+            .map(|movie| movie.duration)
+            .or(info.duration)
+        {
             fields.push(("Duration".into(), crate::video::format_video_duration(d)));
         }
         fields.push(("Video codec".into(), info.codec.to_string()));

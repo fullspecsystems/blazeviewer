@@ -31,6 +31,9 @@ const DEFAULT_CAP: usize = 64 * 1024 * 1024;
 /// One filler source read. Small enough that a healthy source bounds how long a
 /// stale/teardown read can linger; large enough for good SMB throughput.
 const FILL_CHUNK: usize = 1024 * 1024;
+/// Transport stream timestamp searches make short reads at distant offsets.
+/// Two AVIO buffers usually cover a probe without starting a second read.
+const PROBE_CHUNK: usize = 64 * 1024;
 /// Wait slice for both condvars — the no-deadlock belt.
 const WAIT_SLICE: Duration = Duration::from_millis(25);
 
@@ -127,6 +130,7 @@ struct State {
     win_off: u64,
     /// Consumer position (absolute file offset of the next byte to serve).
     pos: u64,
+    probing: bool,
     /// Bumped by every reposition; the filler tags each source read with the
     /// epoch it started under and discards stale results.
     epoch: u64,
@@ -169,6 +173,7 @@ impl Ring {
                 valid: 0,
                 win_off: 0,
                 pos: 0,
+                probing: false,
                 epoch: 0,
                 err: None,
                 eof: false,
@@ -195,6 +200,14 @@ impl Ring {
 
     pub fn pos(&self) -> u64 {
         self.shared.state.lock().expect("ring lock").pos
+    }
+
+    /// During a binary search, keep buffered hits but don't start another
+    /// speculative source read while a probe still has data to consume.
+    pub fn set_probing(&self, probing: bool) {
+        let mut st = self.shared.state.lock().expect("ring lock");
+        st.probing = probing;
+        self.shared.space_ready.notify_all();
     }
 
     /// Serve up to `out.len()` bytes at the current position, blocking (in
@@ -346,6 +359,11 @@ fn plan_fill(sh: &Shared) -> FillPlan {
             st = guard;
             continue;
         }
+        if st.probing && st.pos < fill_at {
+            let (guard, _) = sh.space_ready.wait_timeout(st, WAIT_SLICE).expect("lock");
+            st = guard;
+            continue;
+        }
         if st.valid == sh.cap {
             // Full: drop history the consumer is done with (keep `keep_behind`
             // for short back-hops).
@@ -361,7 +379,7 @@ fn plan_fill(sh: &Shared) -> FillPlan {
             st.valid -= reclaimable;
         }
         let want = (sh.cap - st.valid)
-            .min(FILL_CHUNK)
+            .min(if st.probing { PROBE_CHUNK } else { FILL_CHUNK })
             .min((sh.len - fill_at) as usize);
         return FillPlan::Read {
             epoch: st.epoch,
@@ -539,6 +557,32 @@ mod tests {
             let got = read_exact(&ring, sz);
             assert_eq!(got, expected(pos, sz), "read {i} at {pos} x{sz}");
             pos += sz as u64;
+        }
+    }
+
+    #[test]
+    fn transport_search_reads_only_a_small_window_per_probe_then_refills() {
+        let ring = Ring::start(Box::new(FakeSource::new(24 << 20)), 2 << 20, false).unwrap();
+        assert_eq!(read_exact(&ring, 512), expected(0, 512));
+        ring.set_probing(true);
+        for off in [12 << 20, 6 << 20, 17 << 20] {
+            assert!(ring.seek(off));
+            assert_eq!(read_exact(&ring, 32 << 10), expected(off, 32 << 10));
+            assert!(ring.window().1 <= 128 << 10);
+        }
+        // A long linear read during search must still make progress.
+        let start = ring.pos();
+        assert_eq!(read_exact(&ring, 3 << 20), expected(start, 3 << 20));
+        ring.set_probing(false);
+        let start = ring.pos();
+        assert_eq!(read_exact(&ring, 1 << 20), expected(start, 1 << 20));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while ring.window().1 < 2 << 20 {
+            assert!(
+                Instant::now() < deadline,
+                "playback read-ahead did not resume"
+            );
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 

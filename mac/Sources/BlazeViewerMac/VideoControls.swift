@@ -271,37 +271,46 @@ private struct TrackPickerRow: View {
     }
 }
 
-/// A click/drag seek bar. Mousedown seeks immediately (a click responds at once); while
-/// dragging, the knob follows the pointer locally (a periodic AVPlayer update must not yank it
-/// away) and seeks are throttled for a live preview; release lands the exact end point, but
-/// only when it differs from the last seek already sent — so a plain click doesn't seek twice.
-/// The bar's displayed fraction is the player's when idle, the pointer's while dragging. The
-/// track is inset by the knob radius so the knob stays within the bar's bounds at 0 % / 100 %.
+/// The button can be down during a precise seek (the initial click).
+/// Releasing on an already requested position only needs to free the audio.
+struct MovieScrub {
+    enum Step: Equatable {
+        case press(Double), preview(Double), land(Double), release
+    }
+
+    private var last: (fraction: Double, time: TimeInterval)?
+    var active: Bool { last != nil }
+
+    mutating func change(to fraction: Double, at time: TimeInterval) -> Step? {
+        let first = !active
+        if let last, time - last.time < 0.06 { return nil }
+        last = (fraction, time)
+        return first ? .press(fraction) : .preview(fraction)
+    }
+
+    mutating func end(at fraction: Double) -> Step {
+        defer { last = nil }
+        return fraction == last?.fraction ? .release : .land(fraction)
+    }
+}
+
+/// The knob follows the pointer independently of the player's clock.
 struct VideoScrubber: View {
     let model: CoreModel
 
     @State private var hoverFraction: Double?
-    @State private var dragging = false
+    @State private var scrub = MovieScrub()
     @State private var dragFraction = 0.0
-    @State private var lastSeek = Date.distantPast
-    /// The fraction of the most recent seek we actually sent, so the release can skip a
-    /// redundant identical seek — a plain click already seeked on mousedown, and firing the
-    /// same seek again on mouseup was a visible quirk (owner, 2026-07-15). `nil` between
-    /// gestures.
-    @State private var lastSeekedFraction: Double?
 
     private let trackHeight: CGFloat = 4
     private let knobRadius: CGFloat = 7
-    /// At most ~16 live seeks/s while scrubbing (AVPlayer also coalesces). The release sends a
-    /// final seek only when the release point differs from the last one already sent.
-    private let seekInterval: TimeInterval = 0.06
 
     var body: some View {
         GeometryReader { geo in
             let width = max(1, geo.size.width)
             // The knob center travels [knobRadius, width − knobRadius], so it never overhangs.
             let usable = max(1, width - knobRadius * 2)
-            let fraction = dragging ? dragFraction : model.videoFraction
+            let fraction = scrub.active ? dragFraction : model.videoFraction
             let knobX = knobRadius + usable * CGFloat(fraction)
 
             ZStack(alignment: .leading) {
@@ -320,7 +329,7 @@ struct VideoScrubber: View {
                         .offset(x: knobRadius)
                 }
                 Circle()
-                    .fill(dragging ? Color.accentColor : Color.primary)
+                    .fill(scrub.active ? Color.accentColor : Color.primary)
                     .frame(width: knobRadius * 2, height: knobRadius * 2)
                     .offset(x: knobX - knobRadius)
             }
@@ -334,33 +343,15 @@ struct VideoScrubber: View {
                     .onChanged { value in
                         let f = clamp((value.location.x - knobRadius) / usable)
                         dragFraction = f
-                        if !dragging {
-                            // Mousedown: seek immediately so a click responds instantly.
-                            dragging = true
-                            model.scrubbingChanged(true) // pin the controls up
-                            lastSeek = Date()
-                            lastSeekedFraction = f
-                            model.seekVideoFraction(f)
-                        } else {
-                            // Dragging: throttled live preview of where you're scrubbing to.
-                            let now = Date()
-                            if now.timeIntervalSince(lastSeek) >= seekInterval {
-                                lastSeek = now
-                                lastSeekedFraction = f
-                                model.seekVideoFraction(f, dragging: true)
-                            }
+                        if !scrub.active { model.scrubbingChanged(true) }
+                        if let step = scrub.change(to: f, at: CACurrentMediaTime()) {
+                            model.scrubVideo(step)
                         }
                     }
                     .onEnded { value in
                         let f = clamp((value.location.x - knobRadius) / usable)
-                        dragging = false
-                        model.scrubbingChanged(false) // let the reveal fade on its normal timer
-                        // Land the exact release point — but skip it when we already seeked
-                        // there (a plain click, or a drag whose last preview is the release
-                        // point), so mouseup doesn't fire a second identical seek.
-                        let alreadyThere = lastSeekedFraction.map { abs(f - $0) <= 1e-4 } ?? false
-                        if !alreadyThere { model.seekVideoFraction(f) }
-                        lastSeekedFraction = nil
+                        model.scrubVideo(scrub.end(at: f))
+                        model.scrubbingChanged(false)
                     }
             )
             .onContinuousHover { phase in
@@ -378,7 +369,7 @@ struct VideoScrubber: View {
             // while the pointer moves and the chapter title changes width.
             .frame(width: width, alignment: .leading)
             .overlay(alignment: .bottom) {
-                if let f = dragging ? dragFraction : hoverFraction, model.chapterDuration > 0,
+                if let f = scrub.active ? dragFraction : hoverFraction, model.chapterDuration > 0,
                    !model.chapters.isEmpty {
                     let seconds = f * model.chapterDuration
                     VStack(spacing: 1) {

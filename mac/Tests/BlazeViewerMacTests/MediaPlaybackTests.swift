@@ -3,6 +3,20 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class MediaPlaybackTests: XCTestCase {
+    func testScrubSeparatesHeldPressFromPreviewAndAlwaysReleases() {
+        var scrub = MovieScrub()
+        XCTAssertEqual(scrub.change(to: 0.2, at: 2), .press(0.2))
+        XCTAssertNil(scrub.change(to: 0.3, at: 2.02))
+        XCTAssertEqual(scrub.change(to: 0.5, at: 2.07), .preview(0.5))
+        XCTAssertEqual(scrub.end(at: 0.5), .release)
+        XCTAssertEqual(scrub.change(to: 0.8, at: 2.08), .press(0.8))
+        XCTAssertEqual(scrub.end(at: 0.8), .release)
+        XCTAssertEqual(scrub.change(to: 0.1, at: 3), .press(0.1))
+        XCTAssertNil(scrub.change(to: 0.10005, at: 3.02))
+        // Even 0.00005 can be several frames in a feature-length movie.
+        XCTAssertEqual(scrub.end(at: 0.10005), .land(0.10005))
+    }
+
     func testEndWaitsForTheLastPresentationTimeEvenInDecodeOrder() {
         var tail = VideoPresentationEnd()
         tail.enqueue(pts: 23.96, duration: 0.04)

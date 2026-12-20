@@ -241,34 +241,7 @@ impl VideoDemuxer {
         let base = facts.start_time.unwrap_or(0);
         let target_units = base.saturating_add(facts.duration_to_pts(target));
         let index = facts.index as i32;
-        self.input.set_op_deadline(Some(READ_DEADLINE));
-        let rc = unsafe {
-            ff::ffi::avformat_seek_file(
-                self.input.ctx().as_mut_ptr(),
-                index,
-                i64::MIN,
-                target_units,
-                target_units,
-                0,
-            )
-        };
-        let rc = if rc < 0 {
-            // Nothing at/before target (a start-offset edge): allow landing past
-            // it — the presenter reveals on the first frame decoded from there.
-            unsafe {
-                ff::ffi::avformat_seek_file(
-                    self.input.ctx().as_mut_ptr(),
-                    index,
-                    i64::MIN,
-                    target_units,
-                    i64::MAX,
-                    0,
-                )
-            }
-        } else {
-            rc
-        };
-        self.input.set_op_deadline(None);
+        let rc = self.input.seek_playback(index, target_units, READ_DEADLINE);
         if rc < 0 {
             return Err(format!("demux seek failed: {}", ff::Error::from(rc)));
         }

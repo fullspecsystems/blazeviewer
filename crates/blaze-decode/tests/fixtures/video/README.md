@@ -2,10 +2,16 @@
 
 Tiny committed clips for the poster/metadata probes (`mf_poster.rs` tests) and the
 FFmpeg producer/poster (`ffmpeg/` tests, `--features ffvideo`). All lavfi-generated
-(no provenance/licensing exposure). The **Windows (MF) tests use H.264 only** — in
-the box on every supported Windows; codec-extension formats (HEVC/AV1) are exercised
-by the opt-in corpus there. The **FFmpeg tests also use the VP8/VP9/MKV fixtures
+(no provenance/licensing exposure). Windows tests that depend on an optional decoder
+need a machine with that codec. The **FFmpeg tests also use the VP8/VP9/MKV fixtures
 below** — those decoders are built into every FFmpeg, so committing them is safe.
+
+## disc-still.m2ts (#198)
+
+Run `python3 generate-disc-still.py` to generate one 1080p MPEG-2 picture
+with a single clock-only packet. Smaller files did not reproduce Media
+Foundation's empty read. The packet test runs without a video decoder.
+The poster test skips the specific missing-codec error on Windows.
 
 ## seek-gop.m2ts (#195)
 

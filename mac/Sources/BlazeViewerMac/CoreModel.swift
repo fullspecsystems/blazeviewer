@@ -3836,12 +3836,22 @@ final class CoreModel {
         if playing != videoPlaying { videoPlaying = playing }
     }
 
-    /// The info-line scrubber was dragged/clicked to `fraction` of the duration. A native
-    /// video seeks its player directly (it owns the clock); a session-backed video routes
-    /// through the core's fractional seek (task #84 §8 — the same `video_seek_fraction`
-    /// the winit shell's playback bar uses). The play/pause button routes through the
-    /// core action so it matches `P`.
-    func seekVideoFraction(_ fraction: Double, dragging: Bool = false) {
+    func scrubVideo(_ step: MovieScrub.Step) {
+        switch step {
+        case .press(let fraction): seekVideoFraction(fraction, held: true)
+        case .preview(let fraction): seekVideoFraction(fraction, preview: true, held: true)
+        case .land(let fraction): seekVideoFraction(fraction)
+        case .release:
+            // Native players already have their final seek. The session
+            // also needs mouse-up to resume audio without a second seek.
+            if sessionVideoActive {
+                core.end_video_scrub()
+                kick()
+            }
+        }
+    }
+
+    func seekVideoFraction(_ fraction: Double, preview: Bool = false, held: Bool = false) {
         if let nv = nativeVideo {
             nv.seek(toFraction: fraction)  // AVPlayer owns its clock; no pin (plan §H3)
         } else if let sbv = sampleBufferVideo {
@@ -3851,7 +3861,7 @@ final class CoreModel {
             videoFraction = fraction
             sbv.seek(toFraction: fraction)
         } else if sessionVideoActive {
-            core.video_seek_fraction(Float(fraction), dragging)
+            core.video_scrub_fraction(Float(fraction), preview, held)
             kick()
             drainEffects()
         }
