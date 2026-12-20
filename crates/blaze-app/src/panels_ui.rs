@@ -3110,6 +3110,7 @@ fn inspector_panel(
 /// The Export panel's fixed width (SwiftUI `ExportPanelView.width` is 300; egui's combos and
 /// stepped slider want a little more room).
 const EXPORT_WIDTH: f32 = 320.0;
+const EXPORT_FOOTER_H: f32 = 56.0;
 /// Its label column (SwiftUI `labelWidth`).
 const EXPORT_LABEL_W: f32 = 96.0;
 
@@ -3158,7 +3159,9 @@ fn export_panel(
                 actions.push(PanelAction::ExportClose);
             }
             groove(ui, p);
-            scroll_body(ui, "export", max_h - HEADER_H, |ui| {
+            // Leave room for the fixed action row and both grooves.
+            let body_h = max_h - HEADER_H - EXPORT_FOOTER_H - 2.;
+            scroll_body(ui, "export", body_h, |ui| {
                 egui::Frame::none()
                     .inner_margin(egui::Margin::symmetric(16.0, 14.0))
                     .show(ui, |ui| {
@@ -3167,6 +3170,8 @@ fn export_panel(
                         export_body(ui, p, ex, actions);
                     });
             });
+            groove(ui, p);
+            export_footer(ui, p, ex, actions);
         },
     );
 }
@@ -3370,23 +3375,6 @@ fn export_body(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut V
                 });
             }
         }
-        // The live preview (rung 3): the exact file size once it's made, as a share of the
-        // original's when that's known ("125 KB (42%)"), and which side of the flick is on
-        // screen (`Y` flicks; a hold peeks).
-        let size = ex.preview.size_text();
-        // One fixed CONTROL_H line, centred on the row's label like the controls above it.
-        // Always present, blank while there's nothing to say (browsing, turning a model), so the
-        // rows below never move. "Calculating…" says a preview is being made; no spinner beside
-        // it (the Mac's sat off-centre and only repeated the word — owner, 2026-11-25).
-        export_row(ui, p, "File size", |ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), blaze_ui::CONTROL_H),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.label(RichText::new(size).color(p.text));
-                },
-            );
-        });
         export_row(ui, p, "Preview", |ui| {
             ui.add_enabled_ui(ex.preview.can_flick(), |ui| {
                 let mut side = ex.preview.side;
@@ -3427,17 +3415,49 @@ fn export_body(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut V
     for note in &ex.notes {
         ui.label(RichText::new(note).size(12.0).color(panel_secondary(p)));
     }
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let r = ui
-            .add_enabled_ui(ex.can_export, |ui| {
-                blaze_ui::primary_button(ui, p, "Export…")
-            })
-            .inner
-            .on_hover_text("Export with these settings (Ctrl+Enter)");
-        if r.clicked() {
-            actions.push(PanelAction::ExportCommit);
-        }
-    });
+}
+
+/// Keep the live estimate and the action together while options scroll.
+/// Allocate exactly one row so enabling more metadata never pushes it down.
+fn export_footer(ui: &mut egui::Ui, p: &Palette, ex: &ExportPanel, actions: &mut Vec<PanelAction>) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(EXPORT_WIDTH, EXPORT_FOOTER_H),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            blaze_ui::apply_to_ui(ui, p.dark);
+            ui.spacing_mut().item_spacing.x = 0.;
+            ui.add_space(16.);
+            let r = ui
+                .add_enabled_ui(ex.can_export, |ui| {
+                    blaze_ui::primary_button(ui, p, "Export…")
+                })
+                .inner
+                .on_hover_text("Export with these settings (Ctrl+Enter)");
+            if r.clicked() {
+                actions.push(PanelAction::ExportCommit);
+            }
+            ui.add_space(10.);
+            let text_w = ui.available_width() - 16.;
+            let size = ex.preview.size_text();
+            ui.allocate_ui_with_layout(
+                egui::vec2(text_w, blaze_ui::CONTROL_H),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.;
+                    ui.spacing_mut().interact_size.y = 0.;
+                    ui.label(
+                        RichText::new("File size")
+                            .size(12.)
+                            .color(panel_secondary(p)),
+                    );
+                    ui.add(
+                        egui::Label::new(RichText::new(&size).size(13.5).color(p.text)).truncate(),
+                    )
+                    .on_hover_text(size);
+                },
+            );
+        },
+    );
 }
 
 /// A labelled row: the label in a fixed leading column, the control beside it.
@@ -4739,8 +4759,7 @@ pub fn thumbs_panel(
 
 /// The Thumbnails path bar (task #185) under the tab header: where the current photo is, from
 /// its drive or share down, each folder above it a click away (`blaze_ui::breadcrumb`; the steps
-/// and which may open come from `AppCore::breadcrumb_crumbs`). Absent on an archive or empty
-/// deck. Returns the height it took, its divider included.
+/// and which may open come from `AppCore::breadcrumb_crumbs`). Absent on an empty deck. Returns the height it took, its divider included.
 fn path_bar(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -4774,7 +4793,7 @@ fn path_bar(
     let Some(last) = crumbs.last() else {
         return 0.0;
     };
-    let document = last.kind == CrumbKind::Document;
+    let keep_parent = matches!(last.kind, CrumbKind::Document | CrumbKind::Archive);
     let steps: Vec<blaze_ui::breadcrumb::Step> = crumbs
         .iter()
         .enumerate()
@@ -4796,7 +4815,7 @@ fn path_bar(
         egui::Sense::hover(),
     );
     let inner = rect.shrink2(egui::vec2(STRIP_PAD, 0.0));
-    if let Some(i) = blaze_ui::breadcrumb::breadcrumb(ui, p, inner, &steps, document) {
+    if let Some(i) = blaze_ui::breadcrumb::breadcrumb(ui, p, inner, &steps, keep_parent) {
         actions.push(PanelAction::OpenBreadcrumb(crumbs[i].path.clone()));
     }
     groove(ui, p);
@@ -5069,6 +5088,113 @@ fn thumb_is_failed(core: &AppCore, i: usize) -> bool {
 mod tests {
     use super::*;
     use blaze_app_core::settings::InfoLineAlign;
+
+    #[test]
+    fn export_footer_stays_visible_and_clickable_in_a_short_window() {
+        use blaze_app_core::export_panel::{ExportSettings, PanelSource};
+        for scale in [1., 1.25, 2., 2.5] {
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            blaze_ui::apply_style(&ctx, true);
+            ctx.set_pixels_per_point(scale);
+            let mut ex = ExportPanel::build(
+                ExportSettings {
+                    strip_metadata: false,
+                    ..Default::default()
+                },
+                Some(PanelSource {
+                    name: "Summer.jpg".into(),
+                    frame: None,
+                    dims: Some((2880, 2600)),
+                    blocked: None,
+                }),
+            );
+            ex.preview.status =
+                blaze_app_core::export_preview::PreviewStatus::Ready { bytes: 125_000 };
+            let size = ex.preview.size_text();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 360.));
+            let mut actions = vec![];
+            let mut draw = |screen, events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        export_panel(ctx, &Palette::new(true), 255, 44., 40., &ex, &mut actions);
+                    },
+                )
+            };
+            let large = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600., 1000.));
+            let label = |painted: &egui::FullOutput, text: &str| {
+                painted
+                    .shapes
+                    .iter()
+                    .find_map(|s| {
+                        if let egui::Shape::Text(t) = &s.shape {
+                            let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                            if t.galley.text() == text && s.clip_rect.contains_rect(rect) {
+                                return Some(rect);
+                            }
+                        }
+                        None
+                    })
+                    .unwrap_or_else(|| panic!("{text} clipped at {scale}x"))
+            };
+            // Resize a populated panel down to the small window. The
+            // first paint after shrinking should already have a footer.
+            for _ in 0..3 {
+                let _ = draw(large, vec![]);
+            }
+            let painted = draw(screen, vec![]);
+            assert_eq!(painted.pixels_per_point, scale);
+            assert!(label(&painted, "Export…").bottom() < screen.height() - 40.);
+            // egui settles the window's anchor using the previous frame's size.
+            let painted = draw(screen, vec![]);
+            let button = label(&painted, "Export…");
+            assert!(button.bottom() < screen.height() - 40.);
+            assert!(label(&painted, &size).right() < button.left());
+            // Scroll past the expanded metadata options to the final row.
+            let pointer = button.center() - egui::vec2(0., 100.);
+            for _ in 0..4 {
+                let _ = draw(
+                    screen,
+                    vec![
+                        egui::Event::PointerMoved(pointer),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0., -500.),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            let scrolled = draw(screen, vec![]);
+            assert!(label(&scrolled, "Preview").bottom() < button.top());
+            assert_eq!(label(&scrolled, "Export…"), button);
+            assert_eq!(label(&scrolled, &size), label(&painted, &size));
+            let pos = button.center();
+            for pressed in [true, false] {
+                let _ = draw(
+                    screen,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert!(
+                matches!(actions.as_slice(), [PanelAction::ExportCommit]),
+                "click at {scale}x"
+            );
+        }
+    }
 
     fn info(main: &str, align: InfoLineAlign) -> InfoLine {
         InfoLine {

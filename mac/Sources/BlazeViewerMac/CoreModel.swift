@@ -292,6 +292,7 @@ final class CoreModel {
     /// Folder ancestry ends with the document itself while browsing PDF pages.
     private(set) var breadcrumbIsDocument = false
     private(set) var breadcrumbPath = ""
+    private(set) var breadcrumbArchive = ""
     /// Per-cell NSImage cache keyed by playlist index; entries carry the store
     /// generation they were built from (pull-once, plan §8). Bounded: pruned
     /// around the most recent pull; emptied when the tab closes.
@@ -1290,7 +1291,7 @@ final class CoreModel {
         kick()
     }
 
-    /// Open an ancestor from Thumbnails. The parent of a PDF reselects that file.
+    /// Open an ancestor from Thumbnails. The parent of a PDF or archive reselects that file.
     func openFolderPath(_ path: String) {
         core.open_tree_folder(path)
         kick()
@@ -1325,7 +1326,8 @@ final class CoreModel {
         thumbCurrent = Int(core.thumb_current())
         thumbDirty = core.thumb_dirty()
         breadcrumbPath = core.breadcrumb_path().toString()
-        breadcrumbIsDocument = !breadcrumbPath.isEmpty && !core.tree_uses_fs()
+        breadcrumbArchive = breadcrumbPath.isEmpty ? "" : core.breadcrumb_archive().toString()
+        breadcrumbIsDocument = !breadcrumbPath.isEmpty && core.pdf_page_count() > 0
         let item = Int(core.thumb_scroll_item())
         if item >= 0 {
             thumbScrollItem = item

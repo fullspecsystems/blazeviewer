@@ -948,7 +948,14 @@ impl AppCoreHandle {
         }
     }
 
-    /// Folder path, or a PDF with its containing folder still accessible.
+    fn breadcrumb_archive(&self) -> String {
+        self.core
+            .breadcrumb_archive()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Folder, archive or document path in Thumbnails.
     fn breadcrumb_path(&self) -> String {
         self.core
             .breadcrumb_path()
@@ -5714,9 +5721,10 @@ mod ffi {
         fn tree_row_has_target(&self, i: usize) -> bool;
         fn tree_current_path(&self) -> String;
         fn breadcrumb_path(&self) -> String;
+        fn breadcrumb_archive(&self) -> String;
         fn tree_activate(&mut self, i: usize);
         // Open a folder by absolute path — the Thumbnails breadcrumb (task #129). Same
-        // folder-open as the tree; async (queues a scan). No-op on a non-fs deck.
+        // folder-open as the tree for disk paths. Archive steps re-scope in memory.
         fn open_tree_folder(&mut self, path: &str);
         fn tree_toggle(&mut self, i: usize);
 

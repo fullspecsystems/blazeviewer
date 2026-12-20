@@ -72,21 +72,10 @@ impl AppCore {
         let Some(archive) = self.source.container() else {
             return;
         };
-        // Only the name's plain parts, appended as text: `join` would let a part such as
-        // `C:x` restart the path at a drive on Windows, and `../` would leave the archive.
-        let mut path = archive.as_os_str().to_owned();
-        let mut parts = 0;
-        for part in Path::new(self.source.name(item)).components() {
-            if let std::path::Component::Normal(part) = part {
-                path.push(std::path::MAIN_SEPARATOR_STR);
-                path.push(part);
-                parts += 1;
-            }
-        }
-        if parts == 0 {
+        let path = Self::archive_member_path(archive, self.source.name(item));
+        if path == archive {
             return;
         }
-        let path = PathBuf::from(path);
         self.archive_pdf = Some(crate::ArchivePdf {
             path: path.clone(),
             deck: Arc::clone(&self.source),
@@ -127,40 +116,6 @@ impl AppCore {
             Some((archive, _)) => Some(archive),
             None => self.source.container(),
         }
-    }
-
-    /// A Mac path bar crumb in the pages of a PDF from an archive. The archive and its folders
-    /// aren't on disk, so they go back to the archive deck at that folder, on the PDF. A folder
-    /// on disk above the archive opens, landing on the archive when it's shown there. `false`
-    /// when this isn't such a deck.
-    pub(super) fn open_archive_crumb(&mut self, crumb: &Path) -> bool {
-        let Some((archive, entry)) = self.archive_pdf_entry() else {
-            return false;
-        };
-        let (archive, entry) = (archive.to_path_buf(), entry.to_owned());
-        if let Ok(inner) = crumb.strip_prefix(&archive) {
-            let prefix: Vec<_> = inner
-                .components()
-                .filter_map(|c| match c {
-                    std::path::Component::Normal(part) => Some(part.to_string_lossy()),
-                    _ => None,
-                })
-                .collect();
-            let prefix = prefix.join("/");
-            self.return_to_archive();
-            if self
-                .archive_scope
-                .as_ref()
-                .is_some_and(|s| s.prefix != prefix)
-            {
-                self.rescope_archive_on(prefix, Some(&entry));
-            }
-        } else if archive.starts_with(crumb) {
-            let door =
-                (self.settings.show_archives && archive.parent() == Some(crumb)).then_some(archive);
-            self.open_dir_at(crumb.to_path_buf(), door);
-        }
-        true
     }
 
     /// Leave the pages of a PDF opened inside an archive: put the archive deck back as it was,
@@ -971,6 +926,12 @@ mod tests {
             assert!(matches!(open(c, &inside, None), ArchiveOutcome::Opened));
         };
         let on_pdf = |c: &AppCore| c.playlist.current().map(|i| c.source.name(i).to_owned());
+        show_entry(&mut c, "locked.pdf");
+        assert_eq!(c.breadcrumb_path(), Some(zip.clone()));
+        show_entry(&mut c, "docs/pages.pdf");
+        assert_eq!(c.breadcrumb_path(), Some(zip.join("docs")));
+        c.open_breadcrumb(zip.join("docs"));
+        assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "docs");
         enter(&mut c);
         c.open_breadcrumb(zip.join("docs"));
         assert_eq!(c.archive_scope.as_ref().unwrap().prefix, "docs");

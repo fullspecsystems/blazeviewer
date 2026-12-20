@@ -111,6 +111,7 @@ struct ExportPanelView: View {
     /// Choosing Custom puts the cursor in its number field once the row appears.
     @State private var focusSizeField = false
     private let width: CGFloat = 300
+    private let footerHeight: CGFloat = 54
     /// The label column: the longest label, "Compression", is 74 pt in the callout font.
     private let labelWidth: CGFloat = 78
 
@@ -140,15 +141,19 @@ struct ExportPanelView: View {
                             }
                         }
                     }
-                    exportButton
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: max(160, maxHeight - PanelMetrics.headerHeight - 2))
+            // Both dividers and the footer stay outside the scroll viewport.
+            .frame(maxHeight: max(0, maxHeight - PanelMetrics.headerHeight - 2 - footerHeight))
             .fixedSize(horizontal: false, vertical: true)
+            PanelDivider()
+            exportFooter
+                .padding(.horizontal, 16)
+                .frame(height: footerHeight)
         }
         .frame(width: width)
         .panelBackground(opacity: model.panelOpacity)
@@ -355,13 +360,6 @@ struct ExportPanelView: View {
                 }
                 .padding(.leading, 20)
             }
-            // Always present, blank while there's nothing to say (browsing, turning a model),
-            // so the rows below never move. "Calculating…" says a preview is being made; no
-            // spinner beside it (one sat off-centre and only repeated the word).
-            row("File size") {
-                Text(p.fileSize.isEmpty ? " " : p.fileSize)
-                    .font(.callout.monospacedDigit())
-            }
             row("Preview") {
                 Picker("Preview", selection: binding(\.previewSide, model.exportSetPreviewSide)) {
                     Text("Export").tag(0)
@@ -450,9 +448,20 @@ struct ExportPanelView: View {
     /// The Custom field's number as the core gives it ("" while the image's size is unknown).
     private var shownSize: String { p.customValue > 0 ? String(p.customValue) : "" }
 
-    private var exportButton: some View {
-        HStack {
-            Spacer()
+    private var exportFooter: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("File size")
+                    .font(.caption)
+                    .foregroundStyle(Color.panelSecondary)
+                Text(p.fileSize.isEmpty ? " " : p.fileSize)
+                    .font(.callout.monospacedDigit())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(p.fileSize)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
             Button {
                 model.commitExport()
             } label: {
@@ -460,6 +469,7 @@ struct ExportPanelView: View {
                     .frame(minWidth: 72)
             }
             .buttonStyle(.borderedProminent)
+            .fixedSize()
             .disabled(!p.canExport)
             .focused($focus, equals: .export)
             .help("Export with these settings (⌘↩)")

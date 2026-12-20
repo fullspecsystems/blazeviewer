@@ -138,7 +138,7 @@ struct ThumbnailsPanelView: View {
             PanelDivider()
 
             // The folder path bar (task #129): where the current photo lives + one-click up the
-            // tree. Only on an fs deck (empty path ⇒ hidden), so archives/empty decks are unchanged.
+            // tree. Works inside archives and PDFs too. An empty path hides the bar.
             if showBreadcrumb {
                 FolderBreadcrumbView(model: model, width: paneWidth)
                 PanelDivider()

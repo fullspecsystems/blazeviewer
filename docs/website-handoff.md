@@ -6,6 +6,20 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Archive navigation and Export (#212, #213)**
+
+- In `archives.md`, update **Go Back Out**. In Thumbnails (Shift+T),
+  click the folder before the archive name to return to disk with
+  the archive selected if archives are shown. Inner folders and the
+  archive name navigate within the open archive. The Folders pane
+  and Go → Parent Folder still work as before.
+- Recapture `features/archive.webp` on Mac and Windows with the path
+  bar visible. Try a nested member too. The folder before a long archive
+  name stays visible at the archive root.
+- Refresh Export screenshots on both platforms. The bottom row holds
+  **File size** and **Export…**. Try a short window and turn off
+  **Strip metadata** to show how the options scroll above it.
+
 **Unreleased · Rowan · Dolby Vision in video playback**
 
 - On Mac and Linux builds with FFmpeg video enabled, open a compatible

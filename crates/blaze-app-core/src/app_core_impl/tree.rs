@@ -332,24 +332,46 @@ impl AppCore {
         self.source.path(item)?.parent()
     }
 
-    /// End the thumbnail path bar at the PDF itself, leaving its parent clickable.
-    /// This is separate from the Folders pane, which retains its container up row.
+    /// An archive member is a display path only. Append plain components
+    /// as text so a rooted entry, `..` or a Windows drive cannot escape
+    /// the container. Never send this virtual path to the disk scanner.
+    pub(super) fn archive_member_path(archive: &Path, entry: &str) -> PathBuf {
+        let mut path = archive.as_os_str().to_owned();
+        for component in Path::new(entry).components() {
+            if let std::path::Component::Normal(part) = component {
+                path.push(std::path::MAIN_SEPARATOR_STR);
+                path.push(part);
+            }
+        }
+        path.into()
+    }
+
+    /// The archive step, including while viewing the pages of a member PDF.
+    pub fn breadcrumb_archive(&self) -> Option<&Path> {
+        if self.source.page(0).is_some() {
+            return self.archive_pdf_entry().map(|(archive, _)| archive);
+        }
+        self.source.container()
+    }
+
+    /// Follow the displayed entry even when the Folders pane is closed.
+    /// The separate folder tree retains its container row and its own scope.
     pub fn breadcrumb_path(&self) -> Option<PathBuf> {
         if !self.native_tree {
             return None;
         }
         if self.source.page(0).is_some() {
-            // For a PDF from an archive this runs through it: `…/set.zip/docs/report.pdf`.
             return self.source.container().map(Path::to_path_buf);
+        }
+        if let Some(archive) = self.source.container() {
+            let folder = crate::folder_tree::folder_of(self.source.name(self.displayed_item?));
+            return Some(Self::archive_member_path(archive, folder));
         }
         self.current_folder_abs()
     }
 
-    /// The Thumbnails path bar's steps (task #185, the Windows bar; the Mac derives its own in
-    /// `FolderBreadcrumbModel`): the ancestry of [`breadcrumb_path`](Self::breadcrumb_path), with
-    /// the document marked when a PDF's pages are showing and the archive marked when the PDF came
-    /// from one. Empty when there's no bar (an archive or empty deck). A click goes to
-    /// [`open_breadcrumb`](Self::open_breadcrumb).
+    /// The Thumbnails path bar, root first. The archive and document
+    /// are marked by their actual paths, never by a suffix guess.
     pub fn breadcrumb_crumbs(&self) -> Vec<crate::fs_tree::Crumb> {
         use crate::fs_tree::CrumbKind;
         let Some(path) = self.breadcrumb_path() else {
@@ -360,13 +382,51 @@ impl AppCore {
             if let Some(last) = steps.last_mut() {
                 last.kind = CrumbKind::Document;
             }
-            if let Some((archive, _)) = self.archive_pdf_entry() {
-                for step in steps.iter_mut().filter(|s| s.path == archive) {
-                    step.kind = CrumbKind::Archive;
-                }
+        }
+        if let Some(archive) = self.breadcrumb_archive() {
+            if let Some(step) = steps.iter_mut().find(|s| s.path == archive) {
+                step.kind = CrumbKind::Archive;
+                // Even a top-level archive is safe to open: no disk scan.
+                step.opens = path != archive;
             }
         }
         steps
+    }
+
+    /// Reuse the open archive for internal steps. When leaving a PDF,
+    /// keep it selected. A disk step can reselect the archive in its folder.
+    fn open_archive_crumb(&mut self, crumb: &Path) -> bool {
+        let Some(archive) = self.breadcrumb_archive() else {
+            return false;
+        };
+        if let Ok(inner) = crumb.strip_prefix(archive) {
+            let prefix = inner
+                .components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(part) => Some(part.to_string_lossy()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            if let Some((_, entry)) = self.archive_pdf_entry() {
+                let entry = entry.to_owned();
+                self.return_to_archive();
+                if self
+                    .archive_scope
+                    .as_ref()
+                    .is_some_and(|s| s.prefix != prefix)
+                {
+                    self.rescope_archive_on(prefix, Some(&entry));
+                }
+            } else {
+                self.rescope_archive(prefix);
+            }
+        } else if archive.starts_with(crumb) {
+            let door = (self.settings.show_archives && archive.parent() == Some(crumb))
+                .then(|| archive.to_owned());
+            self.open_dir_at(crumb.to_owned(), door);
+        }
+        true
     }
 
     pub fn open_breadcrumb(&mut self, path: PathBuf) {
@@ -374,7 +434,7 @@ impl AppCore {
             self.fs_tree_open(path);
             return;
         }
-        // The pages of a PDF from an archive: crumbs inside it go back to the archive deck.
+        // Handle the archive boundary before considering real disk folders.
         if self.open_archive_crumb(&path) {
             return;
         }
@@ -673,6 +733,78 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
     use crate::contract::CoreEvent;
+
+    /// All archive readers expose the same container + forward-slashed
+    /// entry interface. Crumbs must never try to read those paths on disk.
+    #[test]
+    fn archive_path_bar_tracks_entries_and_scopes_in_memory() {
+        use crate::fs_tree::CrumbKind::{Archive, Folder};
+        struct Entries(PathBuf);
+        impl ItemSource for Entries {
+            fn container(&self) -> Option<&Path> {
+                Some(&self.0)
+            }
+            fn len(&self) -> usize {
+                4
+            }
+            fn name(&self, i: usize) -> &str {
+                [
+                    "cover.jpg",
+                    "photos/day/a.jpg",
+                    "photos/c.jpg",
+                    "../outside/x.jpg",
+                ]
+                .get(i)
+                .copied()
+                .unwrap_or("")
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                Err(std::io::ErrorKind::NotFound.into())
+            }
+        }
+        for ext in [
+            "zip", "cbz", "7z", "rar", "tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst",
+        ] {
+            let mut core = test_core();
+            core.native_tree = true;
+            core.settings.show_archives = true;
+            let parent = std::env::temp_dir().join("Trip");
+            let archive = parent.join(format!("Summer.{ext}"));
+            let full: Arc<dyn ItemSource> = Arc::new(Entries(archive.clone()));
+            core.apply_archive(crate::scan::archive_resolved(&archive, Arc::clone(&full)));
+            core.displayed_item = Some(0);
+            assert!(!core.tree_is_fs());
+            let bar = core.breadcrumb_crumbs();
+            let last = bar.last().expect("archive root in path bar");
+            assert_eq!(
+                (&last.path, last.kind, last.opens),
+                (&archive, Archive, false)
+            );
+            core.displayed_item = Some(1);
+            let bar = core.breadcrumb_crumbs();
+            let steps = &bar[bar.len() - 3..];
+            assert_eq!(steps[0].kind, Archive);
+            assert!(steps[0].opens && steps[1].opens && !steps[2].opens);
+            assert_eq!(steps[1].kind, Folder);
+            assert_eq!(steps[1].path, archive.join("photos"));
+            assert_eq!(steps[2].path, archive.join("photos/day"));
+            assert_eq!(steps[2].kind, Folder);
+            core.displayed_item = Some(3);
+            assert_eq!(core.breadcrumb_path(), Some(archive.join("outside")));
+            core.displayed_item = Some(1);
+            core.open_breadcrumb(steps[1].path.clone());
+            assert_eq!(core.archive_scope.as_ref().unwrap().prefix, "photos");
+            assert_eq!(core.source.len(), 2);
+            core.displayed_item = Some(0);
+            assert_eq!(core.breadcrumb_path(), Some(archive.join("photos/day")));
+            core.open_breadcrumb(archive.clone());
+            assert!(Arc::ptr_eq(&core.source, &full));
+            core.displayed_item = Some(0);
+            core.effects.clear();
+            core.open_breadcrumb(parent.clone());
+            assert!(core.effects.iter().any(|e|matches!(e,contract::CoreEffect::BeginDirScan{cursor:blaze_core::open::Cursor::At(p),..} if p==&archive)));
+        }
+    }
 
     #[test]
     fn native_tree_visibility_and_safe_activate() {

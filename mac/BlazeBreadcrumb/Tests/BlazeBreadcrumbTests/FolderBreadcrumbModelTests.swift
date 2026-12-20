@@ -20,6 +20,15 @@ final class FolderBreadcrumbModelTests: XCTestCase {
         XCTAssertTrue("/Users/jd/Photos/2026".hasPrefix(crumbs[2].path)) // under /Users/jd
     }
 
+    func testVeryDeepMemberKeepsTheFullPathWithoutCopyingEveryPrefix() {
+        let path = "/Users/jd/Photos.zip" + String(repeating: "/folder", count: 400)
+        let crumbs = FolderBreadcrumbModel.crumbs(for: path)
+        XCTAssertEqual(crumbs.count, 64)
+        XCTAssertEqual(crumbs.first?.path, "/")
+        XCTAssertEqual(crumbs.last?.path, path)
+        XCTAssertEqual(crumbs.dropLast().last?.path, String(path.dropLast(7)))
+    }
+
     // The filesystem root is a single "/" crumb.
     func testRootPath() {
         XCTAssertEqual(FolderBreadcrumbModel.crumbs(for: "/"), [Crumb(name: "/", path: "/")])

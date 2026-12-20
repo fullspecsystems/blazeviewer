@@ -20,6 +20,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Added
 
+- The Thumbnails path bar now works inside archives. Click a folder
+  inside the archive to browse it, or click the containing folder to
+  return to the archive file on disk.
 - Choose a DVD or Blu-ray title from **Playback → Titles** or the list
   button beside the audio controls. Thumbnails show shorter labels and
   running times. At the end of an episode, click **Play Next Title** or
@@ -128,6 +131,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- The Export button and file size estimate stay visible while you
+  scroll through the options in a short window.
 - On Mac, Quick Look could time out on very small H.264 videos before
   showing a picture.
 - The loading indicator could keep spinning on widescreen DVDs and other

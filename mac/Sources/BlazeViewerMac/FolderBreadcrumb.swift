@@ -9,7 +9,7 @@
 // emulate, not the control to embed.
 //
 // The click routes through `CoreModel.openFolderPath` → the `open_tree_folder` FFI →
-// `AppCore::open_breadcrumb`. Clicking the PDF’s parent reselects the file.
+// `AppCore::open_breadcrumb`. Clicking the parent of an archive or PDF reselects the file.
 // Other folders open as they do in the tree. Broad ancestors (`/`, `/Volumes`, a volume/share
 // root) are shown as context but are NOT one-click scan targets (a whole-volume/SMB rescan is the
 // expensive case — see `isInteractive`).
@@ -62,7 +62,19 @@ struct FolderBreadcrumbView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(model.breadcrumbIsDocument
             ? "Document: \(crumbs.last?.name ?? "")"
-            : "Current folder: \(crumbs.last?.name ?? "")")
+            : model.breadcrumbPath == model.breadcrumbArchive
+                ? "Archive: \(crumbs.last?.name ?? "")"
+                : "Current folder: \(crumbs.last?.name ?? "")")
+    }
+
+    private func icon(_ crumb: Crumb, current: Bool = false) -> String {
+        if crumb.path == model.breadcrumbArchive { return "doc.zipper" }
+        if current && model.breadcrumbIsDocument { return "doc.fill" }
+        return current ? "folder.fill" : "folder"
+    }
+
+    private func canOpen(_ crumb: Crumb) -> Bool {
+        crumb.path == model.breadcrumbArchive || FolderBreadcrumbModel.isInteractive(crumb.path)
     }
 
     // The macOS path-bar separator: a light `›` chevron between crumbs.
@@ -77,7 +89,7 @@ struct FolderBreadcrumbView: View {
     // and light up when pressed; broad roots render as dim, inert context.
     @ViewBuilder
     private func crumbLabel(_ crumb: Crumb, isCurrent: Bool) -> some View {
-        let interactive = !isCurrent && FolderBreadcrumbModel.isInteractive(crumb.path)
+        let interactive = !isCurrent && canOpen(crumb)
         if interactive {
             Button(action: { model.openFolderPath(crumb.path) }) {
                 crumbContent(crumb, isCurrent: false)
@@ -95,7 +107,7 @@ struct FolderBreadcrumbView: View {
     // current folder) the folder tree uses (`FolderTreePanel.icon`), for internal consistency.
     private func crumbContent(_ crumb: Crumb, isCurrent: Bool) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: isCurrent ? (model.breadcrumbIsDocument ? "doc.fill" : "folder.fill") : "folder")
+            Image(systemName: icon(crumb, current: isCurrent))
                 .font(.system(size: 11))
                 .foregroundStyle(isCurrent ? Color.accentColor : Color.panelSecondary)
             Text(crumb.name)
@@ -105,7 +117,7 @@ struct FolderBreadcrumbView: View {
                 .truncationMode(.middle)
                 .foregroundStyle(isCurrent ? Color.primary : Color.panelSecondary)
         }
-        .fixedSize(horizontal: !model.breadcrumbIsDocument, vertical: true)
+        .fixedSize(horizontal: !model.breadcrumbIsDocument && model.breadcrumbArchive.isEmpty, vertical: true)
         .help(crumb.name)
     }
 
@@ -119,9 +131,9 @@ struct FolderBreadcrumbView: View {
                 Button {
                     model.openFolderPath(crumb.path)
                 } label: {
-                    Label(crumb.name, systemImage: "folder")
+                    Label(crumb.name, systemImage: icon(crumb))
                 }
-                .disabled(!FolderBreadcrumbModel.isInteractive(crumb.path))
+                .disabled(!canOpen(crumb))
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -147,8 +159,9 @@ struct FolderBreadcrumbView: View {
             let w = measure(crumb.name) + (visible.isEmpty ? 0 : sepWidth)
             let hiddenRemain = i // crumbs strictly before this one
             let reserve: CGFloat = hiddenRemain > 0 ? overflowWidth + sepWidth : 0
-            // Keep the return target visible even with a long PDF filename.
-            let keepParent = model.breadcrumbIsDocument && visible.count == 1
+            // Leave a way out beside even a long archive or PDF filename.
+            let keepParent = visible.count == 1
+                && (model.breadcrumbIsDocument || model.breadcrumbPath == model.breadcrumbArchive)
             if visible.isEmpty || keepParent || used + w + reserve <= available {
                 used += w
                 visible.insert(crumb, at: 0)

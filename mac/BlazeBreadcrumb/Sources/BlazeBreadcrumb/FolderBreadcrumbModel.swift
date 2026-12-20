@@ -25,8 +25,11 @@ public enum FolderBreadcrumbModel {
         guard path.hasPrefix("/") else { return [] }
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         var out: [Crumb] = [Crumb(name: "/", path: "/")]
-        var acc = ""
-        for part in parts {
+        // Archive entries can be much deeper than disk paths. Match the core's
+        // MAX_CRUMBS limit and only copy the prefixes that the bar will use.
+        let skipped = max(0, parts.count - 63)
+        var acc = skipped == 0 ? "" : "/" + parts.prefix(skipped).joined(separator: "/")
+        for part in parts.dropFirst(skipped) {
             acc += "/" + part
             out.append(Crumb(name: part, path: acc))
         }
