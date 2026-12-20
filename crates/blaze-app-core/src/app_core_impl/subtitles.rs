@@ -169,6 +169,13 @@ impl AppCore {
     }
 
     pub fn tick_subtitles(&mut self) {
+        // The time label moves immediately. Let the new track data load in
+        // parallel, but never draw its cue over the old frame or a preview.
+        let waiting = self
+            .displayed_video()
+            .and_then(ActiveVideoBackend::as_session)
+            .is_some_and(|v| v.session.awaiting_seek_frame());
+        self.subtitles.set_awaiting_picture(waiting);
         self.subtitles.poll(self.details_gen);
 
         // Every "nothing should be on screen" case leaves through HERE, and this exit

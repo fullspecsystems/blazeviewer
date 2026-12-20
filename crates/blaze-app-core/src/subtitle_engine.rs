@@ -109,6 +109,7 @@ pub struct SubtitleEngine {
     /// Bumped whenever the bitmap changes, so a shell can skip an unchanged transfer
     /// (the `thumb_gen` pattern). `0` = nothing to show.
     gen: u64,
+    awaiting_picture: bool,
     bitmap: Option<SubtitleBitmap>,
     rect: Option<Rect>,
     /// `PB_SUBTITLE_TRACE=1` — see [`Self::trace`].
@@ -191,21 +192,31 @@ impl SubtitleEngine {
         self.gen = 1;
     }
 
+    /// Keep the PGS reader, decoded bitmap and cue timeline warm while a
+    /// seek settles. Both shells interpret generation zero as no overlay.
+    pub(crate) fn set_awaiting_picture(&mut self, waiting: bool) {
+        self.awaiting_picture = waiting;
+    }
+
     /// The overlay to draw, or `None`. Physical pixels.
     pub fn bitmap(&self) -> Option<&SubtitleBitmap> {
-        self.bitmap.as_ref()
+        self.bitmap.as_ref().filter(|_| !self.awaiting_picture)
     }
 
     /// Where to draw it, in **logical points** — what a UI toolkit positions in. The
     /// bitmap stays physical, so drawing it into this rect is what makes it Retina-sharp
     /// rather than a scaled-up blur.
     pub fn rect(&self) -> Option<Rect> {
-        self.rect
+        self.rect.filter(|_| !self.awaiting_picture)
     }
 
     /// Changes whenever the bitmap does; `0` = nothing showing.
     pub fn gen(&self) -> u64 {
-        self.gen
+        if self.awaiting_picture {
+            0
+        } else {
+            self.gen
+        }
     }
 
     /// Is a worker still doing something? Keeps the tick alive so results land promptly.

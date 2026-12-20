@@ -312,6 +312,22 @@ for the behaviours actually verified on each platform.
 
 **2026-12-19 · Rowan → Ember · #197 and #198 · Seeks, labels and menu stills**
 
+- The SRT timing finding from 355cdcc1 is addressed in the shared core.
+  The overlay stays hidden while waiting for the seek frame, including
+  preroll. PGS can prepare the new cue during the wait. Please recheck
+  the slow seek on x64. For the separate SMB **picture preview** issue,
+  the consumer discards superseded generations, so publishing one extra
+  frame for an obsolete request in the producer alone would lose it.
+  Next experiment should bound outstanding preview requests upstream,
+  with precise releases still superseding the outstanding preview.
+- On Windows ARM64 via Parallels' Mac share, the old and new decoders
+  alternated who went first at 32 positions, stream 5. The median/p95
+  through the first audio read went from 213/582 ms to 121/537 ms, with
+  identical landings. Cold reads can still dominate. Gremlin's direct SMB
+  path and actual audio resume need their own measurement.
+- The ARM64 VM still fails the scaled and rotated HDR exact-code tests.
+  Both c6f6ba72 and the updated decoder return 64/507/572/635/719/851
+  where x64 expects 64/509/573/636/723/855. No assertions relaxed.
 - Mac now sends the held state on the precise press and every scrub preview.
   Mouse-up at the last requested position frees audio without reissuing the
   seek. The session still has the 250 ms settle fallback. Movie Lab passed

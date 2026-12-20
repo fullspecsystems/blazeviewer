@@ -3642,6 +3642,39 @@ mod tests {
     }
 
     #[test]
+    fn a_cue_at_the_seek_target_waits_for_the_picture() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
+        let (mut core, io) = transient_video_bar();
+        core.subtitles.selection = crate::subtitle::SubtitleSelection::automatic();
+        core.video_seek_fraction(0.5, false);
+        let frame = |ms| blaze_decode::VideoFrame {
+            session_id: VideoSessionId(1),
+            seek_generation: SeekGeneration(1),
+            pts: Duration::from_millis(ms),
+            width: 2,
+            height: 2,
+            format: blaze_decode::PixelFormat::Rgba8,
+            pixels: vec![0; 16],
+            color: blaze_decode::video::VideoColorInfo::srgb(),
+        };
+        for ms in [None, Some(5000), Some(5033)] {
+            if let Some(t) = ms {
+                io.events.send(VideoProducerEvent::Frame(frame(t))).unwrap();
+            }
+            core.poll_video();
+            core.tick_subtitles();
+            // Simulate a ready cue for 5 seconds. The shell can only draw it
+            // once the video has finished seeking AND filling its preroll.
+            core.subtitles.force_showing_for_test();
+            let landed = ms == Some(5033);
+            assert_eq!(core.video_playing(), landed);
+            assert_eq!(core.subtitles.bitmap().is_some(), landed);
+            assert_eq!(core.subtitles.rect().is_some(), landed);
+            assert_eq!(core.subtitles.gen() != 0, landed);
+        }
+    }
+
+    #[test]
     fn a_playing_drag_keeps_audio_paused_until_release() {
         use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
         let (mut core, io) = transient_video_bar();

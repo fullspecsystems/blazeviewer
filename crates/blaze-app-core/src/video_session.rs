@@ -636,6 +636,12 @@ impl VideoSession {
         self.desired_seek.unwrap_or_else(|| self.position(now))
     }
 
+    /// The target clock can lead the displayed picture through both the
+    /// seek and the short preroll before presentation.
+    pub(crate) fn awaiting_seek_frame(&self) -> bool {
+        self.desired_seek.is_some()
+    }
+
     /// One-frame step (task #79 follow-up: `,`/`.` on a video). The caller pauses
     /// a playing session first (stepping is scrubbing, not playback). Forward pops
     /// the next decoded frame off the queue and freezes the clock at its PTS —
