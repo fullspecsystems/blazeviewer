@@ -19,6 +19,7 @@ members = [
     "crates/blaze-jpegli",
     "crates/blaze-mesh",
     "crates/blaze-source",
+    "crates/blaze-dvd",
     "crates/blaze-render",
     "crates/blaze-ui",
     "crates/blaze-hud",
@@ -54,6 +55,7 @@ blaze-decode = { path = "crates/blaze-decode" }
 blaze-encode = { path = "crates/blaze-encode" }
 blaze-mesh = { path = "crates/blaze-mesh" }
 blaze-source = { path = "crates/blaze-source" }
+blaze-dvd = { path = "crates/blaze-dvd" }
 blaze-render = { path = "crates/blaze-render" }
 blaze-ui = { path = "crates/blaze-ui" }
 blaze-hud = { path = "crates/blaze-hud" }

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Phase 0 for the libheif HEIC decode backend (see .taskmaster/docs/heic-decode-plan.md).
-  Bootstraps vcpkg (if needed) and builds a decode-only, plugin-loader-free static
+  Bootstraps vcpkg (if needed) and builds a decode-only, plugin-loader-free
   libheif that `blaze-decode/build.rs` links when built with `--features libheif`.
 
 .DESCRIPTION
@@ -15,22 +15,20 @@
        in ffmpeg-windows.psd1 (task #141) and rebuilds it whenever the installed copy differs.
     2. Patches the libheif portfile to add -DENABLE_PLUGIN_LOADING=OFF. This kills
        the dynamic-plugin scanner (which on Windows spams ~one LoadLibraryA per HEVC
-       grid tile, ~98 per iPhone image, all failing) at the source. The statically
-       linked libde265 is unaffected — it registers via the static path, not the
-       scanner. Matches the "single self-contained binary, no loose DLLs" stance.
-    3. Installs libheif[core]:x64-windows-static-md — `core` drops the x265 *encoder*
+       grid tile, ~98 per iPhone image, all failing) at the source. The built-in libde265 backend still works.
+    3. Installs libheif[core]:x64-windows — `core` drops the x265 *encoder*
        default; libde265 (HEVC *decode*) is a hard dep so it's always present.
-       static-md = static libs + dynamic CRT, matching Rust MSVC's default CRT.
+       Includes the trimmed FFmpeg build for film audio and DVD folders.
 
   Prerequisite: MSVC C++ build tools (VS 2022 / Build Tools with the C++ workload).
 
   Architecture: -Triplet selects the vcpkg triplet, which must match the build target
   (blaze-decode/build.rs derives it from CARGO_CFG_TARGET_ARCH). Build each arch you ship on
-  its own native box: x64-windows-static-md (default) on x64, arm64-windows-static-md on ARM64.
+  its own native box: x64-windows (default) on x64, arm64-windows on ARM64.
 
 .EXAMPLE
   pwsh scripts/setup-libheif.ps1                                # x64 (default)
-  pwsh scripts/setup-libheif.ps1 -Triplet arm64-windows-static-md   # native ARM64
+  pwsh scripts/setup-libheif.ps1 -Triplet arm64-windows   # native ARM64
   # then:  cargo run -p blaze-app --release --features libheif -- "<folder>" -r
 #>
 [CmdletBinding()]
@@ -103,11 +101,9 @@ Write-Host "Installing libheif[core]:$Triplet ..." -ForegroundColor Cyan
 Write-Host "Installing dav1d:$Triplet ..." -ForegroundColor Cyan
 & "$VcpkgRoot\vcpkg.exe" install "dav1d:$Triplet" --disable-metrics
 
-# 5. FFmpeg — container reading ONLY (task #100). Media Foundation keeps every decode;
-# FFmpeg is here because MF's media sources cannot enumerate subtitle tracks at all (a
-# source's presentation descriptor reports 3 streams for a file holding 7). The port is
-# patched to a demux/metadata build: no video decoders, no encoders, no network. That is
-# the difference between +3.06 MB and +16.42 MB on the shipped exe (measured).
+# 5. Trim FFmpeg to container probes, audio, subtitles and DVD MPEG video.
+# Media Foundation still handles regular video playback.
+. "$PSScriptRoot\ffmpeg-dvd.ps1"
 $ffPortfile = "$VcpkgRoot\ports\ffmpeg\portfile.cmake"
 $ffManifest = "$VcpkgRoot\ports\ffmpeg\vcpkg.json"
 foreach ($f in $ffPortfile, $ffManifest) { if (-not (Test-Path $f)) { throw "ffmpeg port file not found at $f" } }
@@ -144,10 +140,8 @@ if ($ffSha.Groups[1].Value -ne $ffPin.Sha512) {
     $ffRebuild = $true
 }
 
-# 5b. Trim the build to demux/metadata.
-if ($ffContent -match 'PhotoBlaze task #100') {
-    Write-Host "ffmpeg portfile already patched (demux-only)." -ForegroundColor DarkGray
-} else {
+# 5b. Trim the build.
+if ($ffContent -notmatch 'PhotoBlaze task #100') {
     $ffAnchor = 'set(OPTIONS "--enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect")'
     if ($ffContent -notmatch [regex]::Escape($ffAnchor)) {
         throw "Could not find the base OPTIONS anchor in $ffPortfile; upstream layout changed. Re-derive the trim from task #100.5 and apply it to the configure OPTIONS manually."
@@ -167,7 +161,7 @@ if ($ffContent -match 'PhotoBlaze task #100') {
     # full FFmpeg). If #90 chooses to open sidecars via FFmpeg rather than parse them in Rust,
     # add `--enable-demuxer=srt,webvtt,ass` here and re-measure. See #100.8.
     $ffTrim = @'
-# --- PhotoBlaze task #100: demux/metadata-only FFmpeg -----------------------
+# --- PhotoBlaze task #100: trimmed FFmpeg -----------------------
 string(APPEND OPTIONS " --disable-everything --disable-network --disable-encoders"
        " --disable-muxers --disable-devices --disable-filters --disable-programs"
        " --disable-mediafoundation --disable-d3d11va --disable-d3d12va --disable-dxva2"
@@ -186,9 +180,19 @@ string(APPEND OPTIONS " --disable-everything --disable-network --disable-encoder
        " --enable-bsf=vp9_superframe,av1_frame_split,mpeg4_unpack_bframes,vp9_superframe_split")
 # ---------------------------------------------------------------------------
 '@
-    $ffPatched = $ffContent -replace [regex]::Escape($ffAnchor), "$ffAnchor`r`n$ffTrim"
+    $ffContent = $ffContent -replace [regex]::Escape($ffAnchor), "$ffAnchor`r`n$ffTrim"
+    $ffRebuild = $true
+}
+
+# Apply to both a fresh trim and a tree patched by an earlier Blaze.
+# The PS demuxer delegates stream identification to the elementary
+# mpegvideo demuxer. Without it a DVD can have audio but no usable video.
+$ffPatched = $ffContent.Replace('--enable-demuxer=matroska', '--enable-demuxer=mpegps,mpegvideo,matroska').
+    Replace('--enable-decoder=subrip', '--enable-decoder=mpeg1video,mpeg2video,subrip').
+    Replace('--enable-parser=h264', '--enable-parser=dvdsub,h264')
+if ($ffRebuild -or $ffPatched -ne $ffContent) {
     Set-Content -Path $ffPortfile -Value $ffPatched -NoNewline
-    Write-Host "Patched ffmpeg portfile: demux/metadata-only build" -ForegroundColor Green
+    Write-Host "Patched FFmpeg portfile for DVD playback." -ForegroundColor Green
     $ffRebuild = $true
 }
 
@@ -204,7 +208,10 @@ function Get-InstalledFfmpegVersion {
     return "unknown"
 }
 $ffInstalled = Get-InstalledFfmpegVersion
-if ($ffInstalled -and ($ffRebuild -or $ffInstalled -ne $ffPin.Version)) {
+$ffBin = "$VcpkgRoot\installed\$Triplet\bin"
+$checkDvd = $Triplet -match '-windows$'
+if ($ffInstalled -and ($ffRebuild -or $ffInstalled -ne $ffPin.Version -or
+    ($checkDvd -and -not (Test-BlazeDvdCodecs $ffBin)))) {
     Write-Host "Removing installed ffmpeg:$Triplet ($ffInstalled) so the pinned $($ffPin.Version) build replaces it ..." -ForegroundColor Cyan
     & "$VcpkgRoot\vcpkg.exe" remove "ffmpeg:$Triplet" --disable-metrics 2>$null
 }
@@ -220,6 +227,9 @@ $ffInstalled = Get-InstalledFfmpegVersion
 if ($ffInstalled -ne $ffPin.Version) {
     throw "ffmpeg:$Triplet installed as '$ffInstalled' but ffmpeg-windows.psd1 pins $($ffPin.Version). Run: $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet, then re-run this script."
 }
+if ($checkDvd -and -not (Test-BlazeDvdCodecs $ffBin)) {
+    throw "FFmpeg for $Triplet lacks the required DVD codecs. Check the portfile trim."
+}
 Write-Host "FFmpeg $ffInstalled installed for $Triplet." -ForegroundColor Green
 # A guard against the trim trap above. Size the DLL when there is one: on the DLL triplets we
 # ship, avcodec.lib is only an import library, so its size says nothing about the trim.
@@ -229,11 +239,11 @@ $avcodecDll = Get-ChildItem "$VcpkgRoot\installed\$Triplet\bin" -Filter "avcodec
 $avcodecFile, $limitMB, $expect = if ($avcodecDll) { $avcodecDll, 6, "~2 MB" } else { (Get-Item "$libdir\avcodec.lib"), 40, "~23 MB" }
 $avcodecMB = [math]::Round($avcodecFile.Length / 1MB, 1)
 if ($avcodecMB -gt $limitMB) {
-    Write-Host "WARNING: $($avcodecFile.Name) is $avcodecMB MB - expected $expect for the demux-only build." -ForegroundColor Yellow
+    Write-Host "WARNING: $($avcodecFile.Name) is $avcodecMB MB - expected $expect for the trimmed build." -ForegroundColor Yellow
     Write-Host "         The portfile patch likely did not take effect. Run:" -ForegroundColor Yellow
     Write-Host "         $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet   # then re-run this script" -ForegroundColor Yellow
 } else {
-    Write-Host "Trim check: $($avcodecFile.Name) is $avcodecMB MB (demux-only)." -ForegroundColor DarkGray
+    Write-Host "Trim check: $($avcodecFile.Name) is $avcodecMB MB (trimmed)." -ForegroundColor DarkGray
 }
 Write-Host "`nNative decode libs ready: $libdir\{heif,dav1d,avcodec,avformat}.lib" -ForegroundColor Green
 Write-Host "Set VCPKG_ROOT=$VcpkgRoot (or keep it at ~/vcpkg) and build with --features libheif,dav1d,ffprobe." -ForegroundColor Green

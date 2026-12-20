@@ -14,7 +14,7 @@ import SwiftUI
 ///
 /// - **Text size** and **Vertical** are % of the *viewport*, never points — a subtitle sized in
 ///   points reads differently on a 1× ultrawide and a 2× Studio.
-/// - **Picture size** scales a PGS image relative to its authored dimensions.
+/// - **Picture size** scales a bitmap subtitle relative to its authored dimensions.
 /// - **Outline**, **Blur**, and the shadow **offsets** are px on the `REFERENCE_FONT_PX`
 ///   scale: stored as a fraction of the real text size (so they hold their proportions as
 ///   you resize, instead of every size change demanding a re-tune of everything else) and
@@ -80,7 +80,7 @@ struct SubtitlesPane: View {
                 }
                 slider("Text size", pct($draft.sizePct), 1...maxSizePct, "%.1f%%")
                 slider("Picture size", pct($draft.pictureScale), minPicturePct...maxPicturePct, "%.0f%%", step: 1)
-                    .help("Scale Blu-ray (PGS) subtitles. 100% is the original size. Wide captions stop growing at the edges of the video.")
+                    .help("Scale Blu-ray and DVD picture subtitles. 100% is the original size. Wide captions stop growing at the edges of the video.")
                 // The MASTER opacity: the whole subtitle, faded as one object. Fading
                 // just the glyphs would make them translucent onto their own outline,
                 // which shows through and defeats the point (owner, 2026-07-15).

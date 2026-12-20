@@ -180,8 +180,23 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         }
     };
 
+    // A DVD title can start midway through a VOB and continue across
+    // several more. Never fall back to probing the first physical file.
     #[cfg(any(windows, target_os = "macos"))]
-    if let Some(path) = source.media_path(item) {
+    let dvd = source.feature(item).and_then(|t| t.dvd.as_ref());
+    #[cfg(any(
+        all(windows, feature = "ffprobe"),
+        all(target_os = "macos", feature = "ffvideo")
+    ))]
+    if let Some(title) = dvd {
+        let input = crate::video::VideoInput::Dvd(title.clone());
+        if let Ok(probe) = blaze_decode::ff_probe_video_details(&input, generation) {
+            fill_rows(&probe.video);
+            media = Some(probe.tracks);
+        }
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(path) = source.media_path(item).filter(|_| dvd.is_none()) {
         let native = || blaze_decode::probe_video_details(path, generation);
         #[cfg(all(target_os = "macos", feature = "ffvideo"))]
         let probe = {
@@ -415,6 +430,7 @@ mod dovi_row_tests {
 fn disc_audio_labels_use_stream_id_not_menu_position() {
     // The fixture's one audio stream has id 2, index 1, menu row 0 and language und.
     let movie = blaze_source::bluray::MainFeature {
+        dvd: None,
         parts: Vec::new(),
         artwork: Default::default(),
         title: None,

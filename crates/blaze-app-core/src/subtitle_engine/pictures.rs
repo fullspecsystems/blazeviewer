@@ -37,7 +37,7 @@ impl Reader {
         let _ = std::thread::Builder::new()
             .name("subtitle-pictures".into())
             .spawn(move || {
-                let result = blaze_decode::ff_stream_pgs(
+                let result = blaze_decode::ff_stream_pictures(
                     &input,
                     spec.stream,
                     ms,

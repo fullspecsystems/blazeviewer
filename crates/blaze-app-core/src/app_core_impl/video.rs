@@ -2587,7 +2587,7 @@ mod tests {
                 );
                 assert_eq!(name, "folder/clip.mp4");
             }
-            VideoInput::Path(_) | VideoInput::BluRay { .. } => {
+            VideoInput::Dvd(_) | VideoInput::Path(_) | VideoInput::BluRay { .. } => {
                 panic!("an archive entry must start audio from bytes, not a path")
             }
         }
@@ -3718,6 +3718,7 @@ mod tests {
         use blaze_source::bluray::{FeaturePart, MainFeature};
         let (mut core, io) = transient_video_bar();
         let movie = MainFeature {
+            dvd: None,
             title: None,
             path: "main.m2ts".into(),
             artwork: Default::default(),
@@ -3782,6 +3783,7 @@ mod tests {
     fn disc_progress_uses_the_playlist_across_a_rounding_boundary() {
         let (mut core, _io) = transient_video_bar();
         let movie = blaze_source::bluray::MainFeature {
+            dvd: None,
             parts: Vec::new(),
             artwork: Default::default(),
             title: None,

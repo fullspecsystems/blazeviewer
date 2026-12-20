@@ -889,6 +889,7 @@ dependencies = [
  "sevenz-rust2",
  "ssimulacra2",
  "tar",
+ "tempfile",
  "toml 0.8.2",
  "toml_edit 0.20.2",
  "trash",
@@ -924,6 +925,7 @@ version = "0.1.0"
 dependencies = [
  "acadrust",
  "blaze-color",
+ "blaze-dvd",
  "blaze-encode",
  "blaze-mesh",
  "bytemuck",
@@ -954,6 +956,14 @@ dependencies = [
  "zeroize",
  "zip 9.8.2",
  "zune-jpeg 0.4.21",
+]
+
+[[package]]
+name = "blaze-dvd"
+version = "0.1.0"
+dependencies = [
+ "oxideav-dvd",
+ "tempfile",
 ]
 
 [[package]]
@@ -1048,6 +1058,7 @@ name = "blaze-source"
 version = "0.1.0"
 dependencies = [
  "aes 0.9.1",
+ "blaze-dvd",
  "bzip2",
  "cbc",
  "compcol",
@@ -5050,6 +5061,12 @@ checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
 dependencies = [
  "ttf-parser 0.25.1",
 ]
+
+[[package]]
+name = "oxideav-dvd"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75c47ca339efcbcf6474872eb76cdf21f746fa45e7a3db72fd86994020b17807"
 
 [[package]]
 name = "pango"

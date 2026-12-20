@@ -72,8 +72,8 @@ pub enum TrackCapability {
     SupportedText,
     /// Markup/styled text (ASS/SSA). Renderable as text; styling is out of scope for #90.
     StyledText,
-    /// HDMV artwork on a demuxer that exposes PGS packets.
-    Pgs,
+    /// Authored bitmap artwork (PGS or DVD subpictures) with a working reader.
+    Picture,
     /// Unavailable bitmap subtitles (VobSub, DVB, or a native probe). Would need image compositing, not text
     /// shaping — listed in Details, never offered as a functional picker row.
     Bitmap,
@@ -83,7 +83,7 @@ pub enum TrackCapability {
 
 impl TrackCapability {
     pub fn is_renderable_subtitle(self) -> bool {
-        self.is_renderable_text() || self == Self::Pgs
+        self.is_renderable_text() || self == Self::Picture
     }
 
     /// Whether this track should go through the text rasterizer.
@@ -178,6 +178,8 @@ pub enum SidecarOrigin {
 pub enum TrackLocator {
     /// A real FFmpeg stream index.
     FfStream(usize),
+    /// DVD substream id. The first packet may appear long after the probe.
+    DvdSubpicture(u16),
     /// A Media Foundation stream ordinal.
     MfStream(u32),
     /// An `AVMediaSelectionOption`, as its `propertyList` serialized to a binary plist.

@@ -5627,7 +5627,7 @@ const IMAGE_FILTER_EXTS: &[&str] = &[
 /// images. Mirrors `blaze_app_core::video::VideoContainer`'s recognition list.
 const VIDEO_FILTER_EXTS: &[&str] = &[
     "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "mts", "m2ts",
-    "bdmv", "3gp", "3g2",
+    "bdmv", "ifo", "3gp", "3g2",
 ];
 
 /// On Windows, point the window's title-bar/taskbar icon at the multi-size icon

@@ -1,4 +1,4 @@
-//! A seekable PGS reader for players that don't expose their demuxed
+//! A seekable PGS and DVD subpicture reader for players that don't expose their demuxed
 //! packets (including the native players). Video timestamps bound lookahead
 //! even during long gaps in dialogue. The consumer provides backpressure.
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,9 +24,67 @@ fn relative_ms(pts: i64, clock: (i32, i32), origin: i64, video_clock: (i32, i32)
     ((seconds(pts, clock) - seconds(origin, video_clock)) * 1000.).round() as u64
 }
 
+/// Reassemble a DVD subtitle across MPEG private stream packets. The first
+/// two bytes give the entire unit length and bound the pending allocation.
+#[derive(Default)]
+struct Spu {
+    bytes: Vec<u8>,
+    anchor: u64,
+}
+
+impl Spu {
+    fn push(
+        &mut self,
+        title: &blaze_dvd::Title,
+        ms: u64,
+        data: &[u8],
+        timestamped: bool,
+        forced: bool,
+        mut emit: impl FnMut(Display),
+    ) {
+        if timestamped {
+            self.bytes.clear();
+        }
+        if self.bytes.is_empty() {
+            self.anchor = ms;
+        }
+        if data.len() > u16::MAX as usize - self.bytes.len() {
+            self.bytes.clear();
+            return;
+        }
+        self.bytes.extend_from_slice(data);
+        if self.bytes.len() < 2 {
+            return;
+        }
+        let size = usize::from(u16::from_be_bytes([self.bytes[0], self.bytes[1]]));
+        if self.bytes.len() < size {
+            return;
+        }
+        if let Some(c) = title.caption(&self.bytes[..size], forced) {
+            emit(Display {
+                at_ms: self.anchor.saturating_add(c.start_ms),
+                picture: Some(crate::pgs::Picture {
+                    canvas_w: title.canvas.0.into(),
+                    canvas_h: title.canvas.1.into(),
+                    x: c.x,
+                    y: c.y,
+                    w: c.width,
+                    h: c.height,
+                    rgba: c.rgba,
+                }),
+            });
+            emit(Display {
+                at_ms: self.anchor.saturating_add(c.stop_ms),
+                picture: None,
+            });
+        }
+        self.bytes.clear();
+    }
+}
+
 /// Demux only the selected picture stream and a video clock. The callback
 /// may block to bound lookahead, or return false to stop without draining.
-pub fn ff_stream_pgs(
+pub fn ff_stream_pictures(
     input: &VideoInput,
     stream: usize,
     start_ms: u64,
@@ -39,14 +97,29 @@ pub fn ff_stream_pgs(
     let mut opened = FfInput::open(input, Some(cancel))?;
     let ctx = opened.ctx();
     let facts = probe::video_facts(ctx)?;
-    let sub = ctx.stream(stream).ok_or("missing PGS stream")?;
-    if sub.parameters().id() != ff::codec::Id::HDMV_PGS_SUBTITLE {
-        return Err("expected PGS".into());
-    }
-    let sub_time = (sub.time_base().numerator(), sub.time_base().denominator());
     let base = facts.start_time.unwrap_or(0);
-
-    probe::keep_streams(ctx, &[facts.index, stream]);
+    let dvd = if let VideoInput::Dvd(title) = input {
+        if !title.subtitles.iter().any(|s| usize::from(s.id) == stream) {
+            return Err("missing DVD subpicture".into());
+        }
+        // A stream carrying only forced signs might first appear far beyond
+        // the probe window. MPEG-PS adds streams as it discovers packets.
+        let mut keep = vec![facts.index];
+        keep.extend(
+            ctx.streams()
+                .filter(|s| s.id() == stream as i32)
+                .map(|s| s.index()),
+        );
+        probe::keep_streams(ctx, &keep);
+        Some(title)
+    } else {
+        let sub = ctx.stream(stream).ok_or("missing PGS stream")?;
+        if sub.parameters().id() != ff::codec::Id::HDMV_PGS_SUBTITLE {
+            return Err("expected PGS".into());
+        }
+        probe::keep_streams(ctx, &[facts.index, stream]);
+        None
+    };
     // Seek on the indexed video stream. A seek into an existing caption
     // needs its preceding composition, palette and objects, not just END.
     let from = start_ms.saturating_sub(8_000);
@@ -65,10 +138,11 @@ pub fn ff_stream_pgs(
         };
         opened.set_op_deadline(None);
         if rc < 0 {
-            return Err(format!("PGS seek: {}", ff::Error::from(rc)));
+            return Err(format!("Subtitle seek: {}", ff::Error::from(rc)));
         }
     }
     let mut decoder = Decoder::default();
+    let mut spu = Spu::default();
     let mut packet = ff::Packet::empty();
     let mut progress = 0u64;
     let mut pending = None;
@@ -82,11 +156,11 @@ pub fn ff_stream_pgs(
             Ok(()) => {}
             Err(ff::Error::Eof) => break,
             Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => continue,
-            Err(e) => return Err(format!("PGS read: {e}")),
+            Err(e) => return Err(format!("Subtitle read: {e}")),
         }
         bytes_since_progress = bytes_since_progress.saturating_add(packet.size());
         if bytes_since_progress > 64 * 1024 * 1024 {
-            return Err("PGS read without video timestamps".into());
+            return Err("Subtitle read without video timestamps".into());
         }
         if packet.stream() == facts.index {
             let Some(ts) = packet.dts().or_else(|| packet.pts()) else {
@@ -96,7 +170,7 @@ pub fn ff_stream_pgs(
             if progress == 0 && ms.saturating_add(15_000) < from {
                 // A broken index that reports a successful seek to the
                 // beginning must never trigger an unbounded catch-up read.
-                return Err("PGS seek landed outside recovery window".into());
+                return Err("Subtitle seek landed outside recovery window".into());
             }
             if ms >= progress.saturating_add(250) {
                 progress = ms;
@@ -110,13 +184,24 @@ pub fn ff_stream_pgs(
                     running = send(PictureEvent::Through(ms));
                 }
             }
-        } else if packet.stream() == stream {
+        } else {
+            let Some(sub) = opened.ctx().stream(packet.stream()) else {
+                continue;
+            };
+            if dvd.is_some() {
+                if sub.id() != stream as i32 {
+                    continue;
+                }
+            } else if packet.stream() != stream {
+                continue;
+            }
+            let sub_time = (sub.time_base().numerator(), sub.time_base().denominator());
             let ms = packet
                 .pts()
                 .or_else(|| packet.dts())
                 .map(|ts| relative_ms(ts, sub_time, base, facts.time_base))
                 .unwrap_or(progress);
-            decoder.push(ms, packet.data().unwrap_or_default(), forced_only, |d| {
+            let emit = |d: Display| {
                 if !running {
                     return;
                 }
@@ -129,7 +214,13 @@ pub fn ff_stream_pgs(
                     }
                     running = running && send(PictureEvent::Display(d));
                 }
-            });
+            };
+            let data = packet.data().unwrap_or_default();
+            if let Some(title) = dvd {
+                spu.push(title, ms, data, packet.pts().is_some(), forced_only, emit);
+            } else {
+                decoder.push(ms, data, forced_only, emit);
+            }
         }
     }
     if let Some(event) = pending {
@@ -160,7 +251,7 @@ mod tests {
             .join("tests/fixtures/video/multitrack.mkv");
         for forced in [false, true] {
             let mut out = Vec::new();
-            ff_stream_pgs(
+            ff_stream_pictures(
                 &VideoInput::Path(path.clone()),
                 5,
                 0,
@@ -197,7 +288,7 @@ mod tests {
         let t = std::env::var("BLAZE_PGS_TIME").unwrap().parse().unwrap();
         let start = std::time::Instant::now();
         let mut active = None;
-        ff_stream_pgs(
+        ff_stream_pictures(
             &input,
             stream,
             t,

@@ -27,6 +27,15 @@ pub fn catalog_from_input(
     generation: u64,
     disc: Option<&std::collections::BTreeMap<u16, String>>,
 ) -> MediaTrackCatalog {
+    catalog_with_dvd(ctx, generation, disc, None)
+}
+
+pub fn catalog_with_dvd(
+    ctx: &ff::format::context::Input,
+    generation: u64,
+    disc: Option<&std::collections::BTreeMap<u16, String>>,
+    dvd: Option<&blaze_dvd::Title>,
+) -> MediaTrackCatalog {
     let mut audio = Vec::new();
     let mut subtitles = Vec::new();
     let mut locators = Vec::new();
@@ -35,7 +44,7 @@ pub fn catalog_from_input(
         let par = stream.parameters();
         let kind = match par.medium() {
             ff::media::Type::Audio => TrackKind::Audio,
-            ff::media::Type::Subtitle => TrackKind::Subtitle,
+            ff::media::Type::Subtitle if dvd.is_none() => TrackKind::Subtitle,
             _ => continue,
         };
         // `local_id` is the real stream index: it is already unique within the container,
@@ -49,6 +58,33 @@ pub fn catalog_from_input(
         }
     }
 
+    // A DVD's IFO enumerates the logical tracks, including late dialogue.
+    // Pick the substream for the authored aspect ratio, never the duplicate
+    // letterbox or pan-and-scan versions exposed by a packet probe.
+    if let Some(title) = dvd {
+        for sub in &title.subtitles {
+            let local_id = u64::from(ctx.nb_streams()) + u64::from(sub.id);
+            locators.push((local_id, TrackLocator::DvdSubpicture(sub.id)));
+            subtitles.push(MediaTrack {
+                id: TrackId {
+                    catalog_generation: generation,
+                    local_id,
+                },
+                kind: TrackKind::Subtitle,
+                language: sub.language.clone(),
+                title: None,
+                codec_raw: "dvd_subtitle".into(),
+                codec: "VobSub".into(),
+                capability: TrackCapability::Picture,
+                flags: TrackFlags {
+                    forced: sub.forced,
+                    ..Default::default()
+                },
+                audio: None,
+                external: false,
+            });
+        }
+    }
     let mut catalog = MediaTrackCatalog::new(
         generation,
         MediaBackend::FFmpeg,
@@ -146,7 +182,7 @@ fn read_track(
         TrackKind::Subtitle => (
             tracks::subtitle_codec_display(&codec_raw),
             if cfg!(feature = "ffprobe") && codec_raw == "hdmv_pgs_subtitle" {
-                TrackCapability::Pgs
+                TrackCapability::Picture
             } else {
                 tracks::subtitle_capability(&codec_raw)
             },

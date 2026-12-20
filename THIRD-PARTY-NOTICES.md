@@ -39,8 +39,7 @@ its versions track that distro rather than the vcpkg pin.
 ## How the LGPL obligations are met
 
 Three of these libraries are LGPL (libheif + libde265 under LGPL-3.0, FFmpeg under LGPL-2.1).
-LGPL attaches to **distribution and linkage** — not to how much of the library is called, which
-matters because Windows uses FFmpeg only to read containers. Each obligation is met as follows.
+The Windows build uses FFmpeg for container reading, film audio, subtitles and DVD video.
 
 **1. Relink — LGPL-3.0 §4(d)(1) / LGPL-2.1 §6(b).** Every LGPL library is linked **dynamically
 against a shared library the user can replace**. Dropping in a modified, ABI-compatible build
@@ -362,6 +361,11 @@ license (see CLAUDE.md). The SVG sources are not redistributed; rendered icons i
 binary are permitted app usage under that license.
 
 ## Rust crate dependencies
+
+Blaze uses [oxideav-dvd 0.0.6](https://crates.io/crates/oxideav-dvd/0.0.6)
+for DVD title indexes and picture subtitles, with default features disabled.
+Copyright © 2026 Karpelès Lab Inc. The MIT license and copyright notice
+are included in `licenses/oxideav-dvd-MIT.txt`.
 
 The Rust dependency graph is predominantly MIT OR Apache-2.0 (permissive; no text-in-binary
 requirement beyond attribution norms). A complete generated inventory (`cargo about` /

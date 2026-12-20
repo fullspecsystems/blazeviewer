@@ -42,7 +42,7 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return 0;
         };
-        if self.source.feature(item).is_some() {
+        if self.source.feature(item).is_some_and(|t| t.is_main()) {
             5 // Play Main Feature
         } else if self.pdf_openable(item) {
             3
@@ -158,6 +158,7 @@ mod tests {
         let bd = disc.join("BDMV");
         let extra = bd.join("STREAM/00002.m2ts");
         let feature = Arc::new(blaze_source::bluray::MainFeature {
+            dvd: None,
             parts: Vec::new(),
             artwork: Default::default(),
             title: Some("A Movie".into()),
@@ -227,6 +228,7 @@ mod tests {
         let stream = root.join("BDMV/STREAM/00011.m2ts");
         let cover = root.join("cover.jpg");
         let feature = Arc::new(blaze_source::bluray::MainFeature {
+            dvd: None,
             parts: Vec::new(),
             artwork: Default::default(),
             title: None,

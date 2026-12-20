@@ -183,11 +183,13 @@ impl Cli {
         let mut all = self.paths.clone();
         all.extend(self.blaze_open.clone());
         // A launch from inside the disc can omit the parent folder, or
-        // even BDMV itself. Preserve that context without resolving links.
+        // even the disc directory itself. Preserve that context without resolving links.
         if let [path] = all.as_mut_slice() {
             if path.is_relative()
                 && path.file_name().is_some_and(|n| {
-                    n.eq_ignore_ascii_case("BDMV") || n.eq_ignore_ascii_case("index.bdmv")
+                    ["BDMV", "index.bdmv", "VIDEO_TS", "VIDEO_TS.IFO"]
+                        .iter()
+                        .any(|s| n.eq_ignore_ascii_case(s))
                 })
             {
                 if let Ok(absolute) = std::path::absolute(&*path) {
@@ -503,7 +505,14 @@ mod tests {
 
     #[test]
     fn relative_disc_opens_keep_the_parent_folder_for_titles_and_subtitles() {
-        for input in ["BDMV", "BDMV/index.bdmv", "index.bdmv"] {
+        for input in [
+            "BDMV",
+            "BDMV/index.bdmv",
+            "index.bdmv",
+            "VIDEO_TS",
+            "VIDEO_TS/VIDEO_TS.IFO",
+            "video_ts.ifo",
+        ] {
             assert_eq!(
                 parse(&[input]).launch_paths(),
                 vec![std::path::absolute(input).unwrap()]

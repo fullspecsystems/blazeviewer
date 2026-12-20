@@ -6,6 +6,7 @@ license.workspace = true
 description = "Photo source abstraction for Blaze Viewer: a uniform 'encoded bytes + identity for item i' over a filesystem listing, a ZIP archive, a 7-Zip archive, or a tar-family archive (tar / tar.gz / tar.bz2 / tar.zst / tar.xz). RAM-only, read-only on the view path (honors the no-trace privacy guarantee)."
 
 [dependencies]
+blaze-dvd.workspace = true
 roxmltree = "0.20"
 # ZIP archive reading. Lean, pure-Rust feature set: `deflate-flate2` (inflate via
 # flate2, whose default miniz_oxide backend the `flate2` line below selects — the

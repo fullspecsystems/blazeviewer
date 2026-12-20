@@ -80,9 +80,8 @@ livephoto = ["blaze-decode/livephoto"]
 # poster/probe paths for items the OS backends can't open. Off by default (links
 # native C, ADR-015). On macOS it (later) backs the dual-backend fallback (plan §8);
 # on Windows it's inert (Media Foundation covers tier 2).
-# FFmpeg container reading WITHOUT decoding (task #100) — the Windows track catalog.
-# MF keeps poster/playback; FFmpeg only reads the stream table, because MF's media
-# sources cannot see subtitle tracks at all. Implied by `ffvideo`.
+# The Windows build uses ffprobe for track enumeration, audio, subtitles
+# and DVD playback. Implied by ffvideo.
 ffprobe = ["blaze-decode/ffprobe"]
 ffvideo = ["blaze-decode/ffvideo", "ffprobe"]
 # Export's C/C++ codecs (task #89 rung 4): WebP (libwebp, built with cc), JPEG XL (libjxl,
@@ -96,6 +95,7 @@ export-codecs = ["blaze-encode/webp", "blaze-encode/jxl", "blaze-encode/jpegli"]
 avif-asm = ["blaze-encode/avif-asm"]
 
 [dev-dependencies]
+tempfile = "3"
 # Build an actual 7z for the thumbnail privacy regression test.
 sevenz-rust2 = "0.21.3"
 # Score exports against their source in `examples/codec_bench.rs` (rung 4's default qualities;

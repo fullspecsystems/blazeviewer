@@ -1,0 +1,12 @@
+[package]
+name = "blaze-dvd"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+oxideav-dvd = { version = "=0.0.6", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

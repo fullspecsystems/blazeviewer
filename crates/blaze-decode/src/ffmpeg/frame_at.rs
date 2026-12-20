@@ -171,7 +171,7 @@ fn frame_ref(src: &ff::frame::Video) -> Result<ff::frame::Video, String> {
     Ok(dst)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ffvideo"))]
 mod tests {
     use super::*;
 

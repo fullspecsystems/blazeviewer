@@ -57,6 +57,8 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 
 ## Provenance
 
+`oxideav-dvd-MIT.txt` is the unmodified `LICENSE` from the oxideav-dvd 0.0.6 crate.
+
 Copied verbatim from the pinned upstream sources — the same trees the shipped binaries are
 built from (the vcpkg commit recorded in `scripts/setup-libheif.ps1 -VcpkgRef`, the pinned
 FFmpeg tarball in `scripts/build-ffmpeg-macos.sh`, and for export's encoders the sources

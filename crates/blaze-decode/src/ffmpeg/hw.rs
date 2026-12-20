@@ -217,7 +217,7 @@ pub fn transfer_if_hw(frame: &ff::frame::Video) -> Result<Option<ff::frame::Vide
     Ok(Some(sw))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ffvideo"))]
 mod tests {
     use super::*;
 

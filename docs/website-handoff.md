@@ -6,6 +6,22 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · DVD-Video folders**
+
+- On macOS and Windows, open a folder containing `VIDEO_TS`, the directory
+  itself or its `VIDEO_TS.IFO` index. Linux needs a video-enabled build.
+  A clear main feature comes first. For similar-length titles, Blaze
+  keeps disc order. Use Space and Backspace to browse and P to play.
+- One title can span several VOB files. Chapters and audio use the movie
+  controls. DVD picture subtitles appear as **VobSub**. They share the
+  size and opacity controls with Blu-ray subtitles and move clear of
+  playback controls. Text styling applies to text subtitles. To add
+  `Movie.en.srt` to the main feature, put it beside `VIDEO_TS` in `Movie`.
+- Blaze tries backup index files and can still show complete titles on
+  a partial copy. Reopen after the missing files arrive. This covers
+  unencrypted, linear DVD titles. Leave out disc images, menus, menu
+  commands, multi-angle playback and titles requiring clock resets.
+
 **Unreleased · Rowan · Split Blu-ray movies**
 
 - The main feature can now span multiple complete clips in playlist order,

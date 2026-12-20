@@ -1,15 +1,9 @@
 //! The FFmpeg **read-only probes**: one open's stream facts, and the Inspector's
 //! richer facts-plus-track-catalog read.
 //!
-//! Split out of [`super::poster`] (task #100) so a build can have FFmpeg's *container
-//! reading* without its *decoding*. That is exactly what Windows wants: Media Foundation
-//! owns poster + playback (hardware decode, low latency), while FFmpeg is here only
-//! because MF's media sources do not model subtitle tracks at all — a source's
-//! presentation descriptor reports 3 streams for a file with 7. See the `ffprobe`
-//! feature.
-//!
-//! Nothing here decodes a frame, so it is safe against a demuxers-only FFmpeg build
-//! (`--disable-everything --enable-demuxer=…`), which `poster.rs` would not be.
+//! The track catalog can be read without a video decoder. The stream
+//! details probe opens the decoder for color metadata. On Windows, use
+//! this probe for DVDs only. Media Foundation inspects ordinary video.
 //!
 //! Read-only and RAM-only on every path: the no-trace guarantee (privacy task #2) holds.
 
@@ -53,11 +47,7 @@ pub fn ff_probe_tracks(
     // `FfInput::open` already ran avformat_find_stream_info, so the stream table is
     // parsed and the catalog is a pure read over it.
     let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
-    Ok(super::tracks::catalog_from_input(
-        opened.ctx(),
-        generation,
-        input.disc_stream_languages(),
-    ))
+    Ok(catalog(opened.ctx(), generation, input))
 }
 
 /// The **Details** probe (task #98): basic facts + the full track catalog, from one
@@ -95,8 +85,7 @@ fn details_of(
     let facts = video_facts(opened.ctx()).map_err(DecodeError::Corrupt)?;
     // One open serves both reads: the catalog walks the same already-parsed stream
     // table `video_facts` selected from.
-    let tracks =
-        super::tracks::catalog_from_input(opened.ctx(), generation, input.disc_stream_languages());
+    let tracks = catalog(opened.ctx(), generation, input);
     let video = stream_info(opened, &facts)?;
     Ok(VideoDetailsProbe { video, tracks })
 }
@@ -141,16 +130,8 @@ fn stream_info(
     })
 }
 
-/// A decoder *context* for the stream — built from the container's parameters, never
-/// opened against a frame. On a demuxers-only build this still yields the codec's
-/// declared color/format metadata, which is all [`stream_info`] reads.
-///
-/// **Not** `poster::decoder_for`, and the near-duplication is deliberate: that
-/// one attaches hardware decode (VideoToolbox / VAAPI) because it decodes real frames
-/// for the poster walk. This one must not. `super::hw` is `#[cfg(feature = "ffvideo")]`
-/// and this module compiles on a bare `ffprobe` build, so it cannot even name it — and a
-/// demuxers-only FFmpeg has no decoder to accelerate anyway. Merging the two would break
-/// the Windows build (task #100).
+/// Open the software decoder for color metadata. Unlike the poster
+/// walk this never needs hardware surfaces or a decoded frame.
 fn decoder_for(
     ctx: &mut ff::format::context::Input,
     index: usize,
@@ -164,11 +145,7 @@ fn decoder_for(
         .map_err(|e| DecodeError::Corrupt(format!("FFmpeg decoder: {e}")))
 }
 
-// `ffvideo`-gated like `demux`/`poster`/`video_producer`: every test here goes through
-// `ff_probe_video_details`, which needs a video *decoder*. The Windows build (`ffprobe`
-// only) is demuxers-only by design, so there it fails "Decoder not found" — correctly,
-// since Windows calls `ff_probe_tracks` instead. Ungated, this was red on every Windows
-// CI run from July to November 2026.
+// These tests require non-DVD video decoders absent from the Windows trim.
 #[cfg(all(test, feature = "ffvideo"))]
 mod tests {
     use super::*;
@@ -210,5 +187,17 @@ mod tests {
             let probe = ff_probe_video_details(&VideoInput::Path(path), 1).expect("probe");
             assert!(probe.video.dovi.is_none(), "{name} is not DoVi");
         }
+    }
+}
+
+fn catalog(
+    ctx: &ffmpeg_next::format::context::Input,
+    generation: u64,
+    input: &VideoInput,
+) -> crate::tracks::MediaTrackCatalog {
+    if let VideoInput::Dvd(t) = input {
+        super::tracks::catalog_with_dvd(ctx, generation, Some(&t.languages), Some(t))
+    } else {
+        super::tracks::catalog_from_input(ctx, generation, input.disc_stream_languages())
     }
 }

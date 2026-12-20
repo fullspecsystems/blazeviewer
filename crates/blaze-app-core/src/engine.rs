@@ -632,7 +632,15 @@ pub fn select_item(
 ) -> Result<blaze_decode::PosterSelection, DecodeError> {
     // Same fitted/thumbnail pair as a scored walk. A recut always comes
     // back here before the timestamp replay path, even after a resize.
-    if let Some(img) = disc_artwork(source, item, fit, cancel) {
+    let artwork = disc_artwork(source, item, fit, cancel);
+    #[cfg(all(windows, feature = "ffprobe"))]
+    let artwork = if let Some(title) = source.feature(item).and_then(|m| m.dvd.as_ref()) {
+        let input = blaze_decode::VideoInput::Dvd(title.clone());
+        Some(blaze_decode::ff_decode_video_poster(&input, fit, cancel)?)
+    } else {
+        artwork
+    };
+    if let Some(img) = artwork {
         return Ok(blaze_decode::PosterSelection {
             choice: blaze_decode::PosterChoice {
                 origin_hns: 0,
@@ -794,6 +802,15 @@ pub fn decode_item_cancellable(
             }
             if let Some(img) = disc_artwork(source, item, fit, cancel) {
                 return Ok(img);
+            }
+            #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+            if let Some(title) = source.feature(item).and_then(|movie| movie.dvd.as_ref()) {
+                let input = blaze_decode::VideoInput::Dvd(title.clone());
+                return match blaze_decode::ff_decode_video_poster(&input, fit, cancel) {
+                    Ok(img) => Ok(img),
+                    Err(e) if e.is_cancelled() => Err(e),
+                    Err(_) => Ok(video_placeholder(container)),
+                };
             }
             #[cfg(any(windows, target_os = "macos"))]
             if let Some(path) = source.media_path(item) {
@@ -1962,6 +1979,7 @@ mod tests {
     #[test]
     fn disc_poster_skips_a_long_black_intro() {
         let movie = blaze_source::bluray::MainFeature {
+            dvd: None,
             parts: Vec::new(),
             artwork: blaze_source::bluray::DiscArtwork {
                 jpegs: vec![vec![0xff, 0xd8, 0xff, 0xd9]],

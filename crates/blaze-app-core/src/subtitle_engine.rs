@@ -342,16 +342,20 @@ impl SubtitleEngine {
         };
         let key: TrackKey = (item, track.id.local_id);
         #[cfg(feature = "ffprobe")]
-        if track.capability == blaze_decode::tracks::TrackCapability::Pgs {
+        if track.capability == blaze_decode::tracks::TrackCapability::Picture {
             let forced_only = !self.selection.enabled && !track.flags.forced;
             let opacity = (self.style.opacity.clamp(0., 1.) * 255.).round() as u8;
-            let Some(TrackLocator::FfStream(stream)) = catalog.locator(track.id) else {
-                self.clear_item();
-                return;
+            let stream = match catalog.locator(track.id) {
+                Some(TrackLocator::FfStream(i)) => *i,
+                Some(TrackLocator::DvdSubpicture(id)) => usize::from(*id),
+                _ => {
+                    self.clear_item();
+                    return;
+                }
             };
             let spec = pictures::Spec {
                 deck_gen,
-                stream: *stream,
+                stream,
                 forced_only,
                 opacity,
             };
@@ -362,6 +366,9 @@ impl SubtitleEngine {
             }
             self.clear_item();
             let Some(input) = _media.cloned().or_else(|| {
+                if let Some(t) = source.feature(item).and_then(|m| m.dvd.as_ref()) {
+                    return Some(blaze_decode::video::VideoInput::Dvd(t.clone()));
+                }
                 source
                     .media_path(item)
                     .map(|p| blaze_decode::video::VideoInput::Path(p.to_owned()))

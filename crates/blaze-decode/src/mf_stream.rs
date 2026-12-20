@@ -238,6 +238,12 @@ impl ReaderSource {
             VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => {
                 ReaderSource::Url(HSTRING::from(p.as_os_str()))
             }
+            // A native URL would expose unrelated material from the same VOB.
+            VideoInput::Dvd(_) => {
+                return Err(windows::core::Error::from(
+                    windows::Win32::Foundation::E_NOTIMPL,
+                ))
+            }
             VideoInput::Bytes { data, name } => {
                 ReaderSource::Stream(mf_byte_stream(data.clone(), name)?)
             }

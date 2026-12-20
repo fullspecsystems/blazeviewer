@@ -86,6 +86,10 @@ if (-not ($NoNative -or $NoHeif)) {
         if (-not $haveFfmpeg) {
             throw "FFmpeg DLLs (avcodec/avformat, $arch-windows) not found under $ffBin. Run ``scripts/setup-libheif.ps1 -Triplet $arch-windows`` to install the FFmpeg port, or pass -NoFfmpeg to build without it (films will play silent — MF can't decode AC-3/E-AC-3/DTS)."
         }
+        . "$PSScriptRoot\ffmpeg-dvd.ps1"
+        if (-not (Test-BlazeDvdCodecs $ffBin)) {
+            throw "FFmpeg is missing DVD support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
+        }
         $features += "ffprobe"
         $withFfmpeg = $true
     }

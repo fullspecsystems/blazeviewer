@@ -1319,30 +1319,23 @@ const ABOUT_SIZE: (f64, f64) = (380.0, 540.0);
 /// omitting one it did link is the violation. The notices are copied from the pinned
 /// upstream sources (see `licenses/`), so they match the versions actually shipped.
 fn bundled_libraries() -> Vec<(&'static str, &'static str)> {
-    // `mut` is unused in a default build, which links none of these — that build is the
-    // pure-Rust core (ADR-015), so an empty list is the correct answer and the card simply
-    // omits the section.
-    #[allow(unused_mut)]
-    let mut libs: Vec<(&'static str, &'static str)> = Vec::new();
-    #[cfg(feature = "libheif")]
-    {
-        libs.push(("libheif", "\u{a9} 2017-2025 Dirk Farin (GNU LGPL v3)"));
-        libs.push((
+    vec![
+        #[cfg(feature = "libheif")]
+        ("libheif", "\u{a9} 2017-2025 Dirk Farin (GNU LGPL v3)"),
+        #[cfg(feature = "libheif")]
+        (
             "libde265",
             "\u{a9} 2013-2014 struktur AG, Dirk Farin (GNU LGPL v3)",
-        ));
-    }
-    #[cfg(feature = "dav1d")]
-    libs.push((
-        "dav1d",
-        "\u{a9} 2018-2025 VideoLAN and dav1d authors (BSD-2-Clause)",
-    ));
-    // Any of these three link FFmpeg: `ffvideo` implies `ffprobe`, but `livephoto` pulls the
-    // same libraries by itself, so keying on `ffprobe` alone would silently drop the notice
-    // from a livephoto-only build.
-    #[cfg(any(feature = "ffprobe", feature = "ffvideo", feature = "livephoto"))]
-    libs.push(("FFmpeg", "\u{a9} the FFmpeg developers (GNU LGPL v2.1)"));
-    libs
+        ),
+        #[cfg(feature = "dav1d")]
+        (
+            "dav1d",
+            "\u{a9} 2018-2025 VideoLAN and dav1d authors (BSD-2-Clause)",
+        ),
+        // Live Photo also links FFmpeg on its own.
+        #[cfg(any(feature = "ffprobe", feature = "ffvideo", feature = "livephoto"))]
+        ("FFmpeg", "\u{a9} the FFmpeg developers (GNU LGPL v2.1)"),
+    ]
 }
 
 /// Where the licence texts sit, relative to what the user sees as "the app". The reference
@@ -2857,7 +2850,7 @@ fn subtitles_tab(
             p,
             None,
             "Picture size",
-            Some("Scale Blu-ray (PGS) subtitles up to the width of the video"),
+            Some("Scale Blu-ray and DVD subtitles up to the width of the video"),
             |ui| {
                 let mut v = d.subtitle.picture_scale * 100.0;
                 if pbui::slider_stepped(

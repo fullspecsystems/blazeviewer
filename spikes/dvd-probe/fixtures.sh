@@ -58,4 +58,15 @@ XML
     author genisoimage -quiet -dvd-video -udf -o disc.iso disc
     author lsdvd -x disc
     ffmpeg -nostdin -loglevel error -analyzeduration 30000000 -probesize 32000000 -i disc/VIDEO_TS/VTS_01_1.VOB -map 0:s:0 -c copy -f data captions.spu
+    # Split the tiny NTSC test programme on sector boundaries for the
+    # application tests. Keep the contiguous authoring fixture intact.
+    if [ "$standard" = ntsc ]; then
+        mkdir -p split/VIDEO_TS
+        cp disc/VIDEO_TS/*.IFO split/VIDEO_TS/
+        for n in 1 2 3 4 5 6 7; do
+            dd if=disc/VIDEO_TS/VTS_01_1.VOB of="split/VIDEO_TS/VTS_01_${n}.VOB" \
+                bs=2048 skip=$(((n-1)*879)) count=879
+        done
+        cat split/VIDEO_TS/*.VOB | cmp - disc/VIDEO_TS/VTS_01_1.VOB
+    fi
 ); done

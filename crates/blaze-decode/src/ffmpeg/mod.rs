@@ -19,7 +19,7 @@
 //! - [`details`] — the read-only probes: one open's stream facts, and the
 //!   Inspector's facts + [`tracks`] catalog. Split from [`poster`] so a build can
 //!   read containers without decoding them (the `ffprobe` feature — Windows, where
-//!   MF owns decode but cannot see subtitle tracks at all; task #100).
+//!   MF handles ordinary video and FFmpeg decodes DVD titles).
 //! - [`poster`] *(`ffvideo`)* — the first-non-black poster walk.
 //! - [`video_producer`] *(`ffvideo`)* — the streaming producer speaking the
 //!   `VideoProducerEvent`/`Msg` protocol.
@@ -74,11 +74,11 @@ pub mod tracks;
 pub mod audio_decoder;
 #[cfg(feature = "ffvideo")]
 pub mod demux;
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod frame_at;
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod hw;
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod poster;
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod video_producer;

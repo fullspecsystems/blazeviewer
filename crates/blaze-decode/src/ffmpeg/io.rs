@@ -313,34 +313,46 @@ impl<'a> FfInput<'a> {
             (std::ptr::null_mut(), std::ptr::null_mut());
         let mut ra: *mut RaCursor = std::ptr::null_mut();
         let url = match input {
-            VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => {
-                if playback {
-                    if let Some(ring) = start_readahead(p) {
-                        let buf = ffi::av_malloc(AVIO_BUF_SIZE) as *mut u8;
-                        if !buf.is_null() {
-                            ra = Box::into_raw(Box::new(RaCursor { ring, intr }));
-                            avio = ffi::avio_alloc_context(
-                                buf,
-                                AVIO_BUF_SIZE as c_int,
-                                0,
-                                ra as *mut c_void,
-                                Some(ra_read),
-                                None,
-                                Some(ra_seek),
-                            );
-                            if avio.is_null() {
-                                ffi::av_free(buf as *mut c_void);
-                                drop(Box::from_raw(ra));
-                                ra = std::ptr::null_mut();
-                            } else {
-                                (*ps).pb = avio;
-                            }
+            VideoInput::Path(_) | VideoInput::BluRay { .. } | VideoInput::Dvd(_) => {
+                let (url, ring) = match input {
+                    VideoInput::Dvd(title) => {
+                        (name_cstring("title.vob"), dvd_input(title, playback))
+                    }
+                    VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => (
+                        path_cstring(p),
+                        if playback { start_readahead(p) } else { None },
+                    ),
+                    _ => unreachable!(),
+                };
+                if let Some(ring) = ring {
+                    let buf = ffi::av_malloc(AVIO_BUF_SIZE) as *mut u8;
+                    if !buf.is_null() {
+                        ra = Box::into_raw(Box::new(RaCursor { ring, intr }));
+                        avio = ffi::avio_alloc_context(
+                            buf,
+                            AVIO_BUF_SIZE as c_int,
+                            0,
+                            ra as *mut c_void,
+                            Some(ra_read),
+                            None,
+                            Some(ra_seek),
+                        );
+                        if avio.is_null() {
+                            ffi::av_free(buf as *mut c_void);
+                            drop(Box::from_raw(ra));
+                            ra = std::ptr::null_mut();
+                        } else {
+                            (*ps).pb = avio;
                         }
-                        // Any allocation failure above: fall through with a null
-                        // avio — the plain path open below still works.
                     }
                 }
-                path_cstring(p)
+                // A regular path can fall back to direct I/O. A virtual title
+                // must never fall through to a file with the same name.
+                if matches!(input, VideoInput::Dvd(_)) && avio.is_null() {
+                    ffi::avformat_free_context(ps);
+                    return Err("Could not open the DVD title.".into());
+                }
+                url
             }
             VideoInput::Bytes { data, name } => {
                 cursor = Box::into_raw(Box::new(MemCursor {
@@ -506,6 +518,28 @@ impl Drop for FfInput<'_> {
             drop(Box::from_raw(self.intr));
         }
     }
+}
+
+impl readahead::ByteSource for blaze_dvd::Reader {
+    fn len(&self) -> u64 {
+        self.len_bytes()
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.read_at(offset, buf)
+    }
+}
+
+// A small, mandatory seekable window serves probes, posters and subtitles.
+// Only active playback gets the larger network buffer.
+fn dvd_input(title: &Arc<blaze_dvd::Title>, playback: bool) -> Option<Ring> {
+    let reader = blaze_dvd::Reader::open(title.clone()).ok()?;
+    let cap = if playback {
+        readahead::cap_from_env(title.byte_len())
+    } else {
+        None
+    }
+    .unwrap_or_else(|| title.byte_len().min(512 * 1024) as usize);
+    Ring::start(Box::new(reader), cap, false).ok()
 }
 
 /// Build the read-ahead ring for a playback `Path` open — `None` (→ the direct

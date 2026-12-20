@@ -9,6 +9,7 @@ description = "Image-decode abstraction for Blaze Viewer: decode-to-fit + previe
 # the ImageDecoder seam; kamadak-exif reads orientation so photos display upright.
 # turbojpeg/dav1d/libheif/etc. slot in behind the same trait later.
 [dependencies]
+blaze-dvd.workspace = true
 # PDF dates in the local time zone. Already in the workspace lockfile.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zune-jpeg = "0.4"
@@ -86,22 +87,14 @@ ffmpeg = ["dep:ffmpeg-next"]
 # on Linux/BSD — Windows (Media Foundation) and macOS (AVFoundation) have their own backends
 # and ignore it.
 livephoto = ["ffmpeg"]
-# FFmpeg **container reading without decoding** (task #100): the `ffmpeg/details.rs`
-# probes + the `ffmpeg/tracks.rs` catalog, and none of the producer/poster decode path.
-#
-# This exists for Windows, and only because Media Foundation genuinely cannot see
-# subtitle tracks: a source's presentation descriptor — its own complete stream table,
-# not a reader-side filter — reports 3 streams for a multitrack.mkv holding 1 video +
-# 2 audio + 4 subtitle tracks. MF keeps poster + playback (hardware decode, low
-# latency); FFmpeg only reads the track table. Measured cost: +3.06 MB with the
-# demuxers-only vcpkg build (31.98 -> 35.04 MB release exe; vs +16.42 MB untrimmed).
-#
-# Implied by `ffvideo`, which needs the same probes and adds decoding on top.
+# FFmpeg container / track probes, audio and subtitles. On Windows
+# this also enables DVD MPEG-1/2 playback through the same custom I/O as
+# on macOS. Ordinary Windows video still uses Media Foundation.
 ffprobe = ["ffmpeg", "dep:sys-locale"]
 # Cross-platform streaming video via FFmpeg (task #84): the `VideoProducerEvent`/`Msg`
 # producer + poster for the containers/codecs the OS backends can't handle — ALL
 # video on Linux (which has no OS backend), MKV/WebM/VP8/VP9/AV1 fallback on macOS.
-# Off by default (ADR-015). Windows takes only `ffprobe` (Media Foundation decodes).
+# Off by default (ADR-015). Windows takes only `ffprobe`.
 ffvideo = ["ffmpeg", "ffprobe"]
 # Animated AVIF (avis) playback on Windows via a vcpkg static dav1d (task #76). OFF by
 # default: links a native C lib (ADR-015). build.rs sets the `av1_dav1d` cfg the backend

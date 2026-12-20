@@ -31,6 +31,8 @@ use crate::{ColorTransform, PixelFormat};
 pub enum VideoInput {
     /// A file on disk, streamed by the platform reader.
     Path(std::path::PathBuf),
+    /// A seekable view of just the selected DVD title's cells.
+    Dvd(std::sync::Arc<blaze_dvd::Title>),
     /// Same streaming file with the clip's packet IDs from the disc scan.
     /// Carry them to both readers even if Play beats the metadata probe.
     BluRay {
@@ -52,6 +54,7 @@ impl VideoInput {
     #[cfg(feature = "ffmpeg")]
     pub(crate) fn disc_stream_languages(&self) -> Option<&std::collections::BTreeMap<u16, String>> {
         match self {
+            Self::Dvd(t) => Some(&t.languages),
             Self::BluRay {
                 stream_languages, ..
             } => Some(stream_languages),
@@ -63,6 +66,7 @@ impl VideoInput {
     pub fn display_name(&self) -> String {
         match self {
             VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => p.display().to_string(),
+            VideoInput::Dvd(t) => format!("DVD Title {}", t.number),
             VideoInput::Bytes { name, .. } => name.clone(),
         }
     }
@@ -75,6 +79,7 @@ impl std::fmt::Debug for VideoInput {
             VideoInput::Path(p) | VideoInput::BluRay { path: p, .. } => {
                 f.debug_tuple("Path").field(p).finish()
             }
+            VideoInput::Dvd(t) => f.debug_tuple("DVD").field(&t.number).finish(),
             VideoInput::Bytes { data, name } => f
                 .debug_struct("Bytes")
                 .field("len", &data.len())

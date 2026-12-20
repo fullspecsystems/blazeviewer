@@ -164,6 +164,9 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
 #[cfg(any(windows, feature = "ffvideo"))]
 pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> VideoInput {
     if let Some(movie) = source.feature(item) {
+        if let Some(t) = &movie.dvd {
+            return VideoInput::Dvd(t.clone());
+        }
         VideoInput::BluRay {
             path: path.to_owned(),
             stream_languages: movie.stream_languages.clone(),
@@ -175,14 +178,18 @@ pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> V
 }
 
 /// What item `item` of `source` *is* — the dispatch the decode scheduler runs **before**
-/// any `source.bytes()` request. A virtual disc item always denotes a transport
+/// any `source.bytes()` request. A virtual disc item is an MPEG program or transport
 /// stream. Other video is decided by the item **name's**
 /// extension (the same rule the scanner/archive predicate admitted it under). The name
 /// covers both worlds — a filesystem item's file name and an archive entry's
 /// archive-relative name both end in the real extension (a `ItemSource` contract).
 pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
-    if source.feature(item).is_some() {
-        return LibraryItemKind::Video(VideoContainer::Avchd);
+    if let Some(movie) = source.feature(item) {
+        return LibraryItemKind::Video(if movie.dvd.is_some() {
+            VideoContainer::Mpeg
+        } else {
+            VideoContainer::Avchd
+        });
     }
     if let Some(c) = source
         .name(item)

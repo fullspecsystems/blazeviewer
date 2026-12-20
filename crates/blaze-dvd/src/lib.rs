@@ -1,0 +1,550 @@
+//! DVD-Video folders. Read a bounded, static title plan on the scan worker.
+//! File offsets in the IFO are relative to *all* title VOBs in a set.
+//! Menu VOBs (_0), commands, interleaved angles and stills are never played.
+use oxideav_dvd::engine::plan_title_cells;
+use oxideav_dvd::ifo::{
+    AudioCodingMode, CellBlockType, DvdTitleEntry, PaletteEntry, TtSrpt, VideoAspectRatio, VmgIfo,
+    VtsIfo, DVD_SECTOR,
+};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[cfg(test)]
+mod tests;
+
+const SECTOR: u64 = DVD_SECTOR as u64;
+const MAX_IFO: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug)]
+pub struct Subtitle {
+    pub id: u16,
+    pub language: Option<String>,
+    pub forced: bool,
+}
+
+#[derive(Debug)]
+struct Extent {
+    start: u64,
+    file: usize,
+    offset: u64,
+    end: u64,
+}
+
+#[derive(Debug)]
+pub struct Title {
+    pub number: usize,
+    pub main: bool,
+    pub duration: Duration,
+    pub chapters: Vec<Duration>,
+    pub languages: BTreeMap<u16, String>,
+    pub subtitles: Vec<Subtitle>,
+    pub canvas: (u16, u16),
+    palette: [PaletteEntry; 16],
+    files: Arc<Vec<PathBuf>>,
+    extents: Vec<Extent>,
+    len: u64,
+}
+
+impl Title {
+    pub fn path(&self) -> &Path {
+        &self.files[self.extents[0].file]
+    }
+    pub fn byte_len(&self) -> u64 {
+        self.len
+    }
+    pub fn includes(&self, path: &Path) -> bool {
+        self.extents.iter().any(|e| self.files[e.file] == path)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    NotRecognized,
+    Incomplete,
+    Unsupported,
+}
+
+fn regular(path: &Path) -> Option<u64> {
+    let m = path.symlink_metadata().ok()?;
+    m.is_file().then_some(m.len())
+}
+
+fn index(path: &Path) -> Option<Vec<u8>> {
+    let size = regular(path)?;
+    if !(SECTOR..=MAX_IFO).contains(&size) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    fs::File::open(path)
+        .ok()?
+        .take(size)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 == size).then_some(bytes)
+}
+
+// Keep the actual spelling returned by the directory, including lowercase
+// folder copies on case-sensitive volumes. Only generated DVD names are looked
+// up, never paths supplied by disc metadata.
+struct Directory(BTreeMap<String, PathBuf>);
+
+impl Directory {
+    fn open(dir: &Path, cancel: &impl Fn() -> bool) -> Option<Self> {
+        let mut names = BTreeMap::new();
+        for e in fs::read_dir(dir).ok()?.take(4096) {
+            if cancel() {
+                return None;
+            }
+            let Ok(e) = e else { continue };
+            let name = e.file_name();
+            let Some(name) = name.to_str().filter(|s| s.len() == 12) else {
+                continue;
+            };
+            let name = name.to_ascii_uppercase();
+            if name.starts_with("VTS_") || name.starts_with("VIDEO_TS.") {
+                names.insert(name, e.path());
+            }
+        }
+        Some(Self(names))
+    }
+
+    fn table<T>(&self, stem: &str, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+        ["IFO", "BUP"].into_iter().find_map(|ext| {
+            let bytes = index(self.0.get(&format!("{stem}.{ext}"))?)?;
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(&bytes))).ok()?
+        })
+    }
+}
+
+fn language(code: [u8; 2]) -> Option<String> {
+    code.iter()
+        .all(u8::is_ascii_alphabetic)
+        .then(|| String::from_utf8_lossy(&code).to_ascii_lowercase())
+}
+
+struct Set {
+    ifo: VtsIfo,
+    files: Arc<Vec<PathBuf>>,
+    ends: Vec<u64>,
+}
+
+impl Set {
+    fn load(dir: &Directory, number: u8, cancel: &impl Fn() -> bool) -> Option<Self> {
+        let prefix = format!("VTS_{number:02}_");
+        let ifo = dir.table(&format!("{prefix}0"), |data| {
+            VtsIfo::parse(data, number).ok()
+        })?;
+        let mut files = vec![];
+        let mut ends = vec![];
+        let mut len = 0u64;
+        for n in 1..=9 {
+            if cancel() {
+                return None;
+            }
+            let Some(path) = dir.0.get(&format!("{prefix}{n}.VOB")).cloned() else {
+                break;
+            };
+            let Some(bytes) = regular(&path) else { break };
+            // A write can stop partway through a sector. Keep complete
+            // sectors for earlier titles, but never shift a later VOB into
+            // the gap left by the unfinished file.
+            let complete = bytes - bytes % SECTOR;
+            if complete == 0 {
+                break;
+            }
+            len = len.checked_add(complete)?;
+            ends.push(len);
+            files.push(path);
+            if complete != bytes {
+                break;
+            }
+        }
+        Some(Self {
+            ifo,
+            files: Arc::new(files),
+            ends,
+        })
+    }
+
+    fn title(&self, entry: &DvdTitleEntry, number: usize) -> Result<Title, Unavailable> {
+        use Unavailable::{Incomplete, Unsupported};
+        let vts = &self.ifo;
+        let t = entry.vts_title_number;
+        let attrs = &vts.mat.title_attributes;
+        let video = attrs.video.as_ref().ok_or(Unsupported)?;
+        let wide = video.aspect_ratio == VideoAspectRatio::Ratio16x9;
+        let canvas = (
+            720,
+            if video.standard == oxideav_dvd::ifo::VideoStandard::Pal {
+                576
+            } else {
+                480
+            },
+        );
+        if entry.angle_count > 1 || entry.chapter_count == 0 {
+            return Err(Unsupported);
+        }
+        let title = vts
+            .titles
+            .iter()
+            .find(|title| title.number == t)
+            .ok_or(Unsupported)?;
+        let cells = plan_title_cells(&vts.pgci_srp, &vts.pgcs, t, 1).ok_or(Unsupported)?;
+        let first = cells.first().ok_or(Unsupported)?.pgcn;
+        let pgc = vts.pgc(first).ok_or(Unsupported)?;
+        let mut chapters = Vec::new();
+        let mut marks = title.chapters.iter().peekable();
+        let mut duration = Duration::ZERO;
+        let mut extents = Vec::new();
+        let mut len = 0u64;
+        for cell in cells {
+            let c = pgc
+                .cells
+                .get(usize::from(cell.cell).checked_sub(1).ok_or(Unsupported)?)
+                .ok_or(Unsupported)?;
+            let cat = c.category();
+            if cell.pgcn != first
+                || cat.interleaved
+                || cat.block_type != CellBlockType::Normal
+                || (len > 0 && cat.stc_discontinuity)
+                || c.still_time != 0
+                || cell.last_sector < cell.first_sector
+            {
+                return Err(Unsupported);
+            }
+            if marks
+                .next_if(|m| m.pgcn == first && m.pgn == u16::from(cell.program))
+                .is_some()
+            {
+                chapters.push(duration);
+            }
+            // NTSC counts nominal 30 fps frames. Playback timestamps run
+            // at 30000/1001. Scaling just the fractional frames loses over
+            // seven seconds across a two-hour programme.
+            let mut ns = c.playback_time.to_nanoseconds();
+            if c.playback_time.frame_rate == oxideav_dvd::ifo::FrameRate::Ntsc30 {
+                ns += ns / 1000;
+            }
+            duration += Duration::from_nanos(ns);
+            let mut pos = u64::from(cell.first_sector) * SECTOR;
+            let stop = (u64::from(cell.last_sector) + 1) * SECTOR;
+            while pos < stop {
+                let file = self.ends.partition_point(|&end| end <= pos);
+                let next = stop.min(*self.ends.get(file).ok_or(Incomplete)?);
+                let offset = pos - if file == 0 { 0 } else { self.ends[file - 1] };
+                let end = len + (next - pos);
+                extents.push(Extent {
+                    start: len,
+                    file,
+                    offset,
+                    end,
+                });
+                len = end;
+                pos = next;
+            }
+        }
+        if duration < Duration::from_secs(1)
+            || marks.next().is_some()
+            || chapters.len() != usize::from(entry.chapter_count)
+        {
+            return Err(Unsupported);
+        }
+        let mut languages = BTreeMap::new();
+        for (a, c) in attrs
+            .audio_streams
+            .iter()
+            .zip(pgc.audio_stream_control)
+            .filter(|(_, c)| c.available)
+        {
+            use AudioCodingMode::*;
+            let base = match a.coding_mode {
+                Ac3 => 0x80,
+                Dts => 0x88,
+                Lpcm => 0xa0,
+                Mpeg1 | Mpeg2Ext => 0x1c0,
+                _ => continue,
+            };
+            if let Some(lang) = language(a.language_code) {
+                languages.insert(base + u16::from(c.stream_number), lang);
+            }
+        }
+        let mut subtitles = Vec::new();
+        for (s, c) in attrs
+            .subpicture_streams
+            .iter()
+            .zip(pgc.subpicture_stream_control)
+            .filter(|(_, c)| c.available)
+        {
+            let id = 0x20 + u16::from(if wide { c.stream_wide } else { c.stream_4x3 });
+            if !subtitles.iter().any(|t: &Subtitle| t.id == id) {
+                subtitles.push(Subtitle {
+                    id,
+                    language: language(s.language_code),
+                    forced: s.code_extension == 9,
+                });
+            }
+        }
+        Ok(Title {
+            number,
+            main: false,
+            duration,
+            chapters,
+            languages,
+            subtitles,
+            canvas,
+            palette: pgc.palette,
+            files: self.files.clone(),
+            extents,
+            len,
+        })
+    }
+}
+
+fn dominant(longest: u64, second: u64) -> bool {
+    second == 0 || longest > second * 2
+}
+
+pub struct Disc {
+    pub titles: Vec<Title>,
+    pub incomplete: bool,
+}
+
+/// Scan only an explicitly opened VIDEO_TS directory. Skip unsupported titles.
+/// An incomplete feature must never result in an extra being promoted instead.
+pub fn scan(dir: &Path, cancel: impl Fn() -> bool) -> Result<Disc, Unavailable> {
+    use Unavailable::*;
+    if cancel() || !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(NotRecognized);
+    }
+    let dir = Directory::open(dir, &cancel).ok_or(NotRecognized)?;
+    if dir.0.is_empty() {
+        return Err(NotRecognized);
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let table = dir
+            .table("VIDEO_TS", |data| {
+                let vmg = VmgIfo::parse(data).ok()?;
+                let offset = (vmg.tt_srpt_sector as usize).checked_mul(DVD_SECTOR)?;
+                TtSrpt::parse(data.get(offset..)?).ok()
+            })
+            .ok_or(Incomplete)?;
+        if table.entries.len() > 99 {
+            return Err(Unsupported);
+        }
+        let mut list = Vec::new();
+        let mut sets = BTreeMap::new();
+        let mut uncertain = false;
+        let mut incomplete = false;
+        for (i, entry) in table.entries.iter().enumerate() {
+            if cancel() {
+                return Err(NotRecognized);
+            }
+            sets.entry(entry.vts_number)
+                .or_insert_with(Vec::new)
+                .push((i + 1, entry));
+        }
+        for (number, entries) in sets {
+            if cancel() {
+                return Err(NotRecognized);
+            }
+            let Some(set) = Set::load(&dir, number, &cancel) else {
+                incomplete = true;
+                continue;
+            };
+            for (i, entry) in entries {
+                match set.title(entry, i) {
+                    Ok(title) => list.push(title),
+                    Err(Unsupported) => {
+                        // Zero-duration navigation placeholders are common.
+                        if set
+                            .ifo
+                            .entry_pgcn_for_title(entry.vts_title_number)
+                            .and_then(|p| set.ifo.pgc(p))
+                            .is_none_or(|p| p.playback_time.total_seconds() >= 60)
+                        {
+                            uncertain = true;
+                        }
+                    }
+                    Err(Incomplete) => incomplete = true,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        if cancel() {
+            return Err(NotRecognized);
+        }
+        if list.is_empty() {
+            return Err(if incomplete { Incomplete } else { Unsupported });
+        }
+        list.sort_by_key(|t| t.number);
+        let mut ranks: Vec<_> = list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.duration.as_secs(), i))
+            .collect();
+        ranks.sort_unstable_by(|a, b| b.cmp(a));
+        if !incomplete && !uncertain && dominant(ranks[0].0, ranks.get(1).map_or(0, |r| r.0)) {
+            let i = ranks[0].1;
+            list[i].main = true;
+            list[..=i].rotate_right(1);
+        }
+        Ok(Disc {
+            titles: list,
+            incomplete,
+        })
+    }))
+    .unwrap_or(Err(Unsupported))
+}
+
+/// One independently positioned reader per media worker. Open parts lazily
+/// and never continue into another title or return a short read as clean EOF.
+pub struct Reader {
+    title: Arc<Title>,
+    current: Option<(usize, fs::File)>,
+}
+
+impl Reader {
+    pub fn open(title: Arc<Title>) -> io::Result<Self> {
+        let mut result = Self {
+            title,
+            current: None,
+        };
+        result.file(result.title.extents[0].file)?;
+        Ok(result)
+    }
+
+    fn file(&mut self, index: usize) -> io::Result<&mut fs::File> {
+        if self.current.as_ref().is_none_or(|(n, _)| *n != index) {
+            let path = &self.title.files[index];
+            if regular(path).is_none() {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+            self.current = Some((index, fs::File::open(path)?));
+        }
+        Ok(&mut self.current.as_mut().unwrap().1)
+    }
+
+    pub fn len_bytes(&self) -> u64 {
+        self.title.len
+    }
+
+    pub fn read_at(&mut self, mut pos: u64, mut data: &mut [u8]) -> io::Result<usize> {
+        let initial = data.len();
+        while !data.is_empty() && pos < self.title.len {
+            let i = self.title.extents.partition_point(|e| e.end <= pos);
+            let e = &self.title.extents[i];
+            let offset = e.offset + (pos - e.start);
+            let count = data.len().min((e.end - pos) as usize);
+            let file = self.file(e.file)?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(&mut data[..count])?;
+            data = &mut data[count..];
+            pos += count as u64;
+        }
+        Ok(initial - data.len())
+    }
+}
+
+pub struct Caption {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+    pub start_ms: u64,
+    pub stop_ms: u64,
+}
+
+impl Caption {
+    // Some discs encode a full screen for a single line of text. The player
+    // scales and lifts the visible artwork, so preserve its position but
+    // remove transparent margins before handing the cue to the queue.
+    fn trim(mut self) -> Option<Self> {
+        let (mut left, mut top, mut right, mut bottom) = (self.width, self.height, 0, 0);
+        for (y, row) in self.rgba.chunks_exact(self.width * 4).enumerate() {
+            let mut pixels = row.chunks_exact(4);
+            if let Some(x) = pixels.position(|p| p[3] != 0) {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(pixels.rposition(|p| p[3] != 0).map_or(x + 1, |i| i + x + 2));
+                bottom = y + 1;
+            }
+        }
+        if right == 0 {
+            return None;
+        }
+        let width = right - left;
+        let height = bottom - top;
+        for y in 0..height {
+            let at = ((y + top) * self.width + left) * 4;
+            self.rgba.copy_within(at..at + width * 4, y * width * 4);
+        }
+        self.rgba.truncate(width * height * 4);
+        self.rgba.shrink_to_fit();
+        self.x += left;
+        self.y += top;
+        self.width = width;
+        self.height = height;
+        Some(self)
+    }
+}
+
+impl Title {
+    /// Decode one assembled SPU. Coordinates refer to DVD pixels before
+    /// anamorphic stretching. The presenter expects premultiplied sRGB.
+    pub fn caption(&self, packet: &[u8], forced_only: bool) -> Option<Caption> {
+        use oxideav_dvd::spu::{spdcsq_stm_to_ms, SpuCommand, SubPictureUnit};
+        std::panic::catch_unwind(|| {
+            let unit = SubPictureUnit::parse(packet).ok()?;
+            let (w, h) = unit.display_dimensions()?;
+            if w == 0 || h == 0 || w > self.canvas.0 || h > self.canvas.1 {
+                return None;
+            }
+            let mut start = None;
+            let mut stop = None;
+            for seq in &unit.control_sequences {
+                let ms = u64::from(spdcsq_stm_to_ms(seq.start_time));
+                for command in &seq.commands {
+                    match command {
+                        SpuCommand::ForcedStartDisplay => start = Some(ms),
+                        SpuCommand::StartDisplay if !forced_only => start = Some(ms),
+                        SpuCommand::StopDisplay => stop = Some(ms),
+                        _ => (),
+                    }
+                }
+            }
+            let start_ms = start?;
+            let stop_ms = stop.unwrap_or(start_ms + 10_000);
+            if stop_ms <= start_ms {
+                return None;
+            }
+            let mut b = unit.composite(packet, &self.palette).ok()??;
+            if b.x.checked_add(b.width)? > self.canvas.0
+                || b.y.checked_add(b.height)? > self.canvas.1
+            {
+                return None;
+            }
+            for pixel in b.rgba.chunks_exact_mut(4) {
+                let alpha = u16::from(pixel[3]);
+                for c in &mut pixel[..3] {
+                    *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
+                }
+            }
+            Caption {
+                x: b.x.into(),
+                y: b.y.into(),
+                width: w.into(),
+                height: h.into(),
+                rgba: b.rgba,
+                start_ms,
+                stop_ms,
+            }
+            .trim()
+        })
+        .ok()?
+    }
+}

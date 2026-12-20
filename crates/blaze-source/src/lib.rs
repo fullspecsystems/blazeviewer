@@ -53,6 +53,7 @@ use sevenz_rust2::{
 use zip::ZipArchive;
 
 pub mod bluray;
+pub use blaze_dvd as dvd;
 mod kind;
 mod rar;
 mod rar4;
@@ -238,7 +239,7 @@ pub trait ItemSource: Send + Sync {
 /// already-scanned, already-ordered image paths; `bytes` is a `std::fs::read`.
 pub struct FsSource {
     passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
-    feature: Option<Arc<bluray::MainFeature>>,
+    features: Vec<Arc<bluray::MainFeature>>,
     paths: Vec<PathBuf>,
     names: Vec<String>,
     /// Byte size, resolved at construction for **archives only** — see
@@ -261,10 +262,14 @@ impl FsSource {
 
     /// When present, slot zero is the disc. Only ordinary items have paths.
     pub fn with_feature(paths: Vec<PathBuf>, feature: Option<Arc<bluray::MainFeature>>) -> Self {
-        let mut names = Vec::with_capacity(paths.len() + usize::from(feature.is_some()));
-        if let Some(movie) = &feature {
-            names.push(movie.label());
-        }
+        Self::with_features(paths, feature.into_iter().collect())
+    }
+
+    /// Virtual disc titles precede the folder's files. They only have a media
+    /// path, so destructive file operations never target a VOB behind a title.
+    pub fn with_features(paths: Vec<PathBuf>, features: Vec<Arc<bluray::MainFeature>>) -> Self {
+        let mut names = Vec::with_capacity(paths.len() + features.len());
+        names.extend(features.iter().map(|t| t.label()));
         names.extend(paths.iter().map(|p| display_name(p)));
         // Archives display their **file size** where a photo shows its dimensions (task
         // #104: a door has no pixels to describe), and the readout is built on the
@@ -286,7 +291,7 @@ impl FsSource {
             .collect();
         Self {
             passwords: Default::default(),
-            feature,
+            features,
             paths,
             names,
             sizes,
@@ -308,7 +313,7 @@ impl ItemSource for FsSource {
     }
 
     fn feature(&self, i: usize) -> Option<&Arc<bluray::MainFeature>> {
-        self.feature.as_ref().filter(|_| i == 0)
+        self.features.get(i)
     }
 
     fn media_path(&self, i: usize) -> Option<&Path> {
@@ -326,14 +331,14 @@ impl ItemSource for FsSource {
     /// stat-ing them all would make every scan pay for it.
     fn size_hint(&self, i: usize) -> Option<u64> {
         self.sizes
-            .get(i.checked_sub(usize::from(self.feature.is_some()))?)
+            .get(i.checked_sub(self.features.len())?)
             .copied()
             .flatten()
     }
 
     fn path(&self, i: usize) -> Option<&Path> {
         self.paths
-            .get(i.checked_sub(usize::from(self.feature.is_some()))?)
+            .get(i.checked_sub(self.features.len())?)
             .map(PathBuf::as_path)
     }
 

@@ -724,7 +724,7 @@ mod tests {
 
     #[test]
     fn pgs_tracks_are_numbered_only_for_identical_picker_labels() {
-        let t = subtitle("PGS", TrackCapability::Pgs);
+        let t = subtitle("PGS", TrackCapability::Picture);
         let mut second = t.clone();
         second.id.local_id = 1;
         let mut third = t.clone();

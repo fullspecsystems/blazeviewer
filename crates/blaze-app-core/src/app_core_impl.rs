@@ -5241,6 +5241,13 @@ fn run_platform_video_producer(
     // (task 79.10 Track B).
     #[cfg(windows)]
     {
+        #[cfg(feature = "ffprobe")]
+        if matches!(input, crate::video::VideoInput::Dvd(_)) {
+            blaze_decode::run_ff_video_producer(
+                input, fit, id, generation, events, msgs, cancel, options,
+            );
+            return;
+        }
         let _ = cancel;
         blaze_decode::run_video_producer(input, fit, id, generation, events, msgs, options);
     }

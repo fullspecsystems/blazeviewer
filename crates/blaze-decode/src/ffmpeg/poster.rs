@@ -427,7 +427,7 @@ fn assemble_poster(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ffvideo"))]
 mod tests {
     use super::*;
     use std::path::PathBuf;

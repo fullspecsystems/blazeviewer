@@ -229,7 +229,7 @@ impl AppCore {
         if part.is_some_and(|p| !p.has_pgs)
             && catalog
                 .and_then(|c| subtitles.selection.resolve_display(c, audio_lang))
-                .is_some_and(|t| t.capability == blaze_decode::tracks::TrackCapability::Pgs)
+                .is_some_and(|t| t.capability == blaze_decode::tracks::TrackCapability::Picture)
         {
             subtitles.hide();
             return;
@@ -336,7 +336,7 @@ mod tests {
     fn identical_pgs_rows_are_distinguishable_even_in_the_toast() {
         let mut first = sub(1, "eng");
         first.codec = "PGS".into();
-        first.capability = blaze_decode::TrackCapability::Pgs;
+        first.capability = blaze_decode::TrackCapability::Picture;
         let mut second = first.clone();
         second.id.local_id = 2;
         let mut core = core_with_subtitle_tracks(vec![first, second]);

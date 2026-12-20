@@ -151,6 +151,10 @@ $ffGot = if ((Test-Path $ffVersionH) -and ((Get-Content $ffVersionH -Raw) -match
 if ($ffGot -ne $ffPin.Version) {
     throw "FFmpeg ($Triplet) is $ffGot but scripts/ffmpeg-windows.psd1 pins $($ffPin.Version). Run ``scripts/setup-libheif.ps1 -Triplet $Triplet`` to rebuild it."
 }
+. "$PSScriptRoot\ffmpeg-dvd.ps1"
+if (-not (Test-BlazeDvdCodecs "$env:VCPKG_ROOT\installed\$Triplet\bin")) {
+    throw "FFmpeg is missing DVD support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
+}
 Write-Host "==> native decode libs: $env:VCPKG_ROOT ($Triplet, FFmpeg $ffGot)"
 
 # ── 2b. FFmpeg's bindgen needs libclang AND the MSVC/SDK include paths (task #100) — new

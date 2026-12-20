@@ -3151,7 +3151,7 @@ final class CoreModel {
                 "tga", "qoi", "jxl", "svg", "svgz", "heic", "heif", "avif", "hdr", "exr",
                 "arw", "nef", "cr2", "cr3", "dng", "raf", "rw2", "orf", "srw", "pef", "raw",
                 "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg",
-                "mts", "m2ts", "bdmv", "3gp", "3g2",
+                "mts", "m2ts", "bdmv", "ifo", "3gp", "3g2",
                 // 3D models, rendered to a still (#151). `3mf` and `step` resolve to whichever
                 // app's UTI owns them on this Mac (Bambu Studio's, or our imported one).
                 // OpenSCAD designs (#171) are built by the user's OpenSCAD; it declares no

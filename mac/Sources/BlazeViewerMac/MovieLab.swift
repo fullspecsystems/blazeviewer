@@ -101,11 +101,43 @@ extension CoreModel {
                 await wait(0.05)
             }
             refreshChapters()
+            let dvd = env["BLAZE_DVD"] == "1"
+            let featureLabel = dvd ? "DVD · Main Feature" : "Blu-ray"
             let named = env["BLAZE_DISC_TITLE"].map { infoLineText.contains($0) } ?? true
-            let labelled = named && infoLineText.contains("Blu-ray") && infoLineText.contains("chapters")
-            let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
+            let labelled = named && infoLineText.contains(featureLabel) && infoLineText.contains("chapters")
+            let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= (dvd ? 3 : 4)
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
+            if dvd, env["BLAZE_SEQUENCE"] == "dvd-joins" {
+                // Split VOBs are one continuous title. Keep the decoder,
+                // chapter session and transport alive across each boundary.
+                let joins = (env["BLAZE_DVD_JOINS"] ?? "").split(separator: ",").compactMap { Double($0) }
+                menuAction("play_pause")
+                for _ in 0..<150 {
+                    if videoPlaying && chapterSessionID != 0 { break }
+                    await wait(0.05)
+                }
+                let session = chapterSessionID
+                var passed = videoPlaying && session != 0 && !joins.isEmpty
+                for (index, join) in joins.enumerated() where passed {
+                    let start = max(join - 2.0, 0)
+                    seek(start)
+                    var before = false
+                    var after = false
+                    for _ in 0..<160 {
+                        await wait(0.05)
+                        guard videoPlaying, chapterSessionID == session else { break }
+                        let pos = videoFraction * duration
+                        if pos >= start && pos < join { before = true }
+                        if before && pos > join + 0.5 && pos < join + 1 { after = true; break }
+                    }
+                    passed = before && after
+                    event("dvd-join index=\(index) passed=\(passed)")
+                }
+                event("dvd-joins passed=\(passed)")
+                NSApp.terminate(nil)
+                return
+            }
             if env["BLAZE_SEQUENCE"] == "disc-joins",
                let first = Double(env["BLAZE_FIRST_JOIN"] ?? ""),
                let last = Double(env["BLAZE_LAST_JOIN"] ?? "") {
@@ -197,7 +229,7 @@ extension CoreModel {
                 let rows = subtitleTrackRows()
                 let labels = rows.dropFirst(2).map(\.label)
                 var passed = videoPlaying && !labels.isEmpty &&
-                    labels.allSatisfy { $0.contains(" · PGS") } && Set(labels).count == labels.count
+                    labels.allSatisfy { $0.contains(dvd ? " · VobSub" : " · PGS") } && Set(labels).count == labels.count
                 event("disc-pgs labels=\(passed) tracks=\(labels.count)")
                 if !passed { NSApp.terminate(nil); return }
                 menuAction("play_pause")
@@ -341,10 +373,10 @@ extension CoreModel {
                 let pinned = playHintVisible && playHintKind == 5
                 menuAction("next")
                 for _ in 0..<160 {
-                    if !infoLineText.contains("Blu-ray") && !infoLineText.isEmpty { break }
+                    if !infoLineText.contains(featureLabel) && !infoLineText.isEmpty { break }
                     await wait(0.05)
                 }
-                let advanced = !infoLineText.contains("Blu-ray") && !infoLineText.isEmpty &&
+                let advanced = !infoLineText.contains(featureLabel) && !infoLineText.isEmpty &&
                     !(playHintVisible && playHintKind == 5)
                 event("disc pinned=\(pinned) advanced=\(advanced)")
                 if !advanced { NSApp.terminate(nil); return }
@@ -353,7 +385,7 @@ extension CoreModel {
                     if playHintVisible && playHintKind == 5 { break }
                     await wait(0.05)
                 }
-                let back = playHintVisible && playHintKind == 5 && infoLineText.contains("Blu-ray")
+                let back = playHintVisible && playHintKind == 5 && infoLineText.contains(featureLabel)
                 if back { menuAction("play_pause") }
                 for _ in 0..<240 {
                     if !back || videoPlaying { break }
@@ -377,7 +409,7 @@ extension CoreModel {
             let menu = chapterMenuID
             let index = submenu?.items.firstIndex { $0.tag == 2 && $0.representedObject as? UInt64 == menu }
             let ready = !videoShowing && chapterSessionID == 0 && menu != 0 &&
-                activeChapter == -1 && chapters.count >= 4 && index != nil
+                activeChapter == -1 && chapters.count >= 3 && index != nil
             let start = ready ? chapters[2].seconds : 0
             if ready, let index { submenu?.performActionForItem(at: index) }
             for _ in 0..<100 {

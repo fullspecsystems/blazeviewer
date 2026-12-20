@@ -98,12 +98,15 @@ pub fn plan(input: LaunchInput) -> OpenPlan {
                     // Route only the primary disc index through ordinary folder
                     // discovery. The scan worker validates the layout and index.
                     Some(parent)
-                        if file
-                            .file_name()
-                            .is_some_and(|s| s.eq_ignore_ascii_case("index.bdmv"))
-                            && parent
-                                .file_name()
-                                .is_some_and(|s| s.eq_ignore_ascii_case("BDMV")) =>
+                        if [("BDMV", "index.bdmv"), ("VIDEO_TS", "VIDEO_TS.IFO")]
+                            .iter()
+                            .any(|(dir, index)| {
+                                file.file_name()
+                                    .is_some_and(|s| s.eq_ignore_ascii_case(index))
+                                    && parent
+                                        .file_name()
+                                        .is_some_and(|s| s.eq_ignore_ascii_case(dir))
+                            }) =>
                     {
                         plan(LaunchInput::Directory(parent.to_owned()))
                     }
@@ -157,7 +160,14 @@ mod tests {
             plan(LaunchInput::Files(vec![index.clone()])),
             plan(LaunchInput::Directory(bd.clone()))
         );
+        let dvd = PathBuf::from("Film/Video_TS");
+        assert_eq!(
+            plan(LaunchInput::Files(vec![dvd.join("VIDEO_TS.ifo")])),
+            plan(LaunchInput::Directory(dvd.clone()))
+        );
         for file in [
+            dvd.join("VTS_01_0.IFO"),
+            PathBuf::from("Film/VIDEO_TS.IFO"),
             bd.join("BACKUP/index.bdmv"),
             bd.join("MovieObject.bdmv"),
             PathBuf::from("Film/index.bdmv"),

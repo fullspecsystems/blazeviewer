@@ -9,6 +9,11 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- Open an unencrypted DVD folder, its `VIDEO_TS` directory or
+  `VIDEO_TS/VIDEO_TS.IFO`. Press **P** to play the main feature across
+  split VOB files. Browse other titles with **Space** and **Backspace**,
+  jump to chapters, and choose audio and picture subtitles. Blaze tries
+  the backup indexes on a damaged copy and skips incomplete titles.
 - Jump to a page in an open PDF with **Go → Go to Page…**, **⌘G** on Mac
   or **Ctrl+G** on Windows and Linux. Count from the first page, including the cover.
 - Details and Keyboard Shortcuts link to the relevant guide for a video,

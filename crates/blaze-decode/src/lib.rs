@@ -229,19 +229,19 @@ pub use ffmpeg::details::ff_probe_tracks;
 #[cfg(feature = "ffprobe")]
 pub use ffmpeg::cues::{ff_read_subtitle_cues, ff_stream_subtitle_cues};
 #[cfg(feature = "ffprobe")]
-pub use ffmpeg::pictures::{ff_stream_pgs, PictureEvent};
+pub use ffmpeg::pictures::{ff_stream_pictures, PictureEvent};
 // The stream-facts probes read the video codec's colour metadata through a decoder, so
 // they belong to the builds that have one. Windows deliberately uses Media Foundation
 // for these instead — same reader that decodes its posters.
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::details::{
     ff_probe_video_details, ff_probe_video_details_within, ff_probe_video_input,
 };
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::frame_at::ff_decode_frame_at;
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::poster::{ff_decode_video_poster, ff_decode_video_poster_within};
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::video_producer::run_ff_video_producer;
 // The demux-only compressed packet source (video-overhaul Phase 3): feeds the
 // macOS AVSampleBufferDisplayLayer presenter compressed access units + the

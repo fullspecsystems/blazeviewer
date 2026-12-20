@@ -308,7 +308,12 @@ impl AppCore {
                         return ScanPoll::dialog(ScanDialogRequest::Close);
                     }
                 }
-                Ok((g, update @ (ScanUpdate::Done | ScanUpdate::DiscFallback { .. }))) => {
+                Ok((
+                    g,
+                    update @ (ScanUpdate::Done
+                    | ScanUpdate::DiscWarning(_)
+                    | ScanUpdate::DiscFallback { .. }),
+                )) => {
                     if g != wire_gen {
                         continue;
                     }
@@ -321,6 +326,10 @@ impl AppCore {
                     self.bg.finish(id);
                     let never_bootstrapped = !self.scan_bootstrapped;
                     self.handle(contract::CoreEvent::ScanDone);
+                    if let ScanUpdate::DiscWarning(reason) = update {
+                        self.show_toast(reason);
+                        return ScanPoll::dialog(ScanDialogRequest::Close);
+                    }
                     if let ScanUpdate::DiscFallback { reason, clips } = update {
                         self.disc_fallback = Some((wire_gen, reason, clips));
                         return ScanPoll::dialog(ScanDialogRequest::Close);

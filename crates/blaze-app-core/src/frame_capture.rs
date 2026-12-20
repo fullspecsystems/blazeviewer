@@ -307,6 +307,9 @@ fn still(
 
 /// The item as a video input: its path, or an archive entry's bytes.
 fn video_input(source: &dyn ItemSource, item: usize) -> Result<VideoInput, DecodeError> {
+    if let Some(title) = source.feature(item).and_then(|t| t.dvd.as_ref()) {
+        return Ok(VideoInput::Dvd(title.clone()));
+    }
     match source.media_path(item) {
         Some(p) => Ok(VideoInput::Path(p.to_path_buf())),
         None => {
@@ -333,6 +336,10 @@ fn video_frame_at(
     // the presented frame's own PTS on the Session route (origin = the stream start).
     #[cfg(windows)]
     {
+        #[cfg(feature = "ffprobe")]
+        if matches!(input, VideoInput::Dvd(_)) {
+            return blaze_decode::ff_decode_frame_at(input, at, cancel);
+        }
         let thumb = blaze_decode::FitBox {
             max_width: 64,
             max_height: 64,

@@ -14,6 +14,10 @@ requires a GPL-enabled build with libdvdnav and libdvdread. This experiment
 uses ordinary MPEG program streams. Continue to review the actual libraries
 distributed with Blaze against [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
+The app now has its own [DVD reader and playback tests](../../crates/blaze-dvd/tests/fixtures/README.md).
+Run `cargo run --locked -p blaze-dvd --example dvd_probe -- /path/to/VIDEO_TS`
+from the repository root to inspect the titles Blaze actually offers.
+
 ## Reproduce
 
 From this directory with Rust 1.95 or newer, inspect an unencrypted disc

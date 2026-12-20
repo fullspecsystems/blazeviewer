@@ -272,7 +272,7 @@ fn forced_for_audio<'a>(
         .find(|t| t.flags.forced && same_language(t, audio))
         .or_else(|| {
             catalog.subtitles.tracks.iter().find(|t| {
-                t.capability == blaze_decode::tracks::TrackCapability::Pgs
+                t.capability == blaze_decode::tracks::TrackCapability::Picture
                     && same_language(t, audio)
             })
         })
@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn pgs_dialogue_is_selectable_and_forced_signs_follow_audio() {
-        let p = sub(0, Some("en"), false, TrackCapability::Pgs);
+        let p = sub(0, Some("en"), false, TrackCapability::Picture);
         let t = sub(1, Some("en"), false, TrackCapability::SupportedText);
         let c = catalog(vec![p.clone(), t.clone()]);
         assert_eq!(picker_choices(&c).len(), 4);

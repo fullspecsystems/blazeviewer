@@ -506,6 +506,7 @@ pub struct FeaturePart {
 /// metadata and poster fallback even if the movie starts with a silent logo.
 #[derive(Debug)]
 pub struct MainFeature {
+    pub dvd: Option<std::sync::Arc<blaze_dvd::Title>>,
     /// Empty on an ordinary single-clip title.
     pub parts: Vec<FeaturePart>,
     pub artwork: DiscArtwork,
@@ -519,6 +520,23 @@ pub struct MainFeature {
 }
 
 impl MainFeature {
+    pub fn from_dvd(title: blaze_dvd::Title) -> Self {
+        Self {
+            path: title.path().to_owned(),
+            chapters: title.chapters.clone(),
+            duration: title.duration,
+            stream_languages: Default::default(),
+            title: None,
+            parts: Vec::new(),
+            artwork: DiscArtwork::default(),
+            dvd: Some(std::sync::Arc::new(title)),
+        }
+    }
+
+    pub fn is_main(&self) -> bool {
+        self.dvd.as_ref().is_none_or(|t| t.main)
+    }
+
     pub fn part_at(&self, position: Duration) -> Option<usize> {
         self.parts
             .partition_point(|part| part.start <= position)
@@ -526,11 +544,16 @@ impl MainFeature {
     }
 
     pub fn includes(&self, path: &Path) -> bool {
-        self.path == path || self.parts.iter().any(|part| part.path == path)
+        self.dvd.as_ref().is_some_and(|dvd| dvd.includes(path))
+            || self.path == path
+            || self.parts.iter().any(|part| part.path == path)
     }
 
     pub fn disc_root(&self) -> Option<&Path> {
         let streams = self.path.parent()?;
+        if self.dvd.is_some() {
+            return streams.parent();
+        }
         let bd = streams.parent()?;
         if !streams.file_name()?.eq_ignore_ascii_case("STREAM")
             || !bd.file_name()?.eq_ignore_ascii_case("BDMV")
@@ -547,8 +570,13 @@ impl MainFeature {
             .as_deref()
             .or_else(|| self.disc_root()?.file_name()?.to_str());
         let prefix = name.map_or_else(String::new, |name| format!("{name} · "));
+        let format = match &self.dvd {
+            Some(t) if t.main => "DVD · Main Feature".to_owned(),
+            Some(t) => format!("DVD · Title {}", t.number),
+            None => "Blu-ray".to_owned(),
+        };
         let mut label = format!(
-            "{prefix}Blu-ray · {}:{:02}:{:02}",
+            "{prefix}{format} · {}:{:02}:{:02}",
             s / 3600,
             s / 60 % 60,
             s % 60
@@ -798,6 +826,7 @@ fn verify_whole_movie(
         artwork,
     } = disc_metadata(&disc.bd, cancelled);
     Some(MainFeature {
+        dvd: None,
         parts,
         title: name,
         artwork,

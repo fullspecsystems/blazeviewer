@@ -21,7 +21,7 @@ impl AppCore {
         if self.disc_notice().is_some()
             || self
                 .displayed_item
-                .is_some_and(|i| self.source.feature(i).is_some())
+                .is_some_and(|i| self.source.feature(i).is_some_and(|t| t.dvd.is_none()))
         {
             Some(Guide::BluRay)
         } else if self.pdf_presented() {
