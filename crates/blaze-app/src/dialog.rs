@@ -83,7 +83,7 @@ enum SettingsTab {
     #[default]
     General,
     Display,
-    Subtitles,
+    Video,
     Ai,
     /// Quick Sort's sixteen destination-folder slots (task #136). Its own tab, matching
     /// the macOS pane: sixteen folder rows are a screen's worth of content, and folding
@@ -169,7 +169,7 @@ struct SettingsDraft {
     /// can't cross the bridge; egui binds the struct directly, so there is nothing to
     /// flatten and no second definition to keep in sync.
     subtitle: blaze_app_core::subtitle::SubtitleStyle,
-    /// Settings ▸ Subtitles ▸ "Always show forced subtitles" (task #99). Behaviour, not
+    /// Settings ▸ Video ▸ Subtitles ▸ "Always show forced subtitles" (task #99). Behaviour, not
     /// style, so it sits beside `subtitle` rather than inside it.
     forced_subtitles: bool,
     /// The drop shadow, held **apart** from `subtitle.shadow` (which is an `Option`).
@@ -460,13 +460,13 @@ pub struct DialogWindow {
     /// Quick Sort ▸ Clear All is armed (task #136) — the second step of its two-step
     /// confirm. Dialog-local and transient: it resets whenever Settings is reopened.
     qs_confirm_clear: bool,
-    /// Which Settings tab (General / Appearance / Subtitles / AI / Shortcuts) is showing.
+    /// Which Settings tab (General / Appearance / Video / AI / Quick Sort / Shortcuts) is showing.
     settings_tab: SettingsTab,
     /// The AI tab's Test-connection state (probe runs off the UI thread).
     conn_test: ConnTest,
     /// Models the last probe listed (vision-capable first) — fills the Model picker.
     describe_models: Vec<String>,
-    /// The Subtitles tab's live swatch: its uploaded texture plus what it was drawn for,
+    /// The Video tab's live subtitle swatch: its uploaded texture plus what it was drawn for,
     /// so an idle frame re-uploads nothing. `None` until the tab is first shown.
     subtitle_preview: Option<PreviewCache>,
     /// A live keymap edit produced during a render frame (a binding actually changed):
@@ -1944,7 +1944,7 @@ fn settings_ui(
                     match *tab {
                         SettingsTab::General => general_tab(ui, &p, d),
                         SettingsTab::Display => display_tab(ui, &p, d),
-                        SettingsTab::Subtitles => subtitles_tab(ui, &p, d, preview),
+                        SettingsTab::Video => video_tab(ui, &p, d, preview),
                         SettingsTab::Ai => ai_tab(ui, &p, d, conn_test, models),
                         SettingsTab::QuickSort => {
                             quick_sort_tab(ui, &p, d, kb.keymap, qs_confirm_clear)
@@ -1958,16 +1958,15 @@ fn settings_ui(
 /// Dev-only (`--settings-shot`): render one Settings tab (the pinned tab strip + its card
 /// stack) into `ui` for a headless PNG preview — screen capture is unreliable on this host
 /// (TCC + borderless Metal), so this is the Settings equivalent of `--egui-shot`. Mirrors
-/// [`settings_body`] minus the window chrome. `tab` picks the tab; only the card-only tabs
-/// (General / Appearance) render content (the AI / Shortcuts tabs need live state — but the
-/// tab strip shows all four, so their icons preview here). Uses a default draft.
+/// [`settings_body`] with a default draft and no window chrome. Keep
+/// `--tab=subtitles` working for existing screenshot scripts.
 pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) {
     let p = pbui::Palette::new(dark);
     let mut draft = SettingsDraft::from_settings(&settings::Settings::default(), 120);
     let mut tab = match tab_name {
         "appearance" => SettingsTab::Display,
         "shortcuts" => SettingsTab::Shortcuts,
-        "subtitles" => SettingsTab::Subtitles,
+        "video" | "subtitles" => SettingsTab::Video,
         "quicksort" => SettingsTab::QuickSort,
         _ => SettingsTab::General,
     };
@@ -1983,16 +1982,14 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
             ui.spacing_mut().item_spacing.y = 0.0;
             match tab {
                 SettingsTab::Display => display_tab(ui, &p, &mut draft),
-                SettingsTab::Subtitles => {
-                    // A real rasterizer, built inline: the swatch IS the tab's reason to
-                    // exist, so a shot without it would preview the one thing that can't be
-                    // reviewed from the code. Worth 261 ms in a dev-only path.
+                SettingsTab::Video => {
+                    // Render the real subtitle preview in the developer screenshot.
                     let mut raster = blaze_hud::subtitle::SubtitleRasterizer::new();
                     let mut preview = PreviewCtx {
                         raster: Some(&mut raster),
                         cache: &mut None,
                     };
-                    subtitles_tab(ui, &p, &mut draft, &mut preview);
+                    video_tab(ui, &p, &mut draft, &mut preview);
                 }
                 SettingsTab::Shortcuts => {
                     // A default keymap shows both bound chords and the empty "Set"/"Add"
@@ -2056,11 +2053,7 @@ fn settings_tab_bar(ui: &mut egui::Ui, current: &mut SettingsTab) {
                 "Appearance",
                 Some(pbui::icon::Icon::Brush),
             ),
-            (
-                SettingsTab::Subtitles,
-                "Subtitles",
-                Some(pbui::icon::Icon::Captions),
-            ),
+            (SettingsTab::Video, "Video", Some(pbui::icon::Icon::Film)),
             (SettingsTab::Ai, "AI", Some(pbui::icon::Icon::Sparkles)),
             (
                 SettingsTab::QuickSort,
@@ -2597,25 +2590,6 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
                     });
             },
         );
-    });
-    ui.add_space(pbui::SECTION_GAP);
-
-    pbui::group_card(ui, p, Some("Videos and Slideshows"), |ui| {
-        #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
-        pbui::card_row(
-            ui,
-            p,
-            None,
-            if cfg!(windows) {
-                "Deinterlace DVDs automatically"
-            } else {
-                "Deinterlace video automatically"
-            },
-            Some("Smooth motion in interlaced footage. Applies when you open a video."),
-            |ui| {
-                pbui::toggle(ui, p, &mut d.deinterlace);
-            },
-        );
         pbui::card_row(
             ui,
             p,
@@ -2761,7 +2735,7 @@ struct PreviewCache {
     key: (blaze_app_core::subtitle::SubtitleStyle, u32, u32, [u8; 3]),
 }
 
-/// What the Subtitles tab needs to draw its swatch.
+/// What the Video tab needs to draw its subtitle swatch.
 ///
 /// ⚠ `raster` is **borrowed from the app's one and only `SubtitleRasterizer`** — never a
 /// second one. `FontSystem::new()` is 261 ms and ~1114 faces held for the life of the
@@ -2773,9 +2747,9 @@ struct PreviewCtx<'a> {
     cache: &'a mut Option<PreviewCache>,
 }
 
-/// The **Subtitles** tab (task #90.4 on winit): the owner's eight axes over a live preview.
+/// Video playback and subtitle settings, with a live preview.
 ///
-/// The macOS pane (`SubtitlesPane.swift`) is the reference; this mirrors its grouping,
+/// The macOS pane (`VideoPane.swift`) is the reference; this mirrors its grouping,
 /// bounds, and copy so the two shells teach the same thing. Two deliberate differences:
 /// the style binds as a struct rather than a flattened FFI form, and there is no debounce —
 /// egui folds the draft after the frame and only writes on a real diff, so a slider drag is
@@ -2794,7 +2768,7 @@ struct PreviewCtx<'a> {
 /// through `×100` and `÷100` is not bit-exact (`0.04` comes back `0.040000001`), and the
 /// settings fold saves on any diff — so writing back unconditionally would spew a config
 /// write every frame the tab was merely *open*.
-fn subtitles_tab(
+fn video_tab(
     ui: &mut egui::Ui,
     p: &pbui::Palette,
     d: &mut SettingsDraft,
@@ -2802,11 +2776,28 @@ fn subtitles_tab(
 ) {
     use blaze_app_core::subtitle as sub;
 
-    subtitle_preview_swatch(ui, p, d, preview);
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+    {
+        pbui::group_card(ui, p, Some("Playback"), |ui| {
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                if cfg!(windows) {
+                    "Deinterlace DVDs automatically"
+                } else {
+                    "Deinterlace video automatically"
+                },
+                Some("Smooth motion in interlaced footage. Reopen the video to apply changes."),
+                |ui| {
+                    pbui::toggle(ui, p, &mut d.deinterlace);
+                },
+            );
+        });
+        ui.add_space(pbui::SECTION_GAP);
+    }
 
-    // Behaviour before appearance: everything below is how captions *look*; this is when
-    // they show up at all — which is the more consequential answer.
-    pbui::group_card(ui, p, Some("Behavior"), |ui| {
+    pbui::group_card(ui, p, Some("Subtitles"), |ui| {
         pbui::card_row(
             ui,
             p,
@@ -2823,6 +2814,8 @@ fn subtitles_tab(
         );
     });
     ui.add_space(pbui::SECTION_GAP);
+
+    subtitle_preview_swatch(ui, p, d, preview);
 
     pbui::group_card(ui, p, Some("Appearance"), |ui| {
         pbui::card_row(ui, p, None, "Font", Some("System uses the OS sans"), |ui| {
@@ -3023,7 +3016,7 @@ fn subtitles_tab(
 
     ui.add_space(pbui::GAP);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if pbui::secondary_button(ui, "Restore Defaults").clicked() {
+        if pbui::secondary_button(ui, "Reset Subtitle Style").clicked() {
             let def = sub::SubtitleStyle::default();
             d.shadow_on = def.shadow.is_some();
             d.shadow = def.shadow.unwrap_or_default();
@@ -3470,6 +3463,49 @@ mod tests {
             base,
             "a real edit must differ from the baseline (emits SettingsEdited)"
         );
+    }
+
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+    #[test]
+    fn video_settings_group_playback_and_subtitles_outside_general() {
+        let labels = |tab| {
+            let ctx = egui::Context::default();
+            blaze_ui::install_fonts(&ctx);
+            blaze_ui::apply_style(&ctx, true);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(560.0, 2600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| super::settings_shot_body(ui, true, tab));
+                },
+            );
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let general = labels("general");
+        assert!(general.contains("Slideshow interval"));
+        assert!(!general.contains("Deinterlace"));
+        let video = labels("video");
+        assert!(
+            video.contains("Playback") && video.contains("Deinterlace"),
+            "{video}"
+        );
+        assert!(video.contains("Subtitles") && video.contains("Always show forced subtitles"));
+        assert!(video.contains("Picture size"));
+        assert!(!video.contains("Slideshow interval"));
     }
 
     #[test]

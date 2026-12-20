@@ -80,7 +80,7 @@ pub enum Icon {
     Brush,
     /// Settings ▸ Shortcuts tab (matches SF `keyboard`).
     Keyboard,
-    /// Settings ▸ Subtitles tab (matches the macOS pane's SF `captions.bubble`).
+    /// Subtitle tracks in the playback controls.
     Captions,
     /// Settings ▸ Quick Sort tab (task #136) — a folder taking a file in.
     ///

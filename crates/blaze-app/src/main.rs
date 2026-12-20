@@ -3396,7 +3396,7 @@ impl App {
                     d.request_redraw();
                 }
                 WindowEvent::RedrawRequested => {
-                    // Lend the app's one rasterizer to the Subtitles tab's live swatch.
+                    // Lend the app's one rasterizer to the Video tab's live swatch.
                     // Asking for it here is also what *starts* the 261 ms font worker, so
                     // opening Settings pays that cost rather than a film's first cue.
                     d.render(core.subtitles.rasterizer_mut());
@@ -5911,7 +5911,7 @@ fn main() {
 
     // Hidden dev command: render a Settings tab headlessly to a PNG and exit — the Settings
     // equivalent of `--egui-shot`. `--settings-shot [out.png] [--light]
-    // [--tab=general|appearance|subtitles|shortcuts]`. See `egui_shot::write_settings_shot`.
+    // [--tab=general|appearance|video|quicksort|shortcuts]`. See `egui_shot::write_settings_shot`.
     if let Some(i) = args
         .iter()
         .position(|a| a == "--settings-shot" || a.starts_with("--settings-shot="))

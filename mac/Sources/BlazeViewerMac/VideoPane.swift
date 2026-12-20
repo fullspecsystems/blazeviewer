@@ -2,13 +2,8 @@ import AppKit
 import BlazeMacFfi
 import SwiftUI
 
-/// The **Subtitles** settings tab (task #90.4) — the owner's eight axes, over a live
-/// preview.
-///
-/// Its own pane, and its own draft/debounce pair separate from `SettingsDraft`, because
-/// the preview needs the *draft* style on every slider tick: folding it into the 37-field
-/// settings form would mean shipping all of it across the FFI per frame to redraw one
-/// swatch, and would couple two panes that have nothing to say to each other.
+/// Playback uses the shared settings draft. Subtitle style keeps its own
+/// draft and debounce so each live preview update only sends style fields.
 ///
 /// ## What each control is measured in, and why
 ///
@@ -28,8 +23,9 @@ import SwiftUI
 /// starts at alpha 0, and picking a hue in that popover does not raise the alpha, so the
 /// box never appeared no matter what you chose. A slider on the surface makes the on/off
 /// visible and that failure impossible.
-struct SubtitlesPane: View {
+struct VideoPane: View {
     let model: CoreModel
+    @Binding var deinterlace: Bool
     @State private var draft = SubtitleStyleDraft()
     @State private var loaded = false
     @State private var applyTask: Task<Void, Never>?
@@ -42,22 +38,14 @@ struct SubtitlesPane: View {
 
     var body: some View {
         Form {
-            Section {
-                // Full width and short, per the owner. It shows the BOTTOM of a virtual
-                // 16:9 frame — see `render_preview` for why that is not just a squash.
-                SubtitlePreview(model: model, draft: draft)
-                    .frame(height: 150)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+            Section("Playback") {
+                Toggle(isOn: $deinterlace) {
+                    Text("Deinterlace video automatically")
+                    Text("Smooth motion in interlaced footage. Reopen the video to apply changes.")
+                }
             }
 
-            // Behaviour before appearance: everything below is how captions *look*; this is
-            // when they show up at all, which is the more consequential answer. Forced
-            // subtitles are the signs and foreign dialogue a film means everyone to read, so
-            // they show without being asked for — the way every other player does it (owner,
-            // 2026-07-16). This is the escape hatch for a guaranteed-clean picture.
-            Section("Behavior") {
+            Section("Subtitles") {
                 HStack {
                     Toggle(isOn: Binding(
                         get: { forcedSubtitles },
@@ -71,6 +59,14 @@ struct SubtitlesPane: View {
             }
 
             Section("Appearance") {
+                // Full width and short, per the owner. It shows the BOTTOM of a virtual
+                // 16:9 frame — see `render_preview` for why that is not just a squash.
+                SubtitlePreview(model: model, draft: draft)
+                    .frame(height: 150)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+
                 Picker("Font", selection: $draft.fontFamily) {
                     // "" is the system font — the FFI cannot carry an Option<String>, so
                     // empty means "no choice", exactly as an absent config key does.
@@ -140,7 +136,7 @@ struct SubtitlesPane: View {
             Section {
                 HStack {
                     Spacer()
-                    Button("Restore Defaults") { draft = SubtitleStyleDraft() }
+                    Button("Reset Subtitle Style") { draft = SubtitleStyleDraft() }
                 }
             }
         }

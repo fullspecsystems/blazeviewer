@@ -2100,11 +2100,11 @@ final class CoreModel {
     }
 
     /// Begin editing (draft = the live keymap). Called when the Settings window opens.
-    // ---- The Subtitles settings tab (task #90.4) ----------------------------------
+    // ---- Subtitle controls in Video settings (task #90.4) ----------------------------------
     //
     // Its own pull/push pair, deliberately not folded into the 37-field settings form —
     // the live preview needs the DRAFT style every slider tick, and it debounces on its
-    // own schedule. See `SubtitlesPane`.
+    // own schedule. See `VideoPane`.
 
     func subtitleStyleForm() -> SubtitleStyleFfi {
         core.subtitle_style_form()
@@ -2157,7 +2157,7 @@ final class CoreModel {
         (0..<Int(subtitle_font_count())).map { subtitle_font_name(UInt($0)).toString() }
     }
 
-    /// Has the font system landed? Also *starts* it, so opening the Subtitles tab spends
+    /// Has the font system landed? Also *starts* it, so opening the Video tab spends
     /// the 261 ms while the user reads the pane rather than on a film's first cue.
     func subtitlePreviewReady() -> Bool {
         core.subtitle_preview_ready()

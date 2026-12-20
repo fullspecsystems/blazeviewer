@@ -33,7 +33,7 @@ and copy text on Mac, Windows and now the Linux AppImage.
 - Interlaced DVDs now play with smoother motion and fewer comb-like edges
   on Mac and Windows. On Mac this also works for interlaced files
   played through FFmpeg, including MKV movies.
-  Turn off automatic deinterlacing in Settings → General and reopen
+  Turn off automatic deinterlacing in Settings → Video and reopen
   the video to see the original.
 - Choose an audio track from the poster before pressing Play. The Audio
   menu shows which track will start when the decoder knows the default.
@@ -63,7 +63,7 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 - Watch embedded PGS picture subtitles in Blu-ray folders, M2TS clips
   and MKV files. Choose a track in the movie controls or press **C**.
-  Adjust **Picture size** in **Settings → Subtitles** from 40% to 133%
+  Adjust **Picture size** in **Settings → Video → Appearance** from 40% to 133%
   without changing text subtitles. Wide captions stop at the video edges.
   Lower captions move up when the playback controls would cover them.
   The opacity setting applies to both text and pictures.
@@ -106,6 +106,11 @@ and copy text on Mac, Windows and now the Linux AppImage.
 - **Open PDFs inside archives.** Press `P` on a PDF in a ZIP, 7z, RAR or tar archive to page
   through it. Return to the archive with `⌘↑` on Mac or `Alt+↑` on Windows. A locked PDF asks
   for its password, and one you've already used before you quit unlocks it for you.
+
+### Changed
+
+- **Settings → Video** brings playback and subtitle settings together.
+  It replaces the Subtitles tab. Your subtitle style and preferences stay the same.
 
 ### Fixed
 

@@ -3,19 +3,12 @@ import BlazeMacFfi
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Settings window (NS2 item 5 + the NS2.6 Shortcuts editor). Two tabs — General
-/// (a SwiftUI form over the `SettingsFormFfi` mirror) and Shortcuts (the keybinding
-/// editor over the Rust-side draft keymap). **Auto-saving, the macOS idiom — no
-/// Save/Cancel:** every General edit applies + persists after a short debounce
-/// (`settings_edited`; sliders drag continuously, so the trailing edge keeps the
-/// atomic settings.toml write off every tick), and every Shortcuts gesture commits at
-/// once (`keymapCommit`). Opened by ⌘, / the App menu (`ShowDialog("settings")` →
-/// `openSettingsAction`); closing the window (⌘W / traffic light / Esc) just flushes
-/// any pending edit and clears the core's dialog-open state.
+/// The Settings window auto-saves form changes after a short debounce.
+/// Shortcuts commit immediately. Closing the window flushes pending edits.
 struct SettingsView: View {
     let model: CoreModel
 
-    /// The editable General-tab draft (Swift value types for clean SwiftUI bindings).
+    /// Shared form draft for General, Appearance, Video and AI (Swift value types for clean SwiftUI bindings).
     @State private var draft = SettingsDraft()
     @State private var loaded = false
     /// The current image's containing folder at open ("" = nothing open) — shown,
@@ -65,15 +58,12 @@ struct SettingsView: View {
             appearancePane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Appearance", symbol: "paintbrush") }
+            VideoPane(model: model, deinterlace: $draft.deinterlace)
+                .settingsTab(cap: settingsHeightCap)
+                .tabItem { tabLabel("Video", symbol: "film") }
             aiPane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("AI", symbol: "sparkles") }
-            // Its own pane + draft (task #90.4): the live preview needs the DRAFT style on
-            // every slider tick, which folding into `SettingsDraft` would turn into
-            // shipping all 37 of its fields per frame to redraw one swatch.
-            SubtitlesPane(model: model)
-                .settingsTab(cap: settingsHeightCap)
-                .tabItem { tabLabel("Subtitles", symbol: "captions.bubble") }
             // Its own pane + its own pull/push (task #136): sixteen folder rows is a
             // screen's worth of content, and folding it into General would both blow that
             // tab's height and bury a feature you configure once and then use for hours.
@@ -202,8 +192,6 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Toggle("Deinterlace video automatically", isOn: $draft.deinterlace)
-                    .help("Smooth motion in interlaced footage such as DVDs. Applies when you open a video.")
                 Picker("Hide idle pointer", selection: $draft.cursorAutoHide) {
                     Text("Always").tag(0)
                     Text("Videos and slideshows").tag(1)

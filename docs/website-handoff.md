@@ -6,6 +6,31 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · 2026-12-20 · Video settings and screenshots**
+
+- The six Settings tabs on Mac and Windows are **General**, **Appearance**,
+  **Video**, **AI**, **Quick Sort**, and **Shortcuts**, in that order.
+  Video replaces Subtitles. The filmstrip icon and tab order are visible
+  in every full Settings screenshot, including the homepage examples.
+- Under **Settings → Video**, **Playback** contains automatic deinterlacing.
+  **Subtitles** contains **Always show forced subtitles** and the guide link.
+  **Appearance** includes text and picture sizes. **Reset Subtitle Style**
+  only resets styling. The **C** shortcut and **Playback → Subtitles**
+  still toggle dialogue subtitles.
+- Update the settings index, the existing subtitle settings guide, Video,
+  Subtitles and disc guides, screenshot manifest and search entries. Preserve
+  existing links to `/docs/settings/subtitles/` and anchors if the page moves.
+  The in-app help link still targets `/docs/subtitles/#automatic-subtitles`.
+  Compare the capture scripts against the new labels and positions.
+- Recapture General, Video and any other full Settings windows in both
+  themes where used. Include the live preview, **Text size**, **Picture
+  size** and a caption-size comparison on the Video page. Keep example
+  footage cleared for publication. The egui capture flag is
+  `--settings-shot video.png --tab=video`. The old `--tab=subtitles` alias
+  still works.
+- **Hide idle pointer** and **Slideshow interval** remain in General.
+  Disc filtering (#202) is only a proposal. Leave it out of the manual.
+
 **Unreleased · Rowan · 2026-12-20 · Guide checks through `ba9a7faf`**
 
 - All eight app links and anchors passed against the site's local `public/`.
@@ -22,7 +47,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - Keep external subtitle examples to SRT and WebVTT pending the external
   ASS check in the site's coverage notes. Avoid promising gapless
   transitions or automatic episode advance.
-- Automatic deinterlacing is on by default in **Settings → General**.
+- Automatic deinterlacing is on by default in **Settings → Video → Playback**.
   On Mac, **Deinterlace video automatically** applies to DVD titles and
   other movies using FFmpeg, such as interlaced MKVs. MP4 and MOV
   normally use Apple's player and keep its own handling of interlacing.
@@ -92,7 +117,7 @@ the published manual. Use the Git history of this file for earlier releases.
   dialogue or Shift+C to cycle tracks. Two otherwise identical rows read
   **English · PGS 1** and **English · PGS 2**. A number alone tells you
   nothing about SDH or forced translations.
-- **Settings → Subtitles → Appearance** has **Text size** and **Picture
+- **Settings → Video → Appearance** has **Text size** and **Picture
   size**. Text size uses a percentage of window height. Picture size scales
   PGS artwork from 40% to 133% of its original dimensions on the video.
   It defaults to 100%. Enlarged captions stop growing at the video edges

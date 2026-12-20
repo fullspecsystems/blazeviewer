@@ -2733,14 +2733,14 @@ impl AppCoreHandle {
         ));
     }
 
-    // ---- The Subtitles tab (task #90.4) -------------------------------------------
+    // ---- Video settings, subtitles (task #90.4) -------------------------------------------
 
     /// The saved style, for the pane to open on.
     fn subtitle_style_form(&self) -> ffi::SubtitleStyleFfi {
         subtitle_style_to_form(&self.core.settings.subtitle_style)
     }
 
-    /// Settings ▸ Subtitles ▸ "Always show forced subtitles" (task #99), for the pane to
+    /// Settings ▸ Video ▸ Subtitles ▸ "Always show forced subtitles" (task #99), for the pane to
     /// open on.
     ///
     /// Its own pair rather than a field on `SubtitleStyleFfi`: it is **behaviour, not
@@ -2809,7 +2809,7 @@ impl AppCoreHandle {
         blaze_app_core::subtitle_preview::render_preview(raster, &style, w, h, letterbox)
     }
 
-    /// Has the font system landed? Also *starts* it — opening the Subtitles tab is the
+    /// Has the font system landed? Also *starts* it — opening the Video tab is the
     /// trigger, so the 261 ms is spent while the user is reading the pane rather than on
     /// the first cue of a film.
     fn subtitle_preview_ready(&mut self) -> bool {
@@ -3646,7 +3646,7 @@ fn fire_art_rgba() -> Vec<u8> {
         .unwrap_or_default()
 }
 
-// ---- The Subtitles tab's form conversions (task #90.4) -------------------------
+// ---- The Video tab's subtitle form conversions (task #90.4) -------------------------
 //
 // Pure and total in both directions, so they are unit-testable without touching the
 // user's real settings.toml — which matters here more than usual, because
@@ -5260,7 +5260,7 @@ mod ffi {
         speak_descriptions: bool,
     }
 
-    // The Subtitles tab's flat form — a mirror of blaze_app_core::subtitle::SubtitleStyle
+    // The Video tab's flat subtitle form — a mirror of blaze_app_core::subtitle::SubtitleStyle
     // (task #90.4).
     //
     // DELIBERATELY SEPARATE from SettingsFormFfi rather than 28 more fields on it. Three
@@ -5847,7 +5847,7 @@ mod ffi {
         // partial failure can't leave half the folder names on disk.
         fn quick_sort_clear_all(&mut self);
 
-        // The Subtitles settings tab (task #90.4). Its own pull/push pair, separate from
+        // Subtitle controls in Video settings (task #90.4). Its own pull/push pair, separate from
         // the 37-field settings form — see SubtitleStyleFfi.
         fn subtitle_style_form(&self) -> SubtitleStyleFfi;
         fn subtitle_style_edited(&mut self, form: SubtitleStyleFfi);
@@ -7253,7 +7253,7 @@ mod tests {
         }
     }
 
-    // ---- The Subtitles tab's form (task #90.4) --------------------------------
+    // ---- The Video tab's subtitle form (task #90.4) --------------------------------
 
     /// The round trip that keeps a tuned look tuned. Every axis, including the ones the
     /// FFI has to reshape (Option<String>, Option<Shadow>, four [u8; 4] colours).

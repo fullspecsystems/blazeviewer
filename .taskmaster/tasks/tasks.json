@@ -1776,15 +1776,15 @@
       },
       {
         "id": 202,
-        "title": "Consider a main-feature-only view for Blu-ray folders",
+        "title": "Consider a main-feature-only view for Blu-ray and DVD folders",
         "description": "Let viewers who just want the movie hide disc artwork, menu clips and extras from Next, Previous and Thumbnails when opening a recognized disc.",
         "status": "deferred",
         "priority": "low",
         "dependencies": [],
-        "details": "Follow up on #198 after trying discs with many small assets. Decide whether a setting or a per-view toggle is worthwhile. Keep direct file opens and BDMV/STREAM browsing available either way. Leave ordinary folders and discs without a playable main feature alone.",
-        "testStrategy": "Try both the disc root and BDMV with subfolder scanning on and off. Check Space, Previous, thumbnails, explicit file opens and returning to the movie. Verify that hiding extras never leaves a split or ambiguous disc empty.",
+        "details": "Possible home in Settings → Video, alongside Playback and Subtitles. Consider “Show disc extras” (on by default) with a description of which assets it affects. Compare with a per-view toggle before implementing. Scope to explicit disc opens where a main feature is identified. Keep every episode on TV discs, avoid an empty view on bonus and ambiguous discs, and preserve normal folder browsing and explicit opens of assets, VIDEO_TS or BDMV/STREAM.",
+        "testStrategy": "Test DVD and Blu-ray folders with and without a main feature, episodic and bonus discs, incomplete copies, both recursive settings, Space and Backspace, Thumbnails, explicit clip opens and returning to the disc. Verify changing the setting never hides the only playable title or an episode.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T21:06:52.015Z"
+        "updatedAt": "2026-12-20T18:57:21.597Z"
       },
       {
         "id": 205,
@@ -1862,7 +1862,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T18:03:43.314Z",
+      "lastModified": "2026-12-20T18:57:21.597Z",
       "taskCount": 67,
       "completedCount": 3,
       "tags": [
