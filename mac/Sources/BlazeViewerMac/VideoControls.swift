@@ -8,6 +8,8 @@ struct PlaybackLayout {
     let itemOffset: CGFloat
     let side: CGFloat
     let volumeWidth: CGFloat
+    // Three 22pt buttons, two 4pt gaps and breathing room next to Next.
+    var fitsTitles: Bool { side >= 78 }
 
     init(width: CGFloat) {
         chapterOffset = width < 300 ? 26 : 30
@@ -63,10 +65,13 @@ struct VideoPlaybackRow: View {
                         .help("Volume \(model.movieLevel)%")
                     }
                     Spacer(minLength: 0)
-                    if layout.side >= 48 {
-                        TrackPickerButton(model: model, audio: true)
+                    if layout.fitsTitles && model.hasTitlePicker {
+                        TrackPickerButton(model: model, kind: .titles)
                     }
-                    TrackPickerButton(model: model, audio: false)
+                    if layout.side >= 48 {
+                        TrackPickerButton(model: model, kind: .audio)
+                    }
+                    TrackPickerButton(model: model, kind: .subtitles)
                 }
                 control(model.movieShowsPause ? "pause.fill" : "play.fill",
                         model.movieShowsPause ? "Pause" : "Play", "play_pause", size: 18)
@@ -134,21 +139,24 @@ struct TrackRow: Identifiable {
 /// cannot apply a row from one movie to the next.
 struct TrackPickerButton: View {
     let model: CoreModel
-    let audio: Bool
+    enum Kind { case audio, subtitles, titles }
+    let kind: Kind
+    @State private var extrasStart: Int?
     @State private var open = false
     @State private var rows: [TrackRow] = []
     @State private var session: UInt64 = 0
 
     var body: some View {
-        let label = audio ? "Audio track" : "Subtitles"
+        let label = kind == .titles ? "Titles" : kind == .audio ? "Audio track" : "Subtitles"
+        let captions = model.subtitlesOn ? "captions.bubble.fill" : "captions.bubble"
         Button {
             if !open {
-                session = model.chapterSessionID
+                session = kind == .titles ? model.discMenuID : model.chapterSessionID
                 reload()
             }
             open.toggle()
         } label: {
-            Image(systemName: audio ? "waveform" : (model.subtitlesOn ? "captions.bubble.fill" : "captions.bubble"))
+            Image(systemName: kind == .titles ? "list.bullet" : kind == .audio ? "waveform" : captions)
                 .font(.system(size: 14))
                 .frame(width: 22, height: 26)
                 .contentShape(Rectangle())
@@ -156,11 +164,16 @@ struct TrackPickerButton: View {
         .buttonStyle(.plain)
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityValue(audio ? "" : (model.subtitlesOn ? "On" : "Off"))
+        .accessibilityValue(kind != .subtitles ? "" : (model.subtitlesOn ? "On" : "Off"))
         .popover(isPresented: $open, arrowEdge: .top) {
-            TrackPickerPopover(title: label, rows: rows, known: model.movieTracksKnown) { row in
+            TrackPickerPopover(title: label, rows: rows, known: model.movieTracksKnown, extrasStart: extrasStart) { row in
+                if kind == .titles {
+                    model.playDiscTitle(deck: session, row: row)
+                    open = false
+                    return
+                }
                 guard session != 0, model.chapterSessionID == session else { open = false; return }
-                if audio {
+                if kind == .audio {
                     model.selectAudioTrack(row)
                     open = false
                 } else {
@@ -178,7 +191,13 @@ struct TrackPickerButton: View {
     }
 
     private func reload() {
-        rows = audio ? model.audioTrackRows() : model.subtitleTrackRows()
+        switch kind {
+        case .titles:
+            rows = model.discTitleRows()
+            extrasStart = model.extrasStart
+        case .audio: rows = model.audioTrackRows()
+        case .subtitles: rows = model.subtitleTrackRows()
+        }
     }
 }
 
@@ -188,6 +207,7 @@ struct TrackPickerPopover: View {
     let title: String
     let rows: [TrackRow]
     let known: Bool
+    let extrasStart: Int?
     let select: (Int) -> Void
 
     /// Films carry mind-boggling subtitle counts (a 30-track Blu-ray rip is unremarkable),
@@ -214,6 +234,10 @@ struct TrackPickerPopover: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(rows) { row in
+                            if row.id == extrasStart {
+                                Divider().padding(.vertical, 4)
+                                Text("Extras").font(.caption).foregroundStyle(.secondary).padding(.leading, 6)
+                            }
                             TrackPickerRow(row: row) { select(row.id) }
                                 .disabled(row.label.hasSuffix("Unsupported"))
                         }

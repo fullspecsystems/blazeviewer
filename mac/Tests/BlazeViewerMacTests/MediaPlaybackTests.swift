@@ -38,6 +38,8 @@ final class MediaPlaybackTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(layout.chapterOffset, 26)
         }
         XCTAssertGreaterThan(PlaybackLayout(width: 430).volumeWidth, 60)
+        XCTAssertFalse(PlaybackLayout(width: 280).fitsTitles)
+        XCTAssertTrue(PlaybackLayout(width: 320).fitsTitles)
     }
 
     func testChapterTickSpacingAndUnnamedChapterLabel() {

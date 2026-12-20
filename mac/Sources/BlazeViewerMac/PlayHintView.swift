@@ -38,35 +38,51 @@ struct PlayHintView: View {
         case 3: return "Open"
         case 4: return "Spin"
         case 5: return "Play Main Feature"
+        case 6: return "Play Next Title"
         default: return "Play"
         }
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.callout)
-                .foregroundStyle(.primary)
-            Text(label)
-                .font(.callout)
-                .foregroundStyle(.primary)
-            let key = model.shortcut("play_pause")
-            if !key.isEmpty { Keycap(text: key) }
+        HStack(spacing: 2) {
+            Button {
+                dismissing = true
+                model.triggerPlay()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol)
+                    Text(label)
+                    let key = model.shortcut(model.playHintKind == 6 ? "skip_next" : "play_pause")
+                    if !key.isEmpty { Keycap(text: key) }
+                }
+                .padding(inset)
+                .contentShape(Rectangle())
+            }
+            if model.playHintKind == 7 && !model.thumbsVisible {
+                Divider().frame(height: 14)
+                Button {
+                    model.menuAction("thumbnails")
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(model.browseTitlesLabel)
+                        let key = model.shortcut("thumbnails")
+                        if !key.isEmpty { Keycap(text: key) }
+                    }
+                    .padding(inset)
+                    .contentShape(Rectangle())
+                }
+            }
         }
-        // The leading icon is inset the same as the top/bottom (it leads with a symbol, not
-        // text, so it doesn't need the info line's roomier text gutter).
-        .padding(.leading, inset)
-        .padding(.trailing, inset)
-        .padding(.vertical, inset)
+        .buttonStyle(.plain)
+        .font(.callout)
+        .foregroundStyle(.primary)
+        .lineLimit(1)
         .panelBackground(cornerRadius: pillRadius, opacity: model.panelOpacity)
         // Make the *whole* pill (padding + material, not just the text) the hover/click region —
         // without this the padded areas don't hit-test, so hover often never fires.
         .contentShape(RoundedRectangle(cornerRadius: pillRadius))
         // `dismissing` keeps the lit look through the click's fade-out.
         .onImageHoverGlow(extraActive: dismissing) { model.playHintHover($0) }
-        .onTapGesture {
-            dismissing = true  // hold the lit look while it fades away
-            model.triggerPlay()
-        }
+        .onChange(of: model.playHintKind) { _, _ in dismissing = false }
     }
 }

@@ -274,6 +274,9 @@ impl AppCore {
         // — and deliberately BEFORE the held-key insert, so holding space can't
         // hold-to-blaze off a video it just paused. `Ended`/`Failed` clips fall
         // through to plain navigation (space never replays a finished film).
+        if action == Action::SkipNext && self.play_next_at_end() {
+            return;
+        }
         if action == Action::Next && self.space_toggles_video() {
             if let Some(item) = self.displayed_item {
                 self.video_play_pause(item);
@@ -321,6 +324,10 @@ impl AppCore {
             Nav::Random => self.playlist.random_next(),
             Nav::RandomPrev => self.playlist.random_prev(),
         }
+        self.follow_playlist();
+    }
+
+    pub(super) fn follow_playlist(&mut self) {
         self.target_item = self.playlist.current();
         // Both modes use the async engine: present on a ring hit, else hold the
         // previous frame while the decode (fit-sized or full-res) lands.

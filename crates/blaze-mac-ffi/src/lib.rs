@@ -1420,6 +1420,28 @@ impl AppCoreHandle {
         self.core.context_guide().map_or(0, |g| g as u8)
     }
 
+    fn disc_menu_id(&self) -> u64 {
+        self.core.disc_menu_id()
+    }
+    fn disc_title_count(&self) -> usize {
+        self.core.disc_title_count()
+    }
+    fn disc_episode_count(&self) -> usize {
+        self.core.disc_episode_count()
+    }
+    fn disc_extras_start(&self) -> usize {
+        self.core.disc_extras_start()
+    }
+    fn disc_title_label(&self, row: usize) -> String {
+        self.core.disc_title_label(row)
+    }
+    fn current_disc_title(&self) -> i64 {
+        self.core.current_disc_title().map_or(-1, |i| i as i64)
+    }
+    fn play_disc_title(&mut self, deck: u64, row: usize) {
+        self.core.play_disc_title(deck, row)
+    }
+
     fn chapter_menu_id(&self) -> u64 {
         self.core.chapter_menu_id()
     }
@@ -2602,6 +2624,7 @@ impl AppCoreHandle {
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
+            continuous_episodes: s.continuous_episodes,
             cursor_auto_hide: match s.cursor_auto_hide {
                 CursorAutoHide::Always => 0,
                 CursorAutoHide::Playback => 1,
@@ -3866,6 +3889,7 @@ fn fold_settings_form(
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
+    s.continuous_episodes = form.continuous_episodes;
     s.cursor_auto_hide = match form.cursor_auto_hide {
         0 => CursorAutoHide::Always,
         2 => CursorAutoHide::Never,
@@ -5245,6 +5269,7 @@ mod ffi {
         startup_mode: u8,
         slideshow_interval_secs: f64,
         deinterlace: bool,
+        continuous_episodes: bool,
         cursor_auto_hide: u8,
         picker_fixed: bool,
         picker_dir: String,
@@ -5493,6 +5518,14 @@ mod ffi {
         // flyout for exactly the files that carry subtitle tracks.
         fn video_showing(&self) -> bool;
         fn set_native_chapters(&mut self, id: u64, input: ChapterInput);
+        fn disc_menu_id(&self) -> u64;
+        fn disc_title_count(&self) -> usize;
+        fn disc_episode_count(&self) -> usize;
+        fn disc_extras_start(&self) -> usize;
+        fn disc_title_label(&self, row: usize) -> String;
+        fn current_disc_title(&self) -> i64;
+        fn play_disc_title(&mut self, deck: u64, row: usize);
+
         fn chapter_menu_id(&self) -> u64;
         fn chapters_loading(&self) -> bool;
         fn chapter_count(&self) -> usize;
@@ -6991,9 +7024,14 @@ mod tests {
     fn deinterlace_auto_and_off_cross_the_settings_form() {
         let mut h = test_handle(800, 600, 1.0);
         assert!(h.settings_form().deinterlace);
+        assert!(!h.settings_form().continuous_episodes);
+        h.core.settings.continuous_episodes = true;
         h.core.settings.deinterlace = false;
         let form = h.settings_form();
         assert!(!form.deinterlace);
+        assert!(
+            fold_settings_form(&Default::default(), &form, form.refresh_hz).continuous_episodes
+        );
         assert!(!fold_settings_form(&Default::default(), &form, form.refresh_hz).deinterlace);
     }
 

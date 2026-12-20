@@ -2001,6 +2001,7 @@ mod tests {
     #[test]
     fn disc_poster_skips_a_long_black_intro() {
         let movie = blaze_source::bluray::MainFeature {
+            playlist: None,
             dvd: None,
             parts: Vec::new(),
             artwork: blaze_source::bluray::DiscArtwork {

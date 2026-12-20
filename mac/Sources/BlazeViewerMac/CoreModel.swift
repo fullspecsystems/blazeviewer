@@ -115,6 +115,8 @@ final class CoreModel {
     private(set) var movieShowsPause = false
     private(set) var movieLevel: UInt8 = 100
     private(set) var hasOtherItems = false
+    private(set) var hasTitlePicker = false
+    private(set) var browseTitlesLabel = ""
     private(set) var movieSession: UInt64 = 0
     private(set) var movieTracksKnown = false
     var movieGain: Float { core.movie_gain() }
@@ -1906,11 +1908,11 @@ final class CoreModel {
         schedulePlayHintFade()
     }
 
-    /// The main feature is a persistent play target until playback or navigation.
+    /// Main feature and next title stay available until playback or navigation.
     private func schedulePlayHintFade() {
         playHintFadeTask?.cancel()
         playHintFadeTask = nil
-        guard playHintKind != 5 else { return }
+        guard playHintKind != 5, playHintKind != 6 else { return }
         playHintFadeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard let self, !Task.isCancelled, !self.playHintHovered else { return }
@@ -1934,10 +1936,10 @@ final class CoreModel {
         }
     }
 
-    /// Click the hint → play (same as the P key); dismiss it since it's done its job.
+    /// Dispatch the action shown on the hint, including continuation at the end.
     func triggerPlay() {
         hidePlayHint()
-        menuAction("play_pause")
+        menuAction(playHintKind == 6 ? "skip_next" : "play_pause")
     }
 
     // ── The "Press F to exit fullscreen" hint (task #55) ──
@@ -2462,6 +2464,8 @@ final class CoreModel {
             if movieTracksKnown != known { movieTracksKnown = known }
             let level = core.movie_level()
             if movieLevel != level { movieLevel = level }
+            let titles = core.disc_menu_id() != 0
+            if hasTitlePicker != titles { hasTitlePicker = titles }
             let others = core.thumb_count() > 1
             if hasOtherItems != others { hasOtherItems = others }
             let session = core.video_controls_session_id()
@@ -2481,10 +2485,14 @@ final class CoreModel {
             if playHintVisible { hidePlayHint() }
         } else {
             if phKind != playHintKind {
-                if playHintKind == 5 { hidePlayHint() }
+                if playHintKind == 5 || playHintKind == 6 { hidePlayHint() }
                 playHintKind = phKind
             }
-            if phSeq != playHintSeq || (phKind == 5 && !playHintVisible) {
+            if phSeq != playHintSeq || ((phKind == 5 || phKind == 6) && !playHintVisible) {
+                if phKind == 7 {
+                    let episodes = core.disc_episode_count()
+                    browseTitlesLabel = episodes > 0 ? "Browse \(episodes) episodes" : "Browse titles"
+                }
                 playHintSeq = phSeq
                 showPlayHint()
             }
@@ -3799,6 +3807,22 @@ final class CoreModel {
     func chapterLabel(at seconds: Double) -> String? {
         let index = Int(core.chapter_at(seconds))
         return chapters.indices.contains(index) ? chapters[index].label(index: index) : nil
+    }
+
+    var discMenuID: UInt64 { core.disc_menu_id() }
+    var extrasStart: Int { Int(core.disc_extras_start()) }
+    func discTitleRows() -> [TrackRow] {
+        let current = Int(core.current_disc_title())
+        return (0..<Int(core.disc_title_count())).map { i in
+            TrackRow(id: i, label: core.disc_title_label(UInt(i)).toString(), active: i == current)
+        }
+    }
+
+    func playDiscTitle(deck: UInt64, row: Int) {
+        guard row >= 0 else { return }
+        core.play_disc_title(deck, UInt(row))
+        kick()
+        drainEffects()
     }
 
     func chapterMenuLabel(_ index: Int) -> String {

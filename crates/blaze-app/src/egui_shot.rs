@@ -352,7 +352,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             undo: Some("Undo Rotate photo.jpg".to_string()),
             ..Default::default()
         };
-        crate::menu::menu_bar_spec(&keymap, &state, [false, false])
+        crate::menu::menu_bar_spec(&keymap, &state, [false, false], false)
     };
     let raw = || egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -868,6 +868,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 session: 1,
                 level: 65,
                 multiple: true,
+                titles: false,
                 subtitles: true,
                 picker: None,
                 chapters: Some(panels_ui::ChapterBar::sample()),
@@ -892,6 +893,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         failure: None,
         play_hint: (!tree_only).then(|| panels_ui::PlayHintFrame {
             kind: 1,
+            browse: None,
             shortcut: "P".into(),
             alpha: 1.0,
         }),

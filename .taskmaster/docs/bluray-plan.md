@@ -309,7 +309,60 @@ work, persisted titles, extra folder history or on-disk subtitle caches.
 Before shipping, update the changelog, keyboard help and website handoff
 for the behaviours actually verified on each platform.
 
+### Real-disc test corpus
+
+Keep the discs outside the repository and open them read-only. Exercise
+folder detection, the poster, chapter selection, audio, picture subtitles
+and transitions in the shipping player. Use a temporary profile for QA.
+
+| Sample | Expected result |
+| --- | --- |
+| TV DVD, 17 titles | Titles 3–10 are the eight episodes. Nine extras follow. No automatic jump from 10 into the extras. |
+| Bonus DVD with PC content | Nine peers. Opening DVD-ROM directly still shows its 158 files. |
+| Concert DVD | Two parts across the clock reset at 3961.92 s. Check both audio mixes around the join. |
+| 144-playlist Blu-ray | One movie plus 18 verified standalone extras. Picking an extra must not reuse the movie's external SRT. |
+| Three-clip Blu-ray | One continuous title. Do not promote the intro and tail to the Titles menu. |
+| The Godfather (1972), UHD, 32 playlists | Select 00800, stream 00005, 95,312,769,024 bytes, 2:55:28 and 24 chapters. Skip 00020, which repeats the same clip 243 times. |
+
+For the UHD sample, use the disc root or BDMV as `BLAZE_UHD_FOLDER`.
+Run with the normal local FFmpeg build environment.
+
+```sh
+cargo run --locked -p blaze-source --example bluray_probe -- "$BLAZE_UHD_FOLDER"
+cargo test --locked -p blaze-app-core --features ffvideo --test bluray -- --ignored --nocapture
+```
+
+Check the 3840×2160 HEVC Main 10 base picture (PID 0x1011, PQ/BT.2020).
+The 1920×1080 enhancement stream (0x1015) must never replace it.
+The opt-in FFmpeg check decodes HDR frames and reads audio at chapters 2
+and 13. Also check playback and seek on the native Windows path, the
+audio languages and PGS. Do not infer the channel count from the folder
+name. The sample's TrueHD stream probes as six channels.
+No enhancement-layer rendering is implied.
+
 ## Handoff
+
+**2026-12-20 · Rowan → Ember · Disc titles, continuation and UHD**
+
+- Pull main and check the Windows Playback → Titles submenu, current tick,
+  Extras, the movie bar's list picker at wide and narrow sizes, and
+  Shift+T on the TV DVD poster. Choose Title 5, play out the last second,
+  and use Shift+Space or the persistent Play Next Title hint for 6.
+  With automatic continuation on, 6 should advance to 7. A paused seek
+  to the end should stay put. Title 10 must stop. Check Replay and restore
+  the setting afterwards. Use a scratch profile and keep the share read-only.
+- Test the UHD sample above with Media Foundation, including the selected
+  video size and HDR. Mac FFmpeg returned full-size linear half-float
+  frames with matching audio seek timestamps at both chapter targets.
+  MPLS type 10 used to prevent opening this movie. Only the matching
+  in-mux layout is accepted, with the original whole-clip checks intact.
+- Disc titles stay in their authored order ahead of ordinary files.
+  The episode heuristic needs at least three comparable 10–75 minute
+  titles and no main movie. On Blu-ray it also requires distinct whole
+  clips without competing long playlists. For a movie, inspect at most
+  32 single-clip extras of 1 to under 20 minutes, skipping repeats and
+  trims. Unknown layouts still fall back to browsing clips. Recursive
+  folder grouping remains separate work in #202.
 
 **2026-12-20 · Ember → Rowan · Missing Windows codecs offer the Store extension**
 

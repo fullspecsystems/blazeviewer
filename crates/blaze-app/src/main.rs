@@ -785,6 +785,10 @@ struct App {
     /// `subtitle_tracks_menu`, same reasons.
     audio_tracks_menu: Option<muda::Submenu>,
     audio_menu_sig: Option<AudioMenuSig>,
+    titles_menu: Option<muda::Submenu>,
+    title_menu_state: Option<(u64, Option<usize>)>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    title_chooser: Option<panels_ui::MoviePicker>,
     chapters_menu: Option<muda::Submenu>,
     chapter_menu: ChapterMenu,
     /// The File ▸ Quick Sort flyout (task #136) — same rebuilt-rows shape again.
@@ -1044,6 +1048,7 @@ impl App {
             dragging: false,
             rotations: HashMap::new(),
             video_resume: HashMap::new(),
+            pending_disc_play: None,
             zoom_started: None,
             zoom_last: None,
             zoom_ease: None,
@@ -1337,6 +1342,10 @@ impl App {
             subtitle_menu_sig: None,
             audio_tracks_menu: None,
             audio_menu_sig: None,
+            titles_menu: None,
+            title_menu_state: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            title_chooser: None,
             chapters_menu: None,
             chapter_menu: ChapterMenu::default(),
             quick_sort_menu: None,
@@ -1733,6 +1742,10 @@ impl App {
     #[cfg(all(unix, not(target_os = "macos")))]
     fn menu_key(&mut self, code: KeyCode) -> menu::MenuKeyOutcome {
         use menu::{MenuKey, MenuKeyOutcome};
+        if code == KeyCode::Escape && self.title_chooser.take().is_some() {
+            self.overlay_dirty = true;
+            return MenuKeyOutcome::Consumed;
+        }
         let open = self.menu_nav.open.is_some();
         let alt = self.core.mods.alt;
         let key = if open {
@@ -1767,6 +1780,7 @@ impl App {
                     &self.core.keymap,
                     &self.current_menu_state(),
                     [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
+                    self.core.disc_menu_id() != 0,
                 );
                 menu::menu_nav_key(&mut self.menu_nav, &groups, k)
             }
@@ -2035,7 +2049,7 @@ impl App {
                         self.movie_picker = None;
                     } else {
                         if !picker.known && self.core.subtitle_tracks_known() {
-                            *picker = panels_ui::MoviePicker::open(&mut self.core, picker.audio);
+                            *picker = panels_ui::MoviePicker::open(&mut self.core, picker.kind);
                         }
                         pr.picker = Some(picker.clone());
                     }
@@ -2109,6 +2123,7 @@ impl App {
                 &self.core.keymap,
                 &self.current_menu_state(),
                 [false, true].map(|forward| self.core.chapter_destination(forward).is_some()),
+                self.core.disc_menu_id() != 0,
             )
         });
         // The highlight this render shows, reported to the core once the texture is handed over.
@@ -2119,6 +2134,16 @@ impl App {
             // disjoint `&mut self.egui_overlay` borrow.
             #[cfg(all(unix, not(target_os = "macos")))]
             let menu_nav = &mut self.menu_nav;
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if self.title_chooser.as_ref().is_some_and(|t| {
+                t.deck != self.core.disc_menu_id()
+                    || t.session != self.core.video_controls_session_id()
+                    || menu_groups.is_none()
+            }) {
+                self.title_chooser = None;
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let title_chooser = &self.title_chooser;
             // Disjoint field-locals so the thumbs strip can read the core + own its texture
             // cache inside the closure alongside the `&mut self.egui_overlay` borrow.
             let thumb_core = &self.core;
@@ -2154,6 +2179,9 @@ impl App {
                     }
                     #[cfg(all(unix, not(target_os = "macos")))]
                     if let Some(groups) = &menu_groups {
+                        if let Some(chooser) = title_chooser {
+                            panels_ui::picker_popup(ctx, chooser, None, &mut actions);
+                        }
                         panels_ui::menu_bar(
                             ctx,
                             frame.dark,
@@ -2366,22 +2394,33 @@ impl App {
                 }
             }
             A::MoviePicker(request) => {
-                self.movie_picker = request.and_then(|(session, audio)| {
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    self.title_chooser = None;
+                }
+                self.movie_picker = request.and_then(|(session, kind)| {
                     (session != 0 && session == self.core.video_controls_session_id())
-                        .then(|| panels_ui::MoviePicker::open(&mut self.core, audio))
+                        .then(|| panels_ui::MoviePicker::open(&mut self.core, kind))
                 });
             }
             A::MovieTrack {
                 session,
-                audio,
+                deck,
+                kind,
                 row,
             } => {
                 self.movie_picker = None;
-                if session != 0 && session == self.core.video_controls_session_id() {
-                    if audio {
-                        self.select_audio_track(row);
-                    } else {
-                        self.core.select_subtitle_row(row);
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    self.title_chooser = None;
+                }
+                if session == self.core.video_controls_session_id()
+                    && (session != 0 || kind == panels_ui::PickerKind::Titles)
+                {
+                    match kind {
+                        panels_ui::PickerKind::Titles => self.core.play_disc_title(deck, row),
+                        panels_ui::PickerKind::Audio => self.select_audio_track(row),
+                        panels_ui::PickerKind::Subtitles => self.core.select_subtitle_row(row),
                     }
                 }
             }
@@ -2699,6 +2738,8 @@ impl App {
             self.subtitle_tracks_menu = Some(built.subtitle_tracks);
             self.quick_sort_menu = Some(built.quick_sort);
             self.audio_tracks_menu = Some(built.audio_tracks);
+            self.titles_menu = Some(built.titles);
+            self.title_menu_state = None;
             self.chapters_menu = Some(built.chapters);
             self.chapter_menu = ChapterMenu::default();
             self.view_checks = Some(built.checks);
@@ -2791,6 +2832,42 @@ impl App {
             if let Err(e) = appended {
                 eprintln!("menu: failed to append a subtitle track row: {e}");
             }
+        }
+    }
+
+    fn refresh_title_menu(&mut self) {
+        let Some(menu) = &self.titles_menu else {
+            return;
+        };
+        let deck = self.core.disc_menu_id();
+        let current = self.core.current_disc_title();
+        if self.title_menu_state == Some((deck, current)) {
+            return;
+        }
+        self.title_menu_state = Some((deck, current));
+        while menu.remove_at(0).is_some() {}
+        menu.set_enabled(deck != 0);
+        if deck == 0 {
+            return;
+        }
+        let mut extras = None;
+        let split = self.core.disc_extras_start();
+        for i in 0..self.core.disc_title_count() {
+            if i == split {
+                let sub = muda::Submenu::new("Extras", true);
+                let _ = menu.append(&muda::PredefinedMenuItem::separator());
+                let _ = menu.append(&sub);
+                extras = Some(sub);
+            }
+            let label = self.core.disc_title_label(i);
+            let item = muda::CheckMenuItem::with_id(
+                format!("title:{deck}:{i}"),
+                label,
+                true,
+                current == Some(i),
+                None,
+            );
+            let _ = extras.as_ref().unwrap_or(menu).append(&item);
         }
     }
 
@@ -3266,6 +3343,15 @@ impl App {
                 self.core.copy_pdf_text();
             }
             MenuAction::CopyPageImage => self.core.copy_image(),
+            #[cfg(all(unix, not(target_os = "macos")))]
+            MenuAction::DiscTitles => {
+                self.movie_picker = None;
+                self.title_chooser = Some(panels_ui::MoviePicker::open(
+                    &mut self.core,
+                    panels_ui::PickerKind::Titles,
+                ));
+                self.overlay_dirty = true;
+            }
             other => self.core.dispatch_action(other.to_action()),
         }
     }
@@ -3595,15 +3681,14 @@ impl App {
     fn tick_play_hint(&mut self, now: Instant) -> Option<(u8, f32)> {
         self.play_hint_wake = None;
         let kind = self.core.play_hint_kind();
-        // The main feature stays actionable even after the ordinary hold
-        // expires. Drop its pinned state before landing on another clip.
-        let feature = kind == 5;
-        if !feature && kind != 0 && self.play_hint_kind == 5 {
+        // Main Feature and Play Next Title stay actionable until navigation or play.
+        let pinned = matches!(kind, 5 | 6);
+        if !pinned && kind != 0 && matches!(self.play_hint_kind, 5 | 6) {
             self.play_hint_shown = None;
         }
         if kind != 0
             && (self.core.play_hint_seq != self.play_hint_seq
-                || (feature && (self.play_hint_kind != kind || self.play_hint_shown.is_none())))
+                || (pinned && (self.play_hint_kind != kind || self.play_hint_shown.is_none())))
         {
             self.play_hint_seq = self.core.play_hint_seq;
             self.play_hint_shown = Some(now);
@@ -3623,7 +3708,7 @@ impl App {
         } else if kind == 0 && self.play_hint_fade_out.is_none() {
             // The item stopped being a motion item (played / advanced) → fade out.
             self.play_hint_fade_out = Some(now);
-        } else if !feature
+        } else if !pinned
             && self.play_hint_fade_out.is_none()
             && now.duration_since(shown) >= PLAY_HINT_FADE_IN + PLAY_HINT_HOLD
         {
@@ -3654,7 +3739,7 @@ impl App {
             None
         } else if now.duration_since(shown) < PLAY_HINT_FADE_IN {
             Some(now + ANIM_FRAME)
-        } else if feature {
+        } else if pinned {
             None
         } else {
             Some(shown + PLAY_HINT_FADE_IN + PLAY_HINT_HOLD)
@@ -5242,6 +5327,9 @@ impl ApplicationHandler for App {
                 self.core.select_subtitle_row(row);
                 self.menu_state = None;
                 self.subtitle_menu_sig = None;
+            } else if let Some((deck, index)) = menu::title_row(ev.id.as_ref()) {
+                self.core.play_disc_title(deck, index);
+                self.title_menu_state = None;
             } else if let Some((session, index)) = menu::chapter_row(ev.id.as_ref()) {
                 self.core.jump_chapter(session, index);
                 // Undo muda's optimistic checkmark until the new frame lands.
@@ -5279,6 +5367,7 @@ impl ApplicationHandler for App {
         self.refresh_quick_sort_menu();
         #[cfg(any(windows, target_os = "macos"))]
         self.refresh_audio_track_menu();
+        self.refresh_title_menu();
         self.refresh_chapter_menu();
         // 0b. Apply any files dropped on the window this burst (coalesced — winit
         // delivers one `DroppedFile` per file).
@@ -5437,7 +5526,20 @@ impl ApplicationHandler for App {
         if last != hint || (hint.is_some() && self.overlay_dirty) {
             self.play_hint_frame = hint.map(|(kind, alpha)| panels_ui::PlayHintFrame {
                 kind,
-                shortcut: self.core.shortcut_for(Action::PlayPause),
+                shortcut: self.core.shortcut_for(if kind == 6 {
+                    Action::SkipNext
+                } else {
+                    Action::PlayPause
+                }),
+                browse: (kind == 7 && !self.core.thumbs_visible()).then(|| {
+                    let episodes = self.core.disc_episode_count();
+                    let label = if episodes > 0 {
+                        format!("Browse {episodes} episodes")
+                    } else {
+                        "Browse titles".to_owned()
+                    };
+                    (label, self.core.shortcut_for(Action::Thumbnails))
+                }),
                 alpha,
             });
             self.overlay_dirty = true;

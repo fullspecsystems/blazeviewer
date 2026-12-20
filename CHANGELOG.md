@@ -20,6 +20,13 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Added
 
+- Choose a DVD or Blu-ray title from **Playback → Titles** or the list
+  button beside the audio controls. Thumbnails show shorter labels and
+  running times. At the end of an episode, click **Play Next Title** or
+  press **Shift+Space**. Turn on **Play the next episode automatically**
+  in **Settings → Video** to keep watching until the extras.
+- Compatible UHD Blu-rays with a matching Dolby Vision enhancement layer
+  can play their HDR base video. Blaze does not apply the enhancement layer.
 - Open an unencrypted DVD folder, its `VIDEO_TS` directory or
   `VIDEO_TS/VIDEO_TS.IFO`. Press **P** to play the main feature across
   split VOB files. Browse other titles with **Space** and **Backspace**,

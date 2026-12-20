@@ -32,11 +32,15 @@ impl AppCore {
     /// animation (play ▶), `4` = a 3D model ready to turn (360°, reads *Spin*; task #153). An
     /// archive door has **no pill** — its affordance is the door card (task #105), which is the
     /// only thing on screen for it. `3` opens a PDF and `5` plays a disc feature.
+    /// `6` offers the next title at the end and `7` adds a shortcut to browse titles.
     /// Stays consistent with `maybe_show_anim_hint` (which bumps `play_hint_seq`): a fresh motion
     /// item is a Live Photo (→1) or has an `animated` container (→2), and a model shows the pill
     /// until the user turns, zooms or spins it (→0 once the live view is up).
     pub fn play_hint_kind(&self) -> u8 {
-        if self.playback.is_some() || self.video.is_some() {
+        if self.next_at_end().is_some() {
+            return 6; // Play Next Title
+        }
+        if self.playback.is_some() || self.video.is_some() || self.pending_disc_play.is_some() {
             return 0; // engaged — no hint while it plays/pauses
         }
         let Some(item) = self.displayed_item else {
@@ -44,6 +48,8 @@ impl AppCore {
         };
         if self.source.feature(item).is_some_and(|t| t.is_main()) {
             5 // Play Main Feature
+        } else if self.disc_title_count() > 1 && item < self.disc_extras_start() {
+            7 // Play and browse titles
         } else if self.pdf_openable(item) {
             3
         } else if self.is_live_photo(item) {
@@ -158,6 +164,7 @@ mod tests {
         let bd = disc.join("BDMV");
         let extra = bd.join("STREAM/00002.m2ts");
         let feature = Arc::new(blaze_source::bluray::MainFeature {
+            playlist: None,
             dvd: None,
             parts: Vec::new(),
             artwork: Default::default(),
@@ -228,6 +235,7 @@ mod tests {
         let stream = root.join("BDMV/STREAM/00011.m2ts");
         let cover = root.join("cover.jpg");
         let feature = Arc::new(blaze_source::bluray::MainFeature {
+            playlist: None,
             dvd: None,
             parts: Vec::new(),
             artwork: Default::default(),

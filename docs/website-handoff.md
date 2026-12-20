@@ -6,6 +6,27 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · DVD and Blu-ray titles**
+
+- Open a disc folder with several playable titles. **Playback → Titles**
+  works from the poster, and the list button beside Audio opens the same
+  choices during playback. Narrow windows omit the button. The current
+  title has a checkmark. Choosing a title starts it from the beginning.
+- On a TV disc the poster can offer **Browse 8 episodes**. Click it or
+  use **Shift+T** for Thumbnails. Show a short authored number and time
+  such as **Title 3 · 21:36**. Title 3 can be the first episode on a disc.
+  Extras have their own group when Blaze recognizes a series or movie.
+- At the end, click **Play Next Title** or press **Shift+Space** to
+  continue within the group. **P** still replays. The hint follows the
+  configured skip shortcut. Normal file navigation still works.
+- **Settings → Video → Playback → Play the next episode automatically**
+  defaults to off. It stops before extras and never wraps. Recognition
+  depends on the disc layout. Avoid promising all playlists, episode names
+  or disc menus. Compatible dual-layer UHD discs play the base HDR video
+  only. Do not advertise Dolby Vision processing.
+- Suggested screenshots in the site's own fixture set: the poster with
+  Browse, the list with Extras, the end prompt and the Video settings pane.
+
 **Unreleased · Ember · Missing Windows video codecs**
 
 - Windows only. Blaze plays most video through Windows, which needs

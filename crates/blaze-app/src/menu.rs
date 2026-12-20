@@ -133,6 +133,12 @@ pub fn chapter_row(id: &str) -> Option<(u64, usize)> {
     Some((session.parse().ok()?, index.parse().ok()?))
 }
 
+/// Queued title selections carry the deck generation, not the video session.
+pub fn title_row(id: &str) -> Option<(u64, usize)> {
+    let (deck, row) = id.strip_prefix("title:")?.split_once(':')?;
+    Some((deck.parse().ok()?, row.parse().ok()?))
+}
+
 /// The picker row a dynamic audio-track id names (`"audio_track:2"` → `Some(2)`), or
 /// `None` for any other id. **The row indexes `AppCore::audio_picker_rows`** — the same
 /// list `A`/`Shift+A` cycle and the Mac's flyout walk, and unlike the subtitle list it
@@ -320,6 +326,8 @@ pub enum MenuAction {
     FramePrev,
     ChapterPrev,
     ChapterNext,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    DiscTitles,
     MuteLiveAudio,
     ToggleSubtitles,
     SubtitleCycle,
@@ -389,6 +397,9 @@ impl MenuAction {
             MenuAction::ComparePin => Action::ComparePin,
             MenuAction::CompareToggle => Action::CompareToggle,
             MenuAction::PlayPause => Action::PlayPause,
+            // The windowed Linux menu intercepts the chooser in dispatch_menu.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            MenuAction::DiscTitles => Action::Thumbnails,
             MenuAction::FrameNext => Action::FrameNext,
             MenuAction::FramePrev => Action::FramePrev,
             MenuAction::ChapterPrev => Action::ChapterPrev,
@@ -660,6 +671,7 @@ pub struct BuiltMenu {
     /// (and the same ⚠ never-disable-the-holder rule) as `subtitle_tracks`.
     pub audio_tracks: Submenu,
     pub chapters: Submenu,
+    pub titles: Submenu,
     pub checks: ViewChecks,
     /// Image ▸ Next and Playback ▸ Play/Pause, re-labelled when a video starts or stops
     /// owning Space (task #142).
@@ -948,11 +960,13 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     // The Audio Track flyout (task #99): audio and subtitles side by side is the reason
     // this menu exists. No toggle pairs with it — you can't turn audio *off* from a
     // track list (that's Mute) — and it sits above the subtitle pair, macOS-style.
+    let titles = Submenu::new("Titles", false);
     let chapters = Submenu::new("Chapters", true);
     let audio_tracks = Submenu::new("Audio Track", true);
     let playback = Submenu::new("&Playback", true);
     let _ = playback.append_items(&[
         &play_pause,
+        &titles,
         &chapters,
         &item(
             ids::FRAME_NEXT,
@@ -1009,6 +1023,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         quick_sort,
         audio_tracks,
         chapters,
+        titles,
         context_hints: ContextHints { next, play_pause },
         checks: ViewChecks {
             fit,
@@ -1067,6 +1082,7 @@ pub fn menu_bar_spec(
     keymap: &Keymap,
     s: &crate::contract::MenuState,
     chapter_steps: [bool; 2],
+    has_titles: bool,
 ) -> Vec<MenuGroup> {
     use crate::contract::ScaleMode;
     // A plain (uncheckable) item; `label` may carry a hardcoded "\tHint".
@@ -1351,6 +1367,7 @@ pub fn menu_bar_spec(
                     &l(PLAY_PAUSE_LABEL, Action::PlayPause),
                     true,
                 ),
+                item(MenuAction::DiscTitles, "Titles…", has_titles),
                 item(
                     MenuAction::ChapterPrev,
                     &l("Previous Chapter", Action::ChapterPrev),
@@ -2121,6 +2138,9 @@ mod tests {
             Action::ChapterPrev
         );
         assert_eq!(chapter_row("chapter:42:7"), Some((42, 7)));
+        assert_eq!(title_row("title:12:5"), Some((12, 5)));
+        assert_eq!(title_row("chapter:12:5"), None);
+        assert_eq!(title_row("title:12:5:0"), None);
         for bad in [
             "chapter:1",
             "chapter:22:-1",

@@ -155,7 +155,14 @@ impl AppCore {
                 "Browse",
                 vec![
                     row("Next image", sc(Action::Next)),
-                    row("Next even while playing", sc(Action::SkipNext)),
+                    row(
+                        if self.next_at_end().is_some() {
+                            "Play next title"
+                        } else {
+                            "Next even while playing"
+                        },
+                        sc(Action::SkipNext),
+                    ),
                     row("Previous image", sc(Action::Prev)),
                     row("Random image", sc(Action::Random)),
                     row("Previous random", sc(Action::RandomPrev)),
@@ -201,13 +208,10 @@ impl AppCore {
                 "Playback",
                 vec![
                     row(
-                        if self
-                            .displayed_item
-                            .is_some_and(|i| self.source.feature(i).is_some())
-                        {
-                            "Play / pause main feature"
-                        } else {
-                            "Play / pause"
+                        match self.displayed_item.and_then(|i| self.source.feature(i)) {
+                            Some(f) if f.is_main() => "Play / pause main feature",
+                            Some(_) => "Play / pause title",
+                            None => "Play / pause",
                         },
                         sc(Action::PlayPause),
                     ),

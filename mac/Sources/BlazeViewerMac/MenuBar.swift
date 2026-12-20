@@ -37,6 +37,7 @@ final class MenuBar: NSObject {
     private var subtitlesMenu: NSMenu?
     private var audioMenu: NSMenu?
     private var chaptersMenu: NSMenu?
+    private var titlesMenu: NSMenu?
     /// The File ▸ Quick Sort flyout (task #136) — same `menuNeedsUpdate` pull as the two
     /// above, and for the same reason: the slot list is a property of *settings*, while
     /// `SetMenuState` is a fixed struct, so pushing sixteen titles through it would be
@@ -204,6 +205,7 @@ final class MenuBar: NSObject {
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
+        if title == "Playback" { menu.delegate = self }
         menu.autoenablesItems = false // SetMenuState owns the enabled flags
         children.forEach(menu.addItem)
         let holder = NSMenuItem()
@@ -524,6 +526,15 @@ final class MenuBar: NSObject {
                 return skip
             }(),
             {
+                let menu = NSMenu(title: "Titles")
+                menu.autoenablesItems = false
+                menu.delegate = self
+                titlesMenu = menu
+                let holder = NSMenuItem(title: "Titles", action: nil, keyEquivalent: "")
+                holder.submenu = menu
+                return holder
+            }(),
+            {
                 let menu = NSMenu(title: "Chapters")
                 menu.autoenablesItems = false
                 menu.delegate = self
@@ -584,6 +595,33 @@ extension MenuBar: NSMenuDelegate {
     /// so the three cannot disagree; row 0 is always Off.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let model else { return }
+        if let titlesMenu, menu === titlesMenu.supermenu {
+            menu.items.first { $0.submenu === titlesMenu }?.isHidden = model.discMenuID == 0
+            return
+        }
+        if menu === titlesMenu {
+            menu.removeAllItems()
+            let deck = model.discMenuID
+            let rows = model.discTitleRows()
+            let extras = model.extrasStart
+            var target = menu
+            for title in rows {
+                if title.id == extras {
+                    target = NSMenu(title: "Extras")
+                    let holder = NSMenuItem(title: "Extras", action: nil, keyEquivalent: "")
+                    holder.submenu = target
+                    menu.addItem(.separator())
+                    menu.addItem(holder)
+                }
+                let item = NSMenuItem(title: title.label, action: #selector(pickTitle(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = deck
+                item.tag = title.id
+                item.state = title.active ? .on : .off
+                target.addItem(item)
+            }
+            return
+        }
         if menu === chaptersMenu {
             chaptersNeedsUpdate(menu, model)
             return
@@ -645,6 +683,11 @@ extension MenuBar: NSMenuDelegate {
                 menu.addItem(.separator())
             }
         }
+    }
+
+    @objc private func pickTitle(_ sender: NSMenuItem) {
+        guard let deck = sender.representedObject as? UInt64 else { return }
+        model?.playDiscTitle(deck: deck, row: sender.tag)
     }
 
     @objc private func pickChapter(_ sender: NSMenuItem) {

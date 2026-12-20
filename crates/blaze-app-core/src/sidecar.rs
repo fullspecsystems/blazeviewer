@@ -219,13 +219,10 @@ pub fn discover(source: &dyn blaze_source::ItemSource, i: usize) -> Vec<SidecarM
     // Match the full folder basename, including periods, independently
     // of localized disc titles or numbered streams. The existing matcher
     // removes exactly one extension.
-    // Never attach a folder's movie subtitles to trailers or to an
-    // arbitrary episode if this DVD has no clear main feature.
+    // A folder-named subtitle belongs to the main feature only, never
+    // to an episode, trailer or other bonus title on either disc format.
     let feature = source.feature(i);
-    if feature
-        .and_then(|movie| movie.dvd.as_ref())
-        .is_some_and(|title| !title.main)
-    {
+    if feature.is_some_and(|movie| !movie.is_main()) {
         return Vec::new();
     }
     let disc = feature.and_then(|movie| movie.disc_root());

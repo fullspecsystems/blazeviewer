@@ -3,25 +3,41 @@
 use super::*;
 
 pub(super) const CONTROL_HEIGHT: f32 = 26.;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PickerKind {
+    Titles,
+    Audio,
+    Subtitles,
+}
+
 #[derive(Clone)]
 pub struct MoviePicker {
     pub session: u64,
-    pub audio: bool,
+    pub deck: u64,
+    pub kind: PickerKind,
+    pub extras: Option<usize>,
     pub known: bool,
     pub rows: std::sync::Arc<[blaze_app_core::tracks::PickerRow]>,
 }
 
 impl MoviePicker {
-    pub fn open(core: &mut AppCore, audio: bool) -> Self {
-        let rows = if audio {
-            core.audio_picker_rows()
-        } else {
-            core.subtitle_picker_rows()
+    pub fn open(core: &mut AppCore, kind: PickerKind) -> Self {
+        let rows = match kind {
+            PickerKind::Titles => (0..core.disc_title_count())
+                .map(|i| blaze_app_core::tracks::PickerRow {
+                    label: core.disc_title_label(i),
+                    active: core.current_disc_title() == Some(i),
+                })
+                .collect(),
+            PickerKind::Audio => core.audio_picker_rows(),
+            PickerKind::Subtitles => core.subtitle_picker_rows(),
         };
         Self {
             session: core.video_controls_session_id(),
-            audio,
-            known: core.subtitle_tracks_known(),
+            deck: core.disc_menu_id(),
+            kind,
+            extras: (kind == PickerKind::Titles).then(|| core.disc_extras_start()),
+            known: kind == PickerKind::Titles || core.subtitle_tracks_known(),
             rows: rows.into(),
         }
     }
@@ -183,25 +199,26 @@ pub(super) fn controls(
             }
         }
         let mut picker_clicked = false;
-        for audio in [true, false] {
-            if audio && layout.side < 48. {
+        for (kind, icon, label, offset) in [
+            (PickerKind::Titles, Icon::TableList, "Titles", 60.),
+            (PickerKind::Audio, Icon::AudioTracks, "Audio track", 36.),
+            (PickerKind::Subtitles, Icon::Captions, "Subtitles", 12.),
+        ] {
+            if (kind == PickerKind::Titles && (!pr.titles || layout.side < 78.))
+                || (kind == PickerKind::Audio && layout.side < 48.)
+            {
                 continue;
             }
-            let (icon, label) = if audio {
-                (Icon::AudioTracks, "Audio track")
-            } else {
-                (Icon::Captions, "Subtitles")
-            };
-            let pos = egui::pos2(row.right() - if audio { 36. } else { 12. }, y);
+            let pos = egui::pos2(row.right() - offset, y);
             let response = button(ui, p, pos, icon, 15., label, true);
-            if !audio && pr.subtitles {
+            if kind == PickerKind::Subtitles && pr.subtitles {
                 ui.painter()
                     .circle_filled(pos + egui::vec2(0., 10.), 1.6, p.accent);
             }
             if response.clicked() {
-                let close = pr.picker.as_ref().is_some_and(|t| t.audio == audio);
+                let close = pr.picker.as_ref().is_some_and(|t| t.kind == kind);
                 actions.push(PanelAction::MoviePicker(
-                    (!close).then_some((pr.session, audio)),
+                    (!close).then_some((pr.session, kind)),
                 ));
                 ui.ctx().request_repaint();
                 picker_clicked = true;
@@ -213,59 +230,75 @@ pub(super) fn controls(
         }
     }
     if let Some(tracks) = &pr.picker {
-        let ctx = ui.ctx();
-        let width = (ctx.screen_rect().width() - 32.).clamp(100., 290.);
-        let popup = egui::Area::new(egui::Id::new((
-            "movie_tracks",
-            tracks.session,
-            tracks.audio,
-        )))
-        .order(egui::Order::Foreground)
-        .movable(false)
-        .pivot(Align2::RIGHT_BOTTOM)
-        .fixed_pos(rect.right_top() - egui::vec2(0., 5.))
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(width);
-                ui.strong(if tracks.audio {
-                    "Audio track"
-                } else {
-                    "Subtitles"
-                });
-                if tracks.rows.is_empty() {
-                    ui.label(if tracks.known {
-                        "No tracks available"
-                    } else {
-                        "Reading tracks…"
-                    });
-                }
-                egui::ScrollArea::vertical()
-                    .max_height((rect.top() - 68.).clamp(24., 320.))
-                    .show(ui, |ui| {
-                        for (row, t) in tracks.rows.iter().enumerate() {
-                            if ui
-                                .add_enabled(
-                                    !t.label.ends_with("Unsupported"),
-                                    egui::SelectableLabel::new(t.active, &t.label),
-                                )
-                                .clicked()
-                            {
-                                actions.push(PanelAction::MovieTrack {
-                                    session: tracks.session,
-                                    audio: tracks.audio,
-                                    row,
-                                });
-                                ui.ctx().request_repaint();
-                            }
-                        }
-                    });
-            });
-        });
-        if popup.response.clicked_elsewhere() || !ctx.input(|i| i.focused) {
-            actions.push(PanelAction::MoviePicker(None));
-            ctx.request_repaint();
-        }
+        picker_popup(ui.ctx(), tracks, Some(rect), actions);
         held = true;
     }
     held
+}
+
+/// Playback bar flyout or the same chooser opened from the Linux menu.
+pub fn picker_popup(
+    ctx: &egui::Context,
+    tracks: &MoviePicker,
+    bar: Option<egui::Rect>,
+    actions: &mut Vec<PanelAction>,
+) {
+    let width = (ctx.screen_rect().width() - 32.).clamp(100., 290.);
+    let popup = egui::Area::new(egui::Id::new(("movie_tracks", tracks.session, tracks.kind)))
+        .order(egui::Order::Foreground)
+        .movable(false);
+    let height = bar.map_or(ctx.screen_rect().height(), |rect| rect.top());
+    let popup = if let Some(rect) = bar {
+        popup
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(rect.right_top() - egui::vec2(0., 5.))
+    } else {
+        popup.anchor(Align2::CENTER_TOP, egui::vec2(0., 32.))
+    }
+    .show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_width(width);
+            ui.strong(match tracks.kind {
+                PickerKind::Audio => "Audio track",
+                PickerKind::Subtitles => "Subtitles",
+                PickerKind::Titles => "Titles",
+            });
+            if tracks.rows.is_empty() {
+                ui.label(if tracks.known {
+                    "No tracks available"
+                } else {
+                    "Reading tracks…"
+                });
+            }
+            egui::ScrollArea::vertical()
+                .max_height((height - 68.).clamp(24., 320.))
+                .show(ui, |ui| {
+                    for (row, t) in tracks.rows.iter().enumerate() {
+                        if tracks.extras == Some(row) {
+                            ui.separator();
+                            ui.strong("Extras");
+                        }
+                        if ui
+                            .add_enabled(
+                                !t.label.ends_with("Unsupported"),
+                                egui::SelectableLabel::new(t.active, &t.label),
+                            )
+                            .clicked()
+                        {
+                            actions.push(PanelAction::MovieTrack {
+                                session: tracks.session,
+                                deck: tracks.deck,
+                                kind: tracks.kind,
+                                row,
+                            });
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                });
+        });
+    });
+    if popup.response.clicked_elsewhere() || !ctx.input(|i| i.focused) {
+        actions.push(PanelAction::MoviePicker(None));
+        ctx.request_repaint();
+    }
 }

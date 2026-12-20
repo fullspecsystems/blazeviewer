@@ -19,6 +19,14 @@ impl AppCore {
                 None => format!("Page {}", index + 1),
             };
         }
+        if self.source.feature(i).is_some() {
+            let label = self.disc_title_label(i);
+            return if i >= self.disc_extras_start() {
+                format!("Extra · {label}")
+            } else {
+                label
+            };
+        }
         let name = self.source.name(i);
         name.rsplit(['/', '\\']).next().unwrap_or(name).to_string()
     }

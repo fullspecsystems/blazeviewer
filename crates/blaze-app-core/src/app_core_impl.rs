@@ -22,6 +22,7 @@ mod compare;
 mod delete;
 mod describe;
 mod dir_scan;
+mod disc_titles;
 mod export;
 mod export_panel;
 mod export_preview;
@@ -246,6 +247,7 @@ impl AppCore {
             zoom_inertia: None,
             rotations: std::collections::HashMap::new(),
             video_resume: std::collections::HashMap::new(),
+            pending_disc_play: None,
             zoom_started: None,
             zoom_last: None,
             zoom_ease: None,
@@ -596,6 +598,7 @@ impl AppCore {
             self.export.notice = None;
         }
         match action {
+            Action::SkipNext if self.play_next_at_end() => {}
             Action::Next | Action::SkipNext => self.advance(Nav::Forward),
             Action::Prev => self.advance(Nav::Backward),
             Action::Random => self.advance(Nav::Random),
@@ -1067,7 +1070,10 @@ impl AppCore {
             .filter_map(|i| r.source.path(i).map(Path::to_path_buf))
             .filter(|p| !self.deleted.contains(p))
             .collect();
-        let source = Arc::new(FsSource::with_feature(paths, r.source.feature(0).cloned()));
+        let source = Arc::new(FsSource::with_features(
+            paths,
+            r.source.disc_titles().to_vec(),
+        ));
         let start = r.start.min(source.len().saturating_sub(1));
         crate::scan::Resolved {
             source,
@@ -1500,6 +1506,7 @@ impl AppCore {
         // 1b''. Drive active video playback (task #79 phase 4): absorb producer frames,
         // present the due one, run the preroll/rebuffer state machine, keep the
         // position pill's second in step.
+        self.start_pending_disc_title();
         self.poll_video();
         self.update_video_progress();
 

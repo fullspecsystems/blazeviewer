@@ -26,6 +26,7 @@ import SwiftUI
 struct VideoPane: View {
     let model: CoreModel
     @Binding var deinterlace: Bool
+    @Binding var continuousEpisodes: Bool
     @State private var draft = SubtitleStyleDraft()
     @State private var loaded = false
     @State private var applyTask: Task<Void, Never>?
@@ -42,6 +43,10 @@ struct VideoPane: View {
                 Toggle(isOn: $deinterlace) {
                     Text("Deinterlace video automatically")
                     Text("Smooth motion in interlaced footage. Reopen the video to apply changes.")
+                }
+                Toggle(isOn: $continuousEpisodes) {
+                    Text("Play the next episode automatically")
+                    Text("Continue through episodes on a DVD or Blu-ray. Stop before extras.")
                 }
             }
 

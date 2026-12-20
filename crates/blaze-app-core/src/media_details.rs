@@ -430,6 +430,7 @@ mod dovi_row_tests {
 fn disc_audio_labels_use_stream_id_not_menu_position() {
     // The fixture's one audio stream has id 2, index 1, menu row 0 and language und.
     let movie = blaze_source::bluray::MainFeature {
+        playlist: None,
         dvd: None,
         parts: Vec::new(),
         artwork: Default::default(),

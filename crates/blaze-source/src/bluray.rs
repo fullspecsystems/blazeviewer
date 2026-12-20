@@ -23,7 +23,7 @@ struct Segment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Subpaths {
     None,
-    Menus,
+    Auxiliary,
     Other,
 }
 
@@ -124,6 +124,37 @@ fn dword(b: &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(*b.first_chunk()?))
 }
 
+// UHD type 10 describes a Dolby Vision enhancement layer. We can play
+// the base video independently when every sub-playitem mirrors its
+// primary clip in the same transport stream. Accept only this simple
+// one-to-one layout, with no repeats, extra clips or separate clocks.
+fn mirrored_enhancement(sub: &[u8], segments: &[Segment]) -> bool {
+    let Some(header) = sub.get(..6) else {
+        return false;
+    };
+    if header[..5] != [0, 10, 0, 0, 0]
+        || usize::from(header[5]) != segments.len()
+        || sub.len() != 6 + 30 * segments.len()
+    {
+        return false;
+    }
+    sub[6..]
+        .chunks_exact(30)
+        .zip(segments)
+        .enumerate()
+        .all(|(i, (item, clip))| {
+            word(item) == Some(28)
+                && number(&item[2..7]) == Some(clip.clip)
+                && &item[7..11] == b"M2TS"
+                && dword(&item[11..]) == Some(2)
+                && item[15] == clip.stc
+                && dword(&item[16..]) == Some(clip.start)
+                && dword(&item[20..]) == Some(clip.end)
+                && word(&item[24..]) == Some(i)
+                && dword(&item[26..]) == Some(clip.start)
+        })
+}
+
 // MPLS timestamps use a 45 kHz clock. This reads only the main play items
 // and chapter marks. No filesystem access depends on strings from the disc.
 fn parse(id: u32, data: &[u8]) -> Option<Title> {
@@ -181,18 +212,20 @@ fn parse(id: u32, data: &[u8]) -> Option<Title> {
             angles,
         });
     }
-    // Type 3 is an interactive graphics presentation. It is independent
-    // of the main movie. Never open or execute anything it references.
+    // Ignore independent menu graphics (type 3) and verified enhancement
+    // layers only. Never open or execute anything a subpath references.
     let mut subpaths = Subpaths::None;
     for _ in 0..sub_count {
         let sub = section(items)?;
         if sub.len() < 6 {
             return None;
         }
-        if sub[1] != 3 {
+        let auxiliary =
+            sub[1] == 3 || (&data[..8] == b"MPLS0300" && mirrored_enhancement(sub, &segments));
+        if !auxiliary {
             subpaths = Subpaths::Other;
         } else if subpaths == Subpaths::None {
-            subpaths = Subpaths::Menus;
+            subpaths = Subpaths::Auxiliary;
         }
         items = items.get(4 + sub.len()..)?;
     }
@@ -506,6 +539,9 @@ pub struct FeaturePart {
 /// metadata and poster fallback even if the movie starts with a silent logo.
 #[derive(Debug)]
 pub struct MainFeature {
+    /// Authored playlist number for a selectable Blu-ray title other than
+    /// the single main feature. DVD titles have their own number.
+    pub playlist: Option<u32>,
     pub dvd: Option<std::sync::Arc<blaze_dvd::Title>>,
     /// Empty on an ordinary single-clip title.
     pub parts: Vec<FeaturePart>,
@@ -522,6 +558,7 @@ pub struct MainFeature {
 impl MainFeature {
     pub fn from_dvd(title: blaze_dvd::Title) -> Self {
         Self {
+            playlist: None,
             path: title.path().to_owned(),
             chapters: title.chapters.clone(),
             duration: title.duration,
@@ -543,7 +580,7 @@ impl MainFeature {
     }
 
     pub fn is_main(&self) -> bool {
-        self.dvd.as_ref().is_none_or(|t| t.main)
+        self.playlist.is_none() && self.dvd.as_ref().is_none_or(|t| t.main)
     }
 
     pub fn part_at(&self, position: Duration) -> Option<usize> {
@@ -582,7 +619,10 @@ impl MainFeature {
         let format = match &self.dvd {
             Some(t) if t.main => "DVD · Main Feature".to_owned(),
             Some(t) => format!("DVD · Title {}", t.number),
-            None => "Blu-ray".to_owned(),
+            None => self.playlist.map_or_else(
+                || "Blu-ray".to_owned(),
+                |id| format!("Blu-ray · Playlist {id:05}"),
+            ),
         };
         let mut label = format!(
             "{prefix}{format} · {}:{:02}:{:02}",
@@ -733,6 +773,10 @@ pub fn main_feature(bd: &Path, cancelled: impl Fn() -> bool) -> Result<MainFeatu
         return Err(Unavailable::NotRecognized);
     }
     let disc = scan(bd, &cancelled).map_err(|_| Unavailable::NotRecognized)?;
+    movie(&disc, &cancelled)
+}
+
+fn movie(disc: &Disc, cancelled: &impl Fn() -> bool) -> Result<MainFeature, Unavailable> {
     let Choice::Feature(id) = choose(&disc.titles) else {
         return Err(Unavailable::Ambiguous);
     };
@@ -744,7 +788,111 @@ pub fn main_feature(bd: &Path, cancelled: impl Fn() -> bool) -> Result<MainFeatu
     if title.subpaths == Subpaths::Other || title.segments.len() > 256 {
         return Err(Unavailable::Unsupported);
     }
-    verify_whole_movie(&disc, title, &cancelled).ok_or(Unavailable::Unsupported)
+    verify_whole_movie(disc, title, cancelled).ok_or(Unavailable::Unsupported)
+}
+
+/// A run of comparable, independently playable titles, never a movie
+/// and its extras. Use this only for grouping and opt-in continuation.
+/// The actual labels always use authored numbers.
+fn episode_run(seconds: impl Iterator<Item = u64>) -> usize {
+    let mut times = seconds.peekable();
+    let Some(&first) = times.peek() else {
+        return 0;
+    };
+    let (mut lo, mut hi) = (first, first);
+    let count = times
+        .take_while(|&s| {
+            lo = lo.min(s);
+            hi = hi.max(s);
+            (600..=4500).contains(&s) && lo * 5 >= hi * 4
+        })
+        .count();
+    if count >= 3 {
+        count
+    } else {
+        0
+    }
+}
+
+pub(crate) fn episode_count(features: &[std::sync::Arc<MainFeature>]) -> usize {
+    if features.iter().any(|f| f.is_main()) {
+        return 0;
+    }
+    episode_run(features.iter().map(|f| f.duration.as_secs()))
+}
+
+/// Explicit disc opens only. A collection of distinct, complete episode
+/// streams can be browsed even when there is no single movie. Never infer
+/// episodes from alternative cuts, permutations or a play-all playlist.
+pub fn disc_titles(
+    bd: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<MainFeature>, Unavailable> {
+    if cancelled() {
+        return Err(Unavailable::NotRecognized);
+    }
+    let disc = scan(bd, &cancelled).map_err(|_| Unavailable::NotRecognized)?;
+    match movie(&disc, &cancelled) {
+        Ok(main) => {
+            // Keep the original movie first. Promote only self-contained
+            // extras. Leave menus, short bumpers and trims in the normal
+            // asset browser. Bound additional CLPI reads on large discs.
+            let mut movies = vec![main];
+            let mut used = BTreeSet::new();
+            let candidates = disc.titles.iter().filter(|title| {
+                title.segments.len() == 1
+                    && title.subpaths != Subpaths::Other
+                    && title.ticks() >= 60 * SECOND
+                    && title.ticks() < 20 * 60 * SECOND
+            });
+            for title in candidates.take(32) {
+                if cancelled() {
+                    return Err(Unavailable::NotRecognized);
+                }
+                let id = title.segments[0].clip;
+                let Some((path, _)) = disc.streams.get(&id) else {
+                    continue;
+                };
+                if used.contains(&id) || movies[0].includes(path) {
+                    continue;
+                }
+                if let Some(mut extra) = verify_clips(&disc, title, &cancelled) {
+                    extra.playlist = Some(title.ids[0]);
+                    used.insert(id);
+                    movies.push(extra);
+                }
+            }
+            movies[1..].sort_by_key(|m| m.playlist);
+            return Ok(movies);
+        }
+        Err(Unavailable::Ambiguous) => {}
+        Err(e) => return Err(e),
+    }
+    let mut titles: Vec<_> = disc
+        .titles
+        .iter()
+        .filter(|t| t.ticks() >= 600 * SECOND)
+        .collect();
+    if !(3..=64).contains(&titles.len())
+        || episode_run(titles.iter().map(|t| t.ticks() / SECOND)) != titles.len()
+    {
+        return Err(Unavailable::Ambiguous);
+    }
+    let mut used = BTreeSet::new();
+    if titles.iter().any(|t| {
+        t.subpaths == Subpaths::Other || t.segments.len() != 1 || !used.insert(t.segments[0].clip)
+    }) {
+        return Err(Unavailable::Ambiguous);
+    }
+    titles.sort_by_key(|t| t.ids[0]);
+    titles
+        .into_iter()
+        .map(|title| {
+            let mut f = verify_clips(&disc, title, &cancelled).ok_or(Unavailable::Unsupported)?;
+            f.playlist = Some(title.ids[0]);
+            Ok(f)
+        })
+        .collect()
 }
 
 fn verify_whole_movie(
@@ -752,6 +900,14 @@ fn verify_whole_movie(
     title: &Title,
     cancelled: &impl Fn() -> bool,
 ) -> Option<MainFeature> {
+    let mut f = verify_clips(disc, title, cancelled)?;
+    let metadata = disc_metadata(&disc.bd, cancelled);
+    f.title = metadata.title;
+    f.artwork = metadata.artwork;
+    Some(f)
+}
+
+fn verify_clips(disc: &Disc, title: &Title, cancelled: &impl Fn() -> bool) -> Option<MainFeature> {
     let folder = disc.bd.join("CLIPINF");
     if !folder.symlink_metadata().ok()?.is_dir() {
         return None;
@@ -830,15 +986,12 @@ fn verify_whole_movie(
     {
         return None;
     }
-    let DiscMetadata {
-        title: name,
-        artwork,
-    } = disc_metadata(&disc.bd, cancelled);
     Some(MainFeature {
+        playlist: None,
         dvd: None,
         parts,
-        title: name,
-        artwork,
+        title: None,
+        artwork: Default::default(),
         path: path.clone(),
         duration: seconds(title.ticks()),
         chapters: title.chapters.iter().copied().map(seconds).collect(),
@@ -1190,6 +1343,88 @@ mod tests {
         info[98..106].copy_from_slice(&data[64..72]);
         fs::write(bd.join("CLIPINF/00011.clpi"), &info).unwrap();
         (root, data, info)
+    }
+
+    #[test]
+    fn uhd_can_play_the_base_movie_only_when_the_enhancement_mirrors_it() {
+        let (root, mut data, _) = disc_fixture("uhd");
+        let bd = root.join("BDMV");
+        let list = bd.join("PLAYLIST/00001.mpls");
+        // An in-mux type 10 subpath, locked to the same clip and clock.
+        let mut sub = vec![0, 0, 0, 36, 0, 10, 0, 0, 0, 1, 0, 28];
+        sub.extend_from_slice(b"00011M2TS");
+        sub.extend_from_slice(&[0, 0, 0, 2, 0]);
+        sub.extend_from_slice(&data[64..72]);
+        sub.extend_from_slice(&[0, 0]);
+        sub.extend_from_slice(&data[64..68]);
+        data[..8].copy_from_slice(b"MPLS0300");
+        data[15] = 136;
+        data[43] = 92;
+        data[49] = 1;
+        data.splice(96..96, sub);
+        fs::write(&list, &data).unwrap();
+        let valid = disc_titles(&bd, || false);
+        for pos in [101, 105, 107, 112, 120, 121, 125, 129, 131, 135] {
+            data[pos] ^= 1;
+            fs::write(&list, &data).unwrap();
+            assert!(disc_titles(&bd, || false).is_err(), "changed byte {pos}");
+            data[pos] ^= 1;
+        }
+        fs::remove_dir_all(root).unwrap();
+        let titles = valid.unwrap();
+        assert_eq!(titles.len(), 1);
+        assert!(titles[0].is_main());
+        assert_eq!(titles[0].duration, Duration::from_secs(3600));
+        assert_eq!(titles[0].chapters, [Duration::from_secs(1)]);
+    }
+
+    #[test]
+    fn disc_titles_preserve_playlist_numbers_without_promoting_a_movie() {
+        let (root, mut data, mut info) = disc_fixture("episodes");
+        let bd = root.join("BDMV");
+        for (playlist, clip, secs) in [(1, 11, 1296), (4, 12, 1254), (7, 13, 1296), (9, 14, 12)] {
+            data[52..57].copy_from_slice(format!("{clip:05}").as_bytes());
+            data[68..72].copy_from_slice(&((secs + 2u32) * 45000).to_be_bytes());
+            info[98..106].copy_from_slice(&data[64..72]);
+            fs::write(bd.join(format!("PLAYLIST/{playlist:05}.mpls")), &data).unwrap();
+            fs::write(bd.join(format!("CLIPINF/{clip:05}.clpi")), &info).unwrap();
+            fs::write(bd.join(format!("STREAM/{clip:05}.m2ts")), [0; 192]).unwrap();
+        }
+        assert!(matches!(
+            main_feature(&bd, || false),
+            Err(Unavailable::Ambiguous)
+        ));
+        let movies = disc_titles(&bd, || false).unwrap();
+        assert_eq!(
+            movies.iter().map(|m| m.playlist).collect::<Vec<_>>(),
+            [Some(1), Some(4), Some(7)]
+        );
+        assert!(movies.iter().all(|m| !m.is_main()));
+        assert!(disc_titles(&bd, || true).is_err());
+        fs::write(bd.join("CLIPINF/00012.clpi"), []).unwrap();
+        assert!(disc_titles(&bd, || false).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+    #[test]
+    fn disc_titles_include_whole_bonus_clips_once_and_skip_trims() {
+        let (root, mut data, mut info) = disc_fixture("extras");
+        let bd = root.join("BDMV");
+        data[52..57].copy_from_slice(b"00012");
+        data[68..72].copy_from_slice(&(122_u32 * 45000).to_be_bytes());
+        info[98..106].copy_from_slice(&data[64..72]);
+        for id in [5, 6] {
+            fs::write(bd.join(format!("PLAYLIST/{id:05}.mpls")), &data).unwrap();
+        }
+        fs::write(bd.join("CLIPINF/00012.clpi"), &info).unwrap();
+        fs::write(bd.join("STREAM/00012.m2ts"), [0; 192]).unwrap();
+        let all = disc_titles(&bd, || false).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all[0].is_main());
+        assert_eq!(all[1].playlist, Some(5));
+        info[104] ^= 1;
+        fs::write(bd.join("CLIPINF/00012.clpi"), &info).unwrap();
+        assert_eq!(disc_titles(&bd, || false).unwrap().len(), 1);
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

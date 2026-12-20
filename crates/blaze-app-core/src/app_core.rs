@@ -405,6 +405,8 @@ pub struct AppCore {
     /// quit like every other runtime cache, never persisted (a viewing trace; the
     /// ADR-018 privacy guarantee holds). Absent = start from 0.
     pub video_resume: HashMap<usize, Duration>,
+    /// Explicit title selection waiting for its poster to land.
+    pub pending_disc_play: Option<usize>,
     /// Pinch-zoom gesture timing accumulators (start + last event).
     pub zoom_started: Option<Instant>,
     pub zoom_last: Option<Instant>,

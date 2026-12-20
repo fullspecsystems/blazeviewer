@@ -691,9 +691,9 @@ pub fn stream_scan(
                             }
                         }
                     } else {
-                        use blaze_source::bluray::{main_feature, Unavailable};
-                        match main_feature(entry.path(), || progress.is_cancelled()) {
-                            Ok(movie) => features.push(Arc::new(movie)),
+                        use blaze_source::bluray::{disc_titles, Unavailable};
+                        match disc_titles(entry.path(), || progress.is_cancelled()) {
+                            Ok(titles) => features = titles.into_iter().map(Arc::new).collect(),
                             Err(why) => {
                                 let reason = match why {
                                     Unavailable::Ambiguous => {

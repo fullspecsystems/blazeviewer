@@ -202,10 +202,11 @@ pub enum PanelAction {
     VideoControlsHeld(bool),
     /// The playback row's play/pause button — toggle the video (same as `P`).
     MovieLevel(u8),
-    MoviePicker(Option<(u64, bool)>),
+    MoviePicker(Option<(u64, PickerKind)>),
     MovieTrack {
         session: u64,
-        audio: bool,
+        deck: u64,
+        kind: PickerKind,
         row: usize,
     },
     /// The pointer moved onto (`true`) / off (`false`) the play hint — the shell pins its
@@ -322,6 +323,7 @@ pub struct InfoProgress {
     pub session: u64,
     pub level: u8,
     pub multiple: bool,
+    pub titles: bool,
     pub subtitles: bool,
     pub picker: Option<MoviePicker>,
     pub chapters: Option<ChapterBar>,
@@ -359,6 +361,7 @@ pub struct PlayHintFrame {
     pub kind: u8,
     /// The keyboard shortcut hint for play/pause (e.g. `P`).
     pub shortcut: String,
+    pub browse: Option<(String, String)>,
     /// The current fade opacity (0–1) — the shell animates the flash/hold/fade-out.
     pub alpha: f32,
 }
@@ -511,6 +514,7 @@ impl PanelFrame {
                     session: core.video_controls_session_id(),
                     level: core.movie_level(),
                     multiple: core.source.len() > 1,
+                    titles: core.disc_menu_id() != 0,
                     subtitles: core.subtitles_on(),
                     picker: None,
                     chapters: core.session_chapters().map(|(marks, duration)| ChapterBar {
@@ -1132,10 +1136,12 @@ const INFO_BAR_H: f32 = 4.0;
 const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
 mod playback;
-pub use playback::MoviePicker;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use playback::picker_popup;
 #[cfg(test)]
 use playback::PlaybackLayout;
 use playback::CONTROL_HEIGHT;
+pub use playback::{MoviePicker, PickerKind};
 
 fn paint_chapters(
     ui: &egui::Ui,
@@ -2325,6 +2331,7 @@ fn play_hint_panel(
         1 => (Icon::LivePhoto, "Play"),
         3 => (Icon::File, "Open"),
         5 => (Icon::MainFeature, "Play Main Feature"),
+        6 => (Icon::Play, "Play Next Title"),
         4 => (Icon::Spin, "Spin"), // a 3D model's turntable (task #153)
         _ => (Icon::Play, "Play"),
     };
@@ -2333,26 +2340,61 @@ fn play_hint_panel(
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             ui.set_opacity(frame.alpha);
-            let w = open_button_width(ui, label, &frame.shortcut);
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(w, OPEN_BTN_H), egui::Sense::click());
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            // Translucent so it sits over the photo like the info line; brighten on hover.
-            let base = if resp.hovered() {
-                p.control_hover
-            } else {
-                p.control
+            let mut hovered = false;
+            let mut button = |ui: &mut egui::Ui, icon, label: &str, key: &str, w: f32, action| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(w, OPEN_BTN_H), egui::Sense::click());
+                if resp.hovered() {
+                    hovered = true;
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let base = if resp.hovered() {
+                    p.control_hover
+                } else {
+                    p.control
+                };
+                let fill =
+                    Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), base_alpha);
+                draw_open_button(ui, rect, p, icon, label, key, fill, frame.alpha);
+                if resp.clicked() {
+                    actions.push(action)
+                }
             };
-            let fill = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), base_alpha);
-            // The pill's SDF fill/border fade via the explicit `frame.alpha` (set_opacity, applied
-            // above for the text/icons, can't reach the shader callback).
-            draw_open_button(ui, rect, p, icon, label, &frame.shortcut, fill, frame.alpha);
-            actions.push(PanelAction::PlayHintHover(resp.hovered()));
-            if resp.clicked() {
-                actions.push(PanelAction::PlayPause);
-            }
+            let play = open_button_width(ui, label, &frame.shortcut);
+            let gap = ui.spacing().item_spacing.x;
+            let browse = frame.browse.as_ref().and_then(|(label, key)| {
+                let room = ctx.screen_rect().width() - 2.0 * EDGE - play - gap;
+                [label.as_str(), "Browse"].into_iter().find_map(|text| {
+                    let w = open_button_width(ui, text, key);
+                    (w <= room).then_some((text, key, w))
+                })
+            });
+            ui.set_width(play + browse.map_or(0.0, |(_, _, w)| gap + w));
+            ui.horizontal(|ui| {
+                button(
+                    ui,
+                    icon,
+                    label,
+                    &frame.shortcut,
+                    play,
+                    if frame.kind == 6 {
+                        PanelAction::DispatchAction(Action::SkipNext)
+                    } else {
+                        PanelAction::PlayPause
+                    },
+                );
+                if let Some((label, key, width)) = browse {
+                    button(
+                        ui,
+                        Icon::Images,
+                        label,
+                        key,
+                        width,
+                        PanelAction::DispatchAction(Action::Thumbnails),
+                    );
+                }
+            });
+            actions.push(PanelAction::PlayHintHover(hovered));
         });
 }
 
@@ -5293,6 +5335,7 @@ mod tests {
             session: 1,
             level: 100,
             multiple: true,
+            titles: false,
             subtitles: false,
             picker: None,
             held: None,
@@ -5379,7 +5422,9 @@ mod tests {
         // picker closed on its first frame and the bar could not be held on Windows.
         let picker = MoviePicker {
             session: 7,
-            audio: false,
+            deck: 0,
+            kind: PickerKind::Subtitles,
+            extras: None,
             known: true,
             rows: vec![blaze_app_core::tracks::PickerRow {
                 label: "English".into(),
@@ -5392,6 +5437,7 @@ mod tests {
                 session: 7,
                 level: 100,
                 multiple: false,
+                titles: false,
                 subtitles: true,
                 picker: Some(picker.clone()),
                 chapters: None,
@@ -5442,6 +5488,7 @@ mod tests {
                 session: 7,
                 level: 100,
                 multiple: false,
+                titles: false,
                 subtitles: false,
                 picker: None,
                 chapters: None,
@@ -5483,6 +5530,7 @@ mod tests {
             session: 7,
             level: 70,
             multiple: true,
+            titles: false,
             subtitles: true,
             picker: None,
             chapters: Some(ChapterBar::sample()),
@@ -5541,6 +5589,7 @@ mod tests {
                 session: 7,
                 level: 70,
                 multiple: true,
+                titles: true,
                 subtitles: true,
                 picker: None,
                 chapters: Some(ChapterBar::sample()),
@@ -5593,10 +5642,17 @@ mod tests {
                     "width {width}, {action:?}"
                 );
             }
-            for (offset, audio) in [(36., true), (12., false)] {
+            for (offset, kind) in [
+                (36., PickerKind::Audio),
+                (12., PickerKind::Subtitles),
+                (60., PickerKind::Titles),
+            ] {
+                if kind == PickerKind::Titles && layout.side < 78. {
+                    continue;
+                }
                 assert!(
-                    matches!(click(bar.right()-INFO_PAD-offset).as_slice(),[PanelAction::MoviePicker(Some((7,a)))] if *a==audio),
-                    "picker audio={audio} at width {width}"
+                    matches!(click(bar.right()-INFO_PAD-offset).as_slice(),[PanelAction::MoviePicker(Some((7,a)))] if *a==kind),
+                    "picker {kind:?} at width {width}"
                 );
             }
             if layout.volume_width >= 32. {
@@ -5618,6 +5674,7 @@ mod tests {
             session: 1,
             level: 100,
             multiple: true,
+            titles: false,
             subtitles: false,
             picker: None,
             chapters: None,

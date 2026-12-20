@@ -58,7 +58,7 @@ struct SettingsView: View {
             appearancePane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Appearance", symbol: "paintbrush") }
-            VideoPane(model: model, deinterlace: $draft.deinterlace)
+            VideoPane(model: model, deinterlace: $draft.deinterlace, continuousEpisodes: $draft.continuousEpisodes)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Video", symbol: "film") }
             aiPane
@@ -920,6 +920,7 @@ struct SettingsDraft: Equatable {
     var startupMode = 2
     var slideshowInterval: Double = 4
     var deinterlace = true
+    var continuousEpisodes = false
     var cursorAutoHide = 1
     var pickerFixed = false
     var pickerDir = ""
@@ -979,6 +980,7 @@ struct SettingsDraft: Equatable {
         startupMode = Int(form.startup_mode)
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
+        continuousEpisodes = form.continuous_episodes
         cursorAutoHide = Int(form.cursor_auto_hide)
         pickerDir = form.picker_dir.toString()
         pickerFixed = form.picker_fixed
@@ -1048,6 +1050,7 @@ struct SettingsDraft: Equatable {
             startup_mode: UInt8(startupMode),
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
+            continuous_episodes: continuousEpisodes,
             cursor_auto_hide: UInt8(cursorAutoHide),
             picker_fixed: pickerFixed,
             picker_dir: RustString(pickerDir),

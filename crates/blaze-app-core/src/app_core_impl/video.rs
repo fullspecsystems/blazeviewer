@@ -1272,6 +1272,7 @@ impl AppCore {
     }
 
     pub fn stop_video(&mut self) {
+        self.pending_disc_play = None;
         let now = self.now;
         if let Some(v) = self.video.take() {
             match v {
@@ -1347,6 +1348,19 @@ impl AppCore {
             if let Some(next) = next {
                 let (item, start, held) = (v.item, next.start, v.scrub_dragging);
                 self.change_movie_part(item, start, play_on_join, held);
+                return;
+            }
+            // Only a playing session crossing its *last* part can
+            // continue. Paused seeks and scrubs at EOF stay on this title.
+            if self.settings.continuous_episodes
+                && update.state_changed
+                && play_on_join
+                && !v.scrub_dragging
+                && v.session.has_started()
+                && v.item + 1 < self.source.disc_episode_count()
+            {
+                let next = v.item + 1;
+                self.play_disc_title(self.disc_menu_id(), next);
                 return;
             }
         }
@@ -3745,6 +3759,7 @@ mod tests {
         use blaze_source::bluray::{FeaturePart, MainFeature};
         let (mut core, io) = transient_video_bar();
         let movie = MainFeature {
+            playlist: None,
             dvd: None,
             title: None,
             path: "main.m2ts".into(),
@@ -3910,6 +3925,7 @@ mod tests {
     fn disc_progress_uses_the_playlist_across_a_rounding_boundary() {
         let (mut core, _io) = transient_video_bar();
         let movie = blaze_source::bluray::MainFeature {
+            playlist: None,
             dvd: None,
             parts: Vec::new(),
             artwork: Default::default(),

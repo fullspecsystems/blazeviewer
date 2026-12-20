@@ -133,8 +133,16 @@ pub trait ItemSource: Send + Sync {
 
     /// A disc's main movie is a virtual item. Never expose its backing file
     /// to operations such as Delete, Quick Sort, or rename through path().
-    fn feature(&self, _i: usize) -> Option<&Arc<bluray::MainFeature>> {
-        None
+    fn feature(&self, i: usize) -> Option<&Arc<bluray::MainFeature>> {
+        self.disc_titles().get(i)
+    }
+
+    /// Authored titles occupy a contiguous prefix before ordinary assets.
+    fn disc_titles(&self) -> &[Arc<bluray::MainFeature>] {
+        &[]
+    }
+    fn disc_episode_count(&self) -> usize {
+        0
     }
 
     /// Read-only streaming input for posters, playback and media metadata.
@@ -240,6 +248,7 @@ pub trait ItemSource: Send + Sync {
 pub struct FsSource {
     passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
     features: Vec<Arc<bluray::MainFeature>>,
+    episodes: usize,
     paths: Vec<PathBuf>,
     names: Vec<String>,
     /// Byte size, resolved at construction for **archives only** — see
@@ -291,6 +300,7 @@ impl FsSource {
             .collect();
         Self {
             passwords: Default::default(),
+            episodes: bluray::episode_count(&features),
             features,
             paths,
             names,
@@ -312,8 +322,11 @@ impl ItemSource for FsSource {
         self.names.len()
     }
 
-    fn feature(&self, i: usize) -> Option<&Arc<bluray::MainFeature>> {
-        self.features.get(i)
+    fn disc_titles(&self) -> &[Arc<bluray::MainFeature>] {
+        &self.features
+    }
+    fn disc_episode_count(&self) -> usize {
+        self.episodes
     }
 
     fn media_path(&self, i: usize) -> Option<&Path> {

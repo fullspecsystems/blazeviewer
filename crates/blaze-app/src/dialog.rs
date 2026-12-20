@@ -146,6 +146,7 @@ struct SettingsDraft {
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
     deinterlace: bool,
+    continuous_episodes: bool,
     cursor_auto_hide: settings::CursorAutoHide,
     slideshow_interval: f64, // seconds (default slideshow dwell)
     /// File-picker start: `false` = the current photo's folder, `true` = a pinned folder.
@@ -249,6 +250,7 @@ impl SettingsDraft {
             },
             slideshow_interval: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
+            continuous_episodes: s.continuous_episodes,
             cursor_auto_hide: s.cursor_auto_hide,
             picker_fixed: s.picker_dir.is_some(),
             picker_dir: s.picker_dir.clone(),
@@ -329,6 +331,7 @@ impl SettingsDraft {
         };
         s.slideshow_interval_secs = self.slideshow_interval;
         s.deinterlace = self.deinterlace;
+        s.continuous_episodes = self.continuous_episodes;
         s.cursor_auto_hide = self.cursor_auto_hide;
         // Pin a folder only when "a specific folder" is selected *and* one was chosen;
         // otherwise fall back to the current-photo's-folder default.
@@ -2818,6 +2821,16 @@ fn video_tab(
                     pbui::toggle(ui, p, &mut d.deinterlace);
                 },
             );
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Play the next episode automatically",
+                Some("Continue through episodes on a DVD or Blu-ray. Stop before extras."),
+                |ui| {
+                    pbui::toggle(ui, p, &mut d.continuous_episodes);
+                },
+            );
         });
         ui.add_space(pbui::SECTION_GAP);
     }
@@ -3538,9 +3551,12 @@ mod tests {
         let base = settings::Settings::default();
         let mut draft = SettingsDraft::from_settings(&base, 120);
         assert!(draft.deinterlace);
+        assert!(!draft.continuous_episodes);
+        draft.continuous_episodes = true;
         draft.deinterlace = false;
         let saved = draft.to_settings(&base);
         assert!(!saved.deinterlace);
+        assert!(saved.continuous_episodes);
         assert!(!SettingsDraft::from_settings(&saved, 120).deinterlace);
     }
 
