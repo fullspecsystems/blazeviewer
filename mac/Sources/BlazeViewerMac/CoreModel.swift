@@ -108,12 +108,34 @@ final class CoreModel {
     private(set) var movieTracksKnown = false
     var movieGain: Float { core.movie_gain() }
 
+    // AVFoundation can play between preview seeks. Silence only the
+    // current presenter, leaving the user's mute and volume settings alone.
+    @ObservationIgnored private var nativeScrubSession: UInt64?
+
+    private func applyNativeGain() {
+        if let nv = nativeVideo {
+            nv.setGain(nativeScrubSession == nv.sessionId ? 0 : movieGain)
+        } else if let sbv = sampleBufferVideo {
+            sbv.setGain(nativeScrubSession == sbv.sessionId ? 0 : movieGain)
+        }
+    }
+
+    private func setNativeScrubbing(_ held: Bool) {
+        let id = held ? (nativeVideo?.sessionId ?? sampleBufferVideo?.sessionId) : nil
+        guard id != nativeScrubSession else { return }
+        nativeScrubSession = id
+        applyNativeGain()
+    }
+
+    #if BLAZE_MOVIE_LAB
+    var nativeOutputGain: Float? { nativeVideo?.outputGain ?? sampleBufferVideo?.outputGain }
+    #endif
+
     func setMovieLevel(_ level: UInt8) {
         guard level != movieLevel, videoShowing else { return }
         core.set_movie_level(level)
         // Apply gain before draining a possible unmute to avoid a full-level transient.
-        nativeVideo?.setGain(movieGain)
-        sampleBufferVideo?.setGain(movieGain)
+        applyNativeGain()
         sessionAudio?.setGain(movieGain)
         movieLevel = core.movie_level()
         kick()
@@ -3840,8 +3862,11 @@ final class CoreModel {
         switch step {
         case .press(let fraction): seekVideoFraction(fraction, held: true)
         case .preview(let fraction): seekVideoFraction(fraction, preview: true, held: true)
-        case .land(let fraction): seekVideoFraction(fraction)
+        case .land(let fraction):
+            seekVideoFraction(fraction)
+            setNativeScrubbing(false)
         case .release:
+            setNativeScrubbing(false)
             // Native players already have their final seek. The session
             // also needs mouse-up to resume audio without a second seek.
             if sessionVideoActive {
@@ -3852,6 +3877,7 @@ final class CoreModel {
     }
 
     func seekVideoFraction(_ fraction: Double, preview: Bool = false, held: Bool = false) {
+        if held { setNativeScrubbing(true) }
         if let nv = nativeVideo {
             nv.seek(toFraction: fraction)  // AVPlayer owns its clock; no pin (plan §H3)
         } else if let sbv = sampleBufferVideo {
@@ -3895,6 +3921,8 @@ final class CoreModel {
     }
 
     func releaseVideoBar() {
+        // Focus loss or removing the bar can cancel a drag without mouse-up.
+        setNativeScrubbing(false)
         guard videoBarInUse else { return }
         videoBarHovered = false
         scrubChapterButtons = nil

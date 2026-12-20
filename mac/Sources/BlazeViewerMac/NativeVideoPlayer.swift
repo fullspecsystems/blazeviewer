@@ -531,6 +531,10 @@ final class NativeVideoPlayer {
 
     func setGain(_ gain: Float) { player.volume = gain }
 
+    #if BLAZE_MOVIE_LAB
+    var outputGain: Float { player.volume }
+    #endif
+
     func setMuted(_ muted: Bool) {
         player.isMuted = muted
     }

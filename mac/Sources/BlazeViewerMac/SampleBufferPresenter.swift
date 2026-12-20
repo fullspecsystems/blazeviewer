@@ -369,6 +369,10 @@ final class SampleBufferPresenter {
 
     func setGain(_ gain: Float) { audioRenderer.volume = gain }
 
+    #if BLAZE_MOVIE_LAB
+    var outputGain: Float { audioRenderer.volume }
+    #endif
+
     func setMuted(_ muted: Bool) {
         audioRenderer.isMuted = muted
     }

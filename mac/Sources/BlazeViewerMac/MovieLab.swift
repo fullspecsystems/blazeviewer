@@ -359,10 +359,16 @@ extension CoreModel {
                     await wait(0.3)
                 }
                 var wrong = 0
+                var gainErrors = 0
+                var held = true
+                let initialGain = nativeOutputGain
                 var samples = 0
                 func sample() {
                     samples += 1
                     if movieShowsPause != shouldPlay { wrong += 1 }
+                    if let initialGain, nativeOutputGain != (held ? 0 : initialGain) {
+                        gainErrors += 1
+                    }
                 }
                 scrubbingChanged(true)
                 var scrub = MovieScrub()
@@ -378,6 +384,7 @@ extension CoreModel {
                     }
                 }
                 scrubVideo(scrub.end(at: 2.0 / 16))
+                held = false
                 scrubbingChanged(false)
                 for _ in 0..<40 {
                     await wait(0.01)
@@ -386,7 +393,15 @@ extension CoreModel {
                 let before = videoFraction * duration
                 await wait(0.3)
                 let delta = videoFraction * duration - before
-                let passed = wrong == 0 && (shouldPlay ? delta > 0.1 : abs(delta) < 0.05)
+                if let initialGain, !shouldPlay {
+                    // A disappearing control can cancel the drag before mouse-up.
+                    scrubbingChanged(true)
+                    scrubVideo(.press(0.5))
+                    releaseVideoBar()
+                    if nativeOutputGain != initialGain { gainErrors += 1 }
+                }
+                let passed = wrong == 0 && gainErrors == 0 && (shouldPlay ? delta > 0.1 : abs(delta) < 0.05)
+                if let initialGain { event("native-gain initial=\(initialGain) errors=\(gainErrors)/\(samples)") }
                 event("scrub-controls playing=\(shouldPlay) wrong=\(wrong)/\(samples) delta=\(delta) passed=\(passed)")
             }
             NSApp.terminate(nil)

@@ -316,7 +316,11 @@ for the behaviours actually verified on each platform.
   Mouse-up at the last requested position frees audio without reissuing the
   seek. The session still has the 250 ms settle fallback. Movie Lab passed
   playing and paused on MKV and MP4. The MKV audio log showed one commit
-  per drag. The title, Details and timeline now use the verified playlist
+  per drag. AVPlayer and the optional sample-buffer presenter temporarily
+  lower their own gain during a drag and restore it on release or cancellation.
+  Movie Lab checked the native gain during 192 drag samples and 40 release
+  samples per run, both playing and paused, with no mismatches on either.
+  The title, Details and timeline now use the verified playlist
   duration, which can differ slightly from the container. Track labels
   shorten 5.1(side) and retain the raw layout in the catalog.
 - FFmpeg's MPEG-TS timestamp search visited distant offsets. The ring
