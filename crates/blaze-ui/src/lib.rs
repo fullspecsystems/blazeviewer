@@ -917,11 +917,15 @@ pub fn text_field<'t>(ui: &egui::Ui, text: &'t mut String, hint: &str) -> egui::
 /// Compact percentage slider for a playback overlay. Keep the hit target
 /// taller than the rail, with a hover readout instead of an inline number.
 pub fn level_slider(ui: &mut egui::Ui, value: &mut u8, width: f32) -> egui::Response {
-    let accent = Palette::new(ui.visuals().dark_mode).accent;
+    let p = Palette::new(ui.visuals().dark_mode);
     ui.scope(|ui| {
         ui.spacing_mut().slider_width = width;
         ui.spacing_mut().interact_size.y = 20.;
-        ui.visuals_mut().selection.bg_fill = accent;
+        ui.visuals_mut().selection.bg_fill = p.accent;
+        // egui paints the unfilled rail in the resting control fill, which on the dark movie
+        // bar is nearly the bar itself. Use a toggle's "off" track instead, so the empty part
+        // reads like the timeline beside it. The knob shares this fill while at rest.
+        ui.visuals_mut().widgets.inactive.bg_fill = p.toggle_off;
         let response = ui.add(egui::Slider::new(value, 0..=100).show_value(false));
         response.on_hover_ui(|ui| {
             ui.label(format!("{value}%"));
