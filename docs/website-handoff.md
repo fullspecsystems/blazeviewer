@@ -24,7 +24,9 @@ the published manual. Use the Git history of this file for earlier releases.
   transitions or automatic episode advance.
 - Automatic deinterlacing is on by default in **Settings → General**.
   On Mac, **Deinterlace video automatically** applies to DVD titles and
-  other interlaced movies. On Windows, **Deinterlace DVDs automatically**
+  other movies using FFmpeg, such as interlaced MKVs. MP4 and MOV
+  normally use Apple's player and keep its own handling of interlacing.
+  On Windows, **Deinterlace DVDs automatically**
   covers DVD titles. Turn it off and reopen the title to compare with
   the original. Look for smoother motion on concerts and older TV footage.
   Blaze follows the interlacing flags in the video. The setting affects

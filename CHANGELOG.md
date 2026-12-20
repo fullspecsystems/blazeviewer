@@ -31,7 +31,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
   the same audio mix. The time bar follows the playable title and skips
   empty navigation time at the end. Open `DVD-ROM` separately for PC extras.
 - Interlaced DVDs now play with smoother motion and fewer comb-like edges
-  on Mac and Windows. Mac also applies this to interlaced video files.
+  on Mac and Windows. On Mac this also works for interlaced files
+  played through FFmpeg, including MKV movies.
   Turn off automatic deinterlacing in Settings → General and reopen
   the video to see the original.
 - Choose an audio track from the poster before pressing Play. The Audio

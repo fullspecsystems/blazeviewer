@@ -311,6 +311,39 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · Gremlin x64 on `7f3f07cd`**
+
+- [Job 156322267167](https://github.com/fullspecsystems/blazeviewer/actions/runs/50660595765/job/156322267167)
+  rebuilt the trimmed FFmpeg 8.1.3 with BWDIF. All five deinterlacing
+  tests passed, as did the Settings tests and all 1,415 core tests with
+  `ffprobe`. The test requiring local DVD media is opt-in.
+- Both decoder suites still fail only the two GPU HDR tests described
+  in the runner notes. The values were identical before and after the
+  FFmpeg change. Please compare scaling and rotation on the desktop with
+  service session 0. Unscaled GPU and software-scaled HDR tests passed.
+
+**2026-12-20 · Rowan · Mac playback with automatic deinterlacing at `7f3f07cd`**
+
+- Muted Movie Lab on M5 Ultra, FFmpeg 9.0.2, scratch settings, hidden
+  window. Chapter 14 from the concert poster landed within 19 ms.
+  Both AC-3 and PCM held through the 1:06:02 reset, four paused jumps,
+  end and Replay. Scrub controls held the intended state in all 232
+  samples each while playing and paused. Audio checks used clocks only.
+- Repeatable 65 s intro, Auto / Off / Auto. The debug player delivered
+  3,896 / 1,948 / 3,896 frames (59.94 / 29.97 / 59.94 fps). No stalls,
+  rebuffers or sustained audio clock divergence. Largest frame intervals
+  were 54 / 58 / 44 ms. Sampled process CPU p50/p95/p99 as percentages
+  of one core were 27.5/30.8/31.7, 19.0/21.9/22.5 and 27.3/32.2/33.9.
+  These are delivery measurements. They cannot verify actual scanout.
+- An earlier 120 s Auto pass had one 285 ms gap at 34 s. The hidden
+  window used both timer and display ticks that run. Neither repeat
+  reproduced it. At the clock reset itself, picture delivery paused
+  297–309 ms Auto, 312 ms Off. Track the transition under #208.
+- The Mac build in `target/swift-host/release` uses pinned FFmpeg 8.1.3.
+  The bundled filter dylib adds about 213 KiB. All 1,393 core, 565
+  decoder and 61 Mac bridge tests passed with the pin. Linux ARM64
+  `ffvideo` passed 101 app, 1,354 core and 517 decoder tests.
+
 **2026-12-20 · Rowan → Ember · Automatic deinterlacing (#207)**
 
 - The shared FFmpeg playback reader uses field-rate BWDIF only for
