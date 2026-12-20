@@ -128,15 +128,24 @@ extension CoreModel {
                     seek(start)
                     var before = false
                     var after = false
+                    var setupWaits = 0
                     for _ in 0..<160 {
                         await wait(0.05)
-                        guard videoPlaying, chapterSessionID == session else { break }
                         let pos = videoFraction * duration
-                        if pos >= start && pos < join { before = true }
+                        // Seeking to the test interval can itself cross a
+                        // clock reset. Wait for a moving playhead at least
+                        // a second before the cut, then require continuous
+                        // playback and the same session across the cut.
+                        if !before && (!videoPlaying || pos < start + 0.08) {
+                            setupWaits += 1
+                            continue
+                        }
+                        guard videoPlaying, chapterSessionID == session else { break }
+                        if pos < join - 1 { before = true }
                         if before && pos > join + 0.5 && pos < join + 1 { after = true; break }
                     }
                     passed = before && after
-                    event("dvd-join index=\(index) passed=\(passed)")
+                    event("dvd-join index=\(index) setupWaits=\(setupWaits) passed=\(passed)")
                 }
                 event("dvd-joins passed=\(passed)")
                 NSApp.terminate(nil)

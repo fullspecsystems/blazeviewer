@@ -128,6 +128,11 @@ fn check_seeks(t: Arc<blaze_dvd::Title>) {
     let cancel = AtomicBool::new(false);
     let input = VideoInput::Dvd(t);
     let details = ff_probe_video_details(&input, 1).unwrap();
+    assert_eq!(
+        details.video.duration,
+        Some(duration),
+        "use the DVD timeline"
+    );
     eprintln!(
         "DVD duration {:?}, stream {:?}, {}x{}, {:.3} fps, {} audio {} subtitles",
         duration,

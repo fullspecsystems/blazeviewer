@@ -46,6 +46,16 @@ pub struct VideoFacts {
 }
 
 impl VideoFacts {
+    /// A DVD reader has an authored timeline. FFmpeg estimates the
+    /// duration of a program stream from nearby packets and can put
+    /// the seek limit several frames before its last picture.
+    pub(super) fn playback_duration(&self, input: &crate::video::VideoInput) -> Option<Duration> {
+        match input {
+            crate::video::VideoInput::Dvd(title) => Some(title.duration),
+            _ => self.duration,
+        }
+    }
+
     /// Square-pixel dimensions as displayed: SAR applied (width scaled), then
     /// the rotation's axis swap. This is the geometry the fit box sees.
     pub fn display_dims(&self) -> (u32, u32) {

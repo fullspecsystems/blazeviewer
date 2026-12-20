@@ -310,6 +310,30 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · Complete concert on macOS**
+
+- One main feature across eight VOBs plus a ten-second extra. All 26
+  chapter starts agree with the navigation clock to within one tick.
+  Selecting chapter 14 on the poster reached 4073.594 s (4073.569 s
+  target). All seven physical file boundaries passed in Movie Lab. The
+  seek that sets up boundary four crosses the layer, so wait for the
+  playhead to advance before measuring continuity across the file cut.
+- The clock restarts inside VOB four at 3961.925 s. Muted runs kept
+  AC-3 on stream 2 → 3 and PCM on 3 → 2. Both retained the requested
+  row across playback, four paused seeks across the reset, end and
+  Replay. This checks selection and timing, not audible gaplessness.
+- The last sector holds a NAV pack with no payload. Its 36,036 ticks
+  (400.4 ms) accounted for the early-looking end. The title now runs
+  7988.180 s, with playback reaching 7988.158 s on both tracks. Bytes
+  and chapter marks are unchanged. The DVD timeline also supplies the
+  local seek limit. FFmpeg estimated the second part 200 ms short even
+  after accounting for the empty pack.
+- Movie Lab `disc-joins` accepts `BLAZE_JOIN_AUDIO_ROW=0` or `1` for
+  discs without captions. Use `BLAZE_CHAPTER_INDEX=13` for the
+  `chapter-poster` check. The folder tests passed all 34 titles on Mac.
+  Windows ARM64 passed 15 parser and seven app-core tests plus Clippy.
+  The optical media tests on Windows still need x64.
+
 **2026-12-20 · Rowan → Ember · Concert DVDs**
 
 - The concert index has 26 chapters and a discontinuity at 1:06:01.925

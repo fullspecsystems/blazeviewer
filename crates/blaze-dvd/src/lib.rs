@@ -208,9 +208,9 @@ fn clocks_touch(before: Option<(u32, u32)>, after: Option<(u32, u32)>) -> bool {
 }
 
 impl Set {
-    // Only on a flagged layer boundary, on the scan worker. Two navigation
-    // packs can prove that the presentation timeline is actually continuous.
-    fn nav_clock(&self, sector: u32) -> Option<(u32, u32)> {
+    // Read just one sector on the scan worker, only for a flagged layer
+    // boundary or a terminal unit declared to be a single sector.
+    fn nav_pack(&self, sector: u32) -> Option<oxideav_dvd::NavPack> {
         let pos = u64::from(sector) * SECTOR;
         let i = self.ends.partition_point(|&end| end <= pos);
         let path = self.files.get(i)?;
@@ -220,8 +220,28 @@ impl Set {
         f.seek(SeekFrom::Start(pos - base)).ok()?;
         let mut bytes = [0; DVD_SECTOR];
         f.read_exact(&mut bytes).ok()?;
-        let pci = oxideav_dvd::NavPack::parse(&bytes).ok()?.pci;
+        oxideav_dvd::NavPack::parse(&bytes).ok()
+    }
+
+    fn nav_clock(&self, sector: u32) -> Option<(u32, u32)> {
+        let pci = self.nav_pack(sector)?.pci;
         Some((pci.vobu_s_ptm, pci.vobu_e_ptm))
+    }
+
+    // A final navigation-only VOBU can reserve time after the last
+    // playable frame. Require both the IFO and the pack to say it has
+    // no payload. Never trim a whole cell or change the sector ranges.
+    fn terminal_padding(&self, c: &oxideav_dvd::ifo::CellPlaybackInfo) -> Option<Duration> {
+        let last = c.last_vobu_start_sector;
+        if last != c.last_vobu_end_sector || last <= c.first_vobu_start_sector {
+            return None;
+        }
+        let nav = self.nav_pack(last)?;
+        let ticks = nav.pci.vobu_e_ptm.checked_sub(nav.pci.vobu_s_ptm)?;
+        if nav.dsi.general_info.vobu_ea != 0 || !(1..=90_000).contains(&ticks) {
+            return None;
+        }
+        Some(Duration::from_secs_f64(f64::from(ticks) / 90_000.))
     }
 
     fn load(dir: &Directory, number: u8, cancel: &impl Fn() -> bool) -> Option<Self> {
@@ -352,7 +372,13 @@ impl Set {
             if c.playback_time.frame_rate == oxideav_dvd::ifo::FrameRate::Ntsc30 {
                 ns += ns / 1000;
             }
-            duration += Duration::from_nanos(ns);
+            let mut span = Duration::from_nanos(ns);
+            if remaining == 1 {
+                if let Some(pad) = self.terminal_padding(c).filter(|pad| *pad < span) {
+                    span -= pad;
+                }
+            }
+            duration += span;
             let mut pos = u64::from(cell.first_sector) * SECTOR;
             let stop = (u64::from(cell.last_sector) + 1) * SECTOR;
             while pos < stop {

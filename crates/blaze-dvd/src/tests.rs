@@ -334,6 +334,47 @@ fn dvd_one_second_navigation_does_not_round_up_to_a_playable_title() {
 }
 
 #[test]
+fn terminal_navigation_pack_has_time_but_no_playable_frames() {
+    let tmp = disc();
+    let mut v = vob(&tmp, "VTS_01_1.VOB", LEN);
+    let dir = Directory::open(tmp.path(), &|| false).unwrap();
+    let mut set = Set::load(&dir, 1, &|| false).unwrap();
+    let bytes = fs::read(tmp.path().join("VIDEO_TS.IFO")).unwrap();
+    let offset = VmgIfo::parse(&bytes).unwrap().tt_srpt_sector as usize * DVD_SECTOR;
+    let entry = &TtSrpt::parse(&bytes[offset..]).unwrap().entries[1];
+    let i = usize::from(set.ifo.entry_pgcn_for_title(2).unwrap() - 1);
+    let cell = &mut set.ifo.pgcs[i].cells[2];
+    let last = cell.last_vobu_end_sector;
+    cell.last_vobu_start_sector = last;
+    let original = set.title(entry, 2).unwrap(); // no valid NAV yet
+
+    // Minimal MPEG-PS pack with PCI and DSI. The final 12 NTSC frames
+    // exist only in the navigation clock. No audio or video follows.
+    let mut sector = [0; DVD_SECTOR];
+    sector[..45].copy_from_slice(&[
+        0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xc3, 0xf8, 0, 0, 1, 0xbb, 0, 18, 0x80, 0xc4,
+        0xe1, 8, 0xe1, 0x7f, 0xb9, 0xe0, 0xe6, 0xb8, 0xc0, 0x20, 0xbd, 0xc0, 0, 0xbf, 0xe0, 2, 0,
+        0, 1, 0xbf, 3, 0xd4, 0,
+    ]);
+    sector[0x39..0x3d].copy_from_slice(&90_000u32.to_be_bytes());
+    sector[0x3d..0x41].copy_from_slice(&126_036u32.to_be_bytes());
+    sector[0x400..0x407].copy_from_slice(&[0, 0, 1, 0xbf, 3, 0xfa, 1]);
+    for payload in [0u32, 1] {
+        sector[0x40f..0x413].copy_from_slice(&payload.to_be_bytes());
+        v.seek(SeekFrom::Start(u64::from(last) * SECTOR)).unwrap();
+        v.write_all(&sector).unwrap();
+        let title = set.title(entry, 2).unwrap();
+        assert_eq!(title.len, original.len);
+        assert_eq!(title.chapters, original.chapters);
+        let trim = if payload == 0 { 400_400 } else { 0 };
+        assert_eq!(
+            original.duration - title.duration,
+            Duration::from_micros(trim)
+        );
+    }
+}
+
+#[test]
 fn concert_layer_change_splits_readers_but_keeps_all_chapters() {
     let tmp = disc();
     let mut v = vob(&tmp, "VTS_01_1.VOB", LEN);

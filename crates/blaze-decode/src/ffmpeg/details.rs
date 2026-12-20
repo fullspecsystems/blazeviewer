@@ -23,7 +23,7 @@ use crate::{DecodeError, VideoStreamInfo};
 pub fn ff_probe_video_input(input: &VideoInput) -> Result<VideoStreamInfo, DecodeError> {
     let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
     let facts = video_facts(opened.ctx()).map_err(DecodeError::Corrupt)?;
-    stream_info(&mut opened, &facts)
+    stream_info(&mut opened, &facts, input)
 }
 
 /// **The track catalog alone** (task #100) — the only thing Windows wants from FFmpeg.
@@ -86,7 +86,7 @@ fn details_of(
     // One open serves both reads: the catalog walks the same already-parsed stream
     // table `video_facts` selected from.
     let tracks = catalog(opened.ctx(), generation, input);
-    let video = stream_info(opened, &facts)?;
+    let video = stream_info(opened, &facts, input)?;
     Ok(VideoDetailsProbe { video, tracks })
 }
 
@@ -95,6 +95,7 @@ fn details_of(
 fn stream_info(
     opened: &mut FfInput<'static>,
     facts: &super::probe::VideoFacts,
+    input: &VideoInput,
 ) -> Result<VideoStreamInfo, DecodeError> {
     // Decoder-reported color under the shared fallback policy (no frame decode
     // here — the probe is a ~header-only read, like the Windows one).
@@ -123,7 +124,7 @@ fn stream_info(
         height: facts.height,
         rotation: facts.rotation.rem_euclid(360) as u32,
         fps: facts.fps,
-        duration: facts.duration,
+        duration: facts.playback_duration(input),
         has_audio: facts.has_audio,
         color: super::color::sdr_transform(&sc),
         dovi,

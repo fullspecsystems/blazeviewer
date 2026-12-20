@@ -306,7 +306,7 @@ impl Reader {
             );
         }
         let opened_info = Opened {
-            duration: reader.facts.duration,
+            duration: reader.facts.playback_duration(input),
             width: out_w,
             height: out_h,
             // Honest track presence (plan §7 — the muted interim ended when the
