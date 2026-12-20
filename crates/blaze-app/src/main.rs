@@ -1842,6 +1842,12 @@ impl App {
             // every such case through one exit (post-mortem bug #1 — a frozen cue).
             _ => r.set_subtitle_overlay(None, [0.; 4]),
         }
+        // A playing video draws every frame anyway, but a paused one draws only on demand.
+        // A resize there drew before this tick re-laid the caption, leaving the old rect
+        // stretched to the new size, and a track switch or seek would never show at all.
+        if let Some(w) = self.window.as_ref() {
+            w.request_redraw();
+        }
     }
 
     /// Drive the egui rich-panel overlay each `about_to_wait` turn: (re)render the panels
@@ -5398,9 +5404,8 @@ impl ApplicationHandler for App {
             }
         }
 
-        // Hand the tick's subtitle overlay to the wgpu presenter (task #90.5). A cue change
-        // needs no redraw request of its own: the only state this does anything in is a
-        // playing video, which already draws every frame.
+        // Hand the tick's subtitle overlay to the wgpu presenter (task #90.5). A change
+        // requests its own redraw, which matters while paused.
         self.present_subtitles();
 
         // Drive the egui rich-panel overlay: (re)render the panels into the offscreen

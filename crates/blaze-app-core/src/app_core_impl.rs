@@ -2204,6 +2204,12 @@ impl AppCore {
         });
         if video_live {
             self.video_geometry_stale = true;
+            // The renderer refits the frame on screen to the new geometry. Playback
+            // re-stamps the epoch with its next frame, but a paused video sends none,
+            // and without this the loading pie spins over it until it plays again.
+            if let Some(item) = self.displayed_item {
+                self.mark_resolved(item);
+            }
             return;
         }
         // Perf (PB_PERF): a Fit↔1:1 / settled-resize re-decode of the current photo begins

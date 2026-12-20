@@ -78,6 +78,13 @@ with any pre-release suffix carried only by the tag.
   and an SDR one. The background around photos also shows its chosen color on HDR
   displays, where it was too dark.
 
+- Resizing the window over a paused video no longer leaves a loading indicator
+  spinning in the corner.
+
+- On Windows and Linux, subtitles on a paused video now follow a window resize and
+  show a newly chosen track right away. After moving between displays with
+  different scaling, they could be drawn too small and in the wrong place.
+
 - On Mac and Linux, cancelling a video preview could print a false error
   with the file path in the console.
 

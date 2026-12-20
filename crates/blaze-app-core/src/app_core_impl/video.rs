@@ -3171,6 +3171,46 @@ mod tests {
             "ring refill re-issued once playback ended"
         );
     }
+
+    /// A paused video streams no frames, so nothing re-stamped the item at the new
+    /// geometry epoch after a resize: `target_caught_up` stayed false and the loading
+    /// pie spun over the paused frame until playback resumed (Windows, 2026-12-19).
+    /// The renderer refits the held frame itself, so the settled resize resolves it.
+    #[test]
+    fn a_resize_over_a_paused_video_leaves_no_loading_pie() {
+        use crate::video::{VideoProducerEvent, VideoSessionId};
+        use crate::video_session::{ActiveVideo, VideoSession};
+
+        let mut core = test_core();
+        core.source = Arc::new(blaze_source::FsSource::new(vec![std::path::PathBuf::from(
+            r"C:\nope\clip.mp4",
+        )]));
+        core.playlist = Playlist::new(1, 0);
+        core.target_item = Some(0);
+        core.mark_resolved(0);
+        let (session, io) = VideoSession::new(VideoSessionId(1), 1024);
+        core.video = Some(ActiveVideoBackend::Session(ActiveVideo::new(session, 0)));
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: VideoSessionId(1),
+                duration: Some(Duration::from_secs(10)),
+                width: 64,
+                height: 64,
+                has_audio: false,
+                frame_bytes: 64 * 64 * 4,
+            })
+            .unwrap();
+        core.poll_video();
+        assert!(core.target_caught_up());
+
+        core.invalidate_geometry();
+        core.refresh_after_geometry_change();
+        assert!(
+            core.target_caught_up(),
+            "the held video frame counts as presented at the new geometry"
+        );
+        assert!(!core.target_pending());
+    }
     /// The owner's missing-chrome report (2026-07-16): pressing `P` before the
     /// poster decode lands (an SMB movie's poster takes seconds; `P` always wins)
     /// left `current` unset for the WHOLE playback — the Session route streams
