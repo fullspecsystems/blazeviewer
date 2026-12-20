@@ -198,6 +198,8 @@ impl AppCore {
                         "Previous / next frame",
                         two(Action::FramePrev, Action::FrameNext),
                     ),
+                    row("Previous chapter", sc(Action::ChapterPrev)),
+                    row("Next chapter", sc(Action::ChapterNext)),
                     row("Mute video and Live Photo audio", sc(Action::MuteLiveAudio)),
                     row("Subtitles on/off", sc(Action::ToggleSubtitles)),
                     row("Next subtitle track", sc(Action::SubtitleCycle)),
@@ -1078,6 +1080,22 @@ mod tests {
             matches!(core.effects.as_slice(), [contract::CoreEffect::ShellFlowAction(a)] if *a == docs)
         );
         assert!(core.help_panel_visible());
+    }
+
+    #[test]
+    fn chapter_shortcuts_in_help_follow_the_keymap() {
+        let mut core = test_core();
+        core.keymap
+            .merge_toml("[keys]\nchapter_prev = 'F5'\nchapter_next = 'F6'");
+        let help = core.help_panel();
+        let playback = help
+            .sections
+            .iter()
+            .find(|s| s.title == "Playback")
+            .unwrap();
+        for (label, key) in [("Previous chapter", "F5"), ("Next chapter", "F6")] {
+            assert!(playback.rows.iter().any(|(l, k)| l == label && k == key));
+        }
     }
 
     #[test]

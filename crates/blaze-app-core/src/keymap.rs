@@ -565,6 +565,20 @@ impl Keymap {
             }
             self.by_action.insert(action, chords);
         }
+        // Pre-chapter keymaps can already use these chords, even on actions
+        // that come later in ALL. Only yield an inherited chapter default.
+        for chapter in [Action::ChapterPrev, Action::ChapterNext] {
+            if keys.contains_key(chapter.id()) {
+                continue;
+            }
+            if let Some(chord) = self.slot(chapter, 0) {
+                if self.by_action.iter().any(|(&other, bindings)| {
+                    other != chapter && keys.contains_key(other.id()) && bindings.contains(&chord)
+                }) {
+                    self.by_action.remove(&chapter);
+                }
+            }
+        }
         warnings.extend(self.rebuild_index());
         warnings
     }
@@ -617,6 +631,11 @@ fn chord_strings(value: &toml::Value) -> Option<Vec<String>> {
 fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
     let p = |s: &str| KeyChord::parse(s).expect("default chord must parse");
     let one = |a: Action, s: &str| (a, vec![p(s)]);
+    let (previous_chapter, next_chapter) = if cfg!(target_os = "macos") {
+        ("Cmd+Shift+Left", "Cmd+Shift+Right")
+    } else {
+        ("Ctrl+Shift+Left", "Ctrl+Shift+Right")
+    };
     let mut v = vec![
         (Action::Next, vec![p("Space")]),
         // Task #94: over a live video, plain Space toggles pause — Shift+Space is
@@ -765,8 +784,8 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         ),
         one(Action::FrameNext, "."),
         one(Action::FramePrev, ","),
-        (Action::ChapterPrev, vec![]),
-        (Action::ChapterNext, vec![]),
+        one(Action::ChapterPrev, previous_chapter),
+        one(Action::ChapterNext, next_chapter),
         one(Action::MuteLiveAudio, "M"),
         // Captions/subtitles on a video (task #90). `C` is free — Copy is Ctrl+C.
         one(Action::ToggleSubtitles, "C"),
@@ -860,6 +879,59 @@ pub fn macos_menu_chord(action: Action) -> Option<KeyChord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chapter_shortcuts_preserve_seeks_and_folder_navigation() {
+        let km = Keymap::defaults();
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        for (arrow, chapter, seek, folder) in [
+            (
+                "Left",
+                Action::ChapterPrev,
+                Action::PanLeft,
+                Action::PrevFolder,
+            ),
+            (
+                "Right",
+                Action::ChapterNext,
+                Action::PanRight,
+                Action::NextFolder,
+            ),
+        ] {
+            let chord = KeyChord::parse(&format!("{modifier}+Shift+{arrow}")).unwrap();
+            assert_eq!(km.action_for(&chord), Some(chapter));
+            assert_eq!(km.menu_hint(chapter, true), Some(chord));
+            for (prefix, expected) in [("", seek), ("Shift+", seek), ("Alt+", folder)] {
+                let existing = KeyChord::parse(&format!("{prefix}{arrow}")).unwrap();
+                assert_eq!(km.action_for(&existing), Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn chapter_shortcuts_yield_to_saved_bindings_and_explicit_unbinding() {
+        let mut km = Keymap::defaults();
+        let next = km.slot(Action::ChapterNext, 0).unwrap();
+        // Earlier releases had no chapter rows. Even actions later in ALL keep their keys.
+        let warnings = km.merge_toml(&format!("[keys]\naudio_next = [\"{next}\"]\n"));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(km.action_for(&next), Some(Action::AudioNext));
+        assert!(km.menu_hint(Action::ChapterNext, true).is_none());
+        assert!(km.menu_hint(Action::ChapterPrev, true).is_some());
+        let mut km = Keymap::defaults();
+        assert!(km
+            .merge_toml("[keys]\nchapter_prev = []\nchapter_next = [\"F5\"]")
+            .is_empty());
+        assert!(km.bindings_for(Action::ChapterPrev).is_empty());
+        assert_eq!(
+            km.menu_hint(Action::ChapterNext, true),
+            KeyChord::parse("F5")
+        );
+    }
 
     /// Task #142: with no live video every menu item advertises its own primary key.
     #[test]

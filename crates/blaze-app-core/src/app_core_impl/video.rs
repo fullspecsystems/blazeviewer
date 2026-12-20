@@ -2537,6 +2537,51 @@ mod tests {
     }
 
     #[test]
+    fn chapter_shortcuts_jump_once_per_press_and_preserve_pause() {
+        let mut core = core_with_a_native_video();
+        core.keymap = crate::keymap::Keymap::defaults();
+        core.native_video_opened(7, 60_000, false);
+        core.native_video_state_changed(7, 3);
+        core.native_video_progress(7, 1.0, 60.0);
+        let mods = contract::Modifiers {
+            shift: true,
+            ctrl: !cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
+            ..contract::Modifiers::NONE
+        };
+        let press = |core: &mut AppCore, key| {
+            core.effects.clear();
+            for repeat in [false, true] {
+                core.handle(contract::CoreEvent::KeyDown { key, mods, repeat });
+            }
+            core.handle(contract::CoreEvent::KeyUp { key });
+            assert!(core.held.is_empty());
+            core.effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    contract::CoreEffect::SeekVideoTo { position, .. } => Some(position.as_secs()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(press(&mut core, BlazeKey::ArrowRight).is_empty());
+        core.set_native_chapters(
+            7,
+            [0, 10, 20]
+                .map(|s| blaze_decode::chapters::Chapter::new(Duration::from_secs(s), ""))
+                .into(),
+        );
+        assert_eq!(press(&mut core, BlazeKey::ArrowRight), [10]);
+        assert_eq!(press(&mut core, BlazeKey::ArrowRight), [20]);
+        assert!(press(&mut core, BlazeKey::ArrowRight).is_empty());
+        assert_eq!(press(&mut core, BlazeKey::ArrowLeft), [10]);
+        assert_eq!(
+            core.video.as_ref().unwrap().state(),
+            crate::video::VideoSessionState::Paused
+        );
+    }
+
+    #[test]
     fn chapter_jumps_track_pending_intent_without_moving_the_landed_marker() {
         use crate::video::VideoSessionId;
         use crate::video_native::{ActiveVideoBackend, NativeVideoProxy};

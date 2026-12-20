@@ -43,6 +43,9 @@ the published manual. Use the Git history of this file for earlier releases.
   Play/Pause shortcut (P by default). The info line includes the duration
   and chapter count when available. Playback → Chapters works from the
   poster. Opening a folder never starts the movie automatically.
+- On the main feature, Show in Finder or Show in File Explorer selects
+  the folder containing `BDMV`. Copy File Path copies that folder's path.
+  Delete and Quick Sort do not operate on the disc as a whole.
 - **Play Main Feature** stays visible until you play or navigate away.
   From the poster use **Space** (Next) to browse artwork and extra clips,
   even with subfolder scanning off. Previous returns to the poster from
@@ -88,8 +91,10 @@ the published manual. Use the Git history of this file for earlier releases.
   first. Blaze avoids unpacking a movie just to find chapters.
 - Playback → Chapters lists the number, start time and name in that order.
   During playback or while paused, a check marks the current chapter.
-  Assign Previous Chapter and Next Chapter in Keyboard Shortcuts if
-  desired. Neither has a default binding.
+  Use **⇧⌘←** and **⇧⌘→** on Mac, **Ctrl+Shift+Left** and
+  **Ctrl+Shift+Right** on Windows and Linux. Reassign Previous Chapter
+  and Next Chapter in Keyboard Shortcuts. These keys work during playback
+  and while paused. They do nothing when the movie has no chapters.
 - Previous restarts the chapter after three seconds. Earlier, it goes back
   one. Next stops at the final chapter. Next Item and Shift+Space keep their
   usual meaning. Both chapter commands preserve pause. The single triangles
