@@ -478,7 +478,12 @@ impl AppCore {
             .as_mut()
             .and_then(ActiveVideoBackend::as_native_mut)
         {
-            p.on_opened(sid, duration, has_audio);
+            if p.on_opened(sid, duration, has_audio) && has_audio {
+                if let Some(row) = self.take_poster_audio_row() {
+                    self.effects
+                        .push(contract::CoreEffect::SelectAudioTrack { row });
+                }
+            }
         }
         self.update_video_progress();
     }
@@ -725,10 +730,6 @@ impl AppCore {
             // A remembered position for this item (task #94.2) → resume there once
             // the session can seek (`poll_video`), held from a stale re-scan clear.
             let mut active = crate::video_session::ActiveVideo::new(session, item);
-            if let Some(previous) = self.session_ref() {
-                active.controls_id = previous.controls_id;
-                active.disc_audio = previous.disc_audio;
-            }
             active.media = media;
             if let Some((index, clip)) = part {
                 let start = clip.start;
@@ -740,6 +741,12 @@ impl AppCore {
                 );
             } else {
                 active.resume_to = resume_to;
+            }
+            if let Some(previous) = self.session_ref() {
+                active.controls_id = previous.controls_id;
+                active.audio_choice = previous.audio_choice.clone();
+            } else {
+                active.audio_choice = self.take_poster_audio();
             }
             self.video = Some(ActiveVideoBackend::Session(active));
             self.anim_hint_shown_for = Some(item); // engaged — retire the hint
@@ -1317,6 +1324,9 @@ impl AppCore {
         else {
             return;
         };
+        // Ended itself has no play intent. Capture it before poll consumes
+        // the final frame or a seek-to-EOF from the paused player.
+        let play_on_join = v.play_intent();
         let mut update = v.session.poll(now);
         let state = v.session.state();
         if state == crate::video::VideoSessionState::Ended && v.resume_to.is_none() {
@@ -1325,7 +1335,7 @@ impl AppCore {
                 .and_then(|part| self.source.feature(v.item)?.parts.get(part.index + 1));
             if let Some(next) = next {
                 let (item, start, held) = (v.item, next.start, v.scrub_dragging);
-                self.change_movie_part(item, start, true, held);
+                self.change_movie_part(item, start, play_on_join, held);
                 return;
             }
         }
@@ -1449,13 +1459,11 @@ impl AppCore {
         } else {
             None
         };
-        let selected = v.disc_audio;
-        if let Some(mut input) = audio_input {
-            if let crate::video::VideoInput::BluRay { selected_audio, .. } = &mut input {
-                *selected_audio = selected;
-            }
+        if let Some(input) = audio_input {
+            let initial_track = v.audio_choice.clone();
             let muted = self.effective_mute();
             self.effects.push(contract::CoreEffect::StartVideoAudio {
+                initial_track,
                 input,
                 session_id,
                 muted,
@@ -3712,9 +3720,7 @@ mod tests {
         (core, io)
     }
 
-    #[test]
-    fn split_feature_seeks_and_reports_one_clock_but_audio_seeks_are_local() {
-        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
+    fn split_feature_session() -> (AppCore, crate::video_session::VideoSessionIo) {
         use blaze_source::bluray::{FeaturePart, MainFeature};
         let (mut core, io) = transient_video_bar();
         let movie = MainFeature {
@@ -3744,6 +3750,43 @@ mod tests {
             index: 1,
             start: Duration::from_secs(10),
         });
+        (core, io)
+    }
+
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    #[test]
+    fn split_feature_end_of_stream_keeps_seek_play_intent() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
+        for play in [false, true] {
+            let (mut core, io) = split_feature_session();
+            let now = core.now;
+            let choice = Some(blaze_decode::TrackLocator::FfStream(7));
+            core.session_mut().unwrap().audio_choice = choice.clone();
+            core.session_mut()
+                .unwrap()
+                .session
+                .seek_to(Duration::from_millis(9999), now, Some(play))
+                .unwrap();
+            io.events
+                .send(VideoProducerEvent::EndOfStream {
+                    session_id: VideoSessionId(1),
+                    seek_generation: SeekGeneration(1),
+                })
+                .unwrap();
+            core.poll_video();
+            let next = core.session_ref().unwrap();
+            assert_eq!(next.part.unwrap().index, 2);
+            assert_eq!(next.play_intent(), play);
+            assert_eq!(next.audio_choice, choice);
+            assert_eq!(next.resume_to, (!play).then_some(Duration::ZERO));
+            core.stop_video();
+        }
+    }
+
+    #[test]
+    fn split_feature_seeks_and_reports_one_clock_but_audio_seeks_are_local() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
+        let (mut core, io) = split_feature_session();
         core.seek_session_to(Duration::from_secs(12), false);
         assert_eq!(core.video_session_elapsed_secs(), 12.0);
         assert_eq!(

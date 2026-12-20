@@ -310,6 +310,57 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · Disc follow-up to 2fbf91b9**
+
+- The same rounding allowance now covers both native size and fit. A
+  fitted 852×480 poster from a 853×480 display width can finish loading.
+  True previews and stale low-resolution fits still need sharpening.
+  An end-of-stream event while seeking across parts now preserves pause.
+  The new regression tests failed before the changes.
+- The Audio menu on the poster shows the initial FFmpeg decoder policy
+  and accepts an override before Play. Opening consumes the explicit
+  choice. Navigating away drops it. A split movie keeps the choice across
+  readers. Please retest the tick, initial stream, A and Shift+A on x64.
+  Mac Movie Lab checked the default and a French override on the four-track
+  DVD and selected French before Play on the eight-track Blu-ray. Both
+  switched twice during playback. All media checks were muted and read-only.
+- **Windows timing still needs Ember.** I left `mf_video_producer.rs`
+  untouched. The Mac reader starts the middle clip at 600.000 s. The PGS
+  presentation segments are at 903.970333 and 907.557244 s. With the
+  11.011 s leader, paused stepping in the app shows the 431-pixel caption
+  at 314.981 s and clears it at 318.568 s, on exactly those frames.
+  Polling live at 25 ms intervals saw 318.590 s. That sampling delay is
+  independent of the MF result. Use Movie Lab `disc-pgs` with
+  `BLAZE_PGS_STEPS=2/316.011/431` and
+  `BLAZE_PGS_EDGES=314.981333/431,318.568244/0`.
+  Please compare first sample, first *published* timestamp, playlist IN,
+  and seek origin on MF before changing anything. Check the chapter
+  landings too. Avoid a global PGS offset. The Mac split movie also passed
+  the join, paused seek, last clip, end and Replay checks.
+- The DVD feature poster keeps the normal scored head as fallback and
+  tries a scored burst at 150 s for a good but possibly generic opening
+  frame on a main title of at least 20 minutes. The unencrypted seven-VOB
+  sample changed from the warning card. Local 1282×840 decode, 40 per
+  variant in ABBA order, p50/p95/p99 in ms, was 14.5/14.8/33.1 before and
+  17.1/17.5/23.0 with the extra seek. No extra seek on episodes or extras.
+- The episodic NTSC sample has eight separate programmes in title order
+  (3–10), five chapters each. Physical sector order differs. Drop tiny
+  terminal navigation cells and their optional marks, including a shared
+  short closing card before the marker on some bonus clips. A real clock
+  reset in the middle of a title still disqualifies Play All. Partial
+  scan returned seven complete episodes, then all eight after the final
+  VOB arrived. Poster → chapter three and the two-track override passed.
+- New opt-in `BLAZE_DVD_FOLDER` test `dvd_local_titles` checks each
+  complete title's poster and seeks midway and near the end. Passed all
+  6 + 9 + 17 titles on the three local discs. The authored NTSC test
+  passed on macOS and Linux. ARM64 Windows passed shared core tests,
+  parser, poster policy, Clippy and a real locked-DLL copy/retry test.
+  The local ARM64 vcpkg tree still lacks DVD codecs. No ARM64 media run.
+- Windows builds warn on a held DLL, retry on rebuild and check the
+  FFmpeg DLLs beside the built EXE. The Windows job of run 50636020497
+  failed in codec tests before DVD setup. Check the runner's codec tree
+  separately from those failures.
+
 **2026-12-20 · Ember → Rowan · DVD-Video · Windows x64 on ec3acd1f**
 
 A release build of ec3acd1f on the local disk, with an unencrypted NTSC

@@ -95,17 +95,21 @@ extension CoreModel {
                 NSApp.terminate(nil)
                 return
             }
+            // Episode and bonus discs have a regular Play hint. They should
+            // never claim one arbitrary episode is the main feature.
+            let dvdTitle = env["BLAZE_DVD_TITLE"]
+            let expectedHint = dvdTitle == nil ? 5 : 2
             // Wait for the actual folder worker, poster and chapter catalog on SMB.
             for _ in 0..<400 {
-                if playHintKind == 5 && chapterMenuID != 0 { break }
+                if playHintKind == expectedHint && chapterMenuID != 0 { break }
                 await wait(0.05)
             }
             refreshChapters()
             let dvd = env["BLAZE_DVD"] == "1"
-            let featureLabel = dvd ? "DVD · Main Feature" : "Blu-ray"
+            let featureLabel = dvdTitle.map { "DVD · Title \($0)" } ?? (dvd ? "DVD · Main Feature" : "Blu-ray")
             let named = env["BLAZE_DISC_TITLE"].map { infoLineText.contains($0) } ?? true
             let labelled = named && infoLineText.contains(featureLabel) && infoLineText.contains("chapters")
-            let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= (dvd ? 3 : 4)
+            let ready = labelled && playHintKind == expectedHint && !videoShowing && chapters.count >= (dvd ? 3 : 4)
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
             if dvd, env["BLAZE_SEQUENCE"] == "dvd-joins" {
@@ -311,7 +315,39 @@ extension CoreModel {
                         }
                     }
                 }
-                if passed && !videoPlaying, let end = Double(env["BLAZE_PGS_CLEAR"] ?? "") {
+                // Paused frame steps use the displayed PTS. A live poll can
+                // observe the transition up to a whole display tick later.
+                if passed, let boundaries = env["BLAZE_PGS_EDGES"] {
+                    for edge in boundaries.split(separator: ",") {
+                        let fields = edge.split(separator: "/")
+                        guard fields.count == 2, let at = Double(fields[0]), let width = Int(fields[1]) else {
+                            passed = false
+                            break
+                        }
+                        seek(at - 0.15)
+                        await wait(1.1)
+                        var samples = 0
+                        var before = false
+                        var after = false
+                        for _ in 0..<7 {
+                            menuAction("frame_next")
+                            await wait(0.18)
+                            let time = videoFraction * duration
+                            let pixels = subtitleImage?.width ?? 0
+                            event("disc-pgs step=\(time) width=\(pixels)")
+                            guard abs(time - at) < 0.05 else { continue }
+                            if time < at - 0.002 {
+                                before = pixels != width
+                            } else {
+                                after = pixels == width
+                            }
+                            samples += 1
+                        }
+                        passed = passed && samples >= 2 && before && after
+                    }
+                }
+                if passed && !videoPlaying, let end = Double(env["BLAZE_PGS_CLEAR"] ?? ""),
+                   env["BLAZE_PGS_EDGES"] == nil {
                     menuAction("play_pause")
                     for _ in 0..<300 {
                         if subtitleImage == nil { break }
@@ -342,15 +378,21 @@ extension CoreModel {
                     NSApp.terminate(nil)
                     return
                 }
-                menuAction("play_pause")
                 func activeRow() -> Int { audioTrackRows().first(where: { $0.active })?.id ?? -1 }
+                let pick = env["BLAZE_POSTER_AUDIO"] == "1"
+                let expectedStart = pick ? other : first
+                var passed = activeRow() == first
+                if pick { selectAudioTrack(other) }
+                passed = passed && activeRow() == expectedStart
+                event("disc-audio poster=\(activeRow())")
+                menuAction("play_pause")
                 for _ in 0..<200 {
                     if videoPlaying && activeRow() >= 0 { break }
                     await wait(0.05)
                 }
                 let initial = activeRow()
-                var passed = videoPlaying && initial == first
-                for row in [other, first] where passed {
+                passed = passed && videoPlaying && initial == expectedStart
+                for row in (pick ? [first, other] : [other, first]) where passed {
                     selectAudioTrack(row)
                     for _ in 0..<160 {
                         if activeRow() == row { break }

@@ -147,7 +147,17 @@ impl WasapiAudio {
     /// only if the thread can't be spawned; a device/decoder failure surfaces
     /// asynchronously as an `AudioClockState::Failed` sample (the session then
     /// degrades to silent), matching the old backend's contract.
-    pub fn open(input: &VideoInput, session_id: VideoSessionId, gain: f32) -> Option<WasapiAudio> {
+    pub fn open(
+        input: &VideoInput,
+        session_id: VideoSessionId,
+        gain: f32,
+        initial_track: Option<&blaze_decode::TrackLocator>,
+    ) -> Option<WasapiAudio> {
+        let initial = match initial_track {
+            Some(blaze_decode::TrackLocator::FfStream(i)) => Some((*i as i64, -1)),
+            Some(blaze_decode::TrackLocator::MfStream(i)) => Some((-1, i64::from(*i))),
+            _ => None,
+        };
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
             state: AtomicU8::new(ST_OPENING),
@@ -166,7 +176,7 @@ impl WasapiAudio {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                if let Err(e) = run_engine(&input, gain, &thread_shared, &cmd_rx) {
+                if let Err(e) = run_engine(&input, gain, initial, &thread_shared, &cmd_rx) {
                     eprintln!("video audio (WASAPI) failed: {e}");
                     thread_shared.set_state(ST_FAILED);
                 }
@@ -609,6 +619,7 @@ unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, String> {
 fn run_engine(
     input: &VideoInput,
     mut gain: f32,
+    initial: Option<(i64, i64)>,
     shared: &Arc<Shared>,
     cmd_rx: &Receiver<Cmd>,
 ) -> Result<(), String> {
@@ -622,8 +633,12 @@ fn run_engine(
             .map_err(ws("GetDefaultAudioEndpoint"))?;
         let mf_rate = mix_rate(&device)?;
 
-        // 2. The clip's default audio track (FFmpeg first — see module docs).
-        let decoder = open_default_decoder(input, mf_rate)?;
+        // 2. Open the poster pick directly. A different part can lack it.
+        let decoder = match initial {
+            Some((ff, mf)) => open_track_decoder(input, mf_rate, ff, mf)
+                .or_else(|_| open_default_decoder(input, mf_rate))?,
+            None => open_default_decoder(input, mf_rate)?,
+        };
         shared.set_active(decoder.active());
 
         // 3. A sink in the decoder's own format (mix-format fallback inside).

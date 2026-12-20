@@ -14,6 +14,10 @@ with any pre-release suffix carried only by the tag.
   split VOB files. Browse other titles with **Space** and **Backspace**,
   jump to chapters, and choose audio and picture subtitles. Blaze tries
   the backup indexes on a damaged copy and skips incomplete titles.
+  On TV discs, browse individual episodes in disc order. Blaze skips
+  tiny navigation clips and looks past opening cards on long main features.
+- Choose an audio track from the poster before pressing Play. The Audio
+  menu shows which track will start when the decoder knows the default.
 - Jump to a page in an open PDF with **Go → Go to Page…**, **⌘G** on Mac
   or **Ctrl+G** on Windows and Linux. Count from the first page, including the cover.
 - Details and Keyboard Shortcuts link to the relevant guide for a video,
@@ -85,6 +89,10 @@ with any pre-release suffix carried only by the tag.
   for its password, and one you've already used before you quit unlocks it for you.
 
 ### Fixed
+
+- The loading indicator could keep spinning on widescreen DVDs and other
+  videos whose displayed width or height rounds down by a pixel.
+- Seeking across a clip boundary in a paused Blu-ray movie keeps it paused.
 
 - Slow video seeks can now finish a preview while you drag the playhead.
   Releasing it goes straight to the final position. On Mac and Linux,

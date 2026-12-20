@@ -298,6 +298,8 @@ impl TrackSet {
 /// Everything one details probe learned about a container's selectable tracks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaTrackCatalog {
+    /// Initial decoder choice, only when the probing backend knows its policy.
+    pub initial_audio: Option<TrackId>,
     /// The probe epoch this catalog was minted in — the key that makes a stale result
     /// droppable and every [`TrackId`] in it unambiguous.
     pub generation: u64,
@@ -324,6 +326,7 @@ impl MediaTrackCatalog {
             audio,
             subtitles,
             chapters: Default::default(),
+            initial_audio: None,
             locators: BTreeMap::new(),
         }
     }

@@ -358,6 +358,14 @@ impl AppCoreHandle {
         self.audio_picker_refresh();
     }
 
+    fn choose_poster_audio(&mut self, row: usize) -> bool {
+        let chosen = self.core.choose_poster_audio(row);
+        if chosen {
+            self.audio_picker_refresh();
+        }
+        chosen
+    }
+
     /// The host reports a switch's outcome: toast, and refresh the tick. `ok == false`
     /// means the previous track is still playing — #99's confirmed-switch rule.
     fn audio_track_switched(&mut self, row: usize, ok: bool) {
@@ -3373,11 +3381,16 @@ impl AppCoreHandle {
                 // but stays total via map_effect's fallthrough.
                 #[cfg(feature = "ffvideo")]
                 C::StartVideoAudio {
+                    initial_track,
                     input,
                     session_id,
                     muted,
                 } => {
-                    stash_audio_input(session_id.0, input);
+                    let selected = match initial_track {
+                        Some(blaze_app_core::video::TrackLocator::FfStream(i)) => Some(i),
+                        _ => None,
+                    };
+                    stash_audio_input(session_id.0, input, selected);
                     return Some(ffi::CoreEffectFfi::StartVideoAudio(session_id.0, muted));
                 }
                 // Sample-buffer video (video-overhaul Phase 3): stash the container
@@ -3396,7 +3409,7 @@ impl AppCoreHandle {
                     // audio decoder: the presenter opens an owned FFmpeg audio
                     // decoder over it and feeds an AVSampleBufferAudioRenderer under
                     // the video's synchronizer (one clock — Phase 3 §3B/§3C).
-                    stash_audio_input(session_id.0, input.clone());
+                    stash_audio_input(session_id.0, input.clone(), None);
                     stash_demux_input(session_id.0, input);
                     return Some(ffi::CoreEffectFfi::PlaySampleBuffer(
                         session_id.0,
@@ -4188,14 +4201,27 @@ struct SessionAudioDecoder {
 /// (in `open_stashed_session_audio`) — the `Mutex` bridges the two. `VideoInput`
 /// is `Send` (a path, or an `Arc<Vec<u8>>` for archive bytes).
 #[cfg(feature = "ffvideo")]
-static AUDIO_STASH: std::sync::Mutex<Option<(u64, blaze_app_core::video::VideoInput)>> =
-    std::sync::Mutex::new(None);
+struct AudioOpen {
+    session_id: u64,
+    input: blaze_app_core::video::VideoInput,
+    selected: Option<usize>,
+}
+#[cfg(feature = "ffvideo")]
+static AUDIO_STASH: std::sync::Mutex<Option<AudioOpen>> = std::sync::Mutex::new(None);
 
 /// Stash the container input for `session_id`, replacing any prior slot (a new
 /// session supersedes an old, never-opened one).
 #[cfg(feature = "ffvideo")]
-fn stash_audio_input(session_id: u64, input: blaze_app_core::video::VideoInput) {
-    *AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner()) = Some((session_id, input));
+fn stash_audio_input(
+    session_id: u64,
+    input: blaze_app_core::video::VideoInput,
+    selected: Option<usize>,
+) {
+    *AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner()) = Some(AudioOpen {
+        session_id,
+        input,
+        selected,
+    });
 }
 
 /// Open the audio decoder over the container `StartVideoAudio` stashed for
@@ -4208,20 +4234,23 @@ fn stash_audio_input(session_id: u64, input: blaze_app_core::video::VideoInput) 
 fn open_stashed_session_audio(session_id: u64) -> usize {
     #[cfg(feature = "ffvideo")]
     {
-        let input = {
+        let (input, selected) = {
             let guard = AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_ref() {
-                Some((id, input)) if *id == session_id => input.clone(),
+                Some(open) if open.session_id == session_id => (open.input.clone(), open.selected),
                 _ => return 0,
             }
         };
         // Capped at stereo: AVAudioEngine's graph rejects wider standard formats
         // (the MKV-5.1 abort) — 5.1/7.1 folds down in the decoder. `track: None` =
         // the R10 policy picks; `session_audio_set_track` overrides it later (#99).
-        match blaze_app_core::FfAudioDecoder::open_track(&input, 2, None) {
+        match blaze_app_core::FfAudioDecoder::open_track(&input, 2, selected) {
             Ok(inner) => {
                 let mut guard = AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.as_ref().is_some_and(|(id, _)| *id == session_id) {
+                if guard
+                    .as_ref()
+                    .is_some_and(|open| open.session_id == session_id)
+                {
                     *guard = None; // consumed on success
                 }
                 Box::into_raw(Box::new(SessionAudioDecoder {
@@ -5581,6 +5610,7 @@ mod ffi {
         fn audio_track_ff_stream(&self, i: usize) -> i64;
         fn audio_track_av_plist(&self, i: usize) -> Vec<u8>;
         fn set_active_audio_row(&mut self, row: i64);
+        fn choose_poster_audio(&mut self, row: usize) -> bool;
         fn audio_track_switched(&mut self, row: usize, ok: bool);
 
         // The native empty-state Open panel (task #54): its visibility, plus a generic
@@ -7106,7 +7136,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .is_some_and(|(id, _)| *id == session_id)
+                .is_some_and(|open| open.session_id == session_id)
         }
 
         /// A valid audio container (the blaze-decode AAC-tone fixture) as in-RAM
@@ -7130,7 +7160,7 @@ mod tests {
                 data: Arc::new(vec![0x77u8; 4096]),
                 name: "junk.mp4".into(),
             };
-            stash_audio_input(101, junk);
+            stash_audio_input(101, junk, None);
             assert_eq!(open_stashed_session_audio(101), 0, "junk fails to open");
             assert!(stash_present(101), "stash survives a failed open");
             // A mismatched session id never opens someone else's stash.
@@ -7139,12 +7169,31 @@ mod tests {
             *AUDIO_STASH.lock().unwrap() = None; // clean up the slot
         }
 
+        #[test]
+        fn poster_audio_choice_opens_the_requested_stream_without_a_live_switch() {
+            let _g = AUDIO_TEST_LOCK.lock().unwrap();
+            let input = VideoInput::Bytes {
+                data: Arc::new(
+                    include_bytes!("../../blaze-decode/tests/fixtures/video/multitrack.mkv")
+                        .to_vec(),
+                ),
+                name: "clip.mkv".into(),
+            };
+            stash_audio_input(404, input, Some(2));
+            assert_eq!(open_stashed_session_audio(405), 0);
+            let ptr = open_stashed_session_audio(404);
+            assert_ne!(ptr, 0);
+            let index = session_audio_stream_index(ptr);
+            session_audio_free(ptr);
+            assert_eq!(index, 2);
+        }
+
         /// Success consumes the stash and yields a live pointer; the full
         /// lifecycle (rate/channels/read → Eof → free) runs off the handle.
         #[test]
         fn open_success_consumes_stash_and_streams_to_eof() {
             let _g = AUDIO_TEST_LOCK.lock().unwrap();
-            stash_audio_input(202, valid_input());
+            stash_audio_input(202, valid_input(), None);
             let ptr = open_stashed_session_audio(202);
             assert_ne!(ptr, 0, "the fixture opens");
             assert!(!stash_present(202), "consumed on success");
@@ -7180,7 +7229,7 @@ mod tests {
         #[test]
         fn owned_decoder_seeks_and_continues() {
             let _g = AUDIO_TEST_LOCK.lock().unwrap();
-            stash_audio_input(303, valid_input());
+            stash_audio_input(303, valid_input(), None);
             let ptr = open_stashed_session_audio(303);
             assert_ne!(ptr, 0);
             let _ = session_audio_read(ptr, 4800); // establish origin

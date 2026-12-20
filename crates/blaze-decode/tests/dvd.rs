@@ -36,6 +36,11 @@ fn dvd_feature_streams_the_selected_cells() {
     assert!((details.video.duration.unwrap().as_secs_f64() - 12.).abs() < 0.1);
     ff_decode_video_poster(&input, None, &cancel).unwrap();
     let mut audio = FfAudioDecoder::open(&input).unwrap();
+    let selected = details.tracks.initial_audio.unwrap();
+    assert_eq!(
+        details.tracks.locator(selected),
+        Some(&TrackLocator::FfStream(audio.stream_index()))
+    );
     let mut frames = 0;
     while !audio.at_eof() {
         let data = audio.read(4096).unwrap();
@@ -133,4 +138,47 @@ fn dvd_local_seeks() {
         .unwrap();
         eprintln!("Cues observed {count}");
     }
+}
+
+/// Read-only smoke test for episodic and extras discs, including titles
+/// that start well into a shared VOB. Use only with known good local copies.
+#[test]
+#[ignore = "set BLAZE_DVD_FOLDER to an unencrypted VIDEO_TS folder"]
+fn dvd_local_titles() {
+    use std::time::Duration;
+    let root = PathBuf::from(std::env::var_os("BLAZE_DVD_FOLDER").unwrap());
+    let disc = blaze_dvd::scan(&root, || false).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut failures = 0;
+    for title in disc.titles {
+        let (number, duration) = (title.number, title.duration);
+        let input = VideoInput::Dvd(Arc::new(title));
+        let result = (|| -> Result<(), String> {
+            let details = ff_probe_video_details(&input, 1).map_err(|_| "probe")?;
+            ff_decode_video_poster(&input, None, &cancel).map_err(|_| "poster".to_owned())?;
+            let mut audio = (!details.tracks.audio.tracks.is_empty())
+                .then(|| FfAudioDecoder::open(&input))
+                .transpose()?;
+            for at in [
+                duration / 2,
+                duration.saturating_sub(Duration::from_secs(2)),
+            ] {
+                ff_decode_frame_at(&input, at, &cancel).map_err(|_| format!("video at {at:?}"))?;
+                if let Some(a) = &mut audio {
+                    let landed = a.seek(at).map_err(|_| format!("audio seek at {at:?}"))?;
+                    if a.read(4096).map_err(|_| "audio read")?.is_empty()
+                        || landed.abs_diff(at) > Duration::from_millis(200)
+                    {
+                        return Err(format!("audio at {at:?}"));
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            failures += 1;
+        }
+        eprintln!("Title {number} ({} s) {result:?}", duration.as_secs());
+    }
+    assert_eq!(failures, 0);
 }

@@ -263,6 +263,7 @@ impl AppCore {
             details_gen: 0,
             catalog_seq: 0,
             audio_active: None,
+            poster_audio: None,
             subtitles: crate::subtitle_engine::SubtitleEngine::from_settings(&settings),
             recognized_text: std::collections::HashMap::new(),
             frame_capture: Default::default(),
@@ -3370,8 +3371,12 @@ impl AppCore {
         // the constraining edge, which normally lands exactly on the fit) while the source has more
         // pixels than we kept ⇒ this was decoded at a stale/smaller fit, not the current one.
         const SLACK: u32 = 4;
-        let undersized = img.width + SLACK < fit.max_width && img.height + SLACK < fit.max_height;
-        let has_more = img.width < img.orig_width || img.height < img.orig_height;
+        // Planar posters round an odd display size down to even dimensions.
+        // Allow the same rounding at native size as at the fit boundary.
+        let w = img.width.saturating_add(SLACK);
+        let h = img.height.saturating_add(SLACK);
+        let undersized = w < fit.max_width && h < fit.max_height;
+        let has_more = w < img.orig_width || h < img.orig_height;
         !(undersized && has_more)
     }
 
@@ -4047,6 +4052,9 @@ impl AppCore {
     /// [`target_caught_up`](Self::target_caught_up) tell a fresh frame from a stale one
     /// after a geometry change bumps the epoch (task #18 finding #5).
     fn mark_resolved(&mut self, item: usize) {
+        if self.displayed_item != Some(item) {
+            self.poster_audio = None;
+        }
         self.displayed_item = Some(item);
         self.presented_epoch = Some(self.epoch);
         // Perf (PB_PERF): the current photo just went on screen — close out whichever
@@ -5265,6 +5273,24 @@ mod tests {
         rgba_full, seed_details, stuck_preview_core, test_core, text_result, track, DeriveOk,
         FakeArchive,
     };
+
+    #[test]
+    fn odd_display_poster_finishes_sharpening_even_below_fit() {
+        let mut core = stuck_preview_core();
+        core.fit = Some(blaze_decode::FitBox {
+            max_width: 1920,
+            max_height: 1080,
+        });
+        // The NTSC 16:9 display width rounds to 853, then planar decode
+        // rounds down to 852. A second decode cannot add the last pixel.
+        for (w, h, ow, oh) in [(852, 480, 853, 480), (480, 852, 480, 853)] {
+            let mut img = rgba_full(w, h, ow, oh);
+            assert!(core.decode_is_definitive_full(&img));
+            img.is_preview = true;
+            assert!(!core.decode_is_definitive_full(&img));
+        }
+        assert!(!core.decode_is_definitive_full(&rgba_full(480, 270, 853, 480)));
+    }
 
     /// A minimal `AppCore` for driving `handle` in tests — the public [`AppCore::headless`]
     /// constructor at a 1×1 viewport (one construction literal, shared with the NS1 FFI bridge).

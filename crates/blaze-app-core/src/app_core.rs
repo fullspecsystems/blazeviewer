@@ -481,6 +481,8 @@ pub struct AppCore {
     /// Session-only and per-file (privacy #2): a `TrackId` is stale by construction across
     /// files and is never persisted.
     pub audio_active: Option<blaze_decode::TrackId>,
+    /// An explicit choice on the current poster. Never report it as already playing.
+    pub poster_audio: Option<blaze_decode::TrackId>,
     /// Subtitle overlay state (task #90): the cue clock, the loaded track, and the
     /// bitmap + rect the shells composite. Shares `details_gen` as its staleness
     /// generation — both describe "what file is at index i", which is the same question.

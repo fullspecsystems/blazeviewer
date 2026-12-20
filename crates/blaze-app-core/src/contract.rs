@@ -576,6 +576,7 @@ pub enum CoreEffect {
     /// is the same container the video producer reads: a path for a loose file, or
     /// an archive entry's `Arc`-shared in-RAM bytes (one copy feeds both pipelines).
     StartVideoAudio {
+        initial_track: Option<blaze_decode::TrackLocator>,
         input: crate::video::VideoInput,
         session_id: crate::video::VideoSessionId,
         muted: bool,

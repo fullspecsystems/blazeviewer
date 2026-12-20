@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Disc playback and audio**
+
+- Use **Playback → Audio** on a poster to choose a track before pressing
+  **P**. The checkmark shows the starting track when known. Browsing away
+  clears the choice. During playback the checkmark follows the actual decoder.
+- Episodic DVDs keep their authored title numbers. A skipped menu or
+  navigation clip can leave a gap, so “Title 3” need not mean episode 3.
+  Some discs offer a combined Play All programme that needs several clocks.
+  Use the individual episode titles in Blaze.
+- A long DVD main feature can show a frame from a little way into the
+  movie. Blu-ray artwork still takes priority when available.
+
 **Unreleased · Rowan · DVD-Video folders**
 
 - On macOS and Windows, open a folder containing `VIDEO_TS`, the directory

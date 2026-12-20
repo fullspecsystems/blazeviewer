@@ -4074,6 +4074,11 @@ final class CoreModel {
 
     /// Route the selection to whichever presenter owns this file.
     func selectAudioTrack(_ row: Int) {
+        guard row >= 0 else { return }
+        if core.choose_poster_audio(UInt(row)) {
+            kick()
+            return
+        }
         if let sbv = sampleBufferVideo {
             sbv.selectAudioTrack(row: row)
         } else if let nv = nativeVideo {

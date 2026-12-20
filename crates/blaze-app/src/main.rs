@@ -1062,6 +1062,7 @@ impl App {
             // Audio track selection (task #99) is macOS-only so far — this shell has no
             // player to ask what it is playing, and the tick is reported, never derived.
             audio_active: None,
+            poster_audio: None,
             // Subtitles (task #90): start from the user's persisted preference, never from
             // `Default`. This is post-mortem bug #2 — `subtitles = true` on disk launching
             // with captions off, so the preference looks like it never saved. It was latent
@@ -2865,7 +2866,7 @@ impl App {
             tracks_known: self.core.audio_tracks_known(),
             active: self
                 .core
-                .audio_active
+                .audio_menu_choice()
                 .map(|id| (id.catalog_generation, id.local_id)),
         };
         if self.audio_menu_sig == Some(sig) {
@@ -2911,6 +2912,9 @@ impl App {
     /// engine can't reach is refused immediately — the core toasts the failure and the
     /// tick stays on what is actually playing, never the request.
     fn select_audio_track(&mut self, row: usize) {
+        if self.core.choose_poster_audio(row) {
+            return;
+        }
         // The row's two possible currencies (task #99): the engine serves whichever
         // its decoders can, FFmpeg first (Windows falls back to MF; Linux is FFmpeg
         // end-to-end and ignores `mf`).
@@ -2918,12 +2922,11 @@ impl App {
         let mf = self.core.audio_row_mf_stream(row);
         let seq = match &self.video_audio {
             Some(audio) if ff >= 0 || mf >= 0 => audio.set_track(ff, mf),
-            // No engine: the flyout lists tracks over the poster too (they are facts
-            // about the file), but a switch needs a playing session — say that,
-            // rather than the "couldn't switch" that implies something broke.
+            // The poster case was handled above. The engine can still be
+            // opening or the current disc part may be silent.
             None => {
                 self.core.show_toast_icon(
-                    "Play the video to switch audio tracks",
+                    "Audio track unavailable",
                     blaze_app_core::ToastIcon::AudioTrackFailed,
                 );
                 return;
@@ -3899,6 +3902,7 @@ impl App {
                     // the core decides when. Opens PAUSED — the core resumes it
                     // together with the video preroll.
                     contract::CoreEffect::StartVideoAudio {
+                        initial_track,
                         input,
                         session_id,
                         muted,
@@ -3910,6 +3914,7 @@ impl App {
                             &input,
                             session_id,
                             if muted { 0.0 } else { self.core.movie_gain() },
+                            initial_track.as_ref(),
                         );
                         if self.video_audio.is_none() {
                             // No player (creation failed / platform stub): tell the

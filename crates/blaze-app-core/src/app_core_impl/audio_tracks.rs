@@ -54,8 +54,52 @@ impl AppCore {
         self.cached_audio_rows()
     }
 
+    /// The player confirms a live switch. Before Play the tick describes
+    /// which stream will open, including the decoder's default when known.
+    pub fn audio_menu_choice(&self) -> Option<blaze_decode::TrackId> {
+        if self.video.is_some() {
+            return self.audio_active;
+        }
+        let c = self.showing_catalog()?;
+        self.poster_audio
+            .filter(|id| c.locator(*id).is_some())
+            .or(c.initial_audio)
+    }
+
+    /// Leave live switches to the shell, which knows whether they succeeded.
+    pub fn choose_poster_audio(&mut self, row: usize) -> bool {
+        if self.video.is_some() {
+            return false;
+        }
+        let Some(t) = self.showing_catalog().and_then(|c| c.audio.tracks.get(row)) else {
+            return false;
+        };
+        if t.capability == blaze_decode::TrackCapability::Unsupported
+            || self.audio_row_locator(row).is_none()
+        {
+            return false;
+        }
+        self.poster_audio = Some(t.id);
+        true
+    }
+
+    #[cfg(any(test, windows, all(unix, feature = "ffvideo")))]
+    pub(super) fn take_poster_audio(&mut self) -> Option<blaze_decode::TrackLocator> {
+        let id = self.poster_audio.take()?;
+        self.showing_catalog()?.locator(id).cloned()
+    }
+
+    pub(super) fn take_poster_audio_row(&mut self) -> Option<usize> {
+        let id = self.poster_audio.take()?;
+        self.showing_catalog()?
+            .audio
+            .tracks
+            .iter()
+            .position(|t| t.id == id)
+    }
+
     fn cached_audio_rows(&self) -> Vec<crate::tracks::PickerRow> {
-        let active = self.audio_active;
+        let active = self.audio_menu_choice();
         self.showing_catalog()
             .map(|c| crate::tracks::audio_picker_rows(c, active))
             .unwrap_or_default()
@@ -201,7 +245,7 @@ impl AppCore {
             return;
         }
         let here = self
-            .audio_active
+            .audio_menu_choice()
             .and_then(|id| catalog.audio.tracks.iter().position(|t| t.id == id))
             .and_then(|i| rows.iter().position(|r| *r == i));
         let next = match here {
@@ -227,14 +271,14 @@ impl AppCore {
             self.show_toast_icon("Couldn't switch audio track", ToastIcon::AudioTrackFailed);
             return;
         }
-        let stream = usize::try_from(self.audio_row_ff_stream(row)).ok();
+        let stream = self.audio_row_locator(row).cloned();
         if let Some(v) = self
             .video
             .as_mut()
             .and_then(|v| v.as_session_mut())
             .filter(|v| v.part.is_some())
         {
-            v.disc_audio = stream;
+            v.audio_choice = stream;
         }
         // The row the shell actually landed on is re-reported separately by
         // `set_active_audio_row`, so read the label back from the catalog rather than
@@ -369,6 +413,46 @@ mod tests {
         assert!(selected_audio_rows(&mut core).is_empty());
         assert!(core.toast_native.is_none());
     }
+
+    #[test]
+    fn poster_audio_selection_is_scoped_and_uses_the_decoder_stream() {
+        let mut core = core_with_audio_tracks(2);
+        core.video = None;
+        core.source = Arc::new(FsSource::new(vec![PathBuf::from("films/movie.mkv")]));
+        let c = core.exif_cache.get_mut(&0).unwrap().media.as_mut().unwrap();
+        c.set_locator(0, blaze_decode::TrackLocator::FfStream(3));
+        c.set_locator(1, blaze_decode::TrackLocator::FfStream(7));
+        c.initial_audio = Some(c.audio.tracks[0].id);
+        assert!(core.audio_menu_rows()[0].active);
+        assert!(core.choose_poster_audio(1));
+        core.set_active_audio_row(-1);
+        assert!(core.audio_menu_rows()[1].active);
+        assert!(core.audio_active.is_none());
+        core.cycle_audio_track(true);
+        assert_eq!(selected_audio_rows(&mut core), [0]);
+        assert_eq!(
+            core.take_poster_audio(),
+            Some(blaze_decode::TrackLocator::FfStream(7))
+        );
+        assert_eq!(core.take_poster_audio(), None);
+        assert!(core.choose_poster_audio(1));
+        core.mark_resolved(1);
+        core.mark_resolved(0);
+        assert!(core.take_poster_audio().is_none());
+    }
+
+    #[test]
+    fn native_open_only_consumes_the_poster_choice_on_the_matching_callback() {
+        let mut core = core_with_audio_tracks(2);
+        core.poster_audio = core.audio_row_id(1);
+        core.native_video_opened(6, 10000, true);
+        assert!(selected_audio_rows(&mut core).is_empty());
+        core.native_video_opened(7, 10000, true);
+        core.native_video_opened(7, 10000, true);
+        assert_eq!(selected_audio_rows(&mut core), [1]);
+        assert!(core.poster_audio.is_none());
+    }
+
     /// The flyout must list tracks over the **poster** too (owner, 2026-07-17): the
     /// catalog belongs to the item, not to a session, so a video that isn't playing
     /// still offers its tracks — gating on `video_showing()` claimed "No Video" over

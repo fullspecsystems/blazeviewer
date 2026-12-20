@@ -166,7 +166,8 @@ pub struct ActiveVideo {
     pub part: Option<DiscPart>,
     /// The controls belong to the logical movie across reader changes.
     pub controls_id: VideoSessionId,
-    pub disc_audio: Option<usize>,
+    /// Explicit poster pick or confirmed choice retained across disc parts.
+    pub audio_choice: Option<blaze_decode::TrackLocator>,
     pub session: VideoSession,
     pub item: usize,
     /// Whether the shell audio player has been started for this session (set once
@@ -244,7 +245,7 @@ impl ActiveVideo {
         ActiveVideo {
             part: None,
             controls_id: session.id,
-            disc_audio: None,
+            audio_choice: None,
             session,
             item,
             audio_started: false,

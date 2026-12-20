@@ -144,7 +144,7 @@ fn preferred_audio(
 /// Apply [`choose_audio`] over a live FFmpeg input: collect the audio streams'
 /// dispositions in stream order and fold in FFmpeg's `best(Audio)` pick as the
 /// heuristic fallback. `None` when the container carries no audio.
-fn select_audio_stream(
+pub(super) fn select_audio_stream(
     ctx: &ff::format::context::Input,
     disc: Option<&std::collections::BTreeMap<u16, String>>,
 ) -> Option<(usize, &'static str)> {
@@ -268,11 +268,7 @@ impl FfAudioDecoder {
         let (index, rate, channels, native_mask, time_base, start_time) = {
             let ctx = opened.ctx();
             // The user's pick, but only if it really is an audio stream in *this* container.
-            let prior = match input {
-                VideoInput::BluRay { selected_audio, .. } => *selected_audio,
-                _ => None,
-            };
-            let chosen = track.or(prior).filter(|i| {
+            let chosen = track.filter(|i| {
                 ctx.streams()
                     .find(|s| s.index() == *i)
                     .is_some_and(|s| s.parameters().medium() == ff::media::Type::Audio)
@@ -911,14 +907,13 @@ mod tests {
     // pin the decoder-level half of the switch-as-rebuffer transaction contract.
 
     #[test]
-    fn split_disc_audio_choice_carries_across_reader_changes() {
+    fn disc_decoder_opens_with_an_explicit_stream() {
         let input = VideoInput::BluRay {
             path: fixture("multitrack.mkv"),
             stream_languages: Default::default(),
-            selected_audio: Some(2),
         };
         assert_eq!(
-            FfAudioDecoder::open_capped(&input, 2)
+            FfAudioDecoder::open_track(&input, 2, Some(2))
                 .unwrap()
                 .stream_index(),
             2
