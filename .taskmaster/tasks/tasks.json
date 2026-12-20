@@ -1895,12 +1895,25 @@
         "testStrategy": "Try both the disc root and BDMV with subfolder scanning on and off. Check Space, Previous, thumbnails, explicit file opens and returning to the movie. Verify that hiding extras never leaves a split or ambiguous disc empty.",
         "subtasks": [],
         "updatedAt": "2026-12-19T21:06:52.015Z"
+      },
+      {
+        "id": 205,
+        "title": "Explore private, local natural-language search across folders",
+        "description": "Find files across one or more chosen folders and their subfolders with a plain-language query. Keep the search local and leave no persistent index or history.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Discuss the design with JD before implementation. Start with filenames, paths, file types, dates and embedded metadata. Compare that baseline with optional on-device image descriptions and visual or text embeddings. No remote services, uploads or persistent index, including extracted text, embeddings, filenames, queries or model prompts. Keep results and derived data in bounded session memory and discard them when the search scope is closed or Blaze exits. Explore progressive, cancellable results on large local and network folders without competing with navigation or decoding. Decide how to communicate partial results and skipped files.",
+        "testStrategy": "Compare relevance, time to first useful result, full scan time and peak memory on the same local and SMB corpus. Check cancellation and inaccessible folders. Verify offline operation, no outbound service requests and no on-disk traces after exit.",
+        "subtasks": [],
+        "createdAt": "2026-12-20T05:47:11.498Z",
+        "updatedAt": "2026-12-20T05:47:11.498Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-19T21:06:52.015Z",
-      "taskCount": 65,
+      "lastModified": "2026-12-20T05:47:11.498Z",
+      "taskCount": 66,
       "completedCount": 7,
       "tags": [
         "master"
