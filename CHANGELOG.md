@@ -140,6 +140,10 @@ with any pre-release suffix carried only by the tag.
   These seeks now land on the right frame, though near the end they can
   take a few seconds.
 
+- On Windows, an M2TS or TS video opened straight at a position, such as
+  a chapter in another clip of a Blu-ray movie, could show its picture
+  about a second away from its sound and subtitles.
+
 - Dragging through a long movie could leave the picture frozen until you
   stopped moving. Blaze now shows nearby frames during slow seeks and
   refines the picture at your chosen time.

@@ -399,6 +399,20 @@ impl MfBackend {
             retire_reader(active_reader);
             return Err("video has no frames".into());
         }
+        let mut kind = kind;
+        // The first frame fixes the session's zero, so read it now even for RGB32 (a
+        // planar session already has it). Left to the first publish, a seek that beat
+        // it anchored zero to Media Foundation's own clock instead, which on a
+        // transport stream starts at the first PCR: 0.94 s before the first frame on
+        // a Blu-ray clip, so picture, audio and subtitles disagreed by that much.
+        // Normal playback serves this frame first, so it costs nothing there.
+        if primed.is_none() {
+            primed = unsafe {
+                first_frame(&active_reader, w, h, &mut kind)
+                    .and_then(|(ts, sample)| Ok((ts, convert_sample(&sample, w, h, kind)?)))
+                    .ok()
+            };
+        }
         let format = kind.format();
         // The single-application contract, per output kind.
         // P010: pixels arrive raw (PQ/HLG-encoded BT.2020 10-bit YUV) — the renderer
@@ -452,7 +466,7 @@ impl MfBackend {
             format,
             color,
             manager,
-            origin: None,
+            origin: primed.as_ref().map(|&(ts, _)| ts),
             reader_pos: primed.as_ref().map(|&(ts, _)| ts),
             tags,
             primed,
@@ -1296,6 +1310,70 @@ mod tests {
         assert!(
             (25..=35).contains(&frames),
             "expected ~30 fixture frames, got {frames}"
+        );
+    }
+
+    /// A transport stream's Media Foundation clock starts at its first PCR, before the
+    /// first frame. A seek that arrived before any frame was published used to make
+    /// that clock the session's zero, so it landed on an earlier picture than the same
+    /// seek after playback had started. Frame k of the fixture is a flat grey of
+    /// 16 + 8k (limited range), so the landed frame is identifiable.
+    #[test]
+    fn a_seek_before_the_first_frame_lands_where_a_later_seek_does() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/frame_index.ts");
+        let landed = |seek_first: bool| {
+            let (msgs, events) = spawn(path.clone());
+            let _ = events
+                .recv_timeout(Duration::from_secs(10))
+                .expect("opened");
+            if !seek_first {
+                msgs.send(VideoProducerMsg::Credit).unwrap();
+                match events.recv_timeout(Duration::from_secs(10)).expect("frame") {
+                    VideoProducerEvent::Frame(f) => assert_eq!(f.pts, Duration::ZERO),
+                    other => panic!("expected a frame, got {other:?}"),
+                }
+            }
+            msgs.send(VideoProducerMsg::SeekTo {
+                preview_window: Duration::ZERO,
+                target: Duration::from_millis(500),
+                generation: SeekGeneration(1),
+            })
+            .unwrap();
+            msgs.send(VideoProducerMsg::Credit).unwrap();
+            let f = loop {
+                match events
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("landing")
+                {
+                    VideoProducerEvent::Frame(f) if f.seek_generation == SeekGeneration(1) => {
+                        break f
+                    }
+                    VideoProducerEvent::Frame(_) => {}
+                    other => panic!("expected a landing, got {other:?}"),
+                }
+            };
+            let _ = msgs.send(VideoProducerMsg::Stop);
+            assert_eq!(
+                f.format,
+                PixelFormat::Rgba8,
+                "a 64x48 clip decodes in software"
+            );
+            let level = f
+                .pixels
+                .chunks_exact(4)
+                .map(|p| f64::from(p[1]))
+                .sum::<f64>()
+                / (f.pixels.len() / 4) as f64;
+            // RGB of limited-range luma 16 + 8k is 8k × 255/219.
+            ((level / (8.0 * 255.0 / 219.0)).round() as u32, f.pts)
+        };
+        let after_playback = landed(false);
+        assert_eq!(after_playback, (15, Duration::from_millis(500)));
+        assert_eq!(
+            landed(true),
+            after_playback,
+            "the same picture at the same time"
         );
     }
 

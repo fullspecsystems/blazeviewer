@@ -15,3 +15,12 @@ ffmpeg -y -hide_banner -loglevel error \
 	-frames:v 30 frame_index.mp4
 ffprobe -v error -select_streams v:0 -count_frames \
 	-show_entries stream=nb_read_frames,has_b_frames,codec_name -of compact=p=0 frame_index.mp4
+# The same frames in a transport stream, whose timestamps start at about 1.47 s
+# (Media Foundation seek-origin test in mf_video_producer.rs).
+ffmpeg -y -hide_banner -loglevel error \
+	-f lavfi -i "color=c=black:size=64x48:rate=30:duration=1" \
+	-vf "format=rgb24,geq=r='16+8*N':g='16+8*N':b='16+8*N',scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" \
+	-c:v libx264 -g 300 -keyint_min 300 -sc_threshold 0 -crf 4 \
+	-x264-params "bframes=3:b-adapt=0:colorprim=bt709:transfer=bt709:colormatrix=bt709" \
+	-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv \
+	-frames:v 30 -f mpegts frame_index.ts

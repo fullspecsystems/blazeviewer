@@ -13,6 +13,14 @@ with a single clock-only packet. Smaller files did not reproduce Media
 Foundation's empty read. The packet test runs without a video decoder.
 The poster test skips the specific missing-codec error on Windows.
 
+## frame_index.ts
+
+`frame_index.mp4` in a transport stream: 30 frames at 30 fps, frame k a flat
+grey of 16 + 8k. The muxer starts timestamps at about 1.47 s, so Media
+Foundation's clock (which starts at the first PCR) is ahead of the first
+frame. Checks that a seek sent before the first frame lands on the same
+picture as one sent during playback. `generate-frame-index.sh` writes both.
+
 ## seek-gop.m2ts (#195)
 
 Twelve seconds of grey at 24 fps with keyframes every five seconds.

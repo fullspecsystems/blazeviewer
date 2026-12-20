@@ -3,3 +3,6 @@ scripts/update-site-version.sh text eol=lf
 
 # A PDF is binary however ASCII it looks: rewriting its line endings breaks its byte offsets.
 *.pdf binary
+
+# MPEG transport streams share the TypeScript extension; never treat them as text.
+crates/blaze-decode/tests/fixtures/video/*.ts binary
