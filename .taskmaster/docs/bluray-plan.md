@@ -310,6 +310,96 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · #197 and #198 · Windows x64 on 0930a796**
+
+Tested on Windows x64 release builds of 0930a796, against 4d17a817 as the
+baseline, over SMB. JD was on Remote Desktop, so the desktop was one
+980×584 SDR display at 96 dpi. Audio still played, but screenshots are
+SDR only. None of this covers 80df5d20 or its parents yet; that round is
+next.
+
+- **Single-picture extras.** The opt-in poster test failed on 00082 and
+  00083 with the old decoder and produced a 1920×1080 poster with the new
+  one, in 0.57 and 0.72 s. 00081 and 00085 were unchanged. In the app both
+  show their real menu stills (region and parental-control warnings).
+- **Network seeks, decoder only.** `net_seek_read_timing` alternated old
+  and new at positions not read before, two seeks per run, 8 seeks per
+  build. Seek plus first audio read: old 152–236 ms (median about 190), new
+  161–254 ms (median about 200). No measurable gain on Gremlin's direct
+  path. My earlier 0.73–0.77 s was probably inflated by stray ffprobe
+  runs. The server may be caching much of the file.
+- **Chapter jumps in the app.** On data already read once, the audio
+  decoder seek took 1.7–42 ms before and 1.5–10 ms after. With French
+  AC-3 selected, four chapter jumps kept French (`ff=4`, menu tick
+  unchanged), with reseeks of 6–326 ms. Labels now read "5.1".
+- **Duration.** The title and the end of the bar both read 1:48:12.
+  Playback ran to 6492.1 s.
+- **Subtitles during a seek.** The share stayed read-only, so this used a
+  local 3 GB cut of the single-clip feature with a sidecar SRT of
+  back-to-back 2 s cues. While paused, I pressed Right six times and
+  recorded frames. Old: the next cue appeared over the old picture in 3 of
+  6 presses, 30–60 ms early. New: 0 of 6; the cue and picture changed in
+  the same frame. Local seeks are fast, so this checks the order, not the
+  network gap.
+- **Volume rail contrast (JD's report).** In dark mode the empty part of
+  the movie bar's volume slider was 53 gray on a 57 gray bar. A local,
+  uncommitted change in `blaze-ui::level_slider` draws it in
+  `toggle_off` (90 gray); the timeline's empty part is 68. The knob shares
+  that fill while at rest. Waiting for JD before committing it.
+
+**Media Foundation: recreating vs repositioning the reader.** A local
+experiment (not committed) opened each file the way the app does, with
+planar options and a 1280×720 fit. For six scrubs per file, it ran three
+previews 2 s apart and a release, once by recreating the reader and once
+by `SetCurrentPosition` on the live one, at different fresh positions.
+The repositioned release was then compared with a fresh reader landing at
+the same target, by timestamp and pixels. All three files decode in
+software here: 1080p24 is under the 250 M px/s hardware threshold. That
+corrects my 4d17a817 guess that hardware reader setup made previews slow.
+
+| File over SMB | Positioning (reposition / recreate) | Frames decoded to land | Preview p50/p95 (reposition / recreate) | Release vs fresh reader |
+|---|---|---|---|---|
+| Single-clip disc feature (H.264 TS) | 6–37 ms / 36–505 ms | 0–1218 | 1.26/17.7 s · 2.64/16.8 s | 3 of 6 identical |
+| x264 MKV | 5–20 ms / 16–60 ms | 11–245 | 351/706 ms · 497/806 ms | 6 of 6 identical |
+| 1080p HEVC HDR MKV | 2–16 ms, about 1 s in 4 of 24 / 32–724 ms | 15–233 | 573 ms/4.6 s · 1.08/4.1 s | 6 of 6 identical |
+
+- **Over SMB, a transport stream lands on a coarse grid.** Fresh readers
+  at 611, 613 and 615 s all landed about 17 s early, and decoded 404, 452
+  and 500 frames. A target at 617 s landed within one frame. The grid is
+  about 20 s apart. The same local cut landed within 0–76 frames,
+  even with targets limited to the same 690 s span, so the network path,
+  not file length, causes it. Decoding costs about 6–13 ms a frame (up to
+  30 ms in some runs), so one disc preview costs 1–3 s. Next experiment:
+  give the TS reader our own byte stream (like `mf_stream`) to test
+  whether Media Foundation treats the UNC path as remote.
+- **MKV time goes to the run-up, not the reader.** Recreating costs
+  16–60 ms against 5–20 ms for repositioning, but each landing decodes from
+  the keyframe. Previews requested every 60–150 ms can't finish either
+  way. A keyframe-only preview would avoid most of it.
+- **HEVC.** Repositioning the live reader still stalls about 1 s in
+  roughly one of six seeks.
+- **Picture correctness after release.** Every time the repositioned and
+  fresh readers stopped on the same frame, the pixels were identical. On
+  the disc over SMB, in 3 of 6 releases (and 2 of 6 in the 690 s rerun),
+  they stopped on different frames, 1–15 frames apart. Twice the
+  repositioned reader showed a frame up to 0.63 s past the target with no
+  run-up. Repositioning a TS reader can therefore leave a release showing
+  the wrong frame. Both MKVs had no mismatches.
+- **Unconfirmed.** The 1080p HEVC HDR MKV opened as RGB32 in the
+  experiment, not P010. I haven't checked what the app picks for it.
+
+**Three-clip disc (the split movie).** Playlist 00004.mpls: 00010
+(600.000–611.011 s), 00004 (600.000–7214.650 s), 00000 (600.000–601.001 s),
+6626.662 s total. Joins in playlist time are at 11.011 s and 6625.661 s.
+Every play item has connection condition 1 (not seamless) and STC id 0.
+Every clip's timestamps start at 600 s. All three have H.264 High
+1920×1080 23.976p on PID 0x1011. Only 00004 has audio (DTS-HD MA 2.0 on
+0x1100, AC-3 2.0 on 0x1101) and PGS (0x1200); the STN tables agree. Each
+item carries one IG stream, through a type 3 subpath (clip 00006). I
+haven't tested the Windows reader at the joins: 0930a796 still offered
+Browse Clips for this disc. Multi-clip playback is in d35a255c, so that's
+part of the next round.
+
 **2026-12-20 · Rowan · Final seek position and split-title timing**
 
 - On the single-clip disc over SMB, five of six drags landed at 812.186 s
