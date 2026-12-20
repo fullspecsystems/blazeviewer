@@ -40,9 +40,7 @@ pub fn config_dir() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// The directory must end in the app's own name — not a hardcoded "PhotoBlaze",
-    /// which is exactly what task #101 is unpicking. Guards against a rename that
-    /// updates the constant but leaves a stale literal behind.
+    /// Keep the config directory in sync with the platform's app name constant.
     #[test]
     fn config_dir_is_named_from_the_app_constants() {
         let Some(dir) = config_dir() else { return };

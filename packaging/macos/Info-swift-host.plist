@@ -4,18 +4,9 @@
   Assembled into "Blaze Viewer.app" by scripts/build-swift-host.sh (version placeholders
   from the blaze-app crate version; icon assets copied into Resources).
 
-  RENAMED 2026-07-14 (task #101): PhotoBlaze → Blaze Viewer, and the bundle id moved from
-  com.jdlien.PhotoBlaze to ca.fullspec.BlazeViewer (reverse-DNS of the company domain
-  fullspec.ca; four Swift dispatch-queue labels already used the ca.fullspec.* prefix).
-  This is a DELIBERATE clean break: a new bundle id means macOS treats this as a new app,
-  so the old file associations, TCC grants and Sparkle update continuity do NOT carry
-  over. Accepted — the product is pre-release with a single user. Trash the old
-  PhotoBlaze.app and run `lsregister -kill -r -domain local -domain user` to flush its
-  stale LaunchServices associations.
-
-  The name appears in three forms on purpose (see blaze_app_core::APP_NAME/APP_IDENT):
-  "Blaze Viewer" displays (spaces are the Mac convention — Visual Studio Code.app), while
-  "BlazeViewer" is the space-free identifier used for the bundle id leaf and the DMG name.
+  Keep the display name and the space-free identifier in sync with
+  blaze_app_core::APP_NAME and APP_IDENT. The bundle ID is used for file
+  associations, privacy grants and update continuity.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

@@ -119,8 +119,7 @@ fn main() {
         // The exe's VERSIONINFO — what Windows shows under File ▸ Properties ▸ Details.
         // Hardcoded rather than read from `blaze_app_core::APP_NAME`: a build script cannot
         // depend on the crate it builds. Keep these in step with that constant, and with
-        // NSHumanReadableCopyright in packaging/macos/Info-swift-host.plist. (CompanyName
-        // used to say "PhotoBlaze", which was never right — it's the vendor, not the app.)
+        // NSHumanReadableCopyright in packaging/macos/Info-swift-host.plist.
         let mut res = winresource::WindowsResource::new();
         res.set_icon(icon)
             .set("ProductName", "Blaze Viewer")

@@ -85,7 +85,7 @@ if ($content -match 'ENABLE_PLUGIN_LOADING') {
     if ($content -notmatch [regex]::Escape($anchor)) {
         throw "Could not find the '-DPLUGIN_DIRECTORY=' anchor in $portfile; upstream layout changed. Add '-DENABLE_PLUGIN_LOADING=OFF' to the vcpkg_cmake_configure OPTIONS manually."
     }
-    $patched = $content -replace [regex]::Escape($anchor), "$anchor`r`n        -DENABLE_PLUGIN_LOADING=OFF  # PhotoBlaze: static libde265 only; kills the per-tile LoadLibraryA scan"
+    $patched = $content -replace [regex]::Escape($anchor), "$anchor`r`n        -DENABLE_PLUGIN_LOADING=OFF  # Blaze Viewer: avoid per-tile plugin scans"
     Set-Content -Path $portfile -Value $patched -NoNewline
     Write-Host "Patched portfile: added -DENABLE_PLUGIN_LOADING=OFF" -ForegroundColor Green
     # Force a rebuild even if a binary cache hit exists for the old port hash.
@@ -140,8 +140,9 @@ if ($ffSha.Groups[1].Value -ne $ffPin.Sha512) {
     $ffRebuild = $true
 }
 
-# 5b. Trim the build.
-if ($ffContent -notmatch 'PhotoBlaze task #100') {
+# 5b. Match both generations of the trim marker, including the earlier
+# demux-only builds. Do not append a second block to an existing port.
+if ($ffContent -notmatch '(?m)^# --- [^\r\n]+ task #100: [^\r\n]*FFmpeg -+') {
     $ffAnchor = 'set(OPTIONS "--enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect")'
     if ($ffContent -notmatch [regex]::Escape($ffAnchor)) {
         throw "Could not find the base OPTIONS anchor in $ffPortfile; upstream layout changed. Re-derive the trim from task #100.5 and apply it to the configure OPTIONS manually."
@@ -161,7 +162,7 @@ if ($ffContent -notmatch 'PhotoBlaze task #100') {
     # full FFmpeg). If #90 chooses to open sidecars via FFmpeg rather than parse them in Rust,
     # add `--enable-demuxer=srt,webvtt,ass` here and re-measure. See #100.8.
     $ffTrim = @'
-# --- PhotoBlaze task #100: trimmed FFmpeg -----------------------
+# --- Blaze Viewer task #100: trimmed FFmpeg -----------------------
 string(APPEND OPTIONS " --disable-everything --disable-network --disable-encoders"
        " --disable-muxers --disable-devices --disable-filters --disable-programs"
        " --disable-mediafoundation --disable-d3d11va --disable-d3d12va --disable-dxva2"

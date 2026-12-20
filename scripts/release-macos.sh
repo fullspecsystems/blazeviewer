@@ -93,7 +93,7 @@ DMG="$DIST/$DMG_BASE-$SHORT_VERSION.dmg"
 
 # Local credentials, two ways (CI keeps using repo-secret env vars):
 #   a) PREFERRED — a notarytool keychain profile (secrets never touch disk). One-time:
-#        xcrun notarytool store-credentials photoblaze-notary   # NB: alias kept from the old name \
+#        xcrun notarytool store-credentials blazeviewer-notary \
 #          --apple-id you@example.com --team-id TEAMID   (prompts for the app password)
 #      The script auto-uses it when the APPLE_* env vars are absent.
 #   b) .env.release at the repo root (gitignored; see .env.release.example) — sourced
@@ -102,7 +102,7 @@ DMG="$DIST/$DMG_BASE-$SHORT_VERSION.dmg"
 
 : "${CSC_LINK:=}"; : "${CSC_KEY_PASSWORD:=}"
 : "${APPLE_ID:=}"; : "${APPLE_APP_SPECIFIC_PASSWORD:=}"; : "${APPLE_TEAM_ID:=}"
-: "${NOTARY_PROFILE:=photoblaze-notary}"
+: "${NOTARY_PROFILE:=}"
 
 TMP="$(mktemp -d)"
 KEYCHAIN=""
@@ -267,10 +267,21 @@ if [[ $SIGNED == 1 ]]; then
 			--team-id "$APPLE_TEAM_ID" \
 			--wait
 		NOTARIZED=1
-	elif xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-		echo "==> Notarizing $DMG (keychain profile '$NOTARY_PROFILE'; --wait can take a few minutes)"
-		xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
-		NOTARIZED=1
+	else
+		# Respect an explicit profile even when unavailable. Existing local
+		# setups can keep their original Keychain entry without migrating it.
+		profiles=("$NOTARY_PROFILE")
+		if [[ -z "$NOTARY_PROFILE" ]]; then
+			profiles=(blazeviewer-notary photoblaze-notary) # legacy fallback
+		fi
+		for profile in "${profiles[@]}"; do
+			if xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1; then
+				echo "==> Notarizing $DMG (keychain profile '$profile'; --wait can take a few minutes)"
+				xcrun notarytool submit "$DMG" --keychain-profile "$profile" --wait
+				NOTARIZED=1
+				break
+			fi
+		done
 	fi
 fi
 if [[ $NOTARIZED == 1 ]]; then
@@ -283,7 +294,7 @@ if [[ $NOTARIZED == 1 ]]; then
 	echo "==> Notarized + stapled."
 else
 	echo "==> Notarization SKIPPED (need a signed app + APPLE_* env vars, a .env.release,"
-	echo "    or a stored profile: xcrun notarytool store-credentials $NOTARY_PROFILE ...)"
+	echo "    or a stored profile: xcrun notarytool store-credentials ${NOTARY_PROFILE:-blazeviewer-notary} ...)"
 fi
 
 # 5) Checksum sidecar (integrity independent of the signature).

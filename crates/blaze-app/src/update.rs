@@ -388,11 +388,7 @@ mod win {
     /// Hosted on a Caddy static server (DigitalOcean) behind a domain **we own**, which is the
     /// whole point: this URL is compiled into every installed binary and can never move without
     /// orphaning that install, so moving the *bytes* elsewhere later (e.g. GitHub Releases for
-    /// free bandwidth) must stay a server-side config change. No product namespace — the domain
-    /// is the product (task #101; it was `downloads.fullspec.ca/photoblaze/win`).
-    ///
-    /// Until the first release is uploaded, an update check simply finds nothing (a failed
-    /// lookup is silent).
+    /// free bandwidth) must stay a server-side config change.
     const FEED_URL: &str = "https://downloads.blazeviewer.app/win";
 
     /// A downloaded, staged update waiting to be applied on quit (`None` until a download completes).
