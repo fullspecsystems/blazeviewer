@@ -70,6 +70,7 @@ impl AppCore {
             export_enabled: false, // the shells set it from `can_export()`
             reveal_last_export_enabled: false, // the shells set it from `last_export`
             reveal_enabled,
+            go_to_page_enabled: false,
             file_actions_enabled,
             cancel_scan_enabled,
             undo,

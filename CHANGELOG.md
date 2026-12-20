@@ -9,6 +9,11 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- Jump to a page in an open PDF with **Go → Go to Page…**, **⌘G** on Mac
+  or **Ctrl+G** on Windows and Linux. Count from the first page, including the cover.
+- Details and Keyboard Shortcuts link to the relevant guide for a video,
+  Blu-ray or PDF.
+
 - Open a Blu-ray folder, its `BDMV` directory or `BDMV/index.bdmv`.
   Blaze shows the disc title or folder name. Press **P** to play the
   main feature or **Space** to browse artwork and extras. Playback needs
@@ -73,6 +78,10 @@ with any pre-release suffix carried only by the tag.
   for its password, and one you've already used before you quit unlocks it for you.
 
 ### Fixed
+
+- Reveal a PDF in Finder or File Explorer from any page of a standalone document.
+- An earlier thumbnail or page request can no longer put a password prompt
+  back over an unlocked PDF.
 
 - On Mac, audio could briefly resume while dragging the playhead.
   Releasing it at the last preview now avoids a second seek.

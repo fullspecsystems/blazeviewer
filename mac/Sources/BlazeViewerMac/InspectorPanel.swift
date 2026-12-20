@@ -129,8 +129,9 @@ struct InspectorPanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if model.showPDFGuide && model.inspectorTab != 2 {
-                        Link("Read a PDF ↗", destination: Documentation.pdf)
+                    if let guide = model.contextGuide,
+                       model.inspectorTab == 0 || (guide == .pdf && model.inspectorTab == 1) {
+                        guide.link
                             .font(.callout)
                     } else if model.inspectorTab == 1 || model.inspectorTab == 2 {
                         Link("Text and Describe guide ↗", destination: Documentation.text)

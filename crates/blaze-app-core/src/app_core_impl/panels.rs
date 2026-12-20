@@ -16,6 +16,23 @@
 use super::*;
 
 impl AppCore {
+    pub fn context_guide(&self) -> Option<crate::documentation::Guide> {
+        use crate::documentation::Guide;
+        if self.disc_notice().is_some()
+            || self
+                .displayed_item
+                .is_some_and(|i| self.source.feature(i).is_some())
+        {
+            Some(Guide::BluRay)
+        } else if self.pdf_presented() {
+            Some(Guide::Pdf)
+        } else if self.displayed_is_video() {
+            Some(Guide::Video)
+        } else {
+            None
+        }
+    }
+
     /// Toggle the keybindings help panel (`/` or `?`). Shares the single HUD overlay
     /// slot with the Inspector (interim), so opening it replaces whichever tab was
     /// showing; while `Tab`-hidden it reveals instead of closing (the reveal rule).
@@ -231,6 +248,7 @@ impl AppCore {
                     row("Thumbnails", sc(Action::Thumbnails)),
                     row("Hide/show panels", sc(Action::TogglePanels)),
                     row("Parent folder", sc(Action::OpenParent)),
+                    row("Go to page in PDF", sc(Action::GoToPage)),
                     row(
                         "Previous / next folder",
                         two(Action::PrevFolder, Action::NextFolder),
@@ -245,7 +263,7 @@ impl AppCore {
             ),
         ];
         HelpPanel {
-            show_pdf_guide: self.pdf_presented(),
+            guide: self.context_guide(),
             sections,
         }
     }

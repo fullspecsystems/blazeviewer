@@ -653,6 +653,13 @@ impl AppCore {
             Action::TogglePanels => self.toggle_panels(),
             Action::OpenParent => self.open_parent_cmd(),
             Action::PrevFolder => self.open_sibling_cmd(-1),
+            Action::GoToPage => {
+                if self.pdf_page_count() > 1 {
+                    self.effects.push(contract::CoreEffect::ShowDialog(
+                        contract::DialogKind::GoToPage,
+                    ));
+                }
+            }
             Action::NextFolder => self.open_sibling_cmd(1),
             Action::SlideshowToggle => self.toggle_slideshow(),
             // Menu clicks jump between round values; the keys never get here (they
@@ -1030,6 +1037,12 @@ impl AppCore {
                             self.do_delete(item, &path, true);
                         }
                     }
+                }
+            }
+            R::PageChosen { deck, page } => {
+                self.effects.push(E::CloseDialog);
+                if deck == self.content_gen && (1..=self.pdf_page_count()).contains(&page) {
+                    self.thumb_jump(page - 1);
                 }
             }
             // Export mode's Custom… size (task #89): close, then use it.
@@ -2723,7 +2736,12 @@ impl AppCore {
             // a stale outcome staged into `pending_uploads` would suppress the very
             // want that replaces it (`pending_reps` in `request_prefetch`). The same
             // holds for a model still drawn in a colour since replaced.
-            if outcome_stale(self.epoch, self.content_gen, &o) || self.model_still_outdated(&o) {
+            if outcome_stale(self.epoch, self.content_gen, &o)
+                || self.model_still_outdated(&o)
+                || self
+                    .pool
+                    .obsolete_document_failure(self.source.as_ref(), &o)
+            {
                 continue;
             }
             self.pending_uploads.push(o);
@@ -4355,7 +4373,9 @@ impl AppCore {
             ready.push(o);
         }
         ready.retain(|o| {
-            !outcome_stale(self.epoch, self.content_gen, o) && !self.model_still_outdated(o)
+            !outcome_stale(self.epoch, self.content_gen, o)
+                && !self.model_still_outdated(o)
+                && !self.pool.obsolete_document_failure(self.source.as_ref(), o)
         });
         // Poster-selection payloads (task #114) are matched FIRST — before the
         // thumb branch and the display routing. They carry multiple artifacts,

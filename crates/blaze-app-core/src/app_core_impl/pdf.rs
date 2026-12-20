@@ -2,6 +2,15 @@
 use super::*;
 
 impl AppCore {
+    /// Only a document entered as a page deck supports physical page jumps.
+    pub fn pdf_page_count(&self) -> usize {
+        if self.source.page(0).is_some() {
+            self.source.len()
+        } else {
+            0
+        }
+    }
+
     /// Label pages by position, not by the document name repeated in every cell.
     pub fn thumbnail_name(&self, i: usize) -> String {
         if let Some(index) = self.source.page(i) {
@@ -190,6 +199,9 @@ impl AppCore {
                 }
             });
             self.thumbs.failed.retain(|i| !pdf(*i));
+            self.pool.retry_documents(source.as_ref());
+            self.pending_uploads
+                .retain(|o| !self.pool.obsolete_document_failure(source.as_ref(), o));
             if self.details_probe.as_ref().is_some_and(|p| p.item == item) {
                 self.details_probe = None;
             }
@@ -363,6 +375,49 @@ mod tests {
         });
         assert_eq!(copied, path.to_str());
         assert!(c.source.path(1).is_none());
+        assert!(c.can_reveal());
+        assert!(!c.can_modify_file());
+        c.dispatch_action(Action::RevealInFileManager);
+        assert!(matches!(c.effects.pop(), Some(contract::CoreEffect::RevealPath(p)) if p == path));
+        c.show_context_menu();
+        assert!(
+            matches!(c.effects.pop(), Some(contract::CoreEffect::ShowContextMenu(menu))
+            if menu.can_reveal && !menu.can_modify_file)
+        );
+    }
+
+    #[test]
+    fn jump_to_a_physical_page_only_in_the_requesting_document() {
+        let mut c = test_core();
+        c.dispatch_action(Action::GoToPage);
+        assert_eq!(c.pdf_page_count(), 0);
+        assert!(!c
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::ShowDialog(_))));
+        let path = fixture("pages.pdf");
+        assert!(matches!(open(&mut c, &path, None), ArchiveOutcome::Opened));
+        c.displayed_item = Some(0);
+        c.dispatch_action(Action::GoToPage);
+        assert!(matches!(
+            c.effects.pop(),
+            Some(contract::CoreEffect::ShowDialog(
+                contract::DialogKind::GoToPage
+            ))
+        ));
+        let deck = c.content_gen;
+        let last = c.pdf_page_count();
+        assert!(last >= 3);
+        for (request, page) in [(deck, 0), (deck, last + 1), (deck.wrapping_add(1), 2)] {
+            c.handle_dialog_resolved(contract::DialogResult::PageChosen {
+                deck: request,
+                page,
+            });
+            assert_eq!(c.playlist.current(), Some(0));
+        }
+        c.handle_dialog_resolved(contract::DialogResult::PageChosen { deck, page: last });
+        assert_eq!(c.playlist.current(), Some(last - 1));
+        assert_eq!(c.target_item, Some(last - 1));
     }
 
     #[test]
@@ -646,6 +701,7 @@ mod tests {
         // Pages are located and copied like the entry they came from, and Open and Export
         // start beside the archive: the PDF's own "folder" exists only inside it.
         assert_eq!(c.disk_container(), Some(zip.as_path()));
+        assert!(!c.can_reveal(), "a member of a ZIP has no file path");
         let rows = c.details_panel().rows;
         let place = format!("{} › docs", zip.display());
         assert!(
@@ -1147,6 +1203,30 @@ mod tests {
             "retry a prefetched neighbor after a successful unlock"
         );
         assert!(!c.thumbs.failed.contains(&1));
+        // Old failures can already be in the result channel when the
+        // password is proven. Neither display nor thumbnail may relock.
+        let tx = c.pool.test_sender();
+        for purpose in [
+            crate::decode_pool::Purpose::Display,
+            crate::decode_pool::Purpose::Thumb,
+        ] {
+            let mut old = crate::decode_pool::Outcome::synthetic(
+                1,
+                c.epoch,
+                c.content_gen,
+                blaze_core::RepKind::Fit,
+                Err(blaze_decode::DecodeError::NothingToShow(
+                    "This PDF needs a password.".into(),
+                )),
+            );
+            old.key.purpose = purpose;
+            tx.send(old).unwrap();
+        }
+        c.drain_results();
+        assert!(
+            !c.failed.contains(&1) && !c.thumbs.failed.contains(&1),
+            "obsolete lock arrived after unlock"
+        );
         assert_eq!(
             decode_item(c.source.as_ref(), 0, None, false)
                 .unwrap()

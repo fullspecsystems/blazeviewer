@@ -557,6 +557,7 @@ struct App {
     reveal_last_export_item: Option<muda::MenuItem>,
     /// The File ▸ Show in Finder/Explorer menu item, enabled for files and Blu-ray features.
     reveal_item: Option<muda::MenuItem>,
+    page_jump_item: Option<muda::MenuItem>,
     /// The File ▸ Stop Scanning menu item, enabled only while a folder scan is streaming in.
     cancel_scan_item: Option<muda::MenuItem>,
     /// The Edit ▸ Undo menu item, kept so its title + enabled state can mirror the top of
@@ -917,6 +918,7 @@ enum DialogOutcome {
     /// Export mode's Custom… size confirmed (task #89); `None` (an out-of-range entry, which
     /// OK never allows) folds to a plain close.
     ExportSizeChosen(Option<blaze_app_core::export_panel::SizeChoice>),
+    PageChosen(u64, usize),
     /// A live Settings edit from the auto-saving dialog, carrying the (optionally) edited
     /// settings + keymap for the frame. Applied + persisted immediately; the window stays
     /// open. `settings` is boxed to keep this variant small (the struct grew with the
@@ -1265,6 +1267,7 @@ impl App {
             export_item: None,
             reveal_last_export_item: None,
             reveal_item: None,
+            page_jump_item: None,
             compare_pin_item: None,
             compare_toggle_item: None,
             cancel_scan_item: None,
@@ -2674,6 +2677,7 @@ impl App {
             self.export_item = Some(built.export);
             self.reveal_last_export_item = Some(built.reveal_last_export);
             self.reveal_item = Some(built.reveal);
+            self.page_jump_item = Some(built.go_to_page);
             self.cancel_scan_item = Some(built.cancel_scan);
             self.undo_item = Some(built.undo);
             self.context_hint_items = Some(built.context_hints);
@@ -3013,6 +3017,7 @@ impl App {
         // Show Archives (task #104) is a setting too, so the View ▸ Show Archives checkmark
         // tracks it through the same per-tick MenuState diff.
         state.show_archives = self.core.settings.show_archives;
+        state.go_to_page_enabled = self.core.pdf_page_count() > 1;
         // A live video owns Space (task #94), so the menu's Next / Play/Pause hints swap
         // (task #142). Riding `MenuState` puts the flip through the same per-tick diff.
         state.space_toggles_video = self.core.space_toggles_video();
@@ -3068,6 +3073,9 @@ impl App {
         // File ▸ Show in Finder/Explorer enabled state.
         if let Some(it) = self.reveal_item.as_ref() {
             it.set_enabled(state.reveal_enabled);
+        }
+        if let Some(it) = self.page_jump_item.as_ref() {
+            it.set_enabled(state.go_to_page_enabled);
         }
         // File ▸ Stop Scanning enabled state.
         if let Some(it) = self.cancel_scan_item.as_ref() {
@@ -3436,6 +3444,13 @@ impl App {
                     self.dialog.as_mut().and_then(|d| d.take_ask_result()),
                 ),
                 Some(dialog::DialogKind::AskImage) => DialogOutcome::Closed, // Ask cancel = close
+                Some(dialog::DialogKind::GoToPage) if confirmed => self
+                    .dialog
+                    .as_ref()
+                    .and_then(|d| d.page_result())
+                    .map_or(DialogOutcome::Closed, |(deck, page)| {
+                        DialogOutcome::PageChosen(deck, page)
+                    }),
                 Some(dialog::DialogKind::ExportSize) if confirmed => {
                     DialogOutcome::ExportSizeChosen(
                         self.dialog.as_mut().and_then(|d| d.take_export_size()),
@@ -3473,6 +3488,9 @@ impl App {
             DialogOutcome::SettingsCancelled => contract::DialogResult::SettingsCancelled,
             DialogOutcome::LoadingCancelled => contract::DialogResult::LoadingCancelled,
             DialogOutcome::ConfirmAnswered(c) => contract::DialogResult::ConfirmAnswered(c),
+            DialogOutcome::PageChosen(deck, page) => {
+                contract::DialogResult::PageChosen { deck, page }
+            }
             DialogOutcome::ExportSizeChosen(Some(size)) => {
                 contract::DialogResult::ExportSizeChosen(size)
             }
@@ -4004,6 +4022,11 @@ impl App {
                     &self.core.keymap,
                     parent.as_deref(),
                 );
+                if kind == dialog::DialogKind::GoToPage {
+                    if let Some(d) = dlg.as_mut() {
+                        d.seed_page(self.core.content_gen, self.core.pdf_page_count());
+                    }
+                }
                 // Export mode's Custom… size (task #89) starts from the core's values.
                 if kind == dialog::DialogKind::ExportSize {
                     if let Some(d) = dlg.as_mut() {
@@ -5469,6 +5492,7 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         contract::DialogKind::Message => Some(dialog::DialogKind::Message),
         contract::DialogKind::Password => Some(dialog::DialogKind::Password),
         contract::DialogKind::AskImage => Some(dialog::DialogKind::AskImage),
+        contract::DialogKind::GoToPage => Some(dialog::DialogKind::GoToPage),
         contract::DialogKind::Loading => Some(dialog::DialogKind::Loading),
         // This shell has no Scanning window any more — the ambient pill covers the whole walk
         // (task #126). The kind stays in the *contract* because macOS still names it, but the
@@ -5494,6 +5518,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::Message => contract::DialogKind::Message,
         dialog::DialogKind::Password => contract::DialogKind::Password,
         dialog::DialogKind::AskImage => contract::DialogKind::AskImage,
+        dialog::DialogKind::GoToPage => contract::DialogKind::GoToPage,
         dialog::DialogKind::Loading => contract::DialogKind::Loading,
         dialog::DialogKind::ExportSize => contract::DialogKind::ExportSize,
     }

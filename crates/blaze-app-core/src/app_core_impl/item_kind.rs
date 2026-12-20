@@ -171,6 +171,12 @@ mod tests {
             for (item, expected) in [(0, &disc), (1, &extra)] {
                 core.mark_resolved(item);
                 assert!(core.can_reveal());
+                let expected_guide = if item == 0 {
+                    crate::documentation::Guide::BluRay
+                } else {
+                    crate::documentation::Guide::Video
+                };
+                assert_eq!(core.help_panel().guide, Some(expected_guide));
                 assert_eq!(core.can_modify_file(), item == 1);
                 core.show_context_menu();
                 let Some(contract::CoreEffect::ShowContextMenu(menu)) = core.effects.pop() else {

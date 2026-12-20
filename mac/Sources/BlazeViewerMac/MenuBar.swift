@@ -168,6 +168,7 @@ final class MenuBar: NSObject {
         items["export"]?.isEnabled = s.export_enabled
         items["reveal_last_export"]?.isEnabled = s.reveal_last_export_enabled
         items["reveal"]?.isEnabled = s.reveal_enabled
+        items["go_to_page"]?.isEnabled = s.go_to_page_enabled
         canQuickSort = s.file_actions_enabled
         items["delete"]?.isEnabled = s.file_actions_enabled
         items["delete_permanent"]?.isEnabled = s.file_actions_enabled
@@ -472,6 +473,8 @@ final class MenuBar: NSObject {
         // Go — folder navigation (Finder's chords: ⌘↑ Enclosing Folder; ⌘←/⌘→ step
         // between sibling folders — Blaze Viewer has no back/forward history to shadow).
         main.addItem(submenu("Go", [
+            item("go_to_page", "Go to Page…", enabled: false),
+            sep(),
             {
                 let up = item("open_parent", "Enclosing Folder", key: "\u{F700}")
                 up.keyEquivalentModifierMask = [.command]

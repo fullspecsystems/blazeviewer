@@ -272,6 +272,7 @@ pub struct Outcome {
     /// missed these pixels. The core drops such a model still on arrival rather than show
     /// the old colour (`AppCore::recolor_models`).
     pub look_gen: u64,
+    password_gen: u64,
     /// The pool's byte-budget RAII (freed on drop). `None` for a *synthetic* outcome not
     /// produced by the pool — a macOS archive-video poster the shell generated and fed back
     /// in (`Outcome::synthetic`); it carries no pool budget.
@@ -303,6 +304,7 @@ impl Outcome {
             fit_tag: None,
             preview: false, // a synthetic poster is a definitive full, not a preview request
             look_gen: blaze_decode::look_generation(),
+            password_gen: 0,
             _budget: None,
         }
     }
@@ -384,6 +386,7 @@ impl Outcome {
             fit_tag,
             preview: false,
             look_gen: blaze_decode::look_generation(),
+            password_gen: 0,
             _budget: None,
         }
     }
@@ -428,6 +431,7 @@ impl Drop for BudgetGuard {
 }
 
 struct Job {
+    password_gen: u64,
     key: DecodeKey,
     /// The source to resolve this item's bytes from. Carried per-job (not stored
     /// once on the pool) so a playlist rebuild — which hands a new source to the
@@ -533,6 +537,7 @@ pub fn recommended_workers() -> usize {
 }
 
 pub struct DecodePool {
+    password_gen: u64,
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
 }
@@ -592,7 +597,14 @@ impl DecodePool {
                 std::thread::spawn(move || worker_loop(shared))
             })
             .collect();
-        (Self { shared, workers }, results_rx)
+        (
+            Self {
+                shared,
+                workers,
+                password_gen: 0,
+            },
+            results_rx,
+        )
     }
 
     /// Replace the want-set with `prioritized` (highest priority first), at
@@ -730,6 +742,7 @@ impl DecodePool {
             inner.enqueue_log.push(key);
             let prio = wanted[&key].0;
             inner.queue.push(Job {
+                password_gen: self.password_gen,
                 key: DecodeKey {
                     item: w.item,
                     epoch,
@@ -751,6 +764,19 @@ impl DecodePool {
 
         drop(inner);
         self.shared.cv.notify_all();
+    }
+
+    /// A successful unlock also invalidates misses already sent to the
+    /// receiver. Don't cancel unrelated images or evict good PDF renders.
+    pub(crate) fn retry_documents(&mut self, source: &dyn ItemSource) {
+        self.password_gen = self.password_gen.wrapping_add(1);
+        self.cancel_where(|item| crate::pdf::is_document(source, item));
+    }
+
+    pub(crate) fn obsolete_document_failure(&self, source: &dyn ItemSource, o: &Outcome) -> bool {
+        o.password_gen != self.password_gen
+            && matches!(o.result, Err(DecodeError::NothingToShow(_)))
+            && crate::pdf::is_document(source, o.key.item)
     }
 
     /// Stop every queued and in-flight job whose item matches `pred`, so the next
@@ -929,6 +955,7 @@ fn worker_loop(shared: Arc<Shared>) {
             fit_tag: job.fit,
             preview: job.preview,
             look_gen,
+            password_gen: job.password_gen,
             _budget: Some(budget),
         };
         if shared.results_tx.send(outcome).is_err() {
@@ -1089,6 +1116,7 @@ mod tests {
         let old = Arc::new(AtomicBool::new(false));
         let new = Arc::new(AtomicBool::new(false));
         let job = |flag: &Arc<AtomicBool>| Job {
+            password_gen: 0,
             key: DecodeKey {
                 item: 5,
                 epoch: 0,

@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · PDF navigation and contextual guides**
+
+- After opening a PDF with P, Go → Go to Page… (⌘G on Mac, Ctrl+G elsewhere,
+  editable) counts pages from 1 including covers, even in an archive. Reveal
+  in Finder or Explorer works from standalone pages. It selects the PDF.
+- The Details and Keyboard Shortcuts panels link directly to the PDF,
+  Video or Blu-ray guide. Check /docs/blu-ray/ is live ahead of release.
+
 **Unreleased · Rowan · PGS subtitles**
 
 - In the movie guide and subtitle settings, include embedded PGS in MKV,

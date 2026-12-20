@@ -169,3 +169,32 @@ struct ScanningSheetView: View {
         .frame(width: 420)
     }
 }
+
+struct PageSheetView: View {
+    let model: CoreModel
+    @State private var input = ""
+    @FocusState private var focused: Bool
+
+    private var page: Int? {
+        guard let number = Int(input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              number > 0, number <= model.pageCount else { return nil }
+        return number
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Go to Page").font(.headline)
+            TextField("Page number (1–\(String(model.pageCount)))", text: $input)
+                .focused($focused)
+                .onAppear { focused = true }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.resolvePage(nil) }.keyboardShortcut(.cancelAction)
+                Button("Go") { model.resolvePage(page) }.keyboardShortcut(.defaultAction)
+                    .disabled(page == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 300)
+    }
+}

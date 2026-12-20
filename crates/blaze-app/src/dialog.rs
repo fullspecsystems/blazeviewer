@@ -60,6 +60,7 @@ pub enum DialogKind {
     /// [`take_confirm_result`]: DialogWindow::take_confirm_result
     /// [`take_ask_result`]: DialogWindow::take_ask_result
     AskImage,
+    GoToPage,
     /// An archive-loading progress view: a message, a determinate progress bar driven
     /// by a [`blaze_source::OpenProgress`] handle, the bytes/percent done, and a single
     /// **Cancel** button. Cancel (or Esc) requests cancellation of the in-flight eager
@@ -500,6 +501,7 @@ pub struct DialogWindow {
     /// The "Ask about image" question field's live contents (a [`DialogKind::AskImage`]
     /// dialog); cleared on close so each Ask starts blank.
     ask_input: String,
+    page: PagePrompt,
     /// The question the user just submitted (Ask / ⌘Enter), taken by [`take_ask_result`]
     /// during the answering frame. `None` until then.
     ///
@@ -568,6 +570,7 @@ impl DialogWindow {
             DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
             DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
             DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
+            DialogKind::GoToPage => (340.0, 154.0, false, "Go to Page".to_string()),
             DialogKind::Loading => (500.0, 210.0, false, "Opening File".to_string()),
             // A touch taller than Loading for the extra current-folder line under the count.
         };
@@ -739,6 +742,7 @@ impl DialogWindow {
             confirm_result: None,
             password_input: String::new(),
             ask_input: String::new(),
+            page: PagePrompt::default(),
             submitted_ask: None,
             size_by: blaze_app_core::export_panel::SizeBy::LongEdge,
             size_input: String::new(),
@@ -750,7 +754,10 @@ impl DialogWindow {
             // Focus the text field on open for the two text-entry dialogs.
             focus_password: matches!(
                 kind,
-                DialogKind::Password | DialogKind::AskImage | DialogKind::ExportSize
+                DialogKind::Password
+                    | DialogKind::AskImage
+                    | DialogKind::GoToPage
+                    | DialogKind::ExportSize
             ),
             next_repaint: None,
             progress: None,
@@ -811,6 +818,17 @@ impl DialogWindow {
     /// The caller pairs this with a `take_confirm_result()` of `Some(true)`.
     pub fn take_submitted_password(&mut self) -> Option<blaze_app_core::SecretString> {
         self.submitted_password.take()
+    }
+
+    pub fn seed_page(&mut self, deck: u64, count: usize) {
+        self.page = PagePrompt {
+            deck,
+            count,
+            input: String::new(),
+        };
+    }
+    pub fn page_result(&self) -> Option<(u64, usize)> {
+        Some((self.page.deck, self.page.number()?))
     }
 
     /// Take the question the user just submitted on a [`DialogKind::AskImage`] dialog
@@ -1003,6 +1021,7 @@ impl DialogWindow {
         let draft = &mut self.draft;
         let password_input = &mut self.password_input;
         let ask_input = &mut self.ask_input;
+        let page = &mut self.page;
         let size_by = &mut self.size_by;
         let size_input = &mut self.size_input;
         let size_dims = self.size_dims;
@@ -1064,6 +1083,9 @@ impl DialogWindow {
             }
             DialogKind::AskImage => {
                 confirm_click = ask_dialog(ctx, ask_input, take_focus);
+            }
+            DialogKind::GoToPage => {
+                confirm_click = page.show(ctx, take_focus);
             }
             DialogKind::ExportSize => {
                 confirm_click = export_size_dialog(ctx, size_by, size_input, size_dims, take_focus);
@@ -3621,5 +3643,59 @@ mod about_layout_tests {
             notice.contains("Dirk Farin") && notice.contains("LGPL"),
             "the notice must carry the copyright holder and the license: got {notice:?}"
         );
+    }
+}
+
+#[derive(Default)]
+struct PagePrompt {
+    deck: u64,
+    count: usize,
+    input: String,
+}
+impl PagePrompt {
+    fn number(&self) -> Option<usize> {
+        self.input
+            .trim()
+            .parse()
+            .ok()
+            .filter(|n| (1..=self.count).contains(n))
+    }
+    fn show(&mut self, ctx: &egui::Context, focus: bool) -> Option<bool> {
+        let mut result = None;
+        let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+        button_bar(ctx, "page_bar", |ui| {
+            if pbui::secondary_button(ui, "Cancel").clicked() {
+                result = Some(false);
+            }
+            if ui
+                .add_enabled_ui(self.number().is_some(), |ui| {
+                    pbui::primary_button(ui, &p, "Go")
+                })
+                .inner
+                .clicked()
+            {
+                result = Some(true);
+            }
+        });
+        egui::CentralPanel::default()
+            .frame(dialog_frame(ctx))
+            .show(ctx, |ui| {
+                ui.label(format!("Page number (1–{})", self.count));
+                let resp = ui.add(
+                    pbui::text_field(ui, &mut self.input, "Page number")
+                        .desired_width(ui.available_width()),
+                );
+                if focus {
+                    resp.request_focus();
+                }
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if self.number().is_some() {
+                        result = Some(true);
+                    } else {
+                        resp.request_focus();
+                    }
+                }
+            });
+        result
     }
 }

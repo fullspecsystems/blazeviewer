@@ -1408,6 +1408,10 @@ impl AppCoreHandle {
         self.core.set_native_chapters(id, input.0);
     }
 
+    fn context_guide(&self) -> u8 {
+        self.core.context_guide().map_or(0, |g| g as u8)
+    }
+
     fn chapter_menu_id(&self) -> u64 {
         self.core.chapter_menu_id()
     }
@@ -1564,6 +1568,7 @@ impl AppCoreHandle {
             export_enabled: s.export_enabled,
             reveal_last_export_enabled: s.reveal_last_export_enabled,
             reveal_enabled: s.reveal_enabled,
+            go_to_page_enabled: s.go_to_page_enabled,
             file_actions_enabled: s.file_actions_enabled,
             cancel_scan_enabled: s.cancel_scan_enabled,
             undo_enabled: s.undo.is_some(),
@@ -1693,6 +1698,19 @@ impl AppCoreHandle {
         self.core.now = Instant::now();
         self.core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::PasswordSubmitted(Some(SecretString::new(password))),
+        ));
+    }
+
+    fn pdf_page_count(&self) -> usize {
+        self.core.pdf_page_count()
+    }
+    fn page_deck(&self) -> u64 {
+        self.core.content_gen
+    }
+    fn submit_page(&mut self, deck: u64, page: usize) {
+        self.core.now = Instant::now();
+        self.core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::PageChosen { deck, page },
         ));
     }
 
@@ -3136,6 +3154,7 @@ impl AppCoreHandle {
         // override it here the way the winit shell does (`current_menu_state`).
         let next = contract::MenuState {
             show_archives: self.core.settings.show_archives,
+            go_to_page_enabled: self.core.pdf_page_count() > 1,
             // Live video owns the Next keys (task #94): shows Playback ▸ Skip to Next Item
             // and swaps the Next / Play/Pause shortcut badges (task #142).
             space_toggles_video: self.core.space_toggles_video(),
@@ -4091,6 +4110,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::Message => "message",
                     D::Password => "password",
                     D::AskImage => "ask_image",
+                    D::GoToPage => "go_to_page",
                     D::Loading => "loading",
                     D::Scanning => "scanning",
                     D::ExportSize => "export_size",
@@ -4946,6 +4966,8 @@ fn documentation_links() -> ffi::DocumentationLinks {
     ffi::DocumentationLinks {
         index: docs::INDEX.into(),
         pdf: docs::PDF.into(),
+        video: docs::VIDEO.into(),
+        blu_ray: docs::BLU_RAY.into(),
         export_metadata: docs::EXPORT_METADATA.into(),
         file_picker: docs::FILE_PICKER.into(),
         text: docs::TEXT.into(),
@@ -4961,6 +4983,8 @@ mod ffi {
     struct DocumentationLinks {
         index: String,
         pdf: String,
+        video: String,
+        blu_ray: String,
         export_metadata: String,
         file_picker: String,
         text: String,
@@ -5314,6 +5338,7 @@ mod ffi {
         export_enabled: bool,
         reveal_last_export_enabled: bool,
         reveal_enabled: bool,
+        go_to_page_enabled: bool,
         file_actions_enabled: bool,
         cancel_scan_enabled: bool,
         undo_enabled: bool,
@@ -5348,7 +5373,7 @@ mod ffi {
         fn documentation_links() -> DocumentationLinks;
 
         type AppCoreHandle;
-        fn pdf_presented(&self) -> bool;
+        fn context_guide(&self) -> u8;
         fn pdf_page_key(&self) -> PdfPageKey;
         fn pdf_text_input(&self) -> Option<PdfTextInput>;
 
@@ -5640,6 +5665,9 @@ mod ffi {
         fn password_submitted(&mut self, password: String);
         fn password_cancelled(&mut self);
         fn ask_submitted(&mut self, question: String);
+        fn pdf_page_count(&self) -> usize;
+        fn page_deck(&self) -> u64;
+        fn submit_page(&mut self, deck: u64, page: usize);
         fn loading_cancelled(&mut self);
         fn scanning_cancelled(&mut self);
         fn scan_pill_visible(&self) -> bool;
@@ -6112,19 +6140,19 @@ mod tests {
     #[test]
     fn pdf_help_follows_the_displayed_item_even_before_unlock() {
         let mut h = test_handle(800, 600, 1.0);
-        assert!(!h.pdf_presented());
+        assert_eq!(h.context_guide(), 0);
         h.core.source = std::sync::Arc::new(blaze_source::FsSource::new(vec![
             "locked.PDF".into(),
             "photo.jpg".into(),
         ]));
         h.core.displayed_item = Some(0);
-        assert!(h.pdf_presented());
+        assert_eq!(h.context_guide(), 1);
         assert_eq!(
             documentation_links().pdf,
             "https://blazeviewer.app/docs/pdf/"
         );
         h.core.displayed_item = Some(1);
-        assert!(!h.pdf_presented());
+        assert_eq!(h.context_guide(), 0);
     }
 
     #[test]

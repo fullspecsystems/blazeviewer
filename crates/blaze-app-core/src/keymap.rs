@@ -250,6 +250,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::TogglePanels,
             Action::OpenParent,
             Action::PrevFolder,
+            Action::GoToPage,
             Action::NextFolder,
             Action::Fullscreen,
             Action::Recursive,
@@ -735,6 +736,14 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // browser back/forward app-commands for remoted (RDP/RAIL) windows, so under
         // WSLg those arrows never reach Linux at all (the microsoft/wslg#188 pattern).
         one(Action::OpenParent, "Alt+Up"),
+        one(
+            Action::GoToPage,
+            if cfg!(target_os = "macos") {
+                "Cmd+G"
+            } else {
+                "Ctrl+G"
+            },
+        ),
         (Action::PrevFolder, vec![p("Alt+Left"), p("PageUp")]),
         (Action::NextFolder, vec![p("Alt+Right"), p("PageDown")]),
         // Quick Full Screen (our borderless speed mode, distinct from the OS's native

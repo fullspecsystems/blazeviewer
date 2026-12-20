@@ -149,6 +149,7 @@ pub enum Action {
     /// its parent's sorted listing (⌘← / Alt+←; Blaze Viewer has no back/forward
     /// history, so the chords are free).
     PrevFolder,
+    GoToPage,
     /// Go to the next sibling folder (⌘→ / Alt+→).
     NextFolder,
     Fullscreen,
@@ -256,6 +257,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::TogglePanels,
     Action::OpenParent,
     Action::PrevFolder,
+    Action::GoToPage,
     Action::NextFolder,
     Action::Fullscreen,
     Action::Recursive,
@@ -413,6 +415,7 @@ impl Action {
             Action::TogglePanels => "toggle_panels",
             Action::OpenParent => "open_parent",
             Action::PrevFolder => "prev_folder",
+            Action::GoToPage => "go_to_page",
             Action::NextFolder => "next_folder",
             Action::Fullscreen => "fullscreen",
             Action::Recursive => "recursive",
@@ -523,6 +526,7 @@ impl Action {
             Action::TogglePanels => "Hide/show panels",
             Action::OpenParent => "Open parent folder",
             Action::PrevFolder => "Previous folder",
+            Action::GoToPage => "Go to page",
             Action::NextFolder => "Next folder",
             // A named feature (Title Case, like Apple's "Enter Full Screen") — our
             // borderless speed mode, deliberately distinct from the OS's native full screen.

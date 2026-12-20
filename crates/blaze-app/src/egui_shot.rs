@@ -346,6 +346,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             recursive: true,
             save_rotation_enabled: true,
             reveal_enabled: true,
+            go_to_page_enabled: false,
             file_actions_enabled: true,
             compare_pin_enabled: true,
             undo: Some("Undo Rotate photo.jpg".to_string()),
@@ -611,7 +612,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         };
     }
     let help = HelpPanel {
-        show_pdf_guide: false,
+        guide: None,
         sections: vec![
             HelpSection {
                 title: "Navigation".into(),
@@ -746,7 +747,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
     let inspector = InspectorFrame {
         tab,
         snapshot,
-        show_pdf_guide: false,
+        guide: None,
     };
 
     let row = |name: &str, depth: u32, cur: bool, exp: bool, kids: bool, count: Option<u64>| {

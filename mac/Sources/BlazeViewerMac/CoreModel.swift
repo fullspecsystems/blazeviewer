@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, loading, scanning
+    case password, ask, page, loading, scanning
     var id: String { rawValue }
 }
 
@@ -33,6 +33,17 @@ final class CoreModel {
     /// The presented sheet, driven by ShowDialog/CloseDialog. Set programmatically here;
     /// a *user* dismissal goes through `userDismissedSheet()` (→ `dialog_dismissed`).
     private(set) var activeSheet: SheetKind?
+    private(set) var pageCount = 0
+    private var pageDeck: UInt64 = 0
+
+    func resolvePage(_ page: Int?) {
+        if let page {
+            core.submit_page(pageDeck, UInt(page))
+        } else {
+            core.dialog_dismissed()
+        }
+        drainEffects()
+    }
     /// The dialog's headline/body text (confirm question, password prompt, progress title).
     private(set) var dialogMessage = ""
     /// Inline error under the password field after a wrong attempt ("" = none).
@@ -230,7 +241,7 @@ final class CoreModel {
     /// from the core on a `PanelsChanged` marker (`refreshHelp`). The core suppresses
     /// Help's HUD rasterization while this host presents it, so there's no double-draw.
     private(set) var helpVisible = false
-    private(set) var showPDFGuide = false
+    private(set) var contextGuide: Documentation.Guide?
     private(set) var helpSections: [HelpSection] = []
     /// Whether the native empty-state Open panel (the welcome surface) should show —
     /// true when no photos are loaded. Refreshed on the same `PanelsChanged` marker.
@@ -1667,6 +1678,10 @@ final class CoreModel {
             passwordEntry = "" // fresh prompt or wrong-attempt retry: field starts empty
             dialogChecking = false
             activeSheet = .password
+        case "go_to_page":
+            pageCount = Int(core.pdf_page_count())
+            pageDeck = core.page_deck()
+            activeSheet = .page
         case "ask_image":
             askEntry = "" // each Ask starts blank
             activeSheet = .ask
@@ -2879,7 +2894,7 @@ final class CoreModel {
             // Split `name (idx/n)` into a filename title + an "N of M" subtitle for the
             // unified toolbar (the empty-state "Blaze Viewer" just sets the title).
             applyWindowTitle(t)
-            showPDFGuide = core.pdf_presented()
+            contextGuide = Documentation.Guide(rawValue: core.context_guide())
             pdfText.update(core)
             // SetTitle fires exactly when the displayed item changes — the right cadence
             // for the title-bar proxy icon too (hover the title bar to reveal/drag it;
@@ -3049,7 +3064,7 @@ final class CoreModel {
             // A natively-presented panel changed — re-pull the Help model + visibility,
             // the empty-state Open panel's visibility, and the Inspector (visibility +
             // tab + rows; async OCR / describe results re-signal here too).
-            showPDFGuide = core.pdf_presented()
+            contextGuide = Documentation.Guide(rawValue: core.context_guide())
             refreshHelp()
             openPanelVisible = core.open_panel_visible()
             refreshInspector()

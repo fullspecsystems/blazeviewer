@@ -11,10 +11,6 @@ pub(super) struct PdfTextInput {
 }
 
 impl AppCoreHandle {
-    pub(super) fn pdf_presented(&self) -> bool {
-        self.core.pdf_presented()
-    }
-
     pub(super) fn pdf_page_key(&self) -> ffi::PdfPageKey {
         let c = &self.core;
         let valid = c.current.as_ref().is_some_and(|m| m.pages.is_some())

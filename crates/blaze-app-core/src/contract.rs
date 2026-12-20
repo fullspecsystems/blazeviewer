@@ -125,6 +125,7 @@ pub enum DialogKind {
     /// or percentage. The shell pulls its starting values from `AppCore::export_size_dialog`
     /// and answers [`DialogResult::ExportSizeChosen`].
     ExportSize,
+    GoToPage,
 }
 
 /// The runtime, app-driven state of the native menu — everything `main.rs` mirrors
@@ -190,6 +191,7 @@ pub struct MenuState {
     pub reveal_last_export_enabled: bool,
     /// File ▸ Show in Finder/Explorer selects an individual file or Blu-ray folder.
     pub reveal_enabled: bool,
+    pub go_to_page_enabled: bool,
     /// Quick Sort and Delete apply only to individual files.
     pub file_actions_enabled: bool,
     /// File ▸ Stop Scanning — enabled only while a folder scan is streaming in.
@@ -352,6 +354,10 @@ pub enum DialogResult {
     ConfirmAnswered(bool),
     /// The Custom… size dialog's OK (task #89): the size to export at.
     ExportSizeChosen(crate::export_panel::SizeChoice),
+    PageChosen {
+        deck: u64,
+        page: usize,
+    },
     /// A Message (or any other) dialog's OK / close.
     Closed,
 }

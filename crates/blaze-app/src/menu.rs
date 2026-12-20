@@ -76,6 +76,7 @@ pub mod ids {
     pub const TOGGLE_PANELS: &str = "toggle_panels";
     pub const OPEN_PARENT: &str = "open_parent";
     pub const PREV_FOLDER: &str = "prev_folder";
+    pub const GO_TO_PAGE: &str = "go_to_page";
     pub const NEXT_FOLDER: &str = "next_folder";
 
     pub const NEXT: &str = "next";
@@ -304,6 +305,7 @@ pub enum MenuAction {
     TogglePanels,
     OpenParent,
     PrevFolder,
+    GoToPage,
     NextFolder,
     Next,
     Previous,
@@ -376,6 +378,7 @@ impl MenuAction {
             MenuAction::TogglePanels => Action::TogglePanels,
             MenuAction::OpenParent => Action::OpenParent,
             MenuAction::PrevFolder => Action::PrevFolder,
+            MenuAction::GoToPage => Action::GoToPage,
             MenuAction::NextFolder => Action::NextFolder,
             MenuAction::Next => Action::Next,
             MenuAction::Previous => Action::Prev,
@@ -448,6 +451,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         TOGGLE_PANELS => MenuAction::TogglePanels,
         OPEN_PARENT => MenuAction::OpenParent,
         PREV_FOLDER => MenuAction::PrevFolder,
+        GO_TO_PAGE => MenuAction::GoToPage,
         NEXT_FOLDER => MenuAction::NextFolder,
         NEXT => MenuAction::Next,
         PREVIOUS => MenuAction::Previous,
@@ -621,6 +625,7 @@ pub struct BuiltMenu {
     pub reveal_last_export: MenuItem,
     /// File ▸ Show in File Explorer. Enabled for individual files and Blu-ray features.
     pub reveal: MenuItem,
+    pub go_to_page: MenuItem,
     /// File ▸ Stop Scanning. Returned so the app can enable it only while a folder scan is
     /// streaming in (see `App::refresh_cancel_scan_menu_item`). Starts disabled.
     pub cancel_scan: MenuItem,
@@ -860,7 +865,15 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
 
     // Go — folder navigation (Explorer's Alt+↑/←/→ idioms; hints from the live keymap).
     let go = Submenu::new("&Go", true);
+    let go_to_page = MenuItem::with_id(
+        ids::GO_TO_PAGE,
+        labeled(keymap, "Go to Page…", Action::GoToPage),
+        false,
+        None,
+    );
     let _ = go.append_items(&[
+        &go_to_page,
+        &sep(),
         &item(
             ids::OPEN_PARENT,
             &labeled(keymap, "Parent Folder", Action::OpenParent),
@@ -987,6 +1000,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         export,
         reveal_last_export,
         reveal,
+        go_to_page,
         cancel_scan,
         undo,
         compare_pin,
@@ -1263,6 +1277,12 @@ pub fn menu_bar_spec(
         MenuGroup {
             title: "Go",
             items: vec![
+                item(
+                    MenuAction::GoToPage,
+                    &l("Go to Page…", Action::GoToPage),
+                    s.go_to_page_enabled,
+                ),
+                sep(),
                 item(
                     MenuAction::OpenParent,
                     &l("Parent Folder", Action::OpenParent),

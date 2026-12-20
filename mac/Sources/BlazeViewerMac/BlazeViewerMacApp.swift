@@ -470,7 +470,7 @@ struct ContentView: View {
                 if model.helpVisible {
                     HelpPanelView(
                         sections: model.helpSections,
-                        showPDFGuide: model.showPDFGuide,
+                        contextGuide: model.contextGuide,
                         onClose: { model.closeHelp() },
                         maxHeight: max(120, contentSize.height - 2 * edge)
                     )
@@ -524,6 +524,7 @@ struct ContentView: View {
                 switch kind {
                 case .password: PasswordSheetView(model: model)
                 case .ask: AskSheetView(model: model)
+                case .page: PageSheetView(model: model)
                 case .loading: LoadingSheetView(model: model)
                 case .scanning: ScanningSheetView(model: model)
                 }

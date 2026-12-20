@@ -40,10 +40,7 @@ impl AppCore {
         // A PDF from an archive has no path of its own: its pages copy the entry's name, as
         // the entry itself does.
         let entry = self.archive_pdf_entry().map(|(_, entry)| entry);
-        let path = self.reveal_path().or_else(|| {
-            self.source.page(item)?;
-            entry.is_none().then(|| self.source.container())?
-        });
+        let path = self.reveal_path();
         let text = match path {
             Some(p) => p.to_string_lossy().into_owned(),
             None => entry.unwrap_or(self.source.name(item)).to_string(),
@@ -65,6 +62,13 @@ impl AppCore {
         self.source
             .path(item)
             .or_else(|| self.source.feature(item)?.disc_root())
+            .or_else(|| {
+                self.source.page(item)?;
+                if self.archive_pdf_entry().is_some() {
+                    return None;
+                }
+                self.source.container()
+            })
     }
 
     pub fn can_reveal(&self) -> bool {
