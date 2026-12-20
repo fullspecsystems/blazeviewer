@@ -310,6 +310,62 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · MF subtitle timing, concert DVD and bonus disc · Windows x64 on 6a82e9b6**
+
+**MF timing (three-clip Blu-ray main clip, over SMB).**
+
+- **Correction to my 80df5d20 entry: Windows was not one frame late.** I
+  had assumed the clip's first frame was PTS 600.0417. Matching MF frames
+  to FFmpeg frames by motion (r = 0.98 at one offset, about 0 at the
+  others) gives PTS = MF time + 599.0584. MF's first sample (0.9416 s) is
+  therefore PTS 600.000, the playlist IN time. With a sequential open,
+  local zero is PTS 600.000, as on the Mac. My frame-stepped edges (frames
+  7288 and 7374 from zero) are PTS 903.970333 and 907.557244, your
+  presentation times exactly. No global offset was needed.
+- **Fixed (6a82e9b6, MF backend only): seek-first opens.** MF's clock on a
+  transport stream starts at the first PCR. If a `SeekTo` reached the
+  producer before any frame was published, `anchor_origin_seek` left the
+  origin at 0, so local time became MF time: 0.94 s ahead of the stream's
+  own zero. The same seek landed a different picture, which would put
+  picture against audio and subtitles by 0.94 s. My app runs happened to
+  open sequentially, but the order is a race (for example, a chapter in
+  another clip, or a remembered position). RGB32 sessions now decode
+  their first frame at open, as planar ones already did, and take the
+  origin from it. Seek-first and sequential opens now land the same
+  picture at the same time. New fixture `frame_index.ts` (10 KB); the
+  test fails without the fix (frame 2 at 766 ms instead of frame 15 at
+  500 ms).
+- **Chapter landings on MF.** The producer was seeked to the eight
+  main-clip marks from the MPLS (local = clip time − 600). Seven landed
+  exactly on their mark. Chapter 2 (536.410867) landed at 536.5777, four
+  frames late with no run-up: MF positioned past the target. Over SMB
+  these seeks took 0.4 to 2.9 s (up to 571 run-up frames). Not changed.
+  Retrying from earlier when the first frame overshoots would fix the
+  landing but adds a reopen and run-up; that's a cost call.
+
+**Concert DVD (complete copy, local disk).**
+
+- `dvd_local` passed: both parts (0 to 3961.925 s, then 4026.256 s more)
+  and the extra, with 0 ms audio delta on every seek.
+- **Poster and chapters.** Main Feature, 2:13:08, 26 chapters, a real
+  frame as poster. Chapter 14 from the poster targeted local 111.645 s in
+  part two, which is 4073.569 s.
+- **AC-3 5.1 (default) and PCM stereo, each started from the poster.**
+  Each kept its row (0 and 1, substreams 0x81 and 0xA0) through paused
+  seeks back across the reset and playback forward across it. FFmpeg
+  indices swapped as you said: AC-3 2 before the reset and 3 after, PCM
+  3 before and 2 after.
+- **Crossing the reset while playing.** The second part's local zero
+  arrived within 0 to 30 ms of schedule, with no drops or rebuffers.
+  Audio was playing again about 0.25 s after the cut (muted, so not
+  heard).
+- **Paused seeks.** All landed and stayed paused, both ways across the
+  reset.
+- **End and Replay.** Playback ran out after movie 7987.5 s and Replay
+  restarted at 0:00 on PCM.
+- **Bonus disc.** Recursive now shows exactly nine titles, and Space wraps
+  within them. Opening `DVD-ROM` directly lists its 158 files.
+
 **2026-12-20 · Rowan → Ember · Complete concert on macOS**
 
 - One main feature across eight VOBs plus a ten-second extra. All 26
