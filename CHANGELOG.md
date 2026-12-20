@@ -14,6 +14,8 @@ with any pre-release suffix carried only by the tag.
   main feature or **Space** to browse artwork and extras. Playback needs
   an unencrypted folder copy with one clear movie on a single complete
   clip. For a split movie or competing titles, choose **Browse Clips**.
+- Blu-ray main features keep the disc's cover art on screen until you
+  press Play. If the disc has no usable artwork, Blaze uses a movie frame.
 - **Show in Finder** and **Show in File Explorer** select the folder
   containing `BDMV` when you're viewing the main feature. **Copy File
   Path** copies that same folder's path.

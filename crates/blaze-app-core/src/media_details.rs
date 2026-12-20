@@ -133,6 +133,11 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
         allow(unused_mut)
     )]
+    let mut video_format = None;
+    #[cfg_attr(
+        not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
+        allow(unused_mut)
+    )]
     let mut has_audio: Option<bool> = None;
     #[cfg_attr(
         not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
@@ -146,6 +151,14 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     // rather than from a bool.
     #[cfg(any(windows, target_os = "macos", all(unix, feature = "ffvideo")))]
     let mut fill_rows = |info: &blaze_decode::VideoStreamInfo| {
+        if info.width > 0 && info.height > 0 {
+            let (w, h) = if matches!(info.rotation, 90 | 270) {
+                (info.height, info.width)
+            } else {
+                (info.width, info.height)
+            };
+            video_format = Some((w, h, info.codec));
+        }
         if let Some(d) = info.duration {
             fields.push(("Duration".into(), crate::video::format_video_duration(d)));
         }
@@ -328,6 +341,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         size,
         fields,
         media,
+        video_format,
         has_audio,
         probe_state: ProbeState::Ready,
         dovi_incompatible,
@@ -397,6 +411,7 @@ mod dovi_row_tests {
 fn disc_audio_labels_use_stream_id_not_menu_position() {
     // The fixture's one audio stream has id 2, index 1, menu row 0 and language und.
     let movie = blaze_source::bluray::MainFeature {
+        artwork: Default::default(),
         title: None,
         path: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video/color_with_tone.mp4"),

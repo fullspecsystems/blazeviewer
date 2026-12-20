@@ -43,6 +43,10 @@ the published manual. Use the Git history of this file for earlier releases.
   Play/Pause shortcut (P by default). The info line includes the duration
   and chapter count when available. Playback → Chapters works from the
   poster. Opening a folder never starts the movie automatically.
+- The poster and main feature thumbnail use the largest usable JPEG
+  listed in the disc's library metadata. The poster stays until Play,
+  even if the art is low resolution. A movie frame is the fallback.
+  The info bar and Details show the movie's resolution and codec.
 - On the main feature, Show in Finder or Show in File Explorer selects
   the folder containing `BDMV`. Copy File Path copies that folder's path.
   Delete and Quick Sort do not operate on the disc as a whole.

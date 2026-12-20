@@ -13,6 +13,20 @@
 use super::*;
 
 impl AppCore {
+    /// Keep poster geometry intact for the renderer. While the background
+    /// probe is pending (or if it fails), only the container is known.
+    pub(super) fn readout_format(
+        &self,
+        meta: &crate::meta::PhotoMeta,
+    ) -> (Option<(u32, u32)>, &'static str) {
+        if meta.codec != crate::engine::DISC_ARTWORK {
+            return (Some((meta.w, meta.h)), meta.codec);
+        }
+        self.displayed_item
+            .and_then(|item| self.exif_cache.get(&item)?.video_format)
+            .map_or((None, "M2TS"), |(w, h, codec)| (Some((w, h)), codec))
+    }
+
     /// One set of model fields for both Details and Copy Image Details.
     pub(super) fn model_fields(
         &self,
@@ -155,6 +169,7 @@ impl AppCore {
                 ));
                 return rows;
             }
+            let (dimensions, codec) = self.readout_format(meta);
             if let Some(count) = meta.pages {
                 rows.push(DetailRow::Pair {
                     label: if self.source.page(item).is_some() {
@@ -165,15 +180,15 @@ impl AppCore {
                     .into(),
                     value: self.pdf_position(count, false),
                 });
-            } else {
+            } else if let Some((w, h)) = dimensions {
                 rows.push(DetailRow::Pair {
                     label: "Dimensions".to_string(),
-                    value: format!("{} × {}", meta.w, meta.h),
+                    value: format!("{w} × {h}"),
                 });
             }
             rows.push(DetailRow::Pair {
                 label: "Codec".to_string(),
-                value: meta.codec.to_uppercase(),
+                value: codec.to_uppercase(),
             });
             // Recovery notice (task #127): this file was malformed but the decode
             // ladder salvaged it. Surface it right under the codec so anyone digging
@@ -420,6 +435,15 @@ impl AppCore {
                     e.probe_state = crate::media_details::ProbeState::Failed;
                 }
             }
+        }
+        if self.displayed_item == Some(item)
+            && self.info_line_shown
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|m| m.codec == crate::engine::DISC_ARTWORK)
+        {
+            self.show_info_line();
         }
         // The open Inspector may be sitting on this item's "Reading…" row.
         self.emit_panels_changed();
@@ -725,6 +749,7 @@ mod tests {
             size: 99,
             fields: vec![("Video codec".into(), "HEVC".into())],
             media: None,
+            video_format: Some((1920, 1080, "HEVC")),
             has_audio: Some(true),
             probe_state: crate::media_details::ProbeState::Ready,
             dovi_incompatible: false,
@@ -740,6 +765,32 @@ mod tests {
             copy_when_done: false,
             rx,
         });
+    }
+
+    #[test]
+    fn disc_artwork_never_supplies_the_movie_format() {
+        let mut core = test_core();
+        core.source = Arc::new(blaze_source::FsSource::new(vec![PathBuf::from(
+            "film.m2ts",
+        )]));
+        core.displayed_item = Some(0);
+        core.settings.info_show_resolution = true;
+        core.settings.info_show_codec = true;
+        let mut image = crate::engine::video_placeholder(crate::video::VideoContainer::Avchd);
+        image.codec = crate::engine::DISC_ARTWORK;
+        core.current = Some(meta_for(core.source.as_ref(), 0, Path::new(""), &image));
+        assert!(!core.info_line_content().unwrap().contains("320×180"));
+        assert_eq!(core.info_line_codec(), "M2TS");
+        let name = core.source.name(0).to_owned();
+        fake_probe(&mut core, 3, 0, &name);
+        core.details_gen = 3;
+        core.poll_details_probe();
+        assert!(core.info_line_main().unwrap().contains("1920×1080"));
+        assert_eq!(core.info_line_codec(), "HEVC");
+        let details = core.details_panel().copy_text();
+        assert!(details.contains("Dimensions: 1920 × 1080"));
+        assert!(!details.contains("320 × 180"));
+        assert_eq!(core.current.as_ref().unwrap().w, 320);
     }
 
     #[test]

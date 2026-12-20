@@ -325,24 +325,10 @@ fn scan(folder: &Path, cancelled: &dyn Fn() -> bool) -> io::Result<Disc> {
     })
 }
 
-// Optional disc library metadata. Never follow a referenced filename or
-// use the names in the table of contents (often internal menu labels).
-fn parse_disc_name(xml: &str) -> Option<String> {
-    let doc = roxmltree::Document::parse_with_options(
-        xml,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 4096,
-        },
-    )
-    .ok()?;
-    let mut node = doc.root_element();
-    if !node.has_tag_name("disclib") {
-        return None;
-    }
-    for tag in ["discinfo", "title", "name"] {
-        node = node.children().find(|n| n.has_tag_name(tag))?;
-    }
+// Only direct children count. A disc may also name its internal menus.
+fn disc_name(info: roxmltree::Node<'_, '_>) -> Option<String> {
+    let title = info.children().find(|n| n.has_tag_name("title"))?;
+    let node = title.children().find(|n| n.has_tag_name("name"))?;
     let name = node.text()?.trim();
     let name = name
         .strip_suffix(" - Blu-ray™")
@@ -355,42 +341,140 @@ fn parse_disc_name(xml: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-fn disc_title(bd: &Path) -> Option<String> {
-    let meta = bd.join("META");
-    let dir = meta.join("DL");
-    if !meta.symlink_metadata().ok()?.is_dir() || !dir.symlink_metadata().ok()?.is_dir() {
+/// Encoded artwork shared with the deck. The decode pool chooses by actual
+/// pixel size and can try another JPEG if the preferred image is damaged.
+#[derive(Default)]
+pub struct DiscArtwork {
+    pub jpegs: Vec<Vec<u8>>,
+}
+
+impl std::fmt::Debug for DiscArtwork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiscArtwork")
+            .field("count", &self.jpegs.len())
+            .finish()
+    }
+}
+
+const MAX_COVERS: usize = 4;
+
+fn parse_disc_metadata(xml: &str) -> Option<(Option<String>, Vec<String>)> {
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 4096,
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    if !root.has_tag_name("disclib") {
         return None;
     }
+    let info = root.children().find(|n| n.has_tag_name("discinfo"))?;
+    let covers = info
+        .children()
+        .filter(|n| n.has_tag_name("description"))
+        .flat_map(|n| n.children())
+        .filter(|n| n.has_tag_name("thumbnail"))
+        .filter_map(|n| n.attribute("href"))
+        .map(|s| s.strip_prefix("./").unwrap_or(s))
+        .filter(|s| !s.contains(['/', '\\', ':']))
+        .take(MAX_COVERS)
+        .map(str::to_ascii_lowercase)
+        .collect();
+    Some((disc_name(info), covers))
+}
+
+#[derive(Default)]
+struct DiscMetadata {
+    title: Option<String>,
+    artwork: DiscArtwork,
+}
+
+// Scan worker only. An href can select a regular file from this directory
+// listing. It is never used as a path, a URL or a reason to enter a subfolder.
+fn disc_metadata(bd: &Path, cancelled: &impl Fn() -> bool) -> DiscMetadata {
+    let mut out = DiscMetadata::default();
+    let meta = bd.join("META");
+    let dir = meta.join("DL");
+    if !meta.symlink_metadata().is_ok_and(|t| t.is_dir())
+        || !dir.symlink_metadata().is_ok_and(|t| t.is_dir())
+    {
+        return out;
+    }
     let mut candidates = Vec::new();
-    for entry in fs::read_dir(dir).ok()?.take(128).flatten() {
+    let mut images = BTreeMap::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.take(128).flatten() {
+        if cancelled() {
+            return out;
+        }
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.len() == 12
-            && name.starts_with("bdmt_")
-            && name.ends_with(".xml")
-            && entry.file_type().is_ok_and(|t| t.is_file())
-        {
+        if name.len() == 12 && name.starts_with("bdmt_") && name.ends_with(".xml") {
             candidates.push((name != "bdmt_eng.xml", name, entry.path()));
+        } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
+            images.insert(name, entry.path());
         }
     }
     candidates.sort();
-    const LIMIT: u64 = 128 * 1024;
-    candidates.into_iter().take(4).find_map(|(_, _, path)| {
-        let mut xml = String::new();
-        fs::File::open(path)
-            .ok()?
-            .take(LIMIT + 1)
-            .read_to_string(&mut xml)
-            .ok()?;
-        if xml.len() as u64 > LIMIT {
-            return None;
+    const XML_LIMIT: u64 = 128 * 1024;
+    let mut artwork = Vec::new();
+    for (_, _, path) in candidates.into_iter().take(4) {
+        if cancelled() {
+            break;
         }
-        parse_disc_name(&xml)
-    })
+        let mut xml = String::new();
+        let Ok(file) = fs::File::open(path) else {
+            continue;
+        };
+        if file.take(XML_LIMIT + 1).read_to_string(&mut xml).is_err()
+            || xml.len() as u64 > XML_LIMIT
+        {
+            continue;
+        }
+        let Some((title, covers)) = parse_disc_metadata(&xml) else {
+            continue;
+        };
+        out.title = out.title.or(title);
+        if artwork.is_empty() {
+            artwork.extend(covers.into_iter().filter_map(|name| images.remove(&name)));
+        }
+        if out.title.is_some() && (images.is_empty() || !artwork.is_empty()) {
+            break;
+        }
+    }
+    // Use a single language's set of covers. Both the reference count and
+    // bytes read are bounded, including unsuccessful reads.
+    const IMAGE_LIMIT: u64 = 2 * 1024 * 1024;
+    let mut budget = 4 * 1024 * 1024;
+    for path in artwork {
+        if cancelled() || budget == 0 {
+            break;
+        }
+        let limit = IMAGE_LIMIT.min(budget);
+        let Ok(file) = fs::File::open(path) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        let result = file.take(limit + 1).read_to_end(&mut bytes);
+        budget = budget.saturating_sub(bytes.len() as u64);
+        if result.is_ok() && bytes.len() as u64 <= limit && bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            out.artwork.jpegs.push(bytes);
+        }
+    }
+    out
 }
 
 /// One virtual, read-only movie backed by one complete transport stream.
 #[derive(Debug)]
 pub struct MainFeature {
+    pub artwork: DiscArtwork,
     pub title: Option<String>,
     pub path: PathBuf,
     pub duration: Duration,
@@ -529,10 +613,15 @@ pub fn main_feature(bd: &Path, cancelled: impl Fn() -> bool) -> Result<MainFeatu
     if title.subpaths || !clip.angles.is_empty() || cancelled() {
         return Err(Unavailable::Unsupported);
     }
-    verify_whole_movie(&disc, title, clip).ok_or(Unavailable::Unsupported)
+    verify_whole_movie(&disc, title, clip, &cancelled).ok_or(Unavailable::Unsupported)
 }
 
-fn verify_whole_movie(disc: &Disc, title: &Title, clip: &Segment) -> Option<MainFeature> {
+fn verify_whole_movie(
+    disc: &Disc,
+    title: &Title,
+    clip: &Segment,
+    cancelled: &impl Fn() -> bool,
+) -> Option<MainFeature> {
     let (path, bytes) = disc.streams.get(&clip.clip)?;
     let folder = disc.bd.join("CLIPINF");
     if !folder.symlink_metadata().ok()?.is_dir() {
@@ -551,8 +640,13 @@ fn verify_whole_movie(disc: &Disc, title: &Title, clip: &Segment) -> Option<Main
     if !whole_clip(&info, clip, *bytes) {
         return None;
     }
+    let DiscMetadata {
+        title: name,
+        artwork,
+    } = disc_metadata(&disc.bd, cancelled);
     Some(MainFeature {
-        title: disc_title(&disc.bd),
+        title: name,
+        artwork,
         path: path.clone(),
         duration: seconds(title.ticks()),
         chapters: title.chapters.iter().copied().map(seconds).collect(),
@@ -659,6 +753,7 @@ mod tests {
             <di:title><di:name> A &amp; B - Blu-ray™ </di:name></di:title>
             <di:description><di:titleName>Menu</di:titleName></di:description>
             </di:discinfo></disclib>"#;
+        let parse_disc_name = |xml: &str| parse_disc_metadata(xml)?.0;
         assert_eq!(parse_disc_name(xml).as_deref(), Some("A & B"));
         assert_eq!(parse_disc_name(&xml.replace("di:name", "di:other")), None);
         assert_eq!(
@@ -670,6 +765,61 @@ mod tests {
             parse_disc_name(&format!("<!DOCTYPE disclib [<!ENTITY a 'b'>]>{xml}")),
             None
         );
+    }
+
+    #[test]
+    fn disc_art_comes_only_from_listed_local_jpegs_and_is_bounded() {
+        let bd = std::env::temp_dir().join(format!("blaze-disc-art-{}", std::process::id()));
+        let dl = bd.join("META/DL");
+        fs::create_dir_all(&dl).unwrap();
+        let jpeg = b"\xff\xd8\xff\xe0";
+        fs::write(dl.join("real.jpg"), jpeg).unwrap();
+        fs::write(dl.join("extra.jpg"), jpeg).unwrap();
+        fs::write(dl.join("bad.jpg"), b"not a jpeg").unwrap();
+        fs::write(dl.join("else.png"), jpeg).unwrap();
+        fs::write(bd.join("META/out.jpg"), jpeg).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dl.join("real.jpg"), dl.join("link.jpg")).unwrap();
+        let mut huge = fs::File::create(dl.join("huge.jpg")).unwrap();
+        std::io::Write::write_all(&mut huge, jpeg).unwrap();
+        huge.set_len(2 * 1024 * 1024 + 1).unwrap();
+        drop(huge);
+        let xml = dl.join("bdmt_eng.xml");
+        let write = |href: &str| {
+            fs::write(
+                &xml,
+                format!(
+                    r#"<disclib><discinfo>
+            <description><thumbnail href="{href}"/></description>
+            <thumbnail href="extra.jpg"/></discinfo></disclib>"#
+                ),
+            )
+            .unwrap()
+        };
+        for href in [
+            "../out.jpg",
+            r"..\out.jpg",
+            "/real.jpg",
+            "https://host/real.jpg",
+            "else.png",
+            "bad.jpg",
+            "huge.jpg",
+            "link.jpg",
+            "missing.jpg",
+        ] {
+            write(href);
+            assert!(
+                disc_metadata(&bd, &|| false).artwork.jpegs.is_empty(),
+                "{href}"
+            );
+        }
+        write("./real.jpg");
+        assert_eq!(
+            disc_metadata(&bd, &|| false).artwork.jpegs,
+            vec![jpeg.to_vec()]
+        );
+        assert!(disc_metadata(&bd, &|| true).artwork.jpegs.is_empty());
+        fs::remove_dir_all(bd).unwrap();
     }
 
     #[test]

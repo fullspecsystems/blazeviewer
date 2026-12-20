@@ -1556,8 +1556,25 @@ mod stream_video_tests {
         fs::write(root.join("A. Film (2026)2.en.srt"), b"wrong").unwrap();
         fs::write(root.join("00011.eng.srt"), b"wrong").unwrap();
         fs::create_dir_all(bd.join("META/DL")).unwrap();
-        fs::write(bd.join("META/DL/bdmt_eng.xml"),
-            r#"<disclib><discinfo><title><name>The Film - Blu-ray™</name></title></discinfo></disclib>"#).unwrap();
+        let dl = bd.join("META/DL");
+        for (name, w, h) in [("small.jpg", 40, 24), ("large.jpg", 64, 36)] {
+            let rgba = vec![130; (w * h * 4) as usize];
+            fs::write(
+                dl.join(name),
+                blaze_encode::encode_jpeg_rgba8(&rgba, w, h, 90).unwrap(),
+            )
+            .unwrap();
+        }
+        // Some discs omit sizes entirely. Rank the actual JPEGs, even if
+        // the XML says the smaller file is a full-screen image.
+        fs::write(
+            bd.join("META/DL/bdmt_eng.xml"),
+            r#"<disclib xmlns:di="urn:BDA:bdmv;discinfo"><di:discinfo>
+            <di:title><di:name>The Film - Blu-ray™</di:name></di:title>
+            <di:description><di:thumbnail href="small.jpg" size="1920x1080"/>
+            <di:thumbnail href="./large.jpg"/></di:description></di:discinfo></disclib>"#,
+        )
+        .unwrap();
         for dir in [&root, &bd] {
             let deck = scan(dir, false, open::Cursor::First);
             let source = deck.source.as_ref();
@@ -1572,6 +1589,38 @@ mod stream_video_tests {
             assert!(source.sibling_bytes(0, "../elsewhere.srt").is_err());
             assert_eq!(source.path(0), None);
             assert_eq!(source.name(0), "The Film · Blu-ray · 1:00:00");
+            let img = crate::engine::decode_item(source, 0, None, false).unwrap();
+            assert_eq!((img.width, img.height), (64, 36));
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let still = crate::frame_capture::capture(
+                source,
+                0,
+                &crate::frame_capture::FrameSource::Still,
+                &cancel,
+            )
+            .unwrap();
+            assert_eq!(still.pixels, img.pixels);
+            // Windows asks for a selection instead, including on a replay
+            // after resize. The clip itself is deliberately unplayable.
+            let sel =
+                crate::engine::select_item(source, 0, None, true, Some((0, 42)), &cancel).unwrap();
+            assert_eq!(sel.fit_img.unwrap().width, 64);
+            assert_eq!(sel.thumb_img.unwrap().width, 64);
+        }
+        // A larger, parseable SOF with no image data. The next candidate
+        // still works when the failure occurs during decode.
+        fs::write(
+            dl.join("large.jpg"),
+            [
+                0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 36, 0, 64, 1, 1, 0x11, 0,
+            ],
+        )
+        .unwrap();
+        let deck = scan(&root, false, open::Cursor::First);
+        let img = crate::engine::decode_item(deck.source.as_ref(), 0, None, false).unwrap();
+        assert_eq!((img.width, img.height), (40, 24));
+        for name in ["small.jpg", "large.jpg"] {
+            fs::remove_file(dl.join(name)).unwrap();
         }
         let extra = streams.join("00012.m2ts");
         let art = bd.join("META/DL/cover.jpg");

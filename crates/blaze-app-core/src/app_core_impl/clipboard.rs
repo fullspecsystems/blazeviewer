@@ -122,6 +122,7 @@ impl AppCore {
                         .map(|(label, value)| format!("{label}: {value}")),
                 );
             } else {
+                let (dimensions, codec) = self.readout_format(meta);
                 if let Some(count) = meta.pages {
                     let key = if self.source.page(item).is_some() {
                         "Page"
@@ -129,10 +130,10 @@ impl AppCore {
                         "Pages"
                     };
                     lines.push(format!("{key}: {}", self.pdf_position(count, false)));
-                } else {
-                    lines.push(format!("Dimensions: {} × {}", meta.w, meta.h));
+                } else if let Some((w, h)) = dimensions {
+                    lines.push(format!("Dimensions: {w} × {h}"));
                 }
-                lines.push(format!("Codec: {}", meta.codec.to_uppercase()));
+                lines.push(format!("Codec: {}", codec.to_uppercase()));
             }
         }
         if let Some(details) = self.exif_cache.get(&item) {

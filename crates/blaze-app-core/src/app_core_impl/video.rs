@@ -262,6 +262,7 @@ impl AppCore {
             crate::app_core::ItemDetails {
                 size,
                 fields: rows,
+                video_format: None,
                 // No catalog on this path. That is **not** a gap in practice: every macOS
                 // build that can play an archived video also links FFmpeg — the shipped DMG
                 // (`release-macos.sh` → `--bundle-ffmpeg`, which implies `--ffvideo`) and

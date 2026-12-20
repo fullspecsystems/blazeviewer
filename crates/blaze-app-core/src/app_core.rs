@@ -176,6 +176,9 @@ pub struct ItemDetails {
     /// probe hasn't run or failed — which is *not* the same as "no tracks", hence the
     /// catalog's own [`blaze_decode::TrackCompleteness`] once it is `Some`.
     pub media: Option<blaze_decode::MediaTrackCatalog>,
+    /// Display dimensions (after rotation) and codec of the video stream.
+    /// A disc's library artwork can have a completely different format.
+    pub video_format: Option<(u32, u32, &'static str)>,
     /// The basic probe's audio-presence fact, **independent of the catalog**. This is
     /// what lets a backend that can't enumerate tracks still say something true
     /// ("Present — details unavailable" vs "No"). Deriving it from the catalog instead
@@ -209,6 +212,7 @@ impl ItemDetails {
             size,
             fields,
             media: None,
+            video_format: None,
             has_audio: None,
             probe_state: crate::media_details::ProbeState::Ready,
             dovi_incompatible: false,

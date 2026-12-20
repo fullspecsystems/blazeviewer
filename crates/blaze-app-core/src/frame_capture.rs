@@ -294,7 +294,7 @@ fn still(
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
     #[cfg(all(target_os = "macos", feature = "ffvideo"))]
-    if source.path(item).is_none()
+    if source.media_path(item).is_none()
         && matches!(
             crate::video::item_kind(source, item),
             crate::video::LibraryItemKind::Video(_)

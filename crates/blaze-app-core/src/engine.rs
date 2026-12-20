@@ -581,6 +581,43 @@ pub fn poster_walk_native() -> bool {
         .unwrap_or(false)
 }
 
+/// A marker for the readouts. A cover has its own dimensions for rendering,
+/// but the movie's dimensions and codec come from the video probe.
+pub(crate) const DISC_ARTWORK: &str = "Disc artwork";
+
+fn disc_artwork(
+    source: &dyn ItemSource,
+    item: usize,
+    fit: Option<FitBox>,
+    cancel: &AtomicBool,
+) -> Option<DecodedImage> {
+    let movie = source.feature(item)?;
+    let mut candidates = movie
+        .artwork
+        .jpegs
+        .iter()
+        .filter_map(|bytes| {
+            let (w, h) = blaze_decode::jpeg_sof_dims(bytes)?;
+            // Limit the expanded image as well as the encoded bytes. XML size
+            // attributes are optional and are never used for allocation or ranking.
+            (w.max(h) <= 4096 && w * h <= 4 * 1024 * 1024).then(|| (w * h, bytes))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+    for (_, bytes) in candidates {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Ok(mut img) = blaze_decode::decode_bytes(bytes, fit, false) {
+            if img.recovered.is_none() && !img.is_preview {
+                img.codec = DISC_ARTWORK;
+                return Some(img);
+            }
+        }
+    }
+    None
+}
+
 /// The pool's `PosterSelect` entry (task #114): the ONE scored walk for a video
 /// item — chooses the frame, remembers the absolute locator, cuts the fitted
 /// poster + thumb tile from the same winner on this worker. Only scheduled for
@@ -593,6 +630,22 @@ pub fn select_item(
     replay: Option<(i64, i64)>,
     cancel: &AtomicBool,
 ) -> Result<blaze_decode::PosterSelection, DecodeError> {
+    // Same fitted/thumbnail pair as a scored walk. A recut always comes
+    // back here before the timestamp replay path, even after a resize.
+    if let Some(img) = disc_artwork(source, item, fit, cancel) {
+        return Ok(blaze_decode::PosterSelection {
+            choice: blaze_decode::PosterChoice {
+                origin_hns: 0,
+                relative_hns: 0,
+                native_w: img.orig_width,
+                native_h: img.orig_height,
+                content_hdr: false,
+            },
+            thumb_img: blaze_decode::derive_thumbnail(img.clone(), crate::thumbs::THUMB_EDGE),
+            fit_img: Some(img),
+            native: None,
+        });
+    }
     #[cfg(windows)]
     {
         let input = match source.media_path(item) {
@@ -722,14 +775,9 @@ pub fn decode_item_cancellable(
     allow_preview: bool,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
-    let _ = cancel; // referenced only on windows/macOS today (the video poster path)
-                    // Typed dispatch BEFORE any bytes request (task #79 phase 1): a
-                    // filesystem video is streamed by the platform readers — its encoded
-                    // bytes never enter RAM here. Phase 2: the poster is the clip's first
-                    // non-black frame via the OS reader, rotation + color identical to the
-                    // playback path; any failure (missing codec, no container handler,
-                    // corrupt file) degrades to the flat placeholder tile — the item stays
-                    // visible, and the *play* attempt is where a precise error surfaces.
+    // Dispatch before reading the item's bytes. A movie streams through
+    // its platform reader. Prefer disc artwork, then the regular poster
+    // search, with a placeholder if neither can supply a picture.
     match crate::video::item_kind(source, item) {
         crate::video::LibraryItemKind::Video(container) => {
             // Task #114 phase 1e (owner feedback): a PREVIEW want for a video is
@@ -742,6 +790,9 @@ pub fn decode_item_cancellable(
             if allow_preview && poster_select_supported() {
                 let mut img = video_placeholder(container);
                 img.is_preview = true;
+                return Ok(img);
+            }
+            if let Some(img) = disc_artwork(source, item, fit, cancel) {
                 return Ok(img);
             }
             #[cfg(any(windows, target_os = "macos"))]
@@ -1911,6 +1962,9 @@ mod tests {
     #[test]
     fn disc_poster_skips_a_long_black_intro() {
         let movie = blaze_source::bluray::MainFeature {
+            artwork: blaze_source::bluray::DiscArtwork {
+                jpegs: vec![vec![0xff, 0xd8, 0xff, 0xd9]],
+            },
             title: None,
             path: Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../blaze-decode/tests/fixtures/video/deep_seek_black_lead.mp4"),

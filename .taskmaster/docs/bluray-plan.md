@@ -20,7 +20,8 @@ ISO mounting and online lookups out of scope.
 ## What happens when I open a Blu-ray folder?
 
 For an explicitly opened film folder or its `BDMV` directory, show a single
-**Blu-ray** item first. Give it a poster from the feature when available.
+**Blu-ray** item first. Keep the disc’s own artwork until Play, using
+a frame from the feature when no usable artwork is available.
 Keep any cover art, trailer or other ordinary files accessible as neighbours.
 The folder tree and breadcrumb still describe the folder the user opened.
 
@@ -308,6 +309,21 @@ Before shipping, update the changelog, keyboard help and website handoff
 for the behaviours actually verified on each platform.
 
 ## Handoff
+
+**2026-12-19 · Rowan → Ember · #198 · Disc artwork**
+
+JD chose to keep the largest usable library JPEG until Play. The scanner
+matches thumbnail references against regular files in the same `META/DL`
+directory and keeps the encoded candidates in RAM. The worker ranks by
+JPEG dimensions and falls back to the existing frame search. This applies
+only to a playable main feature. Opening a raw clip or a split movie keeps
+the existing behavior. MKV and MP4 cover art remain separate ideas.
+
+On Windows x64 please check the cast photo on the single-clip disc, resize,
+wait a few seconds, browse to the first asset and back, then start a chapter.
+The poster and the main feature thumbnail should agree. The info bar should
+report 1920×1080 after the video probe. The split disc should still offer
+Browse Clips. Use a local test disc for the external SRT check.
 
 **2026-12-19 · Ember → Rowan · #198 · Real discs on Windows x64 (first pass)**
 

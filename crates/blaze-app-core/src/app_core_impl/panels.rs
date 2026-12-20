@@ -561,7 +561,7 @@ impl AppCore {
         let meta = self.info_meta()?;
         let mut parts = self.info_line_parts(&meta);
         if self.settings.info_show_codec {
-            parts.push(meta.codec.to_string());
+            parts.push(self.readout_format(&meta).1.to_string());
         }
         if self.displayed_item.is_some_and(|i| self.is_live_photo(i)) {
             parts.push("Live".to_string()); // a Live Photo's motion is playable (P)
@@ -615,7 +615,11 @@ impl AppCore {
                     }
                     None => match meta.size {
                         Some(bytes) => parts.push(crate::meta::human_bytes(bytes)),
-                        None => parts.push(format!("{}×{}", meta.w, meta.h)),
+                        None => {
+                            if let (Some((w, h)), _) = self.readout_format(meta) {
+                                parts.push(format!("{w}×{h}"));
+                            }
+                        }
                     },
                 }
             }
@@ -685,7 +689,7 @@ impl AppCore {
             return String::new();
         }
         self.info_meta()
-            .map(|m| m.codec.to_string())
+            .map(|m| self.readout_format(&m).1.to_string())
             .unwrap_or_default()
     }
 
