@@ -72,6 +72,8 @@ pub mod tracks;
 // and MF cannot decode AC-3/E-AC-3/DTS — so this is the Windows movie-audio fallback.
 #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
 pub mod audio_decoder;
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+mod deinterlace;
 #[cfg(feature = "ffvideo")]
 pub mod demux;
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]

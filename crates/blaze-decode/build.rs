@@ -119,7 +119,7 @@ fn link_ffmpeg_windows_syslibs() {
     // guards heif.lib the same way, for the same reason.
     let (root, triplet) = vcpkg_tree();
     let libdir = format!("{root}\\installed\\{triplet}\\lib");
-    for lib in ["avcodec", "avformat", "avutil"] {
+    for lib in ["avcodec", "avformat", "avfilter", "avutil"] {
         println!("cargo:rerun-if-changed={libdir}\\{lib}.lib");
     }
     println!("cargo:rerun-if-env-changed=VCPKG_ROOT");

@@ -6597,6 +6597,7 @@ mod tests {
                 blaze_decode::VideoProducerOptions {
                     planar: false,
                     supports_p010: false,
+                    deinterlace: true,
                 },
             );
         });

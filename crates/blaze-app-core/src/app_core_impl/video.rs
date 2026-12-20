@@ -1688,6 +1688,7 @@ impl AppCore {
         blaze_decode::VideoProducerOptions {
             planar,
             supports_p010,
+            deinterlace: self.settings.deinterlace,
         }
     }
 

@@ -202,6 +202,8 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                Toggle("Deinterlace video automatically", isOn: $draft.deinterlace)
+                    .help("Smooth motion in interlaced footage such as DVDs. Applies when you open a video.")
                 Picker("Hide idle pointer", selection: $draft.cursorAutoHide) {
                     Text("Always").tag(0)
                     Text("Videos and slideshows").tag(1)
@@ -929,6 +931,7 @@ struct SettingsDraft: Equatable {
     var modelSpinRpm: Double = 5
     var startupMode = 2
     var slideshowInterval: Double = 4
+    var deinterlace = true
     var cursorAutoHide = 1
     var pickerFixed = false
     var pickerDir = ""
@@ -987,6 +990,7 @@ struct SettingsDraft: Equatable {
         modelSpinRpm = Double(form.model_spin_rpm)
         startupMode = Int(form.startup_mode)
         slideshowInterval = form.slideshow_interval_secs
+        deinterlace = form.deinterlace
         cursorAutoHide = Int(form.cursor_auto_hide)
         pickerDir = form.picker_dir.toString()
         pickerFixed = form.picker_fixed
@@ -1055,6 +1059,7 @@ struct SettingsDraft: Equatable {
             model_spin_rpm: Float(modelSpinRpm.clamped(0.25, 20)),
             startup_mode: UInt8(startupMode),
             slideshow_interval_secs: slideshowInterval,
+            deinterlace: deinterlace,
             cursor_auto_hide: UInt8(cursorAutoHide),
             picker_fixed: pickerFixed,
             picker_dir: RustString(pickerDir),

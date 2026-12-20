@@ -271,6 +271,8 @@ pub struct Settings {
     /// starts at (#31). Clamped to the slideshow's own `[MIN, MAX]_INTERVAL`; the
     /// `[` / `]` keys still adjust it live for the session without rewriting this.
     pub slideshow_interval_secs: f64,
+    /// Deinterlace flagged video frames at field rate on the FFmpeg playback path.
+    pub deinterlace: bool,
     /// Idle pointer behavior in windowed and fullscreen viewing.
     #[serde(
         alias = "hide_playback_cursor",
@@ -424,6 +426,7 @@ impl Default for Settings {
             model_cut_color: blaze_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
             model_spin_rpm: MODEL_SPIN_RPM_DEFAULT, // a turn every 12 s
             slideshow_interval_secs: slideshow::DEFAULT_INTERVAL.as_secs_f64(), // 4.0
+            deinterlace: true,
             cursor_auto_hide: CursorAutoHide::default(),
             window: None,
             picker_dir: None,       // start in the current photo's folder
@@ -639,6 +642,15 @@ pub fn clamp_panel_pos(pos: (f32, f32), panel: (f32, f32), win: (f32, f32)) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deinterlace_defaults_to_auto_and_preserves_off() {
+        let mut s: Settings = toml::from_str("").unwrap();
+        assert!(s.deinterlace);
+        s.deinterlace = false;
+        let saved = toml::to_string_pretty(&s).unwrap();
+        assert!(!toml::from_str::<Settings>(&saved).unwrap().deinterlace);
+    }
 
     #[test]
     fn cursor_modes_round_trip_and_preserve_the_old_opt_out() {

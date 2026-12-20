@@ -141,6 +141,16 @@ The native setup rebuilt the x64 FFmpeg 8.1.3 DLLs with DVD support in
 `ffprobe`. After provisioning, compare the inventory and both decoder suites
 in the actual service job. The desktop account is a separate test.
 
+**After registration, 2026-12-20.** [Windows x64 job 156317524523](https://github.com/fullspecsystems/blazeviewer/actions/runs/50659050320/job/156317524523)
+on `7822db5f` saw all four registrations as OK under the service identity.
+Eleven failures cleared without restarting the service. Both suites now
+fail only `gpu_hdr_scaled_to_the_window_keeps_its_levels` and
+`rotated_hdr_is_upright_and_in_colour`. Both report P010 luma levels
+`65 509 567 593 599 599` for `64 509 573 636 723 855`. Unscaled GPU HDR
+and software scaling pass. Compare the service's video processor and color
+negotiation with a desktop run before changing machine setup. Keep the
+level checks exact. All 1,414 core tests with `ffprobe` passed.
+
 ## Windows ARM64 runner (task #75)
 
 The Parallels VM runs the workspace tests natively on Windows 11 ARM64.

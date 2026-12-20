@@ -1634,6 +1634,7 @@ mod tests {
     const PLANAR: VideoProducerOptions = VideoProducerOptions {
         planar: true,
         supports_p010: true,
+        deinterlace: true,
     };
 
     /// Open `input` as playback would, with the hardware choice forced or (`None`) left

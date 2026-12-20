@@ -311,6 +311,41 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · Automatic deinterlacing (#207)**
+
+- The shared FFmpeg playback reader uses field-rate BWDIF only for
+  flagged pictures. A keyframe seek discards the filter history. Future
+  frames on the old timeline cannot leak into a landing. No change to
+  Windows Media Foundation playback. Its test options literal gained
+  one field. The Mac and Linux video builds also cover ordinary files.
+- Re-run `pwsh scripts/setup-libheif.ps1 -Triplet x64-windows` on a
+  private developer tree, close old viewers before rebuilding, and check
+  that `avfilter-*.dll` lands beside the executable. CI refreshes its own
+  tree. Keep the Store codec and HDR issue separate from this DLL.
+- Settings → General → **Deinterlace DVDs automatically** on Windows,
+  **Deinterlace video automatically** on Mac. On by default. Reopen the
+  title after changing it. Check the concert intro, paused stepping,
+  scrubbing, replay, mix retention, and the clock reset at 1:06:02.
+  Check flags and motion visually. Posters and frame extraction have
+  separate paths. This does not address the audio interruption in #208.
+- With `BLAZE_DVD_FOLDER` set to the concert's VIDEO_TS and
+  `BLAZE_DVD_SCAN=interlaced`, run
+  `cargo test -p blaze-decode --features ffprobe dvd_local_deinterlace -- --ignored --nocapture`
+  on Windows. Use `ffvideo` on Mac and Linux. Use `progressive` for the
+  documentary or TV disc. The test reads the longest title at 90 s
+  inside each part, compares clocks and checks bytes on progressive material.
+- M5 Ultra, pinned FFmpeg 8.1.3, 180 source pictures per sample, one
+  off/auto pair at a time. The first part took 0.47/1.09/1.35 ms Off and
+  0.87/1.38/1.74 ms Auto per source picture (p50/p95/p99). The second
+  took 0.48/0.83/1.15 ms Off and 0.87/1.24/1.56 ms Auto. Auto produces
+  two pictures in each 33.37 ms interval. These are reader and conversion
+  timings, excluding presentation and audio. The documentary and TV
+  samples matched with Auto and Off. The eight short producer jumps
+  on the concert and the independent DVD title and audio seek checks passed.
+- Tests cover field order, progressive transitions, a coarse AVI clock,
+  both fields at EOF and replay after a seek. On Linux ARM64, the video
+  build passed with libavfilter installed. The normal AppImage omits video.
+
 **2026-12-20 · Rowan · DVD motion checks at `34b132c2`**
 
 - The owner noticed combing in the concert intro. The first feature VOB

@@ -120,8 +120,8 @@ if [[ "$BUNDLE_FFMPEG" == "1" ]]; then
 	elif [[ ! -e "$FF_PREFIX/lib/libavcodec.dylib" ]]; then
 		echo "==> Building pinned LGPL FFmpeg $FF_WANT (first run; ~10-20 min)"
 		"$REPO_ROOT/scripts/build-ffmpeg-macos.sh"
-	elif [[ "$FF_HAVE" != "$FF_WANT" ]]; then
-		echo "==> Pinned FFmpeg is ${FF_HAVE:-unstamped}, pin says $FF_WANT — rebuilding (~10-20 min)"
+	elif [[ "$FF_HAVE" != "$FF_WANT" || ! -e "$FF_PREFIX/lib/libavfilter.dylib" ]]; then
+		echo "==> Pinned FFmpeg is ${FF_HAVE:-unstamped}, need $FF_WANT with BWDIF — rebuilding (~10-20 min)"
 		"$REPO_ROOT/scripts/build-ffmpeg-macos.sh" --clean
 	fi
 	export PKG_CONFIG_LIBDIR="$FF_PREFIX/lib/pkgconfig"
@@ -141,7 +141,7 @@ if [[ "$FFVIDEO" == "1" ]]; then
 		echo "    (brew install ffmpeg to enable it, or pass --no-ffvideo to silence this.)" >&2
 	else
 		FEATURE_ARGS="--features export-codecs,avif-asm,ffvideo"
-		FF_LINK_ARGS="-Xlinker -L$FF_LIBDIR -Xlinker -lavcodec -Xlinker -lavformat -Xlinker -lavutil -Xlinker -lswscale -Xlinker -lswresample"
+		FF_LINK_ARGS="-Xlinker -L$FF_LIBDIR -Xlinker -lavcodec -Xlinker -lavformat -Xlinker -lavfilter -Xlinker -lavutil -Xlinker -lswscale -Xlinker -lswresample"
 		echo "==> ffvideo: linking FFmpeg from $FF_LIBDIR ($FF_SOURCE)"
 	fi
 fi
@@ -399,8 +399,8 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 		{ echo "error: BlazeQuickLook is $APPEX_BYTES bytes; the extension should be a thin shell (< 2 MB)" >&2; exit 1; }
 	# FFmpeg lives in the core exactly when the video backend is built in.
 	if [[ "$FEATURE_ARGS" == *ffvideo* ]]; then
-		grep -q libavcodec <<<"$CORE_LOADS" ||
-			{ echo "error: an ffvideo build's core does not load FFmpeg" >&2; exit 1; }
+		grep -q libavcodec <<<"$CORE_LOADS" && grep -q libavfilter <<<"$CORE_LOADS" ||
+			{ echo "error: an ffvideo build's core must load libavcodec and libavfilter" >&2; exit 1; }
 	elif grep -q libavcodec <<<"$CORE_LOADS"; then
 		echo "error: a no-video build's core loads FFmpeg" >&2
 		exit 1

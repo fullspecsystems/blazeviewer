@@ -6,6 +6,28 @@ FFmpeg producer/poster (`ffmpeg/` tests, `--features ffvideo`). All lavfi-genera
 need a machine with that codec. The **FFmpeg tests also use the VP8/VP9/MKV fixtures
 below** — those decoders are built into every FFmpeg, so committing them is safe.
 
+## fields.mpg (#207)
+
+Twelve top-field-first MPEG-2 pictures from 24 distinct source frames.
+Auto restores the 59.94 Hz cadence, including both fields at end of stream.
+
+```sh
+ffmpeg -f lavfi -i "testsrc2=size=160x96:rate=60000/1001" \
+  -vf tinterlace=interleave_top -frames:v 12 -flags +ilme+ildct \
+  -c:v mpeg2video -g 6 -bf 0 -q:v 4 -f mpeg fields.mpg
+```
+
+## fields-bff.avi (#207)
+
+The reverse field order, in an AVI whose clock advances once per picture.
+Rounding a second field back to that clock loses half the motion.
+
+```sh
+ffmpeg -f lavfi -i "testsrc2=size=160x96:rate=60000/1001" \
+  -vf tinterlace=interleave_bottom -frames:v 12 -flags +ilme+ildct \
+  -c:v mpeg2video -g 6 -bf 0 -q:v 4 -f avi fields-bff.avi
+```
+
 ## disc-still.m2ts (#198)
 
 Run `python3 generate-disc-still.py` to generate one 1080p MPEG-2 picture

@@ -2601,6 +2601,7 @@ impl AppCoreHandle {
                 StartupMode::Remember => 2,
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
+            deinterlace: s.deinterlace,
             cursor_auto_hide: match s.cursor_auto_hide {
                 CursorAutoHide::Always => 0,
                 CursorAutoHide::Playback => 1,
@@ -3864,6 +3865,7 @@ fn fold_settings_form(
         _ => StartupMode::Remember,
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
+    s.deinterlace = form.deinterlace;
     s.cursor_auto_hide = match form.cursor_auto_hide {
         0 => CursorAutoHide::Always,
         2 => CursorAutoHide::Never,
@@ -5242,6 +5244,7 @@ mod ffi {
         model_spin_rpm: f32,
         startup_mode: u8,
         slideshow_interval_secs: f64,
+        deinterlace: bool,
         cursor_auto_hide: u8,
         picker_fixed: bool,
         picker_dir: String,
@@ -6982,6 +6985,16 @@ mod tests {
         h.core.cursor_hide_at = Some(Instant::now());
         h.pointer_activity();
         assert!(h.core.cursor_hide_at.is_none());
+    }
+
+    #[test]
+    fn deinterlace_auto_and_off_cross_the_settings_form() {
+        let mut h = test_handle(800, 600, 1.0);
+        assert!(h.settings_form().deinterlace);
+        h.core.settings.deinterlace = false;
+        let form = h.settings_form();
+        assert!(!form.deinterlace);
+        assert!(!fold_settings_form(&Default::default(), &form, form.refresh_hz).deinterlace);
     }
 
     #[test]

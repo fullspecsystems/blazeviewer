@@ -4,6 +4,7 @@
 function Test-BlazeDvdCodecs([string]$Bin) {
     $required = @{
         avcodec = @('--enable-decoder=mpeg1video,mpeg2video,', '--enable-parser=dvdsub,')
+        avfilter = @('--enable-filter=bwdif,scale')
         avformat = @('--enable-demuxer=mpegps,mpegvideo,')
     }
     foreach ($name in $required.Keys) {

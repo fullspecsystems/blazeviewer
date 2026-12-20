@@ -126,8 +126,12 @@ enum InitialState {
 struct Reader {
     input: FfInput<'static>,
     facts: VideoFacts,
+    /// Internal playback ticks per demuxer timestamp unit.
+    ticks_per_unit: i64,
     needs_seek_lead: bool,
     decoder: ff::decoder::Video,
+    deinterlace: bool,
+    fields: Option<super::deinterlace::Fields>,
     conv: FrameConverter,
     /// HDR tone-map peak (scene-linear scRGB) from container metadata, resolved
     /// once at open (task #91 Phase 2 §2D). `≥ 1.0`; drives HDR frames' `peak`.
@@ -173,7 +177,24 @@ impl Reader {
         // inside libav — so a stuck network read retires this thread promptly
         // instead of pinning it to the per-op watchdog.
         opened.set_cancel(cancel);
-        let facts = video_facts(opened.ctx())?;
+        let mut facts = video_facts(opened.ctx())?;
+        // Some AVIs have just one timestamp tick per *picture*. Rounding
+        // field PTS back to that clock collapses successive fields. Give
+        // coarse clocks a half-tick, keeping ordinary ms and 90 kHz clocks
+        // unchanged. Only the decoder and demuxer see the original units.
+        let (num, den) = facts.time_base;
+        let ticks_per_unit = if options.deinterlace
+            && num > 0
+            && den > 0
+            && i64::from(den) < i64::from(num) * 1000
+            && den <= i32::MAX / 4
+        {
+            facts.time_base.1 *= 2;
+            facts.start_time = facts.start_time.map(|ts| ts.saturating_mul(2));
+            2
+        } else {
+            1
+        };
         if facts.width == 0 || facts.height == 0 {
             return Err("video has no frames".into());
         }
@@ -253,7 +274,10 @@ impl Reader {
                 || opened.ctx().format().name() == "mpegts",
             input: opened,
             facts,
+            ticks_per_unit,
             decoder,
+            deinterlace: options.deinterlace,
+            fields: None,
             conv,
             hdr_peak,
             packet: ff::Packet::empty(),
@@ -368,12 +392,61 @@ impl Reader {
 
     fn decode_next_raw_inner(&mut self) -> Result<Option<(i64, ff::frame::Video)>, String> {
         let mut decoded = ff::frame::Video::empty();
+        loop {
+            if let Some(fields) = &mut self.fields {
+                if let Some(ts) = fields
+                    .pull(&mut decoded)
+                    .map_err(|e| format!("BWDIF output: {e}"))?
+                {
+                    return Ok(Some((ts, decoded)));
+                }
+                if fields.draining {
+                    return Ok(None);
+                }
+            }
+            let Some(ts) = self.decode_picture(&mut decoded)? else {
+                if let Some(fields) = &mut self.fields {
+                    fields.finish().map_err(|e| format!("BWDIF drain: {e}"))?;
+                    continue;
+                }
+                return Ok(None);
+            };
+            // Progressive playback keeps its original path, including
+            // hardware surfaces skipped without readback during seek run-up.
+            if !self.deinterlace || (self.fields.is_none() && !decoded.is_interlaced()) {
+                return Ok(Some((ts, decoded)));
+            }
+            if let Some(sw) = super::hw::transfer_if_hw(&decoded)? {
+                decoded = sw;
+            }
+            if self.fields.is_none() {
+                match super::deinterlace::Fields::new(&decoded, self.facts.time_base) {
+                    Ok(filter) => self.fields = Some(filter),
+                    Err(e) => {
+                        // Unsupported pixel format or an incomplete system
+                        // FFmpeg installation. Keep the original playable.
+                        if diag() {
+                            eprintln!("[blaze-video] BWDIF unavailable: {e}");
+                        }
+                        self.deinterlace = false;
+                        return Ok(Some((ts, decoded)));
+                    }
+                }
+            }
+            if let Some(fields) = &mut self.fields {
+                fields
+                    .push(&mut decoded, ts)
+                    .map_err(|e| format!("BWDIF input: {e}"))?;
+            }
+        }
+    }
+
+    fn decode_picture(&mut self, decoded: &mut ff::frame::Video) -> Result<Option<i64>, String> {
         let mut fed = 0usize;
         let mut bad = 0usize;
         loop {
-            if self.decoder.receive_frame(&mut decoded).is_ok() {
-                let ts = self.stamp(decoded.timestamp());
-                return Ok(Some((ts, decoded)));
+            if self.decoder.receive_frame(decoded).is_ok() {
+                return Ok(Some(self.stamp(decoded.timestamp())));
             }
             if self.eof_sent {
                 return Ok(None); // tail fully drained
@@ -422,16 +495,18 @@ impl Reader {
     /// A frame's PTS in stream units, synthesized deterministically (previous +
     /// one frame interval) when the container carries none.
     fn stamp(&mut self, ts: Option<i64>) -> i64 {
-        let v = ts.unwrap_or_else(|| {
-            let step = if self.facts.fps > 0.0 {
-                self.facts
-                    .duration_to_pts(Duration::from_secs_f64(1.0 / self.facts.fps))
-                    .max(1)
-            } else {
-                1
-            };
-            self.last_ts + step
-        });
+        let v = ts
+            .map(|ts| ts.saturating_mul(self.ticks_per_unit))
+            .unwrap_or_else(|| {
+                let step = if self.facts.fps > 0.0 {
+                    self.facts
+                        .duration_to_pts(Duration::from_secs_f64(1.0 / self.facts.fps))
+                        .max(1)
+                } else {
+                    1
+                };
+                self.last_ts.saturating_add(step)
+            });
         self.last_ts = v;
         v
     }
@@ -444,13 +519,16 @@ impl Reader {
     /// In-place keyframe seek to `target_units`: demuxer to a keyframe ≤ target,
     /// decoder flushed, EOS/parked state cleared.
     fn seek_to_keyframe(&mut self, target_units: i64) -> Result<(), String> {
-        let rc = self
-            .input
-            .seek_playback(self.facts.index as i32, target_units, OP_DEADLINE);
+        let rc = self.input.seek_playback(
+            self.facts.index as i32,
+            target_units.div_euclid(self.ticks_per_unit),
+            OP_DEADLINE,
+        );
         if rc < 0 {
             return Err(format!("video seek failed: {}", ff::Error::from(rc)));
         }
         self.decoder.flush();
+        self.fields = None;
         self.eof_sent = false;
         self.parked = false;
         Ok(())
@@ -1180,6 +1258,7 @@ mod tests {
         crate::VideoProducerOptions {
             planar,
             supports_p010: p010,
+            deinterlace: true,
         }
     }
 
@@ -1447,5 +1526,166 @@ mod tests {
             }
         }
         assert!(done, "truncated input must terminate, not spin");
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    fn open() -> Reader {
+        fixture_reader("fields.mpg", true)
+    }
+
+    fn fixture_reader(name: &str, deinterlace: bool) -> Reader {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video")
+            .join(name);
+        Reader::open(
+            &VideoInput::Path(path),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            crate::VideoProducerOptions {
+                deinterlace,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn auto_deinterlace_outputs_both_fields_and_drains_the_last_picture() {
+        let mut reader = open();
+        let mut samples = Vec::new();
+        while let Some((stamp, frame)) = reader.decode_raw().unwrap() {
+            samples.push((stamp, frame.is_interlaced()));
+        }
+        assert_eq!(samples.len(), 24);
+        for (n, &(stamp, interlaced)) in samples.iter().enumerate() {
+            assert!(!interlaced);
+            assert!((2 * (stamp - samples[0].0) - n as i64 * 3003).abs() <= 1);
+        }
+    }
+
+    #[test]
+    fn coarse_avi_clock_keeps_both_fields_distinct() {
+        let mut reader = fixture_reader("fields-bff.avi", true);
+        for _ in 0..2 {
+            let mut first = None;
+            for n in 0..24 {
+                let (ts, _) = reader.read_frame().unwrap().unwrap();
+                let delta = ts - *first.get_or_insert(ts);
+                let time = reader.facts.pts_to_duration(delta);
+                assert_eq!(time, Duration::from_secs_f64(n as f64 * 1001.0 / 60000.0));
+            }
+            assert!(reader.read_frame().unwrap().is_none());
+            reader.seek(0).unwrap();
+        }
+    }
+
+    #[test]
+    fn off_preserves_the_original_pictures() {
+        let mut reader = fixture_reader("fields.mpg", false);
+        for _ in 0..12 {
+            assert!(reader.decode_raw().unwrap().unwrap().1.is_interlaced());
+        }
+        assert!(reader.decode_raw().unwrap().is_none());
+        assert!(reader.fields.is_none());
+    }
+
+    #[test]
+    fn seek_drops_pending_fields_and_can_replay_after_drain() {
+        let mut reader = open();
+        let (first, pixels) = reader.read_frame().unwrap().unwrap();
+        // The second field of the first picture is still in the graph.
+        reader.seek(0).unwrap();
+        assert!(reader.fields.is_none());
+        let (time, image) = reader.read_frame().unwrap().unwrap();
+        assert_eq!(time, first);
+        assert!(image == pixels);
+        while reader.read_frame().unwrap().is_some() {}
+        reader.seek(0).unwrap();
+        let (time, image) = reader.read_frame().unwrap().unwrap();
+        assert_eq!(time, first);
+        assert!(image == pixels);
+    }
+
+    /// Exercise the playback reader itself, including its primed planar output
+    /// and the seek run-up. Use a DVD with a stable cadence around 90 seconds.
+    #[test]
+    #[ignore = "set BLAZE_DVD_FOLDER and BLAZE_DVD_SCAN=interlaced or progressive"]
+    fn dvd_local_deinterlace() {
+        let root = std::path::PathBuf::from(std::env::var_os("BLAZE_DVD_FOLDER").unwrap());
+        let interlaced = match std::env::var("BLAZE_DVD_SCAN").unwrap().as_str() {
+            "interlaced" => true,
+            "progressive" => false,
+            _ => panic!("expected interlaced or progressive"),
+        };
+        let disc = blaze_dvd::scan(&root, || false).unwrap();
+        let title = disc.titles.into_iter().max_by_key(|t| t.duration).unwrap();
+        let mut parts = title.clock_parts().to_vec();
+        if parts.is_empty() {
+            parts.push((Duration::ZERO, Arc::new(title)));
+        }
+        for (start, part) in parts {
+            let input = VideoInput::Dvd(part);
+            let mut readers = [false, true].map(|deinterlace| {
+                let (mut reader, _) = Reader::open(
+                    &input,
+                    None,
+                    Arc::new(AtomicBool::new(false)),
+                    crate::VideoProducerOptions {
+                        planar: true,
+                        supports_p010: true,
+                        deinterlace,
+                    },
+                )
+                .unwrap();
+                assert!(reader.read_frame().unwrap().is_some());
+                let target = reader.target_units(Duration::from_secs(90));
+                reader.seek(reader.seek_starts(target).0).unwrap();
+
+                reader
+            });
+            let [off, auto] = &mut readers;
+            // A seek can land on a second field. Align to the first original
+            // picture at/after the target before comparing the two clocks.
+            let target = off.target_units(Duration::from_secs(90));
+            let mut original = off.read_frame().unwrap().unwrap();
+            while original.0 < target {
+                original = off.read_frame().unwrap().unwrap();
+            }
+            let mut output = auto.read_frame().unwrap().unwrap();
+            while output.0 < original.0 {
+                output = auto.read_frame().unwrap().unwrap();
+            }
+            let mut timings = [Vec::new(), Vec::new()];
+            for _ in 0..180 {
+                assert_eq!(output.0, original.0);
+                let before = Instant::now();
+                let next = off.read_frame().unwrap().unwrap();
+                timings[0].push(before.elapsed());
+                let before = Instant::now();
+                if interlaced {
+                    let (second, _) = auto.read_frame().unwrap().unwrap();
+                    assert!(((second - output.0) * 2 - (next.0 - output.0)).abs() <= 1);
+                } else {
+                    assert!(output.1 == original.1, "changed progressive picture");
+                }
+                output = auto.read_frame().unwrap().unwrap();
+                timings[1].push(before.elapsed());
+                original = next;
+            }
+            assert_eq!(auto.fields.is_some(), interlaced);
+            assert!(off.fields.is_none());
+            for (label, mut samples) in ["Off", "Auto"].into_iter().zip(timings) {
+                samples.sort();
+                eprintln!(
+                    "part {start:?} {label} per source picture p50/p95/p99 {:?}/{:?}/{:?}",
+                    samples[90], samples[171], samples[178]
+                );
+            }
+        }
     }
 }

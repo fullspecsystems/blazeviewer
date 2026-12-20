@@ -336,6 +336,8 @@ pub struct VideoProducerOptions {
     /// Whether the renderer can display P010 (`TEXTURE_FORMAT_16BIT_NORM`). When
     /// false, 10-bit sources fall back to RGBA/fp16 rather than P010.
     pub supports_p010: bool,
+    /// Apply field-rate deinterlacing to flagged FFmpeg playback frames.
+    pub deinterlace: bool,
 }
 
 impl Default for VideoProducerOptions {
@@ -345,6 +347,7 @@ impl Default for VideoProducerOptions {
         VideoProducerOptions {
             planar: false,
             supports_p010: false,
+            deinterlace: true,
         }
     }
 }

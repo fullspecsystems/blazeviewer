@@ -20,8 +20,15 @@ the published manual. Use the Git history of this file for earlier releases.
   while paused. Frame checks on a split feature agreed with the Mac.
   Keep forced translation examples and packaged file actions on the review list.
 - Keep external subtitle examples to SRT and WebVTT pending the external
-  ASS check in the site's coverage notes. A DVD can show combing in motion.
-  Avoid promising deinterlacing, gapless transitions or automatic episode advance.
+  ASS check in the site's coverage notes. Avoid promising gapless
+  transitions or automatic episode advance.
+- Automatic deinterlacing is on by default in **Settings → General**.
+  On Mac, **Deinterlace video automatically** applies to DVD titles and
+  other interlaced movies. On Windows, **Deinterlace DVDs automatically**
+  covers DVD titles. Turn it off and reopen the title to compare with
+  the original. Look for smoother motion on concerts and older TV footage.
+  Blaze follows the interlacing flags in the video. The setting affects
+  playback, including paused playback, and leaves file previews alone.
 
 **Unreleased · Rowan · Disc playback and audio**
 

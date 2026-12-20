@@ -137,7 +137,7 @@ foreach ($dll in "heif.dll", "libde265.dll", "dav1d.dll") {
 }
 # FFmpeg's DLLs carry their soname (avcodec-62.dll), so match by prefix rather than by a
 # version that would rot at the next bump.
-foreach ($stem in "avcodec", "avformat") {
+foreach ($stem in "avcodec", "avformat", "avfilter") {
     if (-not (Get-ChildItem "$env:VCPKG_ROOT\installed\$Triplet\bin" -Filter "$stem-*.dll" -ErrorAction SilentlyContinue)) {
         throw "$stem-*.dll ($Triplet) not found. Run ``scripts/setup-libheif.ps1 -Triplet $Triplet`` first."
     }
@@ -153,7 +153,7 @@ if ($ffGot -ne $ffPin.Version) {
 }
 . "$PSScriptRoot\ffmpeg-dvd.ps1"
 if (-not (Test-BlazeDvdCodecs "$env:VCPKG_ROOT\installed\$Triplet\bin")) {
-    throw "FFmpeg is missing DVD support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
+    throw "FFmpeg is missing DVD playback or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
 }
 Write-Host "==> native decode libs: $env:VCPKG_ROOT ($Triplet, FFmpeg $ffGot)"
 

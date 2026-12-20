@@ -30,6 +30,10 @@ and copy text on Mac, Windows and now the Linux AppImage.
   A concert can keep playing across a disc layer change mid-song with
   the same audio mix. The time bar follows the playable title and skips
   empty navigation time at the end. Open `DVD-ROM` separately for PC extras.
+- Interlaced DVDs now play with smoother motion and fewer comb-like edges
+  on Mac and Windows. Mac also applies this to interlaced video files.
+  Turn off automatic deinterlacing in Settings → General and reopen
+  the video to see the original.
 - Choose an audio track from the poster before pressing Play. The Audio
   menu shows which track will start when the decoder knows the default.
 - Jump to a page in an open PDF with **Go → Go to Page…**, **⌘G** on Mac

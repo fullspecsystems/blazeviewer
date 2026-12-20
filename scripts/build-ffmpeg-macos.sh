@@ -8,7 +8,7 @@
 # license we can honor. This build is:
 #   * LGPL v2.1+ — no `--enable-gpl`, no `--enable-nonfree` (FFmpeg's default).
 #     We only ever DECODE, so the GPL-only encoders/filters are irrelevant.
-#   * decode-focused — encoders, muxers, programs, avfilter, avdevice, postproc,
+#   * decode-focused — encoders, muxers, programs, avdevice, postproc,
 #     and network are all disabled (smaller, and narrows the license surface).
 #     Every DECODER / DEMUXER / PARSER stays enabled, so format coverage matches
 #     the Homebrew build the code is validated against — no accidentally-dropped
@@ -21,7 +21,7 @@
 #     `@executable_path/../Frameworks` rpath for Sparkle).
 #
 # The pin is FFmpeg 8.1.x (soname majors libavcodec.62, libavformat.62,
-# libavutil.60, libswscale.9, libswresample.6). `ffmpeg-sys-next` 9.1 binds to
+# libavfilter.11, libavutil.60, libswscale.9, libswresample.6). `ffmpeg-sys-next` 9.1 binds to
 # whichever FFmpeg pkg-config finds (it supports 3.4 through 9.x, keyed by version
 # cfgs), and `build-swift-host.sh --bundle-ffmpeg` points pkg-config at THIS pin —
 # so headers and bundled dylibs always come from the same build. A patch bump
@@ -105,7 +105,7 @@ echo "==> Configuring FFmpeg $FF_VERSION ($ARCH, LGPL decode-only, VideoToolbox)
 	--enable-pic \
 	--disable-programs --disable-doc \
 	--disable-encoders --disable-muxers \
-	--disable-avdevice --disable-avfilter \
+	--disable-avdevice --disable-filters --enable-filter=bwdif,scale \
 	--disable-network \
 	--disable-debug \
 	--disable-xlib --disable-libxcb --disable-sdl2 \
@@ -120,6 +120,10 @@ if grep -qE '^(CONFIG_GPL|CONFIG_NONFREE)=yes' config.mak ffbuild/config.mak 2>/
 	echo "error: build is GPL/nonfree — not redistributable. Aborting." >&2
 	exit 1
 fi
+grep -q '^#define CONFIG_BWDIF_FILTER 1$' config_components.h || {
+	echo "error: BWDIF video deinterlacing is missing" >&2
+	exit 1
+}
 echo "==> Confirmed LGPL (no GPL/nonfree components)"
 
 # 4) Build + install.

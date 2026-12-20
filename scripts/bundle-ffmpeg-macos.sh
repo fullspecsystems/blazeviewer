@@ -61,7 +61,7 @@ CONSUMERS=("$BIN")
 [[ -f "$CORE" ]] && CONSUMERS+=("$CORE")
 
 # The FFmpeg libs the app links (soname majors — must match ffmpeg-sys-next 8.1).
-FF_LIBS=(libavcodec libavformat libavutil libswscale libswresample)
+FF_LIBS=(libavcodec libavformat libavfilter libavutil libswscale libswresample)
 
 # A Mach-O's dependencies, one install name per line (names may contain spaces). Fails if
 # otool does, so an unreadable file can never audit as "no dependencies".

@@ -90,7 +90,7 @@ livephoto = ["ffmpeg"]
 # FFmpeg container / track probes, audio and subtitles. On Windows
 # this also enables DVD MPEG-1/2 playback through the same custom I/O as
 # on macOS. Ordinary Windows video still uses Media Foundation.
-ffprobe = ["ffmpeg", "dep:sys-locale"]
+ffprobe = ["ffmpeg", "ffmpeg-next/filter", "dep:sys-locale"]
 # Cross-platform streaming video via FFmpeg (task #84): the `VideoProducerEvent`/`Msg`
 # producer + poster for the containers/codecs the OS backends can't handle — ALL
 # video on Linux (which has no OS backend), MKV/WebM/VP8/VP9/AV1 fallback on macOS.

@@ -145,6 +145,7 @@ struct SettingsDraft {
     model_spin_rpm: f32,      // `P`'s turntable, turns per minute
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
+    deinterlace: bool,
     cursor_auto_hide: settings::CursorAutoHide,
     slideshow_interval: f64, // seconds (default slideshow dwell)
     /// File-picker start: `false` = the current photo's folder, `true` = a pinned folder.
@@ -247,6 +248,7 @@ impl SettingsDraft {
                 settings::StartupMode::Remember => 2,
             },
             slideshow_interval: s.slideshow_interval_secs,
+            deinterlace: s.deinterlace,
             cursor_auto_hide: s.cursor_auto_hide,
             picker_fixed: s.picker_dir.is_some(),
             picker_dir: s.picker_dir.clone(),
@@ -326,6 +328,7 @@ impl SettingsDraft {
             _ => settings::StartupMode::Remember,
         };
         s.slideshow_interval_secs = self.slideshow_interval;
+        s.deinterlace = self.deinterlace;
         s.cursor_auto_hide = self.cursor_auto_hide;
         // Pin a folder only when "a specific folder" is selected *and* one was chosen;
         // otherwise fall back to the current-photo's-folder default.
@@ -2598,6 +2601,21 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
     ui.add_space(pbui::SECTION_GAP);
 
     pbui::group_card(ui, p, Some("Videos and Slideshows"), |ui| {
+        #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            if cfg!(windows) {
+                "Deinterlace DVDs automatically"
+            } else {
+                "Deinterlace video automatically"
+            },
+            Some("Smooth motion in interlaced footage. Applies when you open a video."),
+            |ui| {
+                pbui::toggle(ui, p, &mut d.deinterlace);
+            },
+        );
         pbui::card_row(
             ui,
             p,
@@ -3452,6 +3470,17 @@ mod tests {
             base,
             "a real edit must differ from the baseline (emits SettingsEdited)"
         );
+    }
+
+    #[test]
+    fn deinterlace_can_be_disabled_in_the_video_settings() {
+        let base = settings::Settings::default();
+        let mut draft = SettingsDraft::from_settings(&base, 120);
+        assert!(draft.deinterlace);
+        draft.deinterlace = false;
+        let saved = draft.to_settings(&base);
+        assert!(!saved.deinterlace);
+        assert!(!SettingsDraft::from_settings(&saved, 120).deinterlace);
     }
 
     #[test]

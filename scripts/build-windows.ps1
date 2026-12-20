@@ -80,15 +80,15 @@ if (-not ($NoNative -or $NoHeif)) {
     # (avcodec-62.dll), so match by prefix, not a version that rots at the next bump.
     if (-not $NoFfmpeg) {
         $ffBin = "$env:VCPKG_ROOT\installed\$arch-windows\bin"
-        $haveFfmpeg = ("avcodec", "avformat" | ForEach-Object {
+        $haveFfmpeg = ("avcodec", "avformat", "avfilter" | ForEach-Object {
                 [bool](Get-ChildItem "$ffBin\$_-*.dll" -ErrorAction SilentlyContinue)
             }) -notcontains $false
         if (-not $haveFfmpeg) {
-            throw "FFmpeg DLLs (avcodec/avformat, $arch-windows) not found under $ffBin. Run ``scripts/setup-libheif.ps1 -Triplet $arch-windows`` to install the FFmpeg port, or pass -NoFfmpeg to build without it (films will play silent — MF can't decode AC-3/E-AC-3/DTS)."
+            throw "FFmpeg DLLs (avcodec/avformat/avfilter, $arch-windows) not found under $ffBin. Run ``scripts/setup-libheif.ps1 -Triplet $arch-windows`` to install the FFmpeg port, or pass -NoFfmpeg to build without it (films will play silent — MF can't decode AC-3/E-AC-3/DTS)."
         }
         . "$PSScriptRoot\ffmpeg-dvd.ps1"
         if (-not (Test-BlazeDvdCodecs $ffBin)) {
-            throw "FFmpeg is missing DVD support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
+            throw "FFmpeg is missing DVD playback or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $arch-windows."
         }
         $features += "ffprobe"
         $withFfmpeg = $true

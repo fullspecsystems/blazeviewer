@@ -11,6 +11,7 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - During movie playback, move the pointer to the bottom of the window to see the controls. Adjust movie volume on the left, or choose audio and subtitle tracks on the right. Press `M` to mute or restore audio.
 - Open an unencrypted Blu-ray folder and press `P` for the main feature. Compatible full clips play in playlist order. You can browse extras with Space. If Blaze can't identify or play one complete movie, choose **Browse Clips**.
 - Open an unencrypted DVD folder or its `VIDEO_TS` directory. Press `P` to play the selected title, even when it spans several VOB files. Use Space and Backspace to browse the titles. Blaze supports linear titles, chapters, audio languages and DVD picture subtitles. It skips menus, multi-angle titles and incomplete titles.
+- Interlaced DVDs play at field rate by default. To compare with the original, turn off automatic deinterlacing under **Settings → General**, then reopen the title. The setting also covers interlaced video files on Mac and Linux video builds.
 - On Mac and Windows, pause on a movie file for a moment, then choose **Playback → Chapters** to start at a specific chapter. Hover over the scrubber for a chapter title and time.
 - While playing or paused, hold `⇧⌘` on Mac or `Ctrl+Shift` on Windows and Linux video builds. Press `←` for the previous chapter or `→` for the next. After three seconds, `←` with those modifiers restarts the current chapter.
 - During videos and slideshows, the pointer hides after three seconds over the picture. Move it to bring it back. In Settings → General → Hide idle pointer, choose **Always** to include ordinary browsing or **Never** to keep the pointer visible.
@@ -72,7 +73,7 @@ git clone https://github.com/fullspecsystems/blazeviewer.git
 cd blazeviewer
 ```
 
-**Linux** — a plain Cargo build omits PDFs. For the AppImage feature set, including PDFs, HEIC and Live Photos, run these commands in Bash. Add `ffvideo` to the feature list to test full movie playback and chapter navigation. The setup script downloads and verifies a pinned, non-V8 PDFium build for x86_64 or ARM64. The AppImage includes it.
+**Linux** — a plain Cargo build omits PDFs. For the AppImage feature set, including PDFs, HEIC and Live Photos, run these commands in Bash. For full movie playback and chapters, install the FFmpeg development libraries including `libavfilter-dev` and add `ffvideo` to the feature list. The setup script downloads and verifies a pinned, non-V8 PDFium build for x86_64 or ARM64. The AppImage includes it.
 
 ```sh
 source scripts/setup-pdfium.sh

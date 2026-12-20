@@ -1012,7 +1012,7 @@
         "dependencies": [],
         "details": null,
         "testStrategy": "",
-        "updatedAt": "2026-12-20T17:36:08.462Z",
+        "updatedAt": "2026-12-20T18:03:43.314Z",
         "subtasks": [
           {
             "id": 1,
@@ -1041,7 +1041,7 @@
           {
             "id": 5,
             "title": "Verify Windows CI under the service account",
-            "description": "See .taskmaster/docs/self-hosted-runners.md. Run 50651560331 failed 13 decoder tests on x64. Compare codec registration and real decoding with the desktop session. Native setup and both feature suites now run independently of workspace test failures. ARM64 stays off between releases. The mac-swift and linux-gate jobs need an online Mac runner or equivalent local checks.",
+            "description": "See .taskmaster/docs/self-hosted-runners.md. In x64 job 156317524523, the service sees all four registered codecs and 11 of 13 previous failures cleared. The native and default runs still clip P010 levels when scaling and rotating HDR on the GPU. Verify both exact-level tests in session 0 and on the desktop. ARM64 stays off between releases. The mac-swift and linux-gate jobs need an online Mac runner or equivalent local checks.",
             "status": "in-progress"
           }
         ]
@@ -1815,13 +1815,13 @@
         "id": 207,
         "title": "Deinterlace DVD video and allow comparison with the original",
         "description": "Eliminate visible combing on moving subjects in interlaced video. Preserve progressive material and let the viewer turn processing off.",
-        "status": "pending",
+        "status": "review",
         "priority": "high",
         "dependencies": [],
-        "details": "R30 is a real 720×480 top-field-first sample. Evaluate Auto and Off in the shared FFmpeg DVD producer. Prefer field-rate BWDIF. Keep the algorithm internal. Compare field rate against frame rate on real material. Both custom FFmpeg builds currently omit filters. Check build configuration, library packaging, size and costs before enabling one. Keep work on decoder threads and skip processing on the progressive path.",
+        "details": "Automatic field-rate BWDIF is on by default for flagged frames in the shared FFmpeg playback reader, including DVDs on Windows. Change the General setting and reopen the title to compare. Software decode timing, seek and clock tests on both halves of the concert and progressive checks are in the Blu-ray handoff. Check real motion, step and sound on Windows and Mac before closing. The Linux AppImage omits video.",
         "testStrategy": "Start with deterministic moving-edge clips in both field orders, progressive material, mixed flags and telecined film. Check presentation timestamps and frame count, first and last fields, pause and step, seeks, chapter changes, concert layer change, sync with sound and VobSub, poster and drag previews. Compare CPU and dropped frames with Off on Mac and Windows. Verify Linux ffvideo separately.",
         "subtasks": [],
-        "updatedAt": "2026-12-20T17:36:08.462Z"
+        "updatedAt": "2026-12-20T18:03:43.314Z"
       },
       {
         "id": 208,
@@ -1862,7 +1862,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T17:36:08.462Z",
+      "lastModified": "2026-12-20T18:03:43.314Z",
       "taskCount": 67,
       "completedCount": 3,
       "tags": [

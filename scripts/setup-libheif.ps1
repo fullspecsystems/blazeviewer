@@ -188,12 +188,13 @@ string(APPEND OPTIONS " --disable-everything --disable-network --disable-encoder
 # Apply to both a fresh trim and a tree patched by an earlier Blaze.
 # The PS demuxer delegates stream identification to the elementary
 # mpegvideo demuxer. Without it a DVD can have audio but no usable video.
-$ffPatched = $ffContent.Replace('--enable-demuxer=matroska', '--enable-demuxer=mpegps,mpegvideo,matroska').
+$ffPatched = $ffContent.Replace('--disable-filters --disable-programs', '--disable-filters --enable-filter=bwdif,scale --disable-programs').
+    Replace('--enable-demuxer=matroska', '--enable-demuxer=mpegps,mpegvideo,matroska').
     Replace('--enable-decoder=subrip', '--enable-decoder=mpeg1video,mpeg2video,subrip').
     Replace('--enable-parser=h264', '--enable-parser=dvdsub,h264')
 if ($ffRebuild -or $ffPatched -ne $ffContent) {
     Set-Content -Path $ffPortfile -Value $ffPatched -NoNewline
-    Write-Host "Patched FFmpeg portfile for DVD playback." -ForegroundColor Green
+    Write-Host "Patched FFmpeg portfile for DVD playback and deinterlacing." -ForegroundColor Green
     $ffRebuild = $true
 }
 
@@ -216,11 +217,11 @@ if ($ffInstalled -and ($ffRebuild -or $ffInstalled -ne $ffPin.Version -or
     Write-Host "Removing installed ffmpeg:$Triplet ($ffInstalled) so the pinned $($ffPin.Version) build replaces it ..." -ForegroundColor Cyan
     & "$VcpkgRoot\vcpkg.exe" remove "ffmpeg:$Triplet" --disable-metrics 2>$null
 }
-Write-Host "Installing ffmpeg[core,avcodec,avformat,swresample,swscale]:$Triplet ..." -ForegroundColor Cyan
-& "$VcpkgRoot\vcpkg.exe" install "ffmpeg[core,avcodec,avformat,swresample,swscale]:$Triplet" --disable-metrics
+Write-Host "Installing ffmpeg[core,avcodec,avformat,avfilter,swresample,swscale]:$Triplet ..." -ForegroundColor Cyan
+& "$VcpkgRoot\vcpkg.exe" install "ffmpeg[core,avcodec,avformat,avfilter,swresample,swscale]:$Triplet" --disable-metrics
 
 $libdir = "$VcpkgRoot\installed\$Triplet\lib"
-foreach ($lib in "heif.lib", "dav1d.lib", "avcodec.lib", "avformat.lib") {
+foreach ($lib in "heif.lib", "dav1d.lib", "avcodec.lib", "avformat.lib", "avfilter.lib") {
     if (-not (Test-Path "$libdir\$lib")) { throw "Install reported success but $libdir\$lib is missing." }
 }
 # The version check is fatal: it is the bump trap above, and a release must not ship it.
@@ -229,7 +230,7 @@ if ($ffInstalled -ne $ffPin.Version) {
     throw "ffmpeg:$Triplet installed as '$ffInstalled' but ffmpeg-windows.psd1 pins $($ffPin.Version). Run: $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet, then re-run this script."
 }
 if ($checkDvd -and -not (Test-BlazeDvdCodecs $ffBin)) {
-    throw "FFmpeg for $Triplet lacks the required DVD codecs. Check the portfile trim."
+    throw "FFmpeg for $Triplet lacks the required DVD codecs or BWDIF filter. Check the portfile trim."
 }
 Write-Host "FFmpeg $ffInstalled installed for $Triplet." -ForegroundColor Green
 # A guard against the trim trap above. Size the DLL when there is one: on the DLL triplets we
@@ -246,7 +247,7 @@ if ($avcodecMB -gt $limitMB) {
 } else {
     Write-Host "Trim check: $($avcodecFile.Name) is $avcodecMB MB (trimmed)." -ForegroundColor DarkGray
 }
-Write-Host "`nNative decode libs ready: $libdir\{heif,dav1d,avcodec,avformat}.lib" -ForegroundColor Green
+Write-Host "`nNative decode libs ready: $libdir\{heif,dav1d,avcodec,avformat,avfilter}.lib" -ForegroundColor Green
 Write-Host "Set VCPKG_ROOT=$VcpkgRoot (or keep it at ~/vcpkg) and build with --features libheif,dav1d,ffprobe." -ForegroundColor Green
 Write-Host "ffprobe (FFmpeg) additionally needs, at BUILD time only:" -ForegroundColor Green
 Write-Host "  * LIBCLANG_PATH -> a libclang for bindgen. Visual Studio already ships one:" -ForegroundColor Green
