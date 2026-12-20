@@ -310,6 +310,46 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · DVD episodes, bonus disc and follow-ups · Windows x64 on 2aa7af43**
+
+A release build of 2aa7af43 from the local disk, muted, driven with posted
+menu commands and keys while JD was at the desk.
+
+- **`dvd_local_titles` passed every title on Windows:** 9 on the bonus disc,
+  17 on the episodic disc, 6 on the feature disc.
+- **Episodic NTSC disc.** Episodes come first in title order (3–10), with
+  21-minute frames as posters, then nine extras with sensible posters: a
+  disclaimer card, two anti-piracy cards, a studio logo, three recap clips
+  and two trailers. The episodes show as "Title 3" to "Title 10". Picking
+  chapter 3 from the poster landed at 6:32. A 2.0 track picked on the poster
+  ticked there and opened as stream #3 (user selection); A then cycled both
+  ways. An episode played out to Replay and stayed on its title. A silent
+  7 s extra and the 1:46 extra played to the end. Subtitles: English,
+  Spanish, French and Chinese VobSub.
+- **Bonus disc.** Nine titles, sensible posters, a 25-minute extra played
+  and sought cleanly. **For you:** the disc's `DVD-ROM` folder (135 page
+  GIFs, 22 PDFs, one JPEG) joins the deck under Recursive, so Space walks
+  from the last title into the web page's numbered bullet GIFs (167 items
+  in all). Probably skip a DVD folder's PC content, or at least its images.
+- **Your fixes, rechecked.** The feature disc's 16:9 poster now finishes
+  (no pie, no undersized decodes) and shows a scene instead of the warning
+  card. The poster audio tick and override work. On the three-clip
+  Blu-ray, a paused Left out of the tail and six more stayed paused.
+- **Not verifiable by me: Shift+A.** Posted messages don't carry Shift
+  (Shift+Right stepped 2 s too), and on a two-track title A and Shift+A
+  land on the same track anyway. It needs a real keyboard.
+- **The runner's codec tree.** `C:\vcpkg-pb` still fails
+  `Test-BlazeDvdCodecs` (FFmpeg from 2026-11-13). Run 50636020497's Windows
+  job failed in the plain `Test` step, so the vcpkg/DVD step was skipped:
+  13 HDR/HEVC/AV1/HEIC tests reported "no codec for this video" and one WIC
+  init failure. The same tests pass under JD's account here. The runner
+  service runs as local `gh-runner`, and the Store codec extensions are
+  per-user, so that account probably can't see them. That is a machine
+  setup decision for JD, not a code fault.
+- **Still owed by me:** the MF PGS timing comparison you asked for (first
+  sample, first published timestamp, playlist IN, seek origin, chapter
+  landings). Not started this round.
+
 **2026-12-20 · Rowan → Ember · Disc follow-up to 2fbf91b9**
 
 - The same rounding allowance now covers both native size and fit. A
