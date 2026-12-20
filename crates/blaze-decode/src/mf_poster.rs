@@ -284,7 +284,7 @@ pub fn decode_video_poster_replay(
             let dims = fit_dims(disp_w, disp_h, cap);
             let (w, h, stride) = negotiate_rgb32(&reader, Some(dims))
                 .or_else(|_| negotiate_rgb32(&reader, None))
-                .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+                .map_err(|e| DecodeError::Corrupt(mf_codec_msg(e, info.codec)))?;
             let pos = propvariant_i8(target.max(0));
             reader
                 .SetCurrentPosition(&windows::core::GUID::zeroed(), &pos)
@@ -416,7 +416,7 @@ unsafe fn hdr_frame(
             crate::mf_hw::negotiate_p010
         };
         let (w, h) = negotiate(&reader, Some((info.width, info.height)))
-            .map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?;
+            .map_err(|e| DecodeError::Corrupt(mf_codec_msg(e, info.codec)))?;
         if w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0 {
             return Err(DecodeError::Corrupt("HDR poster: odd frame size".into()));
         }
@@ -1035,11 +1035,11 @@ unsafe fn poster_inner(
     let (w, h, stride) = match fitted {
         Some(dims) => match negotiate_rgb32(reader, Some(dims)) {
             Ok(n) => n,
-            Err(_) => {
-                negotiate_rgb32(reader, None).map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?
-            }
+            Err(_) => negotiate_rgb32(reader, None)
+                .map_err(|e| DecodeError::Corrupt(mf_codec_msg(e, info.codec)))?,
         },
-        None => negotiate_rgb32(reader, None).map_err(|e| DecodeError::Corrupt(mf_open_msg(e)))?,
+        None => negotiate_rgb32(reader, None)
+            .map_err(|e| DecodeError::Corrupt(mf_codec_msg(e, info.codec)))?,
     };
     if w == 0 || h == 0 {
         return Err(DecodeError::Corrupt("video has no frames".into()));

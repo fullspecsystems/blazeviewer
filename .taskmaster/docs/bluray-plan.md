@@ -322,6 +322,13 @@ for the behaviours actually verified on each platform.
   `CoreEffect::OfferCodecExtension { message, store_url }` instead of a toast,
   and the winit Message dialog shows **Open Microsoft Store** and **Not Now**
   (`ShellExecuteW` on `ms-windows-store://pdp/?ProductId=…`).
+- **Browsing card (follow-up commit):** MF poster negotiation names the codec
+  too. `fail_reason` sets `FailReason::store_codec` and uses the same text
+  (`engine::codec_extension_message`). `current_store_codec()` lets the winit
+  failure card show **Video Codec Needed**, a film glyph instead of the
+  damaged-file art, and an **Open Microsoft Store** button
+  (`PanelAction::OpenStore`). P from the card still plays, so the dialog
+  follows. Both were checked on screen with a forced error.
 - **Mac:** nothing to do. FFmpeg and AVFoundation never produce this error, and
   `map_effect` sends the new variant to `E::Other`. I couldn't compile the Mac
   shell from here, so please confirm it builds.

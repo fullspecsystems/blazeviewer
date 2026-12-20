@@ -2338,6 +2338,12 @@ impl App {
                 self.play_hint_fade_out = Some(Instant::now());
                 self.core.dispatch_action(Action::PlayPause);
             }
+            A::OpenStore(url) => {
+                #[cfg(windows)]
+                reveal::open_uri(&url);
+                #[cfg(not(windows))]
+                let _ = url;
+            }
             A::PlayHintHover(hovered) => self.play_hint_hovered = hovered,
             // The playback bar was clicked/dragged — seek the video to that fraction.
             A::SeekVideo {

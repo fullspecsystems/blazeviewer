@@ -1570,7 +1570,7 @@ impl AppCore {
                         Some(codec) => {
                             self.effects
                                 .push(contract::CoreEffect::OfferCodecExtension {
-                                    message: codec_extension_message(&codec),
+                                    message: crate::engine::codec_extension_message(&codec),
                                     store_url: codec.store_url(),
                                 })
                         }
@@ -1932,21 +1932,6 @@ impl AppCore {
             self.show_info_line(); // re-raster with (or without) the playback row
         }
     }
-}
-
-/// What a missing Windows codec means and how to fix it, in plain words. US English
-/// copy, shown above the shell's "Open Microsoft Store" button.
-fn codec_extension_message(codec: &blaze_decode::video::StoreCodec) -> String {
-    let price = if codec.paid {
-        "It's a small one-time purchase in the Microsoft Store."
-    } else {
-        "It's free in the Microsoft Store."
-    };
-    format!(
-        "This video uses {}, which Windows can't play without Microsoft's {}. {price} \
-         After it installs, play the video again.",
-        codec.codec, codec.extension
-    )
 }
 
 #[cfg(test)]

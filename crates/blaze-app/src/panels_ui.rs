@@ -188,6 +188,8 @@ pub enum PanelAction {
     OpenFolder,
     /// The play hint was clicked — play the motion item (same as the `P` key).
     PlayPause,
+    /// A failure card's **Open Microsoft Store**: open this `ms-windows-store:` page.
+    OpenStore(String),
     /// The info line's playback bar was clicked/dragged (task #79 follow-up):
     /// seek the active video to this fraction of its duration.
     SeekVideo {
@@ -383,6 +385,9 @@ pub struct FailureCard {
     pub note: bool,
     /// A locked PDF, in a folder or an archive: the Unlock button, with this shortcut hint.
     pub unlock: Option<String>,
+    /// A video Windows can't decode without a Microsoft Store extension: the Store page
+    /// its button opens, and the Play shortcut (which offers the same page).
+    pub store: Option<(String, String)>,
 }
 
 impl FailureCard {
@@ -393,10 +398,16 @@ impl FailureCard {
             note: core.current_nothing_to_show(),
             unlock: (core.locked_pdf_presented() && core.play_hint_kind() == 3)
                 .then(|| core.shortcut_for(Action::PlayPause)),
+            store: core
+                .current_store_codec()
+                .map(|c| (c.store_url(), core.shortcut_for(Action::PlayPause))),
         })
     }
 
     fn title(&self) -> &'static str {
+        if self.store.is_some() {
+            return "Video Codec Needed";
+        }
         match (&self.unlock, self.note) {
             (Some(_), _) => "Locked PDF",
             (None, true) => "Nothing to Show",
@@ -2139,15 +2150,23 @@ fn failure_card(
             text_w,
         );
         job.halign = egui::Align::Center;
-        job.wrap.max_rows = 4;
+        // A missing codec's explanation is the fix, so it gets room to finish.
+        job.wrap.max_rows = if card.store.is_some() { 6 } else { 4 };
         f.layout_job(job)
     });
 
     // As in `door_card`: place it from a computed size, so the first frame is already centred,
     // and let the artwork give way first when the window is cramped.
-    let button_h = card.unlock.as_ref().map_or(0.0, |_| GAP + OPEN_BTN_H);
+    let button_h = if card.unlock.is_some() || card.store.is_some() {
+        GAP + OPEN_BTN_H
+    } else {
+        0.0
+    };
     let chrome_h = HEADER_H + 1.0 + 2.0 * BODY_PAD + name_h + NAME_GAP + reason.size().y + button_h;
-    let art = (!card.note).then(|| fire_art_texture(ctx)).flatten();
+    // The burning photo means a damaged file; a missing codec isn't one.
+    let art = (!card.note && card.store.is_none())
+        .then(|| fire_art_texture(ctx))
+        .flatten();
     let art_pt = if art.is_some() { ART_PT } else { GLYPH_PT }
         .min(text_w)
         .min(room.height() - chrome_h - GAP);
@@ -2195,6 +2214,7 @@ fn failure_card(
                                 ui.add(egui::Image::new((tex, size)).fit_to_exact_size(size));
                             } else {
                                 let icon = match (&card.unlock, card.note) {
+                                    _ if card.store.is_some() => Icon::Film,
                                     (Some(_), _) => Icon::Lock,
                                     (None, true) => Icon::Info,
                                     (None, false) => Icon::Warning,
@@ -2220,6 +2240,14 @@ fn failure_card(
                             let w = open_button_width(ui, "Unlock PDF", key);
                             if open_button(ui, p, Icon::Lock, "Unlock PDF", key, w) {
                                 actions.push(PanelAction::PlayPause);
+                            }
+                        }
+                        if let Some((url, key)) = &card.store {
+                            ui.add_space(GAP);
+                            let label = "Open Microsoft Store";
+                            let w = open_button_width(ui, label, key);
+                            if open_button(ui, p, Icon::Film, label, key, w) {
+                                actions.push(PanelAction::OpenStore(url.clone()));
                             }
                         }
                     });

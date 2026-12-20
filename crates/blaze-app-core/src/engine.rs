@@ -1337,6 +1337,9 @@ pub struct FailReason {
     /// The cleaned reason, for the placeholder and the Details row.
     pub text: String,
     pub nothing_to_show: bool,
+    /// A video Windows can't decode until a Microsoft Store extension is added: the
+    /// card names it and offers its Store page.
+    pub store_codec: Option<blaze_decode::video::StoreCodec>,
 }
 
 impl From<&str> for FailReason {
@@ -1344,16 +1347,35 @@ impl From<&str> for FailReason {
         FailReason {
             text: text.to_string(),
             nothing_to_show: false,
+            store_codec: None,
         }
     }
 }
 
 /// The [`FailReason`] for a decode error.
 pub fn fail_reason(e: &DecodeError) -> FailReason {
+    let store_codec = blaze_decode::video::missing_store_codec(&e.to_string());
     FailReason {
-        text: clean_decode_reason(e),
+        text: store_codec.map_or_else(|| clean_decode_reason(e), |c| codec_extension_message(&c)),
         nothing_to_show: matches!(e, DecodeError::NothingToShow(_)),
+        store_codec,
     }
+}
+
+/// What a missing Windows codec means and how to fix it, in plain words. US English
+/// copy for the playback dialog and the item's failure card, both of which offer
+/// "Open Microsoft Store".
+pub fn codec_extension_message(codec: &blaze_decode::video::StoreCodec) -> String {
+    let price = if codec.paid {
+        "It's a small one-time purchase in the Microsoft Store."
+    } else {
+        "It's free in the Microsoft Store."
+    };
+    format!(
+        "This video uses {}, which Windows can't play without Microsoft's {}. {price} \
+         After it installs, play the video again.",
+        codec.codec, codec.extension
+    )
 }
 
 /// Whether physical-px point `(x, y)` lies within `[x0, y0, x1, y1]` (inclusive) — the

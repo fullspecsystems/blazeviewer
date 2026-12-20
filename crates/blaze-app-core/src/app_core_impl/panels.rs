@@ -744,6 +744,12 @@ impl AppCore {
             .is_some_and(|r| r.nothing_to_show)
     }
 
+    /// The Microsoft Store extension the displayed video needs, when its failure is a codec
+    /// Windows lacks: the shell's card then offers "Open Microsoft Store".
+    pub fn current_store_codec(&self) -> Option<blaze_decode::video::StoreCodec> {
+        self.current_fail_reason().and_then(|r| r.store_codec)
+    }
+
     /// Whether the canvas is empty because the displayed item can't be shown: the shell's cue
     /// to draw the placeholder card. Allocation-free, so it can be polled per frame.
     pub fn failure_presented(&self) -> bool {
@@ -1417,6 +1423,37 @@ mod tests {
         core.failed.remove(&0);
         core.failed_reason.remove(&0);
         assert_eq!(core.current_decode_error(), "");
+    }
+
+    /// A video whose poster failed for a codec Windows lacks explains which Microsoft Store
+    /// extension adds it, and the card can offer its page. Any other failure offers none.
+    #[test]
+    fn a_missing_store_codec_card_names_the_extension() {
+        let mut core = test_core();
+        core.source = photos_named(&["iphone.mov", "broken.mov"]);
+        core.playlist = Playlist::new(2, 0);
+        let missing =
+            blaze_decode::DecodeError::Corrupt(blaze_decode::video::missing_codec_error("HEVC"));
+        let broken = blaze_decode::DecodeError::Corrupt("Media Foundation: bad header".into());
+        for (item, why) in [(0, &missing), (1, &broken)] {
+            core.failed.insert(item);
+            core.failed_reason
+                .insert(item, crate::engine::fail_reason(why));
+        }
+        core.present_failed(0);
+        let codec = core.current_store_codec().expect("HEVC is a Store codec");
+        assert_eq!(codec.extension, "HEVC Video Extensions");
+        assert_eq!(
+            codec.store_url(),
+            "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7"
+        );
+        let reason = core.current_decode_error();
+        assert!(reason.starts_with("This video uses HEVC,"), "{reason}");
+        assert!(core.failure_presented());
+
+        core.present_failed(1);
+        assert_eq!(core.current_store_codec(), None);
+        assert!(core.current_decode_error().contains("bad header"));
     }
 
     /// A valid file with nothing to show (an OpenSCAD file of values for other designs, task
