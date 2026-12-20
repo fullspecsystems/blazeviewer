@@ -106,6 +106,68 @@ extension CoreModel {
             let ready = labelled && playHintKind == 5 && !videoShowing && chapters.count >= 4
             event("disc ready=\(ready) label=\(labelled) chapters=\(chapters.count) hint=\(playHintKind)")
             if !ready { NSApp.terminate(nil); return }
+            if env["BLAZE_SEQUENCE"] == "disc-joins",
+               let first = Double(env["BLAZE_FIRST_JOIN"] ?? ""),
+               let last = Double(env["BLAZE_LAST_JOIN"] ?? "") {
+                // Start on the leader, play across both cuts, and seek
+                // backwards and forwards while paused. No media writes.
+                func at(_ target: Double, playing: Bool, tolerance: Double = 0.35) async -> Bool {
+                    for _ in 0..<160 {
+                        let pos = videoFraction * duration
+                        if videoShowing && videoPlaying == playing && abs(pos - target) < tolerance { return true }
+                        await wait(0.05)
+                    }
+                    event("join miss target=\(target) actual=\(videoFraction * duration) playing=\(videoPlaying)")
+                    return false
+                }
+                menuAction("play_pause")
+                var passed = await at(0, playing: true, tolerance: 1)
+                let logo = chapterSessionID
+                let withTracks = env["BLAZE_JOIN_TRACKS"] == "1"
+                func activeAudio() -> Int { audioTrackRows().first(where: { $0.active })?.id ?? -1 }
+                if withTracks {
+                    selectAudioTrack(1)
+                    selectSubtitleTrack(2)
+                    for _ in 0..<50 {
+                        if activeAudio() == 1 { break }
+                        await wait(0.05)
+                    }
+                    passed = passed && activeAudio() == 1
+                    event("join selected=\(activeAudio())")
+                }
+                seek(first - 1.8)
+                passed = await at(first + 0.5, playing: true) && passed
+                let body = chapterSessionID
+                event("join first=\(videoFraction * duration) stable-controls=\(logo == body)")
+                passed = passed && logo == body && body != 0
+                if withTracks {
+                    await wait(0.65)
+                    let caption = subtitleImage != nil
+                    event("join selected=\(activeAudio()) cue=\(caption)")
+                    passed = passed && caption && activeAudio() == 1
+                }
+                menuAction("play_pause")
+                await wait(0.3)
+                for target in [first - 3, first + 30, last + 0.25, first + 12] {
+                    seek(target)
+                    await wait(1.25)
+                    let ok = await at(target, playing: false)
+                    passed = passed && ok
+                    event("join paused=\(ok) actual=\(videoFraction * duration)")
+                }
+                seek(last - 2)
+                await wait(1)
+                menuAction("play_pause")
+                passed = await at(last + 0.3, playing: true) && passed
+                await wait(duration - last + 0.5)
+                let ended = !videoPlaying && videoFraction * duration > duration - 0.2
+                event("join ended=\(ended) actual=\(videoFraction * duration)")
+                menuAction("play_pause")
+                let replay = await at(0, playing: true, tolerance: 1)
+                event("disc-joins replay=\(replay) passed=\(passed && ended && replay)")
+                NSApp.terminate(nil)
+                return
+            }
             if env["BLAZE_SEQUENCE"] == "disc-sidecar" {
                 // A generated short stream with a single external SRT covering the first seconds.
                 menuAction("play_pause")

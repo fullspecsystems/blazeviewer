@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Split Blu-ray movies**
+
+- The main feature can now span multiple complete clips in playlist order,
+  with chapters, the time bar and external subtitles on one movie clock.
+  Disc artwork stays up until Play. Space moves on to extras. The clips
+  in the movie and verified small interactive graphics are skipped there.
+  Open individual streams directly to inspect them.
+- Mention that a cut can pause briefly while the next clip opens. Playback
+  needs a clear title with compatible tracks, complete clips and no angles.
+  Some edited and branching discs still offer Browse Clips. No menus, disc
+  code, decryption or online services. Update the previous single-clip limit.
+
 **Unreleased · Rowan · PDF navigation and contextual guides**
 
 - After opening a PDF with P, Go → Go to Page… (⌘G on Mac, Ctrl+G elsewhere,

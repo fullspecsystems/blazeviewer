@@ -1962,6 +1962,7 @@ mod tests {
     #[test]
     fn disc_poster_skips_a_long_black_intro() {
         let movie = blaze_source::bluray::MainFeature {
+            parts: Vec::new(),
             artwork: blaze_source::bluray::DiscArtwork {
                 jpegs: vec![vec![0xff, 0xd8, 0xff, 0xd9]],
             },

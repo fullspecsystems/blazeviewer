@@ -310,6 +310,38 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · #198 · Whole clips on one movie timeline**
+
+- Pull main and repeat the real-disc checks. The three-clip movie should
+  now show its artwork, persistent Play Main Feature and ten chapter
+  marks. The earlier Browse Clips expectation is obsolete for this disc.
+  The intro is silent. Play across 11.011 s into the main clip, then
+  across 6625.661 s into the silent tail. Check pause, scrub both ways,
+  previous chapter, replay, and that the selected audio returns after
+  seeking into the intro and back. Compare the 144-playlist disc.
+- Each part gets its own normal reader and audio clock. The logical movie
+  and control IDs stay fixed. Chapters and sidecar captions are absolute.
+  PGS and audio timestamps remain local to the current stream. Check
+  picture subtitles in the middle clip with the 11.011 s offset.
+  A cut can have a pause while the next decoder opens. Gapless playback,
+  trimmed items, angles and incompatible stream changes remain open.
+- The scanner checks each segment against CLPI. It ignores independent
+  interactive graphics subpaths. A split movie needs matching program
+  entries and language tags on sound or subtitle clips. Silent video
+  leaders and tails are allowed. The longest clip supplies catalog data.
+  The fallback is still Browse Clips for unsupported or ambiguous movies.
+- Mac Movie Lab in a temporary home over SMB passed both joins, four
+  paused cross-clip seeks, playback to the end and replay. The local
+  three-clip test also retained the second audio track and showed a
+  sidecar cue spanning the first cut. These are muted checks, with no
+  claim of gapless output. Run the lab with BLAZE_SEQUENCE=disc-joins,
+  BLAZE_DISC_TEST=1, BLAZE_FIRST_JOIN and BLAZE_LAST_JOIN in seconds.
+  The bluray_probe example now reports all verified boundaries.
+- The shared scrub test with 240 ms simulated seeks and pointer moves
+  every 60 ms now produces 11 previews over 46 moves, up from zero.
+  Please measure actual preview yield on Windows x64 over SMB again.
+
+
 **2026-12-19 · Rowan → Ember · #197 and #198 · Seeks, labels and menu stills**
 
 - The SRT timing finding from 355cdcc1 is addressed in the shared core.

@@ -20,12 +20,19 @@ struct Segment {
     angles: Vec<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Subpaths {
+    None,
+    Menus,
+    Other,
+}
+
 #[derive(Debug)]
 struct Title {
     ids: Vec<u32>,
     segments: Vec<Segment>,
     chapters: Vec<u64>,
-    subpaths: bool,
+    subpaths: Subpaths,
 }
 
 #[derive(Debug, PartialEq)]
@@ -55,7 +62,7 @@ fn group(mut titles: Vec<Title>) -> Vec<Title> {
     let mut groups = BTreeMap::new();
     for title in titles {
         // Subpaths can describe alternate presentations we haven't parsed.
-        let id = title.subpaths.then_some(title.ids[0]);
+        let id = (title.subpaths != Subpaths::None).then_some((title.ids[0], title.subpaths));
         groups
             .entry((title.segments, title.chapters, id))
             .or_insert_with(Vec::new)
@@ -67,7 +74,7 @@ fn group(mut titles: Vec<Title>) -> Vec<Title> {
             ids,
             segments,
             chapters,
-            subpaths: id.is_some(),
+            subpaths: id.map_or(Subpaths::None, |(_, kind)| kind),
         })
         .collect();
     result.sort_by_key(|t| (std::cmp::Reverse(t.ticks()), t.ids[0]));
@@ -137,7 +144,7 @@ fn parse(id: u32, data: &[u8]) -> Option<Title> {
     if !(1..=4096).contains(&count) {
         return None;
     }
-    let subpaths = word(list.get(4..)?)? > 0;
+    let sub_count = word(list.get(4..)?)?;
     let mut items = list.get(6..)?;
     let mut segments = Vec::new();
     for _ in 0..count {
@@ -173,6 +180,21 @@ fn parse(id: u32, data: &[u8]) -> Option<Title> {
             end,
             angles,
         });
+    }
+    // Type 3 is an interactive graphics presentation. It is independent
+    // of the main movie. Never open or execute anything it references.
+    let mut subpaths = Subpaths::None;
+    for _ in 0..sub_count {
+        let sub = section(items)?;
+        if sub.len() < 6 {
+            return None;
+        }
+        if sub[1] != 3 {
+            subpaths = Subpaths::Other;
+        } else if subpaths == Subpaths::None {
+            subpaths = Subpaths::Menus;
+        }
+        items = items.get(4 + sub.len()..)?;
     }
     let marks = section(data.get(marks_at..)?)?;
     let mut offset = 0u64;
@@ -471,9 +493,21 @@ fn disc_metadata(bd: &Path, cancelled: &impl Fn() -> bool) -> DiscMetadata {
     out
 }
 
-/// One virtual, read-only movie backed by one complete transport stream.
+/// Each part starts on the movie clock and decodes from its own local zero.
+#[derive(Debug)]
+pub struct FeaturePart {
+    pub path: PathBuf,
+    pub start: Duration,
+    pub has_audio: bool,
+    pub has_pgs: bool,
+}
+
+/// A read-only title. The representative stream is used for catalog
+/// metadata and poster fallback even if the movie starts with a silent logo.
 #[derive(Debug)]
 pub struct MainFeature {
+    /// Empty on an ordinary single-clip title.
+    pub parts: Vec<FeaturePart>,
     pub artwork: DiscArtwork,
     pub title: Option<String>,
     pub path: PathBuf,
@@ -485,6 +519,16 @@ pub struct MainFeature {
 }
 
 impl MainFeature {
+    pub fn part_at(&self, position: Duration) -> Option<usize> {
+        self.parts
+            .partition_point(|part| part.start <= position)
+            .checked_sub(1)
+    }
+
+    pub fn includes(&self, path: &Path) -> bool {
+        self.path == path || self.parts.iter().any(|part| part.path == path)
+    }
+
     pub fn disc_root(&self) -> Option<&Path> {
         let streams = self.path.parent()?;
         let bd = streams.parent()?;
@@ -642,7 +686,6 @@ fn seconds(ticks: u64) -> Duration {
 pub enum Unavailable {
     NotRecognized,
     Ambiguous,
-    MultipleClips,
     Unsupported,
 }
 
@@ -661,37 +704,93 @@ pub fn main_feature(bd: &Path, cancelled: impl Fn() -> bool) -> Result<MainFeatu
         .iter()
         .find(|t| t.ids[0] == id)
         .ok_or(Unavailable::Unsupported)?;
-    let [clip] = title.segments.as_slice() else {
-        return Err(Unavailable::MultipleClips);
-    };
-    if title.subpaths || !clip.angles.is_empty() || cancelled() {
+    if title.subpaths == Subpaths::Other || title.segments.len() > 256 {
         return Err(Unavailable::Unsupported);
     }
-    verify_whole_movie(&disc, title, clip, &cancelled).ok_or(Unavailable::Unsupported)
+    verify_whole_movie(&disc, title, &cancelled).ok_or(Unavailable::Unsupported)
 }
 
 fn verify_whole_movie(
     disc: &Disc,
     title: &Title,
-    clip: &Segment,
     cancelled: &impl Fn() -> bool,
 ) -> Option<MainFeature> {
-    let (path, bytes) = disc.streams.get(&clip.clip)?;
     let folder = disc.bd.join("CLIPINF");
     if !folder.symlink_metadata().ok()?.is_dir() {
         return None;
     }
-    let clpi = folder.join(format!("{:05}.clpi", clip.clip));
-    if !clpi.symlink_metadata().ok()?.is_file() {
-        return None;
+    let split = title.segments.len() > 1;
+    let mut parts = Vec::new();
+    let mut offset = 0;
+    let mut primary = None;
+    let mut longest = 0;
+    let mut layout = None;
+    let mut languages = BTreeMap::new();
+    for clip in &title.segments {
+        if cancelled() || !clip.angles.is_empty() {
+            return None;
+        }
+        let (path, bytes) = disc.streams.get(&clip.clip)?;
+        let clpi = folder.join(format!("{:05}.clpi", clip.clip));
+        if !clpi.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut info = Vec::new();
+        fs::File::open(clpi)
+            .ok()?
+            .take(1024 * 1024)
+            .read_to_end(&mut info)
+            .ok()?;
+        if !whole_clip(&info, clip, *bytes) {
+            return None;
+        }
+        let ticks = u64::from(clip.end - clip.start);
+        if split {
+            // The picker and selected stream indices describe one catalog.
+            // Require the same program on every sound-bearing part. Silent
+            // video-only leaders and tails have no selectable streams.
+            let mut streams = Vec::new();
+            let mut audio = false;
+            let mut pgs = false;
+            let mut video = false;
+            visit_streams(&info, |pid, coding| {
+                let kind = *coding.first()?;
+                video |= pid == 0x1011 && matches!(kind, 0x02 | 0x1b | 0x24 | 0xea);
+                audio |= matches!(kind, 0x80..=0x86);
+                pgs |= kind == 0x90;
+                streams.push((pid, kind));
+                Some(())
+            })?;
+            if !video {
+                return None;
+            }
+            if audio || pgs {
+                let signature = (streams, stream_languages(&info)?);
+                if layout.as_ref().is_some_and(|l| *l != signature) {
+                    return None;
+                }
+                layout = Some(signature);
+            }
+            parts.push(FeaturePart {
+                path: path.clone(),
+                start: seconds(offset),
+                has_audio: audio,
+                has_pgs: pgs,
+            });
+        }
+        offset += ticks;
+        if ticks > longest {
+            longest = ticks;
+            primary = Some(path);
+            languages = stream_languages(&info).unwrap_or_default();
+        }
     }
-    let mut info = Vec::new();
-    fs::File::open(clpi)
-        .ok()?
-        .take(1024 * 1024)
-        .read_to_end(&mut info)
-        .ok()?;
-    if !whole_clip(&info, clip, *bytes) {
+    let path = primary?;
+    if layout.is_some()
+        && !parts
+            .iter()
+            .any(|p| &p.path == path && (p.has_audio || p.has_pgs))
+    {
         return None;
     }
     let DiscMetadata {
@@ -699,12 +798,13 @@ fn verify_whole_movie(
         artwork,
     } = disc_metadata(&disc.bd, cancelled);
     Some(MainFeature {
+        parts,
         title: name,
         artwork,
         path: path.clone(),
         duration: seconds(title.ticks()),
         chapters: title.chapters.iter().copied().map(seconds).collect(),
-        stream_languages: std::sync::Arc::new(stream_languages(&info).unwrap_or_default()),
+        stream_languages: std::sync::Arc::new(languages),
     })
 }
 
@@ -718,6 +818,32 @@ pub fn report(folder: &Path, playlists_only: bool, out: &mut dyn io::Write) -> i
         read_playlists(folder, &|| false)?
     } else {
         let disc = scan(folder, &|| false)?;
+        if let Choice::Feature(id) = choose(&disc.titles) {
+            let movie = disc
+                .titles
+                .iter()
+                .find(|t| t.ids[0] == id && t.subpaths != Subpaths::Other)
+                .and_then(|title| verify_whole_movie(&disc, title, &|| false));
+            if let Some(movie) = movie {
+                writeln!(
+                    out,
+                    "Verified for playback, {:.3} s",
+                    movie.duration.as_secs_f64()
+                )?;
+                for part in movie.parts {
+                    writeln!(
+                        out,
+                        "  {:.3} s  {}  audio={}  PGS={}",
+                        part.start.as_secs_f64(),
+                        part.path.file_name().unwrap_or_default().to_string_lossy(),
+                        part.has_audio,
+                        part.has_pgs
+                    )?;
+                }
+            } else {
+                writeln!(out, "Incomplete or unsupported movie, browse clips")?;
+            }
+        }
         if let Some((largest, _)) = disc.streams.iter().max_by_key(|(_, (_, len))| *len) {
             writeln!(out, "Largest stream {largest:05}.m2ts")?;
         }
@@ -757,7 +883,11 @@ pub fn report(folder: &Path, playlists_only: bool, out: &mut dyn io::Write) -> i
             total / 60 % 60,
             total % 60,
             t.chapters.len(),
-            if t.subpaths { " + subpaths" } else { "" }
+            if t.subpaths != Subpaths::None {
+                " + subpaths"
+            } else {
+                ""
+            }
         )?;
         if total >= 20 * 60 {
             let show = if t.repeated_loop() {
@@ -797,7 +927,7 @@ mod tests {
                 })
                 .collect(),
             chapters: vec![0],
-            subpaths: false,
+            subpaths: Subpaths::None,
         }
     }
 
@@ -1080,6 +1210,64 @@ mod tests {
         assert!(stream_languages(&duplicate).is_none());
         info[111] = 2;
         assert!(stream_languages(&info).is_none());
+    }
+
+    #[test]
+    fn split_movie_validates_every_clip_and_maps_absolute_chapters() {
+        let (root, mut data, mut info) = disc_fixture("split");
+        let bd = root.join("BDMV");
+        let list = bd.join("PLAYLIST/00001.mpls");
+        // Place a 2s silent intro ahead of the main clip. The mark stays
+        // one second into play item #2 and is now at 3s on the movie clock.
+        let mut leader = data[50..96].to_vec();
+        leader[2..7].copy_from_slice(b"00012");
+        leader[18..22].copy_from_slice(&180000u32.to_be_bytes());
+        data.splice(50..50, leader.clone());
+        data[47] = 2;
+        data[15] += 46;
+        data[43] += 46;
+        data[151] = 1;
+        fs::write(&list, &data).unwrap();
+        let write = |id, info: &[u8]| {
+            fs::write(bd.join(format!("CLIPINF/{id:05}.clpi")), info).unwrap();
+            fs::write(bd.join(format!("STREAM/{id:05}.m2ts")), [0; 192]).unwrap();
+        };
+        info[15] = 106;
+        info.extend_from_slice(&[
+            0, 0, 0, 16, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0x10, 0x11, 3, 0x1b, 0x61, 0x30,
+        ]);
+        write(11, &info);
+        assert!(main_feature(&bd, || false).is_err());
+        write(12, &info);
+        assert!(main_feature(&bd, || false).is_err(), "trimmed intro");
+        info[98..106].copy_from_slice(&leader[14..22]);
+        write(12, &info);
+        let movie = main_feature(&bd, || false).unwrap();
+        assert_eq!(movie.path, bd.join("STREAM/00011.m2ts"));
+        assert_eq!(movie.duration, Duration::from_secs(3602));
+        assert_eq!(movie.chapters, [Duration::from_secs(3)]);
+        assert_eq!(movie.parts.len(), 2);
+        assert_eq!(movie.part_at(Duration::from_millis(1999)), Some(0));
+        assert_eq!(movie.part_at(Duration::from_secs(2)), Some(1));
+        assert_eq!(movie.part_at(movie.duration), Some(1));
+        assert_eq!(movie.parts[0].path, bd.join("STREAM/00012.m2ts"));
+        // The main path is still playable with a separate IG menu.
+        let mut ig = vec![0, 0, 0, 36, 0, 3, 0, 0, 0, 1, 0, 28];
+        ig.extend_from_slice(b"00006M2TS");
+        ig.resize(40, 0);
+        data.splice(142..142, ig);
+        data[49] = 1;
+        data[15] += 40;
+        data[43] += 40;
+        fs::write(&list, &data).unwrap();
+        assert!(main_feature(&bd, || false).is_ok());
+        data[147] = 7;
+        fs::write(&list, &data).unwrap();
+        assert!(
+            main_feature(&bd, || false).is_err(),
+            "unknown secondary presentation"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

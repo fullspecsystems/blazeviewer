@@ -158,6 +158,7 @@ mod tests {
         let bd = disc.join("BDMV");
         let extra = bd.join("STREAM/00002.m2ts");
         let feature = Arc::new(blaze_source::bluray::MainFeature {
+            parts: Vec::new(),
             artwork: Default::default(),
             title: Some("A Movie".into()),
             path: bd.join("STREAM/00001.m2ts"),
@@ -226,6 +227,7 @@ mod tests {
         let stream = root.join("BDMV/STREAM/00011.m2ts");
         let cover = root.join("cover.jpg");
         let feature = Arc::new(blaze_source::bluray::MainFeature {
+            parts: Vec::new(),
             artwork: Default::default(),
             title: None,
             path: stream.clone(),

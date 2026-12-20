@@ -36,6 +36,8 @@ pub enum VideoInput {
     BluRay {
         path: std::path::PathBuf,
         stream_languages: std::sync::Arc<std::collections::BTreeMap<u16, String>>,
+        /// User selection retained for the matching program of a split feature.
+        selected_audio: Option<usize>,
     },
     /// An in-RAM container. `name` must end in the real extension — it routes
     /// the container handler lookup (byte streams have no URL to sniff) and

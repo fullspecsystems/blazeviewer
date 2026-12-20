@@ -152,7 +152,9 @@ impl AppCore {
     pub fn current_chapter(&self) -> Option<usize> {
         let at = match self.video.as_ref()? {
             ActiveVideoBackend::Native(proxy) => proxy.position()?,
-            ActiveVideoBackend::Session(v) => v.session.position(self.now),
+            ActiveVideoBackend::Session(v) => {
+                v.part.map_or(Duration::ZERO, |p| p.start) + v.session.position(self.now)
+            }
         };
         chapters::at(self.video_chapters(), at)
     }

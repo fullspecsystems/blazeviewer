@@ -320,13 +320,13 @@ impl AppCore {
     pub fn media_session_id(&self) -> u64 {
         self.displayed_video()
             .filter(|v| v.state() != crate::video::VideoSessionState::Ended)
-            .map_or(0, |v| v.session_id().0)
+            .map_or(0, |v| v.controls_id().0)
     }
 
     /// The timeline and track menus stay usable on the last frame. Keep their
     /// session identity separate from system media-key ownership.
     pub fn video_controls_session_id(&self) -> u64 {
-        self.displayed_video().map_or(0, |v| v.session_id().0)
+        self.displayed_video().map_or(0, |v| v.controls_id().0)
     }
 
     /// Whether a **space** press should pause/resume the current video instead of
@@ -424,6 +424,10 @@ impl AppCore {
     /// (the producer parks after EOS for this). Native: `ResumeVideo`, which the shell
     /// resolves as seek-to-0-then-play when the player is parked at the end.
     fn video_replay_current(&mut self) {
+        if let Some(v) = self.session_ref().filter(|v| v.part.is_some()) {
+            self.change_movie_part(v.item, Duration::ZERO, true, false);
+            return;
+        }
         let now = self.now;
         enum Replay {
             Session,
@@ -615,6 +619,28 @@ impl AppCore {
                 }
             }
         }
+        let resume = self.video_resume.get(&item).copied();
+        self.open_session_at(item, resume, true, false);
+    }
+
+    /// Replace only the clip-local decoder and audio session. The deck,
+    /// poster, track catalog and playback controls still belong to one item.
+    fn change_movie_part(&mut self, item: usize, position: Duration, play: bool, held: bool) {
+        if let Some(v) = self.session_mut() {
+            v.session.stop();
+        }
+        self.effects.push(contract::CoreEffect::StopVideoAudio);
+        self.subtitles.hide();
+        self.open_session_at(item, Some(position), play, held);
+    }
+
+    fn open_session_at(
+        &mut self,
+        item: usize,
+        resume_to: Option<Duration>,
+        play: bool,
+        held: bool,
+    ) {
         // Session platforms: Windows (MF), Linux (FFmpeg), and the macOS FFmpeg
         // route above falling through (task #84 §8a).
         #[cfg(any(windows, all(unix, feature = "ffvideo")))]
@@ -639,7 +665,14 @@ impl AppCore {
             // shares the same Arc, so both pipelines read ONE copy of the container.
             let media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>> =
                 std::sync::Arc::new(std::sync::OnceLock::new());
-            if let Some(path) = self.source.media_path(item) {
+            let position = resume_to.unwrap_or_default();
+            let movie = self.source.feature(item);
+            let part =
+                movie.and_then(|m| m.part_at(position).map(|index| (index, &m.parts[index])));
+            let path = part
+                .map(|(_, clip)| clip.path.as_path())
+                .or_else(|| self.source.media_path(item));
+            if let Some(path) = path {
                 let input = crate::video::file_input(self.source.as_ref(), item, path);
                 let _ = media.set(input.clone());
                 std::thread::spawn(move || {
@@ -691,21 +724,24 @@ impl AppCore {
             }
             // A remembered position for this item (task #94.2) → resume there once
             // the session can seek (`poll_video`), held from a stale re-scan clear.
-            let resume_to = self.video_resume.get(&item).copied();
-            self.video = Some(ActiveVideoBackend::Session(
-                crate::video_session::ActiveVideo {
-                    session,
-                    item,
-                    audio_started: false,
-                    media,
-                    scrub_audio_paused: false,
-                    pending_audio_commit: None,
-                    last_seek_intent: None,
-                    scrub_dragging: false,
-                    dbg_seek_land_at: None,
-                    resume_to,
-                },
-            ));
+            let mut active = crate::video_session::ActiveVideo::new(session, item);
+            if let Some(previous) = self.session_ref() {
+                active.controls_id = previous.controls_id;
+                active.disc_audio = previous.disc_audio;
+            }
+            active.media = media;
+            if let Some((index, clip)) = part {
+                let start = clip.start;
+                active.open_part(
+                    crate::video_session::DiscPart { index, start },
+                    position - start,
+                    play,
+                    held,
+                );
+            } else {
+                active.resume_to = resume_to;
+            }
+            self.video = Some(ActiveVideoBackend::Session(active));
             self.anim_hint_shown_for = Some(item); // engaged — retire the hint
                                                    // Honest DoVi UX (macos-video-smoothness §2): warm the container probe
                                                    // (async, never blocks) and warn now if it already landed; otherwise
@@ -715,9 +751,9 @@ impl AppCore {
             self.maybe_warn_dovi(item);
             self.draw();
         }
-        #[cfg(not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))))]
+        #[cfg(not(any(windows, all(unix, feature = "ffvideo"))))]
         {
-            let _ = item;
+            let _ = (item, resume_to, play, held);
             self.show_toast("Video playback is not available yet on this platform");
         }
     }
@@ -913,6 +949,19 @@ impl AppCore {
             self.arm_video_line_flash(); // reveal the controls during a keyboard seek
             return;
         }
+        if let Some(v) = self.session_ref().filter(|v| v.part.is_some()) {
+            let base = v.movie_position(self.now);
+            let target = if back {
+                base.saturating_sub(step)
+            } else {
+                base.saturating_add(step)
+            };
+            self.seek_session_to(target, false);
+            if let Some(pos) = self.video_position() {
+                self.video_position_feedback(pos);
+            }
+            return;
+        }
         let now = self.now;
         let Some(v) = self.session_mut() else {
             return; // no active session backend
@@ -1004,6 +1053,31 @@ impl AppCore {
 
     fn seek_session_held(&mut self, target: Duration, dragging: bool, held: bool) {
         let now = self.now;
+        let Some(active) = self.session_ref() else {
+            return;
+        };
+        let mut target = target;
+        if let Some(part) = active.part {
+            let item = active.item;
+            let Some(movie) = self.source.feature(item) else {
+                return;
+            };
+            target = target.min(movie.duration.saturating_sub(Duration::from_millis(100)));
+            if movie.part_at(target) != Some(part.index) {
+                self.change_movie_part(item, target, active.play_intent(), held);
+                self.update_video_progress();
+                return;
+            }
+            target = target.saturating_sub(part.start);
+            if active.session.state() == crate::video::VideoSessionState::Opening {
+                let play = active.play_intent();
+                if let Some(v) = self.session_mut() {
+                    v.open_part(part, target, play, held);
+                }
+                self.update_video_progress();
+                return;
+            }
+        }
         let Some(v) = self.session_mut() else { return };
         let seek = if dragging {
             v.session.scrub_to(target, now)
@@ -1187,8 +1261,8 @@ impl AppCore {
                     // Remember where we're leaving off (task #94.2) before teardown,
                     // so returning to this item resumes near here (or forgets a
                     // watched-to-the-end clip so it restarts). RAM-only.
-                    if let Some(dur) = s.session.duration {
-                        let pos = s.session.desired_position(now);
+                    if let Some(dur) = self.timeline_duration(s.item, s.session.duration) {
+                        let pos = s.movie_position(now);
                         self.note_video_position(s.item, pos, dur);
                     }
                     s.session.stop();
@@ -1245,6 +1319,16 @@ impl AppCore {
         };
         let mut update = v.session.poll(now);
         let state = v.session.state();
+        if state == crate::video::VideoSessionState::Ended && v.resume_to.is_none() {
+            let next = v
+                .part
+                .and_then(|part| self.source.feature(v.item)?.parts.get(part.index + 1));
+            if let Some(next) = next {
+                let (item, start, held) = (v.item, next.start, v.scrub_dragging);
+                self.change_movie_part(item, start, true, held);
+                return;
+            }
+        }
         let started = v.session.has_started();
         let session_id = v.session.id;
         // PB_TRACE: the Session route's objective smoothness numbers
@@ -1289,7 +1373,10 @@ impl AppCore {
                         resume_pause_audio = !v.scrub_audio_paused;
                         v.scrub_audio_paused = true;
                         v.last_seek_intent = Some(now);
-                        v.scrub_dragging = false;
+                        // A drag can still be held when a new clip opens.
+                        if v.part.is_none() {
+                            v.scrub_dragging = false;
+                        }
                     }
                 }
             }
@@ -1362,7 +1449,11 @@ impl AppCore {
         } else {
             None
         };
-        if let Some(input) = audio_input {
+        let selected = v.disc_audio;
+        if let Some(mut input) = audio_input {
+            if let crate::video::VideoInput::BluRay { selected_audio, .. } = &mut input {
+                *selected_audio = selected;
+            }
             let muted = self.effective_mute();
             self.effects.push(contract::CoreEffect::StartVideoAudio {
                 input,
@@ -1674,7 +1765,7 @@ impl AppCore {
         if matches!(v.session.state(), Failed | Stopped) {
             return None;
         }
-        let pos = v.session.desired_position(self.now);
+        let pos = v.movie_position(self.now);
         let duration = self.timeline_duration(v.item, v.session.duration);
         let pos = duration.map_or(pos, |d| pos.min(d));
         let (total, fraction) = match duration {
@@ -1708,7 +1799,7 @@ impl AppCore {
     pub fn video_session_elapsed_secs(&self) -> f64 {
         match self.session_ref() {
             Some(v) if self.video_session_active() => {
-                let pos = v.session.desired_position(self.now);
+                let pos = v.movie_position(self.now);
                 self.timeline_duration(v.item, v.session.duration)
                     .map_or(pos, |d| pos.min(d))
                     .as_secs_f64()
@@ -1775,7 +1866,7 @@ impl AppCore {
     pub fn video_shows_pause(&self) -> bool {
         use crate::video::VideoSessionState::{Buffering, Playing};
         match self.displayed_video() {
-            Some(ActiveVideoBackend::Session(v)) => v.session.play_intent(),
+            Some(ActiveVideoBackend::Session(v)) => v.play_intent(),
             Some(ActiveVideoBackend::Native(p)) => matches!(p.state(), Playing | Buffering),
             None => false,
         }
@@ -3622,9 +3713,76 @@ mod tests {
     }
 
     #[test]
+    fn split_feature_seeks_and_reports_one_clock_but_audio_seeks_are_local() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionId};
+        use blaze_source::bluray::{FeaturePart, MainFeature};
+        let (mut core, io) = transient_video_bar();
+        let movie = MainFeature {
+            title: None,
+            path: "main.m2ts".into(),
+            artwork: Default::default(),
+            duration: Duration::from_secs(21),
+            chapters: vec![Duration::from_secs(12)],
+            stream_languages: Default::default(),
+            parts: ["logo", "main", "end"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| FeaturePart {
+                    path: format!("{name}.m2ts").into(),
+                    start: Duration::from_secs(10 * index as u64),
+                    has_audio: index == 1,
+                    has_pgs: index == 1,
+                })
+                .collect(),
+        };
+        core.source = Arc::new(blaze_source::FsSource::with_feature(
+            vec![],
+            Some(Arc::new(movie)),
+        ));
+        core.session_mut().unwrap().part = Some(crate::video_session::DiscPart {
+            index: 1,
+            start: Duration::from_secs(10),
+        });
+        core.seek_session_to(Duration::from_secs(12), false);
+        assert_eq!(core.video_session_elapsed_secs(), 12.0);
+        assert_eq!(
+            core.session_ref()
+                .unwrap()
+                .session
+                .desired_position(core.now),
+            Duration::from_secs(2)
+        );
+        for ms in [2000, 2033] {
+            io.events
+                .send(VideoProducerEvent::Frame(blaze_decode::VideoFrame {
+                    session_id: VideoSessionId(1),
+                    seek_generation: SeekGeneration(1),
+                    pts: Duration::from_millis(ms),
+                    width: 2,
+                    height: 2,
+                    format: blaze_decode::PixelFormat::Rgba8,
+                    pixels: vec![0; 16],
+                    color: blaze_decode::video::VideoColorInfo::srgb(),
+                }))
+                .unwrap();
+        }
+        core.poll_video();
+        assert_eq!(core.video_position(), Some(Duration::from_secs(12)));
+        core.now += Duration::from_millis(300);
+        core.poll_video();
+        assert!(core.effects.iter().any(|e|matches!(e,contract::CoreEffect::SeekVideoAudio{position} if *position==Duration::from_secs(2))));
+        core.stop_video();
+        assert!(core
+            .video_resume
+            .get(&0)
+            .is_some_and(|pos| pos.as_secs() == 10));
+    }
+
+    #[test]
     fn disc_progress_uses_the_playlist_across_a_rounding_boundary() {
         let (mut core, _io) = transient_video_bar();
         let movie = blaze_source::bluray::MainFeature {
+            parts: Vec::new(),
             artwork: Default::default(),
             title: None,
             path: "test.m2ts".into(),

@@ -227,6 +227,15 @@ impl AppCore {
             self.show_toast_icon("Couldn't switch audio track", ToastIcon::AudioTrackFailed);
             return;
         }
+        let stream = usize::try_from(self.audio_row_ff_stream(row)).ok();
+        if let Some(v) = self
+            .video
+            .as_mut()
+            .and_then(|v| v.as_session_mut())
+            .filter(|v| v.part.is_some())
+        {
+            v.disc_audio = stream;
+        }
         // The row the shell actually landed on is re-reported separately by
         // `set_active_audio_row`, so read the label back from the catalog rather than
         // trusting the request: a stale pick falls back to the policy inside the decoder,

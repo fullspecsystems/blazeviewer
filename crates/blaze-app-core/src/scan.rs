@@ -650,9 +650,6 @@ pub fn stream_scan(
                         Err(why) => {
                             let reason = match why {
                                 Unavailable::Ambiguous => "No clear main feature on this Blu-ray.",
-                                Unavailable::MultipleClips => {
-                                    "This Blu-ray movie spans several clips."
-                                }
                                 Unavailable::Unsupported => {
                                     "Blaze can't play this Blu-ray as one movie."
                                 }
@@ -691,7 +688,7 @@ pub fn stream_scan(
                 // The virtual title already represents this exact stream.
                 if feature
                     .as_ref()
-                    .is_some_and(|movie| movie.path == entry.path())
+                    .is_some_and(|movie| movie.includes(entry.path()))
                 {
                     continue;
                 }

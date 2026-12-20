@@ -17,8 +17,10 @@ with any pre-release suffix carried only by the tag.
 - Open a Blu-ray folder, its `BDMV` directory or `BDMV/index.bdmv`.
   Blaze shows the disc title or folder name. Press **P** to play the
   main feature or **Space** to browse artwork and extras. Playback needs
-  an unencrypted folder copy with one clear movie on a single complete
-  clip. For a split movie or competing titles, choose **Browse Clips**.
+  an unencrypted folder copy with one clear movie. A movie split across
+  complete clips can play on one timeline, including chapter jumps and
+  seeks across clips. For competing titles or unsupported edits, choose
+  **Browse Clips**.
 - Blu-ray main features keep the disc's cover art on screen until you
   press Play. If the disc has no usable artwork, Blaze uses a movie frame.
 - **Show in Finder** and **Show in File Explorer** select the folder

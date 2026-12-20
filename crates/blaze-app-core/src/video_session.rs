@@ -153,8 +153,20 @@ impl SessionClock {
     }
 }
 
+/// Decoder and audio clocks remain local. Only navigation and presentation
+/// need the offset of this part in a multi-clip movie.
+#[derive(Clone, Copy, Debug)]
+pub struct DiscPart {
+    pub index: usize,
+    pub start: Duration,
+}
+
 /// An in-app video playback: the session plus the item it plays (`AppCore::video`).
 pub struct ActiveVideo {
+    pub part: Option<DiscPart>,
+    /// The controls belong to the logical movie across reader changes.
+    pub controls_id: VideoSessionId,
+    pub disc_audio: Option<usize>,
     pub session: VideoSession,
     pub item: usize,
     /// Whether the shell audio player has been started for this session (set once
@@ -197,10 +209,42 @@ pub struct ActiveVideo {
 }
 
 impl ActiveVideo {
+    pub(crate) fn movie_position(&self, now: Instant) -> Duration {
+        match self.part {
+            Some(part) => {
+                part.start
+                    + self
+                        .resume_to
+                        .unwrap_or_else(|| self.session.desired_position(now))
+            }
+            None => self.session.desired_position(now),
+        }
+    }
+
+    pub(crate) fn play_intent(&self) -> bool {
+        if self.part.is_some() && self.session.state() == VideoSessionState::Opening {
+            self.session.resume_after_seek
+        } else {
+            self.session.play_intent()
+        }
+    }
+
+    // While opening, remember only the latest clip-local request. This
+    // avoids losing the release point if a seek crosses a slow SMB join.
+    pub(crate) fn open_part(&mut self, part: DiscPart, local: Duration, play: bool, held: bool) {
+        self.part = Some(part);
+        self.session.resume_after_seek = play;
+        self.resume_to = (!local.is_zero() || !play || held).then_some(local);
+        self.scrub_dragging = held;
+    }
+
     /// Bundle a session with its item; the media slot starts empty (the starter
     /// fills it — synchronously for a path, from the fetch thread for bytes).
     pub fn new(session: VideoSession, item: usize) -> Self {
         ActiveVideo {
+            part: None,
+            controls_id: session.id,
+            disc_audio: None,
             session,
             item,
             audio_started: false,

@@ -268,7 +268,11 @@ impl FfAudioDecoder {
         let (index, rate, channels, native_mask, time_base, start_time) = {
             let ctx = opened.ctx();
             // The user's pick, but only if it really is an audio stream in *this* container.
-            let chosen = track.filter(|i| {
+            let prior = match input {
+                VideoInput::BluRay { selected_audio, .. } => *selected_audio,
+                _ => None,
+            };
+            let chosen = track.or(prior).filter(|i| {
                 ctx.streams()
                     .find(|s| s.index() == *i)
                     .is_some_and(|s| s.parameters().medium() == ff::media::Type::Audio)
@@ -905,6 +909,27 @@ mod tests {
     // The macOS FFI's switch (`session_audio_set_track`) is exactly "a fresh
     // `open_track(Some(i))` from the same input replaces the old decoder"; these
     // pin the decoder-level half of the switch-as-rebuffer transaction contract.
+
+    #[test]
+    fn split_disc_audio_choice_carries_across_reader_changes() {
+        let input = VideoInput::BluRay {
+            path: fixture("multitrack.mkv"),
+            stream_languages: Default::default(),
+            selected_audio: Some(2),
+        };
+        assert_eq!(
+            FfAudioDecoder::open_capped(&input, 2)
+                .unwrap()
+                .stream_index(),
+            2
+        );
+        assert_eq!(
+            FfAudioDecoder::open_track(&input, 2, Some(1))
+                .unwrap()
+                .stream_index(),
+            1
+        );
+    }
 
     /// Switching the multitrack fixture's default AAC (stream 1, 44.1 kHz stereo)
     /// to the AC-3 commentary (stream 2, 48 kHz 6-ch) rebuilds the format: the

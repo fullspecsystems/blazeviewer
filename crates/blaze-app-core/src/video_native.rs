@@ -251,6 +251,13 @@ impl ActiveVideoBackend {
         }
     }
 
+    pub fn controls_id(&self) -> VideoSessionId {
+        match self {
+            Self::Session(v) => v.controls_id,
+            Self::Native(p) => p.session_id,
+        }
+    }
+
     pub fn session_id(&self) -> VideoSessionId {
         match self {
             Self::Session(v) => v.session.id,
@@ -301,7 +308,7 @@ impl ActiveVideoBackend {
     /// `Native` backend, and a session-only check silently reports nothing.
     pub fn position(&self, now: std::time::Instant) -> Option<std::time::Duration> {
         match self {
-            Self::Session(v) => Some(v.session.desired_position(now)),
+            Self::Session(v) => Some(v.movie_position(now)),
             Self::Native(p) => p.position(),
         }
     }

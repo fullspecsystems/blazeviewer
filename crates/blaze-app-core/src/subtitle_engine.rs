@@ -271,6 +271,17 @@ impl SubtitleEngine {
             .or(self.loaded_for.map(|k| k.1))
     }
 
+    pub(crate) fn showing_pictures(&self) -> bool {
+        #[cfg(feature = "ffprobe")]
+        {
+            self.pictures.is_some()
+        }
+        #[cfg(not(feature = "ffprobe"))]
+        {
+            false
+        }
+    }
+
     /// Drop everything for the current item — navigation, stop, a new session. The next
     /// `ensure_loaded` re-discovers. Cancels an in-flight read (see [`CueLoad::drop`]).
     pub fn clear_item(&mut self) {

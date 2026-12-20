@@ -174,7 +174,10 @@ impl AppCore {
         let waiting = self
             .displayed_video()
             .and_then(ActiveVideoBackend::as_session)
-            .is_some_and(|v| v.session.awaiting_seek_frame());
+            .is_some_and(|v| {
+                v.session.awaiting_seek_frame()
+                    || (v.part.is_some() && (v.resume_to.is_some() || !v.session.has_started()))
+            });
         self.subtitles.set_awaiting_picture(waiting);
         self.subtitles.poll(self.details_gen);
 
@@ -217,6 +220,20 @@ impl AppCore {
         let catalog = exif_cache.get(&item).and_then(|d| d.media.as_ref());
         let audio_lang =
             catalog.and_then(|c| crate::subtitle::selected_audio_language(c, self.audio_active));
+        let part = self
+            .video
+            .as_ref()
+            .and_then(|v| v.as_session())
+            .and_then(|v| v.part)
+            .and_then(|p| source.feature(item)?.parts.get(p.index));
+        if part.is_some_and(|p| !p.has_pgs)
+            && catalog
+                .and_then(|c| subtitles.selection.resolve_display(c, audio_lang))
+                .is_some_and(|t| t.capability == blaze_decode::tracks::TrackCapability::Pgs)
+        {
+            subtitles.hide();
+            return;
+        }
         let media = self
             .video
             .as_ref()
@@ -238,6 +255,12 @@ impl AppCore {
                 .trace(|| "no playhead yet — the shell hasn't reported one".into());
             self.subtitles.hide();
             return;
+        };
+        // Sidecars use the movie clock. Embedded graphics use this clip's PTS.
+        let t = if self.subtitles.showing_pictures() {
+            t.saturating_sub(part.map_or(Duration::ZERO, |p| p.start))
+        } else {
+            t
         };
         let vp = (self.viewport.width as f32, self.viewport.height as f32);
         let video = crate::subtitle::Rect { x, y, w, h };

@@ -167,6 +167,7 @@ pub(crate) fn file_input(source: &dyn ItemSource, item: usize, path: &Path) -> V
         VideoInput::BluRay {
             path: path.to_owned(),
             stream_languages: movie.stream_languages.clone(),
+            selected_audio: None,
         }
     } else {
         VideoInput::Path(path.to_owned())
