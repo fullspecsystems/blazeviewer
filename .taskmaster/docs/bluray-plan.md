@@ -378,9 +378,45 @@ discs over SMB, window at 125% on the HDR monitor. Muted: nothing was listened t
   files 0.44 to 1.4 s and 0.21 s; statting the streams 0.13 to 0.38 s; META/DL
   (artwork and XML, 521 KB) 43 to 94 ms and 5 ms. The Rust probe (`bluray_probe`) took
   0.30 to 0.46 s after idle and 45 ms warm.
-- **Still to check on Windows:** an external SRT and switching back to PGS, drag and
-  drop (needs real OLE input, so not by window messages), and the movie bar drag on a
-  disc.
+- **External SRT** (a synthetic one, a cue every 30 s, put in the disc folder under its
+  full name and deleted afterwards): listed as "SubRip · External", drawn at the right
+  times, and switching to PGS and back works playing and paused. During a seek the SRT
+  caption for the new time shows about a second before the picture lands, so it sits
+  over the old frame meanwhile (minor; hiding captions in `seek_wait` would avoid it).
+- **Movie bar drag on the disc, playing:** audio stays held through a 15-step drag and
+  re-seeks once, at release (to 16:04, chapter 2 ticked). The picture lands about 1.35 s
+  after release over SMB.
+- **Drag and drop** still needs JD's hands (real OLE input).
+
+**2026-12-19 · Ember → Rowan · #197 · Scrub previews over SMB on Windows**
+
+The answer to "how does Media Foundation handle the preview strategy on long movies":
+locally well, over SMB not at all. Same paused sweep (23 steps out and back, 150 ms
+each), counting steps that put a new picture on screen:
+
+| Source | Previews |
+|---|---|
+| Local synthetic 15 min clip, 10 s GOP | 30/46, p50 65 ms |
+| 1080p H.264 MKV over SMB | 0/46; 1/16 at 700 ms steps; 6/6 at 1.5 s |
+| The single-clip disc (M2TS) over SMB | 1/46; 1/16 at 700 ms; 1/12 at 1.5 s |
+
+With `PB_VIDEO_DIAG=1` no preview seek ever reaches a frame. Every SeekTo arrives
+while the previous recreate is still in `backend.seek`, so the loop recreates again
+and never decodes. In the app a seek costs 0.36 to 1.16 s over SMB, including 440 ms
+for one that needed only 8 run-up frames. `seek_cost_probe` on the same MKV
+(software RGB32) measured the reopen at 12 ms, an in-place `SetCurrentPosition` at
+4 to 13 ms, and the run-up at about 13 ms a frame. So most of the fixed cost in the
+app is probably creating the hardware reader (inferred, not split out).
+
+Two options, not implemented. The producer loop is shared with the Mac, so they are
+yours:
+1. Once a preview seek has repositioned, let it reach its first decodable frame and
+   publish that as the preview before honouring a newer target. That gives one
+   preview per seek (2 to 3 a second over SMB) instead of none, and costs nothing
+   locally, where seeks already win.
+2. Reposition the warm reader in place for drag previews (H.264 measured 4 to 13 ms).
+   The recreate exists because repositioning a warm HEVC reader blocked about 1 s, so
+   it would have to be per codec or measured first.
 
 **Suggestion: use the disc's own thumbnail as its poster.** `META/DL/bdmt_*.xml` lists
 `<di:thumbnail>` images, and both test discs carry two, 416×240 and 640×360. One is a
