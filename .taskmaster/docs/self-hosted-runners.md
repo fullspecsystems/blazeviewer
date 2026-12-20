@@ -133,6 +133,14 @@ The vcpkg DLLs are separately provisioned. The DVD check inspects the
 configured codecs even when the FFmpeg version already matches. A passing
 native suite cannot override a failed workspace suite.
 
+**GREMLIN, 2026-12-20.** [Windows x64 job 156308950558](https://github.com/fullspecsystems/blazeviewer/actions/runs/50656319801/job/156308950558)
+on `34b132c2` reported all four registrations missing for `gh-runner` in
+session 0. Both default and native runs failed the same 13 decoder tests.
+The native setup rebuilt the x64 FFmpeg 8.1.3 DLLs with DVD support in
+`C:\vcpkg-pb`. Both Clippy checks passed, as did all 1,414 core tests with
+`ffprobe`. After provisioning, compare the inventory and both decoder suites
+in the actual service job. The desktop account is a separate test.
+
 ## Windows ARM64 runner (task #75)
 
 The Parallels VM runs the workspace tests natively on Windows 11 ARM64.
