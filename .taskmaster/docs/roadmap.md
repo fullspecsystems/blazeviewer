@@ -1,4 +1,4 @@
-# PhotoBlaze — Roadmap
+# Blaze Viewer — Roadmap
 
 > **Status 2026-11-29 (0.5.0 shipped; the rest of this file is the original 2026-06 plan, kept
 > for history).** Phases 0–5 are done. Phase 8 is mostly done: HDR output, animation, full RAW

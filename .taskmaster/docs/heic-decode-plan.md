@@ -105,7 +105,7 @@ plan (now mostly historical) preserved below.
 
 Scrolling HEIC is already fast (instant blurry **previews** + on-land **sharpen**,
 shipped & green). The remaining problem: the **full** HEIC decode (the sharpen)
-takes ~250 ms–1 s per photo, which isn't PhotoBlaze-fast. Root cause is **not**
+takes ~250 ms–1 s per photo, which isn't fast enough for Blaze Viewer. Root cause is **not**
 that HEVC is slow — it's that the **Windows WIC HEVC decoder serializes**
 (measured **~1.7× across 8 threads** on a 32-core box; JPEG gets 4.3×). We have 31
 idle cores and an idle 5090.

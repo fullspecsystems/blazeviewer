@@ -1,4 +1,4 @@
-# PhotoBlaze — Performance Instrumentation, Benchmarking & TDD for a GPU App
+# Blaze Viewer — Performance Instrumentation, Benchmarking & TDD for a GPU App
 
 > Research doc. Scope: bench stack, profiling/tracing, GPU + end-to-end latency
 > measurement, A/B harness design, and how to TDD a wgpu renderer to >80% coverage
@@ -10,7 +10,7 @@
 
 ## 1. Overview
 
-PhotoBlaze needs three measurement layers that must not be conflated:
+Blaze Viewer needs three measurement layers that must not be conflated:
 
 1. **Microbenchmarks** (offline, deterministic) — "is `decode_jpeg` faster after this
    change?" Run on demand and in CI as a *regression gate*. Wall-clock noise is the
@@ -216,7 +216,7 @@ in **`QueryPerformanceCounter` (QPC)** units:
 **`Click-to-Photon`** (mouse) and **`AllInputToPhoton`** metric, plus CPU/GPU/Display
 frame durations, across DX/GL/Vulkan. Since 2.2 it reports in **near real-time (~30 ms
 latency, down from 1 s)**. Two ways to use it: (a) run the PresentMon capture app
-alongside PhotoBlaze and log CSV for offline analysis; (b) **integrate the PresentMon
+alongside Blaze Viewer and log CSV for offline analysis; (b) **integrate the PresentMon
 SDK** — load `PresentMonAPI2Loader.dll`, include `PresentMonAPI.h`, talk to the
 PresentMon **Service** which aggregates ETW frame data + hardware telemetry and exposes
 metrics via the API — to read frame/latency metrics from inside our own harness. Treat

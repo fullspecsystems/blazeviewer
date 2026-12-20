@@ -1,4 +1,4 @@
-# PhotoBlaze — GPU-Accelerated Decode & the VRAM-Resident Pipeline
+# Blaze Viewer — GPU-Accelerated Decode & the VRAM-Resident Pipeline
 
 Research date: 2026-06-26. Target: NVIDIA RTX 5090 (Blackwell, 32 GB GDDR7), Windows 11 primary, 7680×3840 @ 120 Hz, Rust + (likely) wgpu. Future macOS/Apple-Silicon port desired.
 
@@ -8,13 +8,13 @@ Scope: how to decode still images on the GPU, keep the decoded pixels resident i
 
 ## 1. Overview & the core architectural thesis
 
-The headline insight that should drive PhotoBlaze's architecture:
+The headline insight that should drive Blaze Viewer's architecture:
 
 **If you decode on the GPU, the decoded pixels are *already in VRAM*. There is no CPU→VRAM upload at all — you only need an in-VRAM "interop" step to let the renderer (wgpu/Vulkan/D3D12) sample the buffer the decoder wrote.** This eliminates the single most expensive step in a CPU-decode pipeline (the per-image PCIe upload of a fat RGBA frame) and is the entire reason to pursue GPU decode for a speed-obsessed viewer.
 
 For perspective on what CPU decode costs you: a wgpu video-playback study measured `write_texture()` uploads at ~995 MB/s for 4K30 and ~1,990 MB/s for 4K60 RGBA — fine over PCIe but pure overhead that GPU decode removes entirely [23]. A single 7680×3840 RGBA8 frame is ~118 MB (see §6); uploading that from CPU every time you flip photos is the thing to avoid.
 
-The flip side and the **single biggest risk for this project**: getting a GPU-decoded buffer into a *wgpu* texture without a CPU round-trip is not supported by any stable wgpu API today (§4). That constraint, more than anything else, shapes whether PhotoBlaze can use wgpu as-is or must drop to raw Vulkan (`ash`) / D3D12 (`windows-rs`) for the decode-target textures.
+The flip side and the **single biggest risk for this project**: getting a GPU-decoded buffer into a *wgpu* texture without a CPU round-trip is not supported by any stable wgpu API today (§4). That constraint, more than anything else, shapes whether Blaze Viewer can use wgpu as-is or must drop to raw Vulkan (`ash`) / D3D12 (`windows-rs`) for the decode-target textures.
 
 At 120 Hz you have 8.3 ms per refresh. If a photo is pre-decoded and resident, *displaying* it is just a fullscreen textured quad — sub-millisecond. So the real engineering problem is **prefetch throughput and keeping the working set resident**, not per-frame draw cost. 32 GB of VRAM is generous (§6) — the binding constraints are decode throughput and the decode→texture interop, not capacity.
 
@@ -24,7 +24,7 @@ At 120 Hz you have 8.3 ms per refresh. If a photo is pre-decoded and resident, *
 
 ### 2.1 nvJPEG
 
-nvJPEG is NVIDIA's CUDA library for GPU JPEG decode/encode, with single and batched decode paths [1][4]. Key facts for PhotoBlaze:
+nvJPEG is NVIDIA's CUDA library for GPU JPEG decode/encode, with single and batched decode paths [1][4]. Key facts for Blaze Viewer:
 
 - **Backends.** Three modes: `NVJPEG_BACKEND_HARDWARE` (dedicated NVJPG decode engine), `NVJPEG_BACKEND_GPU_HYBRID` / `NVJPEG_BACKEND_DEFAULT` (CUDA-SM-based decode), and CPU fallback [3]. The hardware engine is **independent of the CUDA SMs**, so HW decode and shader work can run concurrently [3].
 - **CRITICAL caveat for the RTX 5090.** The dedicated 5-core hardware JPEG engine and the documented `NVJPEG_BACKEND_HARDWARE` path are a **datacenter/pro feature (A100, A30, H100)** — the "Leveraging the Hardware JPEG Decoder" guidance is A100-specific and consumer GeForce cards historically fall back ("Hardware Decoder not supported") to the GPU-hybrid path [3]. NVIDIA does not advertise an exposed NVJPG hardware-decode block on consumer Blackwell, and the consumer Blackwell whitepaper similarly omits the dedicated decompression block that the datacenter parts have [31]. **Action item: do not assume `BACKEND_HARDWARE` works on the 5090 — query at runtime and benchmark GPU-hybrid; treat HW JPEG as "verify, don't assume."** (Open Question #1.)
@@ -39,14 +39,14 @@ Separate library for JPEG 2000 (digital pathology, satellite, some pro/cinema/DI
 - **Throughput:** 232 images/sec for 1920×1080 8-bit at batch size 20 on an RTX A6000; batching ~3× over single-image; >8× single-image latency vs a 16-thread CPU; ~24× with GPU+batching combined [9].
 - **Tiling:** multi-stream tile decode (10 CUDA streams) cut total decode time ~75% vs single-stream on a GV100 [9].
 - **Formats:** 8-bit and 12-bit, lossless (5-3 DWT) and lossy (9-7 DWT); 4:4:4 plus 4:2:0/4:2:2 (interleaved output of subsampled streams requires enabling RGB output) [9][10]. Pascal+ GPUs [10].
-- **Relevance:** JPEG 2000 is rare in consumer photo libraries — low priority unless PhotoBlaze targets pathology/GIS/cinema DCP users.
+- **Relevance:** JPEG 2000 is rare in consumer photo libraries — low priority unless Blaze Viewer targets pathology/GIS/cinema DCP users.
 
 ### 2.3 nvImageCodec — the library you actually want to build on
 
 `nvImageCodec` is NVIDIA's newer **unified, Apache-2.0** decode framework that wraps nvJPEG, nvJPEG2000 (incl. High-Throughput JPEG2000), and nvTIFF behind one interface, with CPU fallbacks via libjpeg-turbo/libtiff/OpenCV [6][7][8]. Why it's the right foundation:
 
 - **Formats:** JPEG, JPEG2000, TIFF, BMP, PNG, PNM, WebP [6]. (Note: **no AVIF/HEIF** — those go through NVDEC, §3.)
-- **Backends** selectable per-call: GPU hardware engine, GPU/CUDA hybrid, or CPU, with **codec prioritization + automatic fallback** [6] — exactly the "use HW if present, else GPU, else CPU" policy PhotoBlaze needs given the 5090 HW-JPEG uncertainty.
+- **Backends** selectable per-call: GPU hardware engine, GPU/CUDA hybrid, or CPU, with **codec prioritization + automatic fallback** [6] — exactly the "use HW if present, else GPU, else CPU" policy Blaze Viewer needs given the 5090 HW-JPEG uncertainty.
 - **Zero-copy device interfaces** to CuPy/PyTorch/CV-CUDA, i.e. it decodes **directly into CUDA device memory** you control [6] — the prerequisite for VRAM-resident, no-round-trip operation.
 - **Batched, variable-shape, heterogeneous** decode in one call [6] — ideal for prefetch bursts.
 - License Apache-2.0 [6].
@@ -100,7 +100,7 @@ CUDA's **external resource interop** is the standard, supported way to share a t
 - **Memory:** `cudaImportExternalMemory` / `cuImportExternalMemory` with handle types incl. `OpaqueWin32` (Vulkan/D3D shared handle), `D3D12Heap`, `D3D12Resource`, and `OpaqueFd` (Linux) [24]. CUDA then maps a device pointer / mipmapped array *aliasing the graphics resource's memory*.
 - **Sync:** `cudaImportExternalSemaphore` with a D3D12 fence, Vulkan timeline/binary semaphore, or `OpaqueWin32` handle — so the decode (CUDA) and the draw (graphics queue) synchronize on the GPU with **no CPU stall** [24][25].
 
-Canonical zero-copy flow for PhotoBlaze on Windows:
+Canonical zero-copy flow for Blaze Viewer on Windows:
 
 1. Graphics API allocates an **exportable** texture (D3D12 committed resource with shared flag, or Vulkan `VkImage`/`VkDeviceMemory` with external-memory handle).
 2. Export an OS handle; `cudaImportExternalMemory` it into CUDA.
@@ -121,7 +121,7 @@ This is proven technology (NVIDIA's CUDA samples ship Vulkan and D3D12 interop d
   - **Metal:** `metal::Queue::add_wait_event`/`add_signal_event` (`MTLSharedEvent`) for foreign-API GPU sync.
 - **There is NO wgpu equivalent of Dawn's `SharedTextureMemory`** (which cleanly imports DXGI shared handles, D3D11/D3D12 textures, IOSurface, AHardwareBuffer as sampleable WebGPU textures) [last search][26]. **Dawn — the C++ WebGPU implementation — has the zero-copy import API that wgpu lacks** [26].
 
-### 4.3 What this means for PhotoBlaze — the decision
+### 4.3 What this means for Blaze Viewer — the decision
 
 | Path | Zero-copy GPU decode? | Effort / risk |
 |---|---|---|
@@ -154,7 +154,7 @@ The classic path (UPLOAD heap → `CopyTextureRegion` on the dedicated copy/DMA 
 
 ### 5.3 DirectStorage + GPU decompression — useful, but NOT a JPEG/HEIF decoder
 
-Important scoping correction: **DirectStorage's GPU decompression decodes the GDeflate format, not JPEG/HEIF/AVIF** [27][28][29]. GDeflate is a DEFLATE-derivative reorganized for 32-way GPU parallelism, decompressed on the compute queue; a request is GPU-decompressed only when its destination is a D3D12 resource [27][28]. So DirectStorage helps PhotoBlaze in two specific ways, not as a photo codec:
+Important scoping correction: **DirectStorage's GPU decompression decodes the GDeflate format, not JPEG/HEIF/AVIF** [27][28][29]. GDeflate is a DEFLATE-derivative reorganized for 32-way GPU parallelism, decompressed on the compute queue; a request is GPU-decompressed only when its destination is a D3D12 resource [27][28]. So DirectStorage helps Blaze Viewer in two specific ways, not as a photo codec:
 
 1. **Fast NVMe→VRAM file I/O** (even with `DSTORAGE_COMPRESSION_FORMAT_NONE`) — bypasses slow Win32 file I/O to stream raw image bytes near drive speed; useful for the prefetcher reading thousands of files.
 2. **A transcoded BCn cache:** pre-transcode the library to BC7 (§6), **GDeflate-compress those BC7 textures**, and stream them NVMe→VRAM with GPU decompression — very fast cold loads of a curated/processed library. (Not applicable to arbitrary first-time JPEG/HEIC viewing.)

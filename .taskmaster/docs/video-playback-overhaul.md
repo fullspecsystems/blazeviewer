@@ -71,7 +71,7 @@ also leave a durable fallback for codecs Apple cannot decode and must not regres
 
 ## 2. Current architecture and verified evidence
 
-PhotoBlaze has two product-level video backends:
+Blaze Viewer has two product-level video backends:
 
 | Backend | Current use | Media authority | Current status |
 |---|---|---|---|
@@ -332,7 +332,7 @@ Run separate controls:
    Both controls were generated 2026-07-13 as `~/Downloads/pb-remux-control-{video-only,video-ac3}.mp4`.
 
 The remux isolates whether Apple can play the encoded video stream smoothly. It does **not** prove
-that PhotoBlaze can construct correct `CMSampleBuffer`s or preserve Dolby Vision metadata; that is
+that Blaze Viewer can construct correct `CMSampleBuffer`s or preserve Dolby Vision metadata; that is
 the next spike.
 
 ### 0B. Instrumentation that does not perturb the hot path
@@ -817,7 +817,7 @@ Use the AVPlayer remux control as the system baseline where applicable. Phase 3 
 - `crates/pb-decode/src/ffmpeg/{io,probe,packet_source,video_producer,audio_decoder,convert,hw}.rs`
 - `crates/pb-render/src/{gpu,upload,yuv}.rs`
 - `crates/pb-mac-ffi/src/lib.rs`
-- `mac/Sources/PhotoBlazeMac/{CoreModel,NativeVideoPlayer,SessionAudioPlayer,MetalCanvas}.swift`
+- `mac/Sources/BlazeViewerMac/{CoreModel,NativeVideoPlayer,SessionAudioPlayer,MetalCanvas}.swift`
 - New macOS files should isolate the presenter facade, sample-buffer presenter, and owned audio
   decoder wrapper rather than growing `CoreModel.swift` further.
 

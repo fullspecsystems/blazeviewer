@@ -1,4 +1,4 @@
-# macOS port — plan & handoff (the "PhotoBlaze on the Mac" track)
+# macOS port — plan & handoff (the "Blaze Viewer on the Mac" track)
 
 _Written 2026-06-29. Authoritative plan for the macOS (Apple Silicon) port.
 Grounded in a read of the actual tree on this date — cfg-guard counts, the
@@ -155,24 +155,15 @@ already exist (one binary, A/B-able). Mac slots in behind them.
   needs a Mac source — `NSApp.effectiveAppearance` (or the `dark-light` crate);
   and the Segoe UI references → **SF Pro / system font**. Small but visible.
 - **Exit criteria:** app feels native — system menu bar, ⌘-shortcuts, double-click
-  a HEIC in Finder opens PhotoBlaze, dark/light tracks System Settings.
+  a HEIC in Finder opens Blaze Viewer, dark/light tracks System Settings.
 
 ## M3 — Packaging: `.app` → codesign → notarize → staple → DMG
-- ✅ **`.app` assembly — DONE (2026-06-29, task #1).** Hand-rolled (tool-agnostic, so
-  any notarization workflow consumes it): `packaging/macos/Info.plist` (id
-  `com.jdlien.PhotoBlaze`, min OS 11.0, version from Cargo) + `scripts/bundle-macos.sh`
-  → `target/<profile>/bundle/PhotoBlaze.app`. **Verified via Accessibility:** launches
-  **frontmost** through LaunchServices (fixes the bare-binary activation cosmetic); the
-  menu bar reads *PhotoBlaze · File · Edit · View · Image · Help* with the app menu
-  holding About / Settings / Quit and ⌘-accelerators rendering (Copy = ⌘C); clicking
-  *Quit PhotoBlaze* dispatched through our `Action::Quit`. Placeholder `.icns` from the
-  1024 master (real squircle = task #7).
-- **Remaining:** **Developer ID** codesign, submit for **notarization**, **staple** the
-  ticket, wrap in a **DMG** (task #11). JD has this muscle memory already (step zero).
-- Decide the universal-vs-arm64 question (arm64-only is fine for a v1 beta; add
-  x86_64 / universal2 only if a beta tester needs Intel).
-- **Exit criteria:** a notarized DMG runs on a *clean* Mac (no dev tools, fresh
-  user) with **zero Gatekeeper warnings**, and the release workflow builds it.
+The original prototype verified launch, menu commands and Quit via
+Accessibility. For current builds, `scripts/build-swift-host.sh` uses
+`packaging/macos/Info-swift-host.plist` and produces
+`target/swift-host/<profile>/Blaze Viewer.app`. The bundle identifier is
+`ca.fullspec.BlazeViewer`. See the [release checklist](release-checklist.md)
+for Apple silicon packaging, signing and the notarized DMG.
 
 ## M4 — Wide-gamut (P3) + HDR/EDR on macOS  (tasks #3, #4)
 **Premise correction (verified 2026-06-29 in `pb-render/src/gpu.rs`):** there is
@@ -242,7 +233,7 @@ adds the HDR headroom on XDR/mini-LED.
 ## Sequencing & the one rule
 **M0 → M1 → M2 → M3 ships the SDR beta. M4 is a clean follow-up.** Do **not** let
 EDR gate the first Mac build — the renderer already degrades to SDR and compiles,
-so a runnable Mac PhotoBlaze is much closer than the HDR work suggests. Ship SDR,
+so a runnable Mac Blaze Viewer is much closer than the HDR work suggests. Ship SDR,
 get it in front of a Mac user (this is also the *visibility* step), add EDR second.
 
 ## Open questions for the owner

@@ -10,7 +10,7 @@ but for the HUD layer._
 
 ## The one critical thing to understand first
 
-PhotoBlaze has **two completely separate UI systems**. Do not conflate them:
+Blaze Viewer has **two completely separate UI systems**. Do not conflate them:
 
 1. **egui (`crates/pb-ui`)** — the **dialog chrome** (Settings, About, Confirm / Message /
    Password / Loading / Scanning dialogs) in a *second winit window* (`pb-app/src/dialog.rs`).

@@ -1,8 +1,8 @@
-# PhotoBlaze Research: SVG, Camera RAW, and Color Management
+# Blaze Viewer Research: SVG, Camera RAW, and Color Management
 
 Research date: 2026-06-26. Sources are 2024–2026 unless noted. Target platform:
 Windows 11 (primary), RTX 5090, 7680×3840 @120 Hz display; future macOS (Apple
-M-series) port. PhotoBlaze renders to a wgpu device and is obsessed with speed.
+M-series) port. Blaze Viewer renders to a wgpu device and is obsessed with speed.
 
 ---
 
@@ -60,7 +60,7 @@ Three subsystems are covered here, with very different maturity and risk profile
   ([vello GitHub](https://github.com/linebender/vello),
   [vello_svg](https://github.com/linebender/vello_svg)) Apache-2.0/MIT.
 - **Device sharing: yes** — Vello is constructed against an existing
-  `wgpu::Device`/`Queue`, so it can share PhotoBlaze's wgpu device rather than
+  `wgpu::Device`/`Queue`, so it can share Blaze Viewer's wgpu device rather than
   spinning up its own. This is the strongest argument in its favor for us.
 - Maturity (verified, this is the key caveat): the main `vello` crate is **explicitly
   "alpha"**; the README still lists blur/filter effects, conflation artifacts, GPU
@@ -183,7 +183,7 @@ extraction, and clearly *not* something to do on every thumbnail.
 The fast modern answer is **GPU demosaic**. Real-world Rust proof point: **RapidRAW**
 (Rust + Tauri) decodes with **`rawler`** then runs the *entire* pipeline incl. a
 **Menon demosaic in WGSL on wgpu**, hitting **120 fps** on large files. This is
-directly portable to PhotoBlaze's wgpu device.
+directly portable to Blaze Viewer's wgpu device.
 ([RapidRAW](https://github.com/CyberTimon/RapidRAW),
 [RapidRAW wgpu renderer blog](https://www.getrapidraw.com/blog/wgpu-renderer))
 
@@ -335,7 +335,7 @@ later milestone gated on wgpu surface maturity.
 
 **Net:** All three subsystems can be built primarily on **pure-Rust, permissively
 licensed, zero-build-friction crates** (resvg, kamadak-exif/rawler, moxcms) that share
-PhotoBlaze's wgpu device for the display/transform step. SVG is shippable and complete
+Blaze Viewer's wgpu device for the display/transform step. SVG is shippable and complete
 today; RAW browsing is a small, high-value addition; color management's fast path is a
 cheap GPU shader and not a bottleneck at our speeds.
 
@@ -343,7 +343,7 @@ cheap GPU shader and not a bottleneck at our speeds.
 
 ## 6. Open Questions
 
-1. **rawler LGPL-2.1**: acceptable for PhotoBlaze's distribution/licensing model? If
+1. **rawler LGPL-2.1**: acceptable for Blaze Viewer's distribution/licensing model? If
    not, how far does a custom `kamadak-exif` IFD walker get us on format coverage
    before we need rawler/LibRaw? (Decide license policy early.)
 2. **Embedded preview coverage**: which target cameras lack a *full-size* embedded

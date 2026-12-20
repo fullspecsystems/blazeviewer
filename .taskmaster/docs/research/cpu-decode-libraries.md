@@ -1,6 +1,6 @@
 # CPU Image-Decode Library Landscape in Rust (2025–2026)
 
-Research for **PhotoBlaze**, a from-scratch Rust photo viewer optimized for render/display
+Research for **Blaze Viewer**, a from-scratch Rust photo viewer optimized for render/display
 speed. Images are decoded ahead-of-time by a multithreaded pool and kept resident for instant
 flicking. **Windows 11 is the primary target; an Apple-Silicon (macOS) port is desired later.**
 
@@ -33,7 +33,7 @@ Three findings shape the whole design:
 
 3. **Single-image decode is essentially single-threaded for every still format.** Inflate, PNG
    defiltering, JPEG entropy decode, and single-tile AVIF/HEIC are serial. Threading pays off
-   **across images**, not within one — so PhotoBlaze's prefetch pool, not per-decode
+   **across images**, not within one — so Blaze Viewer's prefetch pool, not per-decode
    parallelism, is where concurrency lives.
 
 ---
@@ -83,7 +83,7 @@ hot path.**
   scaling factors are limited to multiples of 1/8."* Workflow: `read_header()` →
   `DecompressHeader`; `header.scaled(factor)` returns a header with the **downscaled
   (width,height)**; allocate an `Image<&mut [u8]>` at that size; `decompress()`. This decodes
-  *only enough pixels*, saving both time and memory — exactly PhotoBlaze's strategy. Lossy JPEG
+  *only enough pixels*, saving both time and memory — exactly Blaze Viewer's strategy. Lossy JPEG
   only.
 - No single-image multithreading.
 - **Windows friction: HIGH if building from source** (`TURBOJPEG_SOURCE=vendor` needs CMake +
@@ -326,7 +326,7 @@ embedded preview today: JPEG (EXIF/IFD1 + MPF), HEIC (`thmb`).** JXL is experime
 The old "`image` uses the slow `jpeg-decoder`" criticism is **outdated**: `image` 0.25.x decodes
 JPEG via **`zune-jpeg`** (within ~10 ms of libjpeg-turbo). `jpeg-decoder` is now only pulled
 transitively (e.g. by `tiff` for JPEG-in-TIFF). Real costs of the umbrella that matter to
-PhotoBlaze:
+Blaze Viewer:
 
 1. **No scaled-decode fast path.** `image` decodes to full resolution then you `resize()`. It
    exposes **no DCT 1/2·1/4·1/8 decode** and no WebP `use_scaling` — the single biggest win for
@@ -377,7 +377,7 @@ pub trait Decoder {
 
 Rayon is data-parallel work-stealing on a **single global pool with no priorities** (spawns are
 only relative-FIFO; priorities require separate pools), and work-stealing reorders execution —
-both poor fits for "decode current image first, then neighbors". For PhotoBlaze prefer a
+both poor fits for "decode current image first, then neighbors". For Blaze Viewer prefer a
 **dedicated bounded worker pool fed by a priority queue** (`BinaryHeap` behind `Mutex`+`Condvar`,
 or crossbeam channels), with:
 

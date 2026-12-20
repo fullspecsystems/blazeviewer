@@ -1,11 +1,11 @@
-# Prompt: finish Media Foundation track enumeration (PhotoBlaze task 98.5)
+# Prompt: finish Media Foundation track enumeration (Blaze Viewer task 98.5)
 
 > Hand this whole file to a Claude Code agent on the Windows box. It is written to be
 > self-contained.
 
 ---
 
-Implement **Media Foundation audio/subtitle track enumeration** for PhotoBlaze — subtask
+Implement **Media Foundation audio/subtitle track enumeration** for Blaze Viewer — subtask
 **98.5** of task **#98** (video Details: real audio + subtitle track listings).
 
 ## Get the branch

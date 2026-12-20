@@ -12,7 +12,7 @@ owner's ask to see it rendering before building selection._
 > top-left renderer layer** (`Renderer::set_tree` — the info panel's
 > bottom-right `overlay_margin` inset, mirrored, per the owner: concentric,
 > pinned to the corner); derivation lives in `pb-app-core/src/folder_tree.rs`
-> and is **anchored at the root PhotoBlaze opened** (owner: never walk above
+> and is **anchored at the root Blaze Viewer opened** (owner: never walk above
 > it): root heading → the ancestor chain down to the current folder ("you are
 > here"; chains deeper than 4 collapse their middle into a dim "…" marker
 > row) → the current folder's siblings (current highlighted) → its children
@@ -189,7 +189,7 @@ design that ⌘-chords make unnecessary for now.
 - **Go commands, first-class actions** (work with the tree open or closed):
   *Open parent folder* (macOS ⌘↑ via a menu key-equivalent — Finder's
   Enclosing Folder chord; Windows Alt+↑ via the keymap) and *previous / next
-  sibling folder* (⌘← / ⌘→; Windows Alt+← / Alt+→ — PhotoBlaze has no
+  sibling folder* (⌘← / ⌘→; Windows Alt+← / Alt+→ — Blaze Viewer has no
   back/forward history, so the Explorer chords are free). Stop at the ends.
   Menu placement: a small "Go" group.
 - **Archives navigate too — no dimmed second-class rows** (owner: make it

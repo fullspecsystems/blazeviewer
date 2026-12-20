@@ -49,7 +49,7 @@ different selection mechanisms.
 macOS needs **no** wgpu subtitle path: SwiftUI composites `.overlay`s over the whole
 `NSView`, so one overlay sits above *both* video paths. This is not a new mechanism —
 `InfoLineView`, `PlayHintView`, and `ToastView` already live exactly there
-(`PhotoBlazeMacApp.swift`). The wgpu overlay is drawn after the video scene, before
+(`BlazeViewerMacApp.swift`). The wgpu overlay is drawn after the video scene, before
 controls/toasts.
 
 Both presenters consume the **same shell-neutral RGBA8 bitmap + placement rect**. Cleared on

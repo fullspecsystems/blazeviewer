@@ -1,6 +1,6 @@
 # Windowing, GPU API & Low-Latency Presentation
 
-Research for **PhotoBlaze** — a Rust photo viewer obsessed with keypress -> photon latency.
+Research for **Blaze Viewer** — a Rust photo viewer obsessed with keypress -> photon latency.
 Target: Windows 11 (primary), future macOS (Apple M-series). Display: 7680x3840 @ 120Hz. GPU: RTX 5090.
 
 Research date: 2026-06-26. Versions referenced are current as of mid-2026 (winit 0.30.x, wgpu v29.0.1).
@@ -9,7 +9,7 @@ Research date: 2026-06-26. Versions referenced are current as of mid-2026 (winit
 
 ## Overview
 
-PhotoBlaze's hot path is: a key is held (or tapped) -> advance to the newest decoded-and-uploaded photo -> present it within one display refresh (8.33 ms at 120 Hz). The architecture we want is an **own auto-repeat tied to the render loop**: we ignore the OS key-repeat stream entirely, track raw key-down/key-up state, and on each vblank advance to the newest "ready" frame, capped to the monitor refresh.
+Blaze Viewer's hot path is: a key is held (or tapped) -> advance to the newest decoded-and-uploaded photo -> present it within one display refresh (8.33 ms at 120 Hz). The architecture we want is an **own auto-repeat tied to the render loop**: we ignore the OS key-repeat stream entirely, track raw key-down/key-up state, and on each vblank advance to the newest "ready" frame, capped to the monitor refresh.
 
 This shapes every choice below:
 
@@ -32,7 +32,7 @@ The biggest single technical risk is not presentation latency (well-trodden) but
 
 `WindowEvent::KeyboardInput` delivers a `KeyEvent` with ([KeyEvent docs](https://docs.rs/winit/latest/winit/event/struct.KeyEvent.html)):
 
-| Field | Meaning | Use for PhotoBlaze |
+| Field | Meaning | Use for Blaze Viewer |
 |---|---|---|
 | `physical_key` (`PhysicalKey`/`KeyCode`) | Layout-independent physical position | **Primary** — bind arrow/PageUp/Down/Home/End by physical position |
 | `logical_key` (`Key`) | Layout/modifier-aware value | Shortcuts that should respect layout |
@@ -73,7 +73,7 @@ Impact on us: if a key-up is dropped, our held-set keeps the key "held" and we a
 
 ### Alternatives to winit
 
-| Option | Pros | Cons for PhotoBlaze |
+| Option | Pros | Cons for Blaze Viewer |
 |---|---|---|
 | **winit 0.30** | Rust-native default; integrates with wgpu via `raw-window-handle`; cross-platform incl. macOS; gives `repeat` flag and raw `DeviceEvent` | Windows backend WM-message key-up gaps (#4233); monitor API churn on master |
 | **SDL3** (`sdl3-rs` 0.18, wraps SDL 3.2.x) | Very mature input incl. raw scancodes and robust repeat handling; battle-tested cross-platform; also ships its own GPU API | Pulls in a C dependency; its GPU abstraction competes with wgpu; less idiomatic with the Rust GPU ecosystem ([sdl3-rs](https://github.com/vhspace/sdl3-rs), [docs.rs/sdl3](https://docs.rs/sdl3/latest/sdl3/)) |
@@ -166,7 +166,7 @@ So raw ash on Windows would inherit exactly the latency limitations wgpu is tryi
 | `AutoVsync` | First of {FifoRelaxed, Fifo} | No | everywhere (fallback) | — |
 | `AutoNoVsync` | First of {Immediate, Mailbox, Fifo} | maybe | everywhere (fallback) | — |
 
-For PhotoBlaze (mostly a static image until a keypress):
+For Blaze Viewer (mostly a static image until a keypress):
 
 - **`Mailbox` is the sweet spot for tear-free lowest latency.** It is supported on **DX12/Win10+ and NVIDIA-on-Vulkan** — our RTX 5090 qualifies on both backends. We render the newest-ready photo and it goes up at the next vblank with no extra queued-frame latency, no tearing. Only the latest submission survives, so a fast key-scrub never shows a stale queued frame.
 - **`Immediate` (vsync-off / allow-tearing)** is the absolute-minimum-latency option if a tear is acceptable. On a 120 Hz panel a tear line is short-lived (8.33 ms frames) and barely visible on a static photo; worth offering as a user toggle for "fastest."

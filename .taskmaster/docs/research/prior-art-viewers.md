@@ -1,7 +1,7 @@
-# Prior Art: Fast Photo Viewers — Techniques to Steal for PhotoBlaze
+# Prior Art: Fast Photo Viewers — Techniques to Steal for Blaze Viewer
 
 Research date: 2026-06-26. Scope: how the fastest existing image viewers/tools achieve speed,
-and which techniques PhotoBlaze (Rust, Windows-primary, GPU-resident, decode-ahead) should adopt.
+and which techniques Blaze Viewer (Rust, Windows-primary, GPU-resident, decode-ahead) should adopt.
 Citations are inline. Where a viewer is open source, claims marked **(code-verified)** come from
 reading the actual source.
 
@@ -31,7 +31,7 @@ The concrete mechanisms cluster into six families:
    persistent on-disk thumbnail/preview database (SQLite or freedesktop PNGs) so re-browsing is instant.
 6. **GPU-resident rendering (the frontier)** — decode once, upload once to a GPU texture, do all
    scale/zoom/pan/color as shader passes. Almost no general-purpose still viewer does this today
-   (mpv/libplacebo and imv are the exceptions). **This is PhotoBlaze's main opportunity to beat
+   (mpv/libplacebo and imv are the exceptions). **This is Blaze Viewer's main opportunity to beat
    everything else.**
 
 A striking finding across the survey: **the famously "fast" Windows viewers (JPEGView, IrfanView,
@@ -318,7 +318,7 @@ texture.** (https://github.com/occivink/mpv-image-viewer)
 **Most valuable lesson:** *Decode once → upload once to a GPU texture → do all scale/zoom/pan/color as
 shader passes, and persist the compiled-shader cache.* Strongly consider **binding libplacebo** rather
 than writing the scaler/tone-map/dither stack yourself — it's multi-backend (Vulkan/GL/D3D11), exactly
-PhotoBlaze's Windows-now/macOS-later target.
+Blaze Viewer's Windows-now/macOS-later target.
 
 ### imv (Wayland/X11, open source, `eXeC64/imv` mirror) — minimal GPU viewer
 
@@ -363,7 +363,7 @@ viewer should beat.
 
 ## Cross-cutting techniques table
 
-| Technique | Who uses it | Why it helps | Applicability to PhotoBlaze |
+| Technique | Who uses it | Why it helps | Applicability to Blaze Viewer |
 |---|---|---|---|
 | **Embedded/EXIF/RAW preview as first paint** | Photo Mechanic, Lightroom, macOS ImageIO, XnView, IrfanView, FastStone, nomacs | ~26 ms vs ~800 ms full decode (~30×); makes RAW culling instant | **Adopt as the default fast path.** Parse EXIF APP1 thumb, RAW embedded JPEG, CR3 HEVC, HEIF; decode the small image first, refine later |
 | **Asymmetric browse-vs-view pipelines** | XnView, Photo Mechanic, Lightroom, nomacs | Browse never pays full-decode cost; view path only on explicit open/zoom | **Adopt.** Two code paths sharing a cache; fix XnView's limitation (use embedded for browse *and* full-res for view) |
@@ -377,14 +377,14 @@ viewer should beat.
 | **Request coalescing / dedup** | macOS Quick Look, qimgv (`QHash` in-flight), nomacs | Concurrent requests for the same image collapse to one decode | **Adopt** in the loader (in-flight map keyed by path+target size) |
 | **Queue preemption (viewed image jumps the line)** | qimgv (`tryTake` stale preloads, priority 1) | Fast scrubbing never stalls behind stale speculative work | **Adopt** — highest felt-speed-per-line mechanism found |
 | **Instant placeholder → sharpen when settled** | qimgv (transform→OpenCV swap), Lightroom (minimal→standard→1:1), Photo Mechanic (embedded→RAW render) | Eye sees *something* immediately; HQ cost paid only when motion stops | **Adopt.** Show embedded preview/low mip instantly; swap HQ render when nav settles or user zooms |
-| **GPU-resident texture; scale/zoom/pan as shaders** | mpv/libplacebo, imv | Decode/upload once; redraws are ~free; zoom/pan are GPU transforms | **Core architecture for PhotoBlaze (wgpu).** Nobody in the Windows-viewer space does this |
+| **GPU-resident texture; scale/zoom/pan as shaders** | mpv/libplacebo, imv | Decode/upload once; redraws are ~free; zoom/pan are GPU transforms | **Core architecture for Blaze Viewer (wgpu).** Nobody in the Windows-viewer space does this |
 | **High-quality GPU scalers (Lanczos / EWA-Jinc), linear-light, anti-ring** | mpv/libplacebo | Downscale/upscale quality matches CPU Lanczos, at GPU speed | **Adopt** — port or bind libplacebo's scaler set; do HQ downscale in a compute/fragment pass |
 | **Persisted compiled-shader / pipeline cache** | mpv/libplacebo (`cache.h`) | Avoids shader recompile stalls on subsequent runs | **Adopt** — cache wgpu pipelines / SPIR-V to disk |
 | **Decode-to-fit (DCT-scaled / half-size RAW)** | XnView (RAW half-size), (Lightroom pyramid levels) | Decode only the resolution the view needs | **Adopt for non-embedded path.** Use libjpeg-turbo `scale_num/scale_denom`; note JPEGView/IrfanView/FastStone do *not* do this for JPEG — an easy win |
 | **Resample parallelized across cores (strip-parallel SIMD)** | JPEGView (`CProcessingThreadPool`, up to 4 cores, AVX2) | CPU resample scales with cores | **Adopt for CPU fallback** (rayon + SIMD); primary path is GPU |
 | **Under-subscribed thumbnail pool** | nomacs (`idealThreadCount-2`), qimgv (separate 4-thread pool) | Bulk thumbnailing never starves foreground decode/UI | **Adopt.** Separate, lower-priority pool for grid thumbnails |
 | **Disposable / lean cache to protect startup** | Photo Mechanic (empty-on-quit, age-out) | A giant persistent cache slows launch | **Heed.** Keep persistent cache bounded + aged; lazy-open the DB |
-| **Overlap copy/ingest with browsing** | Photo Mechanic (cull while copying) | Pro workflow: start culling before import finishes | **Adopt** if PhotoBlaze does ingest |
+| **Overlap copy/ingest with browsing** | Photo Mechanic (cull while copying) | Pro workflow: start culling before import finishes | **Adopt** if Blaze Viewer does ingest |
 
 ---
 
@@ -437,12 +437,12 @@ viewer should beat.
    (JPEGView/IrfanView/FastStone all leave this on the table for JPEG).
 7. **A giant persistent cache that slows startup** (Photo Mechanic warns about exactly this) — keep it
    bounded, aged, and lazily opened, off OS-indexed paths.
-8. **CPU/GDI blit with no GPU** — universal among the Windows speed kings; the ceiling PhotoBlaze
+8. **CPU/GDI blit with no GPU** — universal among the Windows speed kings; the ceiling Blaze Viewer
    should blow past.
 
 ---
 
-## Recommendations for PhotoBlaze
+## Recommendations for Blaze Viewer
 
 Concrete architecture, synthesizing the above into a Rust/Windows-first/GPU-resident design:
 
@@ -487,7 +487,7 @@ Concrete architecture, synthesizing the above into a Rust/Windows-first/GPU-resi
 8. **Don't re-resample on repaint:** cache the display-resolution surface (GPU texture/mip); invalidate
    only on zoom change (JPEGView `m_pDIBPixels`).
 
-**Where PhotoBlaze can credibly be the fastest:** GPU-resident textures + HQ GPU scaling (nobody in the
+**Where Blaze Viewer can credibly be the fastest:** GPU-resident textures + HQ GPU scaling (nobody in the
 Windows viewer space does this), full multi-core parallel + DCT-scaled decode (beats XnView/IrfanView's
 single thread several-fold), and qimgv-style queue preemption layered on a deeper, direction-predicted
 prefetch window. The "boring" wins (embedded-preview-first, persistent thumbnail DB, display-surface

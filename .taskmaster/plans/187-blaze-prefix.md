@@ -25,7 +25,7 @@ and its Quick Look extension. The Windows and Linux launch scripts keep their na
 - Keep `PB_*` environment variables, the `PBBuildID` plist field, `--pb-open`,
   `--pb-door-shot` and `--pb-f-smoke`. The private Quick Look constants now begin
   with `BLAZE_PREVIEW_`. The existing `PB_PREVIEW_OUT` test variable is independent.
-- Keep the `photoblaze-notary` Keychain profile, the `vcpkg-pb` install path and
+- Keep existing notarization profiles, the `vcpkg-pb` install path and
   the old patch markers detected by `scripts/setup-libheif.ps1`. No one needs to
   recreate a signing profile or reinstall codecs.
 - Use the old paths for links to old commits. To trace a renamed file, use

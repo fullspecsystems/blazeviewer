@@ -1,7 +1,7 @@
 # macOS native UI — plan (the "Mac-assed Mac app" track)
 
 _Written 2026-06-30. The plan for replacing the egui chrome on the **macOS
-target** with a native AppKit/SwiftUI shell, so PhotoBlaze on the Mac feels —
+target** with a native AppKit/SwiftUI shell, so Blaze Viewer on the Mac feels —
 per John Siracusa — like a properly **Mac-assed Mac app**: native window, native
 controls, native preferences, idiomatic everything. Grounded in a direct read of
 the tree on this date (`pb-render/src/gpu.rs`, `pb-app/src/dialog.rs`,
@@ -254,7 +254,7 @@ shippable egui-on-Mac beta is never broken. No dialogs yet.
 > .xcodeproj; `open mac/Package.swift` gives the full Xcode IDE), built by
 > **`scripts/build-swift-host.sh`**: cargo staticlib → the `create-package` bin (swift-bridge's
 > `create_package`) wraps it + the generated glue into the xcframework-backed local package
-> `crates/pb-mac-ffi/PbMacFfi/` → swift build → `PhotoBlazeMac.app`. **Proven live:** the
+> `crates/blaze-mac-ffi/BlazeMacFfi/` → swift build → `Blaze Viewer.app`. **Proven live:** the
 > Esc→`ShellFlowAction("quit")`→terminate round trip (item 1); the AppKit-owned
 > `CAMetalLayer` canvas — `WgpuRenderer::new_from_ca_layer` over a plain layer-hosting NSView
 > (never MTKView), create/draw/resize/EDR/teardown on-screen (item 2); and the real engine over

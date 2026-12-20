@@ -76,9 +76,9 @@ cp ~/Pictures/some-photo.jpg ./root_aaa.jpg   # a couple of photos in the root i
    - ✅ The **window appears immediately** (it does not hang on a black/absent window while the
      tree is walked), then the first photo streams in. (Before this work, the window didn't
      show until the whole scan finished.)
-   - ✅ Console prints `PhotoBlaze: scanning folder…` (not a final count up front).
+   - ✅ Console prints `Blaze Viewer: scanning folder…` (not a final count up front).
 2. **macOS double-click / file association:** in Finder, drag `/tmp/blaze-deep` onto the built
-   app (or set PhotoBlaze as a folder handler) — same instant-window behavior.
+   app (or set Blaze Viewer as a folder handler) — same instant-window behavior.
 3. **`Ctrl+R` (recursive toggle):** open `/tmp/blaze-deep` **non-recursively** first
    (`cargo run --release -p blaze-app -- --no-recursive /tmp/blaze-deep` → only `root_aaa.jpg`),
    then press **Ctrl+R**.

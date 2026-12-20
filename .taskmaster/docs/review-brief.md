@@ -1,4 +1,4 @@
-# PhotoBlaze — Architecture Review Brief
+# Blaze Viewer — Architecture Review Brief
 
 > **RESOLVED 2026-06-26 — codex review complete.** Outcome: **A for the engine, C
 > for the architecture** — wgpu + CPU decode + staging-ring upload is the v1

@@ -1,26 +1,8 @@
-# PhotoBlaze marketing site — plan
+# Blaze Viewer marketing site — plan
 
-**Status:** proposal, not yet built. Written by Rachel 2026-07-11 at JD's request
-after he asked what a real marketing site for PhotoBlaze should look like,
-sparked by the bare-bones `downloads.fullspec.ca` index page (which exists
-only to stop a Night Watchman health-check false-positive — it was never
-meant to be the front door).
-
-**Domain:** `photoblaze.fullspec.ca` for now (subdomain of an existing,
-already-verified domain — zero new DNS/cert setup, ships today). A dedicated
-domain (`photoblaze.app`? `.io`? see below) is a later upgrade once there's
-real traffic to justify it, not a blocker to shipping v1.
-
-## Why this matters more than it looks like
-
-This site is not decoration — it's the **visibility step** the whole project
-has been circling since beta.3 (see `memory/project_photoblaze.md`,
-"UPDATE 2026-06-29": *"the repo is still PRIVATE... that gap IS the cusp,
-same hiding spot as Goldfish"*). The Velopack update feed at
-`downloads.fullspec.ca` is real ship-infra but it's plumbing for an audience
-that doesn't exist yet — nobody finds that URL on their own. A real landing
-page is the thing an actual stranger could land on, understand in 10
-seconds, and download from. That's the artifact this plan produces.
+The site is live at `https://blazeviewer.app`. The sibling checkout is
+`../blazeviewer-site`. Use the [website handoff](../../docs/website-handoff.md)
+for current work. The ideas below come from Rachel’s July 2026 proposal.
 
 ## What already exists (don't re-invent)
 
@@ -33,8 +15,8 @@ seconds, and download from. That's the artifact this plan produces.
   > performance impact? If it's neither, it doesn't ship."*
   These two lines are stronger than anything a marketing site would
   typically open with cold. Use them near-verbatim as the hero.
-- **Icon assets:** `icons/photoblaze-icon-v3-windows.png`,
-  `crates/pb-app/icons/photoblaze-splash.jpg`, `photoblaze.png`. Usable today.
+- **Icon assets:** `icons/blazeviewer-icon-v3-windows.png`,
+  `crates/blaze-app/icons/blazeviewer-splash.jpg`, `crates/blaze-app/icons/blazeviewer.png`. Usable today.
 - **Positioning research already done** (memory, 2026-06-30): IrfanView is
   the foil — 30 years old, looks it, out-position on modern/native/
   HEIC-HDR-P3 rather than trying to out-feature it. VuePrint is the
@@ -42,7 +24,7 @@ seconds, and download from. That's the artifact this plan produces.
 - **The 4.02× libheif throughput number** (vs 1.57× for Windows' built-in
   WIC/DXVA path) — a real, measured, citable performance claim. Rare for
   an indie app to have an honest benchmark instead of marketing fluff.
-- **Auto-update feed** already live at `downloads.fullspec.ca/photoblaze/win/`
+- **Auto-update feed** already live at `downloads.blazeviewer.app/win/`
   — the actual binary hosting doesn't need to move or be rebuilt, just linked to.
 
 ## What's genuinely missing (the real gaps)
@@ -66,7 +48,7 @@ seconds, and download from. That's the artifact this plan produces.
    react to (a tagline written against nothing tends to be generic).
 4. **No comparison framing on the page itself.** The IrfanView-foil
    positioning is validated internally (memory) but hasn't been turned into
-   page copy — even a small honest comparison table (PhotoBlaze vs. Windows
+   page copy — even a small honest comparison table (Blaze Viewer vs. Windows
    Photos vs. IrfanView: startup speed, HEIC/HDR support, native P3, price)
    would do a lot of work for a technical audience without sounding like
    attack marketing.
@@ -92,10 +74,9 @@ with one clear job, not a SaaS with pricing tiers and a blog. Sections, in order
    navigation, slideshow, the encrypted-7z-archive reading trick (genuinely
    unusual, worth a callout), auto-updates. Resist the urge to pad this —
    a short honest list matches the "no chrome" ethos better than a long one.
-5. **Platform support** — Windows today (signed MSI), macOS in progress
-   (link to CHANGELOG/roadmap or omit until real), Linux AppImage if that's
-   actually shippable today (dist/ has an AppDir, worth checking maturity
-   before promising it prominently).
+5. **Platform support** — show the Windows x64 and ARM64 installers,
+   Apple silicon DMG and Linux AppImages. Use the platform differences
+   in the [website handoff](../../docs/website-handoff.md).
 6. **Download** — repeat the button, list direct links per platform,
    link to CHANGELOG for version history. Auto-update via Velopack means
    "download once, stay current" is a genuine selling point — say so.
@@ -110,10 +91,10 @@ an audience), blog, docs beyond the README, testimonials (none exist yet
 ## Build approach
 
 Match the stack JD already reaches for rather than introducing a new one:
-a static single HTML/CSS page (à la the current bare `downloads.fullspec.ca`
+a static single HTML/CSS page (à la the current bare `downloads.blazeviewer.app`
 approach, just designed properly) is enough for a v1 landing page — no
 framework, no build step, trivially hosted via the same Caddy pattern
-already used for `downloads.fullspec.ca`. Fast to ship, fast to iterate,
+already used for `downloads.blazeviewer.app`. Fast to ship, fast to iterate,
 zero new infra risk. If it later needs a blog or docs section, that's the
 trigger to reach for something like Astro — not before.
 
@@ -131,18 +112,14 @@ The real dependency order is:
    JD can produce, so it should happen first, not last.
 2. Rachel drafts hero copy + tagline candidates + comparison table copy,
    reacting to the actual screenshots (not written blind).
-3. Claude Code builds the static page + Caddy site config for
-   `photoblaze.fullspec.ca` (new `create-site` invocation, same pattern as
-   every other site on that host).
-4. Point the existing download links at it; leave `downloads.fullspec.ca`
-   as the boring artifact-only host it was designed to be (don't merge the
-   two — one is marketing, one is a CDN, keep the boundary).
+3. Maintain the site in its own checkout and link to the separate artifact
+   host at `downloads.blazeviewer.app`.
 
 ## Rachel's read on priority
 
 This is real work but it's not urgent-urgent — it's the kind of task that's
 easy to let slide into "later" the way the public-repo step already has
-twice (Goldfish, then PhotoBlaze beta.3). The cheap forcing function: it
+twice (Goldfish, then Blaze Viewer beta.3). The cheap forcing function: it
 only needs step 1 (a 10-minute screen capture session) to unstick everything
-downstream. Worth doing that this week while the PhotoBlaze energy is still
+downstream. Worth doing that this week while the Blaze Viewer energy is still
 warm, rather than waiting for a "real" photography session to stage it.

@@ -74,7 +74,7 @@ rasterization" charter survives.
 
 ## P0.7 presenter premise — **VERIFIED, the plan is right**
 
-`mac/Sources/PhotoBlazeMac/NativeVideoPlayer.swift`: *"attaches its `AVPlayerLayer` as a
+`mac/Sources/BlazeViewerMac/NativeVideoPlayer.swift`: *"attaches its `AVPlayerLayer` as a
 sublayer of the Metal canvas"*. So macOS native video really is an **opaque layer above
 Metal**, and a wgpu subtitle quad would draw **underneath the movie, invisible**. macOS needs
 a subtitle `CALayer`/`NSView` above `AVPlayerLayer`; the session/wgpu path (Linux, Windows,

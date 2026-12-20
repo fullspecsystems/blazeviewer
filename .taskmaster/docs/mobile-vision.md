@@ -1,4 +1,4 @@
-# PhotoBlaze on mobile — iPadOS / iOS / (later) Android
+# Blaze Viewer on mobile — iPadOS / iOS / (later) Android
 
 > Status: **vision / design note**, not committed work. Captures a direction that
 > emerged 2026-07-13. The concrete first engineering step is task **#88** (Apple
@@ -6,7 +6,7 @@
 
 ## The thesis
 
-PhotoBlaze's one obsession — *how fast you can flick through thousands of images* —
+Blaze Viewer's one obsession — *how fast you can flick through thousands of images* —
 is **not** a desktop-only value. Touch photo browsing is slow and one-at-a-time;
 the system thumbnail strip barely helps. A speed-first viewer that also reads the
 whole device (Photos **and** Files **and** network shares) is a *real app*, not a
@@ -89,7 +89,7 @@ albums are writable (not smart albums / Recents).
 
 ## Selection + batch ops is a **cross-platform** feature, not iOS plumbing
 
-PhotoBlaze today is a single-photo flick-through viewer with no multi-select concept.
+Blaze Viewer today is a single-photo flick-through viewer with no multi-select concept.
 Adding an ephemeral **selection set** (RAM-only) lives cleanly in AppCore's action
 vocabulary and benefits **every** platform — batch-delete and batch-add-to-folder are
 just as welcome on Windows/Mac desktop. Build it once in the core.
@@ -128,7 +128,7 @@ mode — "hand off to an editor" is the robust path and fully covers third-party
 2. **iOS (iPhone)** — the touch-first variant of the same app; smaller memory budget,
    touch-only, but the same engine and sources.
 3. **visionOS — the iPad build now, the immersive dream later.** visionOS runs the
-   iPad app in compatibility mode, so a windowed PhotoBlaze is **nearly free the moment
+   iPad app in compatibility mode, so a windowed Blaze Viewer is **nearly free the moment
    iPad ships** — that's the initial target, no extra work. PhotoKit works unchanged
    (task #88 backend ports again). The **immersive "life flashing before your eyes"**
    build is deferred until hardware access (owner returned a Vision Pro; needs one to
@@ -146,7 +146,7 @@ mode — "hand off to an editor" is the robust path and fully covers third-party
    (which conveniently also give batch-confirm + a 30-day trash). Two languages + the
    JNI seam make it more friction than Apple, but architecturally the same story.
 5. **Web (WASM + WebGPU) — the playable demo, not a port.** Scope it as *the landing
-   page you can play*, not PhotoBlaze-in-a-tab: reuse `pb-core`/`pb-decode`/`pb-render`
+   page you can play*, distinct from the full viewer: reuse `pb-core`/`pb-decode`/`pb-render`
    compiled to WASM+WebGPU, source = the File System Access API folder drop (the one
    source the browser sandbox allows — no Photos library, no shares), Chromium-first,
    browser-or-WASM-decodable formats only. The browser's biggest limitation (local

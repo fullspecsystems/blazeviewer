@@ -2,7 +2,7 @@
 
 Decision (2026-07-02, owner): the keybinding editor is **bespoke** — the
 KeyboardShortcuts package is disqualified because its Recorder rejects exactly the
-chords PhotoBlaze lives on (`RecorderCocoa.swift`: a shortcut must have a non-shift
+chords Blaze Viewer lives on (`RecorderCocoa.swift`: a shortcut must have a non-shift
 modifier or be a function key; bare Space/arrows/letters and Shift-only chords beep
 and are refused — that validation is correct for its design center, global Carbon
 hotkeys, and wrong for our app-local keymap). But the package is **MIT**, small
@@ -38,7 +38,7 @@ While a row is recording, the local monitor watches `.keyDown` + `.leftMouseUp` 
 4. **Bare Delete/Backspace/⌦** → clear the binding, swallow.
 5. Anything else → capture as the chord, save, end recording, swallow.
 
-⚠ **PhotoBlaze delta:** rules 2–4 reserve keys our keymap actually binds
+⚠ **Blaze Viewer delta:** rules 2–4 reserve keys our keymap actually binds
 (Backspace = prev photo, Esc = quit, Enter = random). **Resolved against the egui
 editor (2026-07-02, owner-confirmed):** `dialog.rs::handle_capture_event` reserves
 *only* Esc (cancels capture, binding unchanged) — Backspace/Tab/Enter/etc. ARE

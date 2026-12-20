@@ -465,6 +465,11 @@ Rejected: full p50/p95/p99 latency instrumentation for a parked panel operation
 
 ## Handoff
 
+**Mac follow-up complete · `a73d6561`**. The Generation heading has copy
+actions, the Edit menu exposes both commands and notes use italics. The
+Windows notes below describe the earlier state. Real A1111 sample checks
+are tracked separately in #168.8.
+
 **Verified** (Windows session, 2026-08-04/05)
 
 - Corpus facts measured by direct chunk/JSON inspection (node 88 `mode: 4` and
@@ -491,7 +496,7 @@ Rejected: full p50/p95/p99 latency instrumentation for a parked panel operation
   extraction on that path is reasoned about (bounded by the caps above) but not
   measured.
 
-**Cross-platform debt** — *landed for winit, still owed on the Mac*
+**Historical Mac work list** — completed in `a73d6561`
 
 1. **`DetailRow::Section` loses its buttons on macOS.** The flattened FFI row
    tuple (`pb-mac-ffi/src/lib.rs`, the `DetailRow` → `(kind, a, b)` map) has no
@@ -523,7 +528,7 @@ that debt entirely).
 | item | machine | since |
 |---|---|---|
 | subtasks 1–7 | Windows | 2026-08-04/05 (landed) |
-| the four Mac items above | *unclaimed* | — |
+| the four Mac items above | Mac | landed in `a73d6561` |
 
 **Decisions (owner, in session)**
 

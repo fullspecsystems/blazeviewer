@@ -66,7 +66,7 @@ Apple-FM backend's load-bearing assumption and sharpens two things:
   users). But **PCC is cloud**, so per ADR-018 (never cloud by our hand) the Apple
   backend must request the **on-device** model *only* and never fall through to PCC.
   The on-device path has no such cap, so the download threshold doesn't constrain
-  PhotoBlaze. (Third-party server models — Anthropic/Google — also plug into the FM
+  Blaze Viewer. (Third-party server models — Anthropic/Google — also plug into the FM
   framework, billed per-token; not our path either.) **Action for subtask 5:** pin
   the session to on-device inference; do not opt into `PrivateCloudComputeLanguageModel`.
 

@@ -17,7 +17,7 @@ count chip. See the "Review round 1/2" deltas marked **[R1]**/**[R2]** throughou
 
 ## The thesis
 
-Today PhotoBlaze is **"resolve everything, then browse."** Opening a folder runs a
+Today Blaze Viewer is **"resolve everything, then browse."** Opening a folder runs a
 full off-thread walk **+ a global sort**, and only when that completes does the
 playlist exist and the first photo appear (`begin_dir_scan` → `poll_dir_scan` →
 `rebuild_playlist`, `main.rs:1874-1939`). Opening a *single file* is no better: a

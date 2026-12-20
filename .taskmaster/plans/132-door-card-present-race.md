@@ -1,6 +1,7 @@
 # Task 132 — Door card lands over the wrong item (intermittent present/ring race)
 
-**Status:** FILED (2026-07-21), not started. Owner-reported during #131 macOS smoke-testing.
+**Status** — Resolved with #109 in 0.3.1 (see `4ba5fee6` and `08278612`).
+The original investigation below records the report from #131 macOS smoke testing.
 **Not** caused by #131 (that task never touches archive open, doors, the ring, or presentation).
 This is a pre-existing, intermittent race in the **present/ring path** — the family the code already
 names the *"cross-deck open race"* (`crates/pb-app-core/src/app_core_impl.rs:962`, Codex-diagnosed

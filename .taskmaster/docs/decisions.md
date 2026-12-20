@@ -1,4 +1,4 @@
-# PhotoBlaze — Decisions Log (ADRs) & Open Questions
+# Blaze Viewer — Decisions Log (ADRs) & Open Questions
 
 Status legend: **Accepted** (decided), **Proposed** (default pending owner
 confirmation), **Open** (needs owner input — see bottom).
@@ -118,7 +118,8 @@ budget) — pure wgpu. v1 uploads through a staging-buffer ring behind an
 write into mapped staging → copy → draw → present while holding nav at 120 Hz).
 
 ### ADR-018 — Windows desktop integration & distribution: a signed WiX/MSI, not MSIX
-*Decided 2026-06-27.* PhotoBlaze ships as a **code-signed WiX → MSI**, built and
+**Historical decision.** Windows now uses [Velopack](packaging.md).
+The original June 2026 plan called for a **code-signed WiX → MSI**, built and
 signed (**Azure Trusted Signing**, which the owner has) in **GitHub Actions** and
 attached to Releases. **MSIX/Store is deferred until there is a reason to charge
 money** — its only real draw here is Store *discovery*, which we don't need yet,
@@ -126,10 +127,10 @@ and it actively costs us: a folder right-click verb is a one-line registry key i
 an MSI but requires a packaged `IExplorerCommand` COM handler under MSIX, plus
 container/iteration friction. Signing — not packaging — is what removes the
 SmartScreen prompt, so a classic installer is signed and warning-free all the same.
-- **Associations:** the MSI registers PhotoBlaze as a *candidate* handler (a
-  `PhotoBlaze.Image` ProgID + per-extension `OpenWithProgids` for the common raster
+- **Associations:** the MSI registers Blaze Viewer as a *candidate* handler (a
+  `BlazeViewer.Image` ProgID + per-extension `OpenWithProgids` for the common raster
   set: jpg/jpeg/png/gif/webp/bmp/tiff/heic/avif/jxl — **not** RAW/SVG by default)
-  plus an "Open with PhotoBlaze" `Directory\shell` verb, a Start-menu shortcut, the
+  plus an "Open with Blaze Viewer" `Directory\shell` verb, a Start-menu shortcut, the
   app icon, and clean uninstall. **No app or installer can silently seize the
   Windows default** (the SID-salted `UserChoice` hash is OS-protected); an in-app
   "Set as default" deep-links `ms-settings:defaultapps`.
@@ -202,7 +203,7 @@ implicit "egui everywhere" of `macos-port-plan` for the Mac chrome only. **Param
 (owner, 2026-06-30):**
 - **arm64-only** (no universal2). Intel Mac is sunsetting (last Intel Mac discontinued
   2023; Tahoe/macOS 26 the final Intel-supporting release; Rosetta 2 winding down);
-  PhotoBlaze's value prop is Apple-Silicon-shaped (UMA upload short-circuit, EDR/P3,
+  Blaze Viewer's value prop is Apple-Silicon-shaped (UMA upload short-circuit, EDR/P3,
   Image I/O HEVC); and a universal binary would ship an arch that can't be validated
   without Intel hardware. Reversible — add `x86_64` on demand if a real Intel user
   ever asks.
@@ -416,15 +417,9 @@ accidental process stacking (task #14, re-scoped).
 
 ---
 
-## Naming & domain (checked 2026-06-26)
+## Naming and domain
 
-The **PhotoBlaze** name is clear for our purposes: no established photo-viewer
-software owns it, and `photoblaze` is free on crates.io. The only same-name
-collisions are a small e-commerce photo-editing service and a dormant hobby
-GitHub repo (`kerryhatcher/PhotoBlaze`, a photo-management app) — neither in our
-space.
-
-**Prospective domain: `photoblaze.app`** — confirmed available (RDAP) on
-2026-06-26 and the natural fit for an app. Also open: `.io`, `.dev`, `.net`,
-`.photo`. Taken: `.com` (registered 2004, a parked for-sale premium) and `.xyz`
-(parked). Grab `photoblaze.app` if/when the project warrants a public presence.
+The app is **Blaze Viewer**. The website is `blazeviewer.app` and update feeds
+use `downloads.blazeviewer.app`. See the [rename record](rename-blazeviewer.md)
+for platform identifiers and [task #187](../plans/187-blaze-prefix.md) for
+the Rust and Swift names.
