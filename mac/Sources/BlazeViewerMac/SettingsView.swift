@@ -58,7 +58,9 @@ struct SettingsView: View {
             appearancePane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Appearance", symbol: "paintbrush") }
-            VideoPane(model: model, deinterlace: $draft.deinterlace, continuousEpisodes: $draft.continuousEpisodes)
+            VideoPane(
+                model: model, deinterlace: $draft.deinterlace,
+                movieNightMode: $draft.movieNightMode, continuousEpisodes: $draft.continuousEpisodes)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Video", symbol: "film") }
             aiPane
@@ -920,6 +922,7 @@ struct SettingsDraft: Equatable {
     var startupMode = 2
     var slideshowInterval: Double = 4
     var deinterlace = true
+    var movieNightMode = false
     var continuousEpisodes = false
     var cursorAutoHide = 1
     var pickerFixed = false
@@ -980,6 +983,7 @@ struct SettingsDraft: Equatable {
         startupMode = Int(form.startup_mode)
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
+        movieNightMode = form.movie_night_mode
         continuousEpisodes = form.continuous_episodes
         cursorAutoHide = Int(form.cursor_auto_hide)
         pickerDir = form.picker_dir.toString()
@@ -1050,6 +1054,7 @@ struct SettingsDraft: Equatable {
             startup_mode: UInt8(startupMode),
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
+            movie_night_mode: movieNightMode,
             continuous_episodes: continuousEpisodes,
             cursor_auto_hide: UInt8(cursorAutoHide),
             picker_fixed: pickerFixed,

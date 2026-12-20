@@ -26,6 +26,7 @@ import SwiftUI
 struct VideoPane: View {
     let model: CoreModel
     @Binding var deinterlace: Bool
+    @Binding var movieNightMode: Bool
     @Binding var continuousEpisodes: Bool
     @State private var draft = SubtitleStyleDraft()
     @State private var loaded = false
@@ -43,6 +44,10 @@ struct VideoPane: View {
                 Toggle(isOn: $deinterlace) {
                     Text("Deinterlace video automatically")
                     Text("Smooth motion in interlaced footage. Reopen the video to apply changes.")
+                }
+                Toggle(isOn: $movieNightMode) {
+                    Text("Night mode")
+                    Text("Boost quiet scenes and soften loud ones as the movie plays. Leave off for the original dynamics. Applies to discs, MKV and other videos decoded by Blaze. Reopen the video to apply changes.")
                 }
                 Toggle(isOn: $continuousEpisodes) {
                     Text("Play the next episode automatically")

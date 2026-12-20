@@ -20,6 +20,10 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Added
 
+- **Night mode** in **Settings → Video** raises quiet scenes and softens
+  loud ones during playback. It’s off by default. Reopen the movie after
+  changing it. On Mac it applies to discs, MKV and other videos decoded
+  by Blaze.
 - The Thumbnails path bar now works inside archives. Click a folder
   inside the archive to browse it, or click the containing folder to
   return to the archive file on disk.
@@ -131,6 +135,10 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- Surround sound on DVDs, Blu-rays and MKVs could play much too quietly
+  in stereo on Mac. Blaze now keeps dialogue at its intended level and
+  limits peaks when needed. On Windows, dialogue could disappear when
+  the audio device rejected the original surround format.
 - The Export button and file size estimate stay visible while you
   scroll through the options in a short window.
 - On Mac, Quick Look could time out on very small H.264 videos before

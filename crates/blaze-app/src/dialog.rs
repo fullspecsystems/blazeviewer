@@ -146,6 +146,7 @@ struct SettingsDraft {
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
     deinterlace: bool,
+    movie_night_mode: bool,
     continuous_episodes: bool,
     cursor_auto_hide: settings::CursorAutoHide,
     slideshow_interval: f64, // seconds (default slideshow dwell)
@@ -250,6 +251,7 @@ impl SettingsDraft {
             },
             slideshow_interval: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
+            movie_night_mode: s.movie_night_mode,
             continuous_episodes: s.continuous_episodes,
             cursor_auto_hide: s.cursor_auto_hide,
             picker_fixed: s.picker_dir.is_some(),
@@ -331,6 +333,7 @@ impl SettingsDraft {
         };
         s.slideshow_interval_secs = self.slideshow_interval;
         s.deinterlace = self.deinterlace;
+        s.movie_night_mode = self.movie_night_mode;
         s.continuous_episodes = self.continuous_episodes;
         s.cursor_auto_hide = self.cursor_auto_hide;
         // Pin a folder only when "a specific folder" is selected *and* one was chosen;
@@ -2804,9 +2807,10 @@ fn video_tab(
 ) {
     use blaze_app_core::subtitle as sub;
 
-    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
+    #[cfg(any(feature = "ffvideo", windows))]
     {
         pbui::group_card(ui, p, Some("Playback"), |ui| {
+            #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
             pbui::card_row(
                 ui,
                 p,
@@ -2821,6 +2825,13 @@ fn video_tab(
                     pbui::toggle(ui, p, &mut d.deinterlace);
                 },
             );
+            pbui::card_row(
+                ui, p, None,
+                "Night mode",
+                Some("Boost quiet scenes and soften loud ones as the movie plays. Leave off for the original dynamics. Reopen the video to apply changes."),
+                |ui| {pbui::toggle(ui,p,&mut d.movie_night_mode);},
+            );
+            #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
             pbui::card_row(
                 ui,
                 p,
@@ -3536,9 +3547,12 @@ mod tests {
         let general = labels("general");
         assert!(general.contains("Slideshow interval"));
         assert!(!general.contains("Deinterlace"));
+        assert!(!general.contains("Night mode"));
         let video = labels("video");
         assert!(
-            video.contains("Playback") && video.contains("Deinterlace"),
+            video.contains("Playback")
+                && video.contains("Deinterlace")
+                && video.contains("Night mode"),
             "{video}"
         );
         assert!(video.contains("Subtitles") && video.contains("Always show forced subtitles"));
@@ -3547,16 +3561,19 @@ mod tests {
     }
 
     #[test]
-    fn deinterlace_can_be_disabled_in_the_video_settings() {
+    fn video_playback_settings_round_trip() {
         let base = settings::Settings::default();
         let mut draft = SettingsDraft::from_settings(&base, 120);
         assert!(draft.deinterlace);
+        assert!(!draft.movie_night_mode);
+        draft.movie_night_mode = true;
         assert!(!draft.continuous_episodes);
         draft.continuous_episodes = true;
         draft.deinterlace = false;
         let saved = draft.to_settings(&base);
         assert!(!saved.deinterlace);
         assert!(saved.continuous_episodes);
+        assert!(SettingsDraft::from_settings(&saved, 120).movie_night_mode);
         assert!(!SettingsDraft::from_settings(&saved, 120).deinterlace);
     }
 

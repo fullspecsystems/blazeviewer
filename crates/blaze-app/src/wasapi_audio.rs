@@ -27,10 +27,9 @@
 //! `MfAudioDecoder` resamples to any requested rate, but `FfAudioDecoder` emits
 //! the source's own rate — so the client is initialized with the **source's**
 //! rate/channels plus `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, letting the OS audio
-//! engine insert the sample-rate converter and channel matrix (a proper
-//! center-aware downmix on a stereo device — better than the front-L/R-only map
-//! the mix-format path uses). If the device refuses that format, the engine falls
-//! back to the mix format + our own channel map, exactly as it always did. A
+//! engine insert the sample-rate converter and channel matrix. If the device
+//! refuses that format, the stereo fallback uses the same dialogue-preserving
+//! mix as the Mac. Night mode operates before the user's volume on both paths. A
 //! track switch that changes the source format rebuilds the sink; a failed
 //! rebuild refuses the switch and keeps the old track playing.
 
@@ -151,6 +150,7 @@ impl WasapiAudio {
         input: &VideoInput,
         session_id: VideoSessionId,
         gain: f32,
+        night_mode: bool,
         initial_track: Option<&blaze_decode::TrackLocator>,
     ) -> Option<WasapiAudio> {
         let initial = match initial_track {
@@ -176,7 +176,9 @@ impl WasapiAudio {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                if let Err(e) = run_engine(&input, gain, initial, &thread_shared, &cmd_rx) {
+                if let Err(e) =
+                    run_engine(&input, gain, night_mode, initial, &thread_shared, &cmd_rx)
+                {
                     eprintln!("video audio (WASAPI) failed: {e}");
                     thread_shared.set_state(ST_FAILED);
                 }
@@ -327,6 +329,18 @@ impl AudioDecoder {
             #[cfg(feature = "ffprobe")]
             AudioDecoder::Ff(d) => (d.stream_index() as i64, -1),
         }
+    }
+
+    fn mix(&self, sink: &Sink, night_mode: bool) -> blaze_decode::movie_audio::MovieMix {
+        // The direct path already delegates speaker routing to Windows.
+        let stereo = !sink.direct && sink.fmt.channels == 2;
+        blaze_decode::movie_audio::MovieMix::new(
+            self.rate(),
+            self.channels().into(),
+            self.layout_mask(),
+            stereo,
+            night_mode,
+        )
     }
 
     /// The emitted layout's speaker mask (WAVE bit values), where the container
@@ -619,6 +633,7 @@ unsafe fn mix_rate(device: &IMMDevice) -> Result<u32, String> {
 fn run_engine(
     input: &VideoInput,
     mut gain: f32,
+    night_mode: bool,
     initial: Option<(i64, i64)>,
     shared: &Arc<Shared>,
     cmd_rx: &Receiver<Cmd>,
@@ -665,7 +680,7 @@ fn run_engine(
         });
 
         let mut engine = Engine {
-            src_channels: decoder.channels() as usize,
+            mix: decoder.mix(&sink, night_mode),
             decoder,
             pending: Vec::new(),
             pending_pos: 0,
@@ -867,10 +882,14 @@ unsafe fn commit_switch(
 ) -> Result<(), String> {
     let target = engine.playhead(sink);
     next.seek(target)?;
-    let fmt_changed =
-        (next.rate(), next.channels()) != (engine.decoder.rate(), engine.decoder.channels());
+    let fmt_changed = (next.rate(), next.channels(), next.layout_mask())
+        != (
+            engine.decoder.rate(),
+            engine.decoder.channels(),
+            engine.decoder.layout_mask(),
+        );
     // The direct sink speaks the old track's format; a format change needs a new
-    // one. The mix-format fallback adapts (its channel map reads `src_channels`).
+    // one. The mix-format fallback rebuilds the channel matrix on every switch.
     let new_sink = if fmt_changed && sink.direct {
         Some(Sink::build(
             device,
@@ -892,7 +911,7 @@ unsafe fn commit_switch(
     } else {
         let _ = sink.client.Reset();
     }
-    engine.swap_decoder(next, target);
+    engine.swap_decoder(next, target, sink);
     engine.fill(sink, gain)?; // preroll the new track at the playhead
     shared.set_position(target);
     shared.set_active(engine.decoder.active());
@@ -915,9 +934,9 @@ unsafe fn commit_switch(
 /// The per-buffer render state. Owns the decoder so a track switch can swap it;
 /// the sink is passed in because a switch can swap *that* too.
 struct Engine {
-    src_channels: usize,
+    mix: blaze_decode::movie_audio::MovieMix,
     decoder: AudioDecoder,
-    /// Decoded source-interleaved f32 not yet written, from `pending_pos`.
+    /// Interleaved frames after channel mapping, before gain, from `pending_pos`.
     pending: Vec<f32>,
     pending_pos: usize,
     /// Media time at the last seek/start; the clock base.
@@ -942,9 +961,16 @@ impl Engine {
         let ptr = sink.render.GetBuffer(avail).map_err(w)?;
         let mut produced = 0u32;
         let mut empty_pulls = 0;
+        let channels = self.mix.channels();
         while produced < avail {
-            let have = (self.pending.len() - self.pending_pos) / self.src_channels;
-            if have == 0 {
+            let have = self.pending.len() - self.pending_pos;
+            let ahead = if self.eos {
+                0
+            } else {
+                self.mix.lookahead_samples()
+            };
+            let ready = have.saturating_sub(ahead) / channels;
+            if ready == 0 {
                 if self.eos {
                     break;
                 }
@@ -953,7 +979,7 @@ impl Engine {
                         // Compact and append (drop the consumed prefix).
                         self.pending.drain(..self.pending_pos);
                         self.pending_pos = 0;
-                        self.pending.extend_from_slice(&chunk);
+                        self.mix.append(&chunk, &mut self.pending);
                     }
                     Ok(Some(_)) => {
                         // A gap tick (no data yet) — bounded retry, else silence.
@@ -969,10 +995,14 @@ impl Engine {
                 }
                 continue;
             }
-            let src = &self.pending[self.pending_pos..self.pending_pos + self.src_channels];
-            write_frame(sink, ptr, produced, src, gain);
-            self.pending_pos += self.src_channels;
-            produced += 1;
+            let take = ready.min((avail - produced) as usize) * channels;
+            let pending = &mut self.pending[self.pending_pos..];
+            self.mix.process(pending, take);
+            for frame in pending[..take].chunks_exact(channels) {
+                write_frame(sink, ptr, produced, frame, gain);
+                produced += 1;
+            }
+            self.pending_pos += take;
         }
         // Zero any remainder (EOS/underrun) so the endpoint never repeats stale data.
         if produced < avail {
@@ -998,6 +1028,7 @@ impl Engine {
     /// Reposition the decoder + reset the clock base for a seek.
     fn reseek(&mut self, pos: Duration) -> Result<(), String> {
         self.decoder.seek(pos)?;
+        self.mix.reset();
         self.pending.clear();
         self.pending_pos = 0;
         self.base_position = pos;
@@ -1010,8 +1041,8 @@ impl Engine {
     /// #99): the clock re-bases exactly as a seek does, and the channel count
     /// follows the new track — a 5.1 main beside a stereo commentary is the
     /// normal case, not an edge.
-    fn swap_decoder(&mut self, next: AudioDecoder, at: Duration) {
-        self.src_channels = next.channels() as usize;
+    fn swap_decoder(&mut self, next: AudioDecoder, at: Duration, sink: &Sink) {
+        self.mix = next.mix(sink, self.mix.night_mode());
         self.decoder = next;
         self.pending.clear();
         self.pending_pos = 0;
@@ -1066,9 +1097,8 @@ unsafe fn write_sample(sink: &Sink, ptr: *mut u8, index: usize, v: f32) {
 
 /// Map a source frame's channel `out_ch` for the sink: mono → both fronts,
 /// otherwise pass matching channels through and silence any extra sink channels.
-/// Only the mix-format fallback ever maps down (a surround source into a stereo
-/// mix takes the front L/R); the direct path hands the full source frame to the
-/// OS matrix instead.
+/// Surround has already been folded for a stereo fallback. Direct output
+/// still sends the full source frame to the OS matrix.
 fn map_sample(src: &[f32], out_ch: usize) -> f32 {
     match src.len() {
         0 => 0.0,

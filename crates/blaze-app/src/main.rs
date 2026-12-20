@@ -4029,6 +4029,7 @@ impl App {
                             &input,
                             session_id,
                             if muted { 0.0 } else { self.core.movie_gain() },
+                            self.core.settings.movie_night_mode,
                             initial_track.as_ref(),
                         );
                         if self.video_audio.is_none() {

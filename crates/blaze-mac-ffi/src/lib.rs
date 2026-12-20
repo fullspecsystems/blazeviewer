@@ -2631,6 +2631,7 @@ impl AppCoreHandle {
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
+            movie_night_mode: s.movie_night_mode,
             continuous_episodes: s.continuous_episodes,
             cursor_auto_hide: match s.cursor_auto_hide {
                 CursorAutoHide::Always => 0,
@@ -3421,7 +3422,12 @@ impl AppCoreHandle {
                         Some(blaze_app_core::video::TrackLocator::FfStream(i)) => Some(i),
                         _ => None,
                     };
-                    stash_audio_input(session_id.0, input, selected);
+                    stash_audio_input(
+                        session_id.0,
+                        input,
+                        selected,
+                        self.core.settings.movie_night_mode,
+                    );
                     return Some(ffi::CoreEffectFfi::StartVideoAudio(session_id.0, muted));
                 }
                 // Sample-buffer video (video-overhaul Phase 3): stash the container
@@ -3440,7 +3446,12 @@ impl AppCoreHandle {
                     // audio decoder: the presenter opens an owned FFmpeg audio
                     // decoder over it and feeds an AVSampleBufferAudioRenderer under
                     // the video's synchronizer (one clock — Phase 3 §3B/§3C).
-                    stash_audio_input(session_id.0, input.clone(), None);
+                    stash_audio_input(
+                        session_id.0,
+                        input.clone(),
+                        None,
+                        self.core.settings.movie_night_mode,
+                    );
                     stash_demux_input(session_id.0, input);
                     return Some(ffi::CoreEffectFfi::PlaySampleBuffer(
                         session_id.0,
@@ -3896,6 +3907,7 @@ fn fold_settings_form(
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
+    s.movie_night_mode = form.movie_night_mode;
     s.continuous_episodes = form.continuous_episodes;
     s.cursor_auto_hide = match form.cursor_auto_hide {
         0 => CursorAutoHide::Always,
@@ -4238,6 +4250,7 @@ struct AudioOpen {
     session_id: u64,
     input: blaze_app_core::video::VideoInput,
     selected: Option<usize>,
+    night_mode: bool,
 }
 #[cfg(feature = "ffvideo")]
 static AUDIO_STASH: std::sync::Mutex<Option<AudioOpen>> = std::sync::Mutex::new(None);
@@ -4249,11 +4262,13 @@ fn stash_audio_input(
     session_id: u64,
     input: blaze_app_core::video::VideoInput,
     selected: Option<usize>,
+    night_mode: bool,
 ) {
     *AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner()) = Some(AudioOpen {
         session_id,
         input,
         selected,
+        night_mode,
     });
 }
 
@@ -4267,17 +4282,19 @@ fn stash_audio_input(
 fn open_stashed_session_audio(session_id: u64) -> usize {
     #[cfg(feature = "ffvideo")]
     {
-        let (input, selected) = {
+        let (input, selected, night_mode) = {
             let guard = AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_ref() {
-                Some(open) if open.session_id == session_id => (open.input.clone(), open.selected),
+                Some(open) if open.session_id == session_id => {
+                    (open.input.clone(), open.selected, open.night_mode)
+                }
                 _ => return 0,
             }
         };
         // Capped at stereo: AVAudioEngine's graph rejects wider standard formats
         // (the MKV-5.1 abort) — 5.1/7.1 folds down in the decoder. `track: None` =
         // the R10 policy picks; `session_audio_set_track` overrides it later (#99).
-        match blaze_app_core::FfAudioDecoder::open_track(&input, 2, selected) {
+        match blaze_app_core::FfAudioDecoder::open_movie(&input, 2, selected, night_mode) {
             Ok(inner) => {
                 let mut guard = AUDIO_STASH.lock().unwrap_or_else(|e| e.into_inner());
                 if guard
@@ -4352,7 +4369,12 @@ fn session_audio_set_track(ptr: usize, track: usize) -> bool {
         // SAFETY: as above — the host serializes every pointer call on its feeder queue,
         // so there is no concurrent read while this replaces the decoder.
         let d = unsafe { &mut *(ptr as *mut SessionAudioDecoder) };
-        match blaze_app_core::FfAudioDecoder::open_track(&d.input, 2, Some(track)) {
+        match blaze_app_core::FfAudioDecoder::open_movie(
+            &d.input,
+            2,
+            Some(track),
+            d.inner.night_mode(),
+        ) {
             Ok(inner) => {
                 d.inner = inner; // the old decoder drops here
                 d.failed = false;
@@ -5276,6 +5298,7 @@ mod ffi {
         startup_mode: u8,
         slideshow_interval_secs: f64,
         deinterlace: bool,
+        movie_night_mode: bool,
         continuous_episodes: bool,
         cursor_auto_hide: u8,
         picker_fixed: bool,
@@ -7029,9 +7052,14 @@ mod tests {
     }
 
     #[test]
-    fn deinterlace_auto_and_off_cross_the_settings_form() {
+    fn video_playback_options_cross_the_settings_form() {
         let mut h = test_handle(800, 600, 1.0);
         assert!(h.settings_form().deinterlace);
+        assert!(!h.settings_form().movie_night_mode);
+        h.core.settings.movie_night_mode = true;
+        let audio = h.settings_form();
+        assert!(audio.movie_night_mode);
+        assert!(fold_settings_form(&Default::default(), &audio, audio.refresh_hz).movie_night_mode);
         assert!(!h.settings_form().continuous_episodes);
         h.core.settings.continuous_episodes = true;
         h.core.settings.deinterlace = false;
@@ -7219,7 +7247,7 @@ mod tests {
                 data: Arc::new(vec![0x77u8; 4096]),
                 name: "junk.mp4".into(),
             };
-            stash_audio_input(101, junk, None);
+            stash_audio_input(101, junk, None, false);
             assert_eq!(open_stashed_session_audio(101), 0, "junk fails to open");
             assert!(stash_present(101), "stash survives a failed open");
             // A mismatched session id never opens someone else's stash.
@@ -7238,13 +7266,18 @@ mod tests {
                 ),
                 name: "clip.mkv".into(),
             };
-            stash_audio_input(404, input, Some(2));
+            stash_audio_input(404, input, Some(2), true);
             assert_eq!(open_stashed_session_audio(405), 0);
             let ptr = open_stashed_session_audio(404);
             assert_ne!(ptr, 0);
-            let index = session_audio_stream_index(ptr);
+            assert_eq!(session_audio_stream_index(ptr), 2);
+            // SAFETY: this test owns the live decoder up to the free below.
+            let night = || unsafe { (&*(ptr as *const SessionAudioDecoder)).inner.night_mode() };
+            assert!(night());
+            assert!(session_audio_set_track(ptr, 1));
+            assert_eq!(session_audio_stream_index(ptr), 1);
+            assert!(night(), "track switch keeps night mode");
             session_audio_free(ptr);
-            assert_eq!(index, 2);
         }
 
         /// Success consumes the stash and yields a live pointer; the full
@@ -7252,7 +7285,7 @@ mod tests {
         #[test]
         fn open_success_consumes_stash_and_streams_to_eof() {
             let _g = AUDIO_TEST_LOCK.lock().unwrap();
-            stash_audio_input(202, valid_input(), None);
+            stash_audio_input(202, valid_input(), None, false);
             let ptr = open_stashed_session_audio(202);
             assert_ne!(ptr, 0, "the fixture opens");
             assert!(!stash_present(202), "consumed on success");
@@ -7288,7 +7321,7 @@ mod tests {
         #[test]
         fn owned_decoder_seeks_and_continues() {
             let _g = AUDIO_TEST_LOCK.lock().unwrap();
-            stash_audio_input(303, valid_input(), None);
+            stash_audio_input(303, valid_input(), None, false);
             let ptr = open_stashed_session_audio(303);
             assert_ne!(ptr, 0);
             let _ = session_audio_read(ptr, 4800); // establish origin

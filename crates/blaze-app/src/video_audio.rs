@@ -36,6 +36,7 @@ mod imp {
             _input: &VideoInput,
             _session_id: VideoSessionId,
             _gain: f32,
+            _night_mode: bool,
             _initial_track: Option<&blaze_decode::TrackLocator>,
         ) -> Option<VideoAudio> {
             None
@@ -143,13 +144,14 @@ mod imp {
             input: &VideoInput,
             session_id: VideoSessionId,
             gain: f32,
+            night_mode: bool,
             initial_track: Option<&blaze_decode::TrackLocator>,
         ) -> Option<VideoAudio> {
             let selected = match initial_track {
                 Some(blaze_decode::TrackLocator::FfStream(index)) => Some(*index),
                 _ => None,
             };
-            let decoder = FfAudioDecoder::open_track(input, u16::MAX, selected).ok()?;
+            let decoder = FfAudioDecoder::open_movie(input, u16::MAX, selected, night_mode).ok()?;
             let (rate, channels) = (decoder.rate(), decoder.channels());
             if rate == 0 || channels == 0 {
                 return None;
@@ -375,14 +377,19 @@ mod imp {
                         );
                         anchor + written
                     };
-                    let next = FfAudioDecoder::open_track(&input, u16::MAX, Some(stream))
-                        .ok()
-                        .and_then(|mut d| d.seek(target).ok().map(|_| d))
-                        .and_then(|mut d| {
-                            let landing = d.read(1).unwrap_or_default();
-                            let sink = spawn_pw_cat(d.rate(), d.channels())?;
-                            Some((d, landing, sink))
-                        });
+                    let next = FfAudioDecoder::open_movie(
+                        &input,
+                        u16::MAX,
+                        Some(stream),
+                        decoder.night_mode(),
+                    )
+                    .ok()
+                    .and_then(|mut d| d.seek(target).ok().map(|_| d))
+                    .and_then(|mut d| {
+                        let landing = d.read(1).unwrap_or_default();
+                        let sink = spawn_pw_cat(d.rate(), d.channels())?;
+                        Some((d, landing, sink))
+                    });
                     let ok = match next {
                         Some((d, landing, mut sink)) => {
                             // The new pipeline is whole — now retire the old one.
@@ -528,10 +535,17 @@ mod imp {
             input: &VideoInput,
             session_id: VideoSessionId,
             gain: f32,
+            night_mode: bool,
             initial_track: Option<&blaze_decode::TrackLocator>,
         ) -> Option<VideoAudio> {
-            crate::wasapi_audio::WasapiAudio::open(input, session_id, gain, initial_track)
-                .map(VideoAudio)
+            crate::wasapi_audio::WasapiAudio::open(
+                input,
+                session_id,
+                gain,
+                night_mode,
+                initial_track,
+            )
+            .map(VideoAudio)
         }
 
         /// Pause (session paused / rebuffering) — keeps the position.
@@ -614,7 +628,8 @@ mod tests {
             name: "sub/clip.mp4".into(),
         };
         // Muted: the test must not make noise; the clock runs regardless.
-        let audio = VideoAudio::open(&input, VideoSessionId(9), 0.0, None).expect("engine spawns");
+        let audio =
+            VideoAudio::open(&input, VideoSessionId(9), 0.0, false, None).expect("engine spawns");
         let t0 = std::time::Instant::now();
         loop {
             if let Some(s) = audio.sample() {
@@ -645,7 +660,8 @@ mod tests {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video/multitrack.mp4");
         let input = VideoInput::Path(fixture);
-        let audio = VideoAudio::open(&input, VideoSessionId(3), 0.0, None).expect("engine spawns");
+        let audio =
+            VideoAudio::open(&input, VideoSessionId(3), 0.0, false, None).expect("engine spawns");
         let t0 = std::time::Instant::now();
         loop {
             match audio.sample().map(|s| s.state) {
@@ -724,7 +740,7 @@ mod tests {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../blaze-decode/tests/fixtures/video/color_with_tone.mp4");
         let input = VideoInput::Path(fixture);
-        let audio = VideoAudio::open(&input, VideoSessionId(1), 0.0, None).expect("engine");
+        let audio = VideoAudio::open(&input, VideoSessionId(1), 0.0, false, None).expect("engine");
         // Wait until it's ready (Paused), then resume. Skip if the engine reports
         // Failed — this host has no default render endpoint (headless / RDP), so
         // there is nothing to play; that's the environment, not a code fault.

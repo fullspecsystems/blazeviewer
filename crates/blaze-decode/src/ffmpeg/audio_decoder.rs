@@ -22,6 +22,7 @@ use ffmpeg_next as ff;
 
 use super::io::FfInput;
 use super::pcm::append_interleaved_f32;
+use crate::movie_audio::MovieMix;
 use crate::video::VideoInput;
 
 /// Watchdog for one blocking read/seek burst (hostile-input bound, plan §6).
@@ -214,6 +215,12 @@ pub struct FfAudioDecoder {
     at_eof: bool,
     /// Interleaved samples decoded but not yet handed out.
     pending: Vec<f32>,
+    /// Native interleave space reused across packets when folding to stereo.
+    scratch: Vec<f32>,
+    mix: MovieMix,
+    /// Frames since the last packet timestamp. Round cumulative time once
+    /// because the lookahead normally leaves pending audio across reads.
+    pts_frames: usize,
     /// Media position (stream units) of `pending[0]` — the seek-discard cursor
     /// and the landing report.
     pending_pts: i64,
@@ -239,8 +246,8 @@ impl FfAudioDecoder {
     }
 
     /// [`open`](Self::open) with an output channel ceiling: sources wider than
-    /// `max_channels` (5.1/7.1) are folded to stereo (center/LFE to both sides,
-    /// surrounds to their side, ATSC-style clip guard). The macOS sink uses 2 —
+    /// `max_channels` (5.1/7.1) are folded to stereo with linked peak limiting.
+    /// The macOS sink uses 2 —
     /// AVAudioEngine's graph rejects wider-than-stereo standard formats there.
     pub fn open_capped(input: &VideoInput, max_channels: u16) -> Result<FfAudioDecoder, String> {
         Self::open_track(input, max_channels, None)
@@ -260,6 +267,16 @@ impl FfAudioDecoder {
         max_channels: u16,
         track: Option<usize>,
     ) -> Result<FfAudioDecoder, String> {
+        Self::open_movie(input, max_channels, track, false)
+    }
+
+    /// Movie playback with optional level matching before user volume.
+    pub fn open_movie(
+        input: &VideoInput,
+        max_channels: u16,
+        track: Option<usize>,
+        night_mode: bool,
+    ) -> Result<Self, String> {
         // Playback open (task #133): this input reads the full interleaved
         // container (matroskadec fetches every payload regardless of stream
         // selection) AND its clock is the session's pacing master — so it gets
@@ -363,9 +380,23 @@ impl FfAudioDecoder {
             eof_sent: false,
             at_eof: false,
             pending: Vec::new(),
+            scratch: Vec::new(),
+            mix: MovieMix::new(
+                rate,
+                channels.into(),
+                native_mask,
+                out_channels != channels,
+                night_mode,
+            ),
+            pts_frames: 0,
             pending_pts: 0,
             discard_until: None,
         })
+    }
+
+    /// Preserve the current session's setting when opening a different track.
+    pub fn night_mode(&self) -> bool {
+        self.mix.night_mode()
     }
 
     /// Arm an owned cancel flag (plan 1F): the owner (the macOS feeder queue's
@@ -435,7 +466,8 @@ impl FfAudioDecoder {
         // 4096 (the owner's "backward seek breaks audio" — the discard window
         // overran the guard and faked a corrupt-input error). Reset on every frame.
         let mut stuck = 0usize;
-        while self.pending.len() < want && !self.at_eof {
+        let buffered = want.saturating_add(self.mix.lookahead_samples());
+        while self.pending.len() < buffered && !self.at_eof {
             let mut decoded = ff::frame::Audio::empty();
             if self.decoder.receive_frame(&mut decoded).is_ok() {
                 stuck = 0; // the decoder is alive (this frame may be discarded)
@@ -477,8 +509,13 @@ impl FfAudioDecoder {
             // is side-effect-free (was fused into `frames_to_units`, a refactor trap).
             self.anchor_origin();
         }
+        self.mix.process(&mut self.pending, take);
         let out: Vec<f32> = self.pending.drain(..take).collect();
-        self.pending_pts += self.frames_to_units(take / self.out_channels.max(1) as usize);
+        let before = self.frames_to_units(self.pts_frames);
+        self.pts_frames += take / self.mix.channels();
+        self.pending_pts = self
+            .pending_pts
+            .saturating_add(self.frames_to_units(self.pts_frames) - before);
         Ok(out)
     }
 
@@ -487,6 +524,7 @@ impl FfAudioDecoder {
         let ts = decoded.timestamp().unwrap_or(self.pending_pts);
         if self.pending.is_empty() {
             self.pending_pts = ts;
+            self.pts_frames = 0;
         }
         if let Some(target) = self.discard_until {
             let end = ts + self.frames_to_units(decoded.samples());
@@ -496,18 +534,28 @@ impl FfAudioDecoder {
             self.discard_until = None;
             self.pending.clear();
             self.pending_pts = ts;
+            self.pts_frames = 0;
         }
-        if self.out_channels == self.channels {
-            append_interleaved_f32(decoded, self.channels as usize, &mut self.pending)
-                .map_err(|fmt| AudioError::Fatal(format!("unsupported audio sample format: {fmt}")))
+        // The interleaver and speaker matrix both use the opened track's stride.
+        // SAFETY: the received frame is live for this borrow, including its layout.
+        if unsafe { (*decoded.as_ptr()).ch_layout.nb_channels } != i32::from(self.channels) {
+            return Err(AudioError::Fatal(
+                "audio channel count changed during playback".into(),
+            ));
+        }
+        let fold = self.out_channels != self.channels;
+        let dst = if fold {
+            self.scratch.clear();
+            &mut self.scratch
         } else {
-            let mut native = Vec::new();
-            append_interleaved_f32(decoded, self.channels as usize, &mut native).map_err(
-                |fmt| AudioError::Fatal(format!("unsupported audio sample format: {fmt}")),
-            )?;
-            fold_to_stereo(&native, self.channels as usize, &mut self.pending);
-            Ok(())
+            &mut self.pending
+        };
+        append_interleaved_f32(decoded, self.channels.into(), dst)
+            .map_err(|fmt| AudioError::Fatal(format!("unsupported audio sample format: {fmt}")))?;
+        if fold {
+            self.mix.append(&self.scratch, &mut self.pending);
         }
+        Ok(())
     }
 
     /// In-place seek: demuxer to ≤ `to`, decoder flushed, forward discard to
@@ -552,6 +600,7 @@ impl FfAudioDecoder {
         self.eof_sent = false;
         self.at_eof = false;
         self.pending.clear();
+        self.mix.reset();
         self.discard_until = Some(target);
         Ok(to)
     }
@@ -601,47 +650,6 @@ impl FfAudioDecoder {
 fn demux_target_us(pts: i64, time_base: (i32, i32)) -> i64 {
     use ff::Rescale;
     pts.rescale(time_base, (1, ff::ffi::AV_TIME_BASE))
-}
-
-/// Fold interleaved multichannel PCM to stereo, appending to `out`. FFmpeg's
-/// default channel order is FL FR FC LFE BL BR (then side/extra pairs): center
-/// and LFE feed both sides, surrounds their own side at −3 dB, with the
-/// ATSC-style 1/(1+√½+√½) ≈ 0.414 scale as the clip guard. Deliberately simple
-/// — correct-sounding beats bit-exact for a v1 downmix.
-fn fold_to_stereo(samples: &[f32], src_ch: usize, out: &mut Vec<f32>) {
-    const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    // Worst 5.1 sum per side: front(1) + center(√½) + LFE(0.5) + surround(√½).
-    const GUARD: f32 =
-        1.0 / (1.0 + std::f32::consts::FRAC_1_SQRT_2 + 0.5 + std::f32::consts::FRAC_1_SQRT_2);
-    if src_ch < 2 {
-        out.extend_from_slice(samples);
-        return;
-    }
-    out.reserve(samples.len() / src_ch * 2);
-    for frame in samples.chunks_exact(src_ch) {
-        let mut l = frame[0];
-        let mut r = frame[1];
-        for (i, &s) in frame.iter().enumerate().skip(2) {
-            match i {
-                2 => {
-                    // Front center — both sides.
-                    l += SIDE * s;
-                    r += SIDE * s;
-                }
-                3 => {
-                    // LFE — both sides, quieter.
-                    l += 0.5 * s;
-                    r += 0.5 * s;
-                }
-                // Surround/side pairs: even index = left of the pair.
-                i if i % 2 == 0 => l += SIDE * s,
-                _ => r += SIDE * s,
-            }
-        }
-        // 7.1's extra pair can still exceed the 5.1-sized guard — hard-clamp.
-        out.push((l * GUARD).clamp(-1.0, 1.0));
-        out.push((r * GUARD).clamp(-1.0, 1.0));
-    }
 }
 
 #[cfg(test)]
@@ -1084,24 +1092,32 @@ mod tests {
         assert_eq!(native.channels(), 6, "uncapped stays native");
     }
 
-    /// The fold math: center feeds both sides equally; a hard-left source stays
-    /// left; stereo/mono inputs pass through untouched.
     #[test]
-    fn fold_to_stereo_routes_channels() {
-        // One 5.1 frame with only FC lit.
-        let mut out = Vec::new();
-        fold_to_stereo(&[0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 6, &mut out);
-        assert_eq!(out.len(), 2);
-        assert!((out[0] - out[1]).abs() < 1e-6, "center is equal in both");
-        assert!(out[0] > 0.2, "audibly present: {}", out[0]);
-        // Only FL lit → right stays silent.
-        out.clear();
-        fold_to_stereo(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 6, &mut out);
-        assert!(out[0] > 0.3 && out[1].abs() < 1e-6);
-        // Full-scale everywhere never exceeds ±1 (the clip guard).
-        out.clear();
-        fold_to_stereo(&[1.0; 6], 6, &mut out);
-        assert!(out[0] <= 1.0 && out[1] <= 1.0, "{out:?}");
+    fn folded_dialogue_retains_reference_gain_and_tail_and_has_no_clock_drift() {
+        let input = VideoInput::Path(fixture("tone_51.mp4"));
+        let mut native = FfAudioDecoder::open(&input).unwrap();
+        let mut capped = FfAudioDecoder::open_capped(&input, 2).unwrap();
+        let reference = native.read(48000 * 10).unwrap();
+        let mut actual = vec![];
+        loop {
+            let batch = capped.read(31).unwrap();
+            if batch.is_empty() {
+                break;
+            }
+            actual.extend(batch);
+        }
+        assert_eq!(actual.len(), reference.len() / 3);
+        assert!(capped.position().abs_diff(native.position()) < Duration::from_millis(2));
+        for (src, dst) in reference.chunks_exact(6).zip(actual.chunks_exact(2)) {
+            let center = src[2] * std::f32::consts::FRAC_1_SQRT_2;
+            assert!((dst[0] - center).abs() < 1e-5 && (dst[1] - center).abs() < 1e-5);
+        }
+        let mut leveled = FfAudioDecoder::open_movie(&input, 2, None, true).unwrap();
+        let first = leveled.read(4800).unwrap();
+        leveled.read(24000).unwrap();
+        leveled.seek(Duration::ZERO).unwrap();
+        assert_eq!(leveled.read(4800).unwrap().len(), first.len());
+        assert!(leveled.position() < Duration::from_millis(110));
     }
 
     /// Silent clips are `Err` at open — the sink layer maps that to

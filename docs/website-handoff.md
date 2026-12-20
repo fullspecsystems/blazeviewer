@@ -6,6 +6,23 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Movie audio and Night mode (#211)**
+
+- In `video.md` and `settings/subtitles.md`, mention **Settings → Video →
+  Playback → Night mode**. It ships **off**. Turn it on and reopen the
+  movie if dialogue is hard to hear but turning up the volume makes action
+  scenes too loud. It adjusts gain as you watch. Leave it off for the
+  film’s original dynamics. It does not scan the whole film or match
+  different movies to one volume. The slider and M still work as usual.
+- On Mac it works with discs, MKV and other video decoded by Blaze.
+  Native Apple playback (typically MP4 and MOV) is unchanged. It also
+  works on Windows and in Linux builds with movie playback. The new
+  switch sits between deinterlacing and automatic episode playback.
+  Refresh both Video settings screenshots and the `settings.md` summary.
+- The Mac stereo mix is louder for surround films even with Night mode
+  off. Only peaks need limiting. If you compensated by turning up your
+  speakers, turn them down before you compare.
+
 **Unreleased · Rowan · Archive navigation and Export (#212, #213)**
 
 - In `archives.md`, update **Go Back Out**. In Thumbnails (Shift+T),

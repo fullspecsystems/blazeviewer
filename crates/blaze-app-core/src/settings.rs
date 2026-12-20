@@ -273,6 +273,8 @@ pub struct Settings {
     pub slideshow_interval_secs: f64,
     /// Deinterlace flagged video frames at field rate on the FFmpeg playback path.
     pub deinterlace: bool,
+    /// Opt-in dynamic range compression for movie audio processed by Blaze.
+    pub movie_night_mode: bool,
     /// Continue within a disc's episode group. Never advance into extras.
     pub continuous_episodes: bool,
     /// Idle pointer behavior in windowed and fullscreen viewing.
@@ -429,6 +431,7 @@ impl Default for Settings {
             model_spin_rpm: MODEL_SPIN_RPM_DEFAULT, // a turn every 12 s
             slideshow_interval_secs: slideshow::DEFAULT_INTERVAL.as_secs_f64(), // 4.0
             deinterlace: true,
+            movie_night_mode: false,
             continuous_episodes: false,
             cursor_auto_hide: CursorAutoHide::default(),
             window: None,
@@ -657,6 +660,15 @@ mod tests {
                 .unwrap()
                 .continuous_episodes
         );
+    }
+
+    #[test]
+    fn movie_night_mode_is_opt_in_and_round_trips() {
+        let mut s: Settings = toml::from_str("").unwrap();
+        assert!(!s.movie_night_mode);
+        s.movie_night_mode = true;
+        let loaded: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert!(loaded.movie_night_mode);
     }
 
     #[test]

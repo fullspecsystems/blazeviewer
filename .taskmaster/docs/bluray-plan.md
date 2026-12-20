@@ -343,6 +343,31 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · Movie audio (#211)**
+
+- The old stereo fold scaled every sample by 0.343 (−9.29 dB).
+  Use the declared native speaker mask. Keep fronts at unity, dialogue
+  and same-side surrounds at −3 dB, back centre at −6 dB per side.
+  Omit the dedicated LFE channel in stereo, matching FFmpeg’s float
+  fold. Native output keeps its speakers. Peak limiting looks 5 ms
+  into pending PCM and releases over 120 ms. The sample ceiling is
+  −1 dBFS. This does not guarantee a true-peak ceiling.
+- Optional **Night mode** compresses around −19 dBFS mean square
+  (roughly 2:1, up to +9 dB boost) before volume and mute. Off by default.
+  No stored measurements or scan. Start a new session to apply it.
+- Mac, Godfather UHD, English TrueHD stream 2, 48 kHz 5.1 side.
+  60 s starting at 425.467 and 6352.846 s measured −31.4/−41.2 LUFS
+  before and −22.1/−31.9 after, matching the float stereo reference.
+  With Night mode on they read −22.0/−27.9. A loud minute at 9610 s
+  measured −12.9 LUFS (−0.9 dBTP), or −17.3 (−2.0 dBTP) in Night mode.
+  The uncapped reference hit +2.5 dBTP around 9643.3 s. AC-3 stream 3
+  at 425.467 and 9610 s measured −22.2 and −13.3 LUFS after the fix.
+- Windows keeps the WASAPI direct speaker map. A stereo mix-format
+  fallback now folds the centre too. Test the fallback with a centre
+  tone if available. Check mute, volume, seeking and switching between
+  stereo and surround, then retry with Night mode. Do not change
+  system volume. Linux keeps native PipeWire channel counts.
+
 **2026-12-20 · Rowan → Ember · Dolby Vision HEVC**
 
 - The FFmpeg video worker reads decoded picture metadata through the
