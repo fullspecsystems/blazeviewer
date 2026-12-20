@@ -68,6 +68,9 @@ jobs:
       - name: Prefer Git Bash for shell:bash steps
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\bin"
+      - name: Report Windows codecs registered for the runner
+        shell: powershell
+        run: ./scripts/windows-codec-report.ps1
       # A persistent checkout from before *.pdf was marked binary can retain
       # CRLF conversions even after reset --hard. They invalidate PDF offsets.
       - name: Check PDF fixture line endings
@@ -100,6 +103,7 @@ jobs:
       # helper exports the env to later steps.
       # cl.exe is on PATH in this shell only. Compile the WGC helper here.
       - name: Set up Visual Studio and test HDR measurements without screen access
+        id: vs
         shell: pwsh
         run: |
           ./scripts/vs-dev-env.ps1 -Arch x64
@@ -107,12 +111,15 @@ jobs:
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
+      # A system codec failure must fail the job, but the independent native
+      # setup and tests still need to run. Guard on prerequisites, never on
+      # another test suite's success. Same policy for ARM64 below.
       # The `libheif` + `dav1d` + `ffprobe` features ship in the release build (tasks.json
       # #16 / #76 / #100), so CI must keep them compiling — they're cfg'd out of the default
       # build and would otherwise rot invisibly. The vcpkg tree persists on the runner
       # machine; only a brand-new machine pays the ~15 min vcpkg C build (dav1d is
-      # seconds on top — binary cache; FFmpeg is a few minutes, demuxers-only).
+      # seconds on top — binary cache; FFmpeg takes a few minutes).
       # The guard probes the **DLL tree's bin dir** (task #77): the ship build links the
       # dynamic triplet for LGPL relink compliance, and an import lib and a static lib share
       # a name — so checking lib\heif.lib would accept a pre-#77 static tree, skip setup, and
@@ -123,6 +130,8 @@ jobs:
       # still on 8.1.2 while 0.5.0 shipped 8.1.3). Same check release-windows.ps1 makes; setup
       # rebuilds the port on a mismatch.
       - name: Ensure libheif + dav1d + ffmpeg (vcpkg; check FFmpeg pin and DVD support)
+        id: native
+        if: ${{ !cancelled() && steps.vs.outcome == 'success' }}
         shell: pwsh
         run: |
           $bin = "$env:VCPKG_ROOT\installed\x64-windows\bin"
@@ -140,13 +149,16 @@ jobs:
       # (The Developer shell entered above also covers FFmpeg's bindgen, which runs its own clang
       # and reads INCLUDE to find stdint.h.)
       - name: Clippy with libheif + dav1d + ffprobe (deny warnings)
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: cargo clippy -p blaze-decode -p blaze-app --features libheif,dav1d,ffprobe --all-targets --locked -- -D warnings
       - name: Test with libheif + dav1d + ffprobe
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: cargo test -p blaze-decode --features libheif,dav1d,ffprobe --locked
       # Separate step: blaze-app-core defines `ffprobe` but not libheif/dav1d, and it's where
       # the Windows details wiring lives (MF video facts + FFmpeg track catalog) — the
       # tests that caught ff_probe_video_details failing on a demuxers-only build.
       - name: Test blaze-app-core with ffprobe
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: cargo test -p blaze-app-core --features ffprobe --locked
 
   # Windows ARM64 (the Fusion VM on the Mac, task #75): NATIVE aarch64 execution of the
@@ -168,6 +180,9 @@ jobs:
       - name: Prefer Git Bash for shell:bash steps
         shell: pwsh
         run: Add-Content $env:GITHUB_PATH "C:\Program Files\Git\bin"
+      - name: Report Windows codecs registered for the runner
+        shell: powershell
+        run: ./scripts/windows-codec-report.ps1
       - name: Install Rust (rustup bootstrap; version from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
       # ⚠ This must precede EVERY cargo step on this lane, not just the ffprobe ones, and it is
@@ -181,6 +196,7 @@ jobs:
       # was not enough, because PATH crosses steps via GITHUB_PATH (not GITHUB_ENV); vs-dev-env.ps1
       # now exports it there.
       - name: VS Developer environment (clang for ring/cc-rs + FFmpeg bindgen)
+        id: vs
         shell: pwsh
         run: pwsh scripts/vs-dev-env.ps1 -Arch arm64
       # blaze-render's GPU tests each create their own wgpu device, and this VM's GPU (Parallels
@@ -189,8 +205,9 @@ jobs:
       # interactively and in CI, 2026-11-29). So blaze-render runs serially on this lane only; x64
       # and the Mac keep running it in parallel. Two steps, so one failing can't be masked.
       - name: Test (native aarch64-pc-windows-msvc, all but blaze-render)
-        run: cargo test --workspace --locked --exclude blaze-render
+        run: cargo test --workspace --locked --no-fail-fast --exclude blaze-render
       - name: Test blaze-render (native arm64, one test at a time for the VM's small GPU)
+        if: ${{ !cancelled() && steps.vs.outcome == 'success' }}
         run: cargo test -p blaze-render --locked -- --test-threads=1
       # The shipped native features must not rot on the ARM64 channel either
       # (task #76 / #100): ensure the arm64 vcpkg libs, then run the feature-on tests.
@@ -201,6 +218,8 @@ jobs:
       # not a flake. The DLL triplet (task #77) is likewise unproven on arm64.
       # Pinned-FFmpeg check: see the x64 lane's step.
       - name: Ensure libheif + dav1d + ffmpeg (vcpkg arm64; check FFmpeg pin and DVD support)
+        id: native
+        if: ${{ !cancelled() && steps.vs.outcome == 'success' }}
         shell: pwsh
         run: |
           $bin = "$env:VCPKG_ROOT\installed\arm64-windows\bin"
@@ -216,8 +235,10 @@ jobs:
             Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
           }
       - name: Test with libheif + dav1d + ffprobe (native arm64)
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: cargo test -p blaze-decode --features libheif,dav1d,ffprobe --locked
       - name: Test blaze-app-core with ffprobe (native arm64)
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: cargo test -p blaze-app-core --features ffprobe --locked
 
   # The Linux gate (task #71): clippy -D warnings + tests + release build over the FULL crate
