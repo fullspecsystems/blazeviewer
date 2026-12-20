@@ -1,4 +1,12 @@
-# Blaze Viewer — Current Status (session handoff)
+# Blaze Viewer — Session handoff
+
+**2026-12-20 · Unreleased work since 0.8.0**. Start with the
+[changes](../CHANGELOG.md#unreleased), [disc and video testing](docs/bluray-plan.md#handoff),
+[website handoff](../docs/website-handoff.md) and [release checklist](docs/release-checklist.md).
+Manual playback review and Windows CI are in progress. See the
+[active tasks](tasks/tasks.json) for follow-ups.
+
+## Historical notes from July 2026
 
 _Last updated: 2026-07-23 (rev 36). **0.3.1 SHIPPED on macOS + Linux + Windows x64** (tagged `v0.3.1`) —
 **only Windows ARM64 remains** (owner cutting it on a separate box). Contents: #131 NS0 de-dup (both

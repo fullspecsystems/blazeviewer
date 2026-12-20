@@ -6,6 +6,23 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · 2026-12-20 · Guide checks through `ba9a7faf`**
+
+- All eight app links and anchors passed against the site's local `public/`.
+  The live `/docs/blu-ray/` returned 404. Deploy that guide and rerun
+  `python3 scripts/check-doc-links.py --live` before shipping.
+- Update Video, Blu-ray, Subtitles and the platform comparison for the
+  DVD folders and multi-clip movies described below. The Linux AppImage
+  includes PDFium and Live Photos. Its release script still omits
+  `ffvideo`, so leave movie and disc playback out of its feature list.
+- Windows x64 checks covered opening a disc folder, `BDMV` and the index,
+  disc artwork, language picks, PGS on HDR and SDR displays, and resizing
+  while paused. Frame checks on a split feature agreed with the Mac.
+  Keep forced translation examples and packaged file actions on the review list.
+- Keep external subtitle examples to SRT and WebVTT pending the external
+  ASS check in the site's coverage notes. A DVD can show combing in motion.
+  Avoid promising deinterlacing, gapless transitions or automatic episode advance.
+
 **Unreleased · Rowan · Disc playback and audio**
 
 - Use **Playback → Audio** on a poster to choose a track before pressing
@@ -82,9 +99,8 @@ the published manual. Use the Git history of this file for earlier releases.
   can show individual forced objects in a matching PGS track. Disc language
   labels come from the clip information when the folder was opened as a
   main feature. A loose M2TS can lack labels.
-- Leave OCR, DVD/VobSub and standalone SUP
-  files out of the current guide. The planned comparison mode is for a
-  later prototype.
+- Include VobSub for DVD folders. Leave OCR, comparison mode and standalone
+  SUP files out of the current guide.
 
 **Unreleased · Rowan · Blu-ray folders**
 
@@ -119,13 +135,11 @@ the published manual. Use the Git history of this file for earlier releases.
   `Movie (2026)/Movie (2026).en.srt` follows the folder name even if the
   disc title differs. Select it in the usual subtitle picker. Use subtitles
   timed for this cut. Opening a loose clip still uses the clip filename.
-- Blaze needs one clear movie spanning an entire clip. For a recognized
-  disc with split or ambiguous titles, **Browse Clips** opens `BDMV/STREAM`
+- Blaze needs one clear movie spanning one or more compatible, complete
+  clips. For ambiguous or unsupported titles, **Browse Clips** opens `BDMV/STREAM`
   without starting a clip. Dismiss the notice to keep browsing where you are.
-  No disc menus, physical or encrypted discs, ISO images or DVD playback.
+  No disc menus, physical or encrypted discs, or ISO images.
   Avoid using an official format logo in artwork.
-  The Mac playback check used an SMB copy. Other systems still need real
-  playback checks with their installed codecs.
 
 **Unreleased · Rowan · Movie controls and chapters**
 

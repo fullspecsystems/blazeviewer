@@ -4312,6 +4312,120 @@
         "testStrategy": "Assert the first video frame is within one frame of a target between keyframes, also on backward and paused seeks. Verify that audio acknowledges the landing and no extra preroll is incurred on indexed MKVs.",
         "subtasks": [],
         "updatedAt": "2026-12-19T20:42:42.064Z"
+      },
+      {
+        "id": 68,
+        "title": "Choose when to hide the idle pointer",
+        "description": "Settings → General → Hide idle pointer offers Always, Videos and slideshows (default), and Never. Hide after three seconds over the picture and restore on pointer input. Keep the pointer visible over controls.",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "The core schedules a single wake in both fullscreen and windowed viewing. Both hosts check focus and controls. Store cursor_auto_hide as always, playback or never. Load the old hide_playback_cursor toggle as playback or never.",
+        "testStrategy": "Covered by core clock and input tests, Mac bridge tests and a Mac slideshow probe. Xvfb verified cursor pixels and the opt-out. Weston verified that Wayland hides on the deadline and restores on movement. Windows built and passed the core tests. Check focus changes, drag, pause, pointer movement, controls and the setting on a Windows desktop.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Core idle auto-hide policy + emit SetCursor(Hidden)",
+            "description": "Use the existing wake schedule for a three-second playback timeout. Check movement, slide changes, pause, drag, focus and the opt-out.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 2,
+            "title": "winit shell: actually hide via set_cursor_visible",
+            "description": "Use Window::set_cursor_visible on Windows and Linux. Avoid repeated visibility updates and keep controls and resize handles usable.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 3,
+            "title": "macOS: confirm/adjust the hide behavior",
+            "description": "Use NSCursor.setHiddenUntilMouseMoves over the active picture. Restore on menu tracking or loss of focus and restart the countdown on return.",
+            "status": "done",
+            "parentId": "undefined"
+          },
+          {
+            "id": 4,
+            "title": "Pointer visibility setting in both shells",
+            "description": "Expose all three modes in SwiftUI and egui, and round-trip each choice through the Settings form.",
+            "status": "done",
+            "parentId": "undefined"
+          }
+        ],
+        "updatedAt": "2026-12-17"
+      },
+      {
+        "id": 172,
+        "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP)",
+        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1. 2026-12-10 (night, owner: \"work through all the phases\"): Phases 1-5 implemented on main and the format list widened (QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad as highlighted source). What is verified and what is owed: quicklook-plan.md Handoff, 2026-12-10 (night 2).",
+        "status": "done",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Phase 0: gates and spikes (privacy gate, precedence, the real core in a stub extension, Quick Look's limits)",
+            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); 2026-12-10: on macOS 27.2 (owner's Mac) the core must be linked at launch, not dlopened (the sandbox blocks it outside /Applications); with that, all four formats render, and ours wins for Bambu Studio's UTIs. Owed: the macOS 27 privacy gate, Spotlight, Developer ID library validation. Closed 2026-12-10: the macOS 27 privacy gate, Spotlight and Developer ID library validation moved to Phase 5 (release checks).",
+            "status": "done"
+          },
+          {
+            "id": 2,
+            "title": "Phase 1: the Rust core as one dylib for the app (signing, guards, FFmpeg audits, --static-core lever, A/B launch and pump measurements)",
+            "description": "Plan §4.1 and §5 Phase 1. Owner chose the shared-dylib route 2026-12-09. Built with cargo rustc --crate-type cdylib from build-swift-host.sh; Cargo.toml unchanged. The Homebrew-trap audit must move to the core dylib and the .appex or it passes vacuously. 2026-12-10: implemented (build-swift-host.sh, create-package --lib, guards, --static-core, bundle-ffmpeg/release audits). A/B: launch->core p50 105.5 vs 108.6 ms static, p95 130.1 vs 147.6; heap equal; DMG +0.56 MB, installed -2.2 MB. Owed: first-photo and pump A/B with the display awake; the owner using the dylib build day to day.",
+            "status": "done"
+          },
+          {
+            "id": 3,
+            "title": "Phase 2: pb-decode::preview (explicit dispatch, preview limits, one normalization to premultiplied sRGB) and the C ABI in pb-mac-ffi",
+            "description": "Plan §4.2 and §4.3, test-first. No file name crosses into Rust; errors are fixed codes; pb_preview_init installs a silent panic hook (extension only). Landed f47e26fb. Follow-up owed: STEP per-part triangle enforcement in pb-mesh::step.",
+            "status": "done"
+          },
+          {
+            "id": 4,
+            "title": "Phase 3: the BlazeQuickLook .appex (SwiftPM target, link, bundle assembly, entitlements, Info.plist, serial worker, signposts, dev runbook)",
+            "description": "Plan §4.4 and §4.5. Owner smoke on the physical console. 2026-12-10: mac/Sources/BlazeQuickLook + mac/PbQuickLookPages (swift test), Info-quicklook.plist, entitlements, scripts/quicklook-dev-install.sh. 51 corpus files verified through it on macOS 27.2. Owed: the owner on the physical console (Space, preview pane, Gallery).",
+            "status": "done"
+          },
+          {
+            "id": 5,
+            "title": "Phase 4: measure and tune (cold/warm latency p50/p95/p99 per format over the corpora, memory, download cost; set limits and render size)",
+            "description": "Plan §5 Phase 4. 2026-12-10: quicklook_bench over the corpus and LibreDWG (worst 261 ms; DWG p95 6.5 ms); STEP stops meshing at the cap; limits kept. Owed: memory while arrowing through a folder in Finder.",
+            "status": "done"
+          },
+          {
+            "id": 6,
+            "title": "Phase 5: release and docs (signing order, stapled + spctl gate, Sparkle-upgrade check, audits, cutting-a-release skill, CLAUDE.md, CHANGELOG)",
+            "description": "Plan §4.5 and §5 Phase 5. 2026-12-10: release-macos.sh signs the core and the sandboxed extension, audits every Mach-O, spctl gates; CLAUDE.md, cutting-a-release, CHANGELOG, notices updated. Owed (owner): a Developer ID trial build + notarization, Quick Look after a Sparkle upgrade, the privacy gate on macOS 27, Spotlight.",
+            "status": "done"
+          },
+          {
+            "id": 7,
+            "title": "Widened formats (owner, 2026-12-10): QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad source",
+            "description": "pb-decode::preview ids 5-10, pb-app-core::file_preview, pb_preview_render_file / pb_preview_video_facts, the extension pages. Done 2026-12-10 (2db27ad0, ae7a6ece, 6816e32f).",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 174,
+        "title": "Skip macOS archive litter (__MACOSX/, ._name) in Blaze's own archive views",
+        "description": "Found 2026-12-10 building #172: a ZIP made by macOS Finder carries AppleDouble entries (__MACOSX/._page.jpg) that have picture extensions but hold no picture. The Quick Look comic path skips them (pb-app-core::file_preview::is_apple_double); nothing else in the tree filters them (checked: no AppleDouble handling in pb-source, pb-core or the rest of pb-app-core), so Blaze's archive deck should list them as pictures that fail to decode (not yet seen in the app). Reuse the same predicate in the archive scan (pb-source or the archive open in pb-app-core). Test with a Finder-made ZIP.",
+        "status": "done",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-17",
+        "details": "The archive source filters AppleDouble names and __MACOSX directory components before indexing or estimating memory. Verified with ZIP and 7z tests and a Mac-created ZIP containing two real files and two metadata entries."
+      },
+      {
+        "id": 190,
+        "title": "Windows: a 4K video shows no picture in a small window",
+        "description": "In a 1282x839 window, a 4K video's poster never appears: the viewport stays empty. 1080p and smaller clips show. Released 0.8.0 has it too.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Found 2026-12-18 by the HDR window check (pq.4k.mp4 / hlg.4k.mp4 report 'card not found'); released 0.8.0 has it. Fixed 2026-12-19. Cause: not 4K as such but timing. At launch the window's first resize settles 180 ms after it arrives (RESIZE_SETTLE). A poster walk still running then keeps its old fit (selections survive a geometry change, #119), so its Fit artifact lands stale and route_poster_selection rightly drops it, keeping the choice for a replay. But nothing planned again: the resize had already planned, and the parked sharpen gate re-plans only when its set changes, so the placeholder stayed up for good. 1080p walks (~160 ms) and release SDR 4K (~235 ms) usually beat the settle; HDR 4K (1.1-2.1 s) never did. Any resize during any walk (a slow SMB film, say) had the same result. Fix: PosterSelector::ask_recut/recut_pending, and the tick plans once when a recut is owed (the replay at the new size, from the choice). A cut within decode-to-fit's 4 px slack of what the settled fit would make is shown as is (poster_select::cut_still_fits), so the launch case costs no replay at all. Tests: a_poster_walk_that_outlives_a_resize_still_reaches_the_screen and a_walk_cut_a_few_pixels_off_the_settled_size_is_shown_as_is (real pool, tick and resize; the walk is a fake held across the settle; failed before the fix), plus the ledger and slack tests. Verified on the physical HDR desktop: the window check, all 14 default cases including both 4K clips, and startup, navigation, a mid-walk resize, a resize after the poster and playback on 4K SDR/PQ/HLG.",
+        "subtasks": []
       }
     ]
   }

@@ -116,47 +116,6 @@
         "updatedAt": "2026-11-29"
       },
       {
-        "id": 68,
-        "title": "Choose when to hide the idle pointer",
-        "description": "Settings → General → Hide idle pointer offers Always, Videos and slideshows (default), and Never. Hide after three seconds over the picture and restore on pointer input. Keep the pointer visible over controls.",
-        "status": "done",
-        "priority": "medium",
-        "dependencies": [],
-        "details": "The core schedules a single wake in both fullscreen and windowed viewing. Both hosts check focus and controls. Store cursor_auto_hide as always, playback or never. Load the old hide_playback_cursor toggle as playback or never.",
-        "testStrategy": "Covered by core clock and input tests, Mac bridge tests and a Mac slideshow probe. Xvfb verified cursor pixels and the opt-out. Weston verified that Wayland hides on the deadline and restores on movement. Windows built and passed the core tests. Check focus changes, drag, pause, pointer movement, controls and the setting on a Windows desktop.",
-        "subtasks": [
-          {
-            "id": 1,
-            "title": "Core idle auto-hide policy + emit SetCursor(Hidden)",
-            "description": "Use the existing wake schedule for a three-second playback timeout. Check movement, slide changes, pause, drag, focus and the opt-out.",
-            "status": "done",
-            "parentId": "undefined"
-          },
-          {
-            "id": 2,
-            "title": "winit shell: actually hide via set_cursor_visible",
-            "description": "Use Window::set_cursor_visible on Windows and Linux. Avoid repeated visibility updates and keep controls and resize handles usable.",
-            "status": "done",
-            "parentId": "undefined"
-          },
-          {
-            "id": 3,
-            "title": "macOS: confirm/adjust the hide behavior",
-            "description": "Use NSCursor.setHiddenUntilMouseMoves over the active picture. Restore on menu tracking or loss of focus and restart the countdown on return.",
-            "status": "done",
-            "parentId": "undefined"
-          },
-          {
-            "id": 4,
-            "title": "Pointer visibility setting in both shells",
-            "description": "Expose all three modes in SwiftUI and egui, and round-trip each choice through the Settings form.",
-            "status": "done",
-            "parentId": "undefined"
-          }
-        ],
-        "updatedAt": "2026-12-17"
-      },
-      {
         "id": 73,
         "title": "Split menu.rs → shared menu_model + #[cfg(windows)] windows_menu; move muda to Windows-only deps",
         "description": "Codex's 'much cleaner boundary' for the menu, as a behavior-preserving follow-up AFTER #70 lands (menu.rs de-macOS'd but still cross-platform with dead_code band-aids and muda compiled-dead on Linux). Extract the dependency-free menu actions / spec / navigation (shared by the Windows muda menu AND the Linux egui menu) into a shared menu_model; move the native muda construction, handles, attachment, state sync, and context-menu presentation into windows_menu.rs (#[cfg(windows)]); keep panels_ui.rs consuming the pure model for the Linux egui menu. Then relocate muda to [target.'cfg(windows)'.dependencies] (no longer compiled dead on Linux) and DELETE the cfg_attr(..., allow(dead_code)) band-aids added in f71c0720. Behavior-preserving; the MenuAction->Action dedup is a separate later cleanup, NOT this. || TRIAGE 2026-11-29: Not started: no menu_model.rs / windows_menu.rs; muda is still a dependency on every platform; five allow(dead_code) band-aids remain in menu.rs. Behaviour-preserving cleanup.",
@@ -254,7 +213,7 @@
       {
         "id": 88,
         "title": "Spike: read-only Apple Photos Library (.photoslibrary) as an ItemSource - go/no-go",
-        "description": "Feasibility spike: point PhotoBlaze at a macOS Photos library (~/Pictures/Photos Library.photoslibrary) and browse it in-place — photos, videos, and Live Photos — without exporting first. The library is a package: originals/<hex>/<uuid>.<ext> master files, resources/ derivatives, and database/Photos.sqlite (Core Data Z_-tables) holding names/dates/albums/Live-Photo pairings. Two routes: (a) direct read-only SQLite + filesystem — works cross-platform (Win + Mac) on any local/copied library, but chases an undocumented schema and can't reach iCloud 'optimize storage' cloud-only originals; (b) macOS PhotoKit (PHAsset/PHImageManager/PHLivePhoto) — robust + iCloud-aware but Mac-only. Fits the existing PhotoSource seam (like Zip/7z sources) and the synthetic folder-tree seam (albums/years/moments as 'folders'); the decode + video + Live-Photo pipelines already handle exactly this content. Output a go/no-go with recommended architecture and effort. Read-only only — never write to the library (no-trace guarantee). || TRIAGE 2026-11-29: No code. PhotoSource is now ItemSource (152ef96b). Removed the dangling dependency on \"79\" (not a task id). Speculative; keep only if the owner still wants it.",
+        "description": "Feasibility spike: point Blaze Viewer at a macOS Photos library (~/Pictures/Photos Library.photoslibrary) and browse it in-place — photos, videos, and Live Photos — without exporting first. The library is a package: originals/<hex>/<uuid>.<ext> master files, resources/ derivatives, and database/Photos.sqlite (Core Data Z_-tables) holding names/dates/albums/Live-Photo pairings. Two routes: (a) direct read-only SQLite + filesystem — works cross-platform (Win + Mac) on any local/copied library, but chases an undocumented schema and can't reach iCloud 'optimize storage' cloud-only originals; (b) macOS PhotoKit (PHAsset/PHImageManager/PHLivePhoto) — robust + iCloud-aware but Mac-only. Fits the existing PhotoSource seam (like Zip/7z sources) and the synthetic folder-tree seam (albums/years/moments as 'folders'); the decode + video + Live-Photo pipelines already handle exactly this content. Output a go/no-go with recommended architecture and effort. Read-only only — never write to the library (no-trace guarantee). || TRIAGE 2026-11-29: No code. PhotoSource is now ItemSource (152ef96b). Removed the dangling dependency on \"79\" (not a task id). Speculative; keep only if the owner still wants it.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
@@ -316,7 +275,7 @@
             "parentId": "undefined"
           }
         ],
-        "updatedAt": "2026-11-29"
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 95,
@@ -1048,30 +1007,30 @@
         "id": 167,
         "title": "Housekeeping: stale docs, past CHANGELOG errors, CI health",
         "description": "Created by the 2026-11-29 triage. Small fixes found while checking tasks against the code.",
-        "status": "pending",
+        "status": "in-progress",
         "priority": "low",
         "dependencies": [],
         "details": null,
         "testStrategy": "",
-        "updatedAt": "2026-11-29",
+        "updatedAt": "2026-12-20T17:36:08.462Z",
         "subtasks": [
           {
             "id": 1,
             "title": "Stale ARM64 notes",
             "description": "release-checklist.md:100-104,143 says there is no libheif and names the arm64-windows-static-md triplet (the script uses arm64-windows); ci.yml:172-175 still says FFmpeg is UNVERIFIED on ARM64. From #75.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 2,
             "title": "ffmpeg-compliance.md item 4 (PGP) is already done",
             "description": "ffmpeg-compliance.md:45-47 records it. From #84.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Stale plan Handoffs",
             "description": "quick-sort-plan.md (the egui pane shipped), generation-metadata-plan.md (Mac debt closed by a73d6561), plans/132-door-card-present-race.md (\"not started\").",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 4,
@@ -1081,9 +1040,9 @@
           },
           {
             "id": 5,
-            "title": "CI: x64 green; ARM64 fixed but off between releases; mac-swift has no runner",
-            "description": "Windows x64 is fixed: its first clippy ran before the VS dev shell, so jxl-sys bindgen could not find libclang; the dev-shell step now comes first (541812a7), and run 46341383767 was the first green x64 job since July (all 13 steps, incl. the FFmpeg 8.1.3 pin check). What is left: mac-swift, linux-gate and windows-arm64 queue with no runner online (only GREMLIN-win is), so no run ever completes and each push cancels the last; that explains most of the \"cancelled\" history. Owner decision: bring the Buzz (Mac/Linux) and ARM64 VM runners up, or switch those jobs off (windows-arm64 has the WIN_ARM64_RUNNER variable; mac-swift and linux-gate would need a similar switch). || 2026-11-29, ARM64 runner: GitHub auto-deleted its registration for inactivity (_diag: \"Runner registrations are automatically deleted for runners that have not connected to the service recently\"); its last job was 2026-07-23 and the VM sat suspended past the ~14-day window. It was also still registered to the pre-transfer jdlien/photoblaze URL. Re-registered as W11-ARM64-arm64 (runner id 30, self-hosted/Windows/ARM64) under the existing Automatic service actions.runner.jdlien-photoblaze.W11-ARM64-arm64 (logs on as .\\gh-runner); old registration files kept in C:\\actions-runner-old-registration-20261129. Needs one elevated Start-Service (or a VM reboot) to go online. Recommendation from the VM session: WIN_ARM64_RUNNER=0 unless the VM runs persistently (flip to 1 for release weeks), since a VM suspended for 2+ weeks loses its registration again. || 2026-11-29 later: the ARM64 runner is online again (owner started the service). Its first job failed because CMake fell off PATH after the VS dev-shell step (only GREMLIN has a standalone CMake); fixed in 62faee94 (vs-dev-env.ps1 exports cmake's dir to GITHUB_PATH). Run 46347394753: windows x64 green; windows-arm64 builds jxl-sys and passes every suite except blaze-render, where 32 GPU tests fail with wgpu RequestDeviceError(OutOfMemory) in the Parallels VM (parallel device creation, or a weak/WARP adapter under the service; the Windows session and VM agent are checking --test-threads=1). Owner decision: WIN_ARM64_RUNNER=0 between releases, set to 1 before pushing the release commit and back to 0 after (cutting-a-release skill step 2, c7a1c441). Still open: the blaze-render GPU OOM on the VM, and the Buzz runner for mac-swift (linux-gate is now run at release time by release-linux-docker.sh, e6222e27). || Final 2026-11-29: the ARM64 blaze-render failure is the Parallels adapter's 2 GiB shared VRAM exhausted by six parallel wgpu test devices (serial: 79/79, measured in the VM); ci.yml now runs blaze-render in its own --test-threads=1 step (aeeafea0). Unverified in CI only because the lane is off; the next release push with WIN_ARM64_RUNNER=1 proves it. Run 46348757841: windows x64 green, windows-arm64 skipped. Remaining: a Buzz runner for mac-swift, if ever wanted.",
-            "status": "pending"
+            "title": "Verify Windows CI under the service account",
+            "description": "See .taskmaster/docs/self-hosted-runners.md. Run 50651560331 failed 13 decoder tests on x64. Compare codec registration and real decoding with the desktop session. Native setup and both feature suites now run independently of workspace test failures. ARM64 stays off between releases. The mac-swift and linux-gate jobs need an online Mac runner or equivalent local checks.",
+            "status": "in-progress"
           }
         ]
       },
@@ -1309,58 +1268,6 @@
         ]
       },
       {
-        "id": 172,
-        "title": "Quick Look previews for the formats macOS can't preview (DWG, DXF, 3MF, STEP)",
-        "description": "Owner request 2026-12-09. Pressing space in Finder on a DWG, DXF, 3MF or STEP shows nothing useful (the owner: macOS previews STL 'but not much else for 3D files'). A Quick Look preview extension backed by Blaze's own readers fills those gaps and nothing more. It can't replace Apple's previewers for types macOS already handles, and shouldn't try. Plan: .taskmaster/docs/quicklook-plan.md (rev 2, Codex-reviewed). PSD dropped from v1 by the review (same UTI as composited PSDs; the layer-only path only finds the embedded JPEG). Out of scope: a thumbnail extension (the system thumbnail cache is persistent, ruled out in 3d-models-plan.md, Libraries > Ruled out); .scad (a sandboxed extension can't run the user's OpenSCAD or read the includes beside the file, and builds take seconds); video in v1. 2026-12-10 (night, owner: \"work through all the phases\"): Phases 1-5 implemented on main and the format list widened (QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad as highlighted source). What is verified and what is owed: quicklook-plan.md Handoff, 2026-12-10 (night 2).",
-        "status": "done",
-        "priority": "medium",
-        "dependencies": [],
-        "subtasks": [
-          {
-            "id": 1,
-            "title": "Phase 0: gates and spikes (privacy gate, precedence, the real core in a stub extension, Quick Look's limits)",
-            "description": "Plan .taskmaster/docs/quicklook-plan.md §5 Phase 0 and §4.6. The privacy gate is blocking and must follow the §4.6 protocol (disposable account or VM, synthetic files, baseline, every Finder surface, all-process write tracing, DB/WAL content diffs, malformed files). Exit: a go/no-go in the plan's Handoff with the format list, limits, entry point and entitlements. 2026-12-09 (night): done on macOS 15 (mechanics, precedence, the real core loads, no OS limits, privacy gate A/B/C pass); 2026-12-10: on macOS 27.2 (owner's Mac) the core must be linked at launch, not dlopened (the sandbox blocks it outside /Applications); with that, all four formats render, and ours wins for Bambu Studio's UTIs. Owed: the macOS 27 privacy gate, Spotlight, Developer ID library validation. Closed 2026-12-10: the macOS 27 privacy gate, Spotlight and Developer ID library validation moved to Phase 5 (release checks).",
-            "status": "done"
-          },
-          {
-            "id": 2,
-            "title": "Phase 1: the Rust core as one dylib for the app (signing, guards, FFmpeg audits, --static-core lever, A/B launch and pump measurements)",
-            "description": "Plan §4.1 and §5 Phase 1. Owner chose the shared-dylib route 2026-12-09. Built with cargo rustc --crate-type cdylib from build-swift-host.sh; Cargo.toml unchanged. The Homebrew-trap audit must move to the core dylib and the .appex or it passes vacuously. 2026-12-10: implemented (build-swift-host.sh, create-package --lib, guards, --static-core, bundle-ffmpeg/release audits). A/B: launch->core p50 105.5 vs 108.6 ms static, p95 130.1 vs 147.6; heap equal; DMG +0.56 MB, installed -2.2 MB. Owed: first-photo and pump A/B with the display awake; the owner using the dylib build day to day.",
-            "status": "done"
-          },
-          {
-            "id": 3,
-            "title": "Phase 2: pb-decode::preview (explicit dispatch, preview limits, one normalization to premultiplied sRGB) and the C ABI in pb-mac-ffi",
-            "description": "Plan §4.2 and §4.3, test-first. No file name crosses into Rust; errors are fixed codes; pb_preview_init installs a silent panic hook (extension only). Landed f47e26fb. Follow-up owed: STEP per-part triangle enforcement in pb-mesh::step.",
-            "status": "done"
-          },
-          {
-            "id": 4,
-            "title": "Phase 3: the BlazeQuickLook .appex (SwiftPM target, link, bundle assembly, entitlements, Info.plist, serial worker, signposts, dev runbook)",
-            "description": "Plan §4.4 and §4.5. Owner smoke on the physical console. 2026-12-10: mac/Sources/BlazeQuickLook + mac/PbQuickLookPages (swift test), Info-quicklook.plist, entitlements, scripts/quicklook-dev-install.sh. 51 corpus files verified through it on macOS 27.2. Owed: the owner on the physical console (Space, preview pane, Gallery).",
-            "status": "done"
-          },
-          {
-            "id": 5,
-            "title": "Phase 4: measure and tune (cold/warm latency p50/p95/p99 per format over the corpora, memory, download cost; set limits and render size)",
-            "description": "Plan §5 Phase 4. 2026-12-10: quicklook_bench over the corpus and LibreDWG (worst 261 ms; DWG p95 6.5 ms); STEP stops meshing at the cap; limits kept. Owed: memory while arrowing through a folder in Finder.",
-            "status": "done"
-          },
-          {
-            "id": 6,
-            "title": "Phase 5: release and docs (signing order, stapled + spctl gate, Sparkle-upgrade check, audits, cutting-a-release skill, CLAUDE.md, CHANGELOG)",
-            "description": "Plan §4.5 and §5 Phase 5. 2026-12-10: release-macos.sh signs the core and the sandboxed extension, audits every Mach-O, spctl gates; CLAUDE.md, cutting-a-release, CHANGELOG, notices updated. Owed (owner): a Developer ID trial build + notarization, Quick Look after a Sparkle upgrade, the privacy gate on macOS 27, Spotlight.",
-            "status": "done"
-          },
-          {
-            "id": 7,
-            "title": "Widened formats (owner, 2026-12-10): QOI, PNM/PAM, farbfeld, CBZ/CBR first page, MKV/WebM/AVI/WMV poster + facts, .scad source",
-            "description": "pb-decode::preview ids 5-10, pb-app-core::file_preview, pb_preview_render_file / pb_preview_video_facts, the extension pages. Done 2026-12-10 (2db27ad0, ae7a6ece, 6816e32f).",
-            "status": "done"
-          }
-        ]
-      },
-      {
         "id": 173,
         "title": "Show a file's source in Blaze for text-based formats (.scad first)",
         "description": "Owner idea, 2026-12-10, after seeing .scad source highlighted in Quick Look (task #172): \"The comments in the file are hella useful. I half want to see those in Blaze Viewer proper ... perhaps it goes with the details view for some types of files and shows source for supported files.\" To explore later, not committed to. Starting points: the Quick Look spike's OpenSCAD tokenizer (spikes/quicklook/Sources/QLSpikePreview/ScadHTML.swift, Swift; edge cases listed in quicklook-plan.md §4.4). Per the cross-platform rule the tokenizer belongs in the shared core (blaze-app-core or blaze-decode, test-first) with each shell drawing the spans natively (AppKit text on the Mac, egui on winit). Open questions: which formats beyond .scad (SVG? DXF is text but huge), where it lives (the details/info panel vs a toggle on the item), and RAM-only like every other panel cache.",
@@ -1368,17 +1275,6 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
-      },
-      {
-        "id": 174,
-        "title": "Skip macOS archive litter (__MACOSX/, ._name) in Blaze's own archive views",
-        "description": "Found 2026-12-10 building #172: a ZIP made by macOS Finder carries AppleDouble entries (__MACOSX/._page.jpg) that have picture extensions but hold no picture. The Quick Look comic path skips them (pb-app-core::file_preview::is_apple_double); nothing else in the tree filters them (checked: no AppleDouble handling in pb-source, pb-core or the rest of pb-app-core), so Blaze's archive deck should list them as pictures that fail to decode (not yet seen in the app). Reuse the same predicate in the archive scan (pb-source or the archive open in pb-app-core). Test with a Finder-made ZIP.",
-        "status": "done",
-        "priority": "low",
-        "dependencies": [],
-        "subtasks": [],
-        "updatedAt": "2026-12-17",
-        "details": "The archive source filters AppleDouble names and __MACOSX directory components before indexing or estimating memory. Verified with ZIP and 7z tests and a Mac-created ZIP containing two real files and two metadata entries."
       },
       {
         "id": 176,
@@ -1468,7 +1364,7 @@
         "id": 180,
         "title": "PDF: show PDF pages as pictures (Mac first, then Windows)",
         "description": "Bare minimum first: a folder of images mixed with PDFs must not skip the PDFs. In the folder a PDF shows its first page with its page count on the info line; P opens it like an archive, with the Thumbnails pane showing the pages; the Details panel describes the document. The shared blaze-decode/src/pdf core uses Core Graphics on macOS, Windows.Data.Pdf on Windows and bundled PDFium in Linux AppImages. All three support selecting text within a page. Search, forms and annotation editing remain outside scope. Plan: .taskmaster/docs/pdf-plan.md.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
@@ -1514,7 +1410,8 @@
             "description": "Windows.Data.Pdf refuses AES-256 revision 6 (what current Acrobat versions write) and has no document details. lopdf 0.48.0 (MIT, pinned) reads both, in blaze-decode/src/pdf/objects.rs: decrypted in RAM only when Windows refuses, one copy kept per open deck, session passwords reused; Details rows and page labels match the Mac's. Fuzz target pdf_objects. Accepted by the owner 2026-12-16; measurements in pdf-plan.md, lopdf on Windows.",
             "status": "done"
           }
-        ]
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 181,
@@ -1560,10 +1457,10 @@
         "id": 182,
         "title": "Select and copy embedded PDF text on Windows",
         "description": "Drag across text on the current page, copy it with Ctrl+C or Copy Text, and read the original text in the Text panel. Keep panning and copying the whole page available. Follow the Mac interaction from task #180.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "details": "Evaluate extraction for 0.8.2. Target 0.9.x for the feature unless the 0.8.2 evaluation clears the size, quality and navigation checks early. See .taskmaster/docs/pdf-plan.md under Windows PDF text selection for measurements and test cases. Keep Windows.Data.Pdf for rendering. The pdftext experiment is provisional. The Linux AppImages now reuse the Windows selection logic and text helper (#180.6).",
+        "details": "Windows and Linux now use a separate pdftext helper for embedded text and share selection logic. Windows.Data.Pdf and PDFium still render the pages. See .taskmaster/docs/pdf-plan.md for the implementation, real-process tests and remaining packaged-build checks. Keep archive, permissions, ARM64, clipboard and no-trace checks in the release review.",
         "testStrategy": "Start with failing tests for copied strings, hit testing, placement and stale results. Compare highlights to the Windows rendering on x64 and ARM64. Check archive sources, encryption and copy restrictions, no viewing traces, package size, peak RAM and navigation latency against the unchanged build.",
         "subtasks": [
           {
@@ -1613,7 +1510,8 @@
             "dependencies": [],
             "details": "2026-12-17 evening (Ember): all six items worked through, see the pdf-plan Handoff. Reading threads capped (Worker, MAX_WORKERS 2) with a retry, JOB_LIMIT 20 s, retirement on the helper's own lock, one deadline per logical read, stale answers drained (bounded), the predictor charge, Spent::peak, inline font refunds, encryption claims from damaged sections (section_claims), password copies (exact buffers, unbuffered stdin, R6 scratch), WER no-UI/no-heap and DIE_ON_UNHANDLED_EXCEPTION for the helper, the present held for the overlay (OVERLAY_WAIT 100 ms). Codex round 6 (threading) findings fixed. Left: process start not interruptible; the meter errs high (no live/cumulative split); compressed objects in recovered encrypted files; two permanently hung reads stop PDF text until one returns (inherent to the cap). Owner hand check of the held present."
           }
-        ]
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 183,
@@ -1692,7 +1590,7 @@
           {
             "id": 1,
             "title": "Review ownership and existing permissions",
-            "description": "With counsel, trace ownership of the code, documentation and assets back to PhotoBlaze. Check contributions and third-party terms separately. Confirm who can authorize past and future releases.",
+            "description": "With counsel, trace ownership of the code, documentation and assets back to the original prototype and its earlier name (see .taskmaster/docs/rename-blazeviewer.md). Check contributions and third-party terms separately. Confirm who can authorize past and future releases.",
             "status": "pending"
           },
           {
@@ -1713,12 +1611,13 @@
             "description": "Review the source licence, contributor agreement, package metadata, third-party notices, official binary terms and website against the approved terms. Verify that the contributor process works as documented.",
             "status": "pending"
           }
-        ]
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 187,
         "title": "Rename the internal pb- prefix to blaze- before v1.0",
-        "description": "Complete the PhotoBlaze naming cleanup before the Blaze Viewer 1.0 launch. Use blaze- for packages, blaze_ for Rust imports and Blaze for type and module names. Coordinate the directory moves with both platform maintainers and land the rename separately from feature work. Preserve existing installations, settings and update behavior.",
+        "description": "Complete the internal naming cleanup before the Blaze Viewer 1.0 launch. Use blaze- for packages, blaze_ for Rust imports and Blaze for type and module names. Coordinate the directory moves with both platform maintainers and land the rename separately from feature work. Preserve existing installations, settings and update behavior.",
         "status": "review",
         "priority": "medium",
         "details": "Implemented in c91d32e5. See .taskmaster/plans/187-blaze-prefix.md for the compatibility list, platform results and remaining release checks.",
@@ -1727,7 +1626,7 @@
           {
             "id": 1,
             "title": "Identify names that must remain compatible",
-            "description": "Keep app and installer identities, config paths, update feeds, saved toolbar IDs such as pb.navigation, existing PB_* environment variables and the photoblaze-notary profile working. Document intentional legacy spellings.",
+            "description": "Keep app and installer identities, config paths, update feeds, saved toolbar IDs such as pb.navigation, existing PB_* environment variables and existing notarization profiles working. Document intentional legacy spellings.",
             "status": "done"
           },
           {
@@ -1745,10 +1644,11 @@
           {
             "id": 4,
             "title": "Verify clean builds and upgrades on every supported platform",
-            "description": "Build, test and check release packages from clean checkouts on macOS, Windows x64 and ARM64, and Linux. Verify Quick Look, signing, version detection and upgrades from the previous release, including saved settings and Mac toolbar customizations. Review remaining PhotoBlaze and pb references against the compatibility list.",
+            "description": "Build, test and check release packages from clean checkouts on macOS, Windows x64 and ARM64, and Linux. Verify Quick Look, signing, version detection and upgrades from the previous release, including saved settings and Mac toolbar customizations. Review remaining legacy references against the compatibility list.",
             "status": "review"
           }
-        ]
+        ],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 188,
@@ -1771,16 +1671,6 @@
             "status": "pending"
           }
         ]
-      },
-      {
-        "id": 190,
-        "title": "Windows: a 4K video shows no picture in a small window",
-        "description": "In a 1282x839 window, a 4K video's poster never appears: the viewport stays empty. 1080p and smaller clips show. Released 0.8.0 has it too.",
-        "status": "done",
-        "priority": "high",
-        "dependencies": [],
-        "details": "Found 2026-12-18 by the HDR window check (pq.4k.mp4 / hlg.4k.mp4 report 'card not found'); released 0.8.0 has it. Fixed 2026-12-19. Cause: not 4K as such but timing. At launch the window's first resize settles 180 ms after it arrives (RESIZE_SETTLE). A poster walk still running then keeps its old fit (selections survive a geometry change, #119), so its Fit artifact lands stale and route_poster_selection rightly drops it, keeping the choice for a replay. But nothing planned again: the resize had already planned, and the parked sharpen gate re-plans only when its set changes, so the placeholder stayed up for good. 1080p walks (~160 ms) and release SDR 4K (~235 ms) usually beat the settle; HDR 4K (1.1-2.1 s) never did. Any resize during any walk (a slow SMB film, say) had the same result. Fix: PosterSelector::ask_recut/recut_pending, and the tick plans once when a recut is owed (the replay at the new size, from the choice). A cut within decode-to-fit's 4 px slack of what the settled fit would make is shown as is (poster_select::cut_still_fits), so the launch case costs no replay at all. Tests: a_poster_walk_that_outlives_a_resize_still_reaches_the_screen and a_walk_cut_a_few_pixels_off_the_settled_size_is_shown_as_is (real pool, tick and resize; the walk is a fake held across the settle; failed before the fix), plus the ledger and slack tests. Verified on the physical HDR desktop: the window check, all 14 default cases including both 4K clips, and startup, navigation, a mid-walk resize, a resize after the poster and playback on 4K SDR/PQ/HLG.",
-        "subtasks": []
       },
       {
         "id": 191,
@@ -1831,22 +1721,22 @@
         "status": "review",
         "priority": "low",
         "dependencies": [],
-        "details": "Read chapter metadata off-thread, including the unspecified language on Mac. Keep one ordered timeline per item and title. Start with Playback → Chapters and assignable actions. Add Previous and Next Chapter buttons only for videos with multiple chapters. Keep Next Item distinct. Share marker positions and hover lookup across SwiftUI and egui. Mark starts on the scrubber and preview the target time and chapter anywhere within each section. Compare current and wider bars on chaptered videos. Preserve continuous scrubbing, Next Item and pause state. See .taskmaster/docs/bluray-plan.md.\n\n2026-12-19: Implemented shared chapter navigation, Mac and Windows menus, scrubber marks and hover. Mac Movie Lab passed native MP4 and MKV with both Session and sample-buffer players, plus three real MKVs. Awaiting owner feedback and Windows runtime checks. Linux full playback requires ffvideo, omitted by release-linux.sh. The flat Linux Playback menu has step commands only.",
+        "details": "Shared chapter discovery and navigation are in the Mac and Windows players, with a menu, timeline marks and hover previews. Use Shift+Command+Left/Right on Mac or Ctrl+Shift+Left/Right on Windows and Linux. Verified on Mac and Windows x64, including chapter picks from the poster, paused jumps and split features. The Linux AppImage omits ffvideo. See .taskmaster/docs/bluray-plan.md and #209 for a remaining Windows seek edge case.",
         "testStrategy": "Generate named and unnamed chapters and compare the menu with the fixture. Cover different time bases, missing language, no chapters, paused and repeated skips, nonzero origins and stale probes. Test all playback routes. Check exact boundaries, crowded marks and long labels. Verify hover, drag and fade keep a stable layout at different widths and display scales.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T16:26:09.418Z"
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 198,
         "title": "Identify the main feature when opening a Blu-ray folder",
-        "description": "For an explicitly opened unencrypted Blu-ray folder, show a poster and Play Main Feature hint. Offer a title choice for ambiguous cuts, episodes or decoy playlists.",
-        "status": "in-progress",
+        "description": "Play one clear main feature from an unencrypted Blu-ray folder. Offer Browse Clips or Dismiss for ambiguous playlists and unsupported edits.",
+        "status": "review",
         "priority": "low",
         "dependencies": [],
-        "details": "One clear movie on a whole clip now plays from a virtual first item. The Mac playback check passed with 16 chapters over SMB. Next verify real playback on Windows and Linux. Investigate a shared timeline for split features separately. Keep ordered edits distinct. Choose Title… must have no default for ambiguous discs, even if a library recommends a title. No disc code or BD-J. See .taskmaster/docs/bluray-plan.md.",
+        "details": "Mac and Windows x64 checks cover a single clip and multiple compatible whole clips on one timeline. Artwork, chapter picks, language choices, PGS and paused jumps work across the supported cases. Never promote one segment of an incomplete movie. Continue to avoid disc code. A title chooser for ambiguous cuts would be a future enhancement. See .taskmaster/docs/bluray-plan.md.",
         "testStrategy": "Use single-clip films, episode discs, duplicate playlists, split features and damaged folders. Verify direct file opens, cancellation, safe virtual-item actions, no extra ordinary folder scans, and no silent partial playback. Simulate same-length playlists with different scene orders and a slightly longer decoy. Require explicit choice and no automatic picks.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T20:43:55.840Z"
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 199,
@@ -1855,10 +1745,10 @@
         "status": "review",
         "priority": "low",
         "dependencies": [],
-        "details": "Shared Rust PGS decoder over FFmpeg packet streams. The original picture scales with the video in SwiftUI and wgpu. Verified the MKV fixture on three platforms and seven labeled tracks on a real Blu-ray folder on macOS. Check real Windows x64 playback, including HDR and forced signs. See .taskmaster/docs/bluray-plan.md for the handoff and the separate future OCR comparison mode.",
+        "details": "The shared decoder draws embedded PGS from MKV, M2TS and Blu-ray folders. Verified the MKV fixture across platforms, seven labelled tracks on Mac, and actual captions on Windows x64 in HDR and SDR. Split-feature cue edges agree between Windows and Mac. Check forced signs on more titles. See .taskmaster/docs/bluray-plan.md.",
         "testStrategy": "Test timed replacement and clearing, multiple objects, palette and alpha changes, forced signs, paused seeks and stale tracks. Compare real captions at native size, 2× and reduced size on SDR and HDR. Measure SMB reads and peak memory.",
         "subtasks": [],
-        "updatedAt": "2026-12-19T21:57:09.761Z"
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       },
       {
         "id": 200,
@@ -1908,13 +1798,73 @@
         "subtasks": [],
         "createdAt": "2026-12-20T05:47:11.498Z",
         "updatedAt": "2026-12-20T05:47:11.498Z"
+      },
+      {
+        "id": 206,
+        "title": "DVD-Video folder playback",
+        "description": "Browse linear titles, episodes and extras and play a feature across VOB files with chapters, audio choices and VobSub subtitles.",
+        "status": "review",
+        "priority": "high",
+        "dependencies": [],
+        "details": "See the disc plan handoff. All 34 titles across four local copies passed the Mac title checks. Windows x64 tested the same four discs including both concert audio mixes. Menu execution, physical or encrypted discs, multi-angle titles and non-linear compilations are outside this scope.",
+        "testStrategy": "Review a film, episodic disc, bonus disc and concert. Include an incomplete copy, paused and playing seeks across a clock reset, Replay, subtitles and changing tracks. Listen through a real transition. Check release packages, particularly Windows ARM64. See #207 and #208.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 207,
+        "title": "Deinterlace DVD video and allow comparison with the original",
+        "description": "Eliminate visible combing on moving subjects in interlaced video. Preserve progressive material and let the viewer turn processing off.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "R30 is a real 720×480 top-field-first sample. Evaluate Auto and Off in the shared FFmpeg DVD producer. Prefer field-rate BWDIF. Keep the algorithm internal. Compare field rate against frame rate on real material. Both custom FFmpeg builds currently omit filters. Check build configuration, library packaging, size and costs before enabling one. Keep work on decoder threads and skip processing on the progressive path.",
+        "testStrategy": "Start with deterministic moving-edge clips in both field orders, progressive material, mixed flags and telecined film. Check presentation timestamps and frame count, first and last fields, pause and step, seeks, chapter changes, concert layer change, sync with sound and VobSub, poster and drag previews. Compare CPU and dropped frames with Off on Mac and Windows. Verify Linux ffvideo separately.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 208,
+        "title": "Measure and reduce audio gaps at disc clock resets",
+        "description": "Check whether audio drops out briefly when a title continues across a timestamp reset.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "On Windows x64 at 6a82e9b6 picture continued on time at the concert break near 1:06:02. The logs showed roughly 250 ms before audio resumed with both AC-3 and PCM. The run was muted. Distinguish actual missing samples from sink buffering before changing the player.",
+        "testStrategy": "Compare authored audio with output at the join on Mac and Windows, including both mixes, paused seeks in both directions and Replay. Check continuity and long-term sync. Keep ordinary file playback unchanged.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 209,
+        "title": "Windows chapter seeks can land a few frames late on M2TS",
+        "description": "Measure selective earlier positioning when Media Foundation overshoots a chapter.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "In the three-clip feature on 6a82e9b6, 7 of 8 marks were exact. Local time 536.410867 landed at 536.5777. A second positioning pass could add noticeable delay on SMB. Keep the corrected clock origin and PGS timing.",
+        "testStrategy": "Compare first visible frame, A/V sync and p50/p95/p99 latency on local and SMB clips with and without a retry. Check a paused jump, a seek from the poster and rapid superseding seeks.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 210,
+        "title": "External subtitle tracks can be offered without any readable cues",
+        "description": "Handle unsupported external subtitle formats consistently in discovery and playback.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "The site team reported an external ASS file yielding no cues. sidecar_codec recognizes ASS, SSA, MicroDVD and SAMI while cues::parse_cues accepts SRT and WebVTT. Confirm which reach the menu. Support the formats intentionally offered or exclude unusable choices. Keep embedded ASS separate.",
+        "testStrategy": "Test a minimal timed dialogue through discovery, menu selection and playback. Include a seek and a switch back to PGS. Verify SRT, WebVTT and embedded ASS still work.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T17:36:08.462Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T05:47:11.498Z",
-      "taskCount": 66,
-      "completedCount": 7,
+      "lastModified": "2026-12-20T17:36:08.462Z",
+      "taskCount": 67,
+      "completedCount": 3,
       "tags": [
         "master"
       ]

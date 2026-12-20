@@ -1,8 +1,8 @@
-# Chapters, Blu-ray folders and picture subtitles
+# Chapters, Blu-ray and DVD folders, and picture subtitles
 
-Draft for discussion · 2026-12-19 · [Backlog](../tasks/tasks.json) · No release target
+Implementation review · 2026-12-20 · [Backlog](../tasks/tasks.json) · [Latest platform checks](#handoff)
 
-These are three independent improvements. Someone with a single MKV can use
+Chapters, disc playback and subtitles can be used independently. Someone with a single MKV can use
 chapters and picture subtitles without ever opening a disc folder. Someone
 with a full folder rip should be able to press one key to watch the film.
 **Never run code supplied by the disc.** Treat the folder as media and
@@ -16,6 +16,7 @@ ISO mounting and online lookups out of scope.
 | #197 Chapters | Jump to a named scene in an MKV or MP4. | Try a concert, a long film and a short clip with a crowded timeline. |
 | #198 Blu-ray folders | Enter a folder and see the likely main feature. | Compare the choice with the intended cut before wiring playback. |
 | #199 Picture subtitles | Select an embedded PGS track in an MKV or M2TS. | Compare signs, dialogue and a high-DPI close-up on actual displays. |
+| #206 DVD folders | Play a linear title across VOB boundaries and select a VobSub track. | Review motion on interlaced video and audio at a clock reset. |
 
 ## What happens when I open a Blu-ray folder?
 
@@ -309,6 +310,22 @@ Before shipping, update the changelog, keyboard help and website handoff
 for the behaviours actually verified on each platform.
 
 ## Handoff
+
+**2026-12-20 · Rowan · DVD motion checks at `34b132c2`**
+
+- The owner noticed combing in the concert intro. The first feature VOB
+  is 720 × 480 MPEG-2 at 30000/1001 fps, top field first. At 90 seconds,
+  FFmpeg idet classified 241 of 241 frames as top field first.
+- Local FFmpeg CLI on M5 Ultra, one decoder and filter thread each,
+  20 seconds from 1:30, 12 measured runs after warmup. Median elapsed
+  time to a null sink was 0.193 s unfiltered, 0.215 s with field-rate
+  BWDIF and 1.578 s with field-rate YADIF. Both produced 1,200 frames.
+  This excludes presentation, audio, subtitles and real-time pacing.
+- #207 proposes BWDIF with Auto and Off. No algorithm picker. The bundled
+  Mac and Windows builds currently omit filters. Check frame timestamps,
+  telecined film and seeks when implementing this. Treat #208 (audio during
+  a clock reset) and #209 (MF overshoot) as separate issues.
+
 
 **2026-12-20 · Ember → Rowan · MF subtitle timing, concert DVD and bonus disc · Windows x64 on 6a82e9b6**
 

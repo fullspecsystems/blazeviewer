@@ -7,6 +7,7 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - You almost never wait for images to load
 - Everything is controlled with customizable keyboard shortcuts
 - Virtually all modern image and video formats just work — even Apple Live Photos and HEIC files
+- Movie and disc playback is available on macOS and Windows. On Linux it requires a build with `ffvideo`, which the current AppImage omits.
 - During movie playback, move the pointer to the bottom of the window to see the controls. Adjust movie volume on the left, or choose audio and subtitle tracks on the right. Press `M` to mute or restore audio.
 - Open an unencrypted Blu-ray folder and press `P` for the main feature. Compatible full clips play in playlist order. You can browse extras with Space. If Blaze can't identify or play one complete movie, choose **Browse Clips**.
 - Open an unencrypted DVD folder or its `VIDEO_TS` directory. Press `P` to play the selected title, even when it spans several VOB files. Use Space and Backspace to browse the titles. Blaze supports linear titles, chapters, audio languages and DVD picture subtitles. It skips menus, multi-angle titles and incomplete titles.

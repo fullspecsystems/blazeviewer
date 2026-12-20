@@ -7,6 +7,17 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Highlights
+
+**Movie night on Mac and Windows.** Open an unencrypted DVD or Blu-ray
+folder and press **P**, or jump straight to a chapter from the poster.
+Browse episodes, adjust picture subtitles and preview scenes as you scrub.
+
+**More ways to read PDFs.** Browse PDFs inside archives, jump to a page
+and copy text on Mac, Windows and now the Linux AppImage.
+
+**3D model details.** Check dimensions and estimated solid volume before printing.
+
 ### Added
 
 - Open an unencrypted DVD folder, its `VIDEO_TS` directory or
@@ -209,7 +220,8 @@ with any pre-release suffix carried only by the tag.
   like the rest of your screen, with highlights above it up to your display's peak.
   Before, their white sat far dimmer than everything else.
 - On Windows, MKV videos play at their full frame rate. Most showed only every other frame.
-- On Windows, HDR videos in MKV files play in HDR. Most played washed out, as if they were SDR.
+- On Windows, Blaze reads HDR metadata from HEVC video in MKV files.
+  These videos could look washed out.
 - On Windows, an HDR video keeps its color when the window is smaller than the video. It could
   turn green.
 - On Windows, a rotated HDR video, like one filmed in portrait on an iPhone, plays upright and in
