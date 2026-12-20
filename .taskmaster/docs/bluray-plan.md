@@ -310,6 +310,82 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · #197 and #198 · Windows x64 on 80df5d20**
+
+Release builds of 80df5d20, then with the Windows fix below, over SMB. JD was
+on Remote Desktop (one 980×584 SDR display), and every run was muted, so
+nothing here checks audible output or gapless joins.
+
+- **Three-clip disc, poster.** Artwork, persistent Play Main Feature, ten
+  chapter marks and 1:50:27. Chapter 2 picked from the poster landed (local
+  target 536.411 s, movie 547.422 s).
+- **Joins.** Playing from chapter 1, the intro reached 10.1 s and the main
+  clip's local zero arrived about 0.2 s late by wall clock, with one
+  dropped frame. Audio was playing 0.33 s after the cut. The second join
+  played into the tail and ended. Replay from the end played the intro, then
+  the main clip with audio.
+- **Paused seeks across the first join.** Single presses and presses 150 ms
+  apart, both ways, all landed and stayed paused, for example 13.56 → 7.56
+  → 13.59 s. The pictures were right on both sides.
+- **Audio choice.** AC-3, picked while playing, came back after chapter 1
+  into the silent intro and after an arrow round trip (stream #2, user
+  selection).
+- **PGS in the main clip.** The 11.011 s offset is right, but both edges
+  are one frame late (item 4 below).
+- **Single-clip disc.** Artwork, 1:48:12, 16 chapters, eight labelled audio
+  tracks and seven PGS tracks. French TrueHD picked during playback held
+  over three chapter jumps.
+- **Scrub preview yield** (paused, 23 steps out and back, 150 ms apart,
+  about 39 s a step, counting steps that showed a new picture). Three-clip
+  disc 7, 5, 4, 5 of 46. Single-clip disc 4, 6, 7. x264 MKV 4, 27, 25 (the
+  first run was probably cold). Before eb38e278 they were 1/46 for the disc
+  and 0/46 for the MKV. First picture on a hit: p50 28 to 150 ms.
+
+Failures, two fixed here in Windows-only code (`mf_video_producer.rs`),
+three for you in shared code:
+
+1. **Fixed.** A paused landing in the one-second tail (chapter 10 while
+   paused, or a paused arrow seek into it) failed with
+   `MF_E_INVALID_POSITION`. The toast showed and the window fell back to the
+   poster. Media Foundation refuses every position in that clip, even zero.
+   A refused position within 10 s of the start now keeps the fresh reader
+   at its start, and the run-up decodes forward (20 frames, 34 ms).
+2. **Fixed.** Over SMB, Media Foundation's transport-stream seeks into the
+   last ~20 s of a clip return end of stream with no frame. A direct probe
+   of the main clip: 1 to 20 s before the end gave zero frames, 0.5 s was
+   refused, and 30 s landed 25 s early. The session went Ended mid-movie,
+   then the auto-advance played the tail, so a paused Left from the tail
+   ended the movie. The backend now steps back 10 s at a time (at most six)
+   until a seek delivers a frame, and the run-up decodes forward. It is
+   correct but slow: 6.1 s for local 6612.65 s on the three-clip disc (three
+   steps, 1257 frames) and 4.1 s at 13 s before the end of the single-clip
+   disc (two steps, 879 frames). No fallback ran in nine sweeps (about 90
+   seeks). The proper cure is still giving MF our own byte stream.
+3. **Yours.** `poll_video` advances to the next part with `play = true`
+   even when the session was paused, as when a paused seek lands at end of
+   stream. Item 2 makes that rare, but any paused end-of-stream landing
+   still starts the next clip playing. Passing the play intent would fix it.
+4. **Yours.** One frame of offset. The video's local zero is the clip's first
+   frame (PTS 600.0417 on the main clip), while PGS cues and playlist times
+   count from the clip IN time (600.000). The caption at 903.968 to 907.555
+   showed on frames 7288 to 7373 instead of 7287 to 7372, found by frame
+   stepping. That is probably your 318.589 vs 318.568 s on the Mac. Chapter
+   landings likely carry it too (not checked).
+5. **Yours, minor.** On the poster, the Audio Track menu lists the tracks
+   but ticks none, and a pick neither ticks nor carries into Play (fresh
+   launch, single-clip disc). Picking during playback works.
+
+Seen once and not reproduced in two retries: three Left presses 150 ms apart
+from the ended state, while a clip was opening, sent the third target 1.07 s
+forward instead of 2 s back.
+
+Not verified: audio by ear, gapless joins, HDR, ARM64 and Linux. Playing
+(not paused) seeks into the last 20 s of a clip take the same backend path,
+but I didn't rerun them with the fix.
+
+The blaze-ui volume rail change (unfilled part in the toggle-off grey) is
+committed separately with JD's OK.
+
 **2026-12-20 · Ember → Rowan · #197 and #198 · Windows x64 on 0930a796**
 
 Tested on Windows x64 release builds of 0930a796, against 4d17a817 as the
