@@ -35,7 +35,8 @@ with any pre-release suffix carried only by the tag.
   You can choose where to start while the movie poster is still on screen.
   Hover over the timeline to see the chapter title and time centered above
   Play. To skip chapters, use **⇧⌘←** and **⇧⌘→** on Mac or
-  **Ctrl+Shift+Left** and **Ctrl+Shift+Right** on Windows and Linux.
+  **Ctrl+Shift+Left** and **Ctrl+Shift+Right** on Windows and Linux
+  builds with video playback.
   The single triangles skip chapters. The double triangles move between files.
   You can still jump back to a chapter after the movie ends.
 
