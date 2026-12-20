@@ -1858,12 +1858,24 @@
         "testStrategy": "Test a minimal timed dialogue through discovery, menu selection and playback. Include a seek and a switch back to PGS. Verify SRT, WebVTT and embedded ASS still work.",
         "subtasks": [],
         "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 211,
+        "title": "Investigate quiet film dialogue and multichannel downmix levels",
+        "description": "JD reports very quiet sound on the UHD test disc The Godfather (1972), English TrueHD 5.1 on Mac. Check whether the stereo downmix, channel mapping, gain staging, or the title’s own dynamic range explains it.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Compare identical passages and the same selected track with a trusted reference player. Trace gains from FFmpeg through the stereo fold and player volume into the output device. Verify dialogue from the centre channel, surround layout, LFE handling, headroom and possible double attenuation. Compare TrueHD with the AC-3 core and stereo tracks. Fix any mapping or gain error first. If the mix itself is very dynamic, evaluate optional dialogue enhancement or night mode with peak limiting, preserving original dynamics by default.",
+        "testStrategy": "Measure per-channel and stereo levels, dialogue loudness and true peaks on matched passages. Use synthetic isolated-channel tones for 5.1 side/back and 7.1 plus stereo and mono controls. Check macOS, Windows and Linux output paths, track changes, seeks, mute, clipping, sync and CPU cost. Keep media read-only. No persistent audio analysis or viewing history.",
+        "subtasks": [],
+        "updatedAt": "2026-12-20T21:54:03.496Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T19:00:44.943Z",
-      "taskCount": 67,
+      "lastModified": "2026-12-20T21:54:03.496Z",
+      "taskCount": 68,
       "completedCount": 3,
       "tags": [
         "master"
