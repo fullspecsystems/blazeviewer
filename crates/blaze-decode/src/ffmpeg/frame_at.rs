@@ -67,14 +67,19 @@ fn frame_at_inner(
     // Keyframe at/before the target; if there is none (a target before the first
     // keyframe), allow landing past it — the first frame decoded then wins.
     let idx = facts.index as i32;
+    let start = if matches!(input, VideoInput::Dvd(_)) {
+        facts.mpeg_seek_start(base, target, 1250)
+    } else {
+        target
+    };
     let mut rc = unsafe {
         let ctx = opened.ctx().as_mut_ptr();
-        ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, target, target, 0)
+        ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, start, start, 0)
     };
     if rc < 0 {
         rc = unsafe {
             let ctx = opened.ctx().as_mut_ptr();
-            ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, target, i64::MAX, 0)
+            ff::ffi::avformat_seek_file(ctx, idx, i64::MIN, start, i64::MAX, 0)
         };
     }
     if rc < 0 {

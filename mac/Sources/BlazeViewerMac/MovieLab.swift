@@ -145,8 +145,9 @@ extension CoreModel {
             if env["BLAZE_SEQUENCE"] == "disc-joins",
                let first = Double(env["BLAZE_FIRST_JOIN"] ?? ""),
                let last = Double(env["BLAZE_LAST_JOIN"] ?? "") {
-                // Start on the leader, play across both cuts, and seek
-                // backwards and forwards while paused. No media writes.
+                // Disc reader changes can briefly buffer. Cross the first
+                // boundary, then jump both ways while paused. A two-clock
+                // DVD has no third reader, so finish in its second part.
                 func at(_ target: Double, playing: Bool, tolerance: Double = 0.35) async -> Bool {
                     for _ in 0..<160 {
                         let pos = videoFraction * duration
@@ -156,11 +157,23 @@ extension CoreModel {
                     event("join miss target=\(target) actual=\(videoFraction * duration) playing=\(videoPlaying)")
                     return false
                 }
+                // Some concert DVDs have no subtitles. Check the audio
+                // choice across the reset independently of the cue test.
+                let mix = env["BLAZE_JOIN_AUDIO_ROW"].flatMap(Int.init)
+                if let mix, audioTrackRows().indices.contains(mix) { selectAudioTrack(mix) }
                 menuAction("play_pause")
                 var passed = await at(0, playing: true, tolerance: 1)
                 let logo = chapterSessionID
                 let withTracks = env["BLAZE_JOIN_TRACKS"] == "1"
                 func activeAudio() -> Int { audioTrackRows().first(where: { $0.active })?.id ?? -1 }
+                if let mix {
+                    for _ in 0..<50 {
+                        if activeAudio() == mix { break }
+                        await wait(0.05)
+                    }
+                    event("join initial audio=\(activeAudio())")
+                    passed = passed && activeAudio() == mix
+                }
                 if withTracks {
                     selectAudioTrack(1)
                     selectSubtitleTrack(2)
@@ -176,15 +189,22 @@ extension CoreModel {
                 let body = chapterSessionID
                 event("join first=\(videoFraction * duration) stable-controls=\(logo == body)")
                 passed = passed && logo == body && body != 0
+                if let mix {
+                    await wait(0.5)
+                    event("join next audio=\(activeAudio())")
+                    passed = passed && activeAudio() == mix
+                }
                 if withTracks {
-                    await wait(0.65)
+                    await wait(dvd ? 2.1 : 0.65)
                     let caption = subtitleImage != nil
                     event("join selected=\(activeAudio()) cue=\(caption)")
                     passed = passed && caption && activeAudio() == 1
                 }
                 menuAction("play_pause")
                 await wait(0.3)
-                for target in [first - 3, first + 30, last + 0.25, first + 12] {
+                let targets = dvd ? [first - 2, first + 3, first - 1, first + 5]
+                                  : [first - 3, first + 30, last + 0.25, first + 12]
+                for target in targets {
                     seek(target)
                     await wait(1.25)
                     let ok = await at(target, playing: false)
@@ -449,17 +469,18 @@ extension CoreModel {
             let submenu = playback?.item(withTitle: "Chapters")?.submenu
             if let submenu { submenu.delegate?.menuNeedsUpdate?(submenu) }
             let menu = chapterMenuID
-            let index = submenu?.items.firstIndex { $0.tag == 2 && $0.representedObject as? UInt64 == menu }
+            let chapter = env["BLAZE_CHAPTER_INDEX"].flatMap(Int.init) ?? 2
+            let index = submenu?.items.firstIndex { $0.tag == chapter && $0.representedObject as? UInt64 == menu }
             let ready = !videoShowing && chapterSessionID == 0 && menu != 0 &&
-                activeChapter == -1 && chapters.count >= 3 && index != nil
-            let start = ready ? chapters[2].seconds : 0
+                activeChapter == -1 && chapters.indices.contains(chapter) && index != nil
+            let start = ready ? chapters[chapter].seconds : 0
             if ready, let index { submenu?.performActionForItem(at: index) }
             for _ in 0..<100 {
                 if !ready || (videoPlaying && chapterDuration > 0) { break }
                 await wait(0.05)
             }
             let elapsed = videoFraction * chapterDuration
-            let passed = ready && videoPlaying && !playHintVisible && trackCatalogReady && activeChapter == 2 &&
+            let passed = ready && videoPlaying && !playHintVisible && trackCatalogReady && activeChapter == chapter &&
                 chapterSessionID != menu && abs(elapsed - start) < 1
             event("chapter-poster ready=\(ready) target=\(start) elapsed=\(elapsed) passed=\(passed)")
             NSApp.terminate(nil)

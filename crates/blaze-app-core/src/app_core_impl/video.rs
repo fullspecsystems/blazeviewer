@@ -678,7 +678,13 @@ impl AppCore {
                 .map(|(_, clip)| clip.path.as_path())
                 .or_else(|| self.source.media_path(item));
             if let Some(path) = path {
-                let input = crate::video::file_input(self.source.as_ref(), item, path);
+                // Both DVD clocks may be in the same VOB. Pick the reader
+                // by the authored part index, never by filename.
+                let dvd_part = part.and_then(|(i, _)| movie?.dvd.as_ref()?.clock_parts().get(i));
+                let input = match dvd_part {
+                    Some((_, title)) => crate::video::VideoInput::Dvd(title.clone()),
+                    None => crate::video::file_input(self.source.as_ref(), item, path),
+                };
                 let _ = media.set(input.clone());
                 std::thread::spawn(move || {
                     run_platform_video_producer(
@@ -747,6 +753,11 @@ impl AppCore {
                 active.audio_choice = previous.audio_choice.clone();
             } else {
                 active.audio_choice = self.take_poster_audio();
+            }
+            // A new decoder can discover the same tracks in another
+            // order. Keep the confirmed mix, including a default pick.
+            if active.part.is_some() && active.audio_choice.is_none() {
+                active.audio_choice = self.disc_audio_choice();
             }
             self.video = Some(ActiveVideoBackend::Session(active));
             self.anim_hint_shown_for = Some(item); // engaged — retire the hint
@@ -3751,6 +3762,25 @@ mod tests {
             start: Duration::from_secs(10),
         });
         (core, io)
+    }
+
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    #[test]
+    fn split_feature_carries_confirmed_default_across_a_reader_change() {
+        let (mut core, _io) = split_feature_session();
+        let mut catalog = blaze_decode::MediaTrackCatalog::new(
+            1,
+            blaze_decode::MediaBackend::FFmpeg,
+            blaze_decode::TrackSet::complete(vec![track("AC-3", "eng")]),
+            blaze_decode::TrackSet::complete(vec![]),
+        );
+        let key = blaze_decode::TrackLocator::FfStream(0x81);
+        catalog.set_locator(0, key.clone());
+        seed_details(&mut core, 0, Some(catalog), Some(true));
+        core.set_active_audio_row(0);
+        core.change_movie_part(0, Duration::ZERO, true, false);
+        assert_eq!(core.session_ref().unwrap().audio_choice, Some(key));
+        core.stop_video();
     }
 
     #[cfg(any(windows, all(unix, feature = "ffvideo")))]

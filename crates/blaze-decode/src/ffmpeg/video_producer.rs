@@ -126,7 +126,7 @@ enum InitialState {
 struct Reader {
     input: FfInput<'static>,
     facts: VideoFacts,
-    transport_stream: bool,
+    needs_seek_lead: bool,
     decoder: ff::decoder::Video,
     conv: FrameConverter,
     /// HDR tone-map peak (scene-linear scRGB) from container metadata, resolved
@@ -249,7 +249,8 @@ impl Reader {
             super::color::resolve_hdr_peak(cll, mastering)
         };
         let mut reader = Reader {
-            transport_stream: opened.ctx().format().name() == "mpegts",
+            needs_seek_lead: matches!(input, VideoInput::Dvd(_))
+                || opened.ctx().format().name() == "mpegts",
             input: opened,
             facts,
             decoder,
@@ -519,16 +520,13 @@ impl VideoProducerBackend for Reader {
     }
 
     fn seek_starts(&self, target: i64) -> (i64, Option<i64>) {
-        if !self.transport_stream {
+        if !self.needs_seek_lead {
             return (target, None);
         }
-        // TS seeks locate packets by decode time, not the preceding keyframe.
-        // Include a little lead even at zero for B-frame reordering. Retry
-        // once for longer GOPs only when the first decoded frame was late.
-        let pts = |ms| self.facts.duration_to_pts(Duration::from_millis(ms));
-        let floor = self.target_units(Duration::ZERO).saturating_sub(pts(250));
-        let start = target.saturating_sub(pts(1250)).max(floor);
-        let retry = target.saturating_sub(pts(5250)).max(floor);
+        // Retry once for longer GOPs only when the first decoded frame was late.
+        let base = self.target_units(Duration::ZERO);
+        let start = self.facts.mpeg_seek_start(base, target, 1250);
+        let retry = self.facts.mpeg_seek_start(base, target, 5250);
         (start, (retry < start).then_some(retry))
     }
 
@@ -919,7 +917,19 @@ mod tests {
     // keyframe. Exercise the real credit loop with no intervening playback.
     #[test]
     fn m2ts_chapter_jumps_land_within_a_frame_including_back_to_zero() {
-        let (msgs, events) = spawn(fixture("seek-gop.m2ts"));
+        check_chapter_jumps(VideoInput::Path(fixture("seek-gop.m2ts")));
+    }
+
+    #[test]
+    #[ignore = "set DVD_TEST_ROOT to the authored NTSC disc's VIDEO_TS folder"]
+    fn dvd_chapter_jumps_land_within_a_frame_including_back_to_zero() {
+        let dir = std::path::PathBuf::from(std::env::var_os("DVD_TEST_ROOT").unwrap());
+        let title = blaze_dvd::scan(&dir, || false).unwrap().titles.remove(0);
+        check_chapter_jumps(VideoInput::Dvd(Arc::new(title)));
+    }
+
+    fn check_chapter_jumps(input: VideoInput) {
+        let (msgs, events) = spawn_input(input);
         let receive = || events.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(receive(), VideoProducerEvent::Opened { .. }));
         msgs.send(VideoProducerMsg::Credit).unwrap();

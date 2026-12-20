@@ -188,6 +188,8 @@ pub struct FfAudioDecoder {
     input: FfInput<'static>,
     /// Selected audio stream index — the packet filter.
     index: usize,
+    /// Stable picker key, which can differ from the packet filter on DVDs.
+    track_key: usize,
     decoder: ff::decoder::Audio,
     rate: u32,
     /// The source's native channel count (the decode/interleave stride).
@@ -244,7 +246,7 @@ impl FfAudioDecoder {
         Self::open_track(input, max_channels, None)
     }
 
-    /// [`open_capped`](Self::open_capped) with an explicit **stream index** (task #99): the
+    /// [`open_capped`](Self::open_capped) with an explicit **track key** (task #99): the
     /// user's chosen audio track, or `None` to apply the automatic policy.
     ///
     /// The track choice used to be baked *inside* this function, which is why nothing could
@@ -265,13 +267,17 @@ impl FfAudioDecoder {
         // discard here: it saves no Matroska bytes and would risk the `-1`
         // default-stream seek below (see `seek`'s comment).
         let mut opened = FfInput::open_playback(input, None)?;
+        let dvd = matches!(input, VideoInput::Dvd(_));
         let (index, rate, channels, native_mask, time_base, start_time) = {
             let ctx = opened.ctx();
             // The user's pick, but only if it really is an audio stream in *this* container.
-            let chosen = track.filter(|i| {
+            let chosen = track.and_then(|key| {
                 ctx.streams()
-                    .find(|s| s.index() == *i)
-                    .is_some_and(|s| s.parameters().medium() == ff::media::Type::Audio)
+                    .find(|s| {
+                        super::tracks::stream_key(s, dvd) == key
+                            && s.parameters().medium() == ff::media::Type::Audio
+                    })
+                    .map(|s| s.index())
             });
             // R10: an explicit, tested track-selection policy, not blind `best(Audio)`.
             let (index, reason) = match chosen {
@@ -325,6 +331,7 @@ impl FfAudioDecoder {
             .streams()
             .find(|s| s.index() == index)
             .ok_or("audio stream vanished")?;
+        let track_key = super::tracks::stream_key(&stream, dvd);
         let decoder = ff::codec::context::Context::from_parameters(stream.parameters())
             .and_then(|c| c.decoder().audio())
             .map_err(|e| format!("FFmpeg audio decoder: {e}"))?;
@@ -343,6 +350,7 @@ impl FfAudioDecoder {
         Ok(FfAudioDecoder {
             input: opened,
             index,
+            track_key,
             decoder,
             rate,
             channels,
@@ -368,8 +376,8 @@ impl FfAudioDecoder {
         self.input.set_cancel(cancel);
     }
 
-    /// **Which stream this decoder actually opened** (task #99) — the container's real
-    /// index, matching the catalog's `local_id` and its `TrackLocator::FfStream`.
+    /// The catalog's `TrackLocator::FfStream` for the actual audio stream.
+    /// This is its DVD substream ID or, elsewhere, its container index.
     ///
     /// This is the fact that makes an honest audio picker possible. The policy inside
     /// [`open_track`](Self::open_track) is a *decision*, and until it was reported the app
@@ -378,7 +386,7 @@ impl FfAudioDecoder {
     /// tick. It is also how a fallback stays honest: ask for a stale track, get the policy's
     /// pick, and this says which one that was.
     pub fn stream_index(&self) -> usize {
-        self.index
+        self.track_key
     }
 
     /// The speaker mask of the emitted layout, in WAVE/`KSAUDIO_SPEAKER` bit

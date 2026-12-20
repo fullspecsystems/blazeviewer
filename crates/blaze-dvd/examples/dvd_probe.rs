@@ -9,6 +9,13 @@ fn main() -> Result<(), String> {
         disc.incomplete
     );
     for title in disc.titles {
+        for (at, _) in title.clock_parts().iter().skip(1) {
+            println!(
+                "Title {} changes clocks at {:.3} s",
+                title.number,
+                at.as_secs_f64()
+            );
+        }
         println!(
             "Title {}{} · {:.3}s · {} chapters · audio {:?} · subtitles {:?}",
             title.number,

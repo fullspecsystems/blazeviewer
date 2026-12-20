@@ -16,6 +16,8 @@ with any pre-release suffix carried only by the tag.
   the backup indexes on a damaged copy and skips incomplete titles.
   On TV discs, browse individual episodes in disc order. Blaze skips
   tiny navigation clips and looks past opening cards on long main features.
+  A concert can keep playing across a disc layer change mid-song with
+  the same audio mix. Open `DVD-ROM` separately to browse PC extras.
 - Choose an audio track from the poster before pressing Play. The Audio
   menu shows which track will start when the decoder knows the default.
 - Jump to a page in an open PDF with **Go → Go to Page…**, **⌘G** on Mac

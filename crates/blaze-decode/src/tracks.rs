@@ -176,7 +176,7 @@ pub enum SidecarOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TrackLocator {
-    /// A real FFmpeg stream index.
+    /// FFmpeg stream index, or the stable substream ID for DVD audio.
     FfStream(usize),
     /// DVD substream id. The first packet may appear long after the probe.
     DvdSubpicture(u16),

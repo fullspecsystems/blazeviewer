@@ -149,6 +149,16 @@ fn dvd_never_uses_a_partial_read_after_a_removed_volume() {
 fn dvd_chapters_follow_stream_clock() {
     let path = PathBuf::from(std::env::var_os("BLAZE_DVD_FOLDER").unwrap());
     let t = Arc::new(scan(&path, || false).unwrap().titles.remove(0));
+    if t.clock_parts().is_empty() {
+        check_chapter_clock(t, Duration::ZERO);
+    } else {
+        for (start, part) in t.clock_parts() {
+            check_chapter_clock(part.clone(), *start);
+        }
+    }
+}
+
+fn check_chapter_clock(t: Arc<Title>, start: Duration) {
     let mut reader = Reader::open(t.clone()).unwrap();
     let mut sector = [0; DVD_SECTOR];
     let mut pts = Vec::new();
@@ -173,7 +183,8 @@ fn dvd_chapters_follow_stream_clock() {
                 break;
             }
             if let Ok(nav) = oxideav_dvd::NavPack::parse(&sector) {
-                let seconds = f64::from(nav.pci.vobu_s_ptm.wrapping_sub(pts[0])) / 90_000.;
+                let seconds = start.as_secs_f64()
+                    + f64::from(nav.pci.vobu_s_ptm.wrapping_sub(pts[0])) / 90_000.;
                 joins.push(format!("{seconds:.3}"));
                 break;
             }
@@ -194,7 +205,7 @@ fn dvd_chapters_follow_stream_clock() {
                 .unwrap()
         })
         .max()
-        .unwrap();
+        .unwrap_or_default(); // A final clock may contain only the tail of a chapter.
     eprintln!(
         "{} chapters, {} navigation timestamps, worst distance {:?}",
         t.chapters.len(),
@@ -320,4 +331,66 @@ fn dvd_one_second_navigation_does_not_round_up_to_a_playable_title() {
     assert_eq!(set.title(entry, 1).unwrap_err(), Unavailable::Unsupported);
     set.ifo.pgcs[i].cells[0].last_vobu_end_sector = 1204;
     assert!(set.title(entry, 1).is_ok(), "keep a short real clip");
+}
+
+#[test]
+fn concert_layer_change_splits_readers_but_keeps_all_chapters() {
+    let tmp = disc();
+    let mut v = vob(&tmp, "VTS_01_1.VOB", LEN);
+    let dir = Directory::open(tmp.path(), &|| false).unwrap();
+    let mut set = Set::load(&dir, 1, &|| false).unwrap();
+    let bytes = fs::read(tmp.path().join("VIDEO_TS.IFO")).unwrap();
+    let offset = VmgIfo::parse(&bytes).unwrap().tt_srpt_sector as usize * DVD_SECTOR;
+    let entry = &TtSrpt::parse(&bytes[offset..]).unwrap().entries[1];
+    let i = usize::from(set.ifo.entry_pgcn_for_title(2).unwrap() - 1);
+    let p = &mut set.ifo.pgcs[i];
+    // Two sequential cells for programme 2, with a new clock halfway through.
+    p.cells[1].playback_time.seconds = 2;
+    let mut second = p.cells[1];
+    let at = second.first_vobu_start_sector + 300;
+    p.cells[1].last_vobu_start_sector = at - 50;
+    p.cells[1].last_vobu_end_sector = at - 1;
+    second.first_vobu_start_sector = at;
+    second.category_byte0 = 2;
+    p.cells.insert(2, second);
+    p.number_of_cells += 1;
+    p.program_map[2] = 4;
+    v.seek(SeekFrom::Start(u64::from(at) * SECTOR - 1)).unwrap();
+    v.write_all(b"ab").unwrap();
+    let t = set.title(entry, 2).unwrap();
+    assert_eq!(t.chapters, [0, 4004, 8008].map(Duration::from_millis));
+    assert_eq!(t.duration, Duration::from_millis(12012));
+    let parts = t.clock_parts();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[1].0, Duration::from_millis(6006));
+    let (a, b) = (&parts[0].1, &parts[1].1);
+    assert_eq!(a.byte_len() + b.byte_len(), t.byte_len());
+    assert_eq!(b.duration, Duration::from_millis(6006));
+    assert_eq!(b.chapters, [Duration::from_millis(2002)]);
+    let mut buf = [0; 2];
+    assert_eq!(
+        Reader::open(a.clone())
+            .unwrap()
+            .read_at(a.byte_len() - 1, &mut buf)
+            .unwrap(),
+        1
+    );
+    assert_eq!(buf[0], b'a');
+    Reader::open(b.clone())
+        .unwrap()
+        .read_at(0, &mut buf)
+        .unwrap();
+    assert_eq!(buf[0], b'b');
+    set.ifo.pgcs[i].cells[2].first_vobu_start_sector += 1;
+    assert_eq!(set.title(entry, 2).unwrap_err(), Unavailable::Unsupported);
+}
+
+#[test]
+fn a_layer_flag_alone_does_not_require_a_decoder_restart() {
+    let before = Some((543498, 588543));
+    assert!(clocks_touch(before, Some((588543, 633588))));
+    assert!(!clocks_touch(before, Some((48003, 93048))));
+    assert!(!clocks_touch(before, None));
+    assert!(!clocks_touch(None, None));
+    assert!(!clocks_touch(Some((0, 0)), Some((0, 0))));
 }

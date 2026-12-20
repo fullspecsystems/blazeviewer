@@ -41,6 +41,22 @@ fn dvd_feature_streams_the_selected_cells() {
         details.tracks.locator(selected),
         Some(&TrackLocator::FfStream(audio.stream_index()))
     );
+    // The DVD substream stays the same across layers, even if FFmpeg
+    // discovers the two AC-3 streams in the opposite order.
+    for t in &details.tracks.audio.tracks {
+        let key = match t.language.as_deref() {
+            Some("en") => 0x80,
+            Some("fr") => 0x81,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            details.tracks.locator(t.id),
+            Some(&TrackLocator::FfStream(key))
+        );
+        let mut track = FfAudioDecoder::open_track(&input, 2, Some(key)).unwrap();
+        assert_eq!(track.stream_index(), key);
+        assert!(!track.read(1024).unwrap().is_empty());
+    }
     let mut frames = 0;
     while !audio.at_eof() {
         let data = audio.read(4096).unwrap();
@@ -60,6 +76,9 @@ fn dvd_feature_streams_the_selected_cells() {
         assert!(!audio.read(4096).unwrap().is_empty());
         ff_decode_frame_at(&input, at, &cancel).unwrap();
     }
+    // The demuxer can seek past the last keyframe even before EOF.
+    let tail = details.video.duration.unwrap() - std::time::Duration::from_millis(200);
+    ff_decode_frame_at(&input, tail, &cancel).unwrap();
     for forced in [true, false] {
         let mut events = vec![];
         ff_stream_pictures(&input, 0x20, 0, forced, &cancel, |event| {
@@ -86,14 +105,28 @@ fn dvd_feature_streams_the_selected_cells() {
 #[test]
 #[ignore = "set BLAZE_DVD_FOLDER to an unencrypted VIDEO_TS folder"]
 fn dvd_local_seeks() {
-    use std::time::Duration;
     let root = PathBuf::from(std::env::var_os("BLAZE_DVD_FOLDER").unwrap());
     let disc = blaze_dvd::scan(&root, || false).unwrap();
     let t = disc.titles.into_iter().max_by_key(|t| t.duration).unwrap();
+    for (_, part) in playback_parts(t) {
+        check_seeks(part);
+    }
+}
+
+fn playback_parts(t: blaze_dvd::Title) -> Vec<(std::time::Duration, Arc<blaze_dvd::Title>)> {
+    if t.clock_parts().is_empty() {
+        vec![(std::time::Duration::ZERO, Arc::new(t))]
+    } else {
+        t.clock_parts().to_vec()
+    }
+}
+
+fn check_seeks(t: Arc<blaze_dvd::Title>) {
+    use std::time::Duration;
     let duration = t.duration;
     let sub = t.subtitles.first().map(|s| usize::from(s.id));
     let cancel = AtomicBool::new(false);
-    let input = VideoInput::Dvd(Arc::new(t));
+    let input = VideoInput::Dvd(t);
     let details = ff_probe_video_details(&input, 1).unwrap();
     eprintln!(
         "DVD duration {:?}, stream {:?}, {}x{}, {:.3} fps, {} audio {} subtitles",
@@ -151,34 +184,41 @@ fn dvd_local_titles() {
     let cancel = AtomicBool::new(false);
     let mut failures = 0;
     for title in disc.titles {
-        let (number, duration) = (title.number, title.duration);
-        let input = VideoInput::Dvd(Arc::new(title));
-        let result = (|| -> Result<(), String> {
-            let details = ff_probe_video_details(&input, 1).map_err(|_| "probe")?;
-            ff_decode_video_poster(&input, None, &cancel).map_err(|_| "poster".to_owned())?;
-            let mut audio = (!details.tracks.audio.tracks.is_empty())
-                .then(|| FfAudioDecoder::open(&input))
-                .transpose()?;
-            for at in [
-                duration / 2,
-                duration.saturating_sub(Duration::from_secs(2)),
-            ] {
-                ff_decode_frame_at(&input, at, &cancel).map_err(|_| format!("video at {at:?}"))?;
-                if let Some(a) = &mut audio {
-                    let landed = a.seek(at).map_err(|_| format!("audio seek at {at:?}"))?;
-                    if a.read(4096).map_err(|_| "audio read")?.is_empty()
-                        || landed.abs_diff(at) > Duration::from_millis(200)
-                    {
-                        return Err(format!("audio at {at:?}"));
+        let number = title.number;
+        for (start, part) in playback_parts(title) {
+            let duration = part.duration;
+            let input = VideoInput::Dvd(part);
+            let result = (|| -> Result<(), String> {
+                let details = ff_probe_video_details(&input, 1).map_err(|_| "probe")?;
+                ff_decode_video_poster(&input, None, &cancel).map_err(|_| "poster".to_owned())?;
+                let mut audio = (!details.tracks.audio.tracks.is_empty())
+                    .then(|| FfAudioDecoder::open(&input))
+                    .transpose()?;
+                for at in [
+                    duration / 2,
+                    duration.saturating_sub(Duration::from_secs(2)),
+                ] {
+                    ff_decode_frame_at(&input, at, &cancel)
+                        .map_err(|_| format!("video at {at:?}"))?;
+                    if let Some(a) = &mut audio {
+                        let landed = a.seek(at).map_err(|_| format!("audio seek at {at:?}"))?;
+                        if a.read(4096).map_err(|_| "audio read")?.is_empty()
+                            || landed.abs_diff(at) > Duration::from_millis(200)
+                        {
+                            return Err(format!("audio at {at:?}"));
+                        }
                     }
                 }
+                Ok(())
+            })();
+            if result.is_err() {
+                failures += 1;
             }
-            Ok(())
-        })();
-        if result.is_err() {
-            failures += 1;
+            eprintln!(
+                "Title {number} at {start:?} ({} s) {result:?}",
+                duration.as_secs()
+            );
         }
-        eprintln!("Title {number} ({} s) {result:?}", duration.as_secs());
     }
     assert_eq!(failures, 0);
 }

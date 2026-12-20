@@ -532,6 +532,10 @@ impl readahead::ByteSource for blaze_dvd::Reader {
 // A small, mandatory seekable window serves probes, posters and subtitles.
 // Only active playback gets the larger network buffer.
 fn dvd_input(title: &Arc<blaze_dvd::Title>, playback: bool) -> Option<Ring> {
+    // A poster or catalog probe can receive the logical title. Never
+    // feed two independent timestamp domains to a single demuxer.
+    // Playback already supplies the selected part.
+    let title = title.clock_parts().first().map_or(title, |(_, part)| part);
     let reader = blaze_dvd::Reader::open(title.clone()).ok()?;
     let cap = if playback {
         readahead::cap_from_env(title.byte_len())

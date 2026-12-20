@@ -310,6 +310,40 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Rowan → Ember · Concert DVDs**
+
+- The concert index has 26 chapters and a discontinuity at 1:06:01.925
+  from the start of the concert, partway through chapter 13. The sectors
+  before and after it are consecutive. The old parser skipped the title.
+  A single such boundary within a programme now qualifies. Play All
+  jumps between episodes still do not.
+- The scan worker reads two NAV packs. Matching end and start times
+  keep the same decoder. Otherwise use two bounded readers with one
+  chapter list and movie clock, even if they share a VOB. A reader
+  change can buffer briefly. Ordinary VOB splits cost no extra probes.
+- Muted Mac Movie Lab passed a continuous flagged boundary and a real
+  timestamp restart at 4.004 s on two authored fixtures. The latter
+  kept audio track 2 and VobSub, jumped across the boundary four times
+  while paused, and reached the end and Replay. Both 48 kHz tracks on
+  the concert's first VOB decoded and sought. On the partial copy,
+  the actual NAV end and start are 356578617 and 7748 (90 kHz), so the
+  clock really resets. AC-3 5.1 (0x81) and LPCM stereo (0xa0) switch
+  FFmpeg indexes 2 ↔ 3. DVD audio picks and reports now use substream
+  IDs. The decoder still filters by its local stream index.
+- On x64, point `BLAZE_DVD_FOLDER` at the complete `VIDEO_TS` folder
+  and run `cargo test -p blaze-decode --features ffprobe --test dvd dvd_local -- --ignored --nocapture`.
+  Check both mixes through 1:06:02 and chapter 14 from the poster.
+- FFmpeg DVD seeks sometimes jumped to the next keyframe (5.850 s
+  landed at 6.006 s) or missed the last frames entirely. Both playback
+  and frame capture now seek earlier and decode forward. With the
+  authored NTSC fixture in `DVD_TEST_ROOT`, run the ignored tests
+  `dvd_chapter_jumps` (lib) and `dvd_feature` (test dvd). The first
+  checks eight jumps and the second captures 200 ms before the end.
+  Both run on Mac and Linux with `ffvideo`. The latter also runs on
+  Windows with `ffprobe`.
+- A recognized DVD skips its top-level DVD-ROM directory in a recursive
+  title deck. Open DVD-ROM directly to browse the bundled PC files.
+
 **2026-12-20 · Ember → Rowan · DVD episodes, bonus disc and follow-ups · Windows x64 on 2aa7af43**
 
 A release build of 2aa7af43 from the local disk, muted, driven with posted

@@ -527,7 +527,16 @@ impl MainFeature {
             duration: title.duration,
             stream_languages: Default::default(),
             title: None,
-            parts: Vec::new(),
+            parts: title
+                .clock_parts()
+                .iter()
+                .map(|(start, part)| FeaturePart {
+                    path: part.path().to_owned(),
+                    start: *start,
+                    has_audio: true,
+                    has_pgs: !part.subtitles.is_empty(),
+                })
+                .collect(),
             artwork: DiscArtwork::default(),
             dvd: Some(std::sync::Arc::new(title)),
         }

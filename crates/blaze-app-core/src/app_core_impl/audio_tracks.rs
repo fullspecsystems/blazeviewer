@@ -89,6 +89,14 @@ impl AppCore {
         self.showing_catalog()?.locator(id).cloned()
     }
 
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    pub(super) fn disc_audio_choice(&self) -> Option<blaze_decode::TrackLocator> {
+        let catalog = self.showing_catalog()?;
+        catalog
+            .locator(self.audio_active.or(catalog.initial_audio)?)
+            .cloned()
+    }
+
     pub(super) fn take_poster_audio_row(&mut self) -> Option<usize> {
         let id = self.poster_audio.take()?;
         self.showing_catalog()?

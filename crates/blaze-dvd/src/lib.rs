@@ -19,14 +19,14 @@ mod tests;
 const SECTOR: u64 = DVD_SECTOR as u64;
 const MAX_IFO: u64 = 8 * 1024 * 1024;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Subtitle {
     pub id: u16,
     pub language: Option<String>,
     pub forced: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Extent {
     start: u64,
     file: usize,
@@ -34,7 +34,7 @@ struct Extent {
     end: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Title {
     pub number: usize,
     pub main: bool,
@@ -47,9 +47,40 @@ pub struct Title {
     files: Arc<Vec<PathBuf>>,
     extents: Vec<Extent>,
     len: u64,
+    // Empty on a single clock. Only the top-level title owns child readers.
+    clock_parts: Vec<(Duration, Arc<Title>)>,
 }
 
 impl Title {
+    /// Independently seekable DVD streams in movie time. A filesystem
+    /// split by itself never needs a clock or decoder change.
+    pub fn clock_parts(&self) -> &[(Duration, Arc<Title>)] {
+        &self.clock_parts
+    }
+
+    // Built once on the scan worker. Rebase logical byte and chapter
+    // positions, leaving the file offsets and track metadata untouched.
+    fn install_layer_break(&mut self, index: usize, start: Duration) {
+        let mut a = self.clone();
+        let mut b = self.clone();
+        a.len = self.extents[index].start;
+        a.duration = start;
+        a.extents.truncate(index);
+        a.chapters.retain(|t| *t < start);
+        b.duration -= start;
+        b.len -= a.len;
+        b.extents.drain(..index);
+        for e in &mut b.extents {
+            e.start -= a.len;
+            e.end -= a.len;
+        }
+        b.chapters.retain(|t| *t >= start);
+        for t in &mut b.chapters {
+            *t -= start;
+        }
+        self.clock_parts = vec![(Duration::ZERO, Arc::new(a)), (start, Arc::new(b))];
+    }
+
     pub fn path(&self) -> &Path {
         &self.files[self.extents[0].file]
     }
@@ -172,7 +203,27 @@ fn shared_closing_card(vts: &VtsIfo, pgc: &oxideav_dvd::ifo::Pgc) -> bool {
         })
 }
 
+fn clocks_touch(before: Option<(u32, u32)>, after: Option<(u32, u32)>) -> bool {
+    matches!((before, after), (Some((a, b)), Some((c, d))) if a < b && b == c && c < d)
+}
+
 impl Set {
+    // Only on a flagged layer boundary, on the scan worker. Two navigation
+    // packs can prove that the presentation timeline is actually continuous.
+    fn nav_clock(&self, sector: u32) -> Option<(u32, u32)> {
+        let pos = u64::from(sector) * SECTOR;
+        let i = self.ends.partition_point(|&end| end <= pos);
+        let path = self.files.get(i)?;
+        regular(path)?;
+        let mut f = fs::File::open(path).ok()?;
+        let base = if i == 0 { 0 } else { self.ends[i - 1] };
+        f.seek(SeekFrom::Start(pos - base)).ok()?;
+        let mut bytes = [0; DVD_SECTOR];
+        f.read_exact(&mut bytes).ok()?;
+        let pci = oxideav_dvd::NavPack::parse(&bytes).ok()?.pci;
+        Some((pci.vobu_s_ptm, pci.vobu_e_ptm))
+    }
+
     fn load(dir: &Directory, number: u8, cancel: &impl Fn() -> bool) -> Option<Self> {
         let prefix = format!("VTS_{number:02}_");
         let ifo = dir.table(&format!("{prefix}0"), |data| {
@@ -241,6 +292,7 @@ impl Set {
         let mut duration = Duration::ZERO;
         let mut extents = Vec::new();
         let mut len = 0u64;
+        let mut layer_break = None;
         let mut end_marks = 0;
         for (index, cell) in cells.iter().enumerate() {
             let c = pgc
@@ -273,7 +325,22 @@ impl Set {
                     end_marks += usize::from(chapter);
                     continue;
                 }
-                return Err(Unsupported);
+                // DVD-9 may change clocks in the middle of a song. Only
+                // accept one physical continuation of the same programme.
+                // Separate episodes and jumps to other sectors stay out.
+                let prev = &cells[index - 1];
+                if layer_break.is_some()
+                    || cell.program != prev.program
+                    || prev.last_sector.checked_add(1) != Some(cell.first_sector)
+                    || duration.is_zero()
+                {
+                    return Err(Unsupported);
+                }
+                let last_nav = pgc.cells[usize::from(prev.cell) - 1].last_vobu_start_sector;
+                if !(prev.first_sector..=prev.last_sector).contains(&last_nav) {
+                    return Err(Unsupported);
+                }
+                layer_break = Some((extents.len(), duration, last_nav, cell.first_sector));
             }
             if chapter {
                 chapters.push(duration);
@@ -344,7 +411,7 @@ impl Set {
                 });
             }
         }
-        Ok(Title {
+        let mut title = Title {
             number,
             main: false,
             duration,
@@ -356,7 +423,17 @@ impl Set {
             files: self.files.clone(),
             extents,
             len,
-        })
+            clock_parts: Vec::new(),
+        };
+        if let Some((index, at, last, next)) = layer_break {
+            if at >= title.duration {
+                return Err(Unsupported);
+            }
+            if !clocks_touch(self.nav_clock(last), self.nav_clock(next)) {
+                title.install_layer_break(index, at);
+            }
+        }
+        Ok(title)
     }
 }
 

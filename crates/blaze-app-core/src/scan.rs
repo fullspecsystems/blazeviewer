@@ -636,6 +636,16 @@ pub fn stream_scan(
             let ft = entry.file_type();
             if ft.is_dir() {
                 progress.set_current(rel_display(entry.path(), &r));
+                // Disc discovery visits VIDEO_TS first. Keep the bundled
+                // PC site's buttons and manuals out of the DVD deck. An
+                // explicit open of DVD-ROM is still an ordinary folder.
+                if entry.depth() == 1
+                    && features.first().is_some_and(|f| f.dvd.is_some())
+                    && entry.file_name().eq_ignore_ascii_case("DVD-ROM")
+                {
+                    walk.skip_current_dir();
+                    continue;
+                }
                 if assets {
                     if entry.depth() == 1 && entry.file_name() == "BACKUP" {
                         walk.skip_current_dir();
@@ -1553,6 +1563,10 @@ mod stream_video_tests {
         video.set_len(12_304_384).unwrap();
         let photo = root.join("cover.jpg");
         fs::write(&photo, []).unwrap();
+        let extras = root.join("dvd-Rom");
+        fs::create_dir(&extras).unwrap();
+        let bullet = extras.join("bullet.gif");
+        fs::write(&bullet, []).unwrap();
         let scan = |root: &Path, cursor, recursive| {
             let (tx, rx) = mpsc::channel();
             stream_scan(
@@ -1590,9 +1604,12 @@ mod stream_video_tests {
                 assert!(src.bytes(0).is_err());
                 if dir == &root {
                     assert_eq!(src.path(2), Some(photo.as_path()));
+                    assert_eq!(src.len(), 3, "keep DVD-ROM assets out of the title deck");
                 }
             }
         }
+        let (rom, _) = scan(&extras, open::Cursor::First, true);
+        assert_eq!(rom.path(0), Some(bullet.as_path()));
         assert!(scan(tmp.path(), open::Cursor::First, true)
             .0
             .feature(0)

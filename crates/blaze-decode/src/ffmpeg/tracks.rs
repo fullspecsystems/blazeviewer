@@ -47,11 +47,12 @@ pub fn catalog_with_dvd(
             ff::media::Type::Subtitle if dvd.is_none() => TrackKind::Subtitle,
             _ => continue,
         };
-        // `local_id` is the real stream index: it is already unique within the container,
-        // and keeping it aligned with the locator makes a mismatch impossible.
+        // The catalog's local id is unique within this probe. Playback
+        // can reopen a DVD in a different stream discovery order.
         let local_id = stream.index() as u64;
         let track = read_track(&stream, kind, generation, local_id, disc);
-        locators.push((local_id, TrackLocator::FfStream(stream.index())));
+        let key = stream_key(&stream, dvd.is_some());
+        locators.push((local_id, TrackLocator::FfStream(key)));
         match kind {
             TrackKind::Audio => audio.push(track),
             TrackKind::Subtitle => subtitles.push(track),
@@ -149,6 +150,16 @@ fn chapter_time(
     }
     let ns = nanos(start, num, den)?.checked_sub(nanos(origin, on, od)?)?;
     Some(std::time::Duration::from_nanos(ns.try_into().ok()?))
+}
+
+/// DVD audio substream IDs identify the same mix on both sides of a
+/// layer break. Other containers can have several streams per packet ID.
+pub(super) fn stream_key(stream: &ff::format::stream::Stream, dvd: bool) -> usize {
+    if dvd {
+        usize::try_from(stream.id()).unwrap_or(stream.index())
+    } else {
+        stream.index()
+    }
 }
 
 /// Transport packet IDs are independent of the stream index. FFmpeg

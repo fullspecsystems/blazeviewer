@@ -32,7 +32,12 @@ the published manual. Use the Git history of this file for earlier releases.
 - Blaze tries backup index files and can still show complete titles on
   a partial copy. Reopen after the missing files arrive. This covers
   unencrypted, linear DVD titles. Leave out disc images, menus, menu
-  commands, multi-angle playback and titles requiring clock resets.
+  commands, multi-angle playback and Play All compilations that jump
+  between independent timelines.
+- A layer change in the middle of a chapter can play through on one
+  timeline. Playback may buffer briefly if the timestamps restart.
+- For PC extras, open the disc's `DVD-ROM` folder directly. Browsing
+  the movie skips that folder even when Recursive is on.
 
 **Unreleased · Rowan · Split Blu-ray movies**
 

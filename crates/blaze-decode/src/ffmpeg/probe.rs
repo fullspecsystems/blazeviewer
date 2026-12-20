@@ -77,6 +77,16 @@ impl VideoFacts {
         }
         (d.as_secs_f64() * den as f64 / num as f64).round() as i64
     }
+
+    /// DVD program streams and MPEG transport streams seek by packet decode
+    /// time. Start before the requested frame to include the preceding GOP.
+    /// Allow for reordered B-frames even at zero.
+    pub(super) fn mpeg_seek_start(&self, base: i64, target: i64, lead_ms: u64) -> i64 {
+        let pts = |ms| self.duration_to_pts(Duration::from_millis(ms));
+        target
+            .saturating_sub(pts(lead_ms))
+            .max(base.saturating_sub(pts(250)))
+    }
 }
 
 /// Read the facts from an opened input. `Err` when there is no usable
