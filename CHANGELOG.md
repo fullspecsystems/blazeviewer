@@ -111,6 +111,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 - **Settings → Video** brings playback and subtitle settings together.
   It replaces the Subtitles tab. Your subtitle style and preferences stay the same.
+- On Windows, a video that needs a Microsoft codec extension, such as HEVC for iPhone and
+  most 4K videos, now explains which extension to get and offers **Open Microsoft Store**,
+  which goes straight to its Store page. Before, it showed only a brief technical message.
 
 ### Fixed
 

@@ -887,6 +887,11 @@ enum DialogRequest {
         /// the empty-archive Message dialog, so pressing `P` on an archive with no images
         /// offers a one-click way to stop listing archives. `false` for every other dialog.
         archive_optout: bool,
+        /// A Microsoft Store page for a missing video codec: the Message dialog offers
+        /// "Open Microsoft Store" ([`CoreEffect::OfferCodecExtension`]). `None` otherwise.
+        ///
+        /// [`CoreEffect::OfferCodecExtension`]: contract::CoreEffect::OfferCodecExtension
+        store_url: Option<String>,
     },
     /// The archive "Opening…" determinate-progress dialog (a progress handle + redraw are
     /// wired after it opens).
@@ -1523,6 +1528,7 @@ impl App {
             message: prompt,
             password_error: error.to_string(),
             archive_optout: false,
+            store_url: None,
         });
     }
 
@@ -3306,6 +3312,7 @@ impl App {
             message: String::new(),
             password_error: String::new(),
             archive_optout: false,
+            store_url: None,
         });
     }
 
@@ -3319,6 +3326,7 @@ impl App {
             message: msg,
             password_error: String::new(),
             archive_optout: false,
+            store_url: None,
         });
     }
 
@@ -3328,6 +3336,18 @@ impl App {
     /// calls this to surface a too-large / corrupt / password / OOM / empty failure.
     pub fn open_message(&mut self, message: &str) {
         self.open_message_ex(message, false);
+    }
+
+    /// Explain a video codec Windows lacks and offer the extension's Microsoft Store page
+    /// ([`CoreEffect::OfferCodecExtension`](contract::CoreEffect::OfferCodecExtension)).
+    fn open_codec_offer(&mut self, message: &str, store_url: &str) {
+        self.pending_dialog = Some(DialogRequest::Simple {
+            kind: dialog::DialogKind::Message,
+            message: message.to_string(),
+            password_error: String::new(),
+            archive_optout: false,
+            store_url: Some(store_url.to_string()),
+        });
     }
 
     /// Like [`open_message`](Self::open_message) but with the `archive_optout` checkbox
@@ -3340,6 +3360,7 @@ impl App {
             message: message.to_string(),
             password_error: String::new(),
             archive_optout,
+            store_url: None,
         });
     }
 
@@ -3789,6 +3810,9 @@ impl App {
                     contract::CoreEffect::ShowDeleteConfirm { name } => {
                         self.open_confirm_delete(&name);
                     }
+                    contract::CoreEffect::OfferCodecExtension { message, store_url } => {
+                        self.open_codec_offer(&message, &store_url);
+                    }
                     // Close the open dialog window (NS0 5.6 — the ubiquitous dialog-outcome close).
                     contract::CoreEffect::CloseDialog => self.dialog = None,
                     // Put the password dialog into its "Checking…" state while validating.
@@ -4017,6 +4041,7 @@ impl App {
                 message,
                 password_error,
                 archive_optout,
+                store_url,
             } => {
                 let mut dlg = dialog::DialogWindow::open(
                     kind,
@@ -4042,6 +4067,12 @@ impl App {
                 if archive_optout {
                     if let Some(d) = dlg.as_mut() {
                         d.enable_archive_optout();
+                    }
+                }
+                // A missing video codec offers its Microsoft Store page.
+                if let Some(url) = store_url.as_deref() {
+                    if let Some(d) = dlg.as_mut() {
+                        d.enable_store_link(url);
                     }
                 }
                 // A wrong-password retry that had to open a fresh prompt still says so.

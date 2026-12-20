@@ -734,14 +734,22 @@ pub(crate) unsafe fn open_video_reader(
 pub(crate) fn mf_open_msg(e: windows::core::Error) -> String {
     match e.code().0 as u32 {
         // MF_E_TOPO_CODEC_NOT_FOUND — container opened, codec missing.
-        0xC00D_5212 => "no codec for this video (a Store codec extension may add it, \
-                        e.g. HEVC or AV1 Video Extensions)"
-            .to_string(),
+        0xC00D_5212 => crate::video::missing_codec_error("Video"),
         // MF_E_UNSUPPORTED_BYTESTREAM_TYPE — no container handler at all.
         0xC00D_36C4 => {
             "this video container is not supported by Windows Media Foundation".to_string()
         }
         _ => format!("Media Foundation: {e}"),
+    }
+}
+
+/// [`mf_open_msg`] for a stream whose codec is known (`VideoStreamInfo::codec`): a
+/// missing decoder names the Store extension that adds it.
+pub(crate) fn mf_codec_msg(e: windows::core::Error, codec: &str) -> String {
+    if e.code().0 as u32 == 0xC00D_5212 {
+        crate::video::missing_codec_error(codec)
+    } else {
+        mf_open_msg(e)
     }
 }
 

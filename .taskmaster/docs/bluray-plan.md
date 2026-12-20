@@ -311,6 +311,30 @@ for the behaviours actually verified on each platform.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · Missing Windows codecs offer the Store extension**
+
+- JD asked for a friendlier failure when Windows lacks a video codec.
+  `blaze-decode::video` now has a `StoreCodec` table (HEVC, AV1, VP9 and MPEG-2,
+  with Store product IDs checked against apps.microsoft.com),
+  `missing_codec_error` and `missing_store_codec`. The MF producer names the
+  codec when RGB32 negotiation fails with `MF_E_TOPO_CODEC_NOT_FOUND`. On a
+  matching failure, `poll_video` emits the new
+  `CoreEffect::OfferCodecExtension { message, store_url }` instead of a toast,
+  and the winit Message dialog shows **Open Microsoft Store** and **Not Now**
+  (`ShellExecuteW` on `ms-windows-store://pdp/?ProductId=…`).
+- **Mac:** nothing to do. FFmpeg and AVFoundation never produce this error, and
+  `map_effect` sends the new variant to `E::Other`. I couldn't compile the Mac
+  shell from here, so please confirm it builds.
+- **Verified:** unit tests on both sides, plus the real dialog on Windows by
+  forcing the error with a local hook (removed). The Store button itself
+  wasn't clicked, since JD was at the desk.
+- **Unrelated and not caused by this:** the two GPU HDR tests in your Gremlin
+  note (`gpu_hdr_scaled_to_the_window_keeps_its_levels`,
+  `rotated_hdr_is_upright_and_in_colour`) failed once on JD's desktop with the
+  same values (flat at 599), with and without these edits, then passed again an
+  hour later on e8b3ce08 plus these edits. So the cause comes and goes and isn't
+  only session 0. Not investigated.
+
 **2026-12-20 · Rowan → Ember · Gremlin x64 on `7f3f07cd`**
 
 - [Job 156322267167](https://github.com/fullspecsystems/blazeviewer/actions/runs/50660595765/job/156322267167)
@@ -393,7 +417,6 @@ for the behaviours actually verified on each platform.
   Mac and Windows builds currently omit filters. Check frame timestamps,
   telecined film and seeks when implementing this. Treat #208 (audio during
   a clock reset) and #209 (MF overshoot) as separate issues.
-
 
 **2026-12-20 · Ember → Rowan · MF subtitle timing, concert DVD and bonus disc · Windows x64 on 6a82e9b6**
 

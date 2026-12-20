@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Missing Windows video codecs**
+
+- Windows only. Blaze plays most video through Windows, which needs
+  Microsoft's Store extensions for some codecs. When one is missing, pressing
+  Play explains which extension the video needs and offers **Open Microsoft
+  Store**, which opens its Store page. After it installs, play the video again.
+- HEVC Video Extensions (iPhone videos, most 4K and HDR video) is a small paid
+  purchase and often isn't preinstalled. AV1, VP9 and MPEG-2 are free and
+  usually preinstalled on Windows 11. The video guide's requirements could say
+  this. macOS needs nothing extra. DVDs, film audio and HEIC photos don't need
+  extensions on Windows.
+
 **Unreleased · Rowan · 2026-12-20 · Video settings and screenshots**
 
 - The six Settings tabs on Mac and Windows are **General**, **Appearance**,

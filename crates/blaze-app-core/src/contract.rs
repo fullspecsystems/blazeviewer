@@ -511,6 +511,10 @@ pub enum CoreEffect {
     /// re-read. The core has already armed `pending_confirm_delete`; the shell's Yes answer
     /// routes back through `ConfirmAnswered(true)` to the core `do_delete(.., true)` as before.
     ShowDeleteConfirm { name: String },
+    /// A video failed because Windows lacks the codec, and a Microsoft Store extension
+    /// adds it. The shell explains `message` and offers a button that opens `store_url`
+    /// (an `ms-windows-store:` link). Only the Windows Media Foundation route emits it.
+    OfferCodecExtension { message: String, store_url: String },
     /// Close the open dialog.
     CloseDialog,
     /// Put the open password dialog into its "Checking…" state (while the just-entered password is

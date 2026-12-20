@@ -390,7 +390,7 @@ impl MfBackend {
                     Ok((w, h, stride)) => (reader, OutKind::Rgb32 { stride }, w, h),
                     Err(e) => {
                         retire_reader(reader);
-                        return Err(mf_open_msg(e));
+                        return Err(crate::mf_poster::mf_codec_msg(e, info.codec));
                     }
                 }
             }

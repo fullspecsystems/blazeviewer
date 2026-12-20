@@ -50,3 +50,31 @@ fn launch(path: &Path) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(path);
     Command::new("xdg-open").arg(dir).spawn().map(|_| ())
 }
+
+/// Open a URI with the handler Windows registers for its scheme, such as an
+/// `ms-windows-store:` product page. A user command (a dialog button), never the
+/// view path. Best-effort like [`in_file_manager`]: a failure is logged and swallowed.
+#[cfg(windows)]
+pub fn open_uri(uri: &str) {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file = HSTRING::from(uri);
+    // ShellExecuteW reports success as a value above 32.
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &file,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if r.0 as isize <= 32 {
+        eprintln!(
+            "open_uri: ShellExecuteW failed ({}) for {uri}",
+            r.0 as isize
+        );
+    }
+}

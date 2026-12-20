@@ -1566,7 +1566,16 @@ impl AppCore {
                         .unwrap_or_else(|| "Video playback failed".into());
                     self.video = None;
                     self.effects.push(contract::CoreEffect::StopVideoAudio);
-                    self.show_toast(&msg);
+                    match blaze_decode::video::missing_store_codec(&msg) {
+                        Some(codec) => {
+                            self.effects
+                                .push(contract::CoreEffect::OfferCodecExtension {
+                                    message: codec_extension_message(&codec),
+                                    store_url: codec.store_url(),
+                                })
+                        }
+                        None => self.show_toast(&msg),
+                    }
                 }
                 // Ended parks on the last presented frame; P replays.
                 _ => self.draw(),
@@ -1923,6 +1932,21 @@ impl AppCore {
             self.show_info_line(); // re-raster with (or without) the playback row
         }
     }
+}
+
+/// What a missing Windows codec means and how to fix it, in plain words. US English
+/// copy, shown above the shell's "Open Microsoft Store" button.
+fn codec_extension_message(codec: &blaze_decode::video::StoreCodec) -> String {
+    let price = if codec.paid {
+        "It's a small one-time purchase in the Microsoft Store."
+    } else {
+        "It's free in the Microsoft Store."
+    };
+    format!(
+        "This video uses {}, which Windows can't play without Microsoft's {}. {price} \
+         After it installs, play the video again.",
+        codec.codec, codec.extension
+    )
 }
 
 #[cfg(test)]
@@ -3812,6 +3836,50 @@ mod tests {
             assert_eq!(next.resume_to, (!play).then_some(Duration::ZERO));
             core.stop_video();
         }
+    }
+
+    /// A codec Windows lacks gets a way to add it, not a technical toast. Any other
+    /// failure still toasts its message.
+    #[test]
+    fn a_missing_store_codec_offers_the_extension() {
+        use crate::video::{VideoProducerEvent, VideoSessionId};
+        let fail = |error: String| {
+            let (mut core, io) = transient_video_bar();
+            core.native_toast = true; // toasts become data the test can read
+            core.poll_video();
+            let seq = core.toast_seq;
+            core.effects.clear();
+            io.events
+                .send(VideoProducerEvent::Failed {
+                    session_id: VideoSessionId(1),
+                    error,
+                })
+                .unwrap();
+            core.poll_video();
+            assert!(core.video.is_none(), "the failed session is gone");
+            let offer = core.effects.iter().find_map(|e| match e {
+                contract::CoreEffect::OfferCodecExtension { message, store_url } => {
+                    Some((message.clone(), store_url.clone()))
+                }
+                _ => None,
+            });
+            (offer, core.toast_seq != seq)
+        };
+        let (offer, toasted) = fail(blaze_decode::video::missing_codec_error("HEVC"));
+        let (message, url) = offer.expect("an offer to add HEVC");
+        assert!(!toasted);
+        assert_eq!(url, "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7");
+        assert!(message.starts_with("This video uses HEVC,"), "{message}");
+        assert!(message.contains("HEVC Video Extensions"), "{message}");
+        assert!(message.contains("small one-time purchase"), "{message}");
+        assert!(!message.contains('—'), "no em-dashes in copy");
+
+        let (offer, _) = fail(blaze_decode::video::missing_codec_error("AV1"));
+        assert!(offer.unwrap().0.contains("free in the Microsoft Store"));
+
+        let (offer, toasted) = fail("Media Foundation: unspecified error".into());
+        assert!(offer.is_none());
+        assert!(toasted, "other failures still toast");
     }
 
     #[test]

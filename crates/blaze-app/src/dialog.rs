@@ -540,6 +540,9 @@ pub struct DialogWindow {
     /// [`take_hide_archives_change`](DialogWindow::take_hide_archives_change) reports the box
     /// only when it actually changes (the shell re-scans on each real change).
     archive_optout_polled: bool,
+    /// A Microsoft Store page for a missing video codec: the Message dialog then offers
+    /// "Open Microsoft Store" beside "Not Now" instead of a lone OK. Windows only sets it.
+    store_url: Option<String>,
 }
 
 impl DialogWindow {
@@ -766,6 +769,7 @@ impl DialogWindow {
             progress: None,
             archive_optout: None,
             archive_optout_polled: false,
+            store_url: None,
         };
         // Prime two hidden frames: the first lets egui apply its base theme, the second
         // paints with our design-system style layered on top — so the window is already
@@ -802,6 +806,12 @@ impl DialogWindow {
     /// no images offers a one-click way to stop listing archives.
     pub fn enable_archive_optout(&mut self) {
         self.archive_optout = Some(false);
+    }
+
+    /// Offer a button on this (Message) dialog that opens `url` in the Microsoft Store,
+    /// for a video whose codec Windows lacks.
+    pub fn enable_store_link(&mut self, url: &str) {
+        self.store_url = Some(url.to_string());
     }
 
     /// Report the opt-out checkbox's value **when it changed** since the last poll (`Some(v)`),
@@ -1043,6 +1053,7 @@ impl DialogWindow {
             cache: &mut self.subtitle_preview,
         };
         let archive_optout = &mut self.archive_optout;
+        let store_url = self.store_url.as_deref();
         let mut confirm_click: Option<bool> = None;
         let full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
@@ -1072,7 +1083,7 @@ impl DialogWindow {
                 confirm_click = confirm_dialog(ctx, &msg);
             }
             DialogKind::Message => {
-                confirm_click = message_dialog(ctx, &msg, archive_optout);
+                confirm_click = message_dialog(ctx, &msg, archive_optout, store_url);
             }
             DialogKind::Password => {
                 confirm_click = password_dialog(
@@ -1519,12 +1530,26 @@ fn message_dialog(
     ctx: &egui::Context,
     message: &str,
     archive_optout: &mut Option<bool>,
+    store_url: Option<&str>,
 ) -> Option<bool> {
     let mut ok = None;
     let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
     button_bar(ctx, "message_bar", |ui| {
-        let resp = pbui::primary_button(ui, &p, "OK");
+        // Right-to-left: with a Store page, [Open Microsoft Store] [Not Now].
+        if store_url.is_some() && pbui::secondary_button(ui, "Not Now").clicked() {
+            ok = Some(false);
+        }
+        let label = if store_url.is_some() {
+            "Open Microsoft Store"
+        } else {
+            "OK"
+        };
+        let resp = pbui::primary_button(ui, &p, label);
         if resp.clicked() {
+            #[cfg(windows)]
+            if let Some(url) = store_url {
+                crate::reveal::open_uri(url);
+            }
             ok = Some(true);
         }
         if ui.memory(|m| m.focused().is_none()) {

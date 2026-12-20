@@ -440,6 +440,87 @@ pub enum VideoProducerMsg {
 }
 
 // ---------------------------------------------------------------------------
+// Windows codec extensions: Media Foundation decodes these only once Microsoft's
+// Store extension is installed. The producer names the codec in its error, and the
+// core recognises that error to offer the extension instead of a bare failure.
+// ---------------------------------------------------------------------------
+
+/// A video codec Windows adds through a Microsoft Store extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoreCodec {
+    /// The codec as users know it ("HEVC").
+    pub codec: &'static str,
+    /// The extension's name in the Microsoft Store.
+    pub extension: &'static str,
+    /// The Store product ID, checked against apps.microsoft.com.
+    pub product_id: &'static str,
+    /// Microsoft charges for it (HEVC); the others are free.
+    pub paid: bool,
+}
+
+impl StoreCodec {
+    /// Opens the extension's page in the Microsoft Store app.
+    pub fn store_url(&self) -> String {
+        format!("ms-windows-store://pdp/?ProductId={}", self.product_id)
+    }
+}
+
+/// HEVC is Microsoft's own listing, not "from Device Manufacturer", which only
+/// installs on PCs whose maker licensed it.
+const STORE_CODECS: [StoreCodec; 4] = [
+    StoreCodec {
+        codec: "HEVC",
+        extension: "HEVC Video Extensions",
+        product_id: "9NMZLZ57R3T7",
+        paid: true,
+    },
+    StoreCodec {
+        codec: "AV1",
+        extension: "AV1 Video Extension",
+        product_id: "9MVZQVXJBQ9V",
+        paid: false,
+    },
+    StoreCodec {
+        codec: "VP9",
+        extension: "VP9 Video Extensions",
+        product_id: "9N4D0MSMP0PT",
+        paid: false,
+    },
+    StoreCodec {
+        codec: "MPEG-2",
+        extension: "MPEG-2 Video Extension",
+        product_id: "9N95Q1ZZPMH4",
+        paid: false,
+    },
+];
+
+/// What follows the codec name in a missing-codec error; [`missing_store_codec`]
+/// looks for it.
+const MISSING_CODEC: &str = " video needs a Windows codec extension";
+
+/// The error for a video whose codec Windows can't decode. `codec` is the decoder's
+/// name for it (`mf_poster::codec_name`).
+pub fn missing_codec_error(codec: &str) -> String {
+    match STORE_CODECS.iter().find(|c| c.codec == codec) {
+        Some(c) => format!(
+            "{codec}{MISSING_CODEC} ({} in the Microsoft Store)",
+            c.extension
+        ),
+        None => "no codec for this video (a Store codec extension may add it, \
+                 e.g. HEVC or AV1 Video Extensions)"
+            .to_string(),
+    }
+}
+
+/// The Store extension a playback error says is missing, if it names one.
+pub fn missing_store_codec(error: &str) -> Option<StoreCodec> {
+    STORE_CODECS
+        .iter()
+        .find(|c| error.contains(&format!("{}{MISSING_CODEC}", c.codec)))
+        .copied()
+}
+
+// ---------------------------------------------------------------------------
 // Poster selection (task #79 phase 2): the first-non-black mean-luma walk.
 // Pure math, shared by every platform's poster backend and unit-tested here.
 // ---------------------------------------------------------------------------
@@ -781,6 +862,42 @@ pub fn poster_deep_cap(duration: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_codec_error_names_its_store_extension() {
+        for codec in ["HEVC", "AV1", "VP9", "MPEG-2"] {
+            let error = missing_codec_error(codec);
+            let found = missing_store_codec(&error).expect(codec);
+            assert_eq!(found.codec, codec);
+            assert!(error.contains(found.extension), "{error}");
+            // The producer and session may prefix it.
+            assert_eq!(missing_store_codec(&format!("open: {error}")), Some(found));
+        }
+        let hevc = missing_store_codec(&missing_codec_error("HEVC")).unwrap();
+        assert!(hevc.paid);
+        assert_eq!(
+            hevc.store_url(),
+            "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7"
+        );
+        assert!(
+            !missing_store_codec(&missing_codec_error("AV1"))
+                .unwrap()
+                .paid
+        );
+    }
+
+    #[test]
+    fn other_failures_offer_no_extension() {
+        // A codec with no Store extension keeps the general hint.
+        let general = missing_codec_error("Video");
+        assert!(general.starts_with("no codec for this video"));
+        assert_eq!(missing_store_codec(&general), None);
+        assert_eq!(missing_store_codec(&missing_codec_error("WMV")), None);
+        assert_eq!(
+            missing_store_codec("Media Foundation: unspecified error"),
+            None
+        );
+    }
 
     /// The at-scale judge is a SHORTCUT, not a different rule: for any input at or
     /// below the judge width it must agree with the resizing entry exactly. That
