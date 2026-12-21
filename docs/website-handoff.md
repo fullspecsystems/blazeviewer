@@ -6,6 +6,25 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · HEVC on Windows without the Store extension**
+
+- Windows plays all HEVC (H.265) video with Blaze's bundled FFmpeg, not
+  just Dolby Vision. iPhone videos, most 4K movies and HDR10 files need no
+  HEVC Video Extensions now: browsing shows their posters and **P** plays
+  them. It uses the graphics card when supported and falls back to the
+  CPU, which may stutter on 4K60 without a hardware HEVC decoder.
+- This supersedes the "Ordinary HEVC still needs the extension" line in
+  the Dolby Vision note below, the HEVC part of the missing-codecs note,
+  and Rowan's next note's Windows poster line (all HEVC posters on
+  Windows now use the bundled decoder). The **Video Codec Needed** card
+  remains for AV1, VP9 and MPEG-2 when their (free) extensions are missing.
+- One exception: Live Photo motion still plays through Windows, so an
+  iPhone Live Photo's motion still needs HEVC Video Extensions.
+- Tested on Windows x64 with the extension hidden by a test switch:
+  HEVC HDR10 MP4 and MKV, Dolby Vision Profile 5, and a 4K HDR10 film over
+  the network (graphics card decode). Not yet seen on a PC that truly
+  lacks the extension, or on ARM64.
+
 **Unreleased · Rowan · External subtitles and movie previews**
 
 - The subtitle guide can now list ASS/SSA, MicroDVD (.sub) and SAMI

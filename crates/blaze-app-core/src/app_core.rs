@@ -194,7 +194,7 @@ pub struct ItemDetails {
     /// stays `false`.
     pub dovi_incompatible: bool,
     /// The video's Dolby Vision configuration, when the probe found one. On
-    /// Windows it routes playback to the FFmpeg decoder that applies the RPU.
+    /// Windows it feeds `blaze_decode::HevcRoute`, which picks the decoder.
     pub dovi: Option<blaze_decode::DoviSummary>,
     /// How this image was generated, when it says so (task #137) — a ComfyUI or
     /// Automatic1111 recipe read out of the file's text chunks. `None` for the

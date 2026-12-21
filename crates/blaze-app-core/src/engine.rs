@@ -619,14 +619,18 @@ fn disc_artwork(
     None
 }
 
-/// Only probe video headers on the platforms where a second decoder
-/// would otherwise handle the poster. Keep ordinary HEVC on its native
-/// route. The bundled HEVC decoder can show DV even without Store codecs.
+/// Whether the poster comes from FFmpeg, the decoder that plays the video. On
+/// Windows that is every HEVC stream ([`blaze_decode::HevcRoute`]), so HEVC
+/// posters need no Store extension; on macOS, Dolby Vision Profiles 5, 7 and 8.
+/// Other video keeps its native route.
 #[cfg(any(
     all(windows, feature = "ffprobe"),
     all(target_os = "macos", feature = "ffvideo")
 ))]
-fn dovi_poster(input: &blaze_decode::VideoInput) -> bool {
+fn ffmpeg_poster(input: &blaze_decode::VideoInput) -> bool {
+    #[cfg(windows)]
+    return blaze_decode::ff_hevc_header_route(input);
+    #[cfg(not(windows))]
     blaze_decode::ff_dovi_header_summary(input).is_some_and(|s| matches!(s.profile, 5 | 7 | 8))
 }
 
@@ -683,7 +687,7 @@ pub fn select_item(
         };
         let thumb_fit = crate::thumbs::thumb_fit();
         #[cfg(feature = "ffprobe")]
-        if dovi_poster(&input) {
+        if ffmpeg_poster(&input) {
             // An MF timestamp is meaningless to the FFmpeg walk. Always
             // resolve this route first, including archive and resize jobs.
             return blaze_decode::ff_dovi_poster_select(
@@ -844,7 +848,7 @@ pub fn decode_item_cancellable(
                 ))]
                 {
                     let input = crate::video::file_input(source, item, path);
-                    if dovi_poster(&input) {
+                    if ffmpeg_poster(&input) {
                         return blaze_decode::ff_decode_video_poster(&input, fit, cancel);
                     }
                 }
@@ -952,7 +956,7 @@ pub fn decode_item_cancellable(
                             name: source.name(item).to_string(),
                         };
                         #[cfg(feature = "ffprobe")]
-                        if dovi_poster(&input) {
+                        if ffmpeg_poster(&input) {
                             return blaze_decode::ff_decode_video_poster(&input, fit, cancel);
                         }
                         match blaze_decode::decode_video_poster_input(&input, fit, cancel) {
@@ -2069,7 +2073,7 @@ mod tests {
         all(target_os = "macos", feature = "ffvideo")
     ))]
     #[test]
-    fn dovi_poster_recognizes_all_playable_profiles_in_memory() {
+    fn ffmpeg_poster_takes_dolby_vision_and_on_windows_all_hevc() {
         // This is the synthetic header fixture. Mutate only its configuration
         // record, not the HEVC video. The real colors are checked by tests/dovi.
         let sample = include_bytes!("../../blaze-decode/tests/fixtures/video/dovi_p5.mp4");
@@ -2083,7 +2087,7 @@ mod tests {
                 name: "video.mp4".into(),
             };
             assert_eq!(
-                dovi_poster(&input),
+                ffmpeg_poster(&input),
                 blaze_decode::ff_dovi_playback_available(),
                 "profile {profile}"
             );
@@ -2092,7 +2096,14 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../blaze-decode/tests/fixtures/video/hdr_pq.mp4"),
         );
-        assert!(!dovi_poster(&plain));
+        // Plain HEVC: FFmpeg on Windows (no Store extension), native on macOS.
+        #[cfg(windows)]
+        assert_eq!(
+            ffmpeg_poster(&plain),
+            blaze_decode::HevcRoute::current() == blaze_decode::HevcRoute::All
+        );
+        #[cfg(not(windows))]
+        assert!(!ffmpeg_poster(&plain));
     }
 
     /// Task #79 phase 1: a video item resolves to the placeholder WITHOUT any bytes

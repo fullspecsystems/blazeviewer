@@ -20,6 +20,27 @@
 use super::*;
 
 impl AppCore {
+    /// Whether the finished Details probe says Windows decodes `item` with FFmpeg
+    /// ([`blaze_decode::HevcRoute`]); `None` until it lands, or where it has no
+    /// codec, so playback reads the container header instead.
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    fn known_hevc_route(&self, item: usize) -> Option<bool> {
+        let details = self
+            .exif_cache
+            .get(&item)
+            .filter(|d| d.probe_state == crate::media_details::ProbeState::Ready)?;
+        #[cfg(all(windows, feature = "ffprobe"))]
+        {
+            let (_, _, codec) = details.video_format?;
+            Some(blaze_decode::HevcRoute::current().takes(codec == "HEVC", details.dovi))
+        }
+        #[cfg(not(all(windows, feature = "ffprobe")))]
+        {
+            let _ = details;
+            None
+        }
+    }
+
     /// The current item's on-screen placement for the **macOS native video layer**
     /// (task 79.9 phase 3): the same geometry the wgpu still renderer computes in
     /// `quad_vertices` — `ViewTransform::placement` against the content region below the
@@ -667,13 +688,9 @@ impl AppCore {
             // isn't set. Captured here (off the producer thread) from the renderer's
             // real device capability.
             let planar_opts = self.planar_video_options();
-            // Whether the finished probe found a Dolby Vision HEVC stream; `None`
-            // while it is still running. Windows plays those through FFmpeg.
-            let dovi = self
-                .exif_cache
-                .get(&item)
-                .filter(|d| d.probe_state == crate::media_details::ProbeState::Ready)
-                .map(|d| d.dovi.is_some_and(|s| matches!(s.profile, 5 | 7 | 8)));
+            // Whether the finished probe says FFmpeg decodes this video (Windows
+            // HEVC); `None` while it is still running, which reads the header.
+            let hevc_route = self.known_hevc_route(item);
             // The media slot `poll_video`'s audio start reads; the producer thread
             // shares the same Arc, so both pipelines read ONE copy of the container.
             let media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>> =
@@ -704,7 +721,7 @@ impl AppCore {
                         io.msgs,
                         io.cancel,
                         planar_opts,
-                        dovi,
+                        hevc_route,
                     );
                 });
             } else {
@@ -739,7 +756,7 @@ impl AppCore {
                         io.msgs,
                         io.cancel,
                         planar_opts,
-                        dovi,
+                        hevc_route,
                     );
                 });
             }

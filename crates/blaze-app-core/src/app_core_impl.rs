@@ -5226,7 +5226,7 @@ fn run_platform_video_producer(
     msgs: std::sync::mpsc::Receiver<crate::video::VideoProducerMsg>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     options: blaze_decode::VideoProducerOptions,
-    dovi: Option<bool>,
+    hevc_route: Option<bool>,
 ) {
     // The FFmpeg reader honors `cancel` via its interrupt callback (plan 1F). The
     // Windows MF reader has its own Stop/disconnect teardown and isn't wired to
@@ -5237,38 +5237,34 @@ fn run_platform_video_producer(
     #[cfg(windows)]
     {
         #[cfg(feature = "ffprobe")]
-        if matches!(input, crate::video::VideoInput::Dvd(_)) || windows_dovi_route(input, dovi) {
+        if matches!(input, crate::video::VideoInput::Dvd(_))
+            || windows_ffmpeg_route(input, hevc_route)
+        {
             blaze_decode::run_ff_video_producer(
                 input, fit, id, generation, events, msgs, cancel, options,
             );
             return;
         }
-        let _ = (cancel, dovi);
+        let _ = (cancel, hevc_route);
         blaze_decode::run_video_producer(input, fit, id, generation, events, msgs, options);
     }
     #[cfg(all(unix, feature = "ffvideo"))]
     {
-        let _ = dovi;
+        let _ = hevc_route;
         blaze_decode::run_ff_video_producer(
             input, fit, id, generation, events, msgs, cancel, options,
         );
     }
 }
 
-/// Windows plays Dolby Vision HEVC through FFmpeg, which reads each picture's RPU
-/// and any enhancement layer; Media Foundation shows only the base layer. A
-/// finished Details probe answers for free. Before it lands, the container header
-/// is read here, on the producer thread: 0.2 ms locally, 20–35 ms over SMB, where
-/// the full stream probe takes 0.1–0.5 s. `BLAZE_DOVI=0`, or a build whose FFmpeg
-/// lacks the HEVC decoder, keeps Media Foundation.
+/// Windows plays HEVC through FFmpeg ([`blaze_decode::HevcRoute`]). Its decoder
+/// ships in the app, so HEVC needs no paid Store extension, and it reads Dolby
+/// Vision's RPU and enhancement layer, which Media Foundation ignores. A finished
+/// Details probe answers for free (`known`). Before it lands, the container header
+/// is read here, on the producer thread: 0.2 ms locally, 20–35 ms over SMB.
 #[cfg(all(windows, feature = "ffprobe"))]
-fn windows_dovi_route(input: &crate::video::VideoInput, known: Option<bool>) -> bool {
-    if !blaze_decode::ff_dovi_playback_available() {
-        return false;
-    }
-    known.unwrap_or_else(|| {
-        blaze_decode::ff_dovi_header_summary(input).is_some_and(|s| matches!(s.profile, 5 | 7 | 8))
-    })
+fn windows_ffmpeg_route(input: &crate::video::VideoInput, known: Option<bool>) -> bool {
+    known.unwrap_or_else(|| blaze_decode::ff_hevc_header_route(input))
 }
 
 #[cfg(test)]

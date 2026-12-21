@@ -28,7 +28,7 @@ fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
     // Windows reads Dolby Vision metadata with only `ffprobe`: its trimmed FFmpeg
-    // carries the HEVC decoder for that route (scripts/setup-libheif.ps1).
+    // carries the HEVC decoder, which plays all HEVC there (scripts/setup-libheif.ps1).
     #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
     if cfg!(feature = "ffvideo") || target_os == "windows" {
         println!("cargo:rerun-if-changed=csrc/dovi.c");

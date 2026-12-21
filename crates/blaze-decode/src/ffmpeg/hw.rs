@@ -1,6 +1,6 @@
 //! Hardware-accelerated video **decode** setup (task #84 plan §10):
-//! VideoToolbox on macOS, VAAPI on Linux, D3D11VA on Windows (only the Dolby
-//! Vision HEVC route; Media Foundation decodes all other Windows video). FFmpeg runs entropy decode + motion
+//! VideoToolbox on macOS, VAAPI on Linux, D3D11VA on Windows (HEVC only; Media
+//! Foundation decodes the other Windows video). FFmpeg runs entropy decode + motion
 //! comp on the GPU decode block — the expensive part for VP9/AV1/HEVC, the
 //! whole reason the macOS FFmpeg fallback exists — then we `av_hwframe_transfer`
 //! the decoded surface to a CPU **NV12/P010** frame and hand it to the shared
@@ -39,7 +39,7 @@ pub enum HwKind {
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     Vaapi,
     /// Windows — `AV_HWDEVICE_TYPE_D3D11VA`. The trimmed build carries only the
-    /// HEVC hwaccel, for the Dolby Vision route; Media Foundation decodes the rest.
+    /// HEVC hwaccel, which decodes all Windows HEVC; Media Foundation decodes the rest.
     #[cfg(windows)]
     D3d11va,
 }

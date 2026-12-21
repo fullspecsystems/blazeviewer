@@ -52,7 +52,7 @@ pub fn ff_probe_tracks(
 
 /// [`ff_probe_tracks`] plus the stream's Dolby Vision summary, from one open. Windows
 /// reads both here: Media Foundation reports no Dolby Vision configuration, and the
-/// summary decides whether playback takes the FFmpeg route that applies it.
+/// summary feeds [`HevcRoute`](super::dovi::HevcRoute), which picks the decoder.
 #[cfg(all(windows, feature = "ffprobe"))]
 pub fn ff_probe_tracks_dovi(
     input: &VideoInput,

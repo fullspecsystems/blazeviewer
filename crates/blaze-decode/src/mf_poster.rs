@@ -197,7 +197,8 @@ pub fn decode_video_poster_select(
     cut_selection(img, choice, fit, thumb_fit, native_walk, want_native)
 }
 
-/// Windows DV uses the bundled HEVC decoder for both walks and recuts.
+/// Windows HEVC (Dolby Vision or not, [`HevcRoute`](crate::HevcRoute)) uses the
+/// bundled HEVC decoder for both walks and recuts.
 /// Only retain the Original when the scheduler granted a native slot.
 /// The fitted and thumbnail walks stay within their requested bounds.
 #[cfg(feature = "ffprobe")]
@@ -327,6 +328,7 @@ pub fn decode_video_poster_replay(
         let reader = open_video_reader(input)?;
         let result = (|| {
             let info = stream_info(&reader)?;
+            mf_hidden_codec(info.codec)?;
             let (disp_w, disp_h) = info.display_dims();
             let cap = FitBox {
                 max_width: crate::video::POSTER_NATIVE_CAP_EDGE,
@@ -808,6 +810,24 @@ pub(crate) fn mf_open_msg(e: windows::core::Error) -> String {
     }
 }
 
+/// Test switch: `BLAZE_MF_HIDE=HEVC` (codec names as Details shows them,
+/// comma-separated) makes Media Foundation decode as if that codec's Store
+/// extension were missing, so a PC that has it can show what one without it
+/// does. Opening and the Details facts still work, as they do on such a PC; the
+/// decode fails with the missing-codec error that names the extension.
+pub(crate) fn mf_hidden_codec(codec: &str) -> Result<(), DecodeError> {
+    static HIDDEN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let hidden = HIDDEN.get_or_init(|| {
+        std::env::var("BLAZE_MF_HIDE")
+            .map(|v| v.split(',').map(|c| c.trim().to_string()).collect())
+            .unwrap_or_default()
+    });
+    if hidden.iter().any(|c| c.eq_ignore_ascii_case(codec)) {
+        return Err(DecodeError::Corrupt(crate::video::missing_codec_error(codec)));
+    }
+    Ok(())
+}
+
 /// [`mf_open_msg`] for a stream whose codec is known (`VideoStreamInfo::codec`): a
 /// missing decoder names the Store extension that adds it.
 pub(crate) fn mf_codec_msg(e: windows::core::Error, codec: &str) -> String {
@@ -1081,6 +1101,7 @@ unsafe fn poster_inner(
     raw: Option<NativeColor>,
 ) -> Result<(DecodedImage, crate::PosterChoice), DecodeError> {
     let deadline = Instant::now() + POSTER_DEADLINE;
+    mf_hidden_codec(info.codec)?;
     let (disp_w, disp_h) = info.display_dims();
 
     // Ask the MF video processor for fitted output (spike-verified). If the fitted

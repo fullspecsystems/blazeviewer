@@ -212,15 +212,22 @@ detection ships — a DoVi Profile-5 file on the Session route toasts an honest
 colors-can't-be-shown warning and the Details panel names every DoVi profile).
 `PB_TRACE=1` prints a per-2s Session dropped-frames diag (the `sb-play diag` analog).
 
-**Windows Dolby Vision route (2026-12-20):** a Dolby Vision HEVC stream (Profiles 5, 7, 8)
-plays through the FFmpeg producer, not Media Foundation, so Rowan's shared RPU mapping and
-enhancement-layer pairing apply (`ffmpeg/dovi.rs`). The Windows FFmpeg trim carries the HEVC
-decoder and its D3D11VA hwaccel for this alone. The Details probe (`ff_probe_tracks_dovi`)
-decides; before it lands, `ff_dovi_header_summary` reads the container header only (0.2 ms
-local, 20–35 ms SMB, against 0.1–0.5 s for the stream probe). Profile 5 posters and Copy/Export
-frames go the same way. `BLAZE_DOVI=0`, or an FFmpeg without the HEVC decoder, keeps Media
-Foundation. D3D11VA reads every 4K frame back synchronously (~15 ms p50 at 4K, HDR10 alone),
-so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both
+**Windows HEVC route (2026-12-21; Dolby Vision only from 2026-12-20):** every HEVC stream
+plays, posters and gives Copy/Export frames through FFmpeg, not Media Foundation
+(`ffmpeg::dovi::HevcRoute`). FFmpeg's HEVC decoder ships in the app, so HEVC needs no paid Store
+extension, and Dolby Vision gets Rowan's shared RPU mapping and enhancement-layer pairing
+(`ffmpeg/dovi.rs`), which Media Foundation ignores. The Windows FFmpeg trim carries the HEVC
+decoder and its D3D11VA hwaccel for this. A finished Details probe decides (the codec and
+`ff_probe_tracks_dovi`'s summary); before it lands, `ff_hevc_header_route` reads the container
+header only (0.2 ms local, 20–35 ms SMB, against 0.1–0.5 s for the stream probe). Levers:
+`BLAZE_HEVC=dovi` restores Dolby Vision-only routing and `BLAZE_HEVC=mf` none (as does
+`BLAZE_DOVI=0`, or an FFmpeg without the HEVC decoder). `BLAZE_MF_HIDE=HEVC` makes Media
+Foundation decode as if the Store extension were missing, which is how a PC that has it tests
+one that doesn't. FFmpeg posters keep no replay locator (`ff_dovi_poster_select`), so a recut
+walks again; measured on six 4K HEVC films over SMB they still came in faster than or level with
+Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). Live Photo motion
+(`mf_video::decode_live_motion`) still decodes with Media Foundation. D3D11VA reads every 4K frame back
+synchronously (~15 ms p50 at 4K, HDR10 alone), so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both
 clear 24 fps with room. libavcodec's default is one thread: `hw::software_threads` turns on
 frame threading whenever no device is attached.
 

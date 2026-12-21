@@ -39,10 +39,12 @@ and copy text on Mac, Windows and now the Linux AppImage.
   Vision color mapping to compatible HEVC video, including Profile 5 files
   that would otherwise look green or purple. Supported Profile 7 UHD
   Blu-rays and MKVs can also use the enhancement layer. Open Details
-  during playback to see which layers Blaze is using. On Windows, Blaze
-  plays these videos without Microsoft's HEVC Video Extensions. It uses
-  the graphics card when supported and falls back to the CPU. Profile 5
-  posters and copied frames show the corrected colors too.
+  during playback to see which layers Blaze is using. Profile 5 posters
+  and copied frames show the corrected colors too.
+- On Windows, HEVC (H.265) video plays without Microsoft's HEVC Video
+  Extensions, including iPhone videos and most 4K movies. Blaze uses the
+  graphics card when supported and falls back to the CPU. Posters for these
+  videos also appear faster. Live Photo motion still needs the extension.
 - Open an unencrypted DVD folder, its `VIDEO_TS` directory or
   `VIDEO_TS/VIDEO_TS.IFO`. Press **P** to play the main feature across
   split VOB files. Browse other titles with **Space** and **Backspace**,
@@ -134,8 +136,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 - **Settings → Video** brings playback and subtitle settings together.
   It replaces the Subtitles tab. Your subtitle style and preferences stay the same.
-- On Windows, a video that needs a Microsoft codec extension, such as HEVC for iPhone and
-  most 4K videos, now says so while you browse and explains which extension to get. Its card
+- On Windows, a video that needs a Microsoft codec extension, such as AV1 or VP9, now says
+  so while you browse and explains which extension to get. Its card
   and the Play dialog offer **Open Microsoft Store**, which goes straight to the Store page.
   Before, it showed an error card and a brief technical message.
 

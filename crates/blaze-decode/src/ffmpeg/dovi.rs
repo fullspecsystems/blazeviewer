@@ -74,12 +74,84 @@ pub fn header_summary(input: &crate::video::VideoInput) -> Option<crate::DoviSum
 
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 fn header_dovi(input: &crate::video::VideoInput) -> Option<crate::DoviSummary> {
-    use ffmpeg_next::{codec::Id, media::Type};
     if matches!(input, crate::video::VideoInput::Dvd(_)) {
         return None;
     }
     let mut opened = super::io::FfInput::open_header(input, None).ok()?;
+    header_dovi_in(opened.ctx())
+}
+
+/// Which HEVC video Windows decodes with FFmpeg instead of Media Foundation.
+/// FFmpeg's HEVC decoder ships in the app, so this is what lets HEVC play on a
+/// PC without Microsoft's paid HEVC Video Extensions. `BLAZE_HEVC` chooses:
+/// unset is [`All`](HevcRoute::All), `dovi` the Dolby Vision-only routing of
+/// 2026-12-20, `mf` none. `BLAZE_DOVI=0`, or an FFmpeg without the HEVC
+/// decoder, also means none.
+#[cfg(all(windows, feature = "ffprobe"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HevcRoute {
+    /// Every HEVC stream.
+    All,
+    /// Dolby Vision Profiles 5, 7 and 8 only. Media Foundation decodes the rest.
+    DolbyVision,
+    /// No HEVC: Media Foundation decodes it all.
+    MediaFoundation,
+}
+
+#[cfg(all(windows, feature = "ffprobe"))]
+impl HevcRoute {
+    /// This process's routing, read once.
+    pub fn current() -> Self {
+        static ROUTE: std::sync::OnceLock<HevcRoute> = std::sync::OnceLock::new();
+        *ROUTE.get_or_init(|| {
+            let setting = std::env::var("BLAZE_HEVC").ok();
+            Self::from_setting(setting.as_deref(), playback_available())
+        })
+    }
+
+    fn from_setting(setting: Option<&str>, decoder: bool) -> Self {
+        match setting.map(str::to_ascii_lowercase).as_deref() {
+            _ if !decoder => HevcRoute::MediaFoundation,
+            Some("mf") => HevcRoute::MediaFoundation,
+            Some("dovi") => HevcRoute::DolbyVision,
+            _ => HevcRoute::All,
+        }
+    }
+
+    /// Whether FFmpeg decodes a video whose main stream is (or isn't) HEVC,
+    /// with the Dolby Vision configuration the container declares.
+    pub fn takes(self, hevc: bool, dovi: Option<crate::DoviSummary>) -> bool {
+        let dolby_vision = dovi.is_some_and(|s| matches!(s.profile, 5 | 7 | 8));
+        match self {
+            HevcRoute::All => hevc || dolby_vision,
+            HevcRoute::DolbyVision => dolby_vision,
+            HevcRoute::MediaFoundation => false,
+        }
+    }
+}
+
+/// [`HevcRoute::takes`] for `input`, from its container header alone: 0.2 ms
+/// locally, 20–35 ms over SMB, against 0.1–0.5 s for the stream probe. Windows
+/// asks before playback, posters and Copy/Export frames, so all three use the
+/// same decoder. DVDs have their own route.
+#[cfg(all(windows, feature = "ffprobe"))]
+pub fn header_route(input: &crate::video::VideoInput) -> bool {
+    let route = HevcRoute::current();
+    if route == HevcRoute::MediaFoundation || matches!(input, crate::video::VideoInput::Dvd(_)) {
+        return false;
+    }
+    let Ok(mut opened) = super::io::FfInput::open_header(input, None) else {
+        return false;
+    };
     let ctx = opened.ctx();
+    let hevc = super::probe::select_video_stream(ctx)
+        .is_some_and(|s| s.parameters().id() == ffmpeg_next::codec::Id::HEVC);
+    route.takes(hevc, header_dovi_in(ctx))
+}
+
+#[cfg(all(windows, feature = "ffprobe"))]
+fn header_dovi_in(ctx: &ffmpeg_next::format::context::Input) -> Option<crate::DoviSummary> {
+    use ffmpeg_next::{codec::Id, media::Type};
     let hevc = |s: &ffmpeg_next::format::stream::Stream| {
         let par = s.parameters();
         par.medium() == Type::Video && par.id() == Id::HEVC
@@ -412,5 +484,99 @@ mod tests {
             super::header_summary(&fixture("dovi_p5.mp4")),
             super::playback_available().then_some(P5)
         );
+    }
+
+    #[test]
+    fn blaze_hevc_chooses_which_hevc_ffmpeg_decodes() {
+        use super::HevcRoute::*;
+        let from = super::HevcRoute::from_setting;
+        assert_eq!(from(None, true), All);
+        assert_eq!(from(Some("ffmpeg"), true), All);
+        assert_eq!(from(Some("DoVi"), true), DolbyVision);
+        assert_eq!(from(Some("mf"), true), MediaFoundation);
+        // Without FFmpeg's HEVC decoder nothing can move off Media Foundation.
+        assert_eq!(from(None, false), MediaFoundation);
+        assert_eq!(from(Some("dovi"), false), MediaFoundation);
+
+        let p8 = DoviSummary {
+            profile: 8,
+            bl_compat_id: 1,
+        };
+        let p4 = DoviSummary {
+            profile: 4,
+            bl_compat_id: 2,
+        };
+        assert!(All.takes(true, None));
+        assert!(!All.takes(false, None));
+        assert!(DolbyVision.takes(true, Some(p8)));
+        assert!(DolbyVision.takes(true, Some(P5)));
+        assert!(!DolbyVision.takes(true, None));
+        assert!(!DolbyVision.takes(true, Some(p4)));
+        assert!(!MediaFoundation.takes(true, Some(P5)));
+    }
+
+    /// What moving HEVC posters to FFmpeg costs: each file's Media Foundation
+    /// scored walk against FFmpeg's at a 1920x1080 fit, twice, alternating which
+    /// goes first so neither always reads a warm cache. Media Foundation needs
+    /// the HEVC Video Extensions for this.
+    #[test]
+    #[ignore = "set PB_HEVC_POSTER_LIST to a file listing HEVC video paths"]
+    fn hevc_poster_timing() {
+        use std::time::Instant;
+        let list = std::env::var("PB_HEVC_POSTER_LIST").unwrap();
+        let fit = Some(crate::FitBox {
+            max_width: 1920,
+            max_height: 1080,
+        });
+        let thumb = crate::FitBox {
+            max_width: 256,
+            max_height: 256,
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        for path in std::fs::read_to_string(list).unwrap().lines() {
+            let path = path.trim();
+            if path.is_empty() {
+                continue;
+            }
+            let input = VideoInput::Path(path.into());
+            let mf = || {
+                let t = Instant::now();
+                let r = crate::decode_video_poster_select(&input, fit, thumb, false, false, &cancel);
+                (t.elapsed().as_secs_f64(), r.is_ok())
+            };
+            let ff = || {
+                let t = Instant::now();
+                let r = crate::ff_decode_video_poster(&input, fit, &cancel);
+                (t.elapsed().as_secs_f64(), r.is_ok())
+            };
+            let (m1, f1) = (mf(), ff());
+            let (f2, m2) = (ff(), mf());
+            let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy();
+            let short: String = name.chars().take(24).collect();
+            eprintln!(
+                "{short:24} MF {:.2}s {:.2}s ok={}  FFmpeg {:.2}s {:.2}s ok={}",
+                m1.0,
+                m2.0,
+                m1.1 && m2.1,
+                f1.0,
+                f2.0,
+                f1.1 && f2.1
+            );
+        }
+    }
+
+    /// Every HEVC file goes to FFmpeg by default, Dolby Vision or not; other
+    /// codecs stay on Media Foundation.
+    #[test]
+    fn the_header_route_takes_all_hevc() {
+        let all = super::HevcRoute::current() == super::HevcRoute::All;
+        assert_eq!(super::header_route(&fixture("hdr_pq.mp4")), all);
+        assert_eq!(super::header_route(&fixture("hdr_pq.mkv")), all);
+        assert_eq!(
+            super::header_route(&fixture("dovi_p5.mp4")),
+            super::playback_available()
+        );
+        assert!(!super::header_route(&fixture("frame_index.ts")));
+        assert!(!super::header_route(&fixture("rotated90.mp4")));
     }
 }

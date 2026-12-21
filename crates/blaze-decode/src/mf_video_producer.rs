@@ -221,7 +221,9 @@ impl MfBackend {
             Ok(r) => r,
             Err(e) => return Err(e.to_string()),
         };
-        let info = match unsafe { stream_info(&reader) } {
+        let info = match unsafe { stream_info(&reader) }
+            .and_then(|i| crate::mf_poster::mf_hidden_codec(i.codec).map(|()| i))
+        {
             Ok(i) => i,
             Err(e) => {
                 retire_reader(reader);

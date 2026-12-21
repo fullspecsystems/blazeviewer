@@ -336,13 +336,10 @@ fn video_frame_at(
     // the presented frame's own PTS on the Session route (origin = the stream start).
     #[cfg(windows)]
     {
-        // DVDs and Dolby Vision HEVC play through FFmpeg, so their frames come
-        // from it too: the same timeline, and the RPU's colours.
+        // DVDs and HEVC play through FFmpeg, so their frames come from it too:
+        // the same timeline, and Dolby Vision's RPU colours.
         #[cfg(feature = "ffprobe")]
-        if matches!(input, VideoInput::Dvd(_))
-            || blaze_decode::ff_dovi_header_summary(input)
-                .is_some_and(|s| matches!(s.profile, 5 | 7 | 8))
-        {
+        if matches!(input, VideoInput::Dvd(_)) || blaze_decode::ff_hevc_header_route(input) {
             return blaze_decode::ff_decode_frame_at(input, at, cancel);
         }
         let thumb = blaze_decode::FitBox {
