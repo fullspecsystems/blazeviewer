@@ -3,7 +3,7 @@
 Owner decision 2026-12-21: play a Live Photo's motion through the regular video session
 instead of the animation path, carrying over what makes a Live Photo feel like one. Ember
 (Windows) writes the plan and the shared core; Rowan owns the Mac host. Reviewed with Codex
-(Astra) before any code (see *Review*). Revision 3, after review rounds 1 and 2.
+(Astra) before any code (see *Review*). Revision 5, after review rounds 1–4.
 
 ## 1. Goal and non-goals
 
@@ -21,8 +21,9 @@ later video fix. The animation path stays for GIF, APNG, WebP and AVIF sequences
    last motion frame.
 3. It still reads as a photo: Space and Backspace browse, no timeline, no track, subtitle or
    chapter menus, no system media controls, no resume position, video help stays hidden.
-4. Frame-step (`,` `.`, held to scrub) works in both directions, frame-exact and wrapping, as
-   today (§4.1: scrub mode).
+4. Frame-step (`,` `.`, held to scrub) works in both directions: from the still it is
+   frame-exact and wraps, as today (§4.1 scrub mode); during playback it is the video player's
+   own stepping, as for any video.
 5. Sound follows the existing mute setting (`effective_mute`, already shared by both paths).
 6. Details keeps its Live Photo rows, before, during and after playback.
 7. Copy, Export, OCR and Describe act on what is on screen: the still unless motion is
@@ -90,8 +91,9 @@ Linux needs `livephoto` *and* `ffvideo` for the session route; the AppImage ship
 
 **Engagement guard** (round 2 B5). A Live Photo session may start, promote (§4.3) or present
 only when the item is the displayed **and** target item with no navigation pending
-(`displayed_item == target_item`), its deck has presented a frame, and no delete or Quick Sort
-operation is pending for it. Every motion present, restore and deferred effect re-checks the
+(`displayed_item == target_item`), its deck has presented a frame, and no delete is pending for it and no
+Quick Sort operation is pending at all (its queue only counts globally, `quick_sort.rs:590–645`),
+and no re-land (§4.4) is pending. Every motion present, restore and deferred effect re-checks the
 item and its `content_gen`. Navigation that leaves the index unchanged (a one-item deck, a
 rebuild) still tears the motion down.
 
@@ -104,27 +106,37 @@ present or start audio ahead of the intent (round 2 B3). `P` while Opening/Buffe
 intent to paused (`P,P` lands paused on the first motion frame, audio not resumed); a third
 flips it back. `P` during a seek is ignored, as for video.
 
-**Frame-step: scrub mode** (round 2 B2/B3/I12). Stepping a Live Photo uses the existing
-animation path, not the session: it is frame-exact, wraps at both ends
-(`blaze-app-core/src/animation.rs:226`) and is instant once decoded, which a session cannot
-match without new exact-seek producer operations and a frame cache. Scrub mode is an explicit,
-rare action, so the whole-clip decode (and its RAM, bounded by `MAX_DECODED_BYTES`) happens
-only then:
+**Frame-step.** Two cases, with no handover between them (round 3 B2, I4):
 
-- From the still: `frame_step` (`animation.rs:153`) and `tick_frame_step` (`animation.rs:569`,
-  which today routes held repeats to a live session first) treat a session-route Live Photo with
-  no engaged session exactly as today's unprepared animation step: `start_animation_decode(item,
-  Step(delta))`. Today a forward step from a fresh install lands on index 1, not 0
-  (`animation.rs:43–46`, `229–236`, `app_core_impl/animation.rs:500–505`); kept as is.
-- From a playing or paused Live Photo session: pause it, remember the **presented** frame's
-  timestamp, start the animation decode with that step, keep the session's frame on screen, and
-  when the animation installs, land on the frame whose cumulative delay first reaches that
-  timestamp (plus the step), then stop the session. The session's frame stays up until the
-  animation frame replaces it (no flash).
-- While in scrub mode the item stays on the animation path until navigation or revert: `P`
-  plays the decoded frames (today's behaviour, with today's Live Photo audio player); the
-  session route resumes on the next visit.
-- Held-scrub routing: `tick_frame_step` checks scrub mode before its session-first branch.
+- **From the still, or during animation playback: scrub mode.** `frame_step`
+  (`animation.rs:153`) and `tick_frame_step` (`animation.rs:569`, checked before its
+  session-first branch) use the existing animation path exactly as today:
+  `start_animation_decode(item, Step(delta))`, frame-exact, wrapping
+  (`blaze-app-core/src/animation.rs:226`), instant once decoded, whole clip in RAM only while
+  scrubbing. A forward step from a fresh install lands on index 1 (`animation.rs:43–46`,
+  `229–236`, `app_core_impl/animation.rs:500–505`), kept. While scrubbing, `P` plays the decoded
+  frames as today; the item stays on the animation path until navigation or revert, and the
+  session route applies again on the next visit.
+- **During an engaged Live Photo session (Opening to Ended, before revert): the session's own
+  stepping** (`video_frame_step`, `VideoSession::step_frame`, `video_session.rs:743`), the same
+  as any video: forward from the queue, backward by a paused seek. Not frame-exact on a
+  variable-rate clip, as for movies. A step while the session is still opening is consumed
+  without stepping (forward needs `Paused`/`Ended`, backward can't seek from `Opening`,
+  `video_session.rs:699`, `774–797`), as for any video today. An explicit step or transport
+  change clears `video_paused_by_resize`, so a resize settle doesn't resume a session the user
+  just stepped (`app_core_impl.rs:1312–1327`, `1911–1921`).
+- **Animation-route Live Photo and resize** (round 4 I4): a geometry change cancels the motion
+  stream (`app_core_impl/animation.rs:265–268`, `716–721`); if its playback was already
+  installed it is now finished at the decoded frontier and the still re-landed, never left
+  waiting forever (`animation.rs:205–223`).
+
+Three existing animation-route bugs this work touches are fixed with it: `P` after stepping is
+silent because stepping emits `StopLiveAudio` and the next play only `ResumeLiveAudio`
+(`app_core_impl/animation.rs:64–79`, `159–164`; Windows drops the player on stop,
+`blaze-app/src/main.rs:4003–4015`), so post-step playback starts Live audio at `pb.elapsed()`
+when unmuted; stepping or replaying during the 450 ms linger doesn't cancel the revert deadline
+(`app_core_impl.rs:1966–1976`), so it is cancelled there and re-checked at expiry; a one-frame
+finite sequence never finishes (`animation.rs:182–203`), so it finishes when play starts.
 ### 4.2 The Live Photo profile: every place that changes
 
 `media_session_id` (`video.rs:342`) and `video_controls_session_id` (`video.rs:350`) return 0
@@ -194,51 +206,66 @@ Rejected: decode the first frames with the motion decoder and hand over to a ses
 `P` (two decoders, a timing handover, an audio join).
 ### 4.4 Ending, replay and the still
 
-- **Pin the still before motion covers it.** When a Live Photo session presents its first
-  motion frame, the core first aliases the still that is on screen into a third renderer stash
-  slot (`stash: [Option<Arc<RingSlot>>; 2]` grows to 3, `blaze-render/src/gpu.rs:3260`; a new
-  `pin_presented(stash_idx)` that accepts the presented ring slot **or** the held frame, since
-  `stash_fit` takes only ring slots, `gpu.rs:4728`). The pin records the item, `content_gen`,
-  geometry epoch and whether the still was a definitive full.
-- **Revert = rebind the pin.** `present_stash` (`gpu.rs:4750`) shows it through the held path,
-  which GPU-refits it to the current viewport (identity when the geometry is unchanged), with
-  the current view transform: no decode, no flash, zoom and pan preserved (never
-  `present_item`, which resets them, `view.rs:221`). Then readiness follows the existing rules:
-  same epoch and a full pin → the item stays resolved; otherwise the item is marked unresolved
-  at the current epoch (`presented_epoch`/`presented_kind` cleared, neither generation bumped,
-  `app_core_impl.rs:177–184`) and the normal pipeline replaces the held still when the sharp
-  slot lands, exactly as after a resize. The pin is cleared once anything else is presented.
-- **No pin** (the still was the single-image path, e.g. the first photo of a launch): keep the
-  last motion frame on screen, mark the item unresolved as above, and request a definitive full
-  decode; whichever landing path delivers it (fresh upload, preview upgrade, resident hit;
-  round 2 B4) presents it through the normal present, which the restore has re-armed. A
-  terminal decode failure presents the item's failure state as any failed still does. Never
-  `load_current_sync` on the event loop.
+- **Restore = re-land the item the way navigation does** (round 3 B1/B3/I6–I9). One helper,
+  `reland_current_still()`, used by both routes (it replaces `restore_still`'s body, so the
+  animation route's revert also stops using `load_current_sync` on the event loop,
+  `app_core_impl/animation.rs:875–883`): clear the item's presented markers
+  (`presented_epoch`, `presented_kind`) without bumping either generation
+  (`app_core_impl.rs:177–184`), so it is no longer caught up; call `try_present_target()`
+  (`app_core_impl.rs:4122`: resident display slot, else GPU derive from a retained Original);
+  if that doesn't present, `request_prefetch()` and let the normal landing (`drain_results`)
+  present it when it arrives. The last motion frame stays on screen until then. This is
+  exactly what navigating to the item does, so its representation choice, readiness, previews
+  and zoom reset (`view.rs:221`; today's revert resets zoom too) are the app's existing
+  behaviour, not new rules. A restore pending is part of the §4.1 engagement guard.
+- **Re-land rules from round 4** (each with a test): try `try_present_fit_stash()` before
+  `try_present_target()`, since a stash-covered item gets no display decode from
+  `request_prefetch()` (`app_core_impl.rs:2994–2999`, `3093–3095`) and geometry settling already
+  does this (`2262–2265`); exclude stash-covered slots from the missing-slot wake (`571–575`).
+  Clear `resize_hold` when motion supersedes the still and at re-land entry (a stale hold lets a
+  preview `mark_resolved()` without binding, `app_core_impl.rs:1296–1303`, `4821–4834`); the
+  restore completes only on an actual still bind. Set the target and request prefetch the way
+  navigation does (`nav.rs:330–335`). Every Live Photo failure goes through `stop_video()`
+  (deferred geometry, prefetch refill, resize intent, `video.rs:1332–1340`) before re-landing,
+  never `self.video = None` directly (`video.rs:1603`). The GPU-derive branch returns
+  `present_item()`'s result instead of `true` (`app_core_impl.rs:2570`). The revert tick runs
+  before slideshow eligibility is computed, so a synchronous re-land doesn't lose the slideshow
+  wake (`app_core_impl.rs:1596`, `1969`).
+- Why not pin the texture (revision 3): an extra `Arc<RingSlot>` outside the VRAM budget
+  (`app_core_impl.rs:2293`), could alias an Export preview held frame (`gpu.rs:4840`), and
+  epoch equality doesn't prove the pinned representation is still wanted (`view.rs:195–265`).
+  Re-landing avoids all three.
 - **Revert timing.** `ActiveVideo.live_revert_at` is armed once on the transition to `Ended`,
   included in `SetWake` (ended sessions stop frame pacing, `video_session.rs:432–437`;
-  `app_core_impl.rs:2047–2066`), cancelled by replay, scrub, a new session, failure and
-  teardown, and re-checked against the item and a still-`Ended` session at expiry. The slideshow
-  stays suspended until the revert completes (§4.2). A zero-frame EOS on an explicit open is a
-  failure, not a playback.
-- The same restore runs when a Live Photo session stops without navigating: failure (toast per
-  §4.2), delete failure, Quick Sort submission failure or copy (`quick_sort.rs:62–87`).
+  `app_core_impl.rs:2047–2066`), cancelled when the session actually leaves `Ended` (a forward
+  step at the end returns `FrameStep::None` and stays `Ended`, so it must not cancel), by a new
+  session, failure and teardown, and re-checked against the item and a still-`Ended` session at expiry. The slideshow
+  stays suspended until the still has re-landed (§4.2). A zero-frame EOS on an explicit open is
+  a failure, not a playback.
+- **Every stop that keeps the item on screen re-lands it**: failure (toast per §4.2), delete or
+  Quick Sort failure or copy (`quick_sort.rs:62–87`), and navigation that leaves the index
+  unchanged (one-item deck, rebuild; `nav.rs:311–335`, `app_core_impl.rs:4122–4128`).
 - Replay: `P` before the revert replays the same session (`video_replay_current`); after it, a
-  fresh session (prepared again on dwell in Phase 2).
+  fresh session.
 ### 4.5 Motion owns the display
 
 `motion_owns_display()` is true from the renderer-confirmed present of the first motion frame
-until the restore has presented the still. One gate, `may_present_still(item)`, authorizes
-every same-item still presentation, and is false while motion owns the display or a restore is
-pending (except the restore itself): zoom reconciliation (`app_core_impl.rs:3545`), scale-mode
-presents (`view.rs:201`), sharpening and GPU-derive rebinds (`app_core_impl.rs:2563–2571`,
-`2675`, `4706`), and `drain_results` → `present_failed` (`app_core_impl.rs:4008`, `4544`).
-Content-changing edits (rotation save and undo, `save_rotation.rs:89`, `undo.rs:45`) stop the
-motion and drop the pin first. Prefetch and sharpening still **fill** the ring regardless, so the
-restore finds a sharp still. A fit change drops a prepared session (§4.3); an engaged one
-follows the existing resize pause/resume (`app_core_impl.rs:1297`, `1312`, `1911`).
+until the re-land has presented the still. One gate, `may_present_still(item)`, authorizes every
+same-item still presentation and is false while motion owns the display, except the re-land
+itself: zoom reconciliation (`app_core_impl.rs:3434–3460`, `3545`), scale-mode presents
+(`view.rs:195–209`), rotation (`view.rs:235–265`), sharpening and GPU-derive rebinds
+(`app_core_impl.rs:2563–2571`, `2675`, `3506–3524`, `4706`), and `drain_results` →
+`present_failed` (`app_core_impl.rs:4008`, `4544`). Content-changing edits (rotation save and
+undo, `save_rotation.rs:89`, `undo.rs:45`) stop the motion first. Prefetch and sharpening still
+**fill** the ring regardless. A fit change drops a prepared session (§4.3); an engaged one
+follows the existing resize pause/resume (`app_core_impl.rs:1297`, `1312`, `1911`); scrub mode
+clears `video_paused_by_resize` when it takes over from the still.
 ### 4.6 Copy, Export, OCR, Describe
 
-These act on what is on screen. While `motion_owns_display()`, the core keeps a confirmed
+These act on what is on screen. During a pending frame transition (a paused step, the revert)
+a stale Export preview isn't re-applied by `draw()` (`app_core_impl.rs:5125–5152`,
+`export_preview.rs:36–56`), and the descriptor is committed only after the intended source drew.
+While `motion_owns_display()`, the core keeps a confirmed
 displayed-frame descriptor (companion input, presented PTS, native dimensions), committed on
 the renderer's successful present (including redraw retries, `app_core_impl.rs:5150–5164`),
 not on the session's `current_pts`, which advances before the present
@@ -248,19 +275,20 @@ still. The capture input is the companion clip on both backends: today
 `app_core_impl/frame_capture.rs:104` falls back to the item's file for native capture, and
 `blaze-app-core/src/frame_capture.rs:238`, `309` build the replay input. Tests: prepared (still
 shown), playing, paused, mid-restore, reverted.
-### 4.7 Companion facts for Details
+### 4.7 Companion facts
 
-`Opened` carries no frame rate or count (`blaze-decode/src/video.rs:414`). On dwell, the
-existing header open that decides `HevcRoute` (`ffmpeg/dovi.rs`, `header_route`) also returns the
-companion's facts: duration, average rate and the frame count from the stream's `nb_frames`
-(`Stream::frames()`; FFmpeg's MOV demuxer fills it from `stts` for non-fragmented files),
-optional when unknown or fragmented. They go into a RAM-only `live_facts` map keyed by item,
-fenced by deck (cleared on rebuild) and companion path; an H.264 clip on Media Foundation takes
-them from the producer's `Opened` facts plus the duration, count unknown. `animation_rows`
-(`meta.rs:499`) shows them before, during and after playback; the Frame row during playback is
-an **estimate** from the presented timestamp and the average rate, shown as such, because a
-variable-rate clip has no exact ordinal without an index. Scrub mode shows exact rows (the
-decoded frames), as today.
+`Opened` carries no frame rate or count, and both producers report fitted, not native, sizes
+(`blaze-decode/src/video.rs:414–424`; `ffmpeg/video_producer.rs:264–274`,
+`mf_video_producer.rs:233`). So on dwell (Phase 1 opens no session then) a worker runs one
+FFmpeg **container header** read of the companion (`FfInput::open_header`, `ffmpeg/io.rs:216`;
+the Windows build demuxes MOV whatever the codec, so H.264 clips work too) and returns
+`LiveFacts { native display size (rotation applied), duration, average rate, frame count from
+nb_frames when stated }`. It runs off the event loop, lands in a RAM-only `live_facts` map keyed
+by item, fenced by deck (cleared on rebuild) and companion path, and is shared with the
+`HevcRoute` decision so the header is read once. `animation_rows` (`meta.rs:499`) shows it
+before, during and after playback; the Frame row during session playback is an **estimate**
+from the presented timestamp and the average rate, labelled as such; scrub mode shows exact rows
+as today. Export uses the native size while motion owns the display (§4.6).
 ### 4.8 Decoder choice and colour
 
 `VideoProducerOptions` gains `decoder: DecoderPreference { Auto, SoftwareFrameThreads(u8) }`,
@@ -284,11 +312,14 @@ with sound on; plus whole-process idle CPU while parked, cancel latency, repeate
 and audio onset.
 
 **Phase 1: core + Windows, no preparation.** `SessionClip`, `live_photo_route`, the lever, the
-eager-prep skip, §4.1, §4.2, §4.4–§4.8. Unit tests for every §4.2 row, the §4.1 guard, intents
-and scrub-mode handover, §4.4 pin/restore/timer cases (pin hit, pin after a resize, no pin,
-terminal failure), §4.5 gates, §4.6 capture source and §4.7 rows. On screen (Windows capture
+eager-prep skip, §4.1, §4.2, §4.4–§4.8. Unit tests for every §4.2 row, the §4.1 guard and
+intents, both stepping cases, the three animation-route fixes, §4.4 re-land and timer cases
+(resident slot, after a resize, terminal failure, same-index navigation), §4.5 gates, §4.6
+capture source and §4.7 rows. The core's test renderer (`test_support.rs:332`) learns ring,
+held, single and auxiliary presentations, refusals and dropped draws, so these tests mean
+something (round 3 M12). On screen (Windows capture
 harness): play, pause, `P,P` during open, replay before and after revert, scrub both ways from
-the still and from playback, navigate mid-play, resize mid-play, mute both ways, Copy while
+the still, step during playback, navigate mid-play, resize mid-play, mute both ways, Copy while
 playing and after revert, slideshow suspension. Then Phase 0's measurements on the session
 route.
 
@@ -335,15 +366,15 @@ lever costs nothing until Phase 4.
 2. **Shared code, two shells.** `ActiveVideo`, `open_session_at` and `AppCore` change;
    `blaze-app` builds `AppCore` as a struct literal (`main.rs:1015`). Every new field goes in
    both constructors; `cargo clippy -p blaze-app` and the macOS type-check before each push.
-3. **Scrub mode handover** (session → animation at the presented timestamp): the decode takes
-   0.35–0.74 s on the corpus, during which the session's frame stays up; a second step while it
-   decodes updates the queued step (`AnimWant::Step`), as today.
+3. **Re-land shows a preview first** when no full still is resident (after a resize during
+   motion, or when motion started before the first full upgrade landed): the same
+   blur-to-sharp as navigating to the item, by design.
 4. **Audio onset on Bluetooth** (the AirPods sleep note): same as any video.
 
 ## 9. Testing summary
 
-Unit (core, every platform): §4.2 rows, §4.1 guard, intents and scrub handover, §4.4 pin,
-restore and timer cases, §4.5 gates, §4.6 capture source, §4.7 rows before/during/after, failed prepare
+Unit (core, every platform): §4.2 rows, §4.1 guard, intents and both stepping cases, §4.4
+re-land and timer cases, §4.5 gates, §4.6 capture source, §4.7 rows before/during/after, failed prepare
 not retried, lever routing, prepared-session key invalidation (Phase 2). On screen (Windows):
 the Phase 1 list. Measurements: the Phase 0 set on both routes, recorded in *Handoff*. Benchmark
 output is timings and aggregates only; `live_probe`'s paths and PNG dumps stay a developer tool,
@@ -408,6 +439,34 @@ New: 5 blockers, 10 important, 2 minor. Revision 3:
 - M18 pending-delete covers P and steps; Quick Sort failure restores; prepared reader dropped
   before file operations → §4.1, §4.3, §4.4.
 - M19 two `frame_capture.rs` files; index-1 first step → §4.6, §4.1.
+
+**Round 3 (same reviewer, plan rev 3).** Phase 1 skip and guard confirmed; GPU paths for
+planar→RGBA, HDR peak and held refit confirmed correct. New: 3 blockers, 7 important, 2 minor.
+Revision 4 removes the two mechanisms they were about instead of patching them:
+
+- B1/B3 restore readiness, scrub-mode revert, I6 pin suitability, I7 pin could alias an Export
+  preview, I9 pin outside the VRAM budget → **no pin**: both routes re-land the item through
+  the navigation present path (§4.4).
+- B2/I4 scrub handover state and off-by-one matching → **no handover**: stepping during a session
+  is the session's own stepping; scrub mode only from the still (§4.1).
+- I5 silent `P` after stepping, linger deadline, M11 one-frame sequence → fixed with this work
+  (§4.1).
+- I8 same-index navigation strands motion → re-land on every stop that keeps the item (§4.4);
+  Quick Sort pending counts globally, so any pending Quick Sort operation blocks engagement.
+- I10 native size and facts → one async header read on dwell (§4.7).
+- M12 test renderer realism → Phase 1.
+
+**Round 4 (same reviewer, plan rev 4).** The re-land through the navigation path confirmed
+sound for resident full and preview slots, fresh arrivals and terminal failures. New: 3 blockers,
+5 important, 2 minor, all implementation conditions rather than design problems; revision 5
+writes each into §4.1/§4.4/§4.6 as a rule with a test: stash-covered stills (B1), a no-op step at
+`Ended` (B2), a stale `resize_hold` (B3), animation-route resize (I4), resize-resume after a step
+(I5), failure teardown (I6), Export preview during transitions (I7), the slideshow wake (I8),
+preview-first wording (M9), opening steps (M10).
+
+**Decision (Ember, 2026-12-21):** the plan is solid enough to build. Rounds 2–4 converged from
+design flaws to implementation conditions; the remaining risk is in code, so the next Codex
+review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
