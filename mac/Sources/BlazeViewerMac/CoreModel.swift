@@ -141,6 +141,13 @@ final class CoreModel {
     }
 
     #if BLAZE_MOVIE_LAB
+    // Observe the same state the host consumes, including the last toolbar update.
+    var labPhotoPlaying: Bool { core.motion_playing() }
+    var labPhotoSession: Bool { core.video_session_active() }
+    var labPhotoControls: Bool {
+        lastPlaying == labPhotoPlaying && !videoShowing && !videoControlsVisible &&
+            core.media_session_id() == 0 && core.video_controls_session_id() == 0
+    }
     var nativeOutputGain: Float? { nativeVideo?.outputGain ?? sampleBufferVideo?.outputGain }
     #endif
 
@@ -2425,7 +2432,10 @@ final class CoreModel {
         // Session-backed video (task #84 §8): the FFmpeg fallback renders through the
         // wgpu canvas and has no AVPlayer observer, so the pump reads its scrubber
         // state each tick (cheap FFI; the link is alive whenever a session is active).
-        let sessionVideo = core.video_session_active()
+        // A Live Photo can use the same decoder and audio clock without owning
+        // a timeline, track menus or system media controls. Keep sampling below.
+        let hasVideo = videoShowing
+        let sessionVideo = hasVideo && core.video_session_active()
         if sessionVideo != sessionVideoActive {
             sessionVideoActive = sessionVideo
             if sessionVideo { resetVideoControls() } // fresh clip — scrubber starts at 0
@@ -2442,7 +2452,6 @@ final class CoreModel {
         }
         // The core keeps the entire info line visible through playback-bar
         // interaction. Pinning only this inner row would lose its parent.
-        let hasVideo = nativeVideo != nil || sampleBufferVideo != nil || sessionVideo
         let controls = infoVis && hasVideo
         let showsPause = hasVideo && core.video_shows_pause()
         if movieShowsPause != showsPause { movieShowsPause = showsPause }
@@ -2539,7 +2548,7 @@ final class CoreModel {
         // its own. Cheap reads (the current item's motion is cached); full re-sync only on a
         // change. (Both accessors are cache hits here — the tick above primed them.)
         let hasMotion = core.current_has_motion()
-        let playing = core.animation_playing()
+        let playing = core.motion_playing()
         if hasMotion != lastHasMotion || playing != lastPlaying {
             lastHasMotion = hasMotion
             lastPlaying = playing
@@ -4003,10 +4012,9 @@ final class CoreModel {
     /// as one.
     var trackCatalogReady: Bool { core.subtitle_tracks_known() }
 
-    /// Is a video on screen at all — on **either** backend? The Playback menu's enable
-    /// check. (`videoControlsVisible` answers a different question: whether the *chrome* is
-    /// revealed, which is false for a playing video whose info line has faded out.)
-    var videoShowing: Bool { core.video_showing() }
+    /// Only a movie owns the playback controls. The ID survives hiding the
+    /// info line and reaching Replay. A Live Photo keeps the photo interface.
+    var videoShowing: Bool { core.video_controls_session_id() != 0 }
 
     // MARK: - The audio track picker (task #99)
 

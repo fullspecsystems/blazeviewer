@@ -72,6 +72,46 @@ extension CoreModel {
         }
         await wait(2)
         event("start")
+        if env["BLAZE_SEQUENCE"] == "live-photo-controls" {
+            // Open the paired still. A hidden timeline is meaningful only with Info on.
+            func until(_ seconds: Double, _ ready: () -> Bool) async -> Bool {
+                let limit = CACurrentMediaTime() + seconds
+                while !ready() && CACurrentMediaTime() < limit { await wait(0.01) }
+                return ready()
+            }
+            if !infoLineVisible { menuAction("info") }
+            let ready = await until(5) { self.infoLineVisible && self.playHintKind == 1 }
+            menuAction("play_pause")
+            let started = await until(5) { self.labPhotoPlaying && self.labPhotoControls }
+            let session = labPhotoSession
+            let routeOK: Bool
+            switch env["BLAZE_LIVE_PHOTO"] {
+            case "session": routeOK = session
+            case "animation": routeOK = !session
+            default: routeOK = true
+            }
+            await wait(0.25)
+            let photo = infoLineVisible && infoLineIsLive && !infoLineIsVideo && labPhotoControls
+            menuAction("play_pause")
+            let paused = await until(1) { !self.labPhotoPlaying && self.labPhotoControls }
+            menuAction("play_pause")
+            let resumed = await until(1) { self.labPhotoPlaying && self.labPhotoControls }
+            let finished = await until(duration + 3) { !self.labPhotoPlaying }
+            menuAction("play_pause")
+            await wait(0.75) // past the previous 450 ms return-to-still deadline
+            let replay = labPhotoPlaying && labPhotoControls
+            menuAction("frame_next")
+            let step = await until(5) { !self.labPhotoSession && !self.labPhotoPlaying && self.labPhotoControls }
+            menuAction("play_pause")
+            let fromStep = await until(2) { self.labPhotoPlaying && self.labPhotoControls }
+            menuAction("next")
+            let left = await until(2) { !self.labPhotoSession && !self.labPhotoPlaying && self.labPhotoControls }
+            let passed = ready && started && routeOK && photo && paused && resumed && finished &&
+                replay && step && fromStep && left
+            event("live-photo passed=\(passed) session=\(session) routeOK=\(routeOK) ready=\(ready) started=\(started) photo=\(photo) paused=\(paused) resumed=\(resumed) finished=\(finished) replay=\(replay) step=\(step) fromStep=\(fromStep) left=\(left)")
+            NSApp.terminate(nil)
+            return
+        }
         if env["BLAZE_DISC_TEST"] == "1" {
             if env["BLAZE_SEQUENCE"] == "disc-browse" {
                 for _ in 0..<400 {

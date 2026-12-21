@@ -846,11 +846,10 @@ impl AppCore {
         {
             match crate::video::item_kind(self.source.as_ref(), item) {
                 crate::video::LibraryItemKind::Video(c) => c.macos_native(),
-                // Not a video (unreachable from the play paths) — native no-op.
-                // A door reaches `P` but enters an archive rather than playing,
-                // so it never gets here either.
-                crate::video::LibraryItemKind::Image
-                | crate::video::LibraryItemKind::Archive(_) => true,
+                // A Live Photo keeps its still as the item. Only the session has
+                // the companion input. AVPlayer would try to open the HEIC/JPEG.
+                crate::video::LibraryItemKind::Image => false,
+                crate::video::LibraryItemKind::Archive(_) => true,
             }
         }
     }
@@ -3543,6 +3542,28 @@ mod tests {
         assert!(
             core.info_line_visible(),
             "bottom-zone hover reveals the controls line"
+        );
+    }
+
+    #[cfg(all(target_os = "macos", feature = "ffvideo"))]
+    #[test]
+    fn live_photo_keeps_the_still_as_item_but_never_opens_it_in_an_apple_player() {
+        use crate::app_core_impl::test_support::photos_named;
+        let mut core = test_core();
+        core.source = photos_named(&["photo.heic", "photo.jpg", "movie.mov", "movie.mkv"]);
+        core.sample_buffer_opt_in = true;
+        for item in [0, 1] {
+            assert!(!core.macos_native_route(item));
+            assert!(!core.macos_sample_buffer_route(item));
+        }
+        assert!(
+            core.macos_native_route(2),
+            "a standalone MOV still uses AVPlayer"
+        );
+        assert!(!core.macos_native_route(3));
+        assert!(
+            core.macos_sample_buffer_route(3),
+            "the MKV opt-in still works"
         );
     }
 
