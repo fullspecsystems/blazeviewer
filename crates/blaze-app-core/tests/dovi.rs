@@ -240,3 +240,59 @@ fn compare_reference(image: &[[f32; 4]]) {
     );
     assert!(at(99usize) < 0.05);
 }
+
+/// Exercise the real poster paths separately from playback. A 320×180
+/// placeholder can otherwise pass as a successfully decoded movie.
+#[test]
+#[ignore = "PB_DOVI_TEST points to a Dolby Vision sample"]
+fn mapped_poster() {
+    let path = std::path::PathBuf::from(std::env::var_os("PB_DOVI_TEST").unwrap());
+    let input = VideoInput::Path(path.clone());
+    let fit = Some(FitBox {
+        max_width: 1857,
+        max_height: 1116,
+    });
+    let cancel = AtomicBool::new(false);
+    let start = Instant::now();
+    let expected = ff_decode_video_poster(&input, fit, &cancel).unwrap();
+    eprintln!(
+        "FFmpeg poster {:?} {}×{} {:?}",
+        start.elapsed(),
+        expected.width,
+        expected.height,
+        expected.format
+    );
+    assert_eq!(expected.format, PixelFormat::Rgba16F);
+    let source = blaze_source::FsSource::new(vec![path]);
+    let check = |img: &DecodedImage| {
+        assert_eq!(img.format, expected.format);
+        assert_eq!(
+            (img.orig_width, img.orig_height),
+            (expected.orig_width, expected.orig_height)
+        );
+        // FFmpeg rounds planar dimensions down to even, RGB recuts
+        // round to nearest.
+        assert!(
+            img.width.abs_diff(expected.width) <= 1 && img.height.abs_diff(expected.height) <= 1
+        );
+        assert!(img.pixels.chunks_exact(8).any(|p| p[..6] != [0; 6]));
+        assert!(!img.is_preview);
+    };
+    #[cfg(windows)]
+    for replay in [None, Some((0, 0))] {
+        let start = Instant::now();
+        let result =
+            blaze_app_core::engine::select_item(&source, 0, fit, true, replay, &cancel).unwrap();
+        eprintln!("select {replay:?}: {:?}", start.elapsed());
+        assert!(result.choice.content_hdr);
+        if replay.is_some() {
+            assert!(result.native.is_some());
+        }
+        assert_eq!(result.thumb_img.unwrap().format, PixelFormat::Rgba16F);
+        check(&result.fit_img.unwrap());
+    }
+    let start = Instant::now();
+    let actual = blaze_app_core::engine::decode_item(&source, 0, fit, false).unwrap();
+    eprintln!("full poster {:?}", start.elapsed());
+    check(&actual);
+}

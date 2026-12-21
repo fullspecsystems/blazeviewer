@@ -5,7 +5,7 @@
 //! what this owns is the model, the parsing, and the normalization that makes a
 //! hand-authored file safe to schedule against.
 //!
-//! **Both tiers land here.** Sidecar text (SubRip, WebVTT) is parsed *in this module*;
+//! **Both tiers land here.** Sidecar text (SubRip, WebVTT, ASS/SSA, MicroDVD, SAMI) is parsed *in this module*;
 //! embedded streams (MKV `subrip`/`ass`/`webvtt`, MP4 `mov_text`) are demuxed by
 //! `blaze_decode::ffmpeg::cues` and arrive as [`blaze_decode::text_cue::TextCue`] via
 //! [`CueTrack::from_text_cues`]. They converge on the same [`strip_markup`] and the same
@@ -20,6 +20,7 @@
 //! below degrades toward *showing the text* rather than toward correctness theatre.
 
 use std::time::Duration;
+mod sidecars;
 
 /// One subtitle cue: what to show, and the half-open window `[start, end)` to show it in.
 ///
@@ -216,7 +217,18 @@ impl CueTrack {
 /// An unknown format yields nothing rather than an error: there is nothing a caller could
 /// usefully do with the error that "no subtitles appeared" doesn't already say.
 pub fn parse_cues(text: &str, codec_raw: &str) -> Vec<SubtitleCue> {
+    parse_sidecar(text, codec_raw, None)
+}
+
+pub(crate) fn parse_sidecar(
+    text: &str,
+    codec_raw: &str,
+    video_fps: Option<f64>,
+) -> Vec<SubtitleCue> {
     match codec_raw {
+        "ass" | "ssa" => sidecars::ass(text),
+        "microdvd" => sidecars::microdvd(text, video_fps),
+        "sami" => sidecars::sami(text),
         "subrip" | "srt" => parse_blocks(text, false),
         "webvtt" => parse_blocks(text, true),
         _ => Vec::new(),
@@ -469,6 +481,70 @@ fn entity(rest: &str) -> Option<(char, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_ass_and_ssa_use_event_fields_and_plain_text() {
+        let text = r#"[Script Info]
+Title: Test
+[Events]
+Format: Start, Layer, End, Style, Text
+Comment: 0:00:01.00,0,0:00:02.50,Default,Ignore
+Dialogue: 0:00:01.07,0,0:00:02.50,Default,{\an8}Hello, friend\N{\i1}Café\h♪{\i0}
+Dialogue: 0:00:01.00,2,0:00:02.50,Logo,{\p1}m 100 200\N l 20 30{\p0}
+Dialogue: xx,0,0:00:02.50,Default,Bad time
+"#;
+        let t = CueTrack::parse(text, "ass");
+        assert_eq!(t.len(), 1);
+        assert_eq!(t.active_at(ms(1069)).count(), 0);
+        assert_eq!(
+            t.active_at(ms(1070)).next().unwrap().lines,
+            ["Hello, friend", "Café\u{a0}♪"]
+        );
+        assert_eq!(t.active_at(ms(2500)).count(), 0);
+        let ssa =
+            "[Events]\r\nDialogue: Marked=0,0:00:03.01,0:00:05.00,Default,,0,0,0,,One, two\\nthree";
+        assert_eq!(
+            CueTrack::parse(ssa, "ssa")
+                .active_at(ms(3010))
+                .next()
+                .unwrap()
+                .lines,
+            ["One, two", "three"]
+        );
+    }
+
+    #[test]
+    fn external_microdvd_obeys_its_timebase_and_skips_binary_content() {
+        let t = CueTrack::parse(
+            "{1}{1}25.000\n{25}{50}{y:i}A|{c:$FFFFFF}B\n{75}{100}C",
+            "microdvd",
+        );
+        assert_eq!(t.len(), 2);
+        assert_eq!(t.active_at(ms(1000)).next().unwrap().lines, ["A", "B"]);
+        assert_eq!(t.active_at(ms(2000)).count(), 0);
+        let no_header = parse_sidecar("{24}{48}timed", "microdvd", Some(24.));
+        assert_eq!((no_header[0].start, no_header[0].end), (ms(1000), ms(2000)));
+        assert!(CueTrack::parse("\0\0\u{1}º\n{25}{50}junk", "microdvd").is_empty());
+    }
+
+    #[test]
+    fn external_sami_honours_clear_sync_and_one_language_at_a_time() {
+        let t = CueTrack::parse(
+            r#"<SAMI><HEAD><STYLE>p {color: white}</STYLE></HEAD><BODY>
+<SYNC Start = '1000'><P Class=ENCC>Hello <i>there</i><BR/>Rock &amp; Roll
+<p class=FRCC>Bonjour
+<sync start="1950"><P Class=ENCC>&nbsp;<p class=FRCC>Encore
+<sync start=3000><p class=ENCC>Back</p></BODY></SAMI>"#,
+            "sami",
+        );
+        assert_eq!(t.len(), 2);
+        assert_eq!(
+            t.active_at(ms(1500)).next().unwrap().lines,
+            ["Hello there", "Rock & Roll"]
+        );
+        assert_eq!(t.active_at(ms(1950)).count(), 0);
+        assert_eq!(t.active_at(ms(3000)).next().unwrap().lines, ["Back"]);
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)

@@ -65,7 +65,7 @@ pub fn ass_event_text(payload: &str) -> String {
 /// These are ASS *transport* escapes, not the author's characters, so they come off with
 /// the envelope. A backslash before anything else is left alone — it is far more likely to
 /// be literal text than a tag we failed to recognize.
-fn unescape_ass_breaks(s: &str) -> String {
+pub fn unescape_ass_breaks(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {

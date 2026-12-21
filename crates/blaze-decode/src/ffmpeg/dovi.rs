@@ -48,10 +48,10 @@ pub(super) fn enabled() -> bool {
         && *ENABLED.get_or_init(|| std::env::var_os("BLAZE_DOVI").is_none_or(|v| v != "0"))
 }
 
-/// Windows plays a Dolby Vision HEVC stream through FFmpeg only when the linked
+/// Route a Dolby Vision HEVC stream through FFmpeg only when the linked
 /// build can decode HEVC. A demux-only build leaves it on Media Foundation, which
 /// shows the base layer.
-#[cfg(all(windows, feature = "ffprobe"))]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub fn playback_available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     enabled()
@@ -60,11 +60,11 @@ pub fn playback_available() -> bool {
 }
 
 /// The Dolby Vision configuration a container header declares for its HEVC
-/// video, read without the stream probe. Windows uses it to decode Profile 5
-/// posters, and frames for Copy and Export, through the same FFmpeg path as
+/// video, read without the stream probe. Posters and Windows frame capture
+/// can use the same decoder as
 /// playback. A UHD transport stream carries no record, so the standard base
 /// and enhancement PIDs stand in for one.
-#[cfg(all(windows, feature = "ffprobe"))]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub fn header_summary(input: &crate::video::VideoInput) -> Option<crate::DoviSummary> {
     if !playback_available() {
         return None;
@@ -72,7 +72,7 @@ pub fn header_summary(input: &crate::video::VideoInput) -> Option<crate::DoviSum
     header_dovi(input)
 }
 
-#[cfg(all(windows, feature = "ffprobe"))]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 fn header_dovi(input: &crate::video::VideoInput) -> Option<crate::DoviSummary> {
     use ffmpeg_next::{codec::Id, media::Type};
     if matches!(input, crate::video::VideoInput::Dvd(_)) {

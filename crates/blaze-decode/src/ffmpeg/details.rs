@@ -59,10 +59,14 @@ pub fn ff_probe_tracks_dovi(
     generation: u64,
 ) -> Result<(crate::tracks::MediaTrackCatalog, Option<crate::DoviSummary>), DecodeError> {
     let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
-    let dovi = video_facts(opened.ctx())
-        .ok()
-        .and_then(|facts| dovi_of(opened.ctx(), &facts));
-    Ok((catalog(opened.ctx(), generation, input), dovi))
+    let mut tracks = catalog(opened.ctx(), generation, input);
+    let dovi = video_facts(opened.ctx()).ok().and_then(|facts| {
+        // The Windows Matroska source can report half the actual rate.
+        // Reuse the already-open demuxer for frame-based subtitle timing.
+        tracks.set_video_fps(facts.fps);
+        dovi_of(opened.ctx(), &facts)
+    });
+    Ok((tracks, dovi))
 }
 
 /// The selected video stream's Dolby Vision configuration. A dual-track UHD

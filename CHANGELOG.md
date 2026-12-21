@@ -20,6 +20,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Added
 
+- Load external ASS, SSA, MicroDVD and SAMI subtitles. Blaze uses your
+  subtitle settings for the text and preserves line breaks.
+
 - **Night mode** in **Settings → Video** raises quiet scenes and softens
   loud ones during playback. It’s off by default. Reopen the movie after
   changing it. On Mac it applies to discs, MKV and other videos decoded
@@ -137,6 +140,11 @@ and copy text on Mac, Windows and now the Linux AppImage.
   Before, it showed an error card and a brief technical message.
 
 ### Fixed
+
+- Dolby Vision videos now use the bundled decoder for posters on Mac
+  and Windows. Some previously showed an SDR image or a blank tile.
+- On Windows, 4K HDR posters appear faster when browsing or resizing
+  the window. Blaze can pick a frame and display it in a single pass.
 
 - Changing photos during a resize or fullscreen switch could briefly
   flash the first image. Opening a folder or archive at the same time

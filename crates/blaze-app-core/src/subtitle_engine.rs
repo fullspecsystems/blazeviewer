@@ -398,6 +398,7 @@ impl SubtitleEngine {
             return;
         };
         let codec_raw = track.codec_raw.clone();
+        let video_fps = catalog.video_fps();
         let forced = track.flags.forced;
         let path = source.media_path(item).map(|p| p.to_path_buf());
         let name = track.language.clone().unwrap_or_else(|| "?".into());
@@ -420,6 +421,7 @@ impl SubtitleEngine {
                 item,
                 &locator,
                 &codec_raw,
+                video_fps,
                 forced,
                 path.as_deref(),
                 c2,
@@ -632,6 +634,7 @@ fn stream_cues(
     item: usize,
     locator: &TrackLocator,
     codec_raw: &str,
+    video_fps: Option<f64>,
     forced: bool,
     // Only the embedded tier reads these, and it only exists with `ffprobe`. A build
     // without it still serves sidecars — which is a real configuration (`--no-ffvideo`),
@@ -649,7 +652,7 @@ fn stream_cues(
                 return;
             };
             let text = crate::sidecar::decode_sidecar_text(&bytes);
-            let mut cues = crate::cues::parse_cues(&text, codec_raw);
+            let mut cues = crate::cues::parse_sidecar(&text, codec_raw, video_fps);
             for c in &mut cues {
                 c.forced = forced;
             }
@@ -1027,6 +1030,86 @@ mod tests {
             forced: false,
             source_order: 0,
         }
+    }
+
+    #[cfg(all(feature = "ffprobe", any(windows, feature = "ffvideo")))]
+    #[test]
+    fn external_text_menu_seek_and_switch_back_to_pgs() {
+        use crate::subtitle::{picker_choices, SubtitleChoice};
+        let dir = std::env::temp_dir().join(format!("blaze-sidecars-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("movie.mkv");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../blaze-decode/tests/fixtures/video/multitrack.mkv"),
+            &path,
+        )
+        .unwrap();
+        for (ext, text) in [
+            (
+                "ass",
+                "[Events]\nDialogue: 0,0:00:00.30,0:00:00.80,Default,,0,0,0,,Test",
+            ),
+            (
+                "ssa",
+                "[Events]\nDialogue: Marked=0,0:00:00.30,0:00:00.80,Default,,0,0,0,,Test",
+            ),
+            ("sub", "{1}{1}30\n{9}{24}Test"),
+            ("smi", "<sync start=300><p>Test<sync start=800><p>&nbsp;"),
+            ("srt", "1\n00:00:00,300 --> 00:00:00,800\nTest\n"),
+            ("vtt", "WEBVTT\n\n00:00.300 --> 00:00.800\nTest\n"),
+        ] {
+            std::fs::write(path.with_extension(ext), text).unwrap();
+        }
+        let source: Arc<dyn ItemSource> = Arc::new(blaze_source::FsSource::new(vec![path]));
+        let catalog = crate::media_details::probe_job(source.as_ref(), 0, 7)
+            .media
+            .unwrap();
+        let choices = picker_choices(&catalog);
+        let mut e = SubtitleEngine::default();
+        let mut seen = 0;
+        for track in catalog.subtitles.tracks.iter().filter(|t| t.external) {
+            let pick = SubtitleChoice::Track(track.id);
+            assert!(choices.contains(&pick));
+            e.selection.apply(pick, &catalog);
+            e.ensure_loaded(&source, 0, 7, Some(&catalog), None, None);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while e.load.is_some() && std::time::Instant::now() < deadline {
+                e.poll(7);
+            }
+            let cues = e.cues.as_ref().unwrap();
+            for (ms, count) in [(400, 1), (900, 0), (300, 1)] {
+                assert_eq!(
+                    cues.active_at(Duration::from_millis(ms)).count(),
+                    count,
+                    "{}",
+                    track.codec_raw
+                );
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 6);
+        let pgs = catalog
+            .subtitles
+            .tracks
+            .iter()
+            .find(|t| t.capability == blaze_decode::tracks::TrackCapability::Picture)
+            .unwrap();
+        e.selection.apply(SubtitleChoice::Track(pgs.id), &catalog);
+        e.ensure_loaded(&source, 0, 7, Some(&catalog), None, None);
+        assert!(e.cues.is_none() && e.pictures.is_some());
+        let (vp, video) = viewport();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            e.update(Duration::from_millis(400), vp, video, None, 2.);
+            if e.bitmap().is_some() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        e.clear_item();
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// The whole sidecar load path over a **real** filesystem, driven the way the app

@@ -216,7 +216,7 @@ impl<'a> FfInput<'a> {
     /// The container header alone, without `avformat_find_stream_info`. Matroska
     /// and MP4 name their streams and Dolby Vision configuration here, which is
     /// all a routing check needs; the stream probe costs 0.1–0.4 s over SMB.
-    #[cfg(all(windows, feature = "ffprobe"))]
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
     pub fn open_header(input: &VideoInput, cancel: Option<&'a AtomicBool>) -> Result<Self, String> {
         super::init::ff_init();
         let intr = Box::into_raw(Box::new(InterruptState {

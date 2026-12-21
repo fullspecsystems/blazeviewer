@@ -116,9 +116,21 @@ pub(crate) fn finalize_oriented(
 /// applied already (WIC self-orients; a PNG carries none), so none is done here. Callers:
 /// WIC, Image I/O, and HDR PNGs (`png_hdr`, every platform).
 pub(crate) fn finalize_hdr_scrgb(
-    mut linear: Vec<f32>,
-    mut w: u32,
-    mut h: u32,
+    linear: Vec<f32>,
+    w: u32,
+    h: u32,
+    codec: &'static str,
+    fit: Option<FitBox>,
+) -> Result<DecodedImage, DecodeError> {
+    pack_hdr_scrgb(&linear, w, h, codec, fit)
+}
+
+/// A single linear frame can supply a thumbnail, Fit and Original without
+/// packing and expanding the full-resolution pixels between cuts.
+pub(crate) fn pack_hdr_scrgb(
+    linear: &[f32],
+    w: u32,
+    h: u32,
     codec: &'static str,
     fit: Option<FitBox>,
 ) -> Result<DecodedImage, DecodeError> {
@@ -126,12 +138,10 @@ pub(crate) fn finalize_hdr_scrgb(
         return Err(DecodeError::Corrupt("bad HDR buffer".into()));
     }
     let (orig_width, orig_height) = (w, h);
-    if let Some(fit) = fit {
-        let (out, nw, nh) = downscale_to_fit_f32(linear, w, h, fit)?;
-        linear = out;
-        w = nw;
-        h = nh;
-    }
+    let (linear, w, h) = match fit {
+        Some(fit) => downscale_to_fit_f32(linear, w, h, fit)?,
+        None => (std::borrow::Cow::Borrowed(linear), w, h),
+    };
     // Peak (max RGB) before packing — the SDR tone-map white point.
     let mut peak = 1.0f32;
     for px in linear.chunks_exact(4) {
@@ -166,16 +176,16 @@ pub(crate) fn finalize_hdr_scrgb(
 
 /// Downscale an RGBA **f32** image to fit `fit` (Lanczos3), for the HDR path.
 fn downscale_to_fit_f32(
-    pixels: Vec<f32>,
+    pixels: &[f32],
     w: u32,
     h: u32,
     fit: FitBox,
-) -> Result<(Vec<f32>, u32, u32), DecodeError> {
+) -> Result<(std::borrow::Cow<'_, [f32]>, u32, u32), DecodeError> {
     let scale = (fit.max_width as f64 / w as f64)
         .min(fit.max_height as f64 / h as f64)
         .min(1.0);
     if scale >= 0.999 {
-        return Ok((pixels, w, h));
+        return Ok((std::borrow::Cow::Borrowed(pixels), w, h));
     }
     let tw = ((w as f64 * scale).round() as u32).max(1);
     let th = ((h as f64 * scale).round() as u32).max(1);
@@ -183,8 +193,8 @@ fn downscale_to_fit_f32(
     use fast_image_resize::images::Image;
     use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
-    let bytes = bytemuck::cast_slice::<f32, u8>(&pixels).to_vec();
-    let src = Image::from_vec_u8(w, h, bytes, PixelType::F32x4)
+    let bytes = bytemuck::cast_slice::<f32, u8>(pixels);
+    let src = fast_image_resize::images::ImageRef::new(w, h, bytes, PixelType::F32x4)
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
     let mut dst = Image::new(tw, th, PixelType::F32x4);
     let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
@@ -192,7 +202,7 @@ fn downscale_to_fit_f32(
         .resize(&src, &mut dst, &opts)
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
     Ok((
-        bytemuck::cast_slice::<u8, f32>(&dst.into_vec()).to_vec(),
+        std::borrow::Cow::Owned(bytemuck::cast_slice::<u8, f32>(&dst.into_vec()).to_vec()),
         tw,
         th,
     ))

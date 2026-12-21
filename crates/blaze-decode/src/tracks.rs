@@ -311,6 +311,9 @@ pub struct MediaTrackCatalog {
     /// `local_id` → how the owning backend re-finds the track. Kept out of [`MediaTrack`]
     /// so display code and hand-built test tracks never carry it.
     locators: BTreeMap<u64, TrackLocator>,
+    // A frame-based MicroDVD sidecar without an FPS header uses the movie
+    // rate. Fixed point keeps catalog equality and fractional film rates.
+    video_fps_micros: Option<u32>,
 }
 
 impl MediaTrackCatalog {
@@ -328,6 +331,17 @@ impl MediaTrackCatalog {
             chapters: Default::default(),
             initial_audio: None,
             locators: BTreeMap::new(),
+            video_fps_micros: None,
+        }
+    }
+
+    pub fn video_fps(&self) -> Option<f64> {
+        self.video_fps_micros.map(|rate| f64::from(rate) / 1e6)
+    }
+
+    pub fn set_video_fps(&mut self, fps: f64) {
+        if (1.0..=1000.0).contains(&fps) {
+            self.video_fps_micros = Some((fps * 1e6).round() as u32);
         }
     }
 

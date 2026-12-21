@@ -6,6 +6,21 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · External subtitles and movie previews**
+
+- The subtitle guide can now list ASS/SSA, MicroDVD (.sub) and SAMI
+  (.smi/.sami) alongside SRT and WebVTT. Match the movie basename,
+  optionally with a language suffix. Use the usual subtitle track menu.
+- These show timed text in Blaze's subtitle style. ASS positioning,
+  drawings, karaoke effects and fonts are omitted. SAMI follows the
+  first caption class. MicroDVD uses its own frame rate, then the movie
+  rate, then 25 fps if neither is available. A paired .idx/.sub is a
+  separate bitmap format and isn't offered as MicroDVD.
+- On Mac and Windows, Dolby Vision HEVC posters for Profiles 5, 7 and 8
+  now use the bundled decoder. Full enhancement layer reconstruction
+  remains a playback feature. Disc cover artwork still takes priority.
+  Windows also draws ordinary HDR posters in one pass when supported.
+
 **Unreleased · Ember · Dolby Vision on Windows**
 
 - Windows now matches the Mac and Linux behavior below. Open a Dolby

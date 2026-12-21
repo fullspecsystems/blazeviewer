@@ -1699,11 +1699,12 @@
         "id": 194,
         "title": "Windows: make the HDR poster replay cheap",
         "description": "A replay of an HDR video's chosen poster frame costs as much as the scored walk (4K PQ 1.5 s against a 1.1 s walk, 4K HLG 2.0 s against 2.1 s, release, this box). It runs after a resize during the walk and for every parked HDR video's Original pre-install.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "details": "Measured 2026-12-19 on scripts/hdr/{pq,hlg}-motion-4k.mp4 at a 1857x1116 fit. decode_video_poster_replay decodes forward in RGB32 at the native-capped size (3840x2160 through the CPU video processor) only to confirm it reached the chosen timestamp, then throws those pixels away for HDR and reads the frame again as P010 (hdr_poster), and cuts both the Fit and the thumb from native Rgba16F. Leads: skip or shrink the RGB32 pass for an HDR stream (the identity check needs only timestamps), and see why HLG costs twice PQ (planes_to_scene's HLG path?). The SDR replay is about 0.27 s. Since #190 a resize during an HDR walk shows the poster only after walk plus replay (about 5 s for 4K PQ in a release build).",
-        "subtasks": []
+        "details": "Measured 2026-12-19 on scripts/hdr/{pq,hlg}-motion-4k.mp4 at a 1857x1116 fit. decode_video_poster_replay decodes forward in RGB32 at the native-capped size (3840x2160 through the CPU video processor) only to confirm it reached the chosen timestamp, then throws those pixels away for HDR and reads the frame again as P010 (hdr_poster), and cuts both the Fit and the thumb from native Rgba16F. Leads: skip or shrink the RGB32 pass for an HDR stream (the identity check needs only timestamps), and see why HLG costs twice PQ (planes_to_scene's HLG path?). The SDR replay is about 0.27 s. Since #190 a resize during an HDR walk shows the poster only after walk plus replay (about 5 s for 4K PQ in a release build).\n\n2026-12-21 · Rowan · Windows now scores HDR from the native luma plane, keeps the winning YUV sample and replays from one reader with an exact timestamp check. No throwaway RGB32 pass. ARM64 Parallels medians across three runs of probe_one_file on the local motion cards (2560×1440 Fit). PQ first/replay 3142/3669 → 1284/1297 ms. HLG 6424/5976 → 1273/1336 ms. All chose 0.38 s. The 16 Windows poster tests passed. Please confirm x64. DV HEVC Profiles 5, 7, 8 use the bundled decoder for posters. Harry over SMB 3532 → 707 ms first selection on ARM64 in a single comparison.",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T13:09:45.052Z"
       },
       {
         "id": 196,
@@ -1854,13 +1855,13 @@
         "id": 210,
         "title": "External subtitle tracks can be offered without any readable cues",
         "description": "Handle unsupported external subtitle formats consistently in discovery and playback.",
-        "status": "pending",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
-        "details": "The site team reported an external ASS file yielding no cues. sidecar_codec recognizes ASS, SSA, MicroDVD and SAMI while cues::parse_cues accepts SRT and WebVTT. Confirm which reach the menu. Support the formats intentionally offered or exclude unusable choices. Keep embedded ASS separate.",
+        "details": "The site team reported an external ASS file yielding no cues. sidecar_codec recognizes ASS, SSA, MicroDVD and SAMI while cues::parse_cues accepts SRT and WebVTT. Confirm which reach the menu. Support the formats intentionally offered or exclude unusable choices. Keep embedded ASS separate.\n\n2026-12-21 · Rowan · The menu really did offer tracks that yielded no cues. Implemented timed plain text for external ASS/SSA, MicroDVD and SAMI, preserving authored breaks and suppressing ASS drawings. SAMI uses the first caption class. MicroDVD uses the declared or probed rate with 25 fps fallback. Hide paired .idx/.sub VobSub in this text path. Discovery → picker → timed cues → seek → PGS passed on macOS and Windows ARM64 for all six formats including SRT and VTT. Embedded ASS remains separate.",
         "testStrategy": "Test a minimal timed dialogue through discovery, menu selection and playback. Include a seek and a switch back to PGS. Verify SRT, WebVTT and embedded ASS still work.",
         "subtasks": [],
-        "updatedAt": "2026-12-20T17:36:08.462Z"
+        "updatedAt": "2026-12-21T13:09:45.052Z"
       },
       {
         "id": 214,
@@ -1877,7 +1878,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-21T07:06:14.494Z",
+      "lastModified": "2026-12-21T13:09:45.052Z",
       "taskCount": 68,
       "completedCount": 3,
       "tags": [

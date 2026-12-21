@@ -138,6 +138,11 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
         allow(unused_mut)
     )]
+    let mut video_fps = None;
+    #[cfg_attr(
+        not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
+        allow(unused_mut)
+    )]
     let mut has_audio: Option<bool> = None;
     #[cfg_attr(
         not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
@@ -160,6 +165,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     // rather than from a bool.
     #[cfg(any(windows, target_os = "macos", all(unix, feature = "ffvideo")))]
     let mut fill_rows = |info: &blaze_decode::VideoStreamInfo| {
+        video_fps = Some(info.fps);
         if info.width > 0 && info.height > 0 {
             let (w, h) = if matches!(info.rotation, 90 | 270) {
                 (info.height, info.width)
@@ -357,6 +363,9 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
     if let Some(catalog) = media.as_mut() {
         let found = crate::sidecar::discover(source, item);
         if !found.is_empty() {
+            if let Some(fps) = video_fps.filter(|_| catalog.video_fps().is_none()) {
+                catalog.set_video_fps(fps);
+            }
             // Continue the id sequence past every track the backend already minted.
             let mut next_local_id = catalog
                 .tracks()

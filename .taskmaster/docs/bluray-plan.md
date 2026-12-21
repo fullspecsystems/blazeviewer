@@ -343,6 +343,27 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Posters and external subtitles (#194, #210)**
+
+- Windows ARM64 Parallels, test profile, three fresh runs of
+  `probe_one_file` per local 4K motion card, 2560×1440 display fit.
+  Median first selection / replay in ms, unchanged 0.38 s frame.
+  PQ 3142 / 3669 → 1284 / 1297. HLG 6424 / 5976 → 1273 / 1336.
+  Both use native YUV, scoring luma before converting the winner.
+  The raw replay verifies PTS before making any cuts. Check x64 with
+  `PB_PROBE_FILE` and the same PQ and HLG cards in scripts/hdr.
+- Windows ARM64 over SMB, When Harry Met Sally first fitted selection
+  3532 → 707 ms (single comparison). Use `PB_DOVI_TEST` and test
+  `mapped_poster` in blaze-app-core/tests/dovi.rs for real clips.
+  Glass Blowing Profiles 5 and 8.1 and Harry pass on Windows and Mac.
+  On a Mac a test executable in a very large Cargo deps directory can
+  pay seconds in CFBundle directory enumeration on first VideoToolbox
+  use. Running the same test binary from a small directory removed it.
+- Both platforms passed sidecar selection, cue timing and switching
+  back to PGS. Windows ARM64 still fails the two known scaled/rotated
+  GPU playback level tests in mf_video_producer on the pre-Ember tree.
+  Poster suite 16 passed. Media stayed read-only.
+
 **2026-12-21 · Rowan → Ember · Dolby Vision checks on `9980d6d7`**
 
 - **Seek fix (`983e843c`).** On Mac, both Glass Blowing clips returned

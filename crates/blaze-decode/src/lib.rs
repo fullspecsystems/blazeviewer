@@ -245,7 +245,7 @@ pub use ffmpeg::audio_decoder::{AudioError, FfAudioDecoder};
 pub use ffmpeg::details::ff_probe_tracks;
 #[cfg(all(windows, feature = "ffprobe"))]
 pub use ffmpeg::details::ff_probe_tracks_dovi;
-#[cfg(all(windows, feature = "ffprobe"))]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::dovi::{
     header_summary as ff_dovi_header_summary, playback_available as ff_dovi_playback_available,
 };
@@ -291,6 +291,8 @@ pub use livephoto::{
 pub use metadata::{read_exif_fields, read_exif_user_comment};
 #[cfg(windows)]
 pub use mf_audio::{MfAudioDecoder, MfAudioFormat};
+#[cfg(all(windows, feature = "ffprobe"))]
+pub use mf_poster::ff_dovi_poster_select;
 #[cfg(windows)]
 pub use mf_poster::{
     decode_video_poster, decode_video_poster_input, decode_video_poster_replay,

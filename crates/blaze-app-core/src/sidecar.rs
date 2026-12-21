@@ -195,14 +195,32 @@ pub fn match_sidecars(
     video_name: &str,
     siblings: impl IntoIterator<Item = (String, SidecarOrigin)>,
 ) -> Vec<SidecarMatch> {
+    // A paired .idx/.sub is a binary VobSub set. Only a standalone
+    // .sub can be MicroDVD text. Decide by name on the discovery worker
+    // without reading every candidate off disk or inflating an archive.
+    let mut indexes = std::collections::HashSet::new();
     let mut out: Vec<(String, SidecarMatch)> = siblings
         .into_iter()
         .filter_map(|(name, origin)| {
+            if let Some((stem, ext)) = name.rsplit_once('.') {
+                if ext.eq_ignore_ascii_case("idx") {
+                    indexes.insert(stem.to_ascii_lowercase());
+                    return None;
+                }
+            }
             let mut m = parse_sidecar(video_name, &name)?;
             m.origin = origin;
             Some((name, m))
         })
         .collect();
+    if !indexes.is_empty() {
+        out.retain(|(name, m)| {
+            m.codec_raw != "microdvd"
+                || !name
+                    .rsplit_once('.')
+                    .is_some_and(|(stem, _)| indexes.contains(&stem.to_ascii_lowercase()))
+        });
+    }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out.into_iter().map(|(_, m)| m).collect()
 }
@@ -516,6 +534,15 @@ mod tests {
         let siblings = ["movie.en.srt", "Movie.EN.srt"].map(|n| (n.to_string(), origin(n)));
         let found = match_sidecars("movie.mkv", siblings);
         assert_eq!(found.len(), 2, "two real files = two real tracks");
+    }
+
+    #[test]
+    fn a_paired_vobsub_is_not_offered_as_microdvd() {
+        let siblings =
+            ["movie.en.SUB", "movie.fr.sub", "Movie.EN.idx"].map(|n| (n.to_string(), origin(n)));
+        let found = match_sidecars("movie.mkv", siblings);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].origin, origin("movie.fr.sub"));
     }
 
     #[test]

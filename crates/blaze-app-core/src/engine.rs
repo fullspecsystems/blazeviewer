@@ -619,21 +619,15 @@ fn disc_artwork(
     None
 }
 
-/// Windows: a Dolby Vision Profile 5 stream has no watchable base layer, so Media
-/// Foundation's poster comes out green and purple. FFmpeg applies the RPU, as
-/// playback does. The container header answers in 0.2 ms locally and 20–35 ms
-/// over SMB; `None` leaves every other video on Media Foundation's scored walk.
-#[cfg(all(windows, feature = "ffprobe"))]
-fn profile5_poster(
-    source: &dyn ItemSource,
-    item: usize,
-    fit: Option<FitBox>,
-    cancel: &AtomicBool,
-) -> Option<Result<blaze_decode::DecodedImage, DecodeError>> {
-    let input = blaze_decode::VideoInput::Path(source.media_path(item)?.to_path_buf());
-    blaze_decode::ff_dovi_header_summary(&input)
-        .filter(|s| s.base_layer_incompatible())
-        .map(|_| blaze_decode::ff_decode_video_poster(&input, fit, cancel))
+/// Only probe video headers on the platforms where a second decoder
+/// would otherwise handle the poster. Keep ordinary HEVC on its native
+/// route. The bundled HEVC decoder can show DV even without Store codecs.
+#[cfg(any(
+    all(windows, feature = "ffprobe"),
+    all(target_os = "macos", feature = "ffvideo")
+))]
+fn dovi_poster(input: &blaze_decode::VideoInput) -> bool {
+    blaze_decode::ff_dovi_header_summary(input).is_some_and(|s| matches!(s.profile, 5 | 7 | 8))
 }
 
 /// The pool's `PosterSelect` entry (task #114): the ONE scored walk for a video
@@ -655,8 +649,6 @@ pub fn select_item(
     let artwork = if let Some(title) = source.feature(item).and_then(|m| m.dvd.as_ref()) {
         let input = blaze_decode::VideoInput::Dvd(title.clone());
         Some(blaze_decode::ff_decode_video_poster(&input, fit, cancel)?)
-    } else if artwork.is_none() {
-        profile5_poster(source, item, fit, cancel).transpose()?
     } else {
         artwork
     };
@@ -690,6 +682,18 @@ pub fn select_item(
             },
         };
         let thumb_fit = crate::thumbs::thumb_fit();
+        #[cfg(feature = "ffprobe")]
+        if dovi_poster(&input) {
+            // An MF timestamp is meaningless to the FFmpeg walk. Always
+            // resolve this route first, including archive and resize jobs.
+            return blaze_decode::ff_dovi_poster_select(
+                &input,
+                fit,
+                thumb_fit,
+                display_class && (replay.is_some() || fit.is_none() || poster_walk_native()),
+                cancel,
+            );
+        }
         // A replay hint (phase 3) is the cheap path: decode-forward straight to
         // the already-chosen frame — one GOP at most, no scoring. A failed
         // replay (edited file, bad index) falls back to a fresh scored walk;
@@ -832,14 +836,18 @@ pub fn decode_item_cancellable(
                     Err(_) => Ok(video_placeholder(container)),
                 };
             }
-            #[cfg(all(windows, feature = "ffprobe"))]
-            match profile5_poster(source, item, fit, cancel) {
-                Some(Ok(img)) => return Ok(img),
-                Some(Err(e)) if e.is_cancelled() => return Err(e),
-                _ => {}
-            }
             #[cfg(any(windows, target_os = "macos"))]
             if let Some(path) = source.media_path(item) {
+                #[cfg(any(
+                    all(windows, feature = "ffprobe"),
+                    all(target_os = "macos", feature = "ffvideo")
+                ))]
+                {
+                    let input = crate::video::file_input(source, item, path);
+                    if dovi_poster(&input) {
+                        return blaze_decode::ff_decode_video_poster(&input, fit, cancel);
+                    }
+                }
                 let native = || blaze_decode::decode_video_poster(path, fit, cancel);
                 #[cfg(all(target_os = "macos", feature = "ffvideo"))]
                 let poster = {
@@ -875,11 +883,18 @@ pub fn decode_item_cancellable(
                     }
                 }
             }
-            // macOS archive entry with a container AVFoundation can't open: the Swift
-            // AVAssetImageGenerator round-trip below would never produce a poster —
-            // FFmpeg posters it in-process from the entry's bytes (task #84 §8).
+            // Also handle archived MP4/MOV directly from the bytes here:
+            // they can contain DV and a Swift RGBA8 poster loses HDR.
+            // Decode ordinary MP4/MOV from the same bytes rather than
+            // inflating the archive twice. Swift remains the fallback.
             #[cfg(all(target_os = "macos", feature = "ffvideo"))]
-            if source.media_path(item).is_none() && !container.macos_native() {
+            if source.media_path(item).is_none()
+                && (!container.macos_native()
+                    || matches!(
+                        container,
+                        crate::video::VideoContainer::Mp4 | crate::video::VideoContainer::Mov
+                    ))
+            {
                 match source.bytes(item) {
                     Ok(data) => {
                         let input = blaze_decode::VideoInput::Bytes {
@@ -936,6 +951,10 @@ pub fn decode_item_cancellable(
                             data: std::sync::Arc::new(data),
                             name: source.name(item).to_string(),
                         };
+                        #[cfg(feature = "ffprobe")]
+                        if dovi_poster(&input) {
+                            return blaze_decode::ff_decode_video_poster(&input, fit, cancel);
+                        }
                         match blaze_decode::decode_video_poster_input(&input, fit, cancel) {
                             Ok(img) => return Ok(img),
                             Err(e) => {
@@ -2043,6 +2062,37 @@ mod tests {
         let source = blaze_source::FsSource::with_feature(vec![], Some(std::sync::Arc::new(movie)));
         let img = decode_item(&source, 0, None, false).unwrap();
         assert!(blaze_decode::video::poster_frame_bright_enough(&img.pixels));
+    }
+
+    #[cfg(any(
+        all(windows, feature = "ffprobe"),
+        all(target_os = "macos", feature = "ffvideo")
+    ))]
+    #[test]
+    fn dovi_poster_recognizes_all_playable_profiles_in_memory() {
+        // This is the synthetic header fixture. Mutate only its configuration
+        // record, not the HEVC video. The real colors are checked by tests/dovi.
+        let sample = include_bytes!("../../blaze-decode/tests/fixtures/video/dovi_p5.mp4");
+        let offset = sample.windows(4).position(|s| s == b"dvcC").unwrap();
+        for (profile, compat) in [(5, 0), (7, 6), (8, 1)] {
+            let mut bytes = sample.to_vec();
+            bytes[offset + 6] = profile << 1;
+            bytes[offset + 8] = compat << 4;
+            let input = blaze_decode::VideoInput::Bytes {
+                data: std::sync::Arc::new(bytes),
+                name: "video.mp4".into(),
+            };
+            assert_eq!(
+                dovi_poster(&input),
+                blaze_decode::ff_dovi_playback_available(),
+                "profile {profile}"
+            );
+        }
+        let plain = blaze_decode::VideoInput::Path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../blaze-decode/tests/fixtures/video/hdr_pq.mp4"),
+        );
+        assert!(!dovi_poster(&plain));
     }
 
     /// Task #79 phase 1: a video item resolves to the placeholder WITHOUT any bytes
