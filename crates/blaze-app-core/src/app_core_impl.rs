@@ -411,6 +411,8 @@ impl AppCore {
             eager_prep_failed: None,
             live_reland: None,
             prepared_live: None,
+            live_facts: Default::default(),
+            live_facts_job: None,
             live_route: crate::animation::LiveRoute::Animation,
             anim_gen: 0,
             anim_hint_shown_for: None,
@@ -1579,6 +1581,7 @@ impl AppCore {
         let live_revert_wake = self.tick_live_revert(now);
         // A Live Photo prepared on dwell fills its first frames (task #216 plan §4.3).
         let live_prepare_wake = self.tick_live_prepare(now);
+        let live_facts_wake = self.tick_live_facts(now);
 
         // 3c. Slideshow auto-advance (task #23): on, not overridden by a held nav key or an open
         // dialog, and readiness-gated like hold-to-blaze (a not-ready slide holds, never skips).
@@ -1970,6 +1973,11 @@ impl AppCore {
         // Drops the finished playback but keeps the decoded motion (`prepared`) so replay is
         // instant. The motion (and its audio) is done → stop the audio (shell owns the player).
         let revert_wake = match self.live_revert_at {
+            // A step or replay during the linger left the end: no revert (task #216 plan §4.1).
+            Some(at) if now >= at && !self.playback.as_ref().is_some_and(|pb| pb.is_finished()) => {
+                self.live_revert_at = None;
+                None
+            }
             Some(at) if now >= at => {
                 self.live_revert_at = None;
                 self.playback = None;
@@ -2062,6 +2070,7 @@ impl AppCore {
             revert_wake,
             live_revert_wake,
             live_prepare_wake,
+            live_facts_wake,
             osd_wake,
             watchdog_wake,
         ]

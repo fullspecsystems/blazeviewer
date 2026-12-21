@@ -532,6 +532,29 @@ impl AppCore {
         } else {
             "…"
         };
+        // A Live Photo playing through the video session (task #216): no decoded frames to
+        // count, so the companion's header facts stand in, before, during and after.
+        if is_live && detail.is_none() {
+            if let Some(facts) = self.live_facts.get(&item) {
+                let at = self
+                    .session_ref()
+                    .filter(|v| v.item == item && v.clip.is_live_photo())
+                    .and_then(|v| v.session.current_pts);
+                let [live, frame, rate, duration] = facts.rows(at, pending);
+                return [
+                    ("Live Photo", live),
+                    ("Frame", frame),
+                    ("Frame Rate", rate),
+                    ("Duration", duration),
+                ]
+                .into_iter()
+                .map(|(label, value)| DetailRow::Pair {
+                    label: label.to_string(),
+                    value,
+                })
+                .collect();
+            }
+        }
         let mut rows = Vec::new();
         // A Live Photo names itself + its frame count (the Codec row shows the still's
         // format); an animation's count lives in the Frame row below.

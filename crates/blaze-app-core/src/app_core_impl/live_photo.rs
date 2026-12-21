@@ -14,6 +14,9 @@ use crate::animation::LiveRoute;
 /// How often a filling prepared session is polled. Short: it fills in tens of ms, and
 /// polling stops once it is ready.
 const PREPARE_POLL: Duration = Duration::from_millis(4);
+
+/// How often a companion header read is checked for (it takes ~1 ms locally).
+const FACTS_POLL: Duration = Duration::from_millis(16);
 use crate::video::VideoSessionState;
 use crate::video_session::SessionClip;
 
@@ -80,6 +83,7 @@ impl AppCore {
                 if !self.live_engagement_ok(item) {
                     return;
                 }
+                self.request_live_facts(item);
                 if self.promote_prepared_live(item) {
                     return;
                 }
@@ -90,6 +94,62 @@ impl AppCore {
                 self.open_session_with(item, SessionClip::LivePhoto { motion }, None, true, false);
             }
         }
+    }
+
+    /// Read `item`'s companion header facts for Details (plan §4.7), off the event loop,
+    /// once per deck. A no-op where there is no FFmpeg to read them with.
+    pub(super) fn request_live_facts(&mut self, item: usize) {
+        #[cfg(feature = "ffprobe")]
+        {
+            if self.live_facts.contains_key(&item)
+                || self
+                    .live_facts_job
+                    .as_ref()
+                    .is_some_and(|(i, _)| *i == item)
+            {
+                return;
+            }
+            let Some(motion) = self.live_motion_path(item) else {
+                return;
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let input = blaze_decode::VideoInput::Path(motion);
+                let facts =
+                    blaze_decode::ff_clip_facts(&input).map(|f| crate::animation::LiveFacts {
+                        duration: f.duration,
+                        fps: f.fps,
+                        frames: f.frames,
+                    });
+                let _ = tx.send(facts);
+            });
+            self.live_facts_job = Some((item, rx));
+        }
+        #[cfg(not(feature = "ffprobe"))]
+        {
+            let _ = item;
+        }
+    }
+
+    /// Pick up a finished header read; returns a short poll deadline while one runs.
+    pub(super) fn tick_live_facts(&mut self, now: Instant) -> Option<Instant> {
+        use std::sync::mpsc::TryRecvError;
+        let (item, result) = {
+            let (item, rx) = self.live_facts_job.as_ref()?;
+            match rx.try_recv() {
+                Ok(facts) => (*item, facts),
+                Err(TryRecvError::Empty) => return Some(now + FACTS_POLL),
+                Err(TryRecvError::Disconnected) => (*item, None),
+            }
+        };
+        self.live_facts_job = None;
+        if let Some(facts) = result {
+            self.live_facts.insert(item, facts);
+            if self.displayed_item == Some(item) {
+                self.refresh_details_after_prep();
+            }
+        }
+        None
     }
 
     /// Open `item`'s motion session ahead of `P` (plan §4.3): its producer fills the first
@@ -653,6 +713,57 @@ mod tests {
             core.prepared_live.is_none(),
             "not prepared again while parked"
         );
+    }
+
+    /// Plan §4.7: Details reads the companion's header facts while the session plays.
+    #[test]
+    fn details_show_the_clip_facts_during_playback() {
+        let (mut core, _io) = live_core(2);
+        core.live_facts.insert(
+            0,
+            crate::animation::LiveFacts {
+                duration: Some(Duration::from_secs(3)),
+                fps: 30.0,
+                frames: Some(90),
+            },
+        );
+        let rows = core.animation_rows(0);
+        let value = |label: &str| {
+            rows.iter().find_map(|r| match r {
+                DetailRow::Pair { label: l, value } if l == label => Some(value.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(value("Live Photo").as_deref(), Some("90 frames"));
+        assert_eq!(value("Frame Rate").as_deref(), Some("30.0 fps"));
+        assert_eq!(value("Duration").as_deref(), Some("3.00 s"));
+        assert!(value("Frame").is_some_and(|f| f.starts_with("about ")));
+    }
+
+    /// Plan §4.6: Copy and Export act on what is on screen: the motion frame from the
+    /// companion clip while the session plays, the still while it is only prepared.
+    #[test]
+    fn capture_follows_what_is_on_screen() {
+        let (mut core, _io) = live_core(2);
+        let _ = core
+            .session_mut()
+            .unwrap()
+            .media
+            .set(crate::video::VideoInput::Path("IMG_0001.MOV".into()));
+        match core.frame_target(0) {
+            crate::frame_capture::FrameSource::Video {
+                input: Some(crate::video::VideoInput::Path(path)),
+                ..
+            } => assert_eq!(path, std::path::PathBuf::from("IMG_0001.MOV")),
+            _ => panic!("expected the motion frame from the companion clip"),
+        }
+        let (mut core, _io) = prepared_core(false);
+        let now = core.now;
+        core.tick_live_prepare(now);
+        assert!(matches!(
+            core.frame_target(0),
+            crate::frame_capture::FrameSource::Still
+        ));
     }
 
     /// Plan §4.3: a session-route Live Photo never decodes its whole clip ahead.

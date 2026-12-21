@@ -32,6 +32,8 @@ impl AppCore {
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
         self.exif_cache.clear();
+        self.live_facts.clear();
+        self.live_facts_job = None;
         self.poster_audio = None;
         self.dovi_warned.clear();
         self.recognized_text.clear();
@@ -176,6 +178,8 @@ impl AppCore {
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
         self.exif_cache.clear();
+        self.live_facts.clear();
+        self.live_facts_job = None;
         self.poster_audio = None;
         self.dovi_warned.clear();
         self.recognized_text.clear();

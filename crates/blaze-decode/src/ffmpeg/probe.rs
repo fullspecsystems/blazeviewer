@@ -146,6 +146,34 @@ pub fn video_facts(ctx: &ff::format::context::Input) -> Result<VideoFacts, Strin
 /// The best **non-attached-picture** video stream: `best()`'s pick when it
 /// qualifies, else the first real video stream (covers the container where the
 /// only thing `best()` likes is the cover art).
+/// A short clip's facts from its container header alone (task #216): what Details shows
+/// for a Live Photo's motion before, during and after it plays. `frames` is the count the
+/// container states (MOV's `stts`), `None` when it states none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipFacts {
+    pub duration: Option<Duration>,
+    pub fps: f64,
+    pub frames: Option<u64>,
+}
+
+/// [`ClipFacts`] for `input`, reading only its container header. Off the event loop.
+pub fn clip_facts(input: &crate::video::VideoInput) -> Option<ClipFacts> {
+    let mut opened = super::io::FfInput::open_header(input, None).ok()?;
+    let ctx = opened.ctx();
+    let facts = video_facts(ctx).ok()?;
+    let frames = ctx
+        .streams()
+        .find(|s| s.index() == facts.index)
+        .map(|s| s.frames())
+        .filter(|&n| n > 0)
+        .and_then(|n| u64::try_from(n).ok());
+    Some(ClipFacts {
+        duration: facts.duration,
+        fps: facts.fps,
+        frames,
+    })
+}
+
 pub(super) fn select_video_stream<'c>(
     ctx: &'c ff::format::context::Input,
 ) -> Option<ff::format::stream::Stream<'c>> {
@@ -317,6 +345,21 @@ mod tests {
     use super::*;
     use crate::video::VideoInput;
     use crate::FitBox;
+
+    /// Task #216: a clip's header alone states its rate, duration and frame count.
+    #[test]
+    fn clip_facts_come_from_the_header() {
+        let input = VideoInput::Path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/video/frame_index.mp4"),
+        );
+        let facts = clip_facts(&input).expect("an MP4 header");
+        assert!(facts.fps > 0.0);
+        assert!(facts.duration.is_some_and(|d| d > Duration::ZERO));
+        assert!(facts.frames.is_some_and(|n| n > 0), "MP4 states its count");
+        let missing = VideoInput::Path("no-such-clip.mov".into());
+        assert_eq!(clip_facts(&missing), None);
+    }
 
     fn open_fixture(name: &str) -> super::super::io::FfInput<'static> {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

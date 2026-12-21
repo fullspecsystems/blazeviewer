@@ -437,7 +437,7 @@ impl AppCore {
 
     /// Redraw an open Details panel once an eager prep settles, so its animation
     /// rows show the result instead of the placeholder.
-    fn refresh_details_after_prep(&mut self) {
+    pub(super) fn refresh_details_after_prep(&mut self) {
         if self.overlay_shown && self.slot_content() == Some(SlotContent::Details) {
             self.show_overlay();
         }
@@ -889,6 +889,7 @@ impl AppCore {
             return match self.last_present.map(|t| t + EAGER_PREP_DELAY) {
                 Some(due) if now < due => Some(due),
                 _ => {
+                    self.request_live_facts(item);
                     self.start_live_prepare(item);
                     None
                 }

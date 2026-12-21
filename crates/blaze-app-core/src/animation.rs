@@ -184,7 +184,12 @@ impl Playback {
     /// `since_shown` is `now − frame_shown_at`, supplied by the caller (kept
     /// `Duration`-based so this is trivially testable, no `Instant` needed).
     pub fn is_due(&self, since_shown: Duration) -> bool {
-        self.is_playing() && self.frame_count() > 1 && since_shown >= self.current_delay()
+        // A complete one-frame sequence with a finite loop still has to finish once, so a
+        // one-frame Live Photo reverts to its still instead of playing forever (task #216).
+        let one_frame_to_finish = self.complete && !self.finished && self.anim.loop_count != 0;
+        self.is_playing()
+            && (self.frame_count() > 1 || one_frame_to_finish)
+            && since_shown >= self.current_delay()
     }
 
     /// Advance to the next frame for playback, honoring the loop count. A pass
@@ -304,6 +309,50 @@ impl LiveRoute {
     }
 }
 
+/// A Live Photo motion clip's facts from its container header (task #216): what Details
+/// shows when the motion plays through the video session instead of decoded frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveFacts {
+    pub duration: Option<Duration>,
+    pub fps: f64,
+    /// The frame count the container states, when it states one.
+    pub frames: Option<u64>,
+}
+
+impl LiveFacts {
+    /// The Details values `(Live Photo, Frame, Frame Rate, Duration)`. `at` is the presented
+    /// frame's timestamp while the motion plays. The frame number is an estimate from the
+    /// average rate (exact ordinals need an index a variable-rate clip doesn't carry), so it
+    /// says "about"; without a stated count the total is estimated the same way.
+    pub fn rows(&self, at: Option<Duration>, pending: &str) -> [String; 4] {
+        let secs = self.duration.map(|d| d.as_secs_f64());
+        let count = self.frames.or_else(|| {
+            secs.filter(|_| self.fps > 0.0)
+                .map(|s| (s * self.fps).round() as u64)
+        });
+        let live = match (self.frames, count) {
+            (Some(n), _) => format!("{n} frames"),
+            (None, Some(n)) => format!("about {n} frames"),
+            (None, None) => pending.to_string(),
+        };
+        let frame = match (at, count) {
+            (Some(t), Some(n)) if self.fps > 0.0 && n > 0 => {
+                let i = ((t.as_secs_f64() * self.fps).floor() as u64 + 1).min(n);
+                format!("about {i} / {n}")
+            }
+            (None, Some(n)) => format!("1 / {n}"),
+            _ => pending.to_string(),
+        };
+        let rate = if self.fps > 0.0 {
+            format!("{:.1} fps", self.fps)
+        } else {
+            pending.to_string()
+        };
+        let duration = secs.map_or(pending.to_string(), |s| format!("{s:.2} s"));
+        [live, frame, rate, duration]
+    }
+}
+
 /// A whole animation decoded ahead of the user (eager prep) and held ready for instant
 /// playback. RAM-only; dropped on navigate.
 pub struct Prepared {
@@ -392,6 +441,54 @@ impl AnimStream {
 #[cfg(test)]
 mod tests {
     use super::LiveRoute;
+
+    /// A one-frame finite sequence finishes after its one frame instead of playing (and
+    /// never reverting) forever; a one-frame infinite loop never asks to be ticked.
+    #[test]
+    fn a_one_frame_sequence_finishes() {
+        let mut pb = Playback::new(anim(1, 50, 1), true);
+        assert!(!pb.is_due(Duration::from_millis(10)));
+        assert!(pb.is_due(Duration::from_millis(50)));
+        pb.advance();
+        assert!(pb.is_finished());
+        assert!(!pb.is_due(Duration::from_millis(500)));
+        let forever = Playback::new(anim(1, 50, 0), true);
+        assert!(!forever.is_due(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn live_facts_fill_the_details_rows() {
+        use super::LiveFacts;
+        use std::time::Duration;
+        let f = LiveFacts {
+            duration: Some(Duration::from_millis(3000)),
+            fps: 30.0,
+            frames: Some(90),
+        };
+        assert_eq!(
+            f.rows(None, "…"),
+            ["90 frames", "1 / 90", "30.0 fps", "3.00 s"].map(String::from)
+        );
+        assert_eq!(
+            f.rows(Some(Duration::from_millis(1000)), "…")[1],
+            "about 31 / 90"
+        );
+        assert_eq!(
+            f.rows(Some(Duration::from_secs(9)), "…")[1],
+            "about 90 / 90"
+        );
+        let unstated = LiveFacts { frames: None, ..f };
+        assert_eq!(unstated.rows(None, "…")[0], "about 90 frames");
+        let empty = LiveFacts {
+            duration: None,
+            fps: 0.0,
+            frames: None,
+        };
+        assert_eq!(
+            empty.rows(None, "…"),
+            ["…", "…", "…", "…"].map(String::from)
+        );
+    }
 
     #[test]
     fn blaze_live_photo_picks_the_route() {

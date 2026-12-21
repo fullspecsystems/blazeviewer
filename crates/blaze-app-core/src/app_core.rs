@@ -1072,6 +1072,14 @@ pub struct AppCore {
     /// A Live Photo motion session prepared on dwell for an instant `P` (task #216),
     /// RAM-only like any session; dropped on navigation and before file operations.
     pub prepared_live: Option<crate::video_session::PreparedLive>,
+    /// Live Photo motion clips' header facts for Details (task #216), keyed by item; RAM-only,
+    /// cleared with the deck.
+    pub live_facts: HashMap<usize, crate::animation::LiveFacts>,
+    /// The header read in flight for `live_facts`, off the event loop.
+    pub live_facts_job: Option<(
+        usize,
+        std::sync::mpsc::Receiver<Option<crate::animation::LiveFacts>>,
+    )>,
     /// Animation generation; bumped on navigate so a late decode for a past item is discarded.
     pub anim_gen: u64,
     /// The item the `▶ P` play hint was last shown for, so it isn't re-shown while parked.

@@ -1668,6 +1668,13 @@ impl AppCore {
         if let Some(frame) = update.present {
             self.present_video_frame(&frame);
             // The frame (and its CPU pixels) drops here — released after upload.
+            // A Live Photo's open Details panel follows the frame, as an animation's does.
+            if self.live_session_shown()
+                && self.overlay_shown
+                && self.slot_content() == Some(SlotContent::Details)
+            {
+                self.show_overlay();
+            }
             self.draw();
             #[cfg(debug_assertions)]
             if super::movie_lab() {
