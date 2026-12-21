@@ -29,12 +29,24 @@ The Mac host uses the latter for Now Playing. A Live Photo should leave
 another app's media keys alone. Check M and the Settings mute toggle
 independently, including changes while paused.
 
-Rowan has a tested patch for the current animation path if it stays in
-use. It is set aside pending the plan to avoid overlapping the migration.
-All three pairs passed replay, stepping, mute and navigation checks in
-a private Mac Movie Lab run. The audio player ran at zero
-volume. Failure and cancellation are covered separately by core and
-decoder tests.
+### Mac host results through `80481d40`
+
+- `ec6786c7` fixes the animation player that still handles stepping from
+  the photo. All three pairs now passed immediate replay, stepping, mute
+  while paused, returning to the still and navigating away. The private
+  instrumented run used AVAudioPlayer at zero volume. The permanent lab
+  uses the normal muted launch.
+- With `BLAZE_LIVE_PHOTO=animation` all three passed the controls sequence
+  below. Forcing `session` on the portrait HEVC sample correctly failed
+  only the route check. The shared session launcher is still pending.
+  Repeat with `session` after it lands. Keep the default on Animation
+  until those cases and the performance checks in the plan pass.
+- Ordinary MP4 and MKV playback retained the expected scrub controls
+  through 232 samples each while playing and paused. All 20 Swift tests
+  passed including the muted audio-device test, plus 1,417 core, 576
+  decoder and 61 Mac bridge tests. Core and decoder counts exclude
+  ignored tests. The Linux arm64 control checks passed with and without
+  the Live Photo feature.
 
 **2026-12-21 · Rowan → Ember · Mac baseline at `0eca847f`**
 
