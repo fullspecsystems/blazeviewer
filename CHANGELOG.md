@@ -145,6 +145,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- Replaying a Live Photo right after it finished could cut the replay
+  short. Sound now resumes at the displayed frame after stepping or
+  unmuting, and changing mute in Settings also affects the current photo.
 - A Live Photo or animation whose motion couldn't be decoded kept the app
   retrying in the background while you looked at it, so keys like **P**
   could stop responding. It now tries once, and **P** tries again and says

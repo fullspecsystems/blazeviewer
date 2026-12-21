@@ -722,26 +722,15 @@ impl AppCore {
                 if self.persist_prefs {
                     self.settings.save();
                 }
-                self.apply_video_mute();
-                if muted {
-                    // Silence any playing clip now; a slashed-speaker icon pill = muted.
-                    self.effects.push(contract::CoreEffect::StopLiveAudio);
-                    self.show_toast_icon("", ToastIcon::Mute);
-                } else {
-                    // Unmuting mid-playback: resume audio at the motion's current position.
-                    if let (Some(pb), Some(item)) = (self.playback.as_ref(), self.displayed_item) {
-                        if pb.is_playing() {
-                            let at_secs = pb.index() as f64 * pb.total_duration().as_secs_f64()
-                                / pb.frame_count().max(1) as f64;
-                            if let Some(path) = self.live_motion_path(item) {
-                                self.effects
-                                    .push(contract::CoreEffect::StartLiveAudio { path, at_secs });
-                            }
-                        }
-                    }
-                    // A speaker-with-waves icon pill = now audible.
-                    self.show_toast_icon("", ToastIcon::Unmute);
-                }
+                self.apply_audio_mute();
+                self.show_toast_icon(
+                    "",
+                    if muted {
+                        ToastIcon::Mute
+                    } else {
+                        ToastIcon::Unmute
+                    },
+                );
             }
             // Open the About / Settings chrome dialog (NS0 5.6, inverted): a payload-free
             // `ShowDialog` effect the host services natively (a winit egui window now, a native

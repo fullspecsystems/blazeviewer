@@ -23,6 +23,8 @@ pub struct Playback {
     index: usize,
     /// Advancing on each `is_due` tick (false = paused).
     playing: bool,
+    /// An ordinary pause keeps the host's audio player. Stepping or muting drops it.
+    pub(crate) live_audio_paused: bool,
     /// Completed full passes, for honoring a finite loop count.
     loops_done: u32,
     /// A finite loop count was reached: parked on the last frame, no more advancing
@@ -45,6 +47,7 @@ impl Playback {
             anim,
             index: 0,
             playing,
+            live_audio_paused: false,
             loops_done: 0,
             finished: false,
             complete: true,
@@ -61,6 +64,7 @@ impl Playback {
             anim,
             index: 0,
             playing,
+            live_audio_paused: false,
             loops_done: 0,
             finished: false,
             complete: false,
@@ -228,6 +232,7 @@ impl Playback {
     /// end keeps working). Returns the new frame index.
     pub fn step(&mut self, delta: i32) -> usize {
         self.playing = false;
+        self.live_audio_paused = false;
         self.finished = false;
         self.loops_done = 0;
         let n = self.frame_count() as i64;

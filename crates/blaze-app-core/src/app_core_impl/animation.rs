@@ -61,25 +61,26 @@ impl AppCore {
     /// starts or stops the turntable. On a still, `P` does nothing.
     pub fn toggle_play_pause(&mut self) {
         self.disc_fallback = None;
-        if self.playback.is_some() {
-            // Was it parked at the end of a finite loop? Then toggling *restarts* from
-            // frame 0 (so the audio must restart too, not resume mid-track).
-            let was_finished = self.playback.as_ref().unwrap().is_finished();
-            let playing = self.playback.as_mut().unwrap().toggle_play();
-            if playing {
-                // (Re)started — present the current frame (frame 0 when replaying a
-                // finished loop, so the stale last frame doesn't linger) + anchor timing.
+        let muted = self.effective_mute();
+        if let Some(pb) = self.playback.as_mut() {
+            let live = pb.kind() == blaze_decode::AnimationKind::LivePhoto;
+            if pb.toggle_play() {
+                let resume = std::mem::take(&mut pb.live_audio_paused);
                 self.present_anim_frame();
-                if was_finished {
-                    if let Some(item) = self.displayed_item {
-                        self.start_live_audio(item); // replay from the top
-                    }
-                } else {
+                if resume {
                     self.effects.push(contract::CoreEffect::ResumeLiveAudio);
+                } else if live {
+                    // Replay, a stepped frame or unmute after a pause needs a fresh player.
+                    if let Some(item) = self.displayed_item {
+                        self.start_live_audio(item);
+                    }
                 }
             } else {
-                self.draw(); // paused — just redraw the held frame
-                self.effects.push(contract::CoreEffect::PauseLiveAudio);
+                if live && !muted {
+                    pb.live_audio_paused = true;
+                    self.effects.push(contract::CoreEffect::PauseLiveAudio);
+                }
+                self.draw();
             }
             return;
         }
@@ -475,23 +476,20 @@ impl AppCore {
         self.effects.push(contract::CoreEffect::StopLiveAudio); // dropping the player stops it
     }
 
-    /// Start the Live Photo's audio from the top (its `.mov` track), if `item` is a Live
-    /// Photo with audio and audio isn't muted — the "cheap path" (task #38). A no-op for
-    /// an animation (no audio track), a silent clip, or when muted. Called when the motion
-    /// starts playing from frame 0.
+    /// Start at the displayed frame. Variable frame delays make index / fps inaccurate.
     pub fn start_live_audio(&mut self, item: usize) {
-        if self.effective_mute() {
-            self.effects.push(contract::CoreEffect::StopLiveAudio);
-            return;
+        if !self.effective_mute() {
+            if let Some(path) = self.live_motion_path(item) {
+                let at_secs = self
+                    .playback
+                    .as_ref()
+                    .map_or(0.0, |pb| pb.elapsed().as_secs_f64());
+                self.effects
+                    .push(contract::CoreEffect::StartLiveAudio { path, at_secs });
+                return;
+            }
         }
-        // The core decides the motion path; the shell owns the ObjC player (drained effect).
-        // No companion motion → clear any existing audio (mirrors the old `and_then` → None).
-        match self.live_motion_path(item) {
-            Some(path) => self
-                .effects
-                .push(contract::CoreEffect::StartLiveAudio { path, at_secs: 0.0 }),
-            None => self.effects.push(contract::CoreEffect::StopLiveAudio),
-        }
+        self.effects.push(contract::CoreEffect::StopLiveAudio);
     }
 
     /// Install a decoded animation as active playback and show its first (or stepped)
@@ -517,6 +515,10 @@ impl AppCore {
             let Some(pb) = self.playback.as_ref() else {
                 return;
             };
+            // Replay and stepping supersede any pending return to the still.
+            if !pb.is_finished() {
+                self.live_revert_at = None;
+            }
             let color = render_color(&pb.color());
             let frame = pb.current_frame();
             if let Some(a) = self.renderer.as_mut() {
@@ -1145,6 +1147,148 @@ mod tests {
         core.poll_anim_stream();
         assert!(core.anim_stream.is_none());
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    // A variable-rate clip. Use the pairing cache so these transport tests
+    // don't depend on the platform demuxer, filesystem or the user's audio.
+    fn live_controls() -> AppCore {
+        let mut core = test_core();
+        core.native_toast = true;
+        core.launch.mute = Some(false);
+        core.live_motion_cache.insert(0, Some("photo.mov".into()));
+        let (tx, _) = inject_stream(&mut core, 0, AnimWant::Play);
+        tx.send(stream_header()).unwrap();
+        for ms in [80, 20, 40, 60] {
+            let StreamMsg::Frame(mut f) = stream_frame() else {
+                unreachable!()
+            };
+            f.delay = Duration::from_millis(ms);
+            tx.send(StreamMsg::Frame(f)).unwrap();
+        }
+        tx.send(StreamMsg::Done {
+            loop_count: 1,
+            truncated: false,
+        })
+        .unwrap();
+        core.poll_anim_stream();
+        core.effects.clear();
+        core
+    }
+
+    #[test]
+    fn live_controls_still_return_to_the_photo_after_an_uninterrupted_finish() {
+        let mut core = live_controls();
+        for _ in 0..3 {
+            core.now += Duration::from_millis(100);
+            core.tick_playback(core.now);
+        }
+        core.now = core.live_revert_at.unwrap();
+        core.tick();
+        assert!(core.playback.is_none());
+        assert!(core.live_revert_at.is_none());
+    }
+
+    #[cfg(any(target_os = "macos", windows, all(unix, feature = "livephoto")))]
+    fn audio_start(core: &AppCore) -> Option<f64> {
+        core.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::StartLiveAudio { at_secs, .. } => Some(*at_secs),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn live_controls_cancel_the_previous_return_to_still_on_replay_or_step() {
+        for replay in [true, false] {
+            let mut core = live_controls();
+            for _ in 0..3 {
+                core.now += Duration::from_millis(100);
+                core.tick_playback(core.now);
+            }
+            let deadline = core.live_revert_at.expect("finished, still due");
+            if replay {
+                core.toggle_play_pause();
+            } else {
+                core.frame_step(-1);
+            }
+            core.now = deadline;
+            core.tick();
+            let pb = core
+                .playback
+                .as_ref()
+                .expect("stale timer replaced new motion");
+            assert_eq!(pb.is_playing(), replay);
+            if !replay {
+                assert_eq!(pb.index(), 2);
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", windows, all(unix, feature = "livephoto")))]
+    #[test]
+    fn live_controls_restart_stopped_audio_at_the_displayed_frame() {
+        let mut core = live_controls();
+        core.frame_step(1);
+        core.effects.clear();
+        core.toggle_play_pause();
+        assert_eq!(audio_start(&core), Some(0.08));
+        core.effects.clear();
+        core.toggle_play_pause();
+        core.toggle_play_pause();
+        assert!(core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::ResumeLiveAudio)));
+        assert!(!core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::StartLiveAudio { .. })));
+    }
+
+    #[cfg(any(target_os = "macos", windows, all(unix, feature = "livephoto")))]
+    #[test]
+    fn live_controls_mute_in_settings_silences_a_paused_player_too() {
+        let mut core = live_controls();
+        core.settings.mute_live_audio = false;
+        core.toggle_play_pause();
+        core.effects.clear();
+        let mut prefs = core.settings.clone();
+        prefs.mute_live_audio = true;
+        core.apply_settings(prefs);
+        assert!(core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::StopLiveAudio)));
+        core.effects.clear();
+        core.toggle_play_pause();
+        assert!(!core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::ResumeLiveAudio)));
+        assert_eq!(audio_start(&core), None);
+    }
+
+    #[cfg(any(target_os = "macos", windows, all(unix, feature = "livephoto")))]
+    #[test]
+    fn live_controls_unmute_uses_elapsed_frame_delays_and_honors_pause() {
+        for paused in [true, false] {
+            let mut core = live_controls();
+            core.now += Duration::from_millis(80);
+            core.tick_playback(core.now);
+            if paused {
+                core.toggle_play_pause();
+            }
+            core.dispatch_action(Action::MuteLiveAudio);
+            core.effects.clear();
+            core.dispatch_action(Action::MuteLiveAudio);
+            if paused {
+                assert!(!core
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, contract::CoreEffect::StartLiveAudio { .. })));
+                core.toggle_play_pause();
+            }
+            assert_eq!(audio_start(&core), Some(0.08), "paused={paused}");
+        }
     }
 
     /// A failed eager prep is remembered, so the idle loop doesn't start another

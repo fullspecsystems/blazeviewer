@@ -100,7 +100,7 @@ impl AppCore {
         }
         if old.mute_live_audio != self.settings.mute_live_audio {
             self.launch.mute = None;
-            self.apply_video_mute();
+            self.apply_audio_mute();
         }
 
         // Subtitle appearance → the live engine (task #90.4). The rasterizer caches on
@@ -180,6 +180,26 @@ impl AppCore {
     /// scripted `--theme dark` holds without ever touching (or persisting) the saved value.
     pub fn effective_appearance(&self) -> settings::AppearanceMode {
         self.launch.theme.unwrap_or(self.settings.appearance_mode)
+    }
+
+    /// Both the keyboard shortcut and Settings must affect the current player.
+    pub(super) fn apply_audio_mute(&mut self) {
+        self.apply_video_mute();
+        let muted = self.effective_mute();
+        let Some(pb) = self.playback.as_mut() else {
+            return;
+        };
+        if pb.kind() != blaze_decode::AnimationKind::LivePhoto {
+            return;
+        }
+        if muted {
+            pb.live_audio_paused = false;
+            self.effects.push(contract::CoreEffect::StopLiveAudio);
+        } else if pb.is_playing() {
+            if let Some(item) = self.displayed_item {
+                self.start_live_audio(item);
+            }
+        }
     }
 
     /// Whether Live Photo audio is muted right now: a `--mute` launch override wins for this
