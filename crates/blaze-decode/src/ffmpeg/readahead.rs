@@ -34,8 +34,14 @@ const FILL_CHUNK: usize = 1024 * 1024;
 /// Transport stream timestamp searches make short reads at distant offsets.
 /// Two AVIO buffers usually cover a probe without starting a second read.
 const PROBE_CHUNK: usize = 64 * 1024;
-/// Wait slice for both condvars — the no-deadlock belt.
+/// Wait slice for the consumer's condvar — the no-deadlock belt.
 const WAIT_SLICE: Duration = Duration::from_millis(25);
+/// Wait slice for the filler when it has nothing to do: the file is read to its end, the ring
+/// is full with nothing to reclaim, it is holding off for a probe, or it is waiting for a
+/// reposition after an error. Every change that gives it work (a consumer read, a seek, the
+/// end of a probe, shutdown) notifies `space_ready` under the lock, so this is only the belt;
+/// at 25 ms a paused or fully read clip woke ~45 times a second per ring (task #216).
+const IDLE_SLICE: Duration = Duration::from_secs(1);
 
 /// Positioned reads over the underlying file — the seam the tests fake.
 pub trait ByteSource: Send + 'static {
@@ -345,7 +351,7 @@ fn plan_fill(sh: &Shared) -> FillPlan {
         // reposition (which clears `err`) and tries again. Transient network
         // errors thus retry on the next seek instead of killing playback.
         if st.err.is_some() {
-            let (guard, _t) = sh.space_ready.wait_timeout(st, WAIT_SLICE).expect("lock");
+            let (guard, _t) = sh.space_ready.wait_timeout(st, IDLE_SLICE).expect("lock");
             st = guard;
             continue;
         }
@@ -355,12 +361,12 @@ fn plan_fill(sh: &Shared) -> FillPlan {
                 st.eof = true;
                 sh.data_ready.notify_all();
             }
-            let (guard, _t) = sh.space_ready.wait_timeout(st, WAIT_SLICE).expect("lock");
+            let (guard, _t) = sh.space_ready.wait_timeout(st, IDLE_SLICE).expect("lock");
             st = guard;
             continue;
         }
         if st.probing && st.pos < fill_at {
-            let (guard, _) = sh.space_ready.wait_timeout(st, WAIT_SLICE).expect("lock");
+            let (guard, _) = sh.space_ready.wait_timeout(st, IDLE_SLICE).expect("lock");
             st = guard;
             continue;
         }
@@ -370,7 +376,7 @@ fn plan_fill(sh: &Shared) -> FillPlan {
             let reclaim_to = st.pos.saturating_sub(sh.keep_behind as u64);
             let reclaimable = reclaim_to.saturating_sub(st.win_off) as usize;
             if reclaimable == 0 {
-                let (guard, _t) = sh.space_ready.wait_timeout(st, WAIT_SLICE).expect("lock");
+                let (guard, _t) = sh.space_ready.wait_timeout(st, IDLE_SLICE).expect("lock");
                 st = guard;
                 continue;
             }

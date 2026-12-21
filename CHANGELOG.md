@@ -145,6 +145,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
   so while you browse and explains which extension to get. Its card
   and the Play dialog offer **Open Microsoft Store**, which goes straight to the Store page.
   Before, it showed an error card and a brief technical message.
+- A paused video now uses less power. Before, it woke the computer many times a
+  second while it waited, which costs battery on a laptop.
 
 ### Fixed
 

@@ -5407,14 +5407,17 @@ impl ApplicationHandler for App {
         // position/state into the core — the master clock while audio plays.
         // Cadence is adaptive (phase 7): FAST while the player is still opening,
         // because preroll waits on "audio ready" and a 250 ms grid would quantize
-        // P → first-frame; ~4 Hz once it's up (plenty for the clock).
+        // P → first-frame; ~4 Hz once it's up (plenty for the clock). "Fast" is 4 ms:
+        // at 30 ms a Live Photo played with sound right after landing waited ~18 ms
+        // longer for its first frame (task #216; p50 65 → 47 ms). It only applies
+        // on the loop's own wakes while a player opens, so it adds none.
         if let Some(va) = &self.video_audio {
             // Fast while opening (preroll waits on "audio ready") and while a track
             // switch is in flight (its confirmation — tick + toast — rides this poll).
             let cadence = if self.video_audio_ready && self.pending_audio_switch.is_none() {
                 Duration::from_millis(250)
             } else {
-                Duration::from_millis(30)
+                Duration::from_millis(4)
             };
             if self.video_audio_sampled_at.elapsed() >= cadence {
                 self.video_audio_sampled_at = Instant::now();

@@ -698,10 +698,12 @@ fn run_engine(
         // 5. Command + render loop.
         let mut playing = false;
         let mut pending_open: Option<PendingOpen> = None;
+        // A command the stopped wait below already received; it is handled first.
+        let mut received: Option<Cmd> = None;
         loop {
             // Drain commands (a disconnect = teardown).
             loop {
-                match cmd_rx.try_recv() {
+                match received.take().map_or_else(|| cmd_rx.try_recv(), Ok) {
                     // 🪤 "Audio takes a couple seconds to come back on play (or after a
                     // seek)" is almost always the OUTPUT DEVICE, not this engine —
                     // check that FIRST before instrumenting here. A Bluetooth A2DP link
@@ -854,9 +856,23 @@ fn run_engine(
                 }
             }
 
-            // Wait for buffer space (event) or a ~20 ms tick to re-poll commands
-            // (when stopped the event never fires).
-            let _ = WaitForSingleObject(sink.event, 20);
+            // Playing: wait for buffer space (the event) or a ~20 ms tick to re-poll
+            // commands and a switch in flight. Stopped, the event never fires and there
+            // is nothing to render, so sleep on the command channel itself: a paused
+            // player costs no wakeups (a prepared Live Photo holds one paused, task
+            // #216), and `Resume` starts the device the moment it arrives.
+            if playing || pending_open.is_some() {
+                let _ = WaitForSingleObject(sink.event, 20);
+            } else {
+                match cmd_rx.recv() {
+                    Ok(cmd) => received = Some(cmd),
+                    Err(_) => {
+                        sink.close();
+                        return Ok(());
+                    }
+                }
+                continue;
+            }
 
             // Top up the buffer whenever there is space (no-op while stopped/full).
             engine.fill(&sink, gain)?;

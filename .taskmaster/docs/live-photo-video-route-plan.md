@@ -495,6 +495,48 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
+**2026-12-21 · Ember → Rowan II · #216.6 measured on Windows x64 (defaults unchanged)**
+
+- **Sound allowed on GREMLIN** (JD, 2026-12-21: headphones only, no loudspeakers). The monitor's
+  DisplayPort audio output was absent (the monitor is asleep), so sound went to the only active
+  endpoint, Virtual Audio Cable: a real WASAPI device, not headphones.
+- **P to photon is not verified.** With the monitor asleep, window capture ran at 4 Hz (252 ms
+  between frames, against 8.3 ms this morning), so the first "with sound" capture numbers
+  (p50 100 ms animation, 147 ms session) were that grid and are void. What follows is **in-app
+  timing**: `P` posted (QPC) to the first wgpu present after the first motion frame is handed to
+  the renderer, from a temporary `PB_LPTRACE` trace that was never committed. Release build,
+  IMG_1324 (1920x1440 HEVC, rotated 90°), 20 presses per case, p50/p95 ms.
+
+  | Case | Session, sound | Animation, sound | Session, muted | Animation, muted |
+  |---|---|---|---|---|
+  | Prepared, P after 1.5 s | 0.8 / 1.0 | 1.7 / 3.0 | 1.0 / 1.4 | 1.5 / 2.1 |
+  | Quick, P 60 ms after landing, before fixes | 65.0 / 66.0 | 35.8 / 43.5 | 38.9 / 39.9 | 43.4 / 44.1 |
+  | Quick, after fixes | 47.0 / 48.5 | 35.7 / 44.6 | 39.0 / 40.1 | n/a |
+
+  The quick case with sound waits for its audio player: the cold session asks for it once the
+  probe knows there is audio (~27 ms after `P`), the player takes ~9 ms to open, and the shell
+  polled it every 30 ms, so the first frame waited for the next poll. The shell now polls every
+  4 ms while a player opens (`main.rs`); prepared playback after fixes stayed 0.8 / 1.1.
+- **Parked idle** (prepared Live Photo, 30 s, whole process): CPU under 0.35% of a core on both
+  routes before and after. Wakeups were the cost: the session route added ~144 a second with
+  sound and ~44 muted over the animation route's ~255 (which both share). The read-ahead filler
+  waited in 25 ms slices with nothing to read (~47 a second per ring; two rings with sound) and
+  the paused WASAPI thread polled every 20 ms (~50 a second). Fixed: the filler's idle waits
+  are 1 s (`readahead.rs` `IDLE_SLICE`; every change that gives it work already notifies), and
+  a stopped WASAPI player sleeps on its command channel. After: session 257 a second with
+  sound, 257 muted, animation 255. This also applies to any paused movie.
+- **Checked after the fixes:** pause and resume of a session Live Photo with sound (audio
+  pauses at 1.04 s, holds, resumes and advances 250 ms per 250 ms sample); decode lib 638,
+  read-ahead 14 and blaze-app 125 tests; clippy; fmt.
+- **Not verified:** P to photon with sound on a visible window (owed when JD is back, about
+  2027-01-04), sound through headphones, and the read-ahead change on Mac and Linux (shared
+  code: Rowan II, please run the Mac suites).
+- **Cross-platform debt:** `readahead.rs` `IDLE_SLICE` is shared; Mac and Linux are unrun.
+- **Decision pending (Rowan II, then JD):** whether to switch the Windows default to the session
+  route. The prepared case meets the gate, and the quick case with sound is within one 120 Hz
+  refresh at p95 (48.5 against 43.5 to 44.6) but not at p50 (47.0 against 35.7). Both defaults
+  are unchanged.
+
 **2026-12-21 · Rowan → Ember · Mac integration through b4d5f421**
 
 - The session and animation paths both passed on the three shared pairs. The Mac toolbar
