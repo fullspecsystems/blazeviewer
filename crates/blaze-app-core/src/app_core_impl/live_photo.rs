@@ -760,31 +760,41 @@ mod tests {
         assert!(stopped, "the producer is told to stop");
     }
 
-    /// Unmuted while a muted Live Photo plays: its audio player opens at the current
-    /// position, instead of staying silent until the next play.
+    /// Unmuting while a muted Live Photo plays doesn't open sound mid-play (it would start
+    /// behind the picture); the next `P` after the end opens a fresh session that has it.
     #[test]
-    fn unmuting_a_silent_live_photo_opens_its_sound() {
-        let (mut core, _io) = live_core(2);
+    fn unmuted_the_next_play_has_sound() {
+        let (mut core, io) = live_core(2);
         {
             let v = core.session_mut().unwrap();
             v.session.force_has_audio_for_test(true);
             v.session.play_silent();
-            let _ = v
-                .media
-                .set(crate::video::VideoInput::Path("IMG_0001.MOV".into()));
         }
         core.launch.mute = Some(false);
         core.effects.clear();
         core.apply_video_mute();
-        assert!(!core.session_ref().unwrap().session.is_silent());
-        assert!(core.effects.iter().any(|e| matches!(
-            e,
-            contract::CoreEffect::StartVideoAudio { muted: false, .. }
-        )));
-        assert!(core
-            .effects
-            .iter()
-            .any(|e| matches!(e, contract::CoreEffect::SeekVideoAudio { .. })));
+        assert!(
+            !core
+                .effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::StartVideoAudio { .. })),
+            "no audio player opens mid-play"
+        );
+        io.events
+            .send(VideoProducerEvent::EndOfStream {
+                session_id: SID,
+                seek_generation: SeekGeneration::FIRST,
+            })
+            .unwrap();
+        for _ in 0..20 {
+            core.now += Duration::from_millis(40);
+            core.poll_video();
+        }
+        assert_eq!(state(&core), Some(VideoSessionState::Ended));
+        core.live_photo_play_pause(0);
+        let v = core.session_ref().expect("a session plays again");
+        assert_ne!(v.session.id, SID, "a fresh session, not a silent replay");
+        assert!(!v.session.is_silent());
     }
 
     /// A preparation that fails is dropped silently and not prepared again while parked.
@@ -882,7 +892,8 @@ mod tests {
         ));
     }
 
-    /// Plan §4.3: a session-route Live Photo never decodes its whole clip ahead.
+    /// Plan §4.3: a session-route Live Photo never decodes its whole clip ahead; after the
+    /// dwell it prepares a session instead and keeps polling it until its head is queued.
     #[test]
     fn a_session_route_live_photo_skips_the_eager_prep() {
         let mut core = test_core();
@@ -893,8 +904,14 @@ mod tests {
         core.target_item = Some(0);
         core.presented_epoch = Some(core.epoch);
         core.last_present = Some(core.now);
-        let later = core.now + Duration::from_secs(2);
-        assert!(core.maybe_prepare_animation(later).is_none());
+        core.now += Duration::from_secs(2);
+        let now = core.now;
+        let wake = core.maybe_prepare_animation(now);
         assert!(core.anim_stream.is_none() && core.anim_decode.is_none());
+        assert!(
+            core.prepared_live.is_some(),
+            "a session is prepared instead"
+        );
+        assert!(wake.is_some(), "and polled until its head is queued");
     }
 }

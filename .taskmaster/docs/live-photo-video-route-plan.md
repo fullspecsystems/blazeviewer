@@ -464,6 +464,31 @@ writes each into §4.1/§4.4/§4.6 as a rule with a test: stash-covered stills (
 (I5), failure teardown (I6), Export preview during transitions (I7), the slideshow wake (I8),
 preview-first wording (M9), opening steps (M10).
 
+**Round 5 (same reviewer, implementation: dd6f6ba7, a4a8ecb4, 22d69adc).** 1 blocker, 9
+important, 3 minor, all fixed in dc1f5946: the Linux `ffprobe`-only build (header facts gated
+like `open_header`), an abandoned re-land blocking playback, a new preparation not polled until
+another wake (and no give-up), a resize stranding an installed streaming animation (default
+route too; CHANGELOG), still presents over scrub frames and rotation edits over a session,
+unmute mid-play (a separate `silent` flag; late-join audio), slideshow through the linger,
+stale preparations after scrub or geometry/content changes, same-index navigation during a
+replacement session, a stash-covered still keeping the loop awake, software decode beyond HEVC
+≤ 1920×1440, cursor hiding, and tests that didn't test their claims (rewritten). A scoped round
+6 confirms the fixes.
+
+**Round 6 (scoped confirmation of dc1f5946).** Resolved: 1, 2, 3, 4, 9, 10, 11, 12. Partly, and
+handled in the next commit: unmute mid-play (the late-join could start audio behind the picture
+and pull the clock back, so it is removed: a Live Photo started muted stays silent for that play
+and the next `P` opens a fresh session with sound), a stale preparation surviving an instant
+Fit/Original switch (dropped on any scale-mode change), the slideshow interrupting scrub-mode
+playback (it now waits for a playing Live Photo and its linger on both routes), and a test whose
+clock skipped the preparation give-up. Left as follow-ups (pre-existing behaviour, not this
+route's): a paused **scrub** frame can still be replaced by the geometry-change present path
+(`refresh_after_geometry_change` defers only for sessions), and muting a **paused** audio player
+can let ~200 ms of the old gain play on resume (the WASAPI engine fills ahead at the old gain,
+`wasapi_audio.rs:693`). **Verdict: keep the session route opt-in** until `P` with sound is
+measured against the same gate and parked idle cost is checked (the prepared session's FFmpeg
+read-ahead worker and paused WASAPI poll wake every 20–25 ms).
+
 **Decision (Ember, 2026-12-21):** the plan is solid enough to build. Rounds 2–4 converged from
 design flaws to implementation conditions; the remaining risk is in code, so the next Codex
 review is of the Phase 1 diff, with the tests, not another plan round.
@@ -500,8 +525,24 @@ review is of the Phase 1 diff, with the tests, not another plan round.
   navigation drops the preparation. 13 unit tests.
 - **Not verified:** `P` with sound (standing rule: playback stays muted on this box), so the
   prepared audio path is unit-tested only.
-- **Not done yet:** §4.6 capture, §4.7 companion facts for Details, the three animation-route
-  fixes in §4.1, the Phase 1 diff review, and flipping the Windows default.
+- **§4.6, §4.7 landed in 22d69adc:** capture follows what is on screen (tests), Details reads
+  the companion's header facts (`ff_clip_facts`: duration, average rate, stated frame count;
+  the Frame row during playback is labelled "about"). The animation route's linger revert checks
+  the playback is still finished, and a one-frame finite sequence finishes. Rowan's ec6786c7
+  had already fixed silent `P` after stepping and cancelling the revert on replay or step.
+- **On screen (x64, session route):** navigate mid-play, resize mid-play (motion keeps playing,
+  then the still at the new size), step from the still (scrub mode, paused motion frame), play
+  after stepping. Not done on screen: Copy while playing, slideshow suspension, delete and Quick
+  Sort during motion (unit-tested).
+- **Review fixes landed in dc1f5946** (round 5 above); core 1458 and decode 636 pass.
+- **Round 6 fixes landed** (see Review). Core 1458 and decode 636 pass.
+- **Blocking the Windows default flip (needs the owner):** `P` with sound measured with the
+  capture harness (`BLAZE_LIVE_PHOTO=session`, unmuted; this box keeps playback muted), against
+  the animation route the same way; and parked idle CPU with a prepared Live Photo (if the
+  FFmpeg read-ahead worker or the paused WASAPI poll shows up, skip read-ahead for prepared
+  local clips and make the paused audio wait event-driven).
+- **Follow-ups (pre-existing, not this route):** the scrub-frame geometry present and the
+  paused-mute audio tail above.
 - **Cross-platform debt:** shared core changed (`ActiveVideo`, `video_session_active`,
   `video_showing`, `restore_still`); type-checked for aarch64-apple-darwin from Windows, not
   run on the Mac. With the default route unchanged, the Mac behaves as before except

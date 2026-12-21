@@ -531,12 +531,6 @@ impl VideoSession {
         self.has_audio = Some(has);
     }
 
-    /// Undo [`play_silent`](Self::play_silent): unmuted mid-play, the caller opens the
-    /// audio player at the current position.
-    pub(crate) fn resume_sound(&mut self) {
-        self.silent = false;
-    }
-
     /// Whether [`play_silent`](Self::play_silent) left this session without sound.
     pub(crate) fn is_silent(&self) -> bool {
         self.silent

@@ -187,6 +187,11 @@ impl AppCore {
             return;
         }
         let changed = self.view.mode != mode;
+        if changed {
+            // A prepared Live Photo was made for the old fit; the instant rebind below
+            // returns before the invalidation that would drop it (task #216).
+            self.drop_prepared_live();
+        }
         self.view.mode = mode;
         self.view.zoom = 1.0;
         self.view.pan = [0.0, 0.0];

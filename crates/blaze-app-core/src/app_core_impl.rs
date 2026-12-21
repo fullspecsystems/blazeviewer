@@ -1606,7 +1606,11 @@ impl AppCore {
                     | crate::video::VideoSessionState::Stopped
             )
         }) || self.live_session_shown()
-            || self.live_reland.is_some();
+            || self.live_reland.is_some()
+            || self.live_revert_at.is_some()
+            || self.playback.as_ref().is_some_and(|pb| {
+                pb.kind() == blaze_decode::AnimationKind::LivePhoto && pb.is_playing()
+            });
         // A held `[` / `]` steps the interval here (task #140) and pauses the advance while it
         // is down; on release the current slide's dwell restarts at the new speed (the dwell
         // counts from `dwell_anchor`, the later of the present and the last adjustment).

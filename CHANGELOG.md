@@ -145,6 +145,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- During a slideshow, a Live Photo you play with **P** now finishes and
+  returns to its photo before the slideshow moves on.
 - Resizing the window while a Live Photo's motion was still loading could
   leave it stuck on a frame instead of returning to the photo.
 - Replaying a Live Photo right after it finished could cut the replay
