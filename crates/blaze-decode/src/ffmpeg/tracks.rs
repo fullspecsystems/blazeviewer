@@ -92,11 +92,15 @@ pub fn catalog_with_dvd(
         TrackSet::complete(audio),
         TrackSet::complete(subtitles),
     );
-    catalog.initial_audio =
-        super::audio_decoder::select_audio_stream(ctx, disc).map(|(index, _)| TrackId {
-            catalog_generation: generation,
-            local_id: index as u64,
-        });
+    // Live Photo builds can enumerate tracks without the movie audio decoder.
+    #[cfg(feature = "ffprobe")]
+    {
+        catalog.initial_audio =
+            super::audio_decoder::select_audio_stream(ctx, disc).map(|(index, _)| TrackId {
+                catalog_generation: generation,
+                local_id: index as u64,
+            });
+    }
     if ctx.nb_chapters() != 0 {
         if let Some(video) = super::probe::select_video_stream(ctx) {
             let tb = video.time_base();
