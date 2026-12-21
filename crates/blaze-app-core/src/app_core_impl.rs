@@ -407,6 +407,7 @@ impl AppCore {
             video_geometry_stale: false,
             video_paused_by_resize: false,
             prepared: None,
+            eager_prep_failed: None,
             anim_gen: 0,
             anim_hint_shown_for: None,
             framestep_started: None,

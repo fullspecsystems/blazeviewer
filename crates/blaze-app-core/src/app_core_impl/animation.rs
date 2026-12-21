@@ -242,7 +242,9 @@ impl AppCore {
                 // An eager prep that fails stays silent (the user never asked); only a
                 // user-initiated P/step surfaces the error.
                 eprintln!("animation decode failed for item {item}: {e}");
-                if want != AnimWant::Eager {
+                if want == AnimWant::Eager {
+                    self.eager_prep_failed = Some(item);
+                } else {
                     self.show_toast("Can't play this animation");
                 }
             }
@@ -426,7 +428,10 @@ impl AppCore {
     /// video away); before any frame, surface it like a batch decode failure (silent for an
     /// eager prep the user never asked for).
     fn stream_failed(&mut self, err: String) {
-        let Some((installed, want)) = self.anim_stream.as_ref().map(|s| (s.installed, s.want))
+        let Some((installed, want, item)) = self
+            .anim_stream
+            .as_ref()
+            .map(|s| (s.installed, s.want, s.item))
         else {
             return;
         };
@@ -436,7 +441,9 @@ impl AppCore {
             }
         } else {
             eprintln!("live photo stream failed: {err}");
-            if want != AnimWant::Eager {
+            if want == AnimWant::Eager {
+                self.eager_prep_failed = Some(item);
+            } else {
                 self.show_toast("Can't play this animation");
             }
         }
@@ -449,6 +456,7 @@ impl AppCore {
     pub fn stop_playback(&mut self) {
         self.playback = None;
         self.anim_frame_shown_at = None;
+        self.eager_prep_failed = None;
         self.cancel_anim_decode(); // stop an in-flight decode, don't just orphan it
                                    // Video rides the same teardown points (navigate / delete / new source):
                                    // stop the session; the producer exits on the Stop/disconnect and its
@@ -839,6 +847,9 @@ impl AppCore {
         if self.prepared.as_ref().is_some_and(|p| p.item == item) {
             return None; // already prepped and ready
         }
+        if self.eager_prep_failed == Some(item) {
+            return None; // failed once here; `P` retries, the idle loop doesn't
+        }
         if !self.has_motion(item) {
             return None;
         }
@@ -1128,6 +1139,33 @@ mod tests {
         core.poll_anim_stream();
         assert!(core.anim_stream.is_none());
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// A failed eager prep is remembered, so the idle loop doesn't start another
+    /// decode thread every tick; a failed `P` still says so; leaving the item
+    /// forgets the failure.
+    #[test]
+    fn a_failed_eager_prep_is_not_retried_until_the_user_leaves() {
+        let mut core = test_core();
+        core.native_toast = true; // records the message without a HUD to draw it
+        core.displayed_item = Some(0);
+        let (tx, _cancel) = inject_stream(&mut core, 0, AnimWant::Eager);
+        tx.send(StreamMsg::Failed("no codec".into())).unwrap();
+        core.poll_anim_stream();
+        assert!(core.anim_stream.is_none());
+        assert_eq!(core.eager_prep_failed, Some(0));
+        assert!(core.toast_native.is_none(), "an eager failure stays silent");
+        assert!(core.maybe_prepare_animation(Instant::now()).is_none());
+        assert!(core.anim_stream.is_none() && core.anim_decode.is_none());
+
+        let (tx, _cancel) = inject_stream(&mut core, 0, AnimWant::Play);
+        tx.send(StreamMsg::Failed("no codec".into())).unwrap();
+        core.poll_anim_stream();
+        let toast = core.toast_native.as_ref().expect("a failed P is reported");
+        assert_eq!(toast.message, "Can't play this animation");
+
+        core.stop_playback();
+        assert_eq!(core.eager_prep_failed, None);
     }
 
     #[test]

@@ -145,6 +145,10 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- A Live Photo or animation whose motion couldn't be decoded kept the app
+  retrying in the background while you looked at it, so keys like **P**
+  could stop responding. It now tries once, and **P** tries again and says
+  so if it still can't play.
 - On Windows, some iPhone Live Photos showed black strips along the right
   and bottom edges while their motion played.
 - Dolby Vision videos now use the bundled decoder for posters on Mac

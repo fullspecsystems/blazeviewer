@@ -1057,6 +1057,11 @@ pub struct AppCore {
     pub video_paused_by_resize: bool,
     /// An animation decoded ahead (eager prep) and held ready for instant playback.
     pub prepared: Option<Prepared>,
+    /// The item whose eager prep last failed. Not prepared again until the user
+    /// leaves it (`stop_playback`); `P` still tries. Without it, an undecodable
+    /// motion (a codec missing, a damaged `.mov`) was re-prepared every tick:
+    /// ~150 decode threads a second, enough to starve the event loop.
+    pub eager_prep_failed: Option<usize>,
     /// Animation generation; bumped on navigate so a late decode for a past item is discarded.
     pub anim_gen: u64,
     /// The item the `▶ P` play hint was last shown for, so it isn't re-shown while parked.
