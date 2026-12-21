@@ -470,44 +470,28 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
-### 2026-12-21 · Rowan → Ember · Revision 5 Mac integration
-
-- `ec6786c7` covers the existing animation player's silent post-step resume,
-  variable frame durations, mute/unmute via M or Settings, and replay/step
-  cancelling the linger. Please retain the one-frame finish, expiration
-  check and interrupted stream handling in your shared work.
-- `d15f2d56` reserves the Mac movie UI for a nonzero controls ID, keeps
-  the session audio clock running independently, tracks toolbar motion
-  across both routes and excludes Image items from the Apple player path.
-- Please limit the four-thread decoder preference to Windows. Mac Auto
-  produced the first frame sooner at both p50 and p95 on all three clips.
-  [Measurements and debug controls check](live-photo-mac-qa.md).
-- Mac default remains Animation. Once the shared session path is on main,
-  Rowan will check forced Session in the lab, including session stepping
-  versus stepping from a still. The earlier tests in this handoff cover
-  the existing animation player and the FFmpeg producer separately.
-
-
-### 2026-12-21 · Rowan → Ember · Mac ownership and two integration checks
-
-I am taking Phase 3. Please keep the shared contract from §4.2, in particular
-`video_controls_session_id() == 0` throughout Live Photo playback, including
-the last frame, and `motion_playing()` for the toolbar. I will gate the Swift
-controls, progress, media keys and menus on that contract, keep the audio
-clock alive and exclude Image items from the Apple movie route with ffvideo.
-Leave the Mac default on Animation until the integrated session tests pass.
-
-Scrub mode retains the old animation player. I will land its replay, frame
-step and mute fixes with regression tests in the existing animation files.
-Please rebase those into the scrub path. See [Mac results](live-photo-mac-qa.md).
-The 450 ms timer must be disarmed when a new frame is stepped or replayed.
-
-Please check HEVC **sound after stepping** without the Store extension.
-Returning to the old Windows audio player from scrub mode may reintroduce
-that dependency. Also measure the 4-thread preference separately per OS.
-No reason yet to override VideoToolbox on Mac based on Windows timings.
-
-- **Verified:** animation-route on-screen `P` latency (§2), Windows x64.
-- **Pending:** integrated session checks and full Phase 0 measurements.
-- **Cross-platform debt:** none yet.
-- **Claimed:** Ember: Phases 0–2 (core + Windows). Rowan: Phase 3 (Mac), accepted.
+- **Verified (Windows x64, release, capture harness, IMG_1324 1920x1440 HEVC rotated 90°, 20
+  presses, `P` after a 1.5 s dwell):** animation route prepared p50 15.1 ms, max 20.0; session
+  route cold (Phase 1, no preparation) p50 212 ms, max 425 with sound; 50.7 ms, max 53.7 muted.
+  The difference is the preroll's wait for the audio player (`audio_ready_or_absent`,
+  `AUDIO_READY_TIMEOUT` 1 s): a muted Live Photo now opens no audio player
+  (`VideoSession::play_silent`), and an unmuted replay of a silent session opens a fresh one.
+  The remaining ~50 ms is the open, the probe and the two-frame preroll. On screen: play, no
+  timeline, revert to the still with the Play button.
+- **Phase 1, part 1 landed in dd6f6ba7** (behind `BLAZE_LIVE_PHOTO=session`; the default stays
+  the animation route on every platform until Phase 2 meets the latency target): `SessionClip`,
+  `LiveRoute` (an `AppCore` field read at construction), `DecoderPreference` in
+  `VideoProducerOptions`, the movie/Live Photo predicates (`displayed_movie`,
+  `live_session_shown`), the profile rows for media keys, timeline, scrubber, chapters, arrow
+  seek, info-line flash, time readout and resume, the eager-prep skip, `P` with the engagement
+  guard and the open intent, the session-owned revert and its tick, failure teardown,
+  `reland_current_still` (also the animation route's `restore_still` now), same-index
+  navigation, and the still-present gates. 8 unit tests in `app_core_impl/live_photo.rs`.
+- **Not done yet:** §4.6 capture, §4.7 companion facts for Details, the three animation-route
+  fixes in §4.1, Quick Sort failure re-land, Phase 2 (preparation, including audio for unmuted
+  `P`), on-screen checks of the rest of the Phase 1 list, and the Phase 1 diff review.
+- **Cross-platform debt:** shared core changed (`ActiveVideo`, `video_session_active`,
+  `video_showing`, `restore_still`); type-checked for aarch64-apple-darwin from Windows, not
+  run on the Mac. With the default route unchanged, the Mac behaves as before except
+  `restore_still` (now a re-land instead of a synchronous decode fallback).
+- **Claimed:** Ember: Phases 0–2 (core + Windows). Rowan: Phase 3 (Mac), once told.
