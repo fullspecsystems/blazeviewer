@@ -228,12 +228,18 @@ pub struct ActiveVideo {
 /// held outside `AppCore::video` so nothing treats it as playing.
 pub struct PreparedLive {
     pub active: ActiveVideo,
+    /// When it was opened: polling gives up after [`PREPARE_GIVE_UP`] (an audio player that
+    /// never reports ready must not keep the loop awake; `P` still prerolls normally).
+    pub since: Instant,
     /// The decode fit and content generation it was made for; `P` drops it on a mismatch.
     pub fit: Option<blaze_decode::FitBox>,
     pub content_gen: u64,
     /// The head is queued; it is no longer polled until promoted or dropped.
     pub ready: bool,
 }
+
+/// How long a prepared session is polled before it is left as it is.
+pub const PREPARE_GIVE_UP: Duration = Duration::from_secs(2);
 
 /// Where a prepared session stands (task #216 plan §4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -361,6 +367,9 @@ pub struct VideoSession {
     /// Audio is broken (player failed): playback continues silently on the
     /// monotonic clock — never a session failure.
     audio_failed: bool,
+    /// Playing without sound on purpose (a muted Live Photo, task #216): like a failed
+    /// player for preroll, but the track is still there and unmuting can open one.
+    silent: bool,
     /// When preroll first started waiting on audio readiness (bounds the wait).
     audio_wait_since: Option<Instant>,
     /// Whether the landing of the in-flight seek resumes playback (`false` = the
@@ -434,6 +443,7 @@ impl VideoSession {
             audio_last: None,
             sync_pair: None,
             audio_failed: false,
+            silent: false,
             audio_wait_since: None,
             resume_after_seek: true,
             desired_seek: None,
@@ -495,6 +505,7 @@ impl VideoSession {
             self.credits_out += 1;
         }
         let audio_ready = self.audio_failed
+            || self.silent
             || !matches!(self.has_audio, Some(true))
             || self.audio_last.as_ref().is_some_and(|(s, _)| {
                 matches!(
@@ -510,16 +521,25 @@ impl VideoSession {
     }
 
     /// Play without sound and without waiting for an audio player: a muted Live Photo
-    /// (task #216), where opening the player only delayed the first frame. Final for
-    /// this session.
+    /// (task #216), where opening the player only delayed the first frame.
     pub(crate) fn play_silent(&mut self) {
-        self.audio_failed = true;
+        self.silent = true;
     }
 
-    /// Whether [`play_silent`](Self::play_silent) (or an audio failure) left this session
-    /// without sound.
+    #[cfg(test)]
+    pub(crate) fn force_has_audio_for_test(&mut self, has: bool) {
+        self.has_audio = Some(has);
+    }
+
+    /// Undo [`play_silent`](Self::play_silent): unmuted mid-play, the caller opens the
+    /// audio player at the current position.
+    pub(crate) fn resume_sound(&mut self) {
+        self.silent = false;
+    }
+
+    /// Whether [`play_silent`](Self::play_silent) left this session without sound.
     pub(crate) fn is_silent(&self) -> bool {
-        self.audio_failed
+        self.silent
     }
 
     /// Whether a session still opening or filling will play once its first frame lands
@@ -974,7 +994,7 @@ impl VideoSession {
     /// [`AUDIO_READY_TIMEOUT`] to report ready before playback degrades to silent
     /// (a late-joining player still re-syncs through the clock bridge).
     fn audio_ready_or_absent(&mut self, now: Instant) -> bool {
-        if self.audio_failed || !matches!(self.has_audio, Some(true)) {
+        if self.audio_failed || self.silent || !matches!(self.has_audio, Some(true)) {
             return true;
         }
         let ready = self.audio_last.as_ref().is_some_and(|(s, _)| {

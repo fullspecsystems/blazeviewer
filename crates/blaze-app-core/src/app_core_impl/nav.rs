@@ -34,6 +34,7 @@ impl AppCore {
         self.exif_cache.clear();
         self.live_facts.clear();
         self.live_facts_job = None;
+        self.live_reland = None;
         self.poster_audio = None;
         self.dovi_warned.clear();
         self.recognized_text.clear();
@@ -180,6 +181,7 @@ impl AppCore {
         self.exif_cache.clear();
         self.live_facts.clear();
         self.live_facts_job = None;
+        self.live_reland = None;
         self.poster_audio = None;
         self.dovi_warned.clear();
         self.recognized_text.clear();
@@ -318,9 +320,13 @@ impl AppCore {
         // Motion on screen (an animation or a Live Photo session) is replaced by the next
         // item's present; when the index doesn't change (a one-item deck) nothing would
         // replace it, so the still is put back below (task #216 plan §4.4).
-        let motion_shown = self
-            .displayed_item
-            .filter(|&i| self.playback.is_some() || self.live_motion_on_screen(i));
+        let motion_shown = self.displayed_item.filter(|&i| {
+            self.playback.is_some()
+                || self
+                    .video
+                    .as_ref()
+                    .is_some_and(|v| v.item() == i && v.is_live_photo())
+        });
         // Navigating away from an animated image stops playback and reverts to the
         // still (the frames are RAM-only — privacy #2). A no-op on a still.
         self.stop_playback();

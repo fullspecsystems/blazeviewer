@@ -149,6 +149,7 @@ pub fn video_facts(ctx: &ff::format::context::Input) -> Result<VideoFacts, Strin
 /// A short clip's facts from its container header alone (task #216): what Details shows
 /// for a Live Photo's motion before, during and after it plays. `frames` is the count the
 /// container states (MOV's `stts`), `None` when it states none.
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipFacts {
     pub duration: Option<Duration>,
@@ -157,6 +158,7 @@ pub struct ClipFacts {
 }
 
 /// [`ClipFacts`] for `input`, reading only its container header. Off the event loop.
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub fn clip_facts(input: &crate::video::VideoInput) -> Option<ClipFacts> {
     let mut opened = super::io::FfInput::open_header(input, None).ok()?;
     let ctx = opened.ctx();
@@ -347,6 +349,7 @@ mod tests {
     use crate::FitBox;
 
     /// Task #216: a clip's header alone states its rate, duration and frame count.
+    #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
     #[test]
     fn clip_facts_come_from_the_header() {
         let input = VideoInput::Path(

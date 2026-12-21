@@ -99,7 +99,7 @@ impl AppCore {
     /// Read `item`'s companion header facts for Details (plan §4.7), off the event loop,
     /// once per deck. A no-op where there is no FFmpeg to read them with.
     pub(super) fn request_live_facts(&mut self, item: usize) {
-        #[cfg(feature = "ffprobe")]
+        #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
         {
             if self.live_facts.contains_key(&item)
                 || self
@@ -125,7 +125,7 @@ impl AppCore {
             });
             self.live_facts_job = Some((item, rx));
         }
-        #[cfg(not(feature = "ffprobe"))]
+        #[cfg(not(any(feature = "ffvideo", all(windows, feature = "ffprobe"))))]
         {
             let _ = item;
         }
@@ -166,6 +166,7 @@ impl AppCore {
                 self.build_session(item, SessionClip::LivePhoto { motion }, None, true, false);
             self.prepared_live = Some(crate::video_session::PreparedLive {
                 active,
+                since: self.now,
                 fit,
                 content_gen,
                 ready: false,
@@ -201,9 +202,18 @@ impl AppCore {
                     audio = Some((input, p.active.session.id));
                 }
             }
-            if state == crate::video_session::PrepareState::Ready {
+            if state == crate::video_session::PrepareState::Ready
+                || (state == crate::video_session::PrepareState::Pending
+                    && now.saturating_duration_since(p.since)
+                        >= crate::video_session::PREPARE_GIVE_UP)
+            {
                 p.ready = true;
             }
+            let state = if p.ready {
+                crate::video_session::PrepareState::Ready
+            } else {
+                state
+            };
             (state, audio)
         };
         if let Some((input, session_id)) = audio {
@@ -282,7 +292,8 @@ impl AppCore {
     /// motion while it owns the display. The revert's own re-land runs after the session
     /// stops, so it is never refused.
     pub(super) fn may_present_still(&self, item: usize) -> bool {
-        !self.live_motion_on_screen(item)
+        let animation_shown = self.playback.is_some() && self.displayed_item == Some(item);
+        !animation_shown && !self.live_motion_on_screen(item)
     }
 
     /// Arm the revert when a Live Photo session reaches its end (plan §4.4). Called from
@@ -381,6 +392,17 @@ mod tests {
     /// A core showing item 0, a Live Photo, with a motion session for it fed by a fake
     /// producer. `frames` frames are delivered and polled, so it is playing.
     fn live_core(frames: u64) -> (AppCore, VideoSessionIo) {
+        session_core(true, 100, 0, frames)
+    }
+
+    /// [`live_core`] for any clip: `live` picks a Live Photo or a movie session,
+    /// `duration_ms` the clip length and `start_ms` the first frame's timestamp.
+    fn session_core(
+        live: bool,
+        duration_ms: u64,
+        start_ms: u64,
+        frames: u64,
+    ) -> (AppCore, VideoSessionIo) {
         let mut core = test_core();
         core.native_toast = true; // records toasts without a HUD to draw them
         core.live_route = LiveRoute::Session;
@@ -391,14 +413,16 @@ mod tests {
         core.presented_epoch = Some(core.epoch);
         let (session, io) = VideoSession::new(SID, 4);
         let mut active = ActiveVideo::new(session, 0);
-        active.clip = SessionClip::LivePhoto {
-            motion: std::path::PathBuf::from("IMG_0001.MOV"),
-        };
+        if live {
+            active.clip = SessionClip::LivePhoto {
+                motion: std::path::PathBuf::from("IMG_0001.MOV"),
+            };
+        }
         core.video = Some(ActiveVideoBackend::Session(active));
         io.events
             .send(VideoProducerEvent::Opened {
                 session_id: SID,
-                duration: Some(Duration::from_millis(100)),
+                duration: Some(Duration::from_millis(duration_ms)),
                 width: 1,
                 height: 1,
                 has_audio: false,
@@ -407,11 +431,27 @@ mod tests {
             .unwrap();
         for i in 0..frames {
             io.events
-                .send(VideoProducerEvent::Frame(frame(i * 33)))
+                .send(VideoProducerEvent::Frame(frame(start_ms + i * 33)))
                 .unwrap();
         }
         core.poll_video();
         (core, io)
+    }
+
+    /// The fake producer's half of the credit protocol: one frame per credit granted,
+    /// timestamps continuing from `next_ms`. Returns how many it sent.
+    fn feed_credits(io: &VideoSessionIo, next_ms: &mut u64) -> usize {
+        let mut sent = 0;
+        while let Ok(msg) = io.msgs.try_recv() {
+            if matches!(msg, crate::video::VideoProducerMsg::Credit) {
+                io.events
+                    .send(VideoProducerEvent::Frame(frame(*next_ms)))
+                    .unwrap();
+                *next_ms += 33;
+                sent += 1;
+            }
+        }
+        sent
     }
 
     fn frame(pts_ms: u64) -> blaze_decode::VideoFrame {
@@ -495,15 +535,30 @@ mod tests {
         assert!(!core.live_engagement_ok(0), "no new motion until it lands");
     }
 
-    /// Plan §4.4: leaving the end (a step back, a replay) drops the deadline; a no-op at
-    /// the end keeps it.
+    /// Plan §4.4: a step back from the end leaves `Ended`, so the deadline passes without a
+    /// revert; a forward step at the end changes nothing and keeps it armed.
     #[test]
-    fn leaving_the_end_cancels_the_revert() {
-        let (mut core, _io) = live_core(2);
-        core.session_mut().unwrap().live_revert_at = Some(core.now);
-        core.live_session_state_changed(VideoSessionState::Ended);
+    fn a_step_back_from_the_end_cancels_the_revert() {
+        let (mut core, io) = live_core(2);
+        io.events
+            .send(VideoProducerEvent::EndOfStream {
+                session_id: SID,
+                seek_generation: SeekGeneration::FIRST,
+            })
+            .unwrap();
+        for _ in 0..20 {
+            core.now += Duration::from_millis(40);
+            core.poll_video();
+        }
+        assert_eq!(state(&core), Some(VideoSessionState::Ended));
+        let at = core.session_ref().and_then(|v| v.live_revert_at).unwrap();
+        core.frame_step(1);
+        assert_eq!(state(&core), Some(VideoSessionState::Ended));
         assert!(core.session_ref().unwrap().live_revert_at.is_some());
-        core.live_session_state_changed(VideoSessionState::Paused);
+        core.frame_step(-1);
+        assert_ne!(state(&core), Some(VideoSessionState::Ended));
+        assert_eq!(core.tick_live_revert(at), None);
+        assert!(core.video.is_some(), "no revert after stepping back");
         assert!(core.session_ref().unwrap().live_revert_at.is_none());
     }
 
@@ -525,13 +580,21 @@ mod tests {
         assert_eq!(toast.message, "Can't play this Live Photo");
     }
 
-    /// A Live Photo always plays from the top: stopping it records no resume position.
+    /// A Live Photo always plays from the top: stopping it records no resume position,
+    /// where a movie stopped at the same point does.
     #[test]
     fn a_live_photo_remembers_no_resume_position() {
-        let (mut core, _io) = live_core(2);
-        core.now += Duration::from_millis(50);
-        core.stop_video();
-        assert!(core.video_resume.is_empty());
+        for live in [false, true] {
+            let (mut core, _io) = session_core(live, 60_000, 20_000, 3);
+            assert!(core.video.is_some());
+            core.now += Duration::from_millis(20);
+            core.stop_video();
+            assert_eq!(
+                core.video_resume.is_empty(),
+                live,
+                "a movie 20 s into 60 s resumes; a Live Photo never does"
+            );
+        }
     }
 
     /// Plan §4.1: nothing starts while the item could be pulled away or changed.
@@ -573,6 +636,7 @@ mod tests {
             .set(crate::video::VideoInput::Path("IMG_0001.MOV".into()));
         core.prepared_live = Some(crate::video_session::PreparedLive {
             active,
+            since: core.now,
             fit: core.decode_fit(),
             content_gen: core.content_gen,
             ready: false,
@@ -587,25 +651,32 @@ mod tests {
                 frame_bytes: 4,
             })
             .unwrap();
-        for i in 0..3 {
-            io.events
-                .send(VideoProducerEvent::Frame(frame(i * 33)))
-                .unwrap();
-        }
         (core, io)
     }
 
-    /// Plan §4.3: a prepared session fills its head without playing, presenting or
-    /// counting as a video, then stops asking to be polled.
+    /// Drive a prepared session the way the producer would: frames only for credits.
+    fn fill_prepared(core: &mut AppCore, io: &VideoSessionIo) {
+        let mut next = 0;
+        for _ in 0..6 {
+            let now = core.now;
+            core.tick_live_prepare(now);
+            feed_credits(io, &mut next);
+        }
+    }
+
+    /// Plan §4.3: a prepared session fills its head (one frame per credit) without
+    /// playing, presenting or counting as a video, then stops asking to be polled.
     #[test]
     fn a_prepared_live_photo_fills_without_playing() {
-        let (mut core, _io) = prepared_core(false);
+        let (mut core, io) = prepared_core(false);
         let now = core.now;
-        assert_eq!(
-            core.tick_live_prepare(now),
-            None,
-            "ready at once: head queued"
+        assert!(
+            core.tick_live_prepare(now).is_some(),
+            "polls until its head is queued"
         );
+        let mut next = 0;
+        assert!(feed_credits(&io, &mut next) >= 1, "credits are granted");
+        fill_prepared(&mut core, &io);
         let p = core.prepared_live.as_ref().expect("still prepared");
         assert!(p.ready);
         assert_eq!(p.active.session.state(), VideoSessionState::Opening);
@@ -613,14 +684,18 @@ mod tests {
         assert!(core.video.is_none(), "not a playing session");
         assert!(!core.live_session_shown());
         assert_eq!(core.tick_live_prepare(now), None, "no further polling");
+        assert!(
+            !core.work_pending(),
+            "a ready preparation keeps nothing awake"
+        );
     }
 
     /// `P` promotes the prepared session and it plays from its queued head at once.
     #[test]
     fn p_promotes_the_prepared_session() {
-        let (mut core, _io) = prepared_core(false);
-        let now = core.now;
-        core.tick_live_prepare(now);
+        let (mut core, io) = prepared_core(false);
+        fill_prepared(&mut core, &io);
+        assert!(core.prepared_live.as_ref().unwrap().ready);
         core.live_photo_play_pause(0);
         assert!(core.prepared_live.is_none());
         assert_eq!(state(&core), Some(VideoSessionState::Playing));
@@ -628,20 +703,19 @@ mod tests {
     }
 
     /// Muted, a prepared Live Photo opens no audio player; with sound it opens one,
-    /// paused, once.
+    /// paused, once, and waits for it to report ready.
     #[test]
     fn preparation_opens_audio_only_with_sound() {
-        let (mut core, _io) = prepared_core(true);
-        core.launch.mute = Some(true);
-        core.effects.clear();
-        let now = core.now;
-        core.tick_live_prepare(now);
         let starts = |core: &AppCore| {
             core.effects
                 .iter()
                 .filter(|e| matches!(e, contract::CoreEffect::StartVideoAudio { .. }))
                 .count()
         };
+        let (mut core, io) = prepared_core(true);
+        core.launch.mute = Some(true);
+        core.effects.clear();
+        fill_prepared(&mut core, &io);
         assert_eq!(starts(&core), 0);
         assert!(core
             .prepared_live
@@ -651,12 +725,10 @@ mod tests {
             .session
             .is_silent());
 
-        let (mut core, _io) = prepared_core(true);
+        let (mut core, io) = prepared_core(true);
         core.launch.mute = Some(false);
         core.effects.clear();
-        let now = core.now;
-        core.tick_live_prepare(now);
-        core.tick_live_prepare(now);
+        fill_prepared(&mut core, &io);
         assert_eq!(starts(&core), 1);
         assert!(
             !core.prepared_live.as_ref().unwrap().ready,
@@ -664,12 +736,55 @@ mod tests {
         );
     }
 
-    /// Navigation drops a prepared session (its producer and any audio player).
+    /// Navigating away drops a prepared session: its producer is told to stop and the
+    /// audio player it opened is stopped.
     #[test]
     fn navigation_drops_the_prepared_session() {
-        let (mut core, _io) = prepared_core(false);
-        core.stop_playback();
+        let (mut core, io) = prepared_core(true);
+        core.launch.mute = Some(false);
+        fill_prepared(&mut core, &io);
+        assert!(core.prepared_live.as_ref().unwrap().active.audio_started);
+        core.source = crate::app_core_impl::test_support::five_photos();
+        core.playlist = blaze_core::Playlist::new(5, 0).with_cursor(0);
+        core.effects.clear();
+        core.advance(crate::Nav::Forward);
         assert!(core.prepared_live.is_none());
+        assert!(core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::StopVideoAudio)));
+        let mut stopped = false;
+        while let Ok(msg) = io.msgs.try_recv() {
+            stopped |= matches!(msg, crate::video::VideoProducerMsg::Stop);
+        }
+        assert!(stopped, "the producer is told to stop");
+    }
+
+    /// Unmuted while a muted Live Photo plays: its audio player opens at the current
+    /// position, instead of staying silent until the next play.
+    #[test]
+    fn unmuting_a_silent_live_photo_opens_its_sound() {
+        let (mut core, _io) = live_core(2);
+        {
+            let v = core.session_mut().unwrap();
+            v.session.force_has_audio_for_test(true);
+            v.session.play_silent();
+            let _ = v
+                .media
+                .set(crate::video::VideoInput::Path("IMG_0001.MOV".into()));
+        }
+        core.launch.mute = Some(false);
+        core.effects.clear();
+        core.apply_video_mute();
+        assert!(!core.session_ref().unwrap().session.is_silent());
+        assert!(core.effects.iter().any(|e| matches!(
+            e,
+            contract::CoreEffect::StartVideoAudio { muted: false, .. }
+        )));
+        assert!(core
+            .effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::SeekVideoAudio { .. })));
     }
 
     /// A preparation that fails is dropped silently and not prepared again while parked.
@@ -690,6 +805,7 @@ mod tests {
         };
         core.prepared_live = Some(crate::video_session::PreparedLive {
             active,
+            since: core.now,
             fit: core.decode_fit(),
             content_gen: core.content_gen,
             ready: false,

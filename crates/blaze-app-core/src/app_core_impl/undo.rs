@@ -45,6 +45,7 @@ impl AppCore {
                         if idx.is_some() {
                             self.invalidate_content();
                             if idx == self.displayed_item {
+                                self.stop_playback();
                                 self.load_current_sync();
                             }
                             self.target_item = self.playlist.current();

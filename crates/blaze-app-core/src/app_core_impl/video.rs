@@ -1796,6 +1796,42 @@ impl AppCore {
             self.drop_prepared_live();
         }
         let muted = self.effective_mute();
+        // A Live Photo started muted has no audio player: unmuted mid-play, open one at the
+        // current position (task #216).
+        if !muted {
+            let now = self.now;
+            let join = self.session_mut().and_then(|v| {
+                if !(v.clip.is_live_photo()
+                    && v.session.is_silent()
+                    && v.session.has_audio() == Some(true))
+                {
+                    return None;
+                }
+                v.session.resume_sound();
+                v.audio_started = true;
+                let input = v.media.get().cloned()?;
+                Some((
+                    input,
+                    v.session.id,
+                    v.session.position(now),
+                    v.session.state() == crate::video::VideoSessionState::Playing,
+                ))
+            });
+            if let Some((input, session_id, position, playing)) = join {
+                self.effects.push(contract::CoreEffect::StartVideoAudio {
+                    initial_track: None,
+                    input,
+                    session_id,
+                    muted: false,
+                });
+                self.effects
+                    .push(contract::CoreEffect::SeekVideoAudio { position });
+                if playing {
+                    self.effects.push(contract::CoreEffect::ResumeVideoAudio);
+                }
+                return;
+            }
+        }
         if let Some(video) = self.video.as_mut() {
             if let Some(p) = video.as_native_mut() {
                 p.set_muted(muted);

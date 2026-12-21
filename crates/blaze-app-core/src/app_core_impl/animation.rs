@@ -170,6 +170,9 @@ impl AppCore {
             self.video_paused_by_resize = false;
             return;
         }
+        // Scrub mode owns this Live Photo now: its prepared session would only hold the file
+        // and an audio player (task #216).
+        self.drop_prepared_live();
         // Scrubbing is not continuous playback — silence any Live Photo audio.
         self.effects.push(contract::CoreEffect::StopLiveAudio);
         if self.playback.is_some() {
@@ -276,9 +279,17 @@ impl AppCore {
         else {
             return;
         };
-        // Stale (superseded / geometry changed / navigated away): cancel + drop.
+        // Stale (superseded / geometry changed / navigated away): cancel + drop. A playback
+        // already installed from it ends at its decoded frontier and reverts, instead of
+        // waiting forever for frames that will never come.
         if gen != self.anim_gen || epoch != self.epoch || self.displayed_item != Some(item) {
+            let installed = self.anim_stream.as_ref().is_some_and(|s| s.installed);
             self.cancel_anim_stream();
+            if installed && self.displayed_item == Some(item) {
+                if let Some(pb) = self.playback.as_mut() {
+                    pb.mark_complete(1);
+                }
+            }
             return;
         }
         // Drain everything available now without holding the receiver borrow.
@@ -477,6 +488,7 @@ impl AppCore {
         self.playback = None;
         self.anim_frame_shown_at = None;
         self.eager_prep_failed = None;
+        self.live_reland = None;
         self.drop_prepared_live();
         self.cancel_anim_decode(); // stop an in-flight decode, don't just orphan it
                                    // Video rides the same teardown points (navigate / delete / new source):
@@ -891,7 +903,9 @@ impl AppCore {
                 _ => {
                     self.request_live_facts(item);
                     self.start_live_prepare(item);
-                    None
+                    // Poll it at once: its producer waits for a first credit, and the
+                    // loop may otherwise sleep before the next tick polls it.
+                    self.tick_live_prepare(now)
                 }
             };
         }
@@ -1153,6 +1167,29 @@ mod tests {
         core.poll_anim_stream();
         assert!(core.anim_stream.is_none());
         assert!(core.playback.is_none());
+    }
+
+    /// A geometry change cancels a streaming decode; a playback already installed from it
+    /// finishes at its decoded frontier (and so reverts) instead of waiting forever for
+    /// frames that will never arrive (task #216 review).
+    #[test]
+    fn a_resize_finishes_an_installed_stream_playback() {
+        let mut core = test_core();
+        let (tx, cancel) = inject_stream(&mut core, 0, AnimWant::Play);
+        tx.send(stream_header()).unwrap();
+        tx.send(stream_frame()).unwrap();
+        tx.send(stream_frame()).unwrap();
+        core.poll_anim_stream();
+        assert!(core.playback.is_some());
+        core.epoch += 1;
+        core.poll_anim_stream();
+        assert!(core.anim_stream.is_none());
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        let pb = core.playback.as_mut().unwrap();
+        for _ in 0..4 {
+            pb.advance();
+        }
+        assert!(pb.is_finished(), "ends at the frontier instead of waiting");
     }
 
     #[test]

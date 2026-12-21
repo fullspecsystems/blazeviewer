@@ -538,6 +538,10 @@ impl AppCore {
             // A streaming Live Photo decode (task #69) likewise keeps the loop polling so
             // `poll_anim_stream` drains newly decoded frames as they arrive.
             || self.anim_stream.is_some()
+            // A Live Photo motion session filling ahead of `P`, and its header read (task
+            // #216); preparation stops counting once its head is queued.
+            || self.prepared_live.as_ref().is_some_and(|p| !p.ready)
+            || self.live_facts_job.is_some()
             // Active video playback (task #79): the **Session** route's `poll_video` paces
             // frames off this loop. The **Native** route (macOS sample-buffer / AVPlayer) is
             // OS-presented and pulls nothing per frame, so it must NOT keep the loop hot — that
@@ -579,7 +583,12 @@ impl AppCore {
             || self
                 .targets
                 .iter()
-                .any(|&t| self.display_slot(t).is_none() && !self.failed.contains(&t))
+                .any(|&t| {
+                    self.display_slot(t).is_none()
+                        && !self.failed.contains(&t)
+                        // Stash-covered: its display decode is suppressed on purpose.
+                        && !self.fit_stash_covers(t)
+                })
     }
 
     /// Dispatch a one-shot [`Action`] shared by the keyboard and menu. Platform
@@ -1587,6 +1596,8 @@ impl AppCore {
         // dialog, and readiness-gated like hold-to-blaze (a not-ready slide holds, never skips).
         // An explicitly-played video suspends the advance until playback ends/stops (task #79
         // action matrix) — the slideshow otherwise lands on posters and moves on normally.
+        // A Live Photo's motion holds the slideshow until its still is back, through the
+        // linger after its end and the re-land (task #216); a prepared one never does.
         let video_playing = self.video.as_ref().is_some_and(|v| {
             !matches!(
                 v.state(),
@@ -1594,7 +1605,8 @@ impl AppCore {
                     | crate::video::VideoSessionState::Failed
                     | crate::video::VideoSessionState::Stopped
             )
-        });
+        }) || self.live_session_shown()
+            || self.live_reland.is_some();
         // A held `[` / `]` steps the interval here (task #140) and pauses the advance while it
         // is down; on release the current slide's dwell restarts at the new speed (the dwell
         // counts from `dwell_anchor`, the later of the present and the last adjustment).
@@ -4961,6 +4973,8 @@ impl AppCore {
     /// survive the epoch change and land normally (#119 — killing them was the
     /// fullscreen-toggle blur storm).
     pub fn invalidate_geometry(&mut self) {
+        // A prepared Live Photo was made for the old fit (task #216).
+        self.drop_prepared_live();
         self.rebuild_ring(true);
     }
 
@@ -4972,6 +4986,7 @@ impl AppCore {
     /// index N shows another deck's pixels. Use this — not bare `invalidate_geometry` —
     /// anywhere index `N` may now name different pixels.
     pub fn invalidate_content(&mut self) {
+        self.drop_prepared_live();
         self.content_gen = self.content_gen.wrapping_add(1);
         // Poster selections are content-scoped (task #114): every choice and
         // in-flight walk from the old generation is wiped here (the pool's

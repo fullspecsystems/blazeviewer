@@ -251,7 +251,7 @@ pub use ffmpeg::dovi::{header_route as ff_hevc_header_route, HevcRoute};
 pub use ffmpeg::dovi::{
     header_summary as ff_dovi_header_summary, playback_available as ff_dovi_playback_available,
 };
-#[cfg(feature = "ffprobe")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub use ffmpeg::probe::{clip_facts as ff_clip_facts, ClipFacts};
 // Embedded subtitle cues (task #90.2) ride with `ffprobe` for the same reason the
 // catalog does: reading a subtitle stream needs a demuxer and a *subtitle* decoder,

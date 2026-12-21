@@ -87,6 +87,8 @@ impl AppCore {
                 self.upgrade_done.remove(&item);
                 // A saved rotation rewrites the file's pixels-as-displayed → content change.
                 self.invalidate_content();
+                // Motion on screen shows the old orientation: stop it before the reload.
+                self.stop_playback();
                 self.load_current_sync();
                 self.target_item = self.playlist.current();
                 self.request_prefetch();

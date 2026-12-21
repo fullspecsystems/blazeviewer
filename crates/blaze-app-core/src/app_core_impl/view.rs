@@ -86,7 +86,10 @@ impl AppCore {
     pub(super) fn tick_cursor(&mut self, slideshow_running: bool) -> Option<Instant> {
         let enabled = match self.settings.cursor_auto_hide {
             settings::CursorAutoHide::Always => true,
-            settings::CursorAutoHide::Playback => slideshow_running || self.video_playing(),
+            // A movie, not a Live Photo's motion (task #216).
+            settings::CursorAutoHide::Playback => {
+                slideshow_running || (self.video_playing() && !self.live_session_shown())
+            }
             settings::CursorAutoHide::Never => false,
         };
         if !enabled

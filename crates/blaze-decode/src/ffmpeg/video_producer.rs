@@ -234,14 +234,25 @@ impl Reader {
                 .map_err(|e| format!("FFmpeg decoder: {e}"))?;
             (ctx, id)
         };
-        let mut hw = match options.decoder {
-            crate::DecoderPreference::Auto => super::hw::try_enable(&mut ctx, codec_id),
-            crate::DecoderPreference::SoftwareFrameThreads(n) => {
-                super::hw::bounded_software_threads(&mut ctx, usize::from(n.max(1)));
+        // Software frame threads only where they win: HEVC up to 1920x1440 coded pixels
+        // (a Live Photo). Anything else keeps the ordinary hardware-first choice.
+        let software = match options.decoder {
+            crate::DecoderPreference::SoftwareFrameThreads(n)
+                if codec_id == ff::codec::Id::HEVC
+                    && u64::from(facts.width) * u64::from(facts.height) <= 1920 * 1440 =>
+            {
+                Some(usize::from(n.max(1)))
+            }
+            _ => None,
+        };
+        let mut hw = match software {
+            Some(n) => {
+                super::hw::bounded_software_threads(&mut ctx, n);
                 None
             }
+            None => super::hw::try_enable(&mut ctx, codec_id),
         };
-        if hw.is_none() && options.decoder == crate::DecoderPreference::Auto {
+        if hw.is_none() && software.is_none() {
             super::hw::software_threads(&mut ctx);
         }
         let decoder = match ctx.decoder().video() {
