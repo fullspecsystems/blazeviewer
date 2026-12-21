@@ -1874,6 +1874,70 @@
         "description": "JD reports a brief pause on a fullscreen toggle and frozen playback throughout a window resize. Investigate continuous playback and only adopt it where responsiveness and A/V sync can be preserved.",
         "details": "AppCore::resize in crates/blaze-app-core/src/app_core_impl.rs pauses playing sessions and emits PauseVideoAudio. The settle path resumes after FULLSCREEN_SETTLE (50 ms within 500 ms of a toggle) or RESIZE_SETTLE (180 ms after the last event). The guard predates Mac FFmpeg sessions. Native AVPlayer is separate. See resize_pauses_playback_and_settle_resumes_it in app_core_impl/video.rs. Previous attempts to catch up to running audio after a blocked presenter caused racing and repeated seeks. Measure whether the presenter can tick during a native resize on each shell. Investigate separating the expensive geometry refresh from playback and keeping the last complete surface until a replacement is ready. Retain a synchronized pause fallback where the OS blocks presentation. Keep a user pause, seek or stop during resizing authoritative.",
         "testStrategy": "Compare baseline and candidate with a deterministic clock and a sync-marked clip. Test entering and exiting fullscreen, repeated toggles, a five-second resize drag, moving across different DPI and HDR displays and an already paused clip. Cover Swift native and FFmpeg, Windows MF and FFmpeg, and Linux. Measure presentation gaps, audio continuity, A/V skew, dropped frames, seek counts and input latency. Include subtitles, local and SMB movies. Recheck #170/#214 so resizing never resurrects a stale image. Reject catch-up bursts, new decode work per resize event, playback drift or worse photo navigation."
+      },
+      {
+        "id": 216,
+        "title": "Play Live Photo motion through the video player",
+        "description": "Route a Live Photo's companion .mov through the regular VideoSession (constant memory, planar GPU frames, HDR, full resolution, the real audio engine) with a Live Photo profile: instant P, revert to the still, Space keeps browsing, no timeline or resume, frame-step both ways.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Owner decision 2026-12-21 (JD): do it; plan reviewed with Codex (Astra) first, then Ember executes autonomously; Rowan told and owns the Mac host. Plan: .taskmaster/docs/live-photo-video-route-plan.md. Lever BLAZE_LIVE_PHOTO=animation restores the animation path.",
+        "testStrategy": "Unit tests for every Live Photo profile row (plan section 4.2) and end/revert/replay; PB_PERF P-to-first-motion-frame p50/p95 against the animation route; held backward frame-step cadence; RAM bounded; on-screen capture checks on Windows x64.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Phase 0: baseline measurements on the animation route",
+            "status": "pending",
+            "dependencies": []
+          },
+          {
+            "id": 2,
+            "title": "Phase 1: core SessionClip, Live Photo profile, lever, Windows",
+            "status": "pending",
+            "dependencies": [
+              1
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Phase 2: prime on dwell (unless measurements make it unnecessary)",
+            "status": "pending",
+            "dependencies": [
+              2
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Phase 3: macOS host route (Rowan)",
+            "status": "pending",
+            "dependencies": [
+              2
+            ]
+          },
+          {
+            "id": 5,
+            "title": "Phase 4: delete the Live Photo-only animation pieces (after both platforms verified)",
+            "status": "deferred",
+            "dependencies": [
+              3,
+              4
+            ]
+          }
+        ]
+      },
+      {
+        "id": 217,
+        "title": "Setting: play Live Photos in slideshows",
+        "description": "Optional slideshow behaviour: when the slideshow lands on a Live Photo, play its whole motion clip, then advance after it reverts to the still, instead of showing only the still.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          216
+        ],
+        "details": "Owner idea 2026-12-21 (JD), added to the backlog as a follow-up to #216 (Live Photo motion through the video player). Off by default; a setting such as \"Play Live Photos in slideshows\" (US English, sentence case), in Settings and both shells. Design notes: with #216 an engaged Live Photo session already suspends slideshow advance until revert (plan section 4.2, the slideshow row), so the slideshow starts the motion on landing, waits for the revert, then counts its normal dwell (or advances at revert; decide with the owner). Use #216's prepared session (plan 4.3) so the motion starts without a decode wait; sound follows the existing mute setting; respect hold-to-blaze and readiness gating like any slide; a failed motion falls back to the still's normal dwell, silently. Plan: .taskmaster/docs/live-photo-video-route-plan.md (section 'Later').",
+        "testStrategy": "Core unit tests on the slideshow tick: lands on a Live Photo, motion plays, advance waits for revert; still-only photos unchanged; failure falls back to dwell; setting off = today's behaviour. On-screen check on Windows with a folder of mixed stills and Live Photos.",
+        "subtasks": []
       }
     ],
     "metadata": {
