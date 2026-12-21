@@ -1874,12 +1874,24 @@
         "testStrategy": "Run python scripts/nav-flash.py target/nav-qa in a new directory. Open cards and cards.zip separately, sorted ascending by filename. Only 001 is magenta. Advance from 010 to 080, reverse, repeat held and overlap navigation with resize, fullscreen and scale mode changes. Repeat with --scale 30 for 4K. Start a fresh process with PB_DOOR_DIAG=1 on synthetic files only, capture stderr in UTF-8 and run python scripts/nav-flash.py --check trace.log. It checks the binding on each present, not the final pixels. For screen captures sample red >128 at the centers of the eight blocks across the photo's midline, low bit left. The number is 1-based. Run cargo test --locked -p blaze-render -p blaze-app-core --lib for the remapped_photo, discarded_photo, sharpening_protects and opening_a_new_deck_during_resize regressions.",
         "subtasks": [],
         "updatedAt": "2026-12-21T07:55:00.000Z"
+      },
+      {
+        "id": 215,
+        "title": "Keep video playing through fullscreen changes and live window resizing",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-21T13:17:54.816Z",
+        "description": "JD reports a brief pause on a fullscreen toggle and frozen playback throughout a window resize. Investigate continuous playback and only adopt it where responsiveness and A/V sync can be preserved.",
+        "details": "AppCore::resize in crates/blaze-app-core/src/app_core_impl.rs pauses playing sessions and emits PauseVideoAudio. The settle path resumes after FULLSCREEN_SETTLE (50 ms within 500 ms of a toggle) or RESIZE_SETTLE (180 ms after the last event). The guard predates Mac FFmpeg sessions. Native AVPlayer is separate. See resize_pauses_playback_and_settle_resumes_it in app_core_impl/video.rs. Previous attempts to catch up to running audio after a blocked presenter caused racing and repeated seeks. Measure whether the presenter can tick during a native resize on each shell. Investigate separating the expensive geometry refresh from playback and keeping the last complete surface until a replacement is ready. Retain a synchronized pause fallback where the OS blocks presentation. Keep a user pause, seek or stop during resizing authoritative.",
+        "testStrategy": "Compare baseline and candidate with a deterministic clock and a sync-marked clip. Test entering and exiting fullscreen, repeated toggles, a five-second resize drag, moving across different DPI and HDR displays and an already paused clip. Cover Swift native and FFmpeg, Windows MF and FFmpeg, and Linux. Measure presentation gaps, audio continuity, A/V skew, dropped frames, seek counts and input latency. Include subtitles, local and SMB movies. Recheck #170/#214 so resizing never resurrects a stale image. Reject catch-up bursts, new decode work per resize event, playback drift or worse photo navigation."
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-21T13:09:45.052Z",
-      "taskCount": 68,
+      "lastModified": "2026-12-21T13:17:54.816Z",
+      "taskCount": 69,
       "completedCount": 3,
       "tags": [
         "master"
