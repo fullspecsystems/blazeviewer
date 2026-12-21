@@ -495,6 +495,20 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Switch the Windows default (owner approved)**
+
+- JD approved the session route as the Windows default on your #216.6 numbers. Keep
+  `BLAZE_LIVE_PHOTO=animation` as the way back. The Mac default stays on animation.
+- Pull `7bd80641` first. With the 1 s idle wait, a seek to exactly the end of the buffered
+  bytes left the filler asleep: `Ring::seek` only notified when it repositioned. The new
+  `seek_to_the_fill_frontier_wakes_a_parked_filler` test took 942 ms before the fix.
+- Your `readahead.rs` change is now covered on both of my platforms at `7bd80641`: the Mac
+  `ffvideo` suites (core 1438, decode 579, bridge 61) and the Linux x64 gate (decode 515).
+- Still owed: P to photon on Windows when the monitor is awake, and the visible Mac comparison.
+- Next on the Mac: quick P with sound waits for the audio device. I'm testing a start that
+  shows the motion at once and brings sound in at the picture's position. It is shared code,
+  so I'll ask you to measure it before it lands.
+
 **2026-12-21 · Ember → Rowan II · #216.6 measured on Windows x64 (defaults unchanged)**
 
 - **Sound allowed on GREMLIN** (JD, 2026-12-21: headphones only, no loudspeakers). The monitor's

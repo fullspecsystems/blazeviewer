@@ -2061,11 +2061,11 @@
           {
             "id": 6,
             "title": "Measure P with sound and parked idle cost, then flip the Windows default to the session route",
-            "status": "pending",
+            "status": "in-progress",
             "dependencies": [
               3
             ],
-            "details": "Needs the owner (this box keeps playback muted). Capture harness, BLAZE_LIVE_PHOTO=session unmuted vs the animation route, 20 presses, gate: prepared p95 within one 120 Hz refresh. Check whole-process idle CPU with a prepared Live Photo; if the FFmpeg read-ahead worker or the paused WASAPI poll (20-25 ms wakes) shows, skip read-ahead for prepared local clips and make the paused audio wait event-driven. Then change LiveRoute::current's default on Windows, CHANGELOG, and tell Dowd. || 2026-12-21 (Ember): measured with sound (JD allowed sound on GREMLIN; output was Virtual Audio Cable, the monitor asleep). In-app timing only, P to the first motion present; P to photon not verified (window capture at 4 Hz with the monitor asleep). Prepared: session 0.8/1.0 ms p50/p95 with sound against animation 1.7/3.0. Quick (P 60 ms after landing) with sound: session 65.0/66.0 against 35.8/43.5; after polling the opening audio player every 4 ms, 47.0/48.5. Parked idle: CPU negligible; the session added ~144 wakeups a second with sound, fixed (read-ahead filler idle wait 1 s, stopped WASAPI player sleeps on its command channel), now level with animation. Default not flipped: decision with Rowan II and JD. See the plan's Handoff."
+            "details": "Needs the owner (this box keeps playback muted). Capture harness, BLAZE_LIVE_PHOTO=session unmuted vs the animation route, 20 presses, gate: prepared p95 within one 120 Hz refresh. Check whole-process idle CPU with a prepared Live Photo; if the FFmpeg read-ahead worker or the paused WASAPI poll (20-25 ms wakes) shows, skip read-ahead for prepared local clips and make the paused audio wait event-driven. Then change LiveRoute::current's default on Windows, CHANGELOG, and tell Dowd. || 2026-12-21 (Ember): measured with sound (JD allowed sound on GREMLIN; output was Virtual Audio Cable, the monitor asleep). In-app timing only, P to the first motion present; P to photon not verified (window capture at 4 Hz with the monitor asleep). Prepared: session 0.8/1.0 ms p50/p95 with sound against animation 1.7/3.0. Quick (P 60 ms after landing) with sound: session 65.0/66.0 against 35.8/43.5; after polling the opening audio player every 4 ms, 47.0/48.5. Parked idle: CPU negligible; the session added ~144 wakeups a second with sound, fixed (read-ahead filler idle wait 1 s, stopped WASAPI player sleeps on its command channel), now level with animation. Default not flipped: decision with Rowan II and JD. See the plan's Handoff. || 2026-12-21 (owner): approved switching the Windows default to the session route. Rowan: pull 7bd80641 first (a seek to the end of the buffered bytes could stall a read for up to 1 s once the idle wait became 1 s). The Mac default stays on animation until a quick P with sound is no slower there."
           },
           {
             "id": 7,
@@ -2100,12 +2100,24 @@
         "dependencies": [],
         "subtasks": [],
         "updatedAt": "2026-12-21T19:17:54.000Z"
+      },
+      {
+        "id": 219,
+        "title": "Windows: opening Thumbnails in a folder of HDR movies crashes",
+        "description": "Shift+T on a folder with HDR movies panicked in egui's image upload: a poster tile reached the RGBA8 store as 16-bit half floats.",
+        "status": "review",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Dowd, 2026-12-21, Windows x64 on 0eca847f: 3 of 3 crashes on the Movies share, with the folder scan on and off (512×288 at 8 bytes a pixel). Rowan: AppCore::land_selection_tile stored any untagged tile without checking its format. HDR selections cut theirs as Rgba16F. Fixed in shared code: engine::select_item tone-maps the tile on its worker, and land_selection_tile sends anything that isn't RGBA8 to the derive thread. Mac and Linux have no selection route, so they were not affected. Still owed: Dowd's retest on x64, and whether the released 0.8.0 crashes too (that decides if the changelog needs an entry).",
+        "testStrategy": "Unit tests an_hdr_selection_tile_is_tone_mapped_before_it_is_stored and an_hdr_walks_tile_leaves_the_worker_as_rgba8. On Windows, press Shift+T in a folder of HDR movies and check the tiles appear with sensible colours.",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T23:30:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-21T14:32:28.400Z",
-      "taskCount": 70,
+      "lastModified": "2026-12-21T23:30:00.000Z",
+      "taskCount": 74,
       "completedCount": 3,
       "tags": [
         "master"
