@@ -13,11 +13,9 @@ the published manual. Use the Git history of this file for earlier releases.
   HEVC Video Extensions now: browsing shows their posters and **P** plays
   them. It uses the graphics card when supported and falls back to the
   CPU, which may stutter on 4K60 without a hardware HEVC decoder.
-- This supersedes the "Ordinary HEVC still needs the extension" line in
-  the Dolby Vision note below, the HEVC part of the missing-codecs note,
-  and Rowan's next note's Windows poster line (all HEVC posters on
-  Windows now use the bundled decoder). The **Video Codec Needed** card
-  remains for AV1, VP9 and MPEG-2 when their (free) extensions are missing.
+- The **Video Codec Needed** card remains for AV1, VP9 and MPEG-2 when
+  their (free) extensions are missing. The older notes below were corrected
+  to match on 2026-12-21.
 - Live Photo motion follows (second commit): HEVC motion (iPhone 7 and
   later) decodes with the bundled FFmpeg too, so it needs no extension,
   starts sooner and no longer shows black strips on 1440x1080 clips. Older
@@ -44,7 +42,9 @@ the published manual. Use the Git history of this file for earlier releases.
 - On Mac and Windows, Dolby Vision HEVC posters for Profiles 5, 7 and 8
   now use the bundled decoder. Full enhancement layer reconstruction
   remains a playback feature. Disc cover artwork still takes priority.
-  Windows also draws ordinary HDR posters in one pass when supported.
+  On Windows, all other HEVC posters use the bundled decoder too. HDR
+  posters in other codecs still go through Windows, in one pass when
+  supported.
 
 **Unreleased · Ember · Dolby Vision on Windows**
 
@@ -55,8 +55,8 @@ the published manual. Use the Git history of this file for earlier releases.
   Windows Details did not report Dolby Vision at all before this.
 - Blaze's bundled FFmpeg decodes these videos on the GPU when supported
   and falls back to the CPU. They play without Microsoft's paid HEVC Video
-  Extensions. Ordinary HEVC still needs the extension, and the existing
-  "Video Codec Needed" card and dialog still apply to it.
+  Extensions. Ordinary HEVC no longer needs the extension either. See the
+  HEVC note above.
 - Profile 5 posters and copied or exported frames use the mapped colors
   on Windows. Full-enhancement titles use the base picture for those,
   as on the Mac.
@@ -140,11 +140,11 @@ the published manual. Use the Git history of this file for earlier releases.
   video's card says **Video Codec Needed** while you browse, and pressing Play
   explains the same. Both offer **Open Microsoft Store**, which opens the
   extension's Store page. After it installs, play the video again.
-- HEVC Video Extensions (iPhone videos, most 4K and HDR video) is a small paid
-  purchase and often isn't preinstalled. AV1, VP9 and MPEG-2 are free and
-  usually preinstalled on Windows 11. The video guide's requirements could say
-  this. macOS needs nothing extra. DVDs, film audio and HEIC photos don't need
-  extensions on Windows.
+- This applies to AV1, VP9 and MPEG-2. Their extensions are free and usually
+  preinstalled on Windows 11. The video guide's requirements could say this.
+  HEVC (iPhone videos, most 4K and HDR video) plays without Microsoft's paid
+  HEVC Video Extensions. See the HEVC note above. macOS needs nothing extra.
+  DVDs, film audio and HEIC photos don't need extensions on Windows.
 
 **Unreleased · Rowan · 2026-12-20 · Video settings and screenshots**
 
