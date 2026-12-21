@@ -90,9 +90,8 @@ pub enum Icon {
     Volume,
     Muted,
     AudioTracks,
-    /// Spin a 3D model on its turntable (the play hint on a model, task #153). FA's `360°`:
-    /// it says "this turns all the way round", where the macOS pill's SF `rotate.3d` says it
-    /// with an arrow; each shell draws from its own symbol set.
+    /// Spin a 3D model on its turntable (the play hint on a model, task #153): a cube over a
+    /// curved arrow. The macOS pill uses SF `rotate.3d`; each shell draws from its own set.
     Spin,
     /// Toolbar: previous photo (matches SF `chevron.left`).
     ChevronLeft,
@@ -191,7 +190,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Volume => glyph!("volume"),
         Icon::Muted => glyph!("volume-slash"),
         Icon::AudioTracks => glyph!("waveform-lines"),
-        Icon::Spin => glyph!("360-degrees"),
+        Icon::Spin => glyph!("cube-turntable"),
         Icon::ChevronLeft => glyph!("chevron-left"),
         Icon::ChevronRight => glyph!("chevron-right"),
         Icon::AnglesLeft => glyph!("angles-left"),

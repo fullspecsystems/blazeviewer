@@ -9,8 +9,9 @@ the published manual. Use the Git history of this file for earlier releases.
 **Unreleased · Rowan · Redrawn icons on Windows and Linux**
 
 - Twelve icons look slightly different: Undo, Recycle Bin, Quick Sort, up one
-  folder, Live Photo, Muted, 360°, subtitles, audio tracks, recognized text, AI
-  description and Ask. Meanings, labels and positions are the same. The Mac app
+  folder, Live Photo, Muted, Spin (3D models), subtitles, audio tracks, recognized text, AI
+  description and Ask. Spin changes the most, from 360° to a cube on a
+  turntable. Meanings, labels and positions are the same. The Mac app
   uses its own system symbols and hasn't changed.
 - No guide text changes. Existing Windows screenshots can stay until their next
   recapture.
