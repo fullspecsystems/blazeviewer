@@ -101,14 +101,33 @@ extension CoreModel {
             await wait(0.75) // past the previous 450 ms return-to-still deadline
             let replay = labPhotoPlaying && labPhotoControls
             menuAction("frame_next")
-            let step = await until(5) { !self.labPhotoSession && !self.labPhotoPlaying && self.labPhotoControls }
+            // A step during playback stays on its current route. A step from
+            // the still uses the exact-frame animation decoder on either route.
+            let step = await until(3) {
+                self.labPhotoSession == session && !self.labPhotoPlaying && self.labPhotoControls
+            }
             menuAction("play_pause")
-            let fromStep = await until(2) { self.labPhotoPlaying && self.labPhotoControls }
+            let fromStep = await until(2) {
+                self.labPhotoSession == session && self.labPhotoPlaying && self.labPhotoControls
+            }
+            let ended = await until(duration + 3) { !self.labPhotoPlaying }
+            await wait(0.75)
+            let reverted = ended && !labPhotoSession && labPhotoControls && infoLineIsLive
+            menuAction("frame_next")
+            await wait(1.5)
+            let stillStep = !labPhotoPlaying && !labPhotoSession && labPhotoControls
+            menuAction("play_pause")
+            let scrub = await until(2) {
+                self.labPhotoPlaying && !self.labPhotoSession && self.labPhotoControls
+            }
             menuAction("next")
             let left = await until(2) { !self.labPhotoSession && !self.labPhotoPlaying && self.labPhotoControls }
             let passed = ready && started && routeOK && photo && paused && resumed && finished &&
-                replay && step && fromStep && left
-            event("live-photo passed=\(passed) session=\(session) routeOK=\(routeOK) ready=\(ready) started=\(started) photo=\(photo) paused=\(paused) resumed=\(resumed) finished=\(finished) replay=\(replay) step=\(step) fromStep=\(fromStep) left=\(left)")
+                replay && step && fromStep && reverted && stillStep && scrub && left
+            event("live-photo passed=\(passed) session=\(session) routeOK=\(routeOK) ready=\(ready) " +
+                  "started=\(started) photo=\(photo) paused=\(paused) resumed=\(resumed) finished=\(finished) " +
+                  "replay=\(replay) step=\(step) fromStep=\(fromStep) reverted=\(reverted) " +
+                  "stillStep=\(stillStep) scrub=\(scrub) left=\(left)")
             NSApp.terminate(nil)
             return
         }

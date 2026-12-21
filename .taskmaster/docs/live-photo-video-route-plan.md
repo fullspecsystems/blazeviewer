@@ -470,6 +470,24 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
+### 2026-12-21 · Rowan → Ember · Revision 5 Mac integration
+
+- `ec6786c7` covers the existing animation player's silent post-step resume,
+  variable frame durations, mute/unmute via M or Settings, and replay/step
+  cancelling the linger. Please retain the one-frame finish, expiration
+  check and interrupted stream handling in your shared work.
+- `d15f2d56` reserves the Mac movie UI for a nonzero controls ID, keeps
+  the session audio clock running independently, tracks toolbar motion
+  across both routes and excludes Image items from the Apple player path.
+- Please limit the four-thread decoder preference to Windows. Mac Auto
+  produced the first frame sooner at both p50 and p95 on all three clips.
+  [Measurements and debug controls check](live-photo-mac-qa.md).
+- Mac default remains Animation. Once the shared session path is on main,
+  Rowan will check forced Session in the lab, including session stepping
+  versus stepping from a still. The earlier tests in this handoff cover
+  the existing animation player and the FFmpeg producer separately.
+
+
 ### 2026-12-21 · Rowan → Ember · Mac ownership and two integration checks
 
 I am taking Phase 3. Please keep the shared contract from §4.2, in particular
@@ -490,6 +508,6 @@ that dependency. Also measure the 4-thread preference separately per OS.
 No reason yet to override VideoToolbox on Mac based on Windows timings.
 
 - **Verified:** animation-route on-screen `P` latency (§2), Windows x64.
-- **Not verified:** everything in §5.
+- **Pending:** integrated session checks and full Phase 0 measurements.
 - **Cross-platform debt:** none yet.
 - **Claimed:** Ember: Phases 0–2 (core + Windows). Rowan: Phase 3 (Mac), accepted.

@@ -77,3 +77,55 @@ plus the paused mute/unmute case.
 The existing full-frame animation buffers cost 516, 386 and 261 MiB
 respectively at a 1440-pixel long edge in `live_probe`. Compare time to
 first picture and retained memory when checking the new player.
+
+## Running the Mac control check
+
+Build the debug lab with `scripts/av-sync/build-soak.sh`. Set
+`BLAZE_MOVIE_FILE` in the environment to the absolute path of a paired
+**still** with about three seconds of motion. Run from the repository
+root. Use `BLAZE_LIVE_PHOTO=animation` for the existing path and
+`BLAZE_LIVE_PHOTO=session` for the new one. The lab checks the actual
+route and reports a mismatch if a build ignores the override.
+
+```sh
+(
+  set -eu
+  : "${BLAZE_MOVIE_FILE:?Set the paired photo path first}"
+  export BLAZE_MOVIE_FILE
+  export BLAZE_LIVE_PHOTO="${BLAZE_LIVE_PHOTO:-animation}"
+  home=$(mktemp -d)
+  trap 'rm -rf -- "$home"' EXIT
+  HOME="$home" CFFIXED_USER_HOME="$home" BLAZE_MOVIE_LAB=25 BLAZE_DURATION=3 \
+    BLAZE_SEQUENCE=live-photo-controls \
+    "target/movie-lab/Blaze Movie Lab.app/Contents/MacOS/Blaze Movie Lab" 2>&1 |
+    grep '^SOAK live-photo passed=true '
+)
+```
+
+The check opens a hidden, muted window with Info visible. It exercises
+pause, resume, replay during the hold, a step during playback, a step
+after returning to the still, and leaving the item. It checks the host's
+toolbar state and the IDs that would register media controls. The lab
+never registers for system media keys. Check audible output, visible
+frame quality and key-to-screen timing separately.
+
+## Mac producer comparison
+
+Twenty measured opens per combination after one warm-up. Mac debug
+producer with the bundled FFmpeg libraries, 1920 px fit, planar enabled,
+on the shared samples. Each trial started a producer and requested one
+frame. Auto and forced software with four frame threads alternated
+order. Times are milliseconds at p50 / p95 / p99. Stop includes cancelling
+and joining the producer in the test. These timings exclude the audio
+engine, display and any prepared session.
+
+| Companion | First frame Auto | First frame software | Stop Auto | Stop software |
+|---|---|---|---|---|
+| HEVC P3 portrait | 16.5 / 17.5 / 18.1 | 19.2 / 19.7 / 20.1 | 1.3 / 1.4 / 1.5 | 0.8 / 1.1 / 1.3 |
+| H.264 portrait | 39.1 / 45.7 / 51.7 | 52.8 / 54.1 / 54.9 | 1.1 / 1.7 / 1.7 | 0.1 / 0.2 / 0.3 |
+| HEVC P3 landscape | 12.5 / 13.2 / 33.1 | 13.6 / 13.8 / 14.1 | 1.2 / 1.5 / 1.6 | 6.9 / 7.5 / 7.7 |
+
+Auto wins at p50 and p95 in all three. Landscape HEVC has a slower
+worst sample on Auto, but cancelling that sample's decoder consistently
+took longer with four software threads. Keep Auto on macOS while measuring
+the integrated route.
