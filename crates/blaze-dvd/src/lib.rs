@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod clock;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +33,9 @@ struct Extent {
     file: usize,
     offset: u64,
     end: u64,
+    // MPEG presentation and decode clock, in 90 kHz ticks. Zero unless
+    // this extent follows a verified layer clock reset.
+    pts_offset: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -52,8 +56,8 @@ pub struct Title {
 }
 
 impl Title {
-    /// Independently seekable DVD streams in movie time. A filesystem
-    /// split by itself never needs a clock or decoder change.
+    /// Fallback streams if the NAV packs cannot establish a continuous
+    /// clock. Ordinary VOB splits and verified resets need no restart.
     pub fn clock_parts(&self) -> &[(Duration, Arc<Title>)] {
         &self.clock_parts
     }
@@ -391,6 +395,7 @@ impl Set {
                     file,
                     offset,
                     end,
+                    pts_offset: 0,
                 });
                 len = end;
                 pos = next;
@@ -455,8 +460,21 @@ impl Set {
             if at >= title.duration {
                 return Err(Unsupported);
             }
-            if !clocks_touch(self.nav_clock(last), self.nav_clock(next)) {
-                title.install_layer_break(index, at);
+            let before = self.nav_clock(last);
+            let after = self.nav_clock(next);
+            if !clocks_touch(before, after) {
+                // Preserve decoder and audio queues across a layer break.
+                // A NAV end is exclusive. Align the next NAV start with it
+                // exactly, including any audio packet straddling the cut.
+                let shift =
+                    clock::reset_offset(self.nav_clock(cells[0].first_sector), before, after, at);
+                if let Some(ticks) = shift {
+                    for e in &mut title.extents[index..] {
+                        e.pts_offset = ticks;
+                    }
+                } else {
+                    title.install_layer_break(index, at);
+                }
             }
         }
         Ok(title)
@@ -598,9 +616,14 @@ impl Reader {
             let e = &self.title.extents[i];
             let offset = e.offset + (pos - e.start);
             let count = data.len().min((e.end - pos) as usize);
+            let ticks = e.pts_offset;
             let file = self.file(e.file)?;
-            file.seek(SeekFrom::Start(offset))?;
-            file.read_exact(&mut data[..count])?;
+            if ticks == 0 {
+                file.seek(SeekFrom::Start(offset))?;
+                file.read_exact(&mut data[..count])?;
+            } else {
+                clock::read(file, offset, &mut data[..count], ticks)?;
+            }
             data = &mut data[count..];
             pos += count as u64;
         }

@@ -52,8 +52,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
   the backup indexes on a damaged copy and skips incomplete titles.
   On TV discs, browse individual episodes in disc order. Blaze skips
   tiny navigation clips and looks past opening cards on long main features.
-  A concert can keep playing across a disc layer change mid-song with
-  the same audio mix. The time bar follows the playable title and skips
+  When a DVD resets its clock at a layer change and supplies valid timing,
+  picture and sound continue through the cut without a pause.
+  The time bar follows the playable title and skips
   empty navigation time at the end. Open `DVD-ROM` separately for PC extras.
 - Interlaced DVDs now play with smoother motion and fewer comb-like edges
   on Mac and Windows. On Mac this also works for interlaced files

@@ -16,7 +16,7 @@ ISO mounting and online lookups out of scope.
 | #197 Chapters | Jump to a named scene in an MKV or MP4. | Try a concert, a long film and a short clip with a crowded timeline. |
 | #198 Blu-ray folders | Enter a folder and see the likely main feature. | Compare the choice with the intended cut before wiring playback. |
 | #199 Picture subtitles | Select an embedded PGS track in an MKV or M2TS. | Compare signs, dialogue and a high-DPI close-up on actual displays. |
-| #206 DVD folders | Play a linear title across VOB boundaries and select a VobSub track. | Review motion on interlaced video and audio at a clock reset. |
+| #206 DVD folders | Play a linear title across VOB boundaries and select a VobSub track. | Listen across the concert clock reset with the continuous reader (#208). |
 
 ## What happens when I open a Blu-ray folder?
 
@@ -319,7 +319,7 @@ and transitions in the shipping player. Use a temporary profile for QA.
 | --- | --- |
 | TV DVD, 17 titles | Titles 3–10 are the eight episodes. Nine extras follow. No automatic jump from 10 into the extras. |
 | Bonus DVD with PC content | Nine peers. Opening DVD-ROM directly still shows its 158 files. |
-| Concert DVD | Two parts across the clock reset at 3961.92 s. Check both audio mixes around the join. |
+| Concert DVD | One continuous reader across the clock reset at 3961.925 s. Check both audio mixes around the join. |
 | 144-playlist Blu-ray | One movie plus 18 verified standalone extras. Picking an extra must not reuse the movie's external SRT. |
 | Three-clip Blu-ray | One continuous title. Do not promote the intro and tail to the Titles menu. |
 | The Godfather (1972), UHD, 32 playlists | Select 00800, stream 00005, 95,312,769,024 bytes, 2:55:28 and 24 chapters. Skip 00020, which repeats the same clip 243 times. |
@@ -342,6 +342,27 @@ Check Details during playback for **Profile 7** and **Dolby Vision
 mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
+
+**2026-12-21 · Rowan → Ember · Continuous DVD playback (#208, review)**
+
+- R30 resets its clock inside VOB 4. The two adjacent NAV packs establish
+  an offset of 356,570,869 ticks at 90 kHz. The DVD reader adds it to the
+  second part's presentation and decode timestamps in memory. One demuxer
+  per worker now spans the entire title. No new session, audio stop, track
+  renumbering, extra decoder or pre-roll. Uncertain timing retains the split
+  reader fallback. The source stays read-only.
+- Mac Movie Lab, muted. AC-3 and PCM frame intervals across the cut fell
+  from 295 and 313 ms to 11 and 17 ms. A repeat with PCM queue diagnostics
+  measured 21 ms on each. All 10 ms windows in the buffers straddling the
+  cut had signal, with over 700 ms scheduled after enqueue, no underrun and
+  no restart. These are frame delivery and audio buffer checks. JD's ear
+  check and physical scanout are separate. Four paused seeks across the
+  cut per mix, end, Replay, all seven VOB joins and 34 titles passed.
+- Set `BLAZE_DVD_FOLDER` to the concert's `VIDEO_TS` directory and
+  `BLAZE_DVD_RESET_MS=3961925`. Run `cargo test -p blaze-decode --features ffvideo --lib dvd_local_clock_reset -- --ignored --nocapture`.
+  Use `ffprobe` on Windows. Passed on Mac and Windows ARM64. Linux ARM64
+  passed with the relevant sectors in a sparse RAM fixture. Check Windows
+  x64 with both mixes, including seeks to chapters 13 and 14 and back.
 
 **2026-12-21 · Rowan → Ember · Concert DVD clock reset (#208, high)**
 

@@ -1623,6 +1623,94 @@ mod tests {
 mod field_tests {
     use super::*;
 
+    /// One unbroken decode across an interlaced NTSC concert DVD clock reset. Also seek
+    /// back and forth on the same readers, as the playing app does.
+    #[test]
+    #[ignore = "set BLAZE_DVD_FOLDER and BLAZE_DVD_RESET_MS (R30 Disc 1: 3961925)"]
+    fn dvd_local_clock_reset() {
+        let root = std::path::PathBuf::from(std::env::var_os("BLAZE_DVD_FOLDER").unwrap());
+        let at = Duration::from_millis(
+            std::env::var("BLAZE_DVD_RESET_MS")
+                .unwrap()
+                .parse()
+                .unwrap(),
+        );
+        let title = blaze_dvd::scan(&root, || false).unwrap().titles.remove(0);
+        let input = VideoInput::Dvd(Arc::new(title));
+        let starts = [
+            at - Duration::from_secs(1),
+            at + Duration::from_secs(3),
+            at - Duration::from_secs(2),
+        ];
+        for deinterlace in [false, true] {
+            let (mut r, _) = Reader::open(
+                &input,
+                None,
+                Arc::new(AtomicBool::new(false)),
+                crate::VideoProducerOptions {
+                    planar: true,
+                    supports_p010: true,
+                    deinterlace,
+                },
+            )
+            .unwrap();
+            r.read_frame().unwrap().unwrap();
+            let step = if deinterlace { 1501.5 } else { 3003. };
+            for start in starts {
+                let target = r.target_units(start);
+                r.seek(r.seek_starts(target).0).unwrap();
+                let mut prev = None;
+                for _ in 0..500 {
+                    let ts = r.read_frame().unwrap().expect("early end at layer break").0;
+                    if let Some(old) = prev {
+                        assert!(
+                            ((ts - old) as f64 - step).abs() <= 1.,
+                            "deinterlace={deinterlace}, {old} → {ts}"
+                        );
+                    } else {
+                        assert!(ts <= target + 3003, "missed seek at {start:?}");
+                    }
+                    prev = Some(ts);
+                    if ts >= target + 270_000 {
+                        break;
+                    }
+                }
+                assert!(prev.unwrap() >= target + 270_000);
+            }
+        }
+        let details = crate::ff_probe_video_details(&input, 1).unwrap();
+        assert!(!details.tracks.audio.tracks.is_empty());
+        for track in &details.tracks.audio.tracks {
+            let Some(crate::TrackLocator::FfStream(key)) = details.tracks.locator(track.id) else {
+                panic!()
+            };
+            let mut audio = crate::FfAudioDecoder::open_track(&input, 2, Some(*key)).unwrap();
+            assert_eq!(audio.stream_index(), *key);
+            for start in starts {
+                audio.seek(start).unwrap();
+                let frames = audio.rate() as usize / 100;
+                // The first read after a seek can start at an audio packet
+                // boundary. From there, 10 ms of samples must advance the
+                // clock by 10 ms, including the packet across the break.
+                let mut expected = None;
+                for _ in 0..300 {
+                    let samples = audio.read(frames).unwrap();
+                    assert_eq!(samples.len(), frames * audio.channels() as usize);
+                    let actual = audio.position();
+                    if let Some(t) = expected {
+                        assert!(
+                            actual.abs_diff(t) < Duration::from_millis(1),
+                            "mix {key:x}, {actual:?} expected {t:?}"
+                        );
+                    } else {
+                        assert!(actual.abs_diff(start) < Duration::from_millis(45));
+                    }
+                    expected = Some(actual + Duration::from_millis(10));
+                }
+            }
+        }
+    }
+
     fn open() -> Reader {
         fixture_reader("fields.mpg", true)
     }

@@ -165,7 +165,7 @@ fn check_chapter_clock(t: Arc<Title>, start: Duration) {
     for e in &t.extents {
         reader.read_at(e.start, &mut sector).unwrap();
         if let Ok(nav) = oxideav_dvd::NavPack::parse(&sector) {
-            pts.push(nav.pci.vobu_s_ptm);
+            pts.push(nav.pci.vobu_s_ptm.wrapping_add(e.pts_offset));
         }
     }
     // A chapter starts a cell, but some cells don't start chapters.
@@ -184,7 +184,12 @@ fn check_chapter_clock(t: Arc<Title>, start: Duration) {
             }
             if let Ok(nav) = oxideav_dvd::NavPack::parse(&sector) {
                 let seconds = start.as_secs_f64()
-                    + f64::from(nav.pci.vobu_s_ptm.wrapping_sub(pts[0])) / 90_000.;
+                    + f64::from(
+                        nav.pci
+                            .vobu_s_ptm
+                            .wrapping_add(pair[1].pts_offset)
+                            .wrapping_sub(pts[0]),
+                    ) / 90_000.;
                 joins.push(format!("{seconds:.3}"));
                 break;
             }
@@ -333,6 +338,19 @@ fn dvd_one_second_navigation_does_not_round_up_to_a_playable_title() {
     assert!(set.title(entry, 1).is_ok(), "keep a short real clip");
 }
 
+fn nav_sector(start: u32, end: u32) -> [u8; DVD_SECTOR] {
+    let mut sector = [0; DVD_SECTOR];
+    sector[..45].copy_from_slice(&[
+        0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xc3, 0xf8, 0, 0, 1, 0xbb, 0, 18, 0x80, 0xc4,
+        0xe1, 8, 0xe1, 0x7f, 0xb9, 0xe0, 0xe6, 0xb8, 0xc0, 0x20, 0xbd, 0xc0, 0, 0xbf, 0xe0, 2, 0,
+        0, 1, 0xbf, 3, 0xd4, 0,
+    ]);
+    sector[0x39..0x3d].copy_from_slice(&start.to_be_bytes());
+    sector[0x3d..0x41].copy_from_slice(&end.to_be_bytes());
+    sector[0x400..0x407].copy_from_slice(&[0, 0, 1, 0xbf, 3, 0xfa, 1]);
+    sector
+}
+
 #[test]
 fn terminal_navigation_pack_has_time_but_no_playable_frames() {
     let tmp = disc();
@@ -350,15 +368,7 @@ fn terminal_navigation_pack_has_time_but_no_playable_frames() {
 
     // Minimal MPEG-PS pack with PCI and DSI. The final 12 NTSC frames
     // exist only in the navigation clock. No audio or video follows.
-    let mut sector = [0; DVD_SECTOR];
-    sector[..45].copy_from_slice(&[
-        0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xc3, 0xf8, 0, 0, 1, 0xbb, 0, 18, 0x80, 0xc4,
-        0xe1, 8, 0xe1, 0x7f, 0xb9, 0xe0, 0xe6, 0xb8, 0xc0, 0x20, 0xbd, 0xc0, 0, 0xbf, 0xe0, 2, 0,
-        0, 1, 0xbf, 3, 0xd4, 0,
-    ]);
-    sector[0x39..0x3d].copy_from_slice(&90_000u32.to_be_bytes());
-    sector[0x3d..0x41].copy_from_slice(&126_036u32.to_be_bytes());
-    sector[0x400..0x407].copy_from_slice(&[0, 0, 1, 0xbf, 3, 0xfa, 1]);
+    let mut sector = nav_sector(90_000, 126_036);
     for payload in [0u32, 1] {
         sector[0x40f..0x413].copy_from_slice(&payload.to_be_bytes());
         v.seek(SeekFrom::Start(u64::from(last) * SECTOR)).unwrap();
@@ -375,7 +385,7 @@ fn terminal_navigation_pack_has_time_but_no_playable_frames() {
 }
 
 #[test]
-fn concert_layer_change_splits_readers_but_keeps_all_chapters() {
+fn concert_layer_change_falls_back_to_split_readers_without_clocks() {
     let tmp = disc();
     let mut v = vob(&tmp, "VTS_01_1.VOB", LEN);
     let dir = Directory::open(tmp.path(), &|| false).unwrap();
@@ -422,6 +432,64 @@ fn concert_layer_change_splits_readers_but_keeps_all_chapters() {
         .read_at(0, &mut buf)
         .unwrap();
     assert_eq!(buf[0], b'b');
+    // With usable NAV timing the same programme can stay in one decoder.
+    let put = |v: &mut fs::File, sector: u32, bytes: &[u8]| {
+        v.seek(SeekFrom::Start(u64::from(sector) * SECTOR)).unwrap();
+        v.write_all(bytes).unwrap();
+    };
+    put(
+        &mut v,
+        set.ifo.pgcs[i].cells[0].first_vobu_start_sector,
+        &nav_sector(5400, 54000),
+    );
+    put(&mut v, at - 50, &nav_sector(510_000, 545_940));
+    put(&mut v, at, &nav_sector(7748, 85_826));
+    // Video with both PTS and DTS, private audio with just PTS.
+    let mut picture = nav_sector(0, 0);
+    picture[14..33].copy_from_slice(&[
+        0, 0, 1, 0xe0, 7, 236, 128, 192, 10, 49, 0, 1, 60, 137, 17, 0, 1, 37, 19,
+    ]);
+    let mut sound = picture;
+    sound[17..29].copy_from_slice(&[0xbd, 7, 236, 128, 128, 5, 33, 0, 1, 79, 199, 0x81]);
+    put(&mut v, at - 1, &picture);
+    put(&mut v, at + 1, &picture);
+    put(&mut v, at + 2, &sound);
+    let joined = set.title(entry, 2).unwrap();
+    assert_eq!(joined.chapters, t.chapters);
+    assert_eq!(joined.duration, t.duration);
+    assert!(
+        joined.clock_parts().is_empty(),
+        "restart at a known clock reset"
+    );
+    let mut reader = Reader::open(Arc::new(joined)).unwrap();
+    let offset = a.byte_len() - SECTOR;
+    let mut all = [0u8; 4 * DVD_SECTOR];
+    assert_eq!(reader.read_at(offset, &mut all).unwrap(), all.len());
+    assert_eq!(&all[..DVD_SECTOR], &picture);
+    assert_eq!(
+        &all[2 * DVD_SECTOR + 23..2 * DVD_SECTOR + 33],
+        &[49, 0, 33, 169, 41, 17, 0, 33, 145, 179]
+    );
+    assert_eq!(
+        &all[3 * DVD_SECTOR + 23..3 * DVD_SECTOR + 29],
+        &[33, 0, 33, 188, 103, 0x81]
+    );
+    // A demuxer may seek inside a timestamp. Unaligned reads and whole
+    // sectors must give the exact same view and leave the VOB intact.
+    for first in [2 * DVD_SECTOR + 25, 3 * DVD_SECTOR + 26, 23, DVD_SECTOR - 1] {
+        let mut slice = vec![0; all.len() - first - 1];
+        reader.read_at(offset + first as u64, &mut slice).unwrap();
+        assert_eq!(slice, all[first..all.len() - 1]);
+        let mut single = [0];
+        reader.read_at(offset + first as u64, &mut single).unwrap();
+        assert_eq!(single[0], all[first]);
+    }
+    let mut v = fs::File::open(tmp.path().join("VTS_01_1.VOB")).unwrap();
+    v.seek(SeekFrom::Start(u64::from(at + 1) * SECTOR)).unwrap();
+    let mut raw = [0; DVD_SECTOR];
+    v.read_exact(&mut raw).unwrap();
+    assert_eq!(raw, picture);
+
     set.ifo.pgcs[i].cells[2].first_vobu_start_sector += 1;
     assert_eq!(set.title(entry, 2).unwrap_err(), Unavailable::Unsupported);
 }
