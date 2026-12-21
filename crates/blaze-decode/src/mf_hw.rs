@@ -13,7 +13,7 @@
 #![cfg(windows)]
 
 use windows::core::Interface;
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11Multithread, ID3D11Texture2D,
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
@@ -59,6 +59,26 @@ pub(crate) fn hw_override() -> Option<bool> {
     }
 }
 
+/// `PB_MF_ADAPTER=<part of a name>` puts Media Foundation's device on the first
+/// adapter whose description contains it, case ignored (`AMD`, `NVIDIA`, `Intel`).
+/// Unset, the system's default adapter decodes, as in the app. A diagnostic lever:
+/// a hybrid PC can test each GPU's decoder and video processor. GREMLIN's CI service
+/// gets the AMD iGPU as its default and the desktop session the RTX, and only the
+/// AMD processor compresses scaled HDR (#218).
+unsafe fn chosen_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    let want = std::env::var("PB_MF_ADAPTER").ok()?.to_lowercase();
+    let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+    (0..).map_while(|i| factory.EnumAdapters(i).ok()).find(|a| {
+        a.GetDesc().is_ok_and(|d| {
+            let end = d.Description.iter().position(|&c| c == 0).unwrap_or(128);
+            String::from_utf16_lossy(&d.Description[..end])
+                .to_lowercase()
+                .contains(&want)
+        })
+    })
+}
+
 /// A D3D11 hardware device (video support on, multithread-protected — MF decodes
 /// on its own threads) wrapped in the DXGI device manager the source reader
 /// wants. `None` on any failure (VM, no adapter, driver trouble) — the caller
@@ -68,9 +88,14 @@ pub(crate) fn hw_override() -> Option<bool> {
 pub(crate) unsafe fn dxgi_manager() -> Option<IMFDXGIDeviceManager> {
     let inner = || -> windows::core::Result<IMFDXGIDeviceManager> {
         let mut device: Option<ID3D11Device> = None;
+        let adapter = chosen_adapter();
         D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
+            adapter.as_ref(),
+            if adapter.is_some() {
+                D3D_DRIVER_TYPE_UNKNOWN
+            } else {
+                D3D_DRIVER_TYPE_HARDWARE
+            },
             windows::Win32::Foundation::HMODULE::default(),
             D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             None,

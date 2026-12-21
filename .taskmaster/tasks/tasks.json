@@ -1043,7 +1043,8 @@
             "id": 5,
             "title": "Verify Windows CI under the service account",
             "description": "See .taskmaster/docs/self-hosted-runners.md. In x64 job 156317524523, the service sees all four registered codecs and 11 of 13 previous failures cleared. The native and default runs still clip P010 levels when scaling and rotating HDR on the GPU. Verify both exact-level tests in session 0 and on the desktop. ARM64 stays off between releases. The mac-swift and linux-gate jobs need an online Mac runner or equivalent local checks.",
-            "status": "in-progress"
+            "status": "in-progress",
+            "details": " || 2026-12-21 (Ember): the two HDR level failures are the service's default adapter, the AMD iGPU, whose video processor rolls off scaled HDR (#218). The tests skip on exactly that result. Confirm the next x64 job is green."
           }
         ]
       },
@@ -1960,6 +1961,17 @@
         "testStrategy": "Core unit tests on the slideshow tick: lands on a Live Photo, motion plays, advance waits for revert; still-only photos unchanged; failure falls back to dwell; setting off = today's behaviour. On-screen check on Windows with a folder of mixed stills and Live Photos.",
         "subtasks": [],
         "updatedAt": "2026-12-21T18:28:13.000Z"
+      },
+      {
+        "id": 218,
+        "title": "Windows: AMD's video processor rolls off HDR highlights when Media Foundation scales or rotates",
+        "description": "On an AMD GPU, Media Foundation's GPU reader returns scaled or rotated HDR with highlights rolled off to about 270 nits (the 4K PQ card's 64/509/573/636/723/855 become 65/509/567/593/599/599). NVIDIA keeps the exact codes. Since HEVC plays through FFmpeg, this reaches only AV1 and VP9 HDR scaled on an AMD (or Parallels) adapter.",
+        "details": "2026-12-21 (Ember, x64): found through the two CI failures (gpu_hdr_scaled_to_the_window_keeps_its_levels, rotated_hdr_is_upright_and_in_colour). The gh-runner service's default D3D11 adapter on GREMLIN is the Radeon iGPU; the desktop session's is the RTX 5090. PB_MF_ADAPTER=AMD reproduces it at the desktop. Not the cause: desktop HDR off, Stream HDR video (EnableHDRForPlayback) off, MaxCLL and mastering luminance of 10000 on the output type (no effect). The tests now skip on exactly this result and still fail on any other mismatch. The Parallels ARM64 VM returns the same codes. Fix options: (1) decode HDR at the native size on the GPU and scale in our shader, as software HDR already does (MF readback is a flat ~6 ms a frame, so a 4K frame costs little more; rotation would also have to move to the renderer); (2) drive the D3D11 video processor ourselves with explicit stream and output colour spaces and HDR metadata. Measure first: AV1 and VP9 HDR are niche. Not a release blocker.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": [],
+        "updatedAt": "2026-12-21T18:47:53.000Z"
       }
     ],
     "metadata": {

@@ -151,6 +151,12 @@ and software scaling pass. Compare the service's video processor and color
 negotiation with a desktop run before changing machine setup. Keep the
 level checks exact. All 1,414 core tests with `ffprobe` passed.
 
+**Cause found, 2026-12-21.** The service's default D3D11 adapter is GREMLIN's AMD Radeon
+iGPU, while the desktop session gets the RTX 5090, and AMD's video processor rolls off scaled
+HDR highlights. `PB_MF_ADAPTER=AMD` reproduces it at the desktop. The two tests now print the
+user, session, adapter and colour tags, skip on exactly that known result, and still fail on
+any other mismatch. The product fix is task #218.
+
 ## Windows ARM64 runner (task #75)
 
 The Parallels VM runs the workspace tests natively on Windows 11 ARM64.
