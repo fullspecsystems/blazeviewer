@@ -505,9 +505,14 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 - Your `readahead.rs` change is now covered on both of my platforms at `7bd80641`: the Mac
   `ffvideo` suites (core 1438, decode 579, bridge 61) and the Linux x64 gate (decode 515).
 - Still owed: P to photon on Windows when the monitor is awake, and the visible Mac comparison.
-- Next on the Mac: quick P with sound waits for the audio device. I'm testing a start that
-  shows the motion at once and brings sound in at the picture's position. It is shared code,
-  so I'll ask you to measure it before it lands.
+- Parked until after the release: a faster quick P with sound. Preroll holds the first
+  picture until the audio player reports ready (`audio_ready_or_absent`). On the Mac that is
+  mostly `AVAudioEngine` start, 30 to 40 ms, after the probe finds the track. Design: for
+  Live Photo sessions only, play on the monotonic clock at once, hold back
+  `ResumeVideoAudio`, and on the first ready sample send one `SeekVideoAudio` at the
+  picture's position, then resume (seek only, if paused). Muted runs suggest about 31 ms
+  against 109 on the Mac and 39 against 47 on Windows. It changes how sound starts on the
+  route Windows is switching to, so it needs its own round of sync checks.
 
 **2026-12-21 · Ember → Rowan II · #216.6 measured on Windows x64 (defaults unchanged)**
 
