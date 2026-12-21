@@ -1888,24 +1888,27 @@
           {
             "id": 1,
             "title": "Phase 0: baseline measurements on the animation route",
-            "status": "pending",
-            "dependencies": []
+            "status": "done",
+            "dependencies": [],
+            "details": "x64 capture harness, 20 presses: animation route prepared P p50 15.1 ms (max 20.0), unprepared 137.7 ms."
           },
           {
             "id": 2,
             "title": "Phase 1: core SessionClip, Live Photo profile, lever, Windows",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               1
-            ]
+            ],
+            "details": "Landed behind BLAZE_LIVE_PHOTO=session (dd6f6ba7, 22d69adc, dc1f5946, f35a842b): SessionClip, LiveRoute, the Live Photo profile, revert and re-land, Details facts, capture, review fixes. Six Codex rounds (four plan, two code); log in the plan."
           },
           {
             "id": 3,
             "title": "Phase 2: prime on dwell (unless measurements make it unnecessary)",
-            "status": "pending",
+            "status": "done",
             "dependencies": [
               2
-            ]
+            ],
+            "details": "a4a8ecb4: prepared session P p50 23.5 ms (max 27.9) muted, within one refresh of the animation route; unprepared 82.6 ms. Sound not measured on this box."
           },
           {
             "id": 4,
@@ -1923,6 +1926,22 @@
               3,
               4
             ]
+          },
+          {
+            "id": 6,
+            "title": "Measure P with sound and parked idle cost, then flip the Windows default to the session route",
+            "status": "pending",
+            "dependencies": [
+              3
+            ],
+            "details": "Needs the owner (this box keeps playback muted). Capture harness, BLAZE_LIVE_PHOTO=session unmuted vs the animation route, 20 presses, gate: prepared p95 within one 120 Hz refresh. Check whole-process idle CPU with a prepared Live Photo; if the FFmpeg read-ahead worker or the paused WASAPI poll (20-25 ms wakes) shows, skip read-ahead for prepared local clips and make the paused audio wait event-driven. Then change LiveRoute::current's default on Windows, CHANGELOG, and tell Dowd."
+          },
+          {
+            "id": 7,
+            "title": "Follow-ups found by the #216 review (pre-existing behaviour)",
+            "status": "pending",
+            "dependencies": [],
+            "details": "(a) A paused scrub/animation frame can be replaced by the geometry-change present path: refresh_after_geometry_change defers only for sessions, not animation playback (and video_geometry_stale is consumed only in stop_video). (b) Muting a paused video/Live Photo audio player can let ~200 ms at the old gain play on resume: the WASAPI engine fills ahead at the current gain and SetGain affects later fills only (wasapi_audio.rs ~693); flush and refill on mute, or use endpoint gain. Importance: low-medium; both predate #216."
           }
         ]
       },
