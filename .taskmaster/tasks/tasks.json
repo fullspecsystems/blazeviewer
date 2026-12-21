@@ -1828,18 +1828,6 @@
         "updatedAt": "2026-12-20T18:03:43.314Z"
       },
       {
-        "id": 208,
-        "title": "Prevent picture freezes and audio gaps at disc clock resets",
-        "description": "Keep picture and sound continuous when a disc title crosses a timestamp reset during normal playback.",
-        "status": "review",
-        "priority": "high",
-        "dependencies": [],
-        "details": "On Windows x64 at 6a82e9b6 picture continued on time at the concert break near 1:06:02. The logs showed roughly 250 ms before audio resumed with both AC-3 and PCM. The run was muted. Distinguish actual missing samples from sink buffering before changing the player.\n\n2026-12-21 · Rowan · JD confirmed on Mac that Rush R30 disc 1 at 1:06:02 has an audible interruption and a brief picture freeze followed by a resume. No obvious time jump, though a small skip is unverified. This is the clock reset at 3961.925 s inside VOB 4, between chapters 13 and 14. Mac Movie Lab saw a 297–309 ms delivery pause with deinterlacing on Auto and 312 ms with it off. Decoding the source either side of the reset shows changing frames and continuous signal in both audio mixes. See the Blu-ray plan Handoff for measurements. poll_video waits for Ended before change_movie_part stops video and audio and opens another session. Investigate bounded pre-roll of the next part while preserving the output clock and queued samples. Cancel stale preparation on seek, track change, stop or navigation.\n\n2026-12-21 · Rowan · Verified DVD resets now use one session. Retime PES PTS and DTS by the adjacent NAV clock difference in the read buffer, preserving the natural audio overlap. Unusable timing retains the split fallback. At the R30 cut the muted Mac lab delivered the next frame after 11 and 17 ms, previously 295 and 313 ms. Audio stayed queued with signal through the cut on both mixes. Paused seeks, Replay, VOB boundaries and all 34 titles passed. See bluray-plan.md for the local test, Mac, Windows ARM64 and Linux results. Awaiting an unmuted owner check.",
-        "testStrategy": "Compare authored audio with output at the join on Mac and Windows, including both mixes, paused seeks in both directions and Replay. Check continuity and long-term sync. Keep ordinary file playback unchanged. Measure frame intervals and rendered samples through the join, including missing or repeated material. Verify AC-3 (stream 2 → 3) and PCM (3 → 2) by stable substream ID. Retest deinterlacing Auto and Off, cancellation, seamless VOB boundaries and multi-clip Blu-rays.",
-        "subtasks": [],
-        "updatedAt": "2026-12-21T13:48:16.365Z"
-      },
-      {
         "id": 209,
         "title": "Windows chapter seeks can land a few frames late on M2TS",
         "description": "Measure selective earlier positioning when Media Foundation overshoots a chapter.",
@@ -1890,8 +1878,8 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-21T13:48:16.365Z",
-      "taskCount": 69,
+      "lastModified": "2026-12-21T14:32:28.400Z",
+      "taskCount": 68,
       "completedCount": 3,
       "tags": [
         "master"

@@ -16,7 +16,7 @@ ISO mounting and online lookups out of scope.
 | #197 Chapters | Jump to a named scene in an MKV or MP4. | Try a concert, a long film and a short clip with a crowded timeline. |
 | #198 Blu-ray folders | Enter a folder and see the likely main feature. | Compare the choice with the intended cut before wiring playback. |
 | #199 Picture subtitles | Select an embedded PGS track in an MKV or M2TS. | Compare signs, dialogue and a high-DPI close-up on actual displays. |
-| #206 DVD folders | Play a linear title across VOB boundaries and select a VobSub track. | Listen across the concert clock reset with the continuous reader (#208). |
+| #206 DVD folders | Play a linear title across VOB boundaries and select a VobSub track. | JD confirmed clean sound and picture at the concert reset on Mac (#208). |
 
 ## What happens when I open a Blu-ray folder?
 
@@ -343,7 +343,7 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
-**2026-12-21 · Rowan → Ember · Continuous DVD playback (#208, review)**
+**2026-12-21 · Rowan → Ember · Continuous DVD playback (#208, verified)**
 
 - R30 resets its clock inside VOB 4. The two adjacent NAV packs establish
   an offset of 356,570,869 ticks at 90 kHz. The DVD reader adds it to the
@@ -355,8 +355,9 @@ mapping + enhancement layer** on a P010-capable Mac.
   from 295 and 313 ms to 11 and 17 ms. A repeat with PCM queue diagnostics
   measured 21 ms on each. All 10 ms windows in the buffers straddling the
   cut had signal, with over 700 ms scheduled after enqueue, no underrun and
-  no restart. These are frame delivery and audio buffer checks. JD's ear
-  check and physical scanout are separate. Four paused seeks across the
+  no restart. These are frame delivery and audio buffer checks. JD then played 1:05:30
+  through 1:07:00 on Mac and reported no audible or visible glitch.
+  Four paused seeks across the
   cut per mix, end, Replay, all seven VOB joins and 34 titles passed.
 - Set `BLAZE_DVD_FOLDER` to the concert's `VIDEO_TS` directory and
   `BLAZE_DVD_RESET_MS=3961925`. Run `cargo test -p blaze-decode --features ffvideo --lib dvd_local_clock_reset -- --ignored --nocapture`.
