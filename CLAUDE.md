@@ -394,6 +394,14 @@ is persisted unless the user deliberately invokes the action.
   HEIC/RAW bytes never leave). Results are RAM-only like every other cache,
   and the AI settings tab carries the privacy blurb (a custom endpoint means
   your images upload to that URL — keep it local/trusted).
+- **One accepted OS residual: Windows ShellBags** (owner, 2026-12-21; task #147). Blaze's Open
+  dialogs skip Recent Items, the Jump List and the dialog MRUs (`FOS_DONTADDTORECENT`, its own
+  client GUID; checked by marker search on x64 and ARM64). Windows still records the *folders* any
+  common dialog browses, even on Cancel, in the user's own hive
+  (`HKCU\Software\Classes\Local Settings\…\Shell\BagMRU` and `Bags\N\ComDlg`): binary folder IDs
+  and view settings, never file names, shown in no UI, and not tagged with Blaze or its client
+  GUID. Explorer records the same when you browse a folder. The dialog can't suppress it, and
+  deleting shared shell state isn't ours to do, so it is documented rather than fixed.
 - **On-disk I/O is read-only on every view/cache hot path.** The only files
   Blaze Viewer opens *while viewing* are the photos themselves, and only to *read*:
   directory scan (`read_dir`), decode (`fs::read`), and the panel's
