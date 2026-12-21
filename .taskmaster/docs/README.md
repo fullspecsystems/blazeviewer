@@ -16,6 +16,7 @@ Earlier plans and test reports use the original crate names. See the [internal r
 | [`architecture.md`](./architecture.md) | The system: threads, pipeline, caches, the keypress→photon path. |
 | [`decisions.md`](./decisions.md) | Architecture Decision Records + the open questions awaiting the owner. |
 | [`roadmap.md`](./roadmap.md) | Phased build plan; seed for `.taskmaster/tasks/tasks.json`. |
+| [`owner-manual-checks.md`](./owner-manual-checks.md) | Checks that need JD's eyes, ears or hardware, riskiest first. |
 | [`bluray-plan.md`](./bluray-plan.md) | Draft for chapters, playing the main feature from a Blu-ray folder and PGS picture subtitles. |
 
 ## Research (deep dives, with sources)

@@ -1051,13 +1051,13 @@
       {
         "id": 168,
         "title": "Owner hands-on checks (no code): one checklist for everything left to try by hand",
-        "description": "Created by the 2026-11-29 triage so closed tasks do not stay open just for a manual check. Strike items as you go; file a bug for anything that fails.",
+        "description": "The living list is .taskmaster/docs/owner-manual-checks.md (2026-12-21, at the owner's request). Add and tick checks there. The subtasks below are the older list, folded into it and kept for history.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
-        "details": null,
+        "details": "2026-12-21: subtask .1 (0.4.0 to 0.5.0 update) no longer applies. The release-day section covers updating from 0.8.0.",
         "testStrategy": "",
-        "updatedAt": "2026-11-29",
+        "updatedAt": "2026-12-22T02:30:00.000Z",
         "subtasks": [
           {
             "id": 1,
@@ -2117,13 +2117,13 @@
         "id": 220,
         "title": "Windows: Undo Delete fails when Explorer hides file extensions",
         "description": "With HideFileExt=1, the Windows default, Del recycles the file but Blaze shows the permanent-delete icon and Ctrl+Z restores nothing.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
-        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact. || 2026-12-21: fixed by Armin in dcfd1dc5. pick_binned needs the original folder, the listed name with or without its extension, the real extension on the bin's own $R file, and a deletion no older than this one. A tie offers no Undo. The handle takes the real file name before a restore. Checked on the ARM64 VM with extensions hidden: core 1453, the real-bin round trip, and Del then Ctrl+Z in the app with matching names and hashes. Rowan reviewed it: Mac core 1446 and the Linux gate pass. Dowd: Undo worked on x64 with extensions shown before the fix. Ember reviewed it and the round trip passes on x64 with extensions shown. Remaining gap, also in 0.8.0: trash resolves the parent folder before binning, so a folder opened through a junction, symlink, subst drive or 8.3 name finds no match and offers no Undo. From the library source Linux has it too. Armin will match the resolved folder as well as the opened one on both.",
+        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact. || 2026-12-21: fixed by Armin in dcfd1dc5. pick_binned needs the original folder, the listed name with or without its extension, the real extension on the bin's own $R file, and a deletion no older than this one. A tie offers no Undo. The handle takes the real file name before a restore. Checked on the ARM64 VM with extensions hidden: core 1453, the real-bin round trip, and Del then Ctrl+Z in the app with matching names and hashes. Rowan reviewed it: Mac core 1446 and the Linux gate pass. Dowd: Undo worked on x64 with extensions shown before the fix. Ember reviewed it and the round trip passes on x64 with extensions shown. Remaining gap, also in 0.8.0: trash resolves the parent folder before binning, so a folder opened through a junction, symlink, subst drive or 8.3 name finds no match and offers no Undo. Armin fixed it in ecb36197 by matching the resolved folder as well as the opened one. Checked in the app on the ARM64 VM through a junction, a subst drive and an 8.3 name, and by the real-bin round trip through a link on Windows, Mac and Linux. || Rowan, reviewing for Linux: trash was built without its chrono feature there, so every Trash entry had the same time. Undo could restore an older file with the same path, in 0.8.0 too. The feature is now on, with a real-Trash test of two files with one name. Not tested: a directory symlink on Windows (junctions were).",
         "testStrategy": "Pure matching tests, including two binned files with the same stem and different extensions. The ignored recycle_then_restore test on Windows with extensions hidden and shown. In the app: Del, then Ctrl+Z, and check the icon, the name and the contents.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T00:40:00.000Z"
+        "updatedAt": "2026-12-22T02:30:00.000Z"
       },
       {
         "id": 221,

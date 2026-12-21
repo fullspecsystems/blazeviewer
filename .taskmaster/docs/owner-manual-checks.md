@@ -1,0 +1,121 @@
+# Manual checks for JD
+
+Things that need a person's eyes, ears or hardware. Nobody has to do all of it, and
+nothing here blocks 0.9.0 unless it says so. Do a few whenever you're at the right
+machine, starting at the top of each section.
+
+**How to use it.** Tick a box when it looks right. If something is off, don't debug it:
+tell Rowan which number, what you did and what you saw.
+
+**How to keep it.** Agents add a check here when something ships that only a person can
+judge, and remove it when it's ticked or no longer applies. Say what is already verified,
+so JD never repeats a test. This replaces the subtasks of #168. Private file names
+and paths go in `.taskmaster/local/notes.md`, never here.
+
+## Start here: shipped, but never seen or heard by a person
+
+- [ ] **1. Windows PC · Live Photos with sound.** Open a real iPhone Live Photo, rest on it
+  for two seconds and press **P**. Then press **P** right after arriving on another.
+  *Expect* motion at once, sound in step, and a clean return to the photo. Try **M**,
+  pause and replay. If it's wrong, start Blaze with `BLAZE_LIVE_PHOTO=animation` to get
+  the old player back. (#216. Controls, frames and sound level are checked by agents on
+  x64 and ARM64. Nobody has listened.)
+- [ ] **2. Studio Display · HDR.** Open an HDR photo and an HDR movie next to an SDR photo.
+  *Expect* highlights brighter than the SDR white, natural skin, and no jump in brightness
+  between the poster and playback. (Levels are measured by tests. The last checks over
+  Screen Sharing could not show HDR.)
+- [ ] **3. Windows PC · HDR.** The same, with Windows HDR on. Then move Windows' **SDR
+  content brightness** slider. *Expect* Blaze's white to follow it, highlights above it,
+  and no crash when you drag the window to an SDR display.
+- [ ] **4. Mac and Windows · Night mode.** Settings → Video → Night mode, then reopen a movie
+  with quiet talk and loud action. *Expect* clearer dialogue, softer peaks and no pumping
+  or crackle. Turn it off and compare. (#211. Off by default.)
+- [ ] **5. Windows PC · film sound.** Play one movie with AC-3 and one with DTS for a minute.
+  *Expect* dialogue at a normal level and in step. (#211, #168.6)
+
+## Mac, on any display (Screen Sharing is fine)
+
+- [ ] **6. The `blaze` command.** In Terminal: `blaze ~/Pictures`, `blaze` with a file, and
+  `blaze --help`. *Expect* a window every time and nothing extra printed. If you ever get
+  menus and no window, tell Rowan before quitting. (#223)
+- [ ] **7. PDFs in archives.** Press **P** on a PDF inside a ZIP, page through, **⌘G** to a
+  page, drag to select text and copy it, then **⌘↑**. *Expect* to land back on the PDF in
+  the archive. Try a locked PDF, and Cancel.
+- [ ] **8. Play/Pause key.** Play a movie, switch to another app and press the keyboard's
+  Play/Pause. *Expect* the movie to pause and resume. With only photos open, it should
+  control your music instead.
+- [ ] **9. Movie controls.** In a movie with chapters: jump from the poster, skip with
+  **⇧⌘←** and **⇧⌘→**, scrub while playing and while paused, and change audio and
+  subtitles. *Expect* the bar to stay put and the Play button to match what happens on release.
+- [ ] **10. Subtitles.** One picture track (Blu-ray) and one external `.ass` or `.srt`. Change
+  **Picture size**. *Expect* sharp captions that move up clear of the controls.
+- [ ] **11. Export.** Export a photo, a paused video frame and an oversized panorama.
+  *Expect* the size estimate to be real, and a clear note when JPEG can't hold the size.
+  Full script: `export-rung1-manual-test.md`. (#168.2)
+- [ ] **12. Quick Look.** Space, column view and Gallery view on a mixed folder, and one file
+  through Spotlight. Look hardest at WebM and WMV. (#168.14)
+- [ ] **13. 3D models.** A notched mouse wheel zooms, a trackpad swipe turns, a trackpad twist
+  rolls. (#168.3)
+- [ ] **14. Delete and Undo.** **Delete**, then **⌘Z**, on a photo and on a Live Photo. Press
+  Return on the permanent-delete warning. *Expect* the right photo back. (#168.11)
+
+## Mac, with real displays or a disc folder
+
+- [ ] **15. Two displays.** Drag the window by its toolbar between displays while a movie
+  plays. *Expect* no jump, no lag and no moving 3D model.
+- [ ] **16. Interlaced DVD.** Watch something with fast movement. Compare with
+  **Settings → Video** automatic deinterlacing off, reopening the title each time.
+  *Expect* smoother motion and no combing. (#207)
+- [ ] **17. TV disc.** Play the end of an episode. *Expect* **Play Next Title**, and automatic
+  play to stop before the extras.
+- [ ] **18. Network playback.** Twenty minutes of a large MKV over the network, with a few
+  seeks. *Expect* sound and picture still in step at the end. (#133, #168.7)
+
+## Windows PC
+
+- [ ] **19. DVD.** Motion, frame step and sound on an interlaced title. (#206, #207)
+- [ ] **20. Delete and Undo.** **Del** then **Ctrl+Z** on a photo you don't mind losing, on a
+  drive that uses the Recycle Bin. *Expect* the bin icon, then the photo back under its
+  full name. (#220. Checked by agents with extensions hidden, shown and through links.)
+- [ ] **21. Thumbnails.** **Shift+T** in your movie folder, then use the path bar to go up a
+  folder and back into an archive. (#185, #219)
+- [ ] **22. Redrawn icons.** Undo, Recycle Bin, Quick Sort, Muted and Spin at your normal
+  scaling, in light and dark. Say which ones look off.
+- [ ] **23. PDF text.** Select, copy and press **T**, on a normal page and a rotated one. (#182)
+- [ ] **24. Touchpad.** Pinch, two-finger pan and turning a 3D model, with both settings of
+  **Scrolling direction**. (#158, #168.5)
+- [ ] **25. Big selections.** In Explorer, select several hundred photos and press Enter. Try
+  `--new-window`. *Expect* one deck in the right order. (#93, #168.10)
+- [ ] **26. AMD graphics, if you have access to one.** An AV1 or VP9 HDR video, smaller than
+  full size, and one filmed in portrait. (#218)
+
+## Linux, if you feel like it
+
+- [ ] **27. AppImage.** Open a folder, page through a PDF, copy its text into another app, and
+  delete and undo a photo. The AppImage does not play movies. (#168.12)
+
+## Low priority
+
+- [ ] **28. AI-generated images.** Details on a PNG and a JPEG with generation data. (#168.8)
+- [ ] **29. Shortcut hints.** They match your key bindings in menus and context menus on both
+  systems. (#168.9)
+- [ ] **30. Delete warning keys on Windows.** Enter, Esc, Tab and Space each do what the
+  highlighted button says. (#168.11)
+
+## Release day (agents do these, JD only if asked)
+
+- Update from 0.8.0 on each platform: offered, installed on quit, right version afterwards.
+- Fresh install on Windows x64 and ARM64, the DMG on a Mac, and both AppImages start.
+- Help links open the right pages on the live site.
+
+## Hardware or samples nobody has
+
+- A Snapdragon Windows laptop. ARM64 is only tested in a virtual machine.
+- A Windows PC that has never had Microsoft's HEVC extension.
+- An iPhone Dolby Vision video (Profile 8.4).
+- A UHD Blu-ray folder without Dolby Vision.
+
+## Already checked by JD, no need to repeat
+
+- The concert DVD across its layer change: no audible or visible glitch (2026-12-21, Mac).
+- Movies through changing room light on the real displays, with a flashlight (Mac).

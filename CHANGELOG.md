@@ -13,6 +13,10 @@ with any pre-release suffix carried only by the tag.
 folder and press **P**, or jump straight to a chapter from the poster.
 Browse episodes, adjust picture subtitles and preview scenes as you scrub.
 
+**HDR and iPhone video on Windows.** iPhone videos and most 4K movies play
+without Microsoft's paid HEVC extension. HDR photos and videos now show at
+the right brightness.
+
 **More ways to read PDFs.** Browse PDFs inside archives, jump to a page
 and copy text on Mac, Windows and now the Linux AppImage.
 
