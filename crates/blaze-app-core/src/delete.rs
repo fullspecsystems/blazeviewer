@@ -474,6 +474,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An older file of the same name already in the bin neither takes the new one's place nor
+    /// stops its Undo. Linux needs real deletion dates for this (`trash`'s `chrono` feature).
+    #[test]
+    #[ignore = "touches the real OS Recycle Bin / Trash"]
+    fn recycle_then_restore_brings_back_the_newest_of_two_with_one_name() {
+        use super::{recycle, restore, RecycleOutcome};
+        let dir = scratch("twice");
+        let file = dir.join("x.jpg");
+        let mut handles = ["old", "new"].map(|text| {
+            std::fs::write(&file, text).expect("seed");
+            let outcome = recycle(&file).expect("recycle");
+            // Bins record whole seconds.
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            match outcome {
+                RecycleOutcome::Recycled(h) => Some(h),
+                RecycleOutcome::Permanent => None,
+            }
+        });
+        for (i, text) in [(1, "new"), (0, "old")] {
+            let handle = handles[i].take();
+            restore(handle.unwrap_or_else(|| panic!("no Undo for {text}"))).expect("restore");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            std::fs::remove_file(&file).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("blaze_undelete_{tag}_{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("mkdir");

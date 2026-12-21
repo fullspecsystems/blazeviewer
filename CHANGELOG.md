@@ -158,6 +158,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
   but Blaze showed the permanent-delete icon and Undo did nothing.
 - On Windows and Linux, **Ctrl+Z** also brings back a photo you opened through a
   linked folder, such as a junction, symbolic link or `subst` drive.
+- On Linux, **Ctrl+Z** could bring back an older deleted photo with the same
+  name and folder. Blaze now records when each photo was deleted.
 - Thumbnails of HDR photos and videos show the same colors as the main
   view. Bright, saturated colors could shift, such as orange turning yellow.
 - On Windows PCs with AMD graphics, AV1 and VP9 HDR videos kept their brightest
