@@ -84,8 +84,13 @@ changes the script applies to that tree's `ports\ffmpeg` on every run:
   by SHA512) matches it file for file. The archive adds only `.gitignore` / `.gitattributes`, and
   the tarball adds only `VERSION`.
 - **Windows configuration.** The trim enables file input, container demuxers,
-  subtitle and audio decoders, and MPEG-1/2 video for DVDs. See the task #100
-  block and DVD adjustments in `scripts/setup-libheif.ps1`.
+  subtitle and audio decoders, MPEG-1/2 video for DVDs, and the HEVC decoder
+  with its D3D11VA hwaccel for Dolby Vision playback (owner decision
+  2026-12-20; avcodec 2.19 → 3.21 MB, about +270 KB compressed). See the
+  task #100 block and the DVD and Dolby Vision adjustments in
+  `scripts/setup-libheif.ps1`. HEVC is patent-encumbered like H.264; the
+  posture note in `THIRD-PARTY-NOTICES.md` applies, as it already did to
+  libde265 and the macOS/Linux FFmpeg.
 
 Shipped beside the exe: the import closure of `blazeviewer.exe`, which `release-windows.ps1`
 computes with dumpbin rather than a fixed list. Measured on x64 at 8.1.3 (2026-11-13):

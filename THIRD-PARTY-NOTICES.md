@@ -320,12 +320,13 @@ attaches to linkage and distribution, not to call volume.
 |---|---|---|---|
 | macOS | yes | **shared dylibs** in `Blaze Viewer.app/Contents/Frameworks` | satisfied |
 | Linux | yes | **shared `.so`** in the AppImage's `usr/lib` | satisfied |
-| Windows | yes (demux/metadata only, since task #100) | **shared DLLs** (vcpkg `x64-windows` / `arm64-windows`) | satisfied |
+| Windows | yes (demux/metadata, audio, DVD MPEG-2 and Dolby Vision HEVC decode) | **shared DLLs** (vcpkg `x64-windows` / `arm64-windows`) | satisfied |
 
 Built from **pinned sources with a decode-only, LGPL configuration** — no `--enable-gpl`, no
 `--enable-nonfree` — by `scripts/build-ffmpeg-macos.sh` (macOS, which asserts LGPL at the end of
 the build) and the AppImage build (Linux). The Windows build comes from the pinned vcpkg tree,
-patched to a demux/metadata-only configuration by `scripts/setup-libheif.ps1`; vcpkg's `gpl` and
+patched to a trimmed decode-only configuration by `scripts/setup-libheif.ps1` (demuxers, audio and
+subtitle decoders, MPEG-2 for DVDs, and HEVC with D3D11VA for Dolby Vision playback); vcpkg's `gpl` and
 `nonfree` features are opt-in and stay off, and FFmpeg's own configure reports
 `License: LGPL version 2.1 or later`. We only ever **decode** — the GPL-only encoders and
 filters (x264, x265, GPL avfilter) are irrelevant to a viewer and are excluded, so nothing is

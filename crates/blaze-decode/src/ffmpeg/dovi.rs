@@ -1,6 +1,6 @@
 //! Decode per-frame Dolby Vision metadata on the worker. No bitstream parsing
 //! on the UI thread and no hand-declared libavutil structure layouts.
-#[cfg(feature = "ffvideo")]
+#[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub(super) fn mapping(frame: &ffmpeg_next::frame::Video) -> Option<blaze_color::dovi::Mapping> {
     use blaze_color::dovi::{Mapping, ROWS};
     unsafe extern "C" {
@@ -37,15 +37,66 @@ pub(super) fn mapping(frame: &ffmpeg_next::frame::Video) -> Option<blaze_color::
     Some(p)
 }
 
-#[cfg(not(feature = "ffvideo"))]
+#[cfg(not(any(feature = "ffvideo", all(windows, feature = "ffprobe"))))]
 pub(super) fn mapping(_: &ffmpeg_next::frame::Video) -> Option<blaze_color::dovi::Mapping> {
     None
 }
 
 pub(super) fn enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cfg!(feature = "ffvideo")
+    cfg!(any(feature = "ffvideo", all(windows, feature = "ffprobe")))
         && *ENABLED.get_or_init(|| std::env::var_os("BLAZE_DOVI").is_none_or(|v| v != "0"))
+}
+
+/// Windows plays a Dolby Vision HEVC stream through FFmpeg only when the linked
+/// build can decode HEVC. A demux-only build leaves it on Media Foundation, which
+/// shows the base layer.
+#[cfg(all(windows, feature = "ffprobe"))]
+pub fn playback_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    enabled()
+        && *AVAILABLE
+            .get_or_init(|| ffmpeg_next::decoder::find(ffmpeg_next::codec::Id::HEVC).is_some())
+}
+
+/// The Dolby Vision configuration a container header declares for its HEVC
+/// video, read without the stream probe. Windows uses it to decode Profile 5
+/// posters, and frames for Copy and Export, through the same FFmpeg path as
+/// playback. A UHD transport stream carries no record, so the standard base
+/// and enhancement PIDs stand in for one.
+#[cfg(all(windows, feature = "ffprobe"))]
+pub fn header_summary(input: &crate::video::VideoInput) -> Option<crate::DoviSummary> {
+    if !playback_available() {
+        return None;
+    }
+    header_dovi(input)
+}
+
+#[cfg(all(windows, feature = "ffprobe"))]
+fn header_dovi(input: &crate::video::VideoInput) -> Option<crate::DoviSummary> {
+    use ffmpeg_next::{codec::Id, media::Type};
+    if matches!(input, crate::video::VideoInput::Dvd(_)) {
+        return None;
+    }
+    let mut opened = super::io::FfInput::open_header(input, None).ok()?;
+    let ctx = opened.ctx();
+    let hevc = |s: &ffmpeg_next::format::stream::Stream| {
+        let par = s.parameters();
+        par.medium() == Type::Video && par.id() == Id::HEVC
+    };
+    let found = ctx
+        .streams()
+        .filter(|s| hevc(s))
+        .find_map(|s| super::probe::dovi_summary(&s));
+    found.or_else(|| {
+        let pids = ctx.streams().filter(|s| hevc(s)).map(|s| s.id());
+        let pids: Vec<i32> = pids.collect();
+        (ctx.format().name() == "mpegts" && pids.contains(&0x1011) && pids.contains(&0x1015))
+            .then_some(crate::DoviSummary {
+                profile: 7,
+                bl_compat_id: 6,
+            })
+    })
 }
 
 /// On UHD transport streams the HEVC enhancement is carried separately.
@@ -141,6 +192,15 @@ pub(super) mod layer {
                 (ff::codec::context::Context::new_with_codec(codec), len)
             };
             let hw = hw::try_enable(&mut c, ff::codec::Id::HEVC);
+            if hw.is_some() {
+                // D3D11VA (and VAAPI) decode into a fixed surface pool. Pairing
+                // holds up to MAX_FRAMES pictures, so reserve them beyond the
+                // decoder's own references. VideoToolbox ignores this.
+                // SAFETY: the context is built but not yet opened.
+                unsafe { (*c.as_mut_ptr()).extra_hw_frames = MAX_FRAMES as i32 };
+            } else {
+                hw::software_threads(&mut c);
+            }
             let decoder = c.decoder().video().ok()?;
             let conv = FrameConverter::new((1920, 1080), (1920, 1080), 0, &decoder, true, true);
             Some(Self {
@@ -307,4 +367,50 @@ pub(super) fn scene_fp16(
         }
     });
     pixels
+}
+
+#[cfg(all(test, windows, feature = "ffprobe"))]
+mod tests {
+    use crate::video::VideoInput;
+    use crate::DoviSummary;
+
+    fn fixture(name: &str) -> VideoInput {
+        VideoInput::Path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/video")
+                .join(name),
+        )
+    }
+
+    const P5: DoviSummary = DoviSummary {
+        profile: 5,
+        bl_compat_id: 0,
+    };
+
+    #[test]
+    fn the_header_names_dolby_vision_without_the_stream_probe() {
+        assert_eq!(super::header_dovi(&fixture("dovi_p5.mp4")), Some(P5));
+        assert_eq!(super::header_dovi(&fixture("hdr_pq.mp4")), None);
+        assert_eq!(super::header_dovi(&fixture("frame_index.ts")), None);
+    }
+
+    #[test]
+    fn the_details_probe_reports_dolby_vision_beside_the_catalog() {
+        let (_, dovi) = crate::ff_probe_tracks_dovi(&fixture("dovi_p5.mp4"), 1).unwrap();
+        assert_eq!(dovi, Some(P5));
+        let (_, plain) = crate::ff_probe_tracks_dovi(&fixture("hdr_pq.mp4"), 1).unwrap();
+        assert_eq!(plain, None);
+    }
+
+    /// The route needs FFmpeg's HEVC decoder. A demux-only build keeps
+    /// Media Foundation, so the gate must never claim a stream it cannot play.
+    #[test]
+    fn the_route_follows_the_linked_hevc_decoder() {
+        let hevc = ffmpeg_next::decoder::find(ffmpeg_next::codec::Id::HEVC).is_some();
+        assert_eq!(super::playback_available(), hevc && super::enabled());
+        assert_eq!(
+            super::header_summary(&fixture("dovi_p5.mp4")),
+            super::playback_available().then_some(P5)
+        );
+    }
 }

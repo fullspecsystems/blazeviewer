@@ -619,6 +619,23 @@ fn disc_artwork(
     None
 }
 
+/// Windows: a Dolby Vision Profile 5 stream has no watchable base layer, so Media
+/// Foundation's poster comes out green and purple. FFmpeg applies the RPU, as
+/// playback does. The container header answers in 0.2 ms locally and 20–35 ms
+/// over SMB; `None` leaves every other video on Media Foundation's scored walk.
+#[cfg(all(windows, feature = "ffprobe"))]
+fn profile5_poster(
+    source: &dyn ItemSource,
+    item: usize,
+    fit: Option<FitBox>,
+    cancel: &AtomicBool,
+) -> Option<Result<blaze_decode::DecodedImage, DecodeError>> {
+    let input = blaze_decode::VideoInput::Path(source.media_path(item)?.to_path_buf());
+    blaze_decode::ff_dovi_header_summary(&input)
+        .filter(|s| s.base_layer_incompatible())
+        .map(|_| blaze_decode::ff_decode_video_poster(&input, fit, cancel))
+}
+
 /// The pool's `PosterSelect` entry (task #114): the ONE scored walk for a video
 /// item — chooses the frame, remembers the absolute locator, cuts the fitted
 /// poster + thumb tile from the same winner on this worker. Only scheduled for
@@ -638,6 +655,8 @@ pub fn select_item(
     let artwork = if let Some(title) = source.feature(item).and_then(|m| m.dvd.as_ref()) {
         let input = blaze_decode::VideoInput::Dvd(title.clone());
         Some(blaze_decode::ff_decode_video_poster(&input, fit, cancel)?)
+    } else if artwork.is_none() {
+        profile5_poster(source, item, fit, cancel).transpose()?
     } else {
         artwork
     };
@@ -812,6 +831,12 @@ pub fn decode_item_cancellable(
                     Err(e) if e.is_cancelled() => Err(e),
                     Err(_) => Ok(video_placeholder(container)),
                 };
+            }
+            #[cfg(all(windows, feature = "ffprobe"))]
+            match profile5_poster(source, item, fit, cancel) {
+                Some(Ok(img)) => return Ok(img),
+                Some(Err(e)) if e.is_cancelled() => return Err(e),
+                _ => {}
             }
             #[cfg(any(windows, target_os = "macos"))]
             if let Some(path) = source.media_path(item) {

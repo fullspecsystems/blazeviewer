@@ -242,6 +242,19 @@ Regen:
 ffmpeg -i hdr_pq.mp4 -c copy hdr_pq.mkv
 ```
 
+## dovi_p5.mp4 (Windows Dolby Vision route)
+
+`hdr_pq.mp4` with a hand-written Dolby Vision `dvcC` box after its `hvcC`: Profile 5,
+level 6, base-layer compatibility 0. The pictures carry no RPU, so this tests detection
+and the Windows routing gate only, never colour mapping. Real mapping checks use the
+opt-in clips in the Blu-ray plan's Handoff.
+
+Regen:
+
+```sh
+python generate-dovi-header.py
+```
+
 ## two-track.m2ts
 
 The Mac track menu needs FFmpeg stream indices for AVCHD playback. AVFoundation

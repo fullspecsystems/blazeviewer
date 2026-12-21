@@ -277,6 +277,7 @@ impl AppCore {
                 probe_state: crate::media_details::ProbeState::Ready,
                 // AVFoundation probed it — that path doesn't parse the DoVi record.
                 dovi_incompatible: false,
+                dovi: None,
                 // A video is not a generated still. Answered explicitly rather
                 // than inherited, per the crate's "a new kind opts out, not in"
                 // rule — this is a struct literal precisely so the compiler
@@ -666,6 +667,13 @@ impl AppCore {
             // isn't set. Captured here (off the producer thread) from the renderer's
             // real device capability.
             let planar_opts = self.planar_video_options();
+            // Whether the finished probe found a Dolby Vision HEVC stream; `None`
+            // while it is still running. Windows plays those through FFmpeg.
+            let dovi = self
+                .exif_cache
+                .get(&item)
+                .filter(|d| d.probe_state == crate::media_details::ProbeState::Ready)
+                .map(|d| d.dovi.is_some_and(|s| matches!(s.profile, 5 | 7 | 8)));
             // The media slot `poll_video`'s audio start reads; the producer thread
             // shares the same Arc, so both pipelines read ONE copy of the container.
             let media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>> =
@@ -696,6 +704,7 @@ impl AppCore {
                         io.msgs,
                         io.cancel,
                         planar_opts,
+                        dovi,
                     );
                 });
             } else {
@@ -730,6 +739,7 @@ impl AppCore {
                         io.msgs,
                         io.cancel,
                         planar_opts,
+                        dovi,
                     );
                 });
             }

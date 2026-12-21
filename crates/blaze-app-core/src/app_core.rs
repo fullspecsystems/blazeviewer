@@ -193,6 +193,9 @@ pub struct ItemDetails {
     /// (macos-video-smoothness §2). Compat-id 1/2/4 content degrades cleanly and
     /// stays `false`.
     pub dovi_incompatible: bool,
+    /// The video's Dolby Vision configuration, when the probe found one. On
+    /// Windows it routes playback to the FFmpeg decoder that applies the RPU.
+    pub dovi: Option<blaze_decode::DoviSummary>,
     /// How this image was generated, when it says so (task #137) — a ComfyUI or
     /// Automatic1111 recipe read out of the file's text chunks. `None` for the
     /// overwhelming majority of images, and always for videos and archive doors,
@@ -216,6 +219,7 @@ impl ItemDetails {
             has_audio: None,
             probe_state: crate::media_details::ProbeState::Ready,
             dovi_incompatible: false,
+            dovi: None,
             gen: None,
         }
     }

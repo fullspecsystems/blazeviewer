@@ -269,7 +269,7 @@ impl AppCore {
                     {
                         let value = match output {
                             DoviOutput::Base if details.dovi_incompatible => {
-                                "Base layer only · incorrect colours"
+                                "Base layer only · incorrect colors"
                             }
                             DoviOutput::Base => "Base layer only",
                             DoviOutput::Mapped => "Dolby Vision mapping",
@@ -776,6 +776,7 @@ mod tests {
             has_audio: Some(true),
             probe_state: crate::media_details::ProbeState::Ready,
             dovi_incompatible: false,
+            dovi: None,
             gen: None,
         })
         .unwrap();

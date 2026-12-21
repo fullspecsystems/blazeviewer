@@ -153,7 +153,7 @@ if ($ffGot -ne $ffPin.Version) {
 }
 . "$PSScriptRoot\ffmpeg-dvd.ps1"
 if (-not (Test-BlazeDvdCodecs "$env:VCPKG_ROOT\installed\$Triplet\bin")) {
-    throw "FFmpeg is missing DVD playback or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
+    throw "FFmpeg is missing DVD, Dolby Vision or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
 }
 Write-Host "==> native decode libs: $env:VCPKG_ROOT ($Triplet, FFmpeg $ffGot)"
 

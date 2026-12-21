@@ -50,6 +50,38 @@ pub fn ff_probe_tracks(
     Ok(catalog(opened.ctx(), generation, input))
 }
 
+/// [`ff_probe_tracks`] plus the stream's Dolby Vision summary, from one open. Windows
+/// reads both here: Media Foundation reports no Dolby Vision configuration, and the
+/// summary decides whether playback takes the FFmpeg route that applies it.
+#[cfg(all(windows, feature = "ffprobe"))]
+pub fn ff_probe_tracks_dovi(
+    input: &VideoInput,
+    generation: u64,
+) -> Result<(crate::tracks::MediaTrackCatalog, Option<crate::DoviSummary>), DecodeError> {
+    let mut opened = FfInput::open(input, None).map_err(DecodeError::Corrupt)?;
+    let dovi = video_facts(opened.ctx())
+        .ok()
+        .and_then(|facts| dovi_of(opened.ctx(), &facts));
+    Ok((catalog(opened.ctx(), generation, input), dovi))
+}
+
+/// The selected video stream's Dolby Vision configuration. A dual-track UHD
+/// transport has no MP4 configuration record, so its PID pair stands in for one.
+fn dovi_of(
+    ctx: &ff::format::context::Input,
+    facts: &super::probe::VideoFacts,
+) -> Option<crate::DoviSummary> {
+    ctx.streams()
+        .find(|s| s.index() == facts.index)
+        .and_then(|s| super::probe::dovi_summary(&s))
+        .or_else(|| {
+            super::dovi::uhd_stream(ctx, facts).map(|_| crate::DoviSummary {
+                profile: 7,
+                bl_compat_id: 6,
+            })
+        })
+}
+
 /// The **Details** probe (task #98): basic facts + the full track catalog, from one
 /// open. Off-thread only — never call this from the event loop or the poster path.
 ///
@@ -113,18 +145,7 @@ fn stream_info(
     // The DoVi summary (macos-video-smoothness §2): a pure side-data read off the
     // already-parsed stream table — feeds the Details row and the Session route's
     // Profile-5 warning.
-    let dovi = opened
-        .ctx()
-        .streams()
-        .find(|s| s.index() == facts.index)
-        .and_then(|s| super::probe::dovi_summary(&s))
-        // A dual-track UHD transport has no MP4 configuration record.
-        .or_else(|| {
-            super::dovi::uhd_stream(opened.ctx(), facts).map(|_| crate::DoviSummary {
-                profile: 7,
-                bl_compat_id: 6,
-            })
-        });
+    let dovi = dovi_of(opened.ctx(), facts);
     Ok(VideoStreamInfo {
         codec: facts.codec,
         width: facts.width,

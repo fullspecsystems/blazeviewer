@@ -101,7 +101,7 @@ Write-Host "Installing libheif[core]:$Triplet ..." -ForegroundColor Cyan
 Write-Host "Installing dav1d:$Triplet ..." -ForegroundColor Cyan
 & "$VcpkgRoot\vcpkg.exe" install "dav1d:$Triplet" --disable-metrics
 
-# 5. Trim FFmpeg to container probes, audio, subtitles and DVD MPEG video.
+# 5. Trim FFmpeg to container probes, audio, subtitles, DVD MPEG video and Dolby Vision HEVC.
 # Media Foundation still handles regular video playback.
 . "$PSScriptRoot\ffmpeg-dvd.ps1"
 $ffPortfile = "$VcpkgRoot\ports\ffmpeg\portfile.cmake"
@@ -188,13 +188,20 @@ string(APPEND OPTIONS " --disable-everything --disable-network --disable-encoder
 # Apply to both a fresh trim and a tree patched by an earlier Blaze.
 # The PS demuxer delegates stream identification to the elementary
 # mpegvideo demuxer. Without it a DVD can have audio but no usable video.
+# Dolby Vision HEVC plays through FFmpeg, which reads each picture's RPU and
+# decodes any enhancement layer; Media Foundation shows only the base layer.
+# The HEVC decoder parses, D3D11VA decodes on the GPU, and it falls back to
+# software. Owner decision 2026-12-20: +1.0 MB avcodec (~2.2 -> 3.2 MB),
+# about +270 KB compressed. LGPL; macOS and Linux already ship this decoder.
 $ffPatched = $ffContent.Replace('--disable-filters --disable-programs', '--disable-filters --enable-filter=bwdif,scale --disable-programs').
     Replace('--enable-demuxer=matroska', '--enable-demuxer=mpegps,mpegvideo,matroska').
     Replace('--enable-decoder=subrip', '--enable-decoder=mpeg1video,mpeg2video,subrip').
-    Replace('--enable-parser=h264', '--enable-parser=dvdsub,h264')
+    Replace('--enable-parser=h264', '--enable-parser=dvdsub,h264').
+    Replace('mpeg1video,mpeg2video,subrip', 'mpeg1video,mpeg2video,hevc,subrip').
+    Replace('--disable-d3d11va', '--enable-d3d11va --enable-hwaccel=hevc_d3d11va,hevc_d3d11va2')
 if ($ffRebuild -or $ffPatched -ne $ffContent) {
     Set-Content -Path $ffPortfile -Value $ffPatched -NoNewline
-    Write-Host "Patched FFmpeg portfile for DVD playback and deinterlacing." -ForegroundColor Green
+    Write-Host "Patched FFmpeg portfile for DVD, Dolby Vision and deinterlacing." -ForegroundColor Green
     $ffRebuild = $true
 }
 
@@ -230,15 +237,16 @@ if ($ffInstalled -ne $ffPin.Version) {
     throw "ffmpeg:$Triplet installed as '$ffInstalled' but ffmpeg-windows.psd1 pins $($ffPin.Version). Run: $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet, then re-run this script."
 }
 if ($checkDvd -and -not (Test-BlazeDvdCodecs $ffBin)) {
-    throw "FFmpeg for $Triplet lacks the required DVD codecs or BWDIF filter. Check the portfile trim."
+    throw "FFmpeg for $Triplet lacks the required DVD or Dolby Vision codecs or the BWDIF filter. Check the portfile trim."
 }
 Write-Host "FFmpeg $ffInstalled installed for $Triplet." -ForegroundColor Green
 # A guard against the trim trap above. Size the DLL when there is one: on the DLL triplets we
 # ship, avcodec.lib is only an import library, so its size says nothing about the trim.
-# Measured trimmed sizes: avcodec-62.dll ~2.0 MB (2026-11-13); static avcodec.lib ~23 MB vs
-# ~131 MB untrimmed (2026-07-14). The untrimmed DLL was not measured; 6 MB is 3x the trimmed one.
+# Measured trimmed sizes: avcodec-62.dll ~2.0 MB (2026-11-13), 3.1 MB with the HEVC decoder
+# (2026-12-20); static avcodec.lib ~23 MB vs ~131 MB untrimmed (2026-07-14). The untrimmed DLL
+# was not measured; 6 MB is about twice the trimmed one.
 $avcodecDll = Get-ChildItem "$VcpkgRoot\installed\$Triplet\bin" -Filter "avcodec-*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
-$avcodecFile, $limitMB, $expect = if ($avcodecDll) { $avcodecDll, 6, "~2 MB" } else { (Get-Item "$libdir\avcodec.lib"), 40, "~23 MB" }
+$avcodecFile, $limitMB, $expect = if ($avcodecDll) { $avcodecDll, 6, "~3 MB" } else { (Get-Item "$libdir\avcodec.lib"), 40, "~23 MB" }
 $avcodecMB = [math]::Round($avcodecFile.Length / 1MB, 1)
 if ($avcodecMB -gt $limitMB) {
     Write-Host "WARNING: $($avcodecFile.Name) is $avcodecMB MB - expected $expect for the trimmed build." -ForegroundColor Yellow

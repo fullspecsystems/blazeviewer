@@ -212,6 +212,18 @@ detection ships — a DoVi Profile-5 file on the Session route toasts an honest
 colors-can't-be-shown warning and the Details panel names every DoVi profile).
 `PB_TRACE=1` prints a per-2s Session dropped-frames diag (the `sb-play diag` analog).
 
+**Windows Dolby Vision route (2026-12-20):** a Dolby Vision HEVC stream (Profiles 5, 7, 8)
+plays through the FFmpeg producer, not Media Foundation, so Rowan's shared RPU mapping and
+enhancement-layer pairing apply (`ffmpeg/dovi.rs`). The Windows FFmpeg trim carries the HEVC
+decoder and its D3D11VA hwaccel for this alone. The Details probe (`ff_probe_tracks_dovi`)
+decides; before it lands, `ff_dovi_header_summary` reads the container header only (0.2 ms
+local, 20–35 ms SMB, against 0.1–0.5 s for the stream probe). Profile 5 posters and Copy/Export
+frames go the same way. `BLAZE_DOVI=0`, or an FFmpeg without the HEVC decoder, keeps Media
+Foundation. D3D11VA reads every 4K frame back synchronously (~15 ms p50 at 4K, HDR10 alone),
+so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both
+clear 24 fps with room. libavcodec's default is one thread: `hw::software_threads` turns on
+frame threading whenever no device is attached.
+
 **Network playback (task #133):** both playback inputs (video producer + audio
 decoder — each reads the full interleaved container) get a bounded RAM-only
 compressed **read-ahead ring** (`ffmpeg/readahead.rs`, engaged via

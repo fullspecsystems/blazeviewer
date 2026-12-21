@@ -27,8 +27,10 @@ fn main() {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
-    #[cfg(feature = "ffvideo")]
-    {
+    // Windows reads Dolby Vision metadata with only `ffprobe`: its trimmed FFmpeg
+    // carries the HEVC decoder for that route (scripts/setup-libheif.ps1).
+    #[cfg(any(feature = "ffvideo", feature = "ffprobe"))]
+    if cfg!(feature = "ffvideo") || target_os == "windows" {
         println!("cargo:rerun-if-changed=csrc/dovi.c");
         let mut c = cc::Build::new();
         if target_os == "windows" {
@@ -37,11 +39,14 @@ fn main() {
         } else if let Some(dir) = std::env::var_os("FFMPEG_DIR") {
             c.include(std::path::PathBuf::from(dir).join("include"));
         } else {
-            let util = pkg_config::Config::new()
-                .cargo_metadata(false)
-                .probe("libavutil")
-                .expect("ffvideo needs libavutil headers");
-            c.includes(util.include_paths);
+            #[cfg(feature = "ffvideo")]
+            {
+                let util = pkg_config::Config::new()
+                    .cargo_metadata(false)
+                    .probe("libavutil")
+                    .expect("ffvideo needs libavutil headers");
+                c.includes(util.include_paths);
+            }
         }
         c.file("csrc/dovi.c").compile("blaze_dovi");
     }

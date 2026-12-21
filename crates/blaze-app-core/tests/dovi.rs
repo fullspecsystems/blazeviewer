@@ -1,6 +1,6 @@
 //! Opt-in, read-only checks. Use the two Chromium Glass Blowing Profile
 //! 5 / 8.1 clips or a local dual-track UHD stream (BLAZE_DV_KIND=dual).
-#![cfg(feature = "ffvideo")]
+#![cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 use blaze_decode::*;
 use std::{
     sync::{atomic::AtomicBool, mpsc::channel, Arc},

@@ -213,6 +213,28 @@ impl<'a> FfInput<'a> {
         Self::open_with(input, cancel, false, None)
     }
 
+    /// The container header alone, without `avformat_find_stream_info`. Matroska
+    /// and MP4 name their streams and Dolby Vision configuration here, which is
+    /// all a routing check needs; the stream probe costs 0.1–0.4 s over SMB.
+    #[cfg(all(windows, feature = "ffprobe"))]
+    pub fn open_header(input: &VideoInput, cancel: Option<&'a AtomicBool>) -> Result<Self, String> {
+        super::init::ff_init();
+        let intr = Box::into_raw(Box::new(InterruptState {
+            cancel: cancel.map_or(std::ptr::null(), |c| c as *const AtomicBool),
+            owned_cancel: None,
+            t0: Instant::now(),
+            deadline_ms: AtomicU64::new(u64::MAX),
+        }));
+        match unsafe { Self::open_raw(input, intr, false) } {
+            Ok(me) => Ok(me),
+            Err(e) => {
+                // Nothing else was allocated (open_raw cleaned up); free the state.
+                unsafe { drop(Box::from_raw(intr)) };
+                Err(e)
+            }
+        }
+    }
+
     /// [`open`](Self::open) for a caller with a time limit of its own (a Quick Look preview,
     /// task #172): the open and the stream probe both count against `budget`, from now, in
     /// place of the 20 s watchdog. The deadline stays armed on return; re-arm it (with what is

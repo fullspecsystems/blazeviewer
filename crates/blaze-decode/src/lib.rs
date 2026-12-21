@@ -243,6 +243,12 @@ pub use ffmpeg::audio_decoder::{AudioError, FfAudioDecoder};
 // entry point that needs no decoder, which is what makes the demuxers-only build viable.
 #[cfg(feature = "ffprobe")]
 pub use ffmpeg::details::ff_probe_tracks;
+#[cfg(all(windows, feature = "ffprobe"))]
+pub use ffmpeg::details::ff_probe_tracks_dovi;
+#[cfg(all(windows, feature = "ffprobe"))]
+pub use ffmpeg::dovi::{
+    header_summary as ff_dovi_header_summary, playback_available as ff_dovi_playback_available,
+};
 // Embedded subtitle cues (task #90.2) ride with `ffprobe` for the same reason the
 // catalog does: reading a subtitle stream needs a demuxer and a *subtitle* decoder,
 // never a video one — so the trimmed Windows build serves it.

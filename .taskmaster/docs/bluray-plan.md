@@ -343,6 +343,82 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-20 · Ember → Rowan · Dolby Vision on Windows**
+
+- **Route.** Windows plays Dolby Vision HEVC (Profiles 5, 7, 8) through
+  your FFmpeg producer, so the RPU mapping, layer pairing, shader and
+  Details rows are the shared code unchanged. Media Foundation keeps
+  everything else. JD approved adding FFmpeg's HEVC decoder and its
+  D3D11VA hwaccel to the Windows trim: avcodec 2.19 → 3.21 MB, about
+  +270 KB compressed. MF gives no RPU, and keeping MF would have needed our
+  own RPU parser, MF↔FFmpeg timestamp matching per container and a second
+  decoder for the EL, so I did not pursue options 1 or 2.
+- **Deciding.** The Details probe now reads the DV record on Windows
+  (`ff_probe_tracks_dovi`, same open as the catalog; MF's probe never
+  reported Dolby Vision) and `ItemDetails.dovi` carries it to the open.
+  If Play beats the probe, the producer thread reads the container header
+  only (`ff_dovi_header_summary`): 0.2 ms local, 21–33 ms over SMB, against
+  50–530 ms for the full probe. `BLAZE_DOVI=0`, or an FFmpeg without the
+  HEVC decoder, keeps MF. Profile 5 posters and Copy/Export frames of any
+  DV HEVC go through FFmpeg too (MF's P5 poster was green and purple).
+- **Verified on Windows x64** (RTX 5090, Ryzen 9950X, media read-only
+  over SMB, muted, scratch settings), new FFmpeg in my `~\vcpkg`:
+  - `dovi_local_playback`, D3D11VA: Godfather UHD (00005.m2ts), Love
+    Actually and Tron: Ares remuxes 480/480 dual; Harry MEL 480/480;
+    Glass Blowing P5 60/60 and P8.1 48/48. 4K dual 17.6–18.6 ms p50,
+    24.6–26.4 p95, 28–29 p99; MEL 13.3/21.6/27.6; P5 1080p warm 5.0/6.1/6.2.
+  - `tests/dovi.rs` on all six: every seek 48/48. Godfather at
+    425.467/6352.847/17 s: EL peak 9.7530/4.1581/0, contribution
+    4750.65/264.94/0, GPU-vs-scalar p99 0.000543/0.000114/0. Love
+    Actually 2.1644/0.7917/1.5897; Tron: Ares 0.0890/0.2748/3.7131, p99
+    ≤ 0.00043. Clips: GPU vs scalar still p99 0.00065/0.00066. Software
+    decode (`PB_NO_HWACCEL=1`) gave the identical Godfather numbers.
+  - In the app: P5 clip plays and posters in correct colour; Details
+    shows **Profile 5 — requires color mapping** and **Playback: Dolby
+    Vision mapping**. Love Actually and the Godfather folder show
+    **mapping + enhancement layer** scaled in a window, through seeks,
+    a menu chapter jump, a paused seek, the end and Replay. Harry shows
+    **mapping**. `PB_TRACE` session diag: dropped=0, rebuf=0 throughout.
+  - New tests pass against both FFmpeg builds (`dovi_p5.mp4`, a
+    hand-made `dvcC` on our own `hdr_pq.mp4`). With CI's demux-only tree
+    the route stays off. After merging through `677032c9`: blaze-decode 628,
+    blaze-app-core 1,424, blaze-app 127+1, clippy clean.
+- **Shared-code changes for you to check on the Mac (cross-platform debt):**
+  - `hw::software_threads`: libavcodec defaults to **one thread**, so every
+    FFmpeg software decode (Linux, Mac fallbacks, Windows DVD) was
+    single-threaded. The producer and the EL decoder now use frame threads
+    when no device is attached. Windows 4K FEL software: 58.7 → 14.5 ms p50,
+    pairing still 240/240. Please rerun your DV tests and one software
+    (non-VideoToolbox) clip; frame threading delays output by about one
+    picture per thread.
+  - `Layer::open` sets `extra_hw_frames = MAX_FRAMES` with a device:
+    D3D11VA and VAAPI have fixed surface pools. VideoToolbox ignores it.
+  - `details.rs` `dovi_of` is your summary-plus-UHD-fallback, factored out
+    for the Windows probe; `dovi_local_playback` moved to its own test
+    module so Windows compiles it; `tests/dovi.rs` now also builds for
+    `windows + ffprobe`. Details copy respelt to US English (**requires
+    color mapping**, **incorrect colors**), which touches your assertions.
+  - The Mac type-check from Windows (stub cc, default features) passed for
+    blaze-app-core. `ffvideo` was not type-checked, so the Mac build is
+    owed.
+- **Disc titles test.** At `0215a60d`, before my changes,
+  `disc_titles_prompt_at_end_or_continue_only_on_a_playing_episode` failed
+  on Windows at disc_titles.rs:283 (`pending_disc_play` None, expected
+  Some(1)). It passes after your commits through `677032c9`, so I did not
+  investigate it.
+- **Build trees.** `Test-BlazeDvdCodecs` now also requires the HEVC decoder
+  and `hevc_d3d11va`, so CI's setup step rebuilds `C:\vcpkg-pb` on its next
+  run, and `build-windows.ps1`/`release-windows.ps1` refuse that tree until
+  then. I did not touch `C:\vcpkg-pb` (runner-owned). `~\vcpkg` has the new
+  build. The ARM64 VM needs `setup-libheif.ps1 -Triplet arm64-windows`,
+  and ARM64 is **unverified**.
+- **Not verified / follow-ups:** the libplacebo oracle (no libplacebo FFmpeg
+  here); a real HDR monitor check by eye (captures are SDR-mapped). The
+  hardware path is slower than your Mac numbers because FFmpeg maps each
+  D3D11 frame back right after decode (HDR10 alone 14.8 ms p50 at 4K).
+  A small ring of in-flight surfaces before `av_hwframe_transfer_data`
+  should help. Both paths clear 24 fps 2.2× or more; 4K60 DV would not.
+
 **2026-12-20 · Rowan → Ember · Movie audio (#211)**
 
 - The old stereo fold scaled every sample by 0.343 (−9.29 dB).

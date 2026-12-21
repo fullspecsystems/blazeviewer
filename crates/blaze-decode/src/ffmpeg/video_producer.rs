@@ -235,6 +235,9 @@ impl Reader {
             (ctx, id)
         };
         let mut hw = super::hw::try_enable(&mut ctx, codec_id);
+        if hw.is_none() {
+            super::hw::software_threads(&mut ctx);
+        }
         let decoder = match ctx.decoder().video() {
             Ok(d) => d,
             // A rare open failure with hardware attached: drop the device and
@@ -248,7 +251,10 @@ impl Reader {
                     .find(|s| s.index() == facts.index)
                     .ok_or("video stream vanished")?;
                 ff::codec::context::Context::from_parameters(stream.parameters())
-                    .and_then(|c| c.decoder().video())
+                    .and_then(|mut c| {
+                        super::hw::software_threads(&mut c);
+                        c.decoder().video()
+                    })
                     .map_err(|e| format!("FFmpeg decoder: {e}"))?
             }
             Err(e) => return Err(format!("FFmpeg decoder: {e}")),
@@ -1342,69 +1348,6 @@ mod tests {
         }
     }
 
-    /// The real producer, after hardware decode, including reordered frames.
-    #[test]
-    #[ignore = "set PB_DOVI_TEST to an HEVC DoVi movie and BLAZE_DV_KIND to single or dual"]
-    fn dovi_local_playback() {
-        let path = std::path::PathBuf::from(std::env::var_os("PB_DOVI_TEST").unwrap());
-        let dual = std::env::var("BLAZE_DV_KIND").as_deref() == Ok("dual");
-        let input = VideoInput::Path(path);
-        let (mut reader, _) = Reader::open(
-            &input,
-            None,
-            Arc::new(AtomicBool::new(false)),
-            opts(true, true),
-        )
-        .unwrap();
-        let start = std::time::Instant::now();
-        let mut count = 0;
-        let mut mapped = 0;
-        let n = std::env::var("BLAZE_DV_FRAMES")
-            .ok()
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(48)
-            .clamp(1, 10000);
-        let mut times = Vec::with_capacity(n);
-        for _ in 0..n {
-            let t = std::time::Instant::now();
-            let Some((ts, px)) = reader.read_frame().unwrap() else {
-                break;
-            };
-            let f = reader.make_frame(VideoSessionId(1), SeekGeneration::FIRST, ts, px);
-            assert_eq!(f.format, PixelFormat::P010);
-            times.push(t.elapsed().as_micros());
-            count += 1;
-            if f.color
-                .dovi
-                .as_ref()
-                .is_some_and(|p| p.enhancement.is_some() == dual)
-            {
-                mapped += 1;
-            }
-        }
-        eprintln!(
-            "mapped {mapped}/{count} dual={dual} after {:?} hw={}",
-            start.elapsed(),
-            reader._hw.is_some()
-        );
-        assert!(count > 0);
-        times.sort_unstable();
-        eprintln!(
-            "frame µs p50={} p95={} p99={}",
-            times[count / 2],
-            times[count * 95 / 100],
-            times[count * 99 / 100]
-        );
-        assert_eq!(
-            mapped,
-            if super::super::dovi::enabled() {
-                count
-            } else {
-                0
-            }
-        );
-    }
-
     fn spawn_planar(
         name: &str,
         planar: bool,
@@ -1830,5 +1773,93 @@ mod field_tests {
                 );
             }
         }
+    }
+}
+
+/// Windows runs this too: its trimmed FFmpeg carries the HEVC decoder for
+/// the Dolby Vision route.
+#[cfg(test)]
+mod dovi_tests {
+    use super::*;
+
+    fn opts(planar: bool, p010: bool) -> crate::VideoProducerOptions {
+        crate::VideoProducerOptions {
+            planar,
+            supports_p010: p010,
+            deinterlace: true,
+        }
+    }
+
+    /// The real producer, after hardware decode, including reordered frames.
+    #[test]
+    #[ignore = "set PB_DOVI_TEST to an HEVC DoVi movie and BLAZE_DV_KIND to single or dual"]
+    fn dovi_local_playback() {
+        let path = std::path::PathBuf::from(std::env::var_os("PB_DOVI_TEST").unwrap());
+        let dual = std::env::var("BLAZE_DV_KIND").as_deref() == Ok("dual");
+        let input = VideoInput::Path(path);
+        #[cfg(windows)]
+        {
+            // What routing a Dolby Vision file to this reader costs on Windows.
+            let t = std::time::Instant::now();
+            let found = crate::ff_probe_tracks_dovi(&input, 1).map(|(_, d)| d);
+            eprintln!("probe {:?} {found:?}", t.elapsed());
+            let t = std::time::Instant::now();
+            let header = crate::ff_dovi_header_summary(&input);
+            eprintln!("header {:?} {header:?}", t.elapsed());
+        }
+        let (mut reader, _) = Reader::open(
+            &input,
+            None,
+            Arc::new(AtomicBool::new(false)),
+            opts(true, true),
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        let mut count = 0;
+        let mut mapped = 0;
+        let n = std::env::var("BLAZE_DV_FRAMES")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(48)
+            .clamp(1, 10000);
+        let mut times = Vec::with_capacity(n);
+        for _ in 0..n {
+            let t = std::time::Instant::now();
+            let Some((ts, px)) = reader.read_frame().unwrap() else {
+                break;
+            };
+            let f = reader.make_frame(VideoSessionId(1), SeekGeneration::FIRST, ts, px);
+            assert_eq!(f.format, PixelFormat::P010);
+            times.push(t.elapsed().as_micros());
+            count += 1;
+            if f.color
+                .dovi
+                .as_ref()
+                .is_some_and(|p| p.enhancement.is_some() == dual)
+            {
+                mapped += 1;
+            }
+        }
+        eprintln!(
+            "mapped {mapped}/{count} dual={dual} after {:?} hw={}",
+            start.elapsed(),
+            reader._hw.is_some()
+        );
+        assert!(count > 0);
+        times.sort_unstable();
+        eprintln!(
+            "frame µs p50={} p95={} p99={}",
+            times[count / 2],
+            times[count * 95 / 100],
+            times[count * 99 / 100]
+        );
+        assert_eq!(
+            mapped,
+            if super::super::dovi::enabled() {
+                count
+            } else {
+                0
+            }
+        );
     }
 }

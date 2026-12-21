@@ -32,11 +32,14 @@ and copy text on Mac, Windows and now the Linux AppImage.
   running times. At the end of an episode, click **Play Next Title** or
   press **Shift+Space**. Turn on **Play the next episode automatically**
   in **Settings → Video** to keep watching until the extras.
-- On Mac and Linux video builds, Blaze can apply Dolby Vision colour
-  mapping to compatible HEVC video, including Profile 5 files that would
-  otherwise look green or purple. Supported Profile 7 UHD Blu-rays and
-  MKVs can also use the enhancement layer. Open Details during playback
-  to see which layers Blaze is using.
+- On Windows, and on Mac and Linux video builds, Blaze can apply Dolby
+  Vision color mapping to compatible HEVC video, including Profile 5 files
+  that would otherwise look green or purple. Supported Profile 7 UHD
+  Blu-rays and MKVs can also use the enhancement layer. Open Details
+  during playback to see which layers Blaze is using. On Windows these
+  videos decode on the graphics card through Blaze's own decoder, so they
+  play without Microsoft's HEVC Video Extensions, and their posters and
+  copied frames show the corrected colors too.
 - Open an unencrypted DVD folder, its `VIDEO_TS` directory or
   `VIDEO_TS/VIDEO_TS.IFO`. Press **P** to play the main feature across
   split VOB files. Browse other titles with **Space** and **Backspace**,

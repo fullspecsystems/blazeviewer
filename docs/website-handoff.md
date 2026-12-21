@@ -6,6 +6,24 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Dolby Vision on Windows**
+
+- Windows now matches the Mac and Linux behavior below. Open a Dolby
+  Vision HEVC MKV, MP4 or UHD folder, press **P**, then **Shift+I**. The
+  **Dolby Vision** row names the profile, and **Playback** reports
+  mapping, mapping plus the enhancement layer, or only the base picture.
+  Windows Details did not report Dolby Vision at all before this.
+- These videos decode on the graphics card through Blaze's bundled FFmpeg,
+  not Media Foundation. They play without Microsoft's paid HEVC Video
+  Extensions. Ordinary HEVC still needs the extension, and the existing
+  "Video Codec Needed" card and dialog still apply to it.
+- Profile 5 posters and copied or exported frames use the mapped colors
+  on Windows. Full-enhancement titles use the base picture for those,
+  as on the Mac.
+- Tested on Windows x64 with Profiles 5, 8.1, 7 MEL and 7 FEL (one UHD
+  folder, two MKVs). Windows ARM64 is unverified. The same wording limits
+  apply: no Dolby certification, TV passthrough or full display management.
+
 **Unreleased · Rowan · Movie audio and Night mode (#211)**
 
 - In `video.md` and `settings/subtitles.md`, mention **Settings → Video →
@@ -48,8 +66,8 @@ the published manual. Use the Git history of this file for earlier releases.
   a P010-capable GPU can combine two HEVC streams or both layers of one
   MKV track. A missing match falls back to HDR10 on that frame. Posters
   and extracted stills use the base picture on full-enhancement titles.
-- Native Mac playback, Windows Media Foundation and the current Linux
-  AppImage are unchanged. Describe this as mapping into Blaze's HDR/SDR
+- Native Mac playback and the current Linux AppImage are unchanged.
+  Windows now applies it too (see the entry above). Describe this as mapping into Blaze's HDR/SDR
   output. Avoid claims of Dolby certification, TV passthrough, full
   display management or support for every file.
 

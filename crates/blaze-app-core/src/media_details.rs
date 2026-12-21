@@ -144,6 +144,15 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         allow(unused_mut)
     )]
     let mut dovi_incompatible = false;
+    #[cfg_attr(
+        not(any(windows, target_os = "macos", all(unix, feature = "ffvideo"))),
+        allow(unused_mut)
+    )]
+    let mut dovi: Option<blaze_decode::DoviSummary> = None;
+    // Windows: Media Foundation reports no Dolby Vision configuration, so the
+    // FFmpeg catalog probe reads it from the same open.
+    #[cfg(all(windows, feature = "ffprobe"))]
+    let mut ff_dovi: Option<blaze_decode::DoviSummary> = None;
 
     // One shared row builder so the three platform probes can't drift on copy. The bare
     // `Audio: Yes/No` row it used to add is gone: the real per-track listing (task #98)
@@ -174,9 +183,10 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         // Dolby Vision, stated honestly (macos-video-smoothness §2): compat-id 0
         // (Profile 5) cannot show correct color without RPU reshaping — say so
         // here and let playback warn once; other profiles play their base layer.
-        if let Some(dovi) = info.dovi {
-            fields.push(("Dolby Vision".into(), dovi_row_value(&dovi)));
-            dovi_incompatible = dovi.base_layer_incompatible();
+        if let Some(found) = info.dovi {
+            fields.push(("Dolby Vision".into(), dovi_row_value(&found)));
+            dovi_incompatible = found.base_layer_incompatible();
+            dovi = Some(found);
         }
     };
 
@@ -246,8 +256,9 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         #[cfg(all(windows, feature = "ffprobe"))]
         {
             let input = crate::video::file_input(source, item, path);
-            if let Ok(tracks) = blaze_decode::ff_probe_tracks(&input, generation) {
+            if let Ok((tracks, found)) = blaze_decode::ff_probe_tracks_dovi(&input, generation) {
                 media = Some(tracks);
+                ff_dovi = found;
             }
         }
     }
@@ -300,10 +311,21 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
             // a video in a ZIP reports what the same file reports loose. Without this the
             // two would now disagree about subtitles.
             #[cfg(all(windows, feature = "ffprobe"))]
-            if let Ok(tracks) = blaze_decode::ff_probe_tracks(&input, generation) {
+            if let Ok((tracks, found)) = blaze_decode::ff_probe_tracks_dovi(&input, generation) {
                 media = Some(tracks);
+                ff_dovi = found;
             }
         }
+    }
+    #[cfg(all(windows, feature = "ffprobe"))]
+    if let Some(found) = ff_dovi.filter(|_| dovi.is_none()) {
+        let after = fields
+            .iter()
+            .rposition(|(k, _)| k == "Frame rate" || k == "Video codec")
+            .map_or(fields.len(), |i| i + 1);
+        fields.insert(after, ("Dolby Vision".into(), dovi_row_value(&found)));
+        dovi_incompatible = found.base_layer_incompatible();
+        dovi = Some(found);
     }
     // The chapter table belongs to the playlist, not the transport stream.
     // Even a failed track probe must leave the disc's chapter menu available.
@@ -364,6 +386,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
         has_audio,
         probe_state: ProbeState::Ready,
         dovi_incompatible,
+        dovi,
         // This is the video container probe; a video carries no generation
         // recipe. Stills get theirs on the `Image` arm of `ensure_exif_cached`.
         gen: None,
@@ -375,7 +398,7 @@ pub fn probe_job(source: &dyn ItemSource, item: usize, generation: u64) -> ItemD
 #[cfg(any(windows, target_os = "macos", all(unix, feature = "ffvideo")))]
 pub(crate) fn dovi_row_value(dovi: &blaze_decode::DoviSummary) -> String {
     let base = match dovi.bl_compat_id {
-        0 => "requires colour mapping",
+        0 => "requires color mapping",
         1 | 6 => "HDR10-compatible base layer",
         2 => "SDR-compatible base layer",
         4 => "HLG-compatible base layer",
@@ -400,7 +423,7 @@ mod dovi_row_tests {
             bl_compat_id: 0,
         };
         assert!(p5.base_layer_incompatible());
-        assert_eq!(dovi_row_value(&p5), "Profile 5 — requires colour mapping");
+        assert_eq!(dovi_row_value(&p5), "Profile 5 — requires color mapping");
         assert_eq!(
             dovi_row_value(&blaze_decode::DoviSummary {
                 profile: 7,

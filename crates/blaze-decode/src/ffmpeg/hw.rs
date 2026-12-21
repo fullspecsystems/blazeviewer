@@ -1,5 +1,6 @@
 //! Hardware-accelerated video **decode** setup (task #84 plan §10):
-//! VideoToolbox on macOS, VAAPI on Linux. FFmpeg runs entropy decode + motion
+//! VideoToolbox on macOS, VAAPI on Linux, D3D11VA on Windows (only the Dolby
+//! Vision HEVC route; Media Foundation decodes all other Windows video). FFmpeg runs entropy decode + motion
 //! comp on the GPU decode block — the expensive part for VP9/AV1/HEVC, the
 //! whole reason the macOS FFmpeg fallback exists — then we `av_hwframe_transfer`
 //! the decoded surface to a CPU **NV12/P010** frame and hand it to the shared
@@ -37,6 +38,10 @@ pub enum HwKind {
     /// `PB_ENABLE_VAAPI`); the arms below keep the code cross-platform.
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     Vaapi,
+    /// Windows — `AV_HWDEVICE_TYPE_D3D11VA`. The trimmed build carries only the
+    /// HEVC hwaccel, for the Dolby Vision route; Media Foundation decodes the rest.
+    #[cfg(windows)]
+    D3d11va,
 }
 
 impl HwKind {
@@ -45,11 +50,13 @@ impl HwKind {
             #[cfg(target_os = "macos")]
             HwKind::VideoToolbox => ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
             HwKind::Vaapi => ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+            #[cfg(windows)]
+            HwKind::D3d11va => ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA,
         }
     }
 
     /// The backend this build targets, or `None` where the FFmpeg path does no
-    /// hardware decode (Windows uses Media Foundation instead — [`crate::mf_hw`]).
+    /// hardware decode.
     fn platform() -> Option<HwKind> {
         #[cfg(target_os = "macos")]
         {
@@ -65,7 +72,11 @@ impl HwKind {
                 None
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            Some(HwKind::D3d11va)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             None
         }
@@ -78,7 +89,7 @@ impl HwKind {
 pub fn is_hw_frame(fmt: ff::format::Pixel) -> bool {
     matches!(
         fmt,
-        ff::format::Pixel::VIDEOTOOLBOX | ff::format::Pixel::VAAPI
+        ff::format::Pixel::VIDEOTOOLBOX | ff::format::Pixel::VAAPI | ff::format::Pixel::D3D11
     )
 }
 
@@ -123,7 +134,9 @@ unsafe extern "C" fn get_hw_format(
     const WANT: ff::ffi::AVPixelFormat = ff::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX;
     #[cfg(all(unix, not(target_os = "macos")))]
     const WANT: ff::ffi::AVPixelFormat = ff::ffi::AVPixelFormat::AV_PIX_FMT_VAAPI;
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    const WANT: ff::ffi::AVPixelFormat = ff::ffi::AVPixelFormat::AV_PIX_FMT_D3D11;
+    #[cfg(not(any(unix, windows)))]
     const WANT: ff::ffi::AVPixelFormat = ff::ffi::AVPixelFormat::AV_PIX_FMT_NONE;
 
     let none = ff::ffi::AVPixelFormat::AV_PIX_FMT_NONE;
@@ -188,6 +201,19 @@ pub fn try_enable(
         (*raw).hw_device_ctx = ff::ffi::av_buffer_ref(device_ctx);
     }
     Some(HwSession { device_ctx })
+}
+
+/// Decode on every core when no hardware device is attached. libavcodec's
+/// default is one thread, which leaves a 4K HEVC stream far below real time.
+/// Frame threading delays output by about one picture per thread. Playback
+/// queues ahead, so only the producer and the enhancement layer use this.
+// Config's fields differ between FFmpeg versions, so no struct literal.
+#[allow(clippy::field_reassign_with_default)]
+pub fn software_threads(ctx: &mut ff::codec::context::Context) {
+    // `count` 0 lets libavcodec pick from the core count.
+    let mut config = ff::codec::threading::Config::default();
+    config.kind = ff::codec::threading::Type::Frame;
+    ctx.set_threading(config);
 }
 
 /// If `frame` is a hardware surface, transfer it to a CPU **NV12/P010** frame
