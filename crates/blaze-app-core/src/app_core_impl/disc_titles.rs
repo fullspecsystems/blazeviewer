@@ -112,6 +112,9 @@ mod tests {
 
     fn disc() -> AppCore {
         let mut core = test_core();
+        // These tests drive the landing explicitly. A racing failure from the
+        // headless poster worker would resolve the next episode prematurely.
+        core.results = std::sync::mpsc::channel().1;
         let features = [1296, 1254, 1296, 7]
             .into_iter()
             .enumerate()
