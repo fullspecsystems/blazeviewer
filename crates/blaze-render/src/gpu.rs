@@ -3474,11 +3474,18 @@ impl WgpuRenderer {
             })
             .await
             .expect("no compatible GPU adapter");
-        let info = adapter.get_info();
-        eprintln!(
-            "gpu: {} ({:?}, {:?})",
-            info.name, info.backend, info.device_type
-        );
+        // Diagnostics only: a plain `blaze ~/Photos` prints nothing to the terminal.
+        if ["BLAZE_GPU", "PB_TRACE"]
+            .map(std::env::var_os)
+            .iter()
+            .any(Option::is_some)
+        {
+            let info = adapter.get_info();
+            eprintln!(
+                "gpu: {} ({:?}, {:?})",
+                info.name, info.backend, info.device_type
+            );
+        }
         let (device, queue, supports_p010) = request_device_p010(&adapter).await;
 
         let caps = surface.get_capabilities(&adapter);
