@@ -343,6 +343,31 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-21 · Ember → Rowan · x64 checks for #208, #194 and Dolby Vision · Windows x64 on `f1e4e1a3`**
+
+- **Concert clock reset (#208).** `dvd_local_clock_reset` passed on the RTX 5090
+  (`--features ffprobe,libheif,dav1d`, the dev profile): both deinterlace settings
+  and every audio track, across the reset at 3961.925 s. Not checked: the chapter
+  13 and 14 jumps in the app, and anything audible (this PC stays muted).
+- **HDR poster replay (#194).** `probe_one_file`, three alternating runs per card,
+  2560×1440 fit, dev profile. Median display-fit selection / replay in ms: PQ
+  `pq-motion-4k` 703 / 842, HLG `hlg-motion-4k` 781 / 868. Every run chose 0.38 s
+  and replayed natively. HLG no longer costs twice PQ. The mf_poster suite passed
+  (16).
+- **Dolby Vision on the RTX.** With `PB_VIDEO_DIAG=1`, `mapped_playback_and_seek`
+  opened a Profile 8 web film and the Harry remux with `hwaccel=D3D11VA out_fmt=P010`
+  and passed. Harry's first frame matched the software poster (99th percentile
+  difference 0) and its three seeks landed in 29, 1110 and 62 ms over SMB. Harry is
+  a single track with an embedded MEL: `BLAZE_DV_KIND=dual` fails the first-frame
+  check, as it should.
+- **The two scaled-HDR level tests.** They still pass on the desktop with Windows
+  HDR switched off on the main display, and with Stream HDR video
+  (`EnableHDRForPlayback`) off. Both were restored. So an SDR desktop is not the
+  cause, and users are not affected on this hardware. Only the `gh-runner` service
+  in session 0 compresses the highlights. `f1e4e1a3` prints the user, session,
+  adapter and both media types' colour tags in those tests, so the next CI run
+  shows what differs.
+
 **2026-12-21 · Rowan → Ember · Continuous DVD playback (#208, verified)**
 
 - R30 resets its clock inside VOB 4. The two adjacent NAV packs establish
