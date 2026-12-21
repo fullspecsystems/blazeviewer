@@ -2,6 +2,62 @@
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Mac session integration after b4d5f421**
+
+Both players passed `live-photo-controls` on all three pairs below. Each
+test checked the selected route, Live Photo info, toolbar state, absence
+of movie controls and system media registration, pause, resume, replay
+during the 450 ms hold, stepping, return to the still and navigation.
+Stepping from the still uses the exact-frame animation decoder.
+The lab checks `live_session_shown()` because `video_session_active()`
+now reports movie sessions only.
+
+A separate run enabled audio with the final node gain held at zero.
+All three prepared sessions stayed paused before P, advanced the audio
+clock on play and replay, stayed paused through mute/unmute, then resumed
+after P. Stepping from the still and playing used AVAudioPlayer. The
+sampled diagnostics showed no drops or rebuffers. This checks timing
+and state. Audible quality and physical screen latency need a manual pass.
+
+### Mac startup timings
+
+Hidden debug Movie Lab, portrait HEVC P3 sample on the share. Each
+entry gives p50 / p95 / p99 in ms over 20 presses. Timing starts at the
+play command and ends after the first motion frame's draw submission.
+Prepared runs allowed 1.5 s after Next. Quick runs allowed 60 ms after
+Next and excluded an initial settled press. Sound uses the real device
+at zero node volume. Muted sessions skip opening it.
+
+| P after landing | Animation | Video session |
+|---|---|---|
+| Prepared, sound | 1.5 / 2.3 / 2.4 | 1.0 / 1.5 / 1.6 |
+| Prepared, muted | 2.1 / 2.5 / 2.8 | 1.4 / 2.1 / 10.1 |
+| Quick, sound | 64.0 / 87.2 / 91.5 | 109.0 / 111.9 / 115.3 |
+| Quick, muted | 64.0 / 81.5 / 101.3 | 31.0 / 32.9 / 34.3 |
+
+In the first quick run with sound, the 19 presses after Next took a
+median 309.5 ms. Reporting Opening used up the first 250 ms clock slot.
+Waiting for a usable result before starting that timer cut the median
+to 128.2 ms. Initial audio graph assembly and startup also took 30–40 ms
+on the main thread in a warm trace. Commit `6a351f76` moves both to the
+decoder queue. Mac keeps Auto for video decode based on the producer
+comparison below. The four-thread override remains on Windows.
+
+While parked with sound enabled, the lab process used about 1.0% of
+one core and 2,457 MiB RSS with the session, versus 0.8% and 2,869 MiB
+with animation. One 5 s sample per player starting 4 s after launch.
+These figures include the entire debug host and lab timer.
+
+Keep the Mac default on animation for this round. The prepared P target
+looks good in the lab. Try a quick P with sound on screen before changing
+the default. A build without FFmpeg keeps animation even if forced.
+
+The Mac FFmpeg suites passed 1,438 core, 577 decoder and 61 bridge tests.
+The core without FFmpeg passed 1,407. All 21 Swift tests passed including
+the audio device test. MP4 and MKV scrub checks passed all 232 samples
+per state, both playing and paused. The MKV also passed with sound enabled
+and the output node at zero.
+
 **2026-12-21 · Rowan → Ember · Mac producer checks before wiring**
 
 The existing FFmpeg video producer handled all three companion MOVs at the

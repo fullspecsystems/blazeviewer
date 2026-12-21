@@ -742,16 +742,11 @@ impl AppCore {
             // for eligible clips when the renderer supports it and the escape hatch
             // isn't set. Captured here (off the producer thread) from the renderer's
             // real device capability.
-            let mut planar_opts = self.planar_video_options();
+            let planar_opts = self.planar_video_options(&clip);
             let live_motion = match &clip {
                 crate::video_session::SessionClip::LivePhoto { motion } => Some(motion.clone()),
                 crate::video_session::SessionClip::Own => None,
             };
-            // A Live Photo clip is short and at most about 1920x1440: software decode
-            // with four frame threads beats creating a D3D11VA device (~200 ms on x64).
-            if live_motion.is_some() {
-                planar_opts.decoder = blaze_decode::DecoderPreference::SoftwareFrameThreads(4);
-            }
             // Whether the finished probe says FFmpeg decodes this video (Windows
             // HEVC); `None` while it is still running, which reads the header. The
             // still's Details describe the HEIC, so a Live Photo always reads the
@@ -1883,14 +1878,23 @@ impl AppCore {
     /// code — which `cargo clippy --all-targets -- -D warnings`, the documented lint
     /// command (it passes no features), rejects.
     #[cfg(any(windows, all(unix, feature = "ffvideo")))]
-    fn planar_video_options(&self) -> blaze_decode::VideoProducerOptions {
+    fn planar_video_options(
+        &self,
+        clip: &crate::video_session::SessionClip,
+    ) -> blaze_decode::VideoProducerOptions {
         let planar = std::env::var_os("PB_VIDEO_NO_PLANAR").is_none() && self.renderer.is_some();
         let supports_p010 = self.renderer.as_ref().is_some_and(|r| r.supports_p010());
         blaze_decode::VideoProducerOptions {
             planar,
             supports_p010,
             deinterlace: self.settings.deinterlace,
-            decoder: blaze_decode::DecoderPreference::Auto,
+            // Avoid D3D11VA setup on short HEVC clips. On Mac, Auto was
+            // quicker at p50 and p95 for both HEVC orientations (#216).
+            decoder: if cfg!(windows) && clip.is_live_photo() {
+                blaze_decode::DecoderPreference::SoftwareFrameThreads(4)
+            } else {
+                blaze_decode::DecoderPreference::Auto
+            },
         }
     }
 
@@ -3713,6 +3717,26 @@ mod tests {
         assert!(
             core.info_line_visible(),
             "bottom-zone hover reveals the controls line"
+        );
+    }
+
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    #[test]
+    fn live_photo_decoder_preference_is_specific_to_windows() {
+        use crate::video_session::SessionClip;
+        use blaze_decode::DecoderPreference::{Auto, SoftwareFrameThreads};
+        let core = test_core();
+        let live = SessionClip::LivePhoto {
+            motion: "photo.mov".into(),
+        };
+        assert_eq!(core.planar_video_options(&SessionClip::Own).decoder, Auto);
+        assert_eq!(
+            core.planar_video_options(&live).decoder,
+            if cfg!(windows) {
+                SoftwareFrameThreads(4)
+            } else {
+                Auto
+            }
         );
     }
 

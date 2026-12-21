@@ -295,10 +295,10 @@ as today. Export uses the native size while motion owns the display (§4.6).
 default `Auto` (every existing caller unchanged). The FFmpeg producer honours
 `SoftwareFrameThreads(n)` by skipping `hw::try_enable` and setting `Type::Frame`, `count = n`
 before open, sharing the setup in `ffmpeg/poster.rs:117–128` (round 2 I13; today it always
-tries hardware, `ffmpeg/video_producer.rs:237–256`, and `PB_NO_HWACCEL` is process-wide). A
-Live Photo session asks for `SoftwareFrameThreads(4)` when the companion is HEVC with at most
-1920×1440 coded pixels; Media Foundation ignores the preference. A/B'd in Phase 1 against
-`Auto`, recording negotiated format, rotation and HDR mapping per clip. Decode fit is
+tries hardware, `ffmpeg/video_producer.rs:237–256`, and `PB_NO_HWACCEL` is process-wide).
+Windows requests `SoftwareFrameThreads(4)` for Live Photos to avoid D3D11VA startup.
+Media Foundation ignores the preference. Mac keeps `Auto` after comparing both HEVC
+orientations and H.264 in [the Mac producer check](live-photo-mac-qa.md). Decode fit is
 `decode_fit()`, so the 1440 px motion cap no longer applies to playback (scrub mode keeps it).
 ## 5. Phases
 
@@ -495,6 +495,21 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Mac integration through b4d5f421**
+
+- The session and animation paths both passed on the three shared pairs. The Mac toolbar
+  already follows `motion_playing()`. The lab now checks `live_session_shown()` across the
+  bridge. The movie-only `video_session_active()` returned false even during motion.
+- The four-thread preference is now Windows-only. A build without a session producer
+  always keeps animation. Windows routing and both platform defaults are unchanged.
+- Mac prepares the audio graph on the feeder queue and reports the first usable audio
+  clock immediately. Prepared playback with sound took 1.5 ms at p95 to submit the first
+  motion draw. Please keep the lever for now. An immediate P with sound is still slower
+  than animation and these hidden-window measurements exclude display latency.
+  See [Mac QA](live-photo-mac-qa.md) for timings, idle costs and remaining checks.
+
+**Ember · Windows x64 through b4d5f421**
+
 - **Verified (Windows x64, release, capture harness, IMG_1324 1920x1440 HEVC rotated 90°, 20
   presses, `P` after a 1.5 s dwell):** animation route prepared p50 15.1 ms, max 20.0; session
   route cold (Phase 1, no preparation) p50 212 ms, max 425 with sound; 50.7 ms, max 53.7 muted.
@@ -543,8 +558,4 @@ review is of the Phase 1 diff, with the tests, not another plan round.
   local clips and make the paused audio wait event-driven).
 - **Follow-ups (pre-existing, not this route):** the scrub-frame geometry present and the
   paused-mute audio tail above.
-- **Cross-platform debt:** shared core changed (`ActiveVideo`, `video_session_active`,
-  `video_showing`, `restore_still`); type-checked for aarch64-apple-darwin from Windows, not
-  run on the Mac. With the default route unchanged, the Mac behaves as before except
-  `restore_still` (now a re-land instead of a synchronous decode fallback).
-- **Claimed:** Ember: Phases 0–2 (core + Windows). Rowan: Phase 3 (Mac), once told.
+- **Cross-platform checks** ran on the Mac after this handoff. See Rowan's results above.

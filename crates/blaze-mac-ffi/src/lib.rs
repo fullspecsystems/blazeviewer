@@ -1409,6 +1409,11 @@ impl AppCoreHandle {
         self.core.video_session_active()
     }
 
+    /// A Live Photo uses the session without taking movie controls or media keys.
+    fn live_session_shown(&self) -> bool {
+        self.core.live_session_shown()
+    }
+
     /// Is a video actually on screen — on **either** backend? Unlike
     /// `video_session_active`, this is true for the Native routes (AVPlayer and the
     /// sample-buffer presenter) too, which is what MKV and WebM actually take.
@@ -5543,6 +5548,7 @@ mod ffi {
             duration_secs: f64,
         );
         fn video_session_active(&self) -> bool;
+        fn live_session_shown(&self) -> bool;
         // Is a video on screen on EITHER backend (Native included) -- the Playback menu's
         // enable check. video_session_active() is false for MKV/WebM and would disable the
         // flyout for exactly the files that carry subtitle tracks.

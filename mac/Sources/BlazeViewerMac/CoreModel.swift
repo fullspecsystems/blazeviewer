@@ -143,7 +143,7 @@ final class CoreModel {
     #if BLAZE_MOVIE_LAB
     // Observe the same state the host consumes, including the last toolbar update.
     var labPhotoPlaying: Bool { core.motion_playing() }
-    var labPhotoSession: Bool { core.video_session_active() }
+    var labPhotoSession: Bool { core.live_session_shown() }
     var labPhotoControls: Bool {
         lastPlaying == labPhotoPlaying && !videoShowing && !videoControlsVisible &&
             core.media_session_id() == 0 && core.video_controls_session_id() == 0

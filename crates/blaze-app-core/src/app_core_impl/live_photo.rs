@@ -791,10 +791,15 @@ mod tests {
             core.poll_video();
         }
         assert_eq!(state(&core), Some(VideoSessionState::Ended));
-        core.live_photo_play_pause(0);
-        let v = core.session_ref().expect("a session plays again");
-        assert_ne!(v.session.id, SID, "a fresh session, not a silent replay");
-        assert!(!v.session.is_silent());
+        // Replay needs a real producer. The injected session above works on
+        // builds without one, where the route selector keeps animation.
+        #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+        {
+            core.live_photo_play_pause(0);
+            let v = core.session_ref().expect("a session plays again");
+            assert_ne!(v.session.id, SID, "a fresh session, not a silent replay");
+            assert!(!v.session.is_silent());
+        }
     }
 
     /// A preparation that fails is dropped silently and not prepared again while parked.
@@ -894,6 +899,7 @@ mod tests {
 
     /// Plan §4.3: a session-route Live Photo never decodes its whole clip ahead; after the
     /// dwell it prepares a session instead and keeps polling it until its head is queued.
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
     #[test]
     fn a_session_route_live_photo_skips_the_eager_prep() {
         let mut core = test_core();

@@ -301,6 +301,11 @@ impl LiveRoute {
     }
 
     fn from_setting(setting: Option<&str>, default: Self) -> Self {
+        // Match open_session_with. A Mac built with --no-ffvideo can
+        // still play the motion with AVAssetReader, even with the lever set.
+        if !cfg!(any(windows, all(unix, feature = "ffvideo"))) {
+            return Self::Animation;
+        }
         match setting.map(str::to_ascii_lowercase).as_deref() {
             Some("session") => LiveRoute::Session,
             Some("animation") => LiveRoute::Animation,
@@ -493,17 +498,19 @@ mod tests {
     #[test]
     fn blaze_live_photo_picks_the_route() {
         let from = LiveRoute::from_setting;
-        assert_eq!(from(None, LiveRoute::Session), LiveRoute::Session);
+        let supported = if cfg!(any(windows, all(unix, feature = "ffvideo"))) {
+            LiveRoute::Session
+        } else {
+            LiveRoute::Animation
+        };
+        assert_eq!(from(None, LiveRoute::Session), supported);
         assert_eq!(from(None, LiveRoute::Animation), LiveRoute::Animation);
         assert_eq!(
             from(Some("Animation"), LiveRoute::Session),
             LiveRoute::Animation
         );
-        assert_eq!(
-            from(Some("session"), LiveRoute::Animation),
-            LiveRoute::Session
-        );
-        assert_eq!(from(Some("bogus"), LiveRoute::Session), LiveRoute::Session);
+        assert_eq!(from(Some("session"), LiveRoute::Animation), supported);
+        assert_eq!(from(Some("bogus"), LiveRoute::Session), supported);
     }
 
     use super::*;
