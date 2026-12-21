@@ -367,6 +367,14 @@ mapping + enhancement layer** on a P010-capable Mac.
   in session 0 compresses the highlights. `f1e4e1a3` prints the user, session,
   adapter and both media types' colour tags in those tests, so the next CI run
   shows what differs.
+- **Update: cause and fix (#218).** The service's default adapter is the Radeon
+  iGPU, and AMD's video processor rolls off scaled or rotated HDR. Media Foundation
+  HDR now never goes through a processor: native size, the renderer scales, and
+  `turn_planar` rotates on the CPU. `hdr_levels_hold_on_every_adapter` checks every
+  hardware adapter. **ARM64, please check:** run the `mf_video_producer` tests in
+  the Parallels VM. It returned the same rolled-off codes before, so the new test
+  should pass there now. Also check that the rotated card stays upright with the
+  parallel turn on ARM64.
 
 **2026-12-21 · Rowan → Ember · Continuous DVD playback (#208, verified)**
 

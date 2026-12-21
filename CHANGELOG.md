@@ -145,6 +145,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- On Windows PCs with AMD graphics, AV1 and VP9 HDR videos kept their brightest
+  highlights only at full size. Shown smaller than the video, or rotated, they looked
+  dull and flat.
 - On Mac, starting a video with sound could briefly freeze the window
   and add up to a quarter of a second to the wait for the first frame.
 - During a slideshow, a Live Photo you play with **P** now finishes and

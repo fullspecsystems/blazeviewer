@@ -194,12 +194,19 @@ real frame rate, and advanced video processing resamples to the output type's ra
 negotiation turns frame-rate conversion off (`mf_poster::keep_source_timing`,
 `MF_XVP_DISABLE_FRC`; a 0/1 output rate is rejected once the processor scales). The Matroska
 source also reports colour only from the `Colour` element, so `vui.rs` fills gaps from the
-HEVC/H.264 SPS; AV1 in Matroska gets no colour at all yet. The CPU video processor returns
-P010/NV12 with an empty chroma plane when it scales or rotates, so software HDR decodes at
-native size (posters too, turned in code) and rotated HDR goes to the GPU. Any processor
-converts to the output type's colour and takes an untagged one as SDR, so a GPU reader that
-scales or rotates HDR names the stream's colour on its output type (`mf_hw::HdrTags`); at the
-native size it must not, or a processor is inserted that softens edges. Every planar session proves its first frame
+HEVC/H.264 SPS; AV1 in Matroska gets no colour at all yet. **HDR never meets a video
+processor (#218).** The CPU one returns P010/NV12 with an empty chroma plane when it scales or
+rotates; AMD's GPU one rolls off HDR highlights when it scales or rotates (the 4K card's
+636/723/855 come back 593/599/599), whatever colour or luminance the output type names; and
+any processor takes an untagged output as SDR. So planar HDR, GPU or software, is read
+unrotated at its native size, the renderer scales it, and `mf_video_producer::turn_planar`
+rotates it as each frame is published (tiled on four threads: about 5 ms a 4K frame in
+release). Posters were already native and turned in code. `PB_MF_HDR_PROCESSOR=1` restores the
+processor path, the stream's colour named on its output type (`mf_hw::HdrTags`), for A/B; a
+tagged output at the native size inserts a processor that softens edges. `PB_MF_ADAPTER=<name>`
+puts Media Foundation on a chosen GPU (the CI service on GREMLIN defaults to the AMD iGPU, the
+desktop to the RTX), and `hdr_levels_hold_on_every_adapter` checks the HDR card's exact levels
+on every hardware adapter, which is the regression test for #218. Every planar session proves its first frame
 (`mf_video_producer::prove`: GPU refusal, wrong surface format, empty chroma), and every
 negotiation names an output size, or the GPU AV1 decoder hands over its raw P010 surface.
 

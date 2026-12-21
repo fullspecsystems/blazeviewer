@@ -153,9 +153,10 @@ level checks exact. All 1,414 core tests with `ffprobe` passed.
 
 **Cause found, 2026-12-21.** The service's default D3D11 adapter is GREMLIN's AMD Radeon
 iGPU, while the desktop session gets the RTX 5090, and AMD's video processor rolls off scaled
-HDR highlights. `PB_MF_ADAPTER=AMD` reproduces it at the desktop. The two tests now print the
-user, session, adapter and colour tags, skip on exactly that known result, and still fail on
-any other mismatch. The product fix is task #218.
+HDR highlights. `PB_MF_ADAPTER=AMD` reproduces it at the desktop. Task #218 fixed it: HDR no
+longer goes through a video processor, the two tests are exact again with no skip, and
+`hdr_levels_hold_on_every_adapter` checks every hardware adapter on the machine, so the
+desktop session catches what only the service used to see.
 
 ## Windows ARM64 runner (task #75)
 

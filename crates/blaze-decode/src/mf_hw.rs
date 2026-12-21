@@ -62,12 +62,18 @@ pub(crate) fn hw_override() -> Option<bool> {
 /// `PB_MF_ADAPTER=<part of a name>` puts Media Foundation's device on the first
 /// adapter whose description contains it, case ignored (`AMD`, `NVIDIA`, `Intel`).
 /// Unset, the system's default adapter decodes, as in the app. A diagnostic lever:
-/// a hybrid PC can test each GPU's decoder and video processor. GREMLIN's CI service
-/// gets the AMD iGPU as its default and the desktop session the RTX, and only the
-/// AMD processor compresses scaled HDR (#218).
+/// a hybrid PC can test each GPU's decoder. GREMLIN's CI service gets the AMD iGPU as
+/// its default and the desktop session the RTX; AMD's video processor rolled off scaled
+/// HDR (#218), which is why HDR no longer goes through one.
 unsafe fn chosen_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
-    let want = std::env::var("PB_MF_ADAPTER").ok()?.to_lowercase();
+    #[cfg(test)]
+    let chosen = TEST_ADAPTER.with(|a| a.borrow().clone());
+    #[cfg(not(test))]
+    let chosen = None;
+    let want = chosen
+        .or_else(|| std::env::var("PB_MF_ADAPTER").ok())?
+        .to_lowercase();
     let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
     (0..).map_while(|i| factory.EnumAdapters(i).ok()).find(|a| {
         a.GetDesc().is_ok_and(|d| {
@@ -77,6 +83,34 @@ unsafe fn chosen_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapte
                 .contains(&want)
         })
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's [`chosen_adapter`] on this thread, ahead of `PB_MF_ADAPTER`, so one test
+    /// can visit every adapter without racing others through the environment.
+    pub(crate) static TEST_ADAPTER: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The description of every hardware adapter (not the software Basic Render Driver).
+#[cfg(test)]
+pub(crate) fn hardware_adapters() -> Vec<String> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+    };
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return Vec::new();
+    };
+    (0..)
+        .map_while(|i| unsafe { factory.EnumAdapters1(i).ok() })
+        .filter_map(|a| unsafe { a.GetDesc1().ok() })
+        .filter(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
+        .map(|d| {
+            let end = d.Description.iter().position(|&c| c == 0).unwrap_or(128);
+            String::from_utf16_lossy(&d.Description[..end])
+        })
+        .collect()
 }
 
 /// A D3D11 hardware device (video support on, multithread-protected — MF decodes

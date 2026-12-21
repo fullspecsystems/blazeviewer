@@ -151,8 +151,12 @@ struct MfBackend {
     /// short-forward-hop; `None` whenever there is no live reader.
     reader_pos: Option<i64>,
     /// An HDR stream's colour for a hardware reader's output type, so a seek's fresh
-    /// reader gets the same as the first ([`crate::mf_hw::HdrTags`]).
+    /// reader gets the same as the first ([`crate::mf_hw::HdrTags`]). Only under
+    /// `PB_MF_HDR_PROCESSOR`; HDR otherwise never meets a video processor.
     tags: Option<crate::mf_hw::HdrTags>,
+    /// Degrees to turn each planar HDR frame clockwise as it is published: HDR is read
+    /// unrotated at its native size ([`turn_planar`]). `w`/`h` stay the reader's size.
+    turn: u32,
     /// A planar session's first frame (timestamp, pixels), decoded during
     /// [`open`](MfBackend::open) to prove the path works, and served by the first read.
     primed: Option<(i64, Vec<u8>)>,
@@ -264,20 +268,29 @@ impl MfBackend {
         // decoder's own surface: the GPU AV1 decoder returns 10-bit P010 padded to
         // 1088 rows whatever was asked for, and nothing rotates the picture.
         let target = fitted.unwrap_or((disp_w, disp_h));
-        // Colour for a GPU reader's output type when a processor scales or rotates,
-        // so it only does that (`HdrTags`).
-        let tags = if planar_hdr && (rotated || target != (info.width, info.height)) {
+        // HDR never meets a video processor (#218). The CPU one empties the chroma
+        // (green), and AMD's GPU one rolls off highlights when it scales or rotates
+        // (the 4K card's 636/723/855 came back 593/599/599), whatever colour the output
+        // type names. So planar HDR is read unrotated at its native size, the renderer
+        // scales it, and `turn_planar` rotates it as it is published.
+        // `PB_MF_HDR_PROCESSOR=1` restores the processor path, colour named on its
+        // output type (`HdrTags`), for A/B.
+        let processor_hdr = std::env::var_os("PB_MF_HDR_PROCESSOR").is_some();
+        let native = (info.width, info.height);
+        let tags = if planar_hdr && processor_hdr && (rotated || target != native) {
             nc.hdr_tags()
         } else {
             None
         };
-        // Only the GPU's video processor scales, rotates and converts HDR YUV intact;
-        // the CPU one empties the chroma (green). So software HDR decodes at its
-        // native size, scaled by the renderer, and rotated HDR goes to the GPU.
+        let hw_size = if planar_hdr && !processor_hdr {
+            native
+        } else {
+            target
+        };
         let want_hw = options.planar
             && force_hw.unwrap_or_else(|| {
                 crate::mf_hw::pixel_rate_wants_hw(info.width, info.height, info.fps)
-                    || (planar_hdr && rotated)
+                    || (planar_hdr && rotated && processor_hdr)
             });
 
         // NV12/P010 subsample chroma 2×2 — odd output dims fall back to software.
@@ -310,7 +323,7 @@ impl MfBackend {
                     } else {
                         crate::mf_hw::open_nv12_reader
                     };
-                    let Ok((r, w, h)) = (unsafe { open(input, &mgr, Some(target), tags) }) else {
+                    let Ok((r, w, h)) = (unsafe { open(input, &mgr, Some(hw_size), tags) }) else {
                         continue;
                     };
                     let proved = if even(w, h) {
@@ -342,12 +355,12 @@ impl MfBackend {
             } else {
                 crate::mf_hw::negotiate_nv12
             };
-            // The native size needs no processor. A rotated stream must have one, and
-            // `prove` catches it if this machine's CPU processor empties the chroma.
-            let size = if rotated {
+            // The native size needs no processor. Under `PB_MF_HDR_PROCESSOR` a rotated
+            // stream has one, and `prove` catches a CPU processor that empties the chroma.
+            let size = if rotated && processor_hdr {
                 target
             } else {
-                (info.width, info.height)
+                native
             };
             match unsafe { negotiate(&reader, Some(size)) } {
                 Ok((w, h)) if even(w, h) => {
@@ -455,12 +468,28 @@ impl MfBackend {
                 peak: 1.0,
             },
         };
+        // A planar HDR reader at the native size has not rotated anything.
+        let turn =
+            if planar_hdr && !processor_hdr && rotated && !matches!(kind, OutKind::Rgb32 { .. }) {
+                info.rotation % 360
+            } else {
+                0
+            };
+        let (shown_w, shown_h) = turned_dims(w, h, turn);
+        if video_diag() {
+            eprintln!(
+                "[blaze-video] mf open {}x{} -> {w}x{h} {kind:?} turn={turn} hdr={planar_hdr} gpu={} processor_hdr={processor_hdr}",
+                info.width,
+                info.height,
+                manager.is_some(),
+            );
+        }
         let opened = Opened {
             duration: info.duration,
-            width: w,
-            height: h,
+            width: shown_w,
+            height: shown_h,
             has_audio: info.has_audio,
-            frame_bytes: format.frame_bytes(w, h) as u64,
+            frame_bytes: format.frame_bytes(shown_w, shown_h) as u64,
         };
         let backend = MfBackend {
             input: input.clone(),
@@ -474,6 +503,7 @@ impl MfBackend {
             origin: primed.as_ref().map(|&(ts, _)| ts),
             reader_pos: primed.as_ref().map(|&(ts, _)| ts),
             tags,
+            turn,
             primed,
             fresh_seek: None,
         };
@@ -627,12 +657,23 @@ impl VideoProducerBackend for MfBackend {
     ) -> VideoFrame {
         let origin = self.origin.unwrap_or(0);
         let pts_hns = (ts - origin).max(0) as u64;
+        let (width, height) = turned_dims(self.w, self.h, self.turn);
+        let pixels = if self.turn == 0 {
+            pixels
+        } else {
+            let sample = if matches!(self.kind, OutKind::P010) {
+                2
+            } else {
+                1
+            };
+            turn_planar(&pixels, self.w, self.h, sample, self.turn)
+        };
         VideoFrame {
             session_id,
             seek_generation: gen,
             pts: Duration::from_nanos(pts_hns * 100),
-            width: self.w,
-            height: self.h,
+            width,
+            height,
             format: self.format,
             pixels,
             color: self.color.clone(),
@@ -673,7 +714,7 @@ impl Drop for MfBackend {
 
 /// Which decoded output this producer negotiated (task 79.10) — fixed for the
 /// session; a seek recreates the reader in the same kind.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum OutKind {
     /// Software decode, RGB32 output, BGRX→RGBA swizzle (the shipping path).
     Rgb32 { stride: i32 },
@@ -765,6 +806,86 @@ unsafe fn read_raw(
 /// Pack one raw sample into `pixels` per `OutKind` (RGBA8 swizzle, or the NV12
 /// `Lock2DSize` plane readback) — the per-frame cost the run-up avoids for every
 /// frame it discards.
+/// A `w`×`h` frame's size once turned `degrees` clockwise.
+fn turned_dims(w: u32, h: u32, degrees: u32) -> (u32, u32) {
+    if degrees == 90 || degrees == 270 {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
+
+/// Turn a 4:2:0 planar frame (the Y plane, then interleaved UV) `degrees` clockwise,
+/// as `mf_poster::rotate_cw` turns an HDR poster and Media Foundation's processor
+/// applies `MF_MT_VIDEO_ROTATION`. `sample` is 2 bytes for P010, 1 for NV12. Chroma
+/// pairs move whole, so U and V stay together. Only rotated HDR pays this (#218).
+fn turn_planar(px: &[u8], w: u32, h: u32, sample: usize, degrees: u32) -> Vec<u8> {
+    let (w, h) = (w as usize, h as usize);
+    let luma = w * h * sample;
+    let mut out = vec![0u8; px.len()];
+    turn_plane(&px[..luma], w, h, sample, degrees, &mut out[..luma]);
+    turn_plane(
+        &px[luma..],
+        w / 2,
+        h / 2,
+        sample * 2,
+        degrees,
+        &mut out[luma..],
+    );
+    out
+}
+
+/// One plane of [`turn_planar`]: `e`-byte elements, `w`×`h` of them.
+fn turn_plane(src: &[u8], w: usize, h: usize, e: usize, degrees: u32, dst: &mut [u8]) {
+    match e {
+        1 => turn_elems::<1>(src, w, h, degrees, dst),
+        2 => turn_elems::<2>(src, w, h, degrees, dst),
+        4 => turn_elems::<4>(src, w, h, degrees, dst),
+        _ => unreachable!("4:2:0 planes have 1, 2 or 4-byte elements"),
+    }
+}
+
+/// [`turn_plane`] for `E`-byte elements, in 64×64 tiles, on up to four threads.
+/// Walking a whole source column per output row missed the cache on every read; tiled
+/// on one thread a 4K P010 frame still took about 12 ms in release, most of a 60 fps
+/// frame, so bands of output rows run in parallel.
+fn turn_elems<const E: usize>(src: &[u8], w: usize, h: usize, degrees: u32, dst: &mut [u8]) {
+    const TILE: usize = 64;
+    const THREADS: usize = 4;
+    let (ow, oh) = if degrees == 180 { (w, h) } else { (h, w) };
+    if ow == 0 || oh == 0 {
+        return;
+    }
+    let band = oh.div_ceil(THREADS).div_ceil(TILE) * TILE;
+    let turn_band = |first: usize, out: &mut [u8]| {
+        let rows = out.len() / (ow * E);
+        for ty in (0..rows).step_by(TILE) {
+            for tx in (0..ow).step_by(TILE) {
+                for r in ty..(ty + TILE).min(rows) {
+                    let dy = first + r;
+                    let row = &mut out[r * ow * E..(r + 1) * ow * E];
+                    for dx in tx..(tx + TILE).min(ow) {
+                        let (x, y) = match degrees {
+                            90 => (dy, h - 1 - dx),
+                            180 => (w - 1 - dx, h - 1 - dy),
+                            _ => (w - 1 - dy, dx),
+                        };
+                        let s = (y * w + x) * E;
+                        let v: [u8; E] = src[s..s + E].try_into().expect("E bytes");
+                        row[dx * E..dx * E + E].copy_from_slice(&v);
+                    }
+                }
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for (i, out) in dst[..ow * oh * E].chunks_mut(band * ow * E).enumerate() {
+            let turn_band = &turn_band;
+            scope.spawn(move || turn_band(i * band, out));
+        }
+    });
+}
+
 unsafe fn convert_sample(
     sample: &IMFSample,
     w: u32,
@@ -1764,10 +1885,9 @@ mod tests {
     }
 
     /// What a level mismatch needs to be told apart: the session, the adapter that
-    /// processed the frame and the colour both sides of the processor declare. The
-    /// two scaled-HDR level checks pass on the desktop (HDR on or off, "Stream HDR
-    /// video" on or off) and compress highlights on some adapters' video processors
-    /// (#218), so a mismatch names the adapter.
+    /// decoded the frame and the colour both sides of the reader declare. AMD's video
+    /// processor once rolled off scaled HDR on the CI service's default adapter while
+    /// the desktop's RTX kept it exact (#218), so a mismatch names the adapter.
     fn level_diag(b: &MfBackend) -> String {
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct3D11::ID3D11Device;
@@ -1830,27 +1950,6 @@ mod tests {
     /// a strip from row 760 to 1400, exact limited-range PQ codes.
     const CARD_4K_CODES: [u16; 6] = [64, 509, 573, 636, 723, 855];
 
-    /// What AMD's video processor returns for [`CARD_4K_CODES`] when it scales or
-    /// rotates: highlights rolled off to about 270 nits, whatever colour or luminance the
-    /// output type names. Seen on GREMLIN's Radeon iGPU (the CI service's default
-    /// adapter; `PB_MF_ADAPTER=AMD` reproduces it at the desktop) and in the Parallels
-    /// ARM64 VM. HEVC no longer plays through Media Foundation, so this reaches only AV1
-    /// and VP9 HDR scaled on such a GPU; #218 tracks the fix. A known result is reported
-    /// and skipped; any other mismatch still fails.
-    const PROCESSOR_ROLL_OFF: [u16; 6] = [65, 509, 567, 593, 599, 599];
-
-    /// The scaled-HDR level checks: exact, except for [`PROCESSOR_ROLL_OFF`].
-    fn assert_card_levels(b: &MfBackend, codes: &[u16]) {
-        if codes == PROCESSOR_ROLL_OFF {
-            eprintln!(
-                "this adapter's video processor rolls off HDR highlights (#218), skipping: {}",
-                level_diag(b)
-            );
-            return;
-        }
-        assert_eq!(codes, CARD_4K_CODES, "{}", level_diag(b));
-    }
-
     /// 4K60 HDR10 is decoded on the GPU by policy, and the GPU's P010 is the software
     /// decoder's bit for bit, with the card's exact code values. Skips where there is no
     /// D3D11 hardware device or the GPU won't take the stream (CI on the ARM64 VM).
@@ -1873,11 +1972,12 @@ mod tests {
         assert!(gpu_pixels == cpu_pixels, "GPU and software frames differ");
     }
 
-    /// GPU HDR scaled to the window keeps its code values. A video processor converts
-    /// to the output type's colour, and an untagged one is taken as SDR: the card's
-    /// 100-nit patch went from 509 to 770 and played blown out (`HdrTags`).
+    /// GPU HDR for a small window keeps its code values: it is read at the native size
+    /// for the renderer to scale, never through a video processor, which either took
+    /// an untagged output as SDR (the 100-nit patch went from 509 to 770) or, on AMD,
+    /// rolled off the highlights (#218).
     #[test]
-    fn gpu_hdr_scaled_to_the_window_keeps_its_levels() {
+    fn gpu_hdr_for_a_window_keeps_its_levels() {
         let fit = FitBox {
             max_width: 1280,
             max_height: 775,
@@ -1887,39 +1987,175 @@ mod tests {
             eprintln!("decoded in software (no GPU decode here) — skipping");
             return;
         }
-        assert_eq!((b.w, b.h), (1280, 720));
-        let codes: Vec<u16> = (0..6)
-            .map(|k| p010_y(&b, &pixels, 1280 * (2 * k + 1) / 12, 360))
-            .collect();
-        assert_card_levels(&b, &codes);
+        assert_eq!((b.w, b.h, b.turn), (3840, 2160, 0), "native, unprocessed");
+        assert_card_levels(&b, &pixels);
     }
 
-    /// A rotated HDR clip comes out upright and in colour. Rotation needs a video processor,
-    /// and only the GPU's keeps HDR YUV intact, so it goes to the GPU whatever its size;
-    /// without one, a software attempt that loses the chroma falls back to RGB32.
+    /// A rotated HDR clip comes out upright and in colour, on the GPU or in software:
+    /// read unrotated at its native size and turned as it is published.
     #[test]
     fn rotated_hdr_is_upright_and_in_colour() {
         let fit = FitBox {
             max_width: 540,
             max_height: 960,
         };
-        let (b, pixels) = open_and_read(&hdr_fixture("pq-card-4k-rot90.mp4"), Some(fit), None);
-        assert!(b.w < b.h, "upright: {}x{}", b.w, b.h);
-        match b.kind {
-            OutKind::Rgb32 { .. } => eprintln!("no GPU here: RGB32"),
-            _ => {
-                assert!(
-                    chroma(&b, &pixels).iter().all(|&c| c.abs_diff(512) <= 2),
-                    "grey, not green"
-                );
-                // The strip now runs down the middle, brightest patch at the top.
-                let pitch = b.h / 6;
-                let codes: Vec<u16> = (0..6)
-                    .map(|k| p010_y(&b, &pixels, b.w / 2, b.h - pitch * k - pitch / 2))
-                    .collect();
-                assert_card_levels(&b, &codes);
-            }
+        for hw in [None, Some(false)] {
+            let (mut b, pixels) =
+                open_and_read(&hdr_fixture("pq-card-4k-rot90.mp4"), Some(fit), hw);
+            assert!(matches!(b.kind, OutKind::P010), "planar, not RGB32");
+            assert_rotated_card(&mut b, pixels);
         }
+    }
+
+    /// The 4K card's six patches, read across the middle row of an upright frame of
+    /// any size (each patch is a sixth of the width).
+    fn assert_card_levels(b: &MfBackend, pixels: &[u8]) {
+        let codes: Vec<u16> = (0..6)
+            .map(|k| p010_y(b, pixels, b.w * (2 * k + 1) / 12, b.h / 2))
+            .collect();
+        assert_eq!(codes, CARD_4K_CODES, "{}", level_diag(b));
+    }
+
+    /// A rotated card as published: turned by `make_frame`, upright and in colour, the
+    /// strip down the middle with its brightest patch at the top.
+    fn assert_rotated_card(b: &mut MfBackend, pixels: Vec<u8>) {
+        let f = b.make_frame(VideoSessionId(1), SeekGeneration::FIRST, 0, pixels);
+        assert!(f.width < f.height, "upright: {}x{}", f.width, f.height);
+        assert!(f.is_well_formed());
+        let luma = (f.width * f.height) as usize;
+        assert!(
+            f.pixels[luma * 2..]
+                .chunks_exact(2)
+                .all(|c| (u16::from_le_bytes([c[0], c[1]]) >> 6).abs_diff(512) <= 2),
+            "grey, not green"
+        );
+        let y = |x: u32, row: u32| {
+            let i = ((row * f.width + x) * 2) as usize;
+            u16::from_le_bytes([f.pixels[i], f.pixels[i + 1]]) >> 6
+        };
+        let pitch = f.height / 6;
+        let codes: Vec<u16> = (0..6)
+            .map(|k| y(f.width / 2, f.height - pitch * k - pitch / 2))
+            .collect();
+        assert_eq!(codes, CARD_4K_CODES, "{}", level_diag(b));
+    }
+
+    /// #218's regression test: every hardware adapter here, not only the default,
+    /// decodes the 4K card for a window and its rotated twin with exact levels. AMD's
+    /// video processor rolled them off (636/723/855 became 593/599/599) and went
+    /// unnoticed because the desktop's default adapter is the RTX; only the CI
+    /// service, whose default is the Radeon iGPU, saw it.
+    #[test]
+    fn hdr_levels_hold_on_every_adapter() {
+        let adapters = crate::mf_hw::hardware_adapters();
+        let window = FitBox {
+            max_width: 1280,
+            max_height: 775,
+        };
+        let portrait = FitBox {
+            max_width: 540,
+            max_height: 960,
+        };
+        let mut checked = 0;
+        for name in &adapters {
+            crate::mf_hw::TEST_ADAPTER.with(|a| *a.borrow_mut() = Some(name.clone()));
+            let (b, pixels) =
+                open_and_read(&hdr_fixture("pq-card-4k.mp4"), Some(window), Some(true));
+            if b.manager.is_none() {
+                eprintln!("{name}: no HEVC decode on this adapter, skipping it");
+                continue;
+            }
+            assert!(level_diag(&b).contains(name.as_str()), "{}", level_diag(&b));
+            assert_card_levels(&b, &pixels);
+            let (mut b, pixels) = open_and_read(
+                &hdr_fixture("pq-card-4k-rot90.mp4"),
+                Some(portrait),
+                Some(true),
+            );
+            assert!(
+                b.manager.is_some(),
+                "{name}: the rotated card fell to software"
+            );
+            assert_rotated_card(&mut b, pixels);
+            eprintln!("{name}: exact levels for a window and rotated");
+            checked += 1;
+        }
+        crate::mf_hw::TEST_ADAPTER.with(|a| *a.borrow_mut() = None);
+        eprintln!("checked {checked} of {} hardware adapters", adapters.len());
+    }
+
+    /// Per-frame cost of reading HDR for a window, the A/B for #218: run once as is
+    /// (native size, scaled by the renderer) and once with `PB_MF_HDR_PROCESSOR=1` (the
+    /// GPU processor scales). `PB_PROBE_FILE` names the clip; `PB_MF_ADAPTER` the GPU.
+    #[test]
+    #[ignore = "set PB_PROBE_FILE to an HDR clip"]
+    fn hdr_read_rate() {
+        let Some(f) = std::env::var_os("PB_PROBE_FILE") else {
+            return;
+        };
+        ensure_mf();
+        let fit = FitBox {
+            max_width: 1280,
+            max_height: 775,
+        };
+        let (mut b, _) =
+            MfBackend::open_with(&VideoInput::Path(f.into()), Some(fit), PLANAR, Some(true))
+                .expect("open");
+        let mut times = Vec::new();
+        for _ in 0..600 {
+            let t = std::time::Instant::now();
+            let Some((ts, px)) = b.read_frame().expect("read") else {
+                break;
+            };
+            let frame = b.make_frame(VideoSessionId(1), SeekGeneration::FIRST, ts, px);
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            std::hint::black_box(frame);
+        }
+        times.sort_by(f64::total_cmp);
+        let at = |q: usize| times[(times.len() - 1) * q / 100];
+        eprintln!(
+            "{} frames {}x{} turn {}: p50 {:.2} ms p95 {:.2} p99 {:.2}",
+            times.len(),
+            b.w,
+            b.h,
+            b.turn,
+            at(50),
+            at(95),
+            at(99)
+        );
+    }
+
+    /// Four quarter turns, two half turns, or a quarter turn and its inverse give a
+    /// planar frame back, and a quarter turn moves samples where `mf_poster::rotate_cw`
+    /// moves pixels, chroma pairs whole.
+    #[test]
+    fn planar_turns_compose_and_keep_chroma_pairs() {
+        // 4×2 P010: luma 0..8, then the 2×1 chroma plane's two UV pairs.
+        let mut px = Vec::new();
+        for v in [0u16, 1, 2, 3, 4, 5, 6, 7, 100, 101, 200, 201] {
+            px.extend_from_slice(&v.to_le_bytes());
+        }
+        let samples = |f: &[u8]| {
+            f.chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect::<Vec<_>>()
+        };
+        let q = turn_planar(&px, 4, 2, 2, 90);
+        // Clockwise: the bottom-left sample (4) leads the first row; pairs stay whole.
+        assert_eq!(samples(&q), [4, 0, 5, 1, 6, 2, 7, 3, 100, 101, 200, 201]);
+        assert_eq!(turned_dims(4, 2, 90), (2, 4));
+        assert_eq!(turned_dims(4, 2, 180), (4, 2));
+        let mut turned = px.clone();
+        for k in 0..4 {
+            let (w, h) = if k % 2 == 0 { (4, 2) } else { (2, 4) };
+            turned = turn_planar(&turned, w, h, 2, 90);
+        }
+        assert_eq!(turned, px, "four quarter turns");
+        assert_eq!(turn_planar(&q, 2, 4, 2, 270), px, "a quarter turn back");
+        assert_eq!(
+            turn_planar(&turn_planar(&px, 4, 2, 2, 180), 4, 2, 2, 180),
+            px
+        );
     }
 
     #[test]
