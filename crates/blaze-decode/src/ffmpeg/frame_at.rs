@@ -41,8 +41,12 @@ fn frame_at_inner(
     opened.set_op_deadline(Some(POSTER_DEADLINE));
     let deadline = std::time::Instant::now() + POSTER_DEADLINE;
     let facts = video_facts(opened.ctx())?;
-    let (mut decoder, _hw) =
-        super::poster::decoder_for(opened.ctx(), &facts).map_err(|e| e.to_string())?;
+    let (mut decoder, _hw) = super::poster::decoder_for(
+        opened.ctx(),
+        &facts,
+        super::poster::DecodePurpose::FrameCapture,
+    )
+    .map_err(|e| e.to_string())?;
 
     let (disp_w, disp_h) = facts.display_dims();
     let pre_rot = if facts.rotation % 180 == 90 {

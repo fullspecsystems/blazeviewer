@@ -145,6 +145,7 @@ and copy text on Mac, Windows and now the Linux AppImage.
   and Windows. Some previously showed an SDR image or a blank tile.
 - On Windows, 4K HDR posters appear faster when browsing or resizing
   the window. Blaze can pick a frame and display it in a single pass.
+- HD and 4K HEVC posters load faster when Blaze uses software decoding.
 
 - Changing photos during a resize or fullscreen switch could briefly
   flash the first image. Opening a folder or archive at the same time

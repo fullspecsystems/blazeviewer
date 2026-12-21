@@ -64,6 +64,12 @@ pub fn ff_decode_video_poster_within(
     poster_inner(input, fit, cancel, budget, true).map_err(|e| poster_error(e, cancel))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DecodePurpose {
+    Poster,
+    FrameCapture,
+}
+
 /// Build the video decoder for `index`, attaching hardware decode
 /// (VideoToolbox / VAAPI) when the platform + codec allow — the same accel the
 /// playback [`Reader`](super::video_producer) uses. A 4K HEVC/HDR poster walk
@@ -75,6 +81,7 @@ pub fn ff_decode_video_poster_within(
 pub(super) fn decoder_for(
     ctx: &mut ff::format::context::Input,
     facts: &VideoFacts,
+    purpose: DecodePurpose,
 ) -> Result<(ff::decoder::Video, Option<super::hw::HwSession>), DecodeError> {
     let index = facts.index;
     let corrupt = |e: String| DecodeError::Corrupt(e);
@@ -97,7 +104,24 @@ pub(super) fn decoder_for(
     } else {
         super::hw::try_enable(&mut cctx, codec_id)
     };
-    match cctx.decoder().video() {
+    // In software, walking 4K HEVC with four frame workers roughly
+    // halved latency on the ARM64 test corpus. Bound the queue because
+    // several poster jobs can overlap, each with its own decoded frames.
+    // A single exact capture doesn't benefit from decoding ahead.
+    let open = |mut ctx: ff::codec::context::Context, hardware: bool| {
+        let pixels = u64::from(facts.width) * u64::from(facts.height);
+        if !hardware
+            && purpose == DecodePurpose::Poster
+            && codec_id == ff::codec::Id::HEVC
+            && (1280 * 720..=4096 * 2160).contains(&pixels)
+        {
+            let mut threads = ff::codec::threading::Config::kind(ff::codec::threading::Type::Frame);
+            threads.count = 4;
+            ctx.set_threading(threads);
+        }
+        ctx.decoder().video()
+    };
+    match open(cctx, hw.is_some()) {
         Ok(d) => Ok((d, hw)),
         // A rare HW-attached open failure: drop the device and retry pure software
         // (mirrors the playback reader — belt-and-suspenders, not the usual path).
@@ -109,7 +133,7 @@ pub(super) fn decoder_for(
                 .ok_or_else(|| DecodeError::Corrupt("video stream vanished".into()))?
                 .parameters();
             let d = ff::codec::context::Context::from_parameters(params)
-                .and_then(|c| c.decoder().video())
+                .and_then(|c| open(c, false))
                 .map_err(|e| corrupt(format!("FFmpeg decoder: {e}")))?;
             Ok((d, hw))
         }
@@ -326,7 +350,8 @@ fn poster_inner(
         deadline.saturating_duration_since(std::time::Instant::now()),
     ));
     let facts = video_facts(opened.ctx())?;
-    let (decoder, hw) = decoder_for(opened.ctx(), &facts).map_err(|e| e.to_string())?;
+    let (decoder, hw) =
+        decoder_for(opened.ctx(), &facts, DecodePurpose::Poster).map_err(|e| e.to_string())?;
 
     // Output geometry: fit the SAR-corrected display dims, then map back to
     // pre-rotation axes for the scaler (the converter rotates after).
@@ -443,6 +468,38 @@ fn assemble_poster(
     })
 }
 
+/// The opt-in no-hardware run checks the real decoder, including flushing
+/// its small frame queue at end of stream on a very short clip.
+#[cfg(all(test, any(feature = "ffvideo", all(windows, feature = "ffprobe"))))]
+#[test]
+fn hevc_software_poster_bounds_frame_threads_and_drains_short_clips() {
+    if ff::decoder::find(ff::codec::Id::HEVC).is_none() {
+        return;
+    }
+    let input = VideoInput::Path(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hdr/pq-card-4k.mp4"),
+    );
+    let mut opened = FfInput::open(&input, None).unwrap();
+    let facts = video_facts(opened.ctx()).unwrap();
+    let (decoder, hw) = decoder_for(opened.ctx(), &facts, DecodePurpose::Poster).unwrap();
+    if hw.is_none() {
+        assert_eq!(decoder.threading().kind, ff::codec::threading::Type::Frame);
+        assert_eq!(decoder.threading().count, 4);
+    }
+    drop(decoder);
+    drop(hw);
+    let img = ff_decode_video_poster(
+        &input,
+        Some(FitBox {
+            max_width: 640,
+            max_height: 360,
+        }),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(img.format, PixelFormat::Rgba16F);
+    assert!(img.peak > 1.0);
+}
 #[cfg(all(test, feature = "ffvideo"))]
 mod tests {
     use super::*;
@@ -461,7 +518,7 @@ mod tests {
         let mut opened = FfInput::open(&input, None).unwrap();
         let facts = video_facts(opened.ctx()).unwrap();
         assert_eq!((facts.width, facts.height), (64, 64));
-        let (_decoder, hw) = decoder_for(opened.ctx(), &facts).unwrap();
+        let (_decoder, hw) = decoder_for(opened.ctx(), &facts, DecodePurpose::Poster).unwrap();
         assert!(hw.is_none());
     }
 

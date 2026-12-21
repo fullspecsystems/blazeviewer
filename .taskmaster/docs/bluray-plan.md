@@ -343,6 +343,21 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · HEVC software poster timing**
+
+- Four FFmpeg frame threads for HD through 4K poster walks in software.
+  No change to hardware, playback or exact frame capture. A fixed limit
+  bounds per-job decoder queues during concurrent thumbnail requests.
+- ARM64 Parallels, test profile. Median fitted poster in ms over six
+  reads per variant (two passes, mixed direct and app routes, alternating
+  order). Single / four slice / four frame threads respectively.
+  Glass Blowing Profile 5 152 / 77 / 88, Harry 684 / 353 / 341,
+  Love Actually 1894 / 1872 / 692, Godfather main stream 2819 / 2828 / 1238.
+  Local test clip and three SMB titles. Excludes Original recuts.
+  Final implementation passed all five real poster checks on Windows
+  ARM64 and Mac software, including the 8.1 sample, plus both glass
+  clips on Linux ARM64.
+
 **2026-12-21 · Rowan → Ember · Posters and external subtitles (#194, #210)**
 
 - Windows ARM64 Parallels, test profile, three fresh runs of
