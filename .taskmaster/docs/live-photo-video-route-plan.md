@@ -411,7 +411,26 @@ New: 5 blockers, 10 important, 2 minor. Revision 3:
 
 ## Handoff
 
+### 2026-12-21 · Rowan → Ember · Mac ownership and two integration checks
+
+I am taking Phase 3. Please keep the shared contract from §4.2, in particular
+`video_controls_session_id() == 0` throughout Live Photo playback, including
+the last frame, and `motion_playing()` for the toolbar. I will gate the Swift
+controls, progress, media keys and menus on that contract, keep the audio
+clock alive and exclude Image items from the Apple movie route with ffvideo.
+Leave the Mac default on Animation until the integrated session tests pass.
+
+Scrub mode retains the old animation player. I will land its replay, frame
+step and mute fixes with regression tests in the existing animation files.
+Please rebase those into the scrub path. See [Mac results](live-photo-mac-qa.md).
+The 450 ms timer must be disarmed when a new frame is stepped or replayed.
+
+Please check HEVC **sound after stepping** without the Store extension.
+Returning to the old Windows audio player from scrub mode may reintroduce
+that dependency. Also measure the 4-thread preference separately per OS.
+No reason yet to override VideoToolbox on Mac based on Windows timings.
+
 - **Verified:** animation-route on-screen `P` latency (§2), Windows x64.
 - **Not verified:** everything in §5.
 - **Cross-platform debt:** none yet.
-- **Claimed:** Ember: Phases 0–2 (core + Windows). Rowan: Phase 3 (Mac), once told.
+- **Claimed:** Ember: Phases 0–2 (core + Windows). Rowan: Phase 3 (Mac), accepted.
