@@ -463,7 +463,7 @@
         "id": 143,
         "title": "Audio still drifts out of sync on long MKV playback (macOS Session route)",
         "description": "Owner report 2026-11-13: playing a feature-length MKV, audio still sometimes gets out of sync with the picture. Intermittent, not constant. Owner expects the fix to be tedious.\n\nREPRO FILE (owner's NAS, over SMB; the exact path is in the gitignored .taskmaster/local/notes.md on the owner's Mac, since this repo is public): Blade Runner 2049 UHD remux, ~68 GB MKV, 2h43m, ~55.5 Mb/s. Video: HEVC Main 10, 3840x2160, 23.976 fps, PQ HDR10 + Dolby Vision. Audio: TrueHD + Atmos 7.1 48 kHz (default) + AC-3 5.1 compatibility track. 20+ PGS subtitle tracks.\n\nWHICH PIPELINE: on macOS, MKV takes the Session route (FFmpeg demux/decode -> wgpu -> Metal; macos_native_route says MKV isn't AVPlayer-native, and the sample-buffer presenter is parked behind PB_SAMPLE_BUFFER=1). Audio is the master clock: video is paced to the audio position with a bounded correction (video_session.rs MAX_AUDIO_CORRECTION, ~200 ms/s of convergence), and starvation rebuffers rather than drifts (STARVATION_REBUFFER = 300 ms). TrueHD is decoded by FFmpeg to PCM on the owned off-main audio decoder (overhaul 1E).\n\nPRIOR WORK (none of it an open task on this): #79 built the streaming player and its audio-position-corrected sync (79.6: physical lip-sync was left as a manual check). The video-playback-overhaul plan fixed the post-seek and starvation audio bugs R2/R4/R5 (1B, 1D, 1E). #133 [review] added the SMB read-ahead ring; this file is exactly the high-bitrate-over-SMB case it targets.\n\nHYPOTHESES (unranked, none tested):\n(a) A rebuffer or long read stall over SMB resumes video and audio at slightly different points.\n(b) A seek, pause/resume or track switch lands audio and video on different timestamps (the R4/1D seek coordinator settles audio 250 ms after landing).\n(c) Steady drift between the audio device clock and the clock video is paced against, if the correction loop isn't actually engaged on this path (e.g. after a discontinuity).\n(d) Output latency (Bluetooth/AirPlay/HDMI, or a device change mid-film) that isn't compensated; that would read as constant, not intermittent.\n(e) TrueHD-specific: decoder delay, Atmos substream handling, or the 7.1 downmix/resample path.\n\nNEXT TIME IT HAPPENS, capture: how far into the film; audio ahead or behind, roughly how much; whether it followed a seek, pause, subtitle/audio track change or a visible stutter; whether it corrects itself or stays off; which output device; whether switching to the AC-3 track or pausing/resuming fixes it.\n\n2026-12-18. Diagnostics and the confirmed empty-buffer clock fix landed. See the Handoff in .taskmaster/plans/133-network-video-readahead.md for the Mac device test and synthetic comparison. Both codecs recovered after a forced stall and repeated seeks. Original long network playback and Windows comparison remain unverified.\n\n2026-12-19. The muted Mac overnight test covered long MKV playback, rapid seeks and track switches over SMB. No sustained clock drift appeared. The precise long-film symptom and a physical lip-sync check remain open. See the latest Handoff in .taskmaster/plans/133-network-video-readahead.md.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
         "subtasks": [
@@ -477,22 +477,23 @@
             "id": 2,
             "title": "Reproduce and characterize with the owner's repro file",
             "description": "Play the repro file over SMB with PB_TRACE=1. Establish whether the offset jumps at an event (rebuffer, seek, pause, track switch) or creeps steadily, its sign and size, and whether it self-corrects. Compare the TrueHD track with the AC-3 compatibility track, and a local copy against SMB.",
-            "status": "in-progress"
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Check Windows on the same file",
             "description": "Windows decodes video with Media Foundation and audio via WASAPI/FFmpeg. If it drifts there too the cause is likely shared core pacing; if not, it's the macOS Session audio path. Needs the Windows session.",
-            "status": "pending"
+            "status": "cancelled"
           },
           {
             "id": 4,
             "title": "Fix, with a regression test for the cause found",
             "description": "Shape depends on 1-3. Pin the specific event (e.g. a rebuffer mid-play, a seek) in a VideoSession unit test with a fake clock, the way the starvation/seek tests already do. || 2026-12-18: 653ae1b4 fixes a proven post-underrun clock error and stale seek completions. Device and instrumented host tests cover the mechanism. Keep open until verified against the original intermittent symptoms. 2c77d9a2 also fixes lost audio corrections after a late seek. A generated long-GOP transport stream reproduced this mechanism. A connection to the reported MKV symptom is unproven.",
-            "status": "review"
+            "status": "done"
           }
         ],
-        "updatedAt": "2026-12-19T12:43:00.494Z"
+        "updatedAt": "2026-12-21T06:00:00.000Z",
+        "details": "2026-12-21 (owner): likely fixed. Rowan's recent A/V and audio work fixed several bugs that could explain it, and the drift has not been seen since. A bug's absence can't be proved, so keep testing long films by hand and reopen this task if it recurs."
       },
       {
         "id": 145,
@@ -602,8 +603,8 @@
           {
             "id": 2,
             "title": "Windows: Open via an IFileDialog wrapper with FOS_DONTADDTORECENT",
-            "description": "Shared with #89 rung 1's save wrapper. Verify Recent Items, the Jump List, OpenSavePidlMRU and LastVisitedPidlMRU by hand before/after.",
-            "status": "review"
+            "description": "Shared with #89 rung 1's save wrapper. Verify Recent Items, the Jump List, OpenSavePidlMRU and LastVisitedPidlMRU by hand before/after. || 2026-12-21 (Ember, Windows 11 x64, release build of 9980d6d7): drove the real Open File, Open Folder and a cancelled Open through window messages, using disposable marker folders and a scratch profile. The marker appeared nowhere in Recent Items, AutomaticDestinations/CustomDestinations (Jump Lists), RecentDocs, OpenSavePidlMRU or LastVisitedPidlMRU; a full HKCU walk found only ShellBags. Thumbnail cache files stayed byte-identical after a Large-icons visit to a folder of new JPEGs.",
+            "status": "done"
           },
           {
             "id": 3,
@@ -624,8 +625,8 @@
             "status": "done"
           }
         ],
-        "updatedAt": "2026-12-19T03:32:51.000Z",
-        "details": "Blaze clears AppKit panel folder keys at launch and on panel completion, including cancellation. Windows uses IFileOpenDialog for files and folders with FOS_DONTADDTORECENT. Windows 11 ARM64 exercised file selection, folder selection and cancellation with disposable data. The marker was absent from Recent Items, recently changed Jump Lists, RecentDocs, OpenSavePidlMRU and LastVisitedPidlMRU. ClearClientData returned E_FAIL even on a fresh dialog, so it is best effort. Never delete system-wide history."
+        "updatedAt": "2026-12-21T06:00:00.000Z",
+        "details": "Blaze clears AppKit panel folder keys at launch and on panel completion, including cancellation. Windows uses IFileOpenDialog for files and folders with FOS_DONTADDTORECENT. Windows 11 ARM64 exercised file selection, folder selection and cancellation with disposable data. The marker was absent from Recent Items, recently changed Jump Lists, RecentDocs, OpenSavePidlMRU and LastVisitedPidlMRU. ClearClientData returned E_FAIL even on a fresh dialog, so it is best effort. Never delete system-wide history. || 2026-12-21 (Ember, x64): residual trace, owner decision pending. Windows ShellBags (HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU) record every folder the dialog browses, including a cancelled visit: folder names and view state, not file names. Explorer itself records the same when you browse a folder there. The Common Item Dialog has no option to suppress it. The alternatives are deleting shared shell state after each dialog (racy with Explorer and against the never-delete-system-history rule) or replacing the system dialog. Recommendation: accept it and document it as an OS-level residual."
       },
       {
         "id": 150,
@@ -1618,9 +1619,9 @@
         "id": 187,
         "title": "Rename the internal pb- prefix to blaze- before v1.0",
         "description": "Complete the internal naming cleanup before the Blaze Viewer 1.0 launch. Use blaze- for packages, blaze_ for Rust imports and Blaze for type and module names. Coordinate the directory moves with both platform maintainers and land the rename separately from feature work. Preserve existing installations, settings and update behavior.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
-        "details": "Implemented in c91d32e5. See .taskmaster/plans/187-blaze-prefix.md for the compatibility list, platform results and remaining release checks.",
+        "details": "Implemented in c91d32e5. See .taskmaster/plans/187-blaze-prefix.md for the compatibility list, platform results and remaining release checks. || 2026-12-21 (owner): considered done. The release update test on each platform still covers upgrades.",
         "dependencies": [],
         "subtasks": [
           {
@@ -1645,17 +1646,17 @@
             "id": 4,
             "title": "Verify clean builds and upgrades on every supported platform",
             "description": "Build, test and check release packages from clean checkouts on macOS, Windows x64 and ARM64, and Linux. Verify Quick Look, signing, version detection and upgrades from the previous release, including saved settings and Mac toolbar customizations. Review remaining legacy references against the compatibility list.",
-            "status": "review"
+            "status": "done"
           }
         ],
-        "updatedAt": "2026-12-20T17:36:08.462Z"
+        "updatedAt": "2026-12-21T06:00:00.000Z"
       },
       {
         "id": 188,
         "title": "Isolate Linux PDF rendering from the viewer",
         "description": "PDFium runs in the viewer under one process-wide lock. A page discovered during prefetch can block other PDFs or exhaust memory before the user reaches it. Bitmap limits bound output only. The existing Windows and Linux helper isolates text extraction only. See the 0.8.1 review in .taskmaster/docs/pdf-plan.md.",
         "status": "pending",
-        "priority": "high",
+        "priority": "low",
         "dependencies": [],
         "subtasks": [
           {
@@ -1670,7 +1671,9 @@
             "description": "Inject a stalled worker, abnormal exit and allocation failure during prefetch. Check cancellation, child cleanup, ordinary photo navigation and the next valid PDF. Compare p50/p95/p99, peak memory and keypress-to-photon on the same text, scan, vector and forms corpus for Linux x64 and ARM64. Retest passwords, annotations, rotated tiles, archives and no-trace guarantees.",
             "status": "pending"
           }
-        ]
+        ],
+        "details": "2026-12-21 (owner): ship as is. PDFium renders PDF pages only in the Linux AppImage (Windows uses Windows.Data.Pdf, the Mac Core Graphics). Text extraction already runs in the isolated helper on Windows and Linux. Linux isn't a priority, so revisit only if users report unstable PDF viewing.",
+        "updatedAt": "2026-12-21T06:00:00.000Z"
       },
       {
         "id": 191,
