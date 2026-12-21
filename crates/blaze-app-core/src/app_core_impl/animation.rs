@@ -228,9 +228,7 @@ impl AppCore {
                 // detailed panel is open, refresh it so the frame count/rate/loop appear.
                 AnimWant::Eager => {
                     self.prepared = Some(Prepared { item, anim });
-                    if self.overlay_shown && self.slot_content() == Some(SlotContent::Details) {
-                        self.show_overlay();
-                    }
+                    self.refresh_details_after_prep();
                 }
                 AnimWant::Play => {
                     self.install_animation(anim, true, 0);
@@ -244,6 +242,7 @@ impl AppCore {
                 eprintln!("animation decode failed for item {item}: {e}");
                 if want == AnimWant::Eager {
                     self.eager_prep_failed = Some(item);
+                    self.refresh_details_after_prep();
                 } else {
                     self.show_toast("Can't play this animation");
                 }
@@ -410,9 +409,7 @@ impl AppCore {
         match want {
             AnimWant::Eager => {
                 self.prepared = Some(Prepared { item, anim });
-                if self.overlay_shown && self.slot_content() == Some(SlotContent::Details) {
-                    self.show_overlay();
-                }
+                self.refresh_details_after_prep();
             }
             // A Play stream installs on its first frame, so reaching here means it completed
             // before any frame was consumed as "installed" — play the whole thing now.
@@ -421,6 +418,14 @@ impl AppCore {
                 self.start_live_audio(item);
             }
             AnimWant::Step(delta) => self.install_animation(anim, false, delta),
+        }
+    }
+
+    /// Redraw an open Details panel once an eager prep settles, so its animation
+    /// rows show the result instead of the placeholder.
+    fn refresh_details_after_prep(&mut self) {
+        if self.overlay_shown && self.slot_content() == Some(SlotContent::Details) {
+            self.show_overlay();
         }
     }
 
@@ -443,6 +448,7 @@ impl AppCore {
             eprintln!("live photo stream failed: {err}");
             if want == AnimWant::Eager {
                 self.eager_prep_failed = Some(item);
+                self.refresh_details_after_prep();
             } else {
                 self.show_toast("Can't play this animation");
             }
@@ -1155,6 +1161,14 @@ mod tests {
         assert!(core.anim_stream.is_none());
         assert_eq!(core.eager_prep_failed, Some(0));
         assert!(core.toast_native.is_none(), "an eager failure stays silent");
+        // Details says the motion is unavailable instead of waiting forever.
+        core.live_motion_cache
+            .insert(0, Some(std::path::PathBuf::from("IMG_0001.mov")));
+        let rows = core.animation_rows(0);
+        assert!(rows.iter().any(|r| matches!(
+            r,
+            DetailRow::Pair { label, value } if label == "Live Photo" && value == "Unavailable"
+        )));
         assert!(core.maybe_prepare_animation(Instant::now()).is_none());
         assert!(core.anim_stream.is_none() && core.anim_decode.is_none());
 

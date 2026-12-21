@@ -525,38 +525,44 @@ impl AppCore {
         // pending placeholder until the sequence is decoded (eager prep on dwell), then
         // fill in **in place**, so the panel never reflows when the numbers land a beat
         // later. Playback then updates the live "Frame X / N" value with no row churn.
-        const PENDING: &str = "…";
+        // Once the sequence has failed to decode it never arrives, so say so
+        // rather than leave the placeholder up.
+        let pending = if self.eager_prep_failed == Some(item) {
+            "Unavailable"
+        } else {
+            "…"
+        };
         let mut rows = Vec::new();
         // A Live Photo names itself + its frame count (the Codec row shows the still's
         // format); an animation's count lives in the Frame row below.
         if is_live {
             rows.push(DetailRow::Pair {
                 label: "Live Photo".to_string(),
-                value: detail.map_or(PENDING.to_string(), |(_, count, _, _)| {
+                value: detail.map_or(pending.to_string(), |(_, count, _, _)| {
                     format!("{count} frames")
                 }),
             });
         }
         rows.push(DetailRow::Pair {
             label: "Frame".to_string(),
-            value: detail.map_or(PENDING.to_string(), |(idx, count, _, _)| {
+            value: detail.map_or(pending.to_string(), |(idx, count, _, _)| {
                 format!("{} / {}", idx + 1, count)
             }),
         });
         rows.push(DetailRow::Pair {
             label: "Frame Rate".to_string(),
-            value: detail.map_or(PENDING.to_string(), |(_, count, total, _)| {
+            value: detail.map_or(pending.to_string(), |(_, count, total, _)| {
                 let secs = total.as_secs_f64();
                 if secs > 0.0 {
                     format!("{:.1} fps", count as f64 / secs)
                 } else {
-                    PENDING.to_string()
+                    pending.to_string()
                 }
             }),
         });
         rows.push(DetailRow::Pair {
             label: "Duration".to_string(),
-            value: detail.map_or(PENDING.to_string(), |(_, _, total, _)| {
+            value: detail.map_or(pending.to_string(), |(_, _, total, _)| {
                 format!("{:.2} s", total.as_secs_f64())
             }),
         });
@@ -565,7 +571,7 @@ impl AppCore {
         if !is_live {
             rows.push(DetailRow::Pair {
                 label: "Loop".to_string(),
-                value: detail.map_or(PENDING.to_string(), |(_, _, _, loops)| {
+                value: detail.map_or(pending.to_string(), |(_, _, _, loops)| {
                     if loops == 0 {
                         "Forever".to_string()
                     } else {
