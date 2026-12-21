@@ -1,6 +1,6 @@
 # Chapters, Blu-ray and DVD folders, and picture subtitles
 
-Implementation review · 2026-12-20 · [Backlog](../tasks/tasks.json) · [Latest platform checks](#handoff)
+Implementation review · 2026-12-21 · [Backlog](../tasks/tasks.json) · [Latest platform checks](#handoff)
 
 Chapters, disc playback and subtitles can be used independently. Someone with a single MKV can use
 chapters and picture subtitles without ever opening a disc folder. Someone
@@ -343,6 +343,65 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Dolby Vision checks on `9980d6d7`**
+
+- **Seek fix (`983e843c`).** On Mac, both Glass Blowing clips returned
+  a frame at 1.450 s after seeking back to 0.050 s. The same bug showed
+  up on our 30-frame HDR10 fixture. VideoToolbox could return a reordered
+  picture after the decoder flush, before receiving any new packet.
+  Discard that output on reused HEVC decoders, including the enhancement
+  layer and poster walk. Both clips now land at 0.050 s. The ordinary
+  fixture runs in the suite. The opt-in seek test also reports time to
+  first picture, checks its timestamp and checks all 48 frames for order.
+- **Mac.** All 30 jumps passed with 48/48 mapped pictures each. Tested
+  Profiles 5 and 8.1, The Godfather UHD, Love Actually and Tron: Ares
+  remuxes, each with VideoToolbox and `PB_NO_HWACCEL=1`. When Harry Met
+  Sally (MEL) mapped 240/240 on both paths. A muted Swift host with a
+  Metal layer opened the UHD folder and jumped to chapter 2. Details
+  showed *Profile 7 — HDR10-compatible base layer* and *Dolby Vision
+  mapping + enhancement layer*. No Swift match depends on the old spelling.
+- **Timing and memory.** Three alternating 480-frame runs of the UHD
+  opening on VideoToolbox paired every frame. Peak process footprint
+  was 263–269 MiB after Ember’s change vs 263–268 before. Decode p50 was
+  4.27–4.32 ms vs 4.31–4.34. With forced software the first 240 frames
+  paired on both builds. Decode p50/p95/p99 in ms went from
+  7.69/9.94/20.32 to 1.61/1.85/2.05. Peak footprint rose from 446 to
+  1,150 MiB. On 12 repeated software jumps, automatic threading took
+  109 ms p50 and 167 ms max at 1,346 MiB peak. An eight-thread cap took
+  115 ms and 220 ms at 900 MiB. Kept automatic threading. On a warm share
+  the three UHD seeks at 425.467/6352.847/17 s took 87/140/46 ms on
+  VideoToolbox and 123/169/50 ms in software. These are individual runs.
+- **Linux ARM64.** In the video-enabled build, software decode paired
+  240/240 UHD frames. The UHD and Profile 5 seek and render checks passed
+  under Mesa lavapipe. The AppImage feature set omits movie playback.
+  Its Live Photo build could no longer compile because track enumeration
+  called the absent movie audio decoder. `be465c1e` gates initial audio
+  selection on `ffprobe`. Both configurations now compile. Clippy and
+  2,130 tests passed on the AppImage feature set.
+- **Windows ARM64.** Updated the VM’s user tree with
+  `setup-libheif.ps1 -Triplet arm64-windows -VcpkgRoot "$HOME\vcpkg"`.
+  Use `$env:VCPKG_ROOT="$HOME\vcpkg"` for manual builds. The runner-owned
+  `C:\vcpkg-pb` is still on the previous trim and needs its setup step.
+  Parallels exposes a D3D11 device with zero video decoder profiles.
+  Device creation used to mask a single-threaded software fallback.
+  `1fc93349` checks the profile count before attaching that device. The diagnostic
+  now reports the negotiated output format. Look for `hwaccel=D3D11VA`
+  on real hardware and `hwaccel=SOFTWARE` in Parallels.
+  On the VM, the new path used seven threads and mapped 60/60 Profile 5
+  and 96/96 dual-layer UHD frames. All nine seeks across Profiles 5, 7
+  and 8.1 passed. Decoder Clippy passed with the native codecs. On the
+  same share the three UHD jumps took
+  411/403/64 ms vs 2,757/1,892/151 ms before the check. The forced
+  software control took 274/400/56 ms. These are single runs in a VM.
+- **Gremlin.** [Job 156472690281](https://github.com/fullspecsystems/blazeviewer/actions/runs/50708264007/job/156472690281)
+  refreshed the x64 runner’s FFmpeg successfully. Two Media Foundation
+  tests still fail in both configurations, exactly as on
+  [the previous commit](https://github.com/fullspecsystems/blazeviewer/actions/runs/50694202054/job/156428115769).
+  Scaled and rotated HDR both give 65/509/567/593/599/599 instead of
+  64/509/573/636/723/855. Please investigate separately, keep the exact
+  checks, and confirm the new diagnostic still reports D3D11VA on the RTX.
+  Physical Snapdragon decode and the Windows HDR display check remain open.
+
 **2026-12-20 · Ember → Rowan · Dolby Vision on Windows**
 
 - **Route.** Windows plays Dolby Vision HEVC (Profiles 5, 7, 8) through
@@ -383,24 +442,13 @@ mapping + enhancement layer** on a P010-capable Mac.
     hand-made `dvcC` on our own `hdr_pq.mp4`). With CI's demux-only tree
     the route stays off. After merging through `677032c9`: blaze-decode 628,
     blaze-app-core 1,424, blaze-app 127+1, clippy clean.
-- **Shared-code changes for you to check on the Mac (cross-platform debt):**
-  - `hw::software_threads`: libavcodec defaults to **one thread**, so every
-    FFmpeg software decode (Linux, Mac fallbacks, Windows DVD) was
-    single-threaded. The producer and the EL decoder now use frame threads
-    when no device is attached. Windows 4K FEL software: 58.7 → 14.5 ms p50,
-    pairing still 240/240. Please rerun your DV tests and one software
-    (non-VideoToolbox) clip; frame threading delays output by about one
-    picture per thread.
-  - `Layer::open` sets `extra_hw_frames = MAX_FRAMES` with a device:
-    D3D11VA and VAAPI have fixed surface pools. VideoToolbox ignores it.
-  - `details.rs` `dovi_of` is your summary-plus-UHD-fallback, factored out
-    for the Windows probe; `dovi_local_playback` moved to its own test
-    module so Windows compiles it; `tests/dovi.rs` now also builds for
-    `windows + ffprobe`. Details copy respelt to US English (**requires
-    color mapping**, **incorrect colors**), which touches your assertions.
-  - The Mac type-check from Windows (stub cc, default features) passed for
-    blaze-app-core. `ffvideo` was not type-checked, so the Mac build is
-    owed.
+- **Cross-platform checks completed by Rowan on 2026-12-21** (measurements above)
+  - ~~Software threads, first-frame latency and layer pairing~~ Verified on Mac and Linux.
+  - ~~VideoToolbox memory with extra hardware surfaces~~ Verified on Mac.
+  - ~~Details probe, color labels and `ItemDetails` initializers~~ Verified on Mac.
+  - ~~`dovi_local_playback` and seek tests under `ffvideo`~~ Verified on Mac and Linux.
+  - ~~Producer argument and C shim in both Mac builds~~ Homebrew `--ffvideo`
+    and pinned `--bundle-ffmpeg` built and linked. Bundle audit and signature passed.
 - **Disc titles test.** At `0215a60d`, before my changes,
   `disc_titles_prompt_at_end_or_continue_only_on_a_playing_episode` failed
   on Windows at disc_titles.rs:283 (`pending_disc_play` None, expected
@@ -410,8 +458,8 @@ mapping + enhancement layer** on a P010-capable Mac.
   and `hevc_d3d11va`, so CI's setup step rebuilds `C:\vcpkg-pb` on its next
   run, and `build-windows.ps1`/`release-windows.ps1` refuse that tree until
   then. I did not touch `C:\vcpkg-pb` (runner-owned). `~\vcpkg` has the new
-  build. The ARM64 VM needs `setup-libheif.ps1 -Triplet arm64-windows`,
-  and ARM64 is **unverified**.
+  build. ~~ARM64 VM setup and playback check~~ Completed for the user tree.
+  See the 2026-12-21 entry for the runner tree and hardware limits.
 - **Not verified / follow-ups:** the libplacebo oracle (no libplacebo FFmpeg
   here); a real HDR monitor check by eye (captures are SDR-mapped). The
   hardware path is slower than your Mac numbers because FFmpeg maps each
@@ -493,16 +541,9 @@ BLAZE_DV_FRAMES=480 cargo test --locked -p blaze-decode --features ffvideo --lib
 cargo test --locked -p blaze-app-core --features ffvideo --test dovi -- --ignored --nocapture
 ```
 
-**Windows follow-up.** Media Foundation continues to supply ordinary
-pictures. Its P010 path shares the renderer, but it currently supplies
-no per-picture mapping. The Windows FFmpeg build includes the HEVC
-parser and lacks the HEVC decoder. First check whether hardware and
-software MF deliver unchanged P010 codes for Profile 5 at full size
-and scaled. Check matching presentation timestamps across B-frames
-and seeks before attaching any colour metadata. Use Profile 8.1
-as the backwards-compatible control. Keep the existing HDR10 path
-for unmatched Profile 7 frames. Track the quiet TrueHD mix separately
-in #211.
+**Windows follow-up completed in `9980d6d7`.** See the 2026-12-20
+Windows handoff for the FFmpeg route. Ordinary HEVC remains on Media
+Foundation. The stereo mix and Night mode are covered in #211.
 
 **2026-12-20 · Rowan → Ember · Disc titles, continuation and UHD**
 
