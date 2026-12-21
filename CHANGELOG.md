@@ -150,6 +150,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- Thumbnails of HDR photos and videos show the same colors as the main
+  view. Bright, saturated colors could shift, such as orange turning yellow.
 - On Windows PCs with AMD graphics, AV1 and VP9 HDR videos kept their brightest
   highlights only at full size. Shown smaller than the video, or rotated, they looked
   dull and flat.

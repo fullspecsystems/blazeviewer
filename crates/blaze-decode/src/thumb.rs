@@ -8,8 +8,8 @@
 //! ownership, so no full-frame clone ever happens. Because SwiftUI and egui
 //! both show plain sRGB pixels, everything the renderer would do in-shader is
 //! baked here: the source TRC + 3×3 gamut matrix for tagged SDR images, and
-//! the extended-Reinhard tone-map + sRGB OETF for fp16 HDR (the exact CPU
-//! mirror of `blaze-render`'s present pass).
+//! the shared hue-keeping tone-map + sRGB OETF for fp16 HDR (what
+//! `blaze-render`'s present pass does on an SDR display).
 
 use crate::color::ColorTransform;
 use crate::common::downscale_to_fit;
@@ -59,8 +59,8 @@ fn derive_rgba8(img: DecodedImage, fit: FitBox) -> Result<DecodedImage, DecodeEr
 }
 
 /// fp16 scRGB scene-linear (HDR AVIF/HEIC): downscale in linear f32, then
-/// tone-map with the image's peak (the shader's per-channel extended Reinhard)
-/// and sRGB-encode. A box filter is plenty at thumbnail scale.
+/// tone-map with the image's peak ([`blaze_color::tonemap::hdr_to_sdr`], as the
+/// shader, export and Copy do) and sRGB-encode. A box filter is plenty at thumbnail scale.
 fn derive_f16(img: DecodedImage, fit: FitBox) -> Option<DecodedImage> {
     let (w, h) = (img.width as usize, img.height as usize);
     if img.pixels.len() != w * h * 8 {
@@ -95,8 +95,9 @@ fn derive_f16(img: DecodedImage, fit: FitBox) -> Option<DecodedImage> {
                 }
             }
             let o = (ty * tw + tx) * 4;
-            for c in 0..3 {
-                out[o + c] = to_u8(srgb_oetf(reinhard(acc[c] / n, lw)));
+            let sdr = blaze_color::tonemap::hdr_to_sdr(acc.map(|a| a / n), lw);
+            for (dst, v) in out[o..].iter_mut().zip(sdr) {
+                *dst = to_u8(srgb_oetf(v));
             }
             out[o + 3] = 255;
         }
@@ -156,10 +157,8 @@ fn srgb_oetf(c: f32) -> f32 {
     }
 }
 
-/// Per-channel extended Reinhard — the mirror of the present shader's tone-map.
 /// fp16 scRGB scene-linear RGBA (8 bytes a pixel) to sRGB8 at the same size:
-/// the shader's per-channel extended Reinhard with white point `peak`, then the
-/// sRGB curve. For HDR frames headed to an SDR-only consumer (Live Photo
+/// the shared hue-keeping tone-map with white point `peak`, then the sRGB curve. For HDR frames headed to an SDR-only consumer (Live Photo
 /// motion). `None` if the buffer is the wrong length.
 #[cfg_attr(not(all(windows, feature = "ffprobe")), allow(dead_code))]
 pub(crate) fn scrgb_f16_to_srgb8(
@@ -175,18 +174,16 @@ pub(crate) fn scrgb_f16_to_srgb8(
     let lw = peak.max(1.0);
     let mut out = vec![0u8; n * 4];
     for (src, dst) in pixels.chunks_exact(8).zip(out.chunks_exact_mut(4)) {
-        for c in 0..3 {
-            let v = half::f16::from_le_bytes([src[c * 2], src[c * 2 + 1]]).to_f32();
-            dst[c] = to_u8(srgb_oetf(reinhard(v, lw)));
+        let rgb = [0, 2, 4].map(|i| half::f16::from_le_bytes([src[i], src[i + 1]]).to_f32());
+        for (d, v) in dst
+            .iter_mut()
+            .zip(blaze_color::tonemap::hdr_to_sdr(rgb, lw))
+        {
+            *d = to_u8(srgb_oetf(v));
         }
         dst[3] = 255;
     }
     Some(out)
-}
-
-fn reinhard(v: f32, lw: f32) -> f32 {
-    let x = v.max(0.0);
-    x * (1.0 + x / (lw * lw)) / (1.0 + x)
 }
 
 fn to_u8(v: f32) -> u8 {
@@ -445,6 +442,53 @@ mod tests {
         );
         assert_eq!(t.pixels[3], 255);
         assert_eq!(t.peak, 1.0);
+    }
+
+    /// A saturated HDR colour keeps its hue in the strip, as in the main view, export and
+    /// Copy. Compressing each channel on its own turned the orange test patch yellow.
+    #[test]
+    fn hdr_tiles_and_motion_keep_the_main_views_hue() {
+        let peak = 10.0;
+        for rgb in [
+            [4.0f32, 1.0, 0.0], // orange
+            [8.0, 0.5, 1.0],    // crimson
+            [1.2, 0.8, 0.6],    // skin
+            [6.0, -0.2, 0.1],   // outside BT.709
+            [2.0, 2.0, 2.0],    // grey
+        ] {
+            let mut pixels = Vec::new();
+            for v in [rgb[0], rgb[1], rgb[2], 1.0] {
+                pixels.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
+            }
+            let want = blaze_color::tonemap::hdr_to_sdr(rgb, peak).map(|c| to_u8(srgb_oetf(c)));
+            let motion = scrgb_f16_to_srgb8(&pixels, 1, 1, peak).unwrap();
+            let img = DecodedImage {
+                width: 1,
+                height: 1,
+                orig_width: 1,
+                orig_height: 1,
+                codec: "test",
+                format: PixelFormat::Rgba16F,
+                pixels,
+                is_preview: false,
+                color: ColorTransform::srgb(),
+                peak,
+                animated: None,
+                pages: None,
+                model: None,
+                recovered: None,
+            };
+            let tile = derive_thumbnail(img, 512).unwrap().pixels;
+            for (name, got) in [("tile", tile), ("motion", motion)] {
+                assert_eq!(got[3], 255);
+                for c in 0..3 {
+                    assert!(
+                        got[c].abs_diff(want[c]) <= 1,
+                        "{name} {rgb:?}: {got:?} against {want:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
