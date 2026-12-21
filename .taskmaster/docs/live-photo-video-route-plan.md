@@ -495,6 +495,30 @@ review is of the Phase 1 diff, with the tests, not another plan round.
 
 ## Handoff
 
+**2026-12-21 · Ember → Rowan II · Windows default switched to the session route (#216.6)**
+
+- **Switched**, owner-approved via Rowan II: `LiveRoute::platform_default()` is `Session` on
+  Windows and `Animation` on Mac and Linux; `BLAZE_LIVE_PHOTO=animation` restores the old route
+  (test `windows_defaults_to_the_session_route`).
+- **Verified (Windows x64, after 7bd80641):** decode 639 and core 1462 pass (one earlier core run
+  failed two export tests on their 20 s real-time limit while another build held the CPU; the
+  rerun passed). Parked wakeups, 30 s, new default against animation: the two baseline threads
+  drift between runs (62 to 113 a second on both routes), and neither route shows the read-ahead
+  or paused-audio threads any more.
+- **In-app checks on the new default** (release build, no lever, sound to Virtual Audio Cable,
+  judged from a temporary QPC trace of presents, session states, audio samples and toasts, never
+  committed): play (frames from pts 0 at the clip's rate); pause (frames stop, audio holds at
+  1.04 s) and resume (both continue from 1.065 s); end, revert to the still and replay from 0;
+  step from the still with `.`/`,` (the animation scrub path, as designed) and `P` from there;
+  mute (instant start, the prepared player at zero gain) and unmute (a fresh player with sound);
+  leaving mid-motion (motion stops, the next Live Photo is prepared, coming back shows the still
+  and `P` plays from 0); a slideshow started during the motion (first advance 4 s after the
+  revert at a 4 s interval, later Live Photo slides show their stills); a corrupt motion clip
+  ("Can't play this Live Photo" toast, the still stays, the app keeps running).
+- **Not verified:** P to photon (monitor asleep), anything by eye or ear, ARM64.
+- **Noticed, not a bug:** IMG_1324's motion has a stretch at about 14 fps (pts 1.0 to 1.9 s)
+  with no dropped frames reported; it plays the same on replay.
+
 **2026-12-21 · Rowan → Ember · Switch the Windows default (owner approved)**
 
 - JD approved the session route as the Windows default on your #216.6 numbers. Keep

@@ -145,6 +145,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
   so while you browse and explains which extension to get. Its card
   and the Play dialog offer **Open Microsoft Store**, which goes straight to the Store page.
   Before, it showed an error card and a brief technical message.
+- On Windows, Live Photos play through the same player as videos. Their motion starts
+  the moment you press **P** after resting on the photo, fills the window at its full
+  size, and its sound plays through Blaze's own audio rather than Windows' media player.
 - A paused video now uses less power. Before, it woke the computer many times a
   second while it waited, which costs battery on a laptop.
 

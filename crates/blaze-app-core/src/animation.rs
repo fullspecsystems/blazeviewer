@@ -288,16 +288,27 @@ pub enum LiveRoute {
 }
 
 impl LiveRoute {
-    /// The route for this process: `BLAZE_LIVE_PHOTO=session|animation`, else the default.
-    /// The default stays the animation path on every platform until the session route
-    /// matches its `P` latency (plan Phase 2): cold, the session measured 51 ms muted and
-    /// 212 ms with sound against 15 ms for a prepared animation (x64, 2026-12-21).
+    /// The route for this process: `BLAZE_LIVE_PHOTO=session|animation`, else
+    /// [`platform_default`](Self::platform_default).
     pub fn current() -> Self {
         static ROUTE: std::sync::OnceLock<LiveRoute> = std::sync::OnceLock::new();
         *ROUTE.get_or_init(|| {
             let setting = std::env::var("BLAZE_LIVE_PHOTO").ok();
-            Self::from_setting(setting.as_deref(), LiveRoute::Animation)
+            Self::from_setting(setting.as_deref(), Self::platform_default())
         })
+    }
+
+    /// The session route on Windows (task #216.6, owner-approved 2026-12-21): prepared `P`
+    /// measured 0.8 ms p95 1.0 with sound against 1.7/3.0 for the animation route, and a
+    /// parked prepared session wakes no more often than the animation route.
+    /// `BLAZE_LIVE_PHOTO=animation` is the way back. Mac and Linux stay on the animation
+    /// route until they are measured the same way.
+    pub fn platform_default() -> Self {
+        if cfg!(windows) {
+            LiveRoute::Session
+        } else {
+            LiveRoute::Animation
+        }
     }
 
     fn from_setting(setting: Option<&str>, default: Self) -> Self {
@@ -511,6 +522,21 @@ mod tests {
         );
         assert_eq!(from(Some("session"), LiveRoute::Animation), supported);
         assert_eq!(from(Some("bogus"), LiveRoute::Session), supported);
+    }
+
+    #[test]
+    fn windows_defaults_to_the_session_route() {
+        let expected = if cfg!(windows) {
+            LiveRoute::Session
+        } else {
+            LiveRoute::Animation
+        };
+        assert_eq!(LiveRoute::platform_default(), expected);
+        assert_eq!(
+            LiveRoute::from_setting(Some("animation"), LiveRoute::platform_default()),
+            LiveRoute::Animation,
+            "the lever still restores the animation route"
+        );
     }
 
     use super::*;

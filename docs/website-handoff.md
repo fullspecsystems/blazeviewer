@@ -6,6 +6,23 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Live Photos on Windows play like videos**
+
+- On Windows, a Live Photo's motion now plays through the same player as
+  videos. Pressing **P** after resting on a photo starts the motion at once,
+  it fills the window at full size, and its sound comes from Blaze's own
+  audio (decoded by the bundled FFmpeg), not Windows' media player. So the
+  earlier caution below about Live Photo sound on a PC without the HEVC
+  extension no longer applies on Windows.
+- Unchanged for readers: **P** plays and pauses, **M** mutes, the motion
+  returns to the photo when it ends, a slideshow waits for it, and stepping
+  with **,** and **.** from the photo works as before.
+- Mac and Linux are unchanged.
+- Tested on Windows x64 (release build, with sound): play, pause, replay,
+  step, mute and unmute, leaving mid-motion, a slideshow over a Live Photo,
+  and a Live Photo whose motion is damaged ("Can't play this Live Photo").
+  Not yet checked by eye on a screen or by ear.
+
 **Unreleased · Rowan · Redrawn icons on Windows and Linux**
 
 - Twelve icons look slightly different: Undo, Recycle Bin, Quick Sort, up one

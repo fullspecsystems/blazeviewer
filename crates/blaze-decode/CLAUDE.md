@@ -181,11 +181,12 @@ Otherwise `ff_hevc_header_route` reads the container header only (0.2 ms local,
 Foundation decode as if the Store extension were missing, which is how a PC that has it tests
 one that doesn't. FFmpeg posters keep no replay locator (`ff_dovi_poster_select`), so a recut
 walks again; measured on six 4K HEVC films over SMB they still came in faster than or level with
-Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). On the
-default animation route, HEVC Live Photo motion uses four software frame threads
-to avoid D3D11VA startup. H.264 uses MF. WinRT handles animation audio.
-`BLAZE_LIVE_PHOTO=session` opts into the shared video session and its audio engine.
-The Mac keeps automatic decoder selection. See the
+Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). Live
+Photo motion plays through the shared video session and its WASAPI audio engine on Windows
+by default (task #216.6, 2026-12-21), with HEVC on four software frame threads to avoid
+D3D11VA startup. `BLAZE_LIVE_PHOTO=animation` restores the animation route (H.264 through
+MF, WinRT audio), which stepping from the still still uses. Mac and Linux default to the
+animation route. The Mac keeps automatic decoder selection. See the
 [Live Photo plan](../../.taskmaster/docs/live-photo-video-route-plan.md).
 
 D3D11VA reads every 4K frame back
