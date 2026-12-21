@@ -57,6 +57,7 @@ an `AppCore` method.
 | file edits (delete, rotation, sidecars) | `delete.rs`, `save_rotation.rs`, `sidecar.rs`, `undo.rs` |
 | AI description, OCR | `describe.rs`, `image_text.rs` |
 | 3D models: parsing, framing, the still render, the live camera (pure) | the `blaze-mesh` crate; its decode entry is `blaze-decode/src/model.rs` |
+| Live Photo motion through the video session (route, profile, revert, re-land) | `animation.rs` (`LiveRoute`) + `app_core_impl/live_photo.rs`; the session itself is `video_session.rs` |
 | the live 3D model view (prepare on park, input → camera, teardown) | `live_model.rs` + `app_core_impl/live_model.rs`; the GPU pass is `blaze-render/src/mesh.rs` |
 | OpenSCAD refresh: watch the design on screen and the files it reads, rebuild and swap it in on a change | `scad_watch.rs` + `app_core_impl/scad_watch.rs`; the stamps are `blaze_decode::ScadDeps` |
 | sharp zoom for vector pictures (SVG, DXF, DWG): the region to redraw, the redraw worker, the settle | `vector_detail.rs` + `app_core_impl/vector_detail.rs`; drawing is `blaze_decode::VectorPicture`, the overlay is the renderer's detail layer |

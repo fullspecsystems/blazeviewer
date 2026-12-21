@@ -30,6 +30,7 @@ mod frame_capture;
 mod image_text;
 mod item_kind;
 mod live_model;
+mod live_photo;
 mod menu;
 mod meta;
 mod nav;
@@ -408,6 +409,8 @@ impl AppCore {
             video_paused_by_resize: false,
             prepared: None,
             eager_prep_failed: None,
+            live_reland: None,
+            live_route: crate::animation::LiveRoute::Animation,
             anim_gen: 0,
             anim_hint_shown_for: None,
             framestep_started: None,
@@ -476,6 +479,7 @@ impl AppCore {
                                    // Opt-in to the parked macOS sample-buffer presenter (the DoVi reference
                                    // renderer) — read once here so routing never touches process-global env.
         core.sample_buffer_opt_in = std::env::var("PB_SAMPLE_BUFFER").is_ok_and(|v| v == "1");
+        core.live_route = crate::animation::LiveRoute::current();
         core
     }
 
@@ -1283,7 +1287,10 @@ impl AppCore {
         // This is an in-place swap. A fresh landing would reset zoom and expect a Fit
         // stamp on the Original slot, causing the renderer to reject it on every resize.
         if let Some(item) = self.displayed_item.filter(|&i| {
-            self.target_item == Some(i) && self.playback.is_none() && !self.video_showing()
+            self.target_item == Some(i)
+                && self.playback.is_none()
+                && !self.video_showing()
+                && self.may_present_still(i)
         }) {
             if let Some(orig) = self.ring.original_slot(item) {
                 self.resize_hold = self
@@ -1565,6 +1572,10 @@ impl AppCore {
         }
 
         self.resolve_parked_failure();
+
+        // 3b'. A Live Photo's motion session reverts to the still after its end (task #216),
+        // before slideshow eligibility below, so a synchronous re-land can't lose its wake.
+        let live_revert_wake = self.tick_live_revert(now);
 
         // 3c. Slideshow auto-advance (task #23): on, not overridden by a held nav key or an open
         // dialog, and readiness-gated like hold-to-blaze (a not-ready slide holds, never skips).
@@ -2046,6 +2057,7 @@ impl AppCore {
             anim_wake,
             prep_wake,
             revert_wake,
+            live_revert_wake,
             osd_wake,
             watchdog_wake,
         ]
@@ -2662,7 +2674,10 @@ impl AppCore {
             );
         }
         // A zoom-selected Original outranks a freshly sharpened Fit (#124).
-        if self.displayed_item == Some(item) && !self.keep_original_on_screen(item) {
+        if self.displayed_item == Some(item)
+            && !self.keep_original_on_screen(item)
+            && self.may_present_still(item)
+        {
             self.rebind_texture(item, dst, blaze_core::RepKind::Fit);
         }
         true
@@ -3532,7 +3547,7 @@ impl AppCore {
             return;
         }
         // A live video/animation draws via `set_image`, not the ring — never rebind under it.
-        if self.playback.is_some() {
+        if self.playback.is_some() || !self.may_present_still(item) {
             return;
         }
         let want = self.present_kind(item);
@@ -4049,6 +4064,7 @@ impl AppCore {
         }
         self.displayed_item = Some(item);
         self.presented_epoch = Some(self.epoch);
+        self.live_reland_landed(item);
         // Perf (PB_PERF): the current photo just went on screen — close out whichever
         // episode was waiting on it (open→first-photo, or a resize→on-screen).
         if let Some((ep, d)) = self.perf.presented(self.now) {
@@ -4530,7 +4546,7 @@ impl AppCore {
             }
             true
         });
-        if let Some(item) = target_failed {
+        if let Some(item) = target_failed.filter(|&i| self.may_present_still(i)) {
             self.present_failed(item);
         }
 
@@ -4696,6 +4712,7 @@ impl AppCore {
                 // Preserve a zoom-selected Original when the Fit sharpens (#124).
                 if self.displayed_item == Some(item)
                     && (!self.keep_original_on_screen(item) || rk == blaze_core::RepKind::Original)
+                    && self.may_present_still(item)
                 {
                     self.rebind_texture(item, slot, rk);
                 }

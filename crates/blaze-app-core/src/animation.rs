@@ -273,6 +273,37 @@ pub struct AnimDecode {
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Which player a Live Photo's motion uses (task #216).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveRoute {
+    /// The regular video session: bounded memory, the audio engine, HDR, full display fit.
+    Session,
+    /// The animation path: the whole clip decoded to RAM and played frame by frame.
+    Animation,
+}
+
+impl LiveRoute {
+    /// The route for this process: `BLAZE_LIVE_PHOTO=session|animation`, else the default.
+    /// The default stays the animation path on every platform until the session route
+    /// matches its `P` latency (plan Phase 2): cold, the session measured 51 ms muted and
+    /// 212 ms with sound against 15 ms for a prepared animation (x64, 2026-12-21).
+    pub fn current() -> Self {
+        static ROUTE: std::sync::OnceLock<LiveRoute> = std::sync::OnceLock::new();
+        *ROUTE.get_or_init(|| {
+            let setting = std::env::var("BLAZE_LIVE_PHOTO").ok();
+            Self::from_setting(setting.as_deref(), LiveRoute::Animation)
+        })
+    }
+
+    fn from_setting(setting: Option<&str>, default: Self) -> Self {
+        match setting.map(str::to_ascii_lowercase).as_deref() {
+            Some("session") => LiveRoute::Session,
+            Some("animation") => LiveRoute::Animation,
+            _ => default,
+        }
+    }
+}
+
 /// A whole animation decoded ahead of the user (eager prep) and held ready for instant
 /// playback. RAM-only; dropped on navigate.
 pub struct Prepared {
@@ -360,6 +391,24 @@ impl AnimStream {
 
 #[cfg(test)]
 mod tests {
+    use super::LiveRoute;
+
+    #[test]
+    fn blaze_live_photo_picks_the_route() {
+        let from = LiveRoute::from_setting;
+        assert_eq!(from(None, LiveRoute::Session), LiveRoute::Session);
+        assert_eq!(from(None, LiveRoute::Animation), LiveRoute::Animation);
+        assert_eq!(
+            from(Some("Animation"), LiveRoute::Session),
+            LiveRoute::Animation
+        );
+        assert_eq!(
+            from(Some("session"), LiveRoute::Animation),
+            LiveRoute::Session
+        );
+        assert_eq!(from(Some("bogus"), LiveRoute::Session), LiveRoute::Session);
+    }
+
     use super::*;
 
     /// An `n`-frame animation, each frame `delay_ms`, looping `loop_count` times.

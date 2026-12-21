@@ -119,6 +119,16 @@ impl AppCore {
             }
             return;
         }
+        // A Live Photo plays its motion through the video session (task #216), unless an
+        // animation-path scrub or prep already holds this item.
+        if self.prepared.as_ref().is_none_or(|p| p.item != item)
+            && self.anim_stream.is_none()
+            && self.anim_decode.is_none()
+            && self.live_session_route(item)
+        {
+            self.live_photo_play_pause(item);
+            return;
+        }
         // Eagerly prepared on dwell → play instantly (no decode wait).
         if self.prepared.as_ref().is_some_and(|p| p.item == item) {
             let anim = self.prepared.take().unwrap().anim;
@@ -155,6 +165,9 @@ impl AppCore {
         // A live video session steps through the session, not `playback` — and a
         // video can't have Live Photo audio, so the silencing below stays animation's.
         if self.video_frame_step(delta) {
+            // An explicit step means the user is scrubbing: a resize settle must not
+            // resume what they just stepped.
+            self.video_paused_by_resize = false;
             return;
         }
         // Scrubbing is not continuous playback — silence any Live Photo audio.
@@ -861,6 +874,11 @@ impl AppCore {
         if !self.has_motion(item) {
             return None;
         }
+        // A session-route Live Photo never decodes its whole clip ahead (task #216): `P`
+        // opens the video session, and frame-step decodes for scrub mode on demand.
+        if self.live_session_route(item) {
+            return None;
+        }
         match self.last_present.map(|t| t + EAGER_PREP_DELAY) {
             // Still within the dwell window — wake at the deadline to kick it then.
             Some(due) if now < due => Some(due),
@@ -871,18 +889,11 @@ impl AppCore {
         }
     }
 
-    /// Revert a finished Live Photo to its crisp full-res still: rebind the resident
-    /// still texture (it was never evicted — playback draws via `set_image`, not the
-    /// ring), re-decoding only in the rare case it's no longer resident.
+    /// Revert a finished Live Photo to its crisp full-res still. Re-lands it the way
+    /// navigation does (task #216): the resident slot, the fit stash or a GPU derive, else
+    /// the normal decode, never a synchronous decode on the event loop.
     pub fn restore_still(&mut self) {
-        let Some(item) = self.displayed_item else {
-            return;
-        };
-        if let Some(slot) = self.display_slot(item) {
-            self.present_item(item, slot);
-        } else {
-            self.load_current_sync();
-        }
+        self.reland_current_still();
     }
 
     /// The held frame-step direction: `+1` ([`Action::FrameNext`]) / `-1`

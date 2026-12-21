@@ -31,6 +31,7 @@ fn mapped_playback_and_seek() {
                     planar: true,
                     supports_p010: true,
                     deinterlace: true,
+                    decoder: blaze_decode::DecoderPreference::Auto,
                 },
             )
         }

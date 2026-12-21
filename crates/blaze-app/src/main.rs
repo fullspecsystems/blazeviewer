@@ -1252,6 +1252,8 @@ impl App {
             video_paused_by_resize: false,
             prepared: None,
             eager_prep_failed: None,
+            live_reland: None,
+            live_route: blaze_app_core::animation::LiveRoute::current(),
             anim_gen: 0,
             anim_hint_shown_for: None,
             framestep_started: None,
@@ -6739,6 +6741,7 @@ mod tests {
                     planar: false,
                     supports_p010: false,
                     deinterlace: true,
+                    decoder: blaze_decode::DecoderPreference::Auto,
                 },
             );
         });

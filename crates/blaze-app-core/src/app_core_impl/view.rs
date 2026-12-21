@@ -199,7 +199,7 @@ impl AppCore {
         // `display_slot` reads the just-updated mode. Falls through to the async re-decode only
         // when the other rep isn't held (radius 0, a just-blazed-to photo, an excluded item).
         if let Some(item) = self.displayed_item {
-            if self.target_item == Some(item) {
+            if self.target_item == Some(item) && self.may_present_still(item) {
                 if let Some(slot) = self.display_slot(item) {
                     self.present_item(item, slot);
                     // Re-warm: the parked tier now wants the *previous* display rep held for
@@ -437,7 +437,10 @@ impl AppCore {
         // Pan wins when zoomed with horizontal overflow; vertical pan is untouched.
         let (raw_px, py) = self.pan_held();
         let mut px = raw_px;
-        if raw_px != 0.0 && self.video.is_some() && !self.pannable_horizontally() {
+        if raw_px != 0.0
+            && self.video.as_ref().is_some_and(|v| !v.is_live_photo())
+            && !self.pannable_horizontally()
+        {
             let due = self
                 .video_seek_last
                 .is_none_or(|t| now.saturating_duration_since(t) >= VIDEO_SEEK_REPEAT);

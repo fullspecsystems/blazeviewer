@@ -1640,6 +1640,7 @@ mod tests {
         planar: true,
         supports_p010: true,
         deinterlace: true,
+        decoder: crate::DecoderPreference::Auto,
     };
 
     /// Open `input` as playback would, with the hardware choice forced or (`None`) left

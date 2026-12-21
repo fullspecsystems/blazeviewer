@@ -217,6 +217,29 @@ pub struct ActiveVideo {
     /// so returning to a video jumps straight to where you left off with no
     /// start-flash. `None` = play from the beginning.
     pub resume_to: Option<Duration>,
+    /// What this session plays: the item's own file, or a Live Photo's companion
+    /// motion clip (task #216), which turns on the Live Photo profile.
+    pub clip: SessionClip,
+    /// A Live Photo session's revert to the still, armed once when it ends.
+    pub live_revert_at: Option<Instant>,
+}
+
+/// What a session plays (task #216). The session stays keyed by its item either way,
+/// so navigation, stale guards and teardown don't change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SessionClip {
+    /// The item's own file: a video, with all its controls.
+    #[default]
+    Own,
+    /// A Live Photo's companion motion clip, played for its still. No timeline, track
+    /// menus, media keys or resume position; Space keeps browsing.
+    LivePhoto { motion: std::path::PathBuf },
+}
+
+impl SessionClip {
+    pub fn is_live_photo(&self) -> bool {
+        matches!(self, SessionClip::LivePhoto { .. })
+    }
 }
 
 impl ActiveVideo {
@@ -267,6 +290,8 @@ impl ActiveVideo {
             scrub_dragging: false,
             dbg_seek_land_at: None,
             resume_to: None,
+            clip: SessionClip::Own,
+            live_revert_at: None,
         }
     }
 }
@@ -410,6 +435,37 @@ impl VideoSession {
 
     pub fn state(&self) -> VideoSessionState {
         self.state
+    }
+
+    /// Play without sound and without waiting for an audio player: a muted Live Photo
+    /// (task #216), where opening the player only delayed the first frame. Final for
+    /// this session.
+    pub(crate) fn play_silent(&mut self) {
+        self.audio_failed = true;
+    }
+
+    /// Whether [`play_silent`](Self::play_silent) (or an audio failure) left this session
+    /// without sound.
+    pub(crate) fn is_silent(&self) -> bool {
+        self.audio_failed
+    }
+
+    /// Whether a session still opening or filling will play once its first frame lands
+    /// (`false` lands paused on that frame). Task #216: `P` while a Live Photo opens.
+    pub(crate) fn open_intent(&self) -> bool {
+        self.resume_after_seek
+    }
+
+    /// Set [`open_intent`](Self::open_intent) while the session is still opening or
+    /// filling; later it changes nothing.
+    pub(crate) fn set_open_intent(&mut self, play: bool) {
+        if matches!(
+            self.state,
+            VideoSessionState::Opening | VideoSessionState::Buffering
+        ) && self.desired_seek.is_none()
+        {
+            self.resume_after_seek = play;
+        }
     }
 
     /// What playback will do once the current seek or refill finishes. The

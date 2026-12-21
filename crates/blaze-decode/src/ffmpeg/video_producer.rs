@@ -234,8 +234,14 @@ impl Reader {
                 .map_err(|e| format!("FFmpeg decoder: {e}"))?;
             (ctx, id)
         };
-        let mut hw = super::hw::try_enable(&mut ctx, codec_id);
-        if hw.is_none() {
+        let mut hw = match options.decoder {
+            crate::DecoderPreference::Auto => super::hw::try_enable(&mut ctx, codec_id),
+            crate::DecoderPreference::SoftwareFrameThreads(n) => {
+                super::hw::bounded_software_threads(&mut ctx, usize::from(n.max(1)));
+                None
+            }
+        };
+        if hw.is_none() && options.decoder == crate::DecoderPreference::Auto {
             super::hw::software_threads(&mut ctx);
         }
         let decoder = match ctx.decoder().video() {
@@ -1349,6 +1355,7 @@ mod tests {
             planar,
             supports_p010: p010,
             deinterlace: true,
+            decoder: crate::DecoderPreference::Auto,
         }
     }
 
@@ -1651,6 +1658,7 @@ mod field_tests {
                     planar: true,
                     supports_p010: true,
                     deinterlace,
+                    decoder: crate::DecoderPreference::Auto,
                 },
             )
             .unwrap();
@@ -1725,6 +1733,7 @@ mod field_tests {
             Arc::new(AtomicBool::new(false)),
             crate::VideoProducerOptions {
                 deinterlace,
+                decoder: crate::DecoderPreference::Auto,
                 ..Default::default()
             },
         )
@@ -1817,6 +1826,7 @@ mod field_tests {
                         planar: true,
                         supports_p010: true,
                         deinterlace,
+                        decoder: crate::DecoderPreference::Auto,
                     },
                 )
                 .unwrap();
@@ -1879,6 +1889,7 @@ mod dovi_tests {
             planar,
             supports_p010: p010,
             deinterlace: true,
+            decoder: crate::DecoderPreference::Auto,
         }
     }
 

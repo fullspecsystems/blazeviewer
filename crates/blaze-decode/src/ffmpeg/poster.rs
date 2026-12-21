@@ -121,9 +121,7 @@ pub(super) fn decoder_for(
             && codec_id == ff::codec::Id::HEVC
             && (1280 * 720..=4096 * 2160).contains(&pixels)
         {
-            let mut threads = ff::codec::threading::Config::kind(ff::codec::threading::Type::Frame);
-            threads.count = 4;
-            ctx.set_threading(threads);
+            super::hw::bounded_software_threads(&mut ctx, 4);
         }
         ctx.decoder().video()
     };

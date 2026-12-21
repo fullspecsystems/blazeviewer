@@ -342,6 +342,20 @@ pub struct VideoProducerOptions {
     pub supports_p010: bool,
     /// Apply field-rate deinterlacing to flagged FFmpeg playback frames.
     pub deinterlace: bool,
+    /// How the FFmpeg producer decodes; Media Foundation ignores it.
+    pub decoder: DecoderPreference,
+}
+
+/// How the FFmpeg producer decodes a clip (task #216).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DecoderPreference {
+    /// A hardware device where the platform has one, else software on every core.
+    #[default]
+    Auto,
+    /// Software with this many frame threads and no hardware device. For short
+    /// clips such as Live Photo motion: creating a D3D11VA device costs ~200 ms on
+    /// x64, more than decoding the whole clip in software.
+    SoftwareFrameThreads(u8),
 }
 
 impl Default for VideoProducerOptions {
@@ -352,6 +366,7 @@ impl Default for VideoProducerOptions {
             planar: false,
             supports_p010: false,
             deinterlace: true,
+            decoder: DecoderPreference::Auto,
         }
     }
 }

@@ -311,6 +311,12 @@ impl AppCore {
         if self.displayed_item != self.target_item {
             return;
         }
+        // Motion on screen (an animation or a Live Photo session) is replaced by the next
+        // item's present; when the index doesn't change (a one-item deck) nothing would
+        // replace it, so the still is put back below (task #216 plan §4.4).
+        let motion_shown = self
+            .displayed_item
+            .filter(|&i| self.playback.is_some() || self.live_motion_on_screen(i));
         // Navigating away from an animated image stops playback and reverts to the
         // still (the frames are RAM-only — privacy #2). A no-op on a still.
         self.stop_playback();
@@ -325,6 +331,9 @@ impl AppCore {
             Nav::RandomPrev => self.playlist.random_prev(),
         }
         self.follow_playlist();
+        if motion_shown.is_some() && self.playlist.current() == motion_shown {
+            self.reland_current_still();
+        }
     }
 
     pub(super) fn follow_playlist(&mut self) {

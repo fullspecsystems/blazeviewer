@@ -327,10 +327,10 @@ impl AppCore {
     /// `Session` (`None` on macOS, where playback is the shell's native `AVPlayer`
     /// and there is no session to drive). The producer-driving methods below funnel
     /// through these so they naturally no-op on the `Native` backend.
-    fn session_ref(&self) -> Option<&crate::video_session::ActiveVideo> {
+    pub(super) fn session_ref(&self) -> Option<&crate::video_session::ActiveVideo> {
         self.video.as_ref().and_then(ActiveVideoBackend::as_session)
     }
-    fn session_mut(&mut self) -> Option<&mut crate::video_session::ActiveVideo> {
+    pub(super) fn session_mut(&mut self) -> Option<&mut crate::video_session::ActiveVideo> {
         self.video
             .as_mut()
             .and_then(ActiveVideoBackend::as_session_mut)
@@ -340,7 +340,7 @@ impl AppCore {
     /// controls should release a finished clip. Keep the ID stable through seeks so
     /// the shell can reject a delayed command after navigating to a different video.
     pub fn media_session_id(&self) -> u64 {
-        self.displayed_video()
+        self.displayed_movie()
             .filter(|v| v.state() != crate::video::VideoSessionState::Ended)
             .map_or(0, |v| v.controls_id().0)
     }
@@ -348,7 +348,7 @@ impl AppCore {
     /// The timeline and track menus stay usable on the last frame. Keep their
     /// session identity separate from system media-key ownership.
     pub fn video_controls_session_id(&self) -> u64 {
-        self.displayed_video().map_or(0, |v| v.controls_id().0)
+        self.displayed_movie().map_or(0, |v| v.controls_id().0)
     }
 
     /// Whether a **space** press should pause/resume the current video instead of
@@ -668,6 +668,26 @@ impl AppCore {
         play: bool,
         held: bool,
     ) {
+        self.open_session_with(
+            item,
+            crate::video_session::SessionClip::Own,
+            resume_to,
+            play,
+            held,
+        );
+    }
+
+    /// [`open_session_at`](Self::open_session_at) for any clip: the item's own file, or
+    /// a Live Photo's companion motion (task #216), which plays from the top with no
+    /// resume, disc parts, poster audio choice or catalog probe of the still.
+    pub(super) fn open_session_with(
+        &mut self,
+        item: usize,
+        clip: crate::video_session::SessionClip,
+        resume_to: Option<Duration>,
+        play: bool,
+        held: bool,
+    ) {
         // Session platforms: Windows (MF), Linux (FFmpeg), and the macOS FFmpeg
         // route above falling through (task #84 §8a).
         #[cfg(any(windows, all(unix, feature = "ffvideo")))]
@@ -687,22 +707,53 @@ impl AppCore {
             // for eligible clips when the renderer supports it and the escape hatch
             // isn't set. Captured here (off the producer thread) from the renderer's
             // real device capability.
-            let planar_opts = self.planar_video_options();
+            let mut planar_opts = self.planar_video_options();
+            let live_motion = match &clip {
+                crate::video_session::SessionClip::LivePhoto { motion } => Some(motion.clone()),
+                crate::video_session::SessionClip::Own => None,
+            };
+            // A Live Photo clip is short and at most about 1920x1440: software decode
+            // with four frame threads beats creating a D3D11VA device (~200 ms on x64).
+            if live_motion.is_some() {
+                planar_opts.decoder = blaze_decode::DecoderPreference::SoftwareFrameThreads(4);
+            }
             // Whether the finished probe says FFmpeg decodes this video (Windows
-            // HEVC); `None` while it is still running, which reads the header.
-            let hevc_route = self.known_hevc_route(item);
+            // HEVC); `None` while it is still running, which reads the header. The
+            // still's Details describe the HEIC, so a Live Photo always reads the
+            // companion's own header.
+            let hevc_route = if live_motion.is_some() {
+                None
+            } else {
+                self.known_hevc_route(item)
+            };
             // The media slot `poll_video`'s audio start reads; the producer thread
             // shares the same Arc, so both pipelines read ONE copy of the container.
             let media: std::sync::Arc<std::sync::OnceLock<crate::video::VideoInput>> =
                 std::sync::Arc::new(std::sync::OnceLock::new());
             let position = resume_to.unwrap_or_default();
-            let movie = self.source.feature(item);
+            let movie = self.source.feature(item).filter(|_| live_motion.is_none());
             let part =
                 movie.and_then(|m| m.part_at(position).map(|index| (index, &m.parts[index])));
             let path = part
                 .map(|(_, clip)| clip.path.as_path())
                 .or_else(|| self.source.media_path(item));
-            if let Some(path) = path {
+            if let Some(motion) = live_motion.as_ref() {
+                let input = crate::video::VideoInput::Path(motion.clone());
+                let _ = media.set(input.clone());
+                std::thread::spawn(move || {
+                    run_platform_video_producer(
+                        &input,
+                        fit,
+                        id,
+                        generation,
+                        io.events,
+                        io.msgs,
+                        io.cancel,
+                        planar_opts,
+                        hevc_route,
+                    );
+                });
+            } else if let Some(path) = path {
                 // Both DVD clocks may be in the same VOB. Pick the reader
                 // by the authored part index, never by filename.
                 let dvd_part = part.and_then(|(i, _)| movie?.dvd.as_ref()?.clock_parts().get(i));
@@ -772,10 +823,14 @@ impl AppCore {
                     play,
                     held,
                 );
-            } else {
+            } else if live_motion.is_none() {
                 active.resume_to = resume_to;
             }
-            if let Some(previous) = self.session_ref() {
+            let live = live_motion.is_some();
+            active.clip = clip;
+            if live {
+                // No poster audio pick or disc mix: the clip has one sound track.
+            } else if let Some(previous) = self.session_ref() {
                 active.controls_id = previous.controls_id;
                 active.audio_choice = previous.audio_choice.clone();
             } else {
@@ -791,14 +846,17 @@ impl AppCore {
                                                    // Honest DoVi UX (macos-video-smoothness §2): warm the container probe
                                                    // (async, never blocks) and warn now if it already landed; otherwise
                                                    // `poll_details_probe` warns when it does. Also warms the track
-                                                   // pickers, which read the same catalog.
-            self.ensure_exif_cached(item);
-            self.maybe_warn_dovi(item);
+                                                   // pickers, which read the same catalog. A Live Photo's item is the
+                                                   // still: its catalog describes the HEIC, so skip both.
+            if !live {
+                self.ensure_exif_cached(item);
+                self.maybe_warn_dovi(item);
+            }
             self.draw();
         }
         #[cfg(not(any(windows, all(unix, feature = "ffvideo"))))]
         {
-            let _ = (item, resume_to, play, held);
+            let _ = (item, clip, resume_to, play, held);
             self.show_toast("Video playback is not available yet on this platform");
         }
     }
@@ -1218,6 +1276,9 @@ impl AppCore {
     /// the old `m:ss / m:ss` toast — the line looks better and does more. The
     /// toast survives only where the line can't flash (HUD shells, Tab-hidden).
     fn video_position_feedback(&mut self, target: Duration) {
+        if self.live_session_shown() {
+            return; // a Live Photo shows no time readout (task #216)
+        }
         if self.info_line && self.info_line_visible() {
             return; // the persistent line's row tracks the seek already
         }
@@ -1308,7 +1369,11 @@ impl AppCore {
                     // Remember where we're leaving off (task #94.2) before teardown,
                     // so returning to this item resumes near here (or forgets a
                     // watched-to-the-end clip so it restarts). RAM-only.
-                    if let Some(dur) = self.timeline_duration(s.item, s.session.duration) {
+                    // A Live Photo always plays from the top (task #216).
+                    if let Some(dur) = self
+                        .timeline_duration(s.item, s.session.duration)
+                        .filter(|_| !s.clip.is_live_photo())
+                    {
                         let pos = s.movie_position(now);
                         self.note_video_position(s.item, pos, dur);
                     }
@@ -1357,6 +1422,7 @@ impl AppCore {
         // stale, which is fine). Drives the adaptive audio-commit below. Captured here
         // because `v` borrows `self.video` exclusively.
         let seek_key_released = self.video_seek_last.is_none();
+        let muted = self.effective_mute();
         let Some(v) = self
             .video
             .as_mut()
@@ -1503,7 +1569,17 @@ impl AppCore {
         // opens the SAME container the producer reads (the media slot): a path,
         // or an archive entry's shared in-RAM bytes. The slot is always set by
         // the time `Opened` lands (the producer thread fills it first).
-        let start_audio = !v.audio_started && v.session.has_audio() == Some(true);
+        // A muted Live Photo opens no audio player at all (task #216): waiting for one
+        // only delayed the first frame.
+        if v.clip.is_live_photo()
+            && muted
+            && !v.audio_started
+            && v.session.has_audio() == Some(true)
+        {
+            v.session.play_silent();
+        }
+        let start_audio =
+            !v.audio_started && v.session.has_audio() == Some(true) && !v.session.is_silent();
         if start_audio {
             v.audio_started = true;
         }
@@ -1567,6 +1643,7 @@ impl AppCore {
                 Ended => self.effects.push(contract::CoreEffect::PauseVideoAudio),
                 _ => {}
             }
+            self.live_session_state_changed(state);
         }
         if let Some(frame) = update.present {
             self.present_video_frame(&frame);
@@ -1596,6 +1673,36 @@ impl AppCore {
                         u8::from(color)
                     );
                 }
+            }
+            return;
+        }
+        // A Live Photo clip that ends without ever showing a frame failed to play.
+        let live_failed = update.state_changed
+            && self.session_ref().is_some_and(|v| {
+                v.clip.is_live_photo()
+                    && (state == crate::video::VideoSessionState::Failed
+                        || (state == crate::video::VideoSessionState::Ended
+                            && !v.session.has_started()))
+            });
+        if live_failed {
+            let item = self.session_ref().map(|v| v.item);
+            let msg = self.session_ref().and_then(|v| v.session.error.clone());
+            if let Some(item) = item {
+                // Common teardown (deferred geometry, prefetch, resize intent), then the
+                // still goes back (task #216 plan §4.4).
+                self.end_live_session(item);
+            }
+            match msg
+                .as_deref()
+                .and_then(blaze_decode::video::missing_store_codec)
+            {
+                Some(codec) => self
+                    .effects
+                    .push(contract::CoreEffect::OfferCodecExtension {
+                        message: crate::engine::codec_extension_message(&codec),
+                        store_url: codec.store_url(),
+                    }),
+                None => self.show_toast("Can't play this Live Photo"),
             }
             return;
         }
@@ -1678,7 +1785,12 @@ impl AppCore {
     /// flash path applies (native-line shells, chrome not Tab-hidden); the tick
     /// arm drops the line at the deadline.
     fn arm_video_line_flash(&mut self) -> bool {
-        if !self.native_info || self.panels.hidden || self.current.is_none() {
+        // A Live Photo has no time line to flash (task #216).
+        if !self.native_info
+            || self.panels.hidden
+            || self.current.is_none()
+            || self.live_session_shown()
+        {
             return false;
         }
         let fresh = self.video_osd.is_none();
@@ -1740,6 +1852,7 @@ impl AppCore {
             planar,
             supports_p010,
             deinterlace: self.settings.deinterlace,
+            decoder: blaze_decode::DecoderPreference::Auto,
         }
     }
 
@@ -1851,7 +1964,8 @@ impl AppCore {
         // macOS the SwiftUI info row reads the native `AVPlayer` directly (79.9
         // phase 5), so the core provides no progress there.
         let v = self.session_ref()?;
-        if Some(v.item) != self.displayed_item {
+        // A Live Photo's motion has no timeline (task #216).
+        if Some(v.item) != self.displayed_item || v.clip.is_live_photo() {
             return None;
         }
         use crate::video::VideoSessionState::*;
@@ -1881,8 +1995,11 @@ impl AppCore {
     /// this (its `nativeVideo` checks cover only the `Native` backend).
     pub fn video_session_active(&self) -> bool {
         use crate::video::VideoSessionState::*;
+        // Movie chrome only: a Live Photo's motion session (task #216) is not a movie.
         self.session_ref().is_some_and(|v| {
-            Some(v.item) == self.displayed_item && !matches!(v.session.state(), Failed | Stopped)
+            Some(v.item) == self.displayed_item
+                && !v.clip.is_live_photo()
+                && !matches!(v.session.state(), Failed | Stopped)
         })
     }
 
@@ -1910,7 +2027,20 @@ impl AppCore {
     /// subtitles the moment that route became the default. Anything asking "is the user
     /// watching a video" wants this, not that.
     pub fn video_showing(&self) -> bool {
-        self.displayed_video().is_some()
+        self.displayed_movie().is_some()
+    }
+
+    /// The displayed item's session when it plays a **video**: what movie chrome keys on
+    /// (timeline, track and subtitle menus, media keys, Space-to-pause, the info line).
+    /// A Live Photo's motion session (task #216) is not a movie.
+    pub(super) fn displayed_movie(&self) -> Option<&ActiveVideoBackend> {
+        self.displayed_video().filter(|v| !v.is_live_photo())
+    }
+
+    /// A Live Photo motion session for the displayed item, in any state but Failed or
+    /// Stopped (task #216).
+    pub fn live_session_shown(&self) -> bool {
+        self.displayed_video().is_some_and(|v| v.is_live_photo())
     }
 
     pub(super) fn displayed_video(&self) -> Option<&ActiveVideoBackend> {

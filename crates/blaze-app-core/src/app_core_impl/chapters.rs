@@ -117,7 +117,7 @@ impl AppCore {
 
     /// A borrowed slice, also used by the playback bar on each draw.
     pub fn video_chapters(&self) -> &[Chapter] {
-        let Some(video) = self.displayed_video() else {
+        let Some(video) = self.displayed_movie() else {
             return self.poster_catalog().map_or(&[], |c| c.chapters.as_ref());
         };
         let marks = match video.as_native() {

@@ -1062,6 +1062,13 @@ pub struct AppCore {
     /// motion (a codec missing, a damaged `.mov`) was re-prepared every tick:
     /// ~150 decode threads a second, enough to starve the event loop.
     pub eager_prep_failed: Option<usize>,
+    /// A Live Photo still being put back after its motion (task #216): set by
+    /// `reland_current_still`, cleared when the still is bound again. No new motion
+    /// starts while it is pending.
+    pub live_reland: Option<usize>,
+    /// Which player Live Photo motion uses (task #216). Read once at host construction
+    /// (`LiveRoute::current`, the `BLAZE_LIVE_PHOTO` lever); tests set it directly.
+    pub live_route: crate::animation::LiveRoute,
     /// Animation generation; bumped on navigate so a late decode for a past item is discarded.
     pub anim_gen: u64,
     /// The item the `▶ P` play hint was last shown for, so it isn't re-shown while parked.

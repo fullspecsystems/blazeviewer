@@ -251,6 +251,14 @@ impl ActiveVideoBackend {
         }
     }
 
+    /// Whether this plays a Live Photo's motion rather than a video (task #216).
+    pub fn is_live_photo(&self) -> bool {
+        match self {
+            ActiveVideoBackend::Session(v) => v.clip.is_live_photo(),
+            ActiveVideoBackend::Native(_) => false,
+        }
+    }
+
     pub fn controls_id(&self) -> VideoSessionId {
         match self {
             Self::Session(v) => v.controls_id,

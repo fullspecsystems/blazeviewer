@@ -238,6 +238,15 @@ pub fn software_threads(ctx: &mut ff::codec::context::Context) {
     ctx.set_threading(config);
 }
 
+/// Software decode with exactly `count` frame threads (an unopened context).
+/// Bounded, unlike [`software_threads`], for short clips and overlapping poster
+/// walks, where a frame thread per core only adds queued pictures.
+pub fn bounded_software_threads(ctx: &mut ff::codec::context::Context, count: usize) {
+    let mut threads = ff::codec::threading::Config::kind(ff::codec::threading::Type::Frame);
+    threads.count = count;
+    ctx.set_threading(threads);
+}
+
 /// Reset a reused decoder before sending packets from a new position.
 /// With HEVC on VideoToolbox, libavcodec can still return a reordered
 /// picture immediately after avcodec_flush_buffers. Anything available
