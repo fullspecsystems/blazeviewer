@@ -1,8 +1,6 @@
 # blaze-app-core — item kinds & doors (crate-local context)
 
-Auto-loads when working in `crates/blaze-app-core/`. Root `CLAUDE.md` has the
-summary; archive *internals* live in `crates/blaze-source/CLAUDE.md`. Maintained
-here since 2026-07-19.
+See the [shared guide](../../AGENTS.md) for architecture and the [source guide](../blaze-source/CLAUDE.md) for archive internals.
 
 ## Archives are "doors" in the deck (tasks.json #104, 2026-07-16)
 

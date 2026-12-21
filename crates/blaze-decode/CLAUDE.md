@@ -1,56 +1,24 @@
 # blaze-decode — formats, backends, color, video decode (crate-local context)
 
-Auto-loads when working in `crates/blaze-decode/`. The root `CLAUDE.md` carries the
-summary; this file is the detail. Sections below were maintained in the root doc
-until 2026-07-19 — keep them current here.
+Read the [shared guide](../../AGENTS.md) for cross-platform tests, privacy and distribution.
+Check `Cargo.toml`, `build.rs` and the active build script for the codecs in a particular binary.
 
-## The provisional library-picks table (historical reference)
-
-The original research starting points (`.taskmaster/docs/`), each provisional and
-benchmark-justified — the A/B seams exist so any can be replaced with data. The
-"actually wired" section below records where reality diverged.
-
-| Concern | Primary | A/B alternative / notes |
-|---|---|---|
-| JPEG | `turbojpeg` (libjpeg-turbo, **native scaled decode**) | `zune-jpeg` (pure Rust, SIMD; pair with `fast_image_resize`) |
-| PNG/APNG | `png` (image-rs) + `zlib-rs` backend (pure Rust, fastest now) | — (no scaled decode exists for PNG) |
-| WebP | `libwebp-sys` (`use_scaling` = true downscale-on-decode) | `image-webp` (pure Rust, no SIMD/scaling) |
-| AVIF | stills: Windows WIC / macOS ImageIO; **animated (`avis`): vcpkg dav1d + own demuxer** (task #76) | Linux: FFmpeg (`livephoto`) for animated |
-| HEIC | `libheif-rs` | ⚠ **highest** Windows build risk — pin vcpkg ports or ship DLLs |
-| JXL | `jxl-oxide` (pure Rust) | `jpegxl-rs` only if native DC downscale needed |
-| TIFF / BMP / QOI | `tiff` / `image` / `qoi` (all pure Rust) | — |
-| SVG | `resvg`/`usvg` → `tiny-skia` pixmap → texture | rasterize at on-screen res; watch `vello_hybrid` for live-zoom |
-| RAW | `kamadak-exif` → extract embedded JPEG preview → JPEG path | full demosaic deferred (100×+ cost); `rawler` optional (LGPL) |
-| Color | `moxcms` (pure Rust; 3×3 matrix + TRC in-shader) | `lcms2` behind a flag for exotic CLUT/CMYK profiles |
-| GPU decode | **CPU decode pool** — measured 2.5× @ 120 Hz | nvImageCodec/CUDA zero-copy is a gated escalation (ADR-012 kill criterion); benchmark 5090 HW-JPEG first |
-
-### Decode-to-fit value ranking
-JPEG ≫ WebP > JXL(C) ≫ everything else. Prioritize the scaled-decode path where
-it pays.
-
-## What's actually wired — deviations from the provisional table
-
-Multi-codec dispatch is implemented behind the `ImageDecoder` seam
-(`decode_bytes` sniff-registry + extension routing for the ambiguous ones). The
-pragmatic crate choices differ from the table above and are the current baseline:
+## Stills, documents and models
 
 - **`image` crate** (one dep, `default-features` curated) covers PNG/GIF/BMP/TIFF/
   **WebP**/TGA/QOI/ICO/PNM/HDR/EXR — chosen over the per-format crates (libwebp-sys,
   png+zlib-rs, …) for zero build risk; swap individual formats back behind the seam if
   benchmarks justify it.
 - **JXL** `jxl-oxide`; **SVG** `resvg/usvg/tiny-skia` (rasterized at display res).
-- **RAW** (ARW/NEF/CR2/DNG/…, `raw.rs`): hybrid. If the embedded preview is full-size
-  (long edge ≥ `PREVIEW_FULL_MIN`=4000, e.g. Nikon's ≈7360) use it (fast); else **demosaic
-  to true sensor res** via `rawloader` + `imagepipe` (e.g. Sony's 1616 thumbnail → 6048).
-  Demosaic runs on a **256 MB-stack thread** — some RAW decoders recurse deep enough to
-  overflow the default stack (a Nikon D800 NEF does; it's why the preview path exists for
-  full-preview cameras). Slower than preview-only; "preview-first then refine" is the
-  future optimization. JPEG-segment-parse finds embedded previews (`jpeg_spans`).
-- **AVIF + HEIC stills**: **Windows WIC** (`wic.rs`, `cfg(windows)`, `windows` crate) using the
-  OS codec extensions — first platform-specific decode backend (macOS mirrors with ImageIO).
-  Needs the AV1/HEVC/HEIF Store extensions; absent → graceful decode error. **JPEG-2000 not
-  added** (no pure-Rust decoder; OpenJPEG/C, rare).
-- **Animated AVIF (`avis`) on Windows** (task #76): the vcpkg static **dav1d** behind
+- **RAW** (`raw.rs`). Preview requests can use the largest embedded JPEG. At full quality,
+  a long edge of at least `PREVIEW_FULL_MIN` (4000 px) suffices. Otherwise try a demosaic
+  via `rawloader` and `imagepipe`. Keep the dedicated 256 MiB stack for deeply recursive
+  decoders, including Nikon D800 NEF.
+- **AVIF and HEIC stills.** Follow `libheif::route_full_heic` in builds with `heic_libheif`.
+  Windows can use libheif for full SDR HEIC, with WIC handling AVIF, HDR HEIC and previews.
+  Check OS codec availability for WIC separately from HEVC video. Mac uses Image I/O.
+  Linux needs libheif for HEIC, including previews.
+- **Animated AVIF (`avis`) on Windows** (task #76): the vcpkg **dav1d** backend behind
   `--features dav1d` (ship config, like libheif; same pinned tree via `setup-libheif.ps1`).
   WIC exposes only frame 0 and MF can't demux `.avif`, so `avis.rs` demuxes the
   sample tables itself (pure Rust, fuzzed) and feeds dav1d through a **C accessor shim**
@@ -66,8 +34,9 @@ pragmatic crate choices differ from the table above and are the current baseline
   WIC **already applies** the container rotation, so the WIC path passes orientation=1 (re-
   applying double-rotated). imagepipe also self-orients (demosaic path → 1). The RAW
   *preview* path applies the container's orientation to the sensor-order preview.
-- Every backend returns full-res RGBA8 → shared `common::finalize`/`finalize_oriented`
-  (orientation + Lanczos decode-to-fit). Native scaled-decode (JPEG DCT, WebP) still a TODO.
+- Check `PixelFormat`, orientation, original dimensions and fit before touching shared
+  finalisation. SDR stills typically use RGBA8. Preserve linear RGBA16F for HDR and
+  the colour metadata on NV12/P010 video.
 - **Panic-safety**: `decode_bytes`/`decode_image_file` wrap the decoders in `catch_panics`
   (`catch_unwind`) — a third-party decoder panicking on a hostile file becomes a
   `DecodeError`, not an app crash. **Release profile is `panic = "unwind"`** (changed from
@@ -92,26 +61,19 @@ pragmatic crate choices differ from the table above and are the current baseline
   draw (only 3D solids, say) shows it for good, codec "DWG (saved preview)". Re-check a bump with
   `spikes/dwg-reader` and the corpus test above (it takes DWGs too); `the_corpus_previews` lists
   the saved pictures. Fuzz target: `fuzz/fuzz_targets/drawing_open.rs`.
-- **PDF** (`pdf/`, task #180): the operating system draws the page (`cg.rs` Core Graphics,
-  `winrt.rs` `Windows.Data.Pdf` on a WARP surface; none on Linux), behind the `PdfDoc` trait. Never
-  from a path: shared bytes in RAM, a fresh document per decode. No fit box means 150 dpi
-  (`PAGE_DPI`), which is what Export, Copy and 1:1 get. On Windows, `objects.rs` reads the rest with
-  **lopdf** (MIT, pinned `=0.48.0`): Details facts, page labels, and AES-256 documents, which Windows
-  refuses, so they are decrypted in RAM and Windows opens the copy. Facts come from the original
-  file, never the copy. Fuzz target: `fuzz/fuzz_targets/pdf_objects.rs`. Corpus check:
-  `PB_PDF_CORPUS=<dir> cargo test --release -p blaze-decode --lib pdf_corpus -- --ignored --nocapture`.
-  A page's own text, for selection on Windows (task #182), comes from `pdf/text.rs` over **our fork
-  of pdftext** in `vendor/pdftext` (VENDORED.md): every read metered (memory, steps, time, cancel)
-  from opening to the last glyph, recursion bounded, sharing our buffer. It is ours to change; there
-  is no upstream to track. A crash there ends the app (a stack overflow or failed allocation gets
-  past `catch_unwind`), so every change runs the hostile suite (`cargo test -p blaze-decode --lib
-  pdf::text`), the fuzzer (`scripts/pdf-text-fuzz.ps1`) and the corpus check:
-  `PB_PDF_TEXT_LIST=<file of paths> cargo test --release -p blaze-decode --lib pdf_text_corpus -- --ignored --nocapture`.
-  The app reads it in a **helper process** by default (`pdf/text_helper.rs`: `blazeviewer.exe
-  --pdf-text-helper`, in a Job Object capping its memory), where a crash ends only the helper; the
-  owner chose it on 2026-12-17 for about 0.3 ms a page. It stays an A/B seam: `PB_PDF_TEXT=inprocess`
-  reads in the app, `PB_PERF` prints each read's parts, `--metrics` summarizes each reader, and the
-  `pdf_text_bench` example compares the two over a list of PDFs (and fails if they disagree).
+- **PDF** (task #180). `src/pdf/mod.rs` dispatches page drawing to Core Graphics on Mac,
+  Windows.Data.Pdf on Windows and PDFium with `linux-pdf` on Linux. Use the shared byte buffer,
+  keep documents on their owning thread and respect the pixel budget. `PAGE_DPI` governs
+  rendering without a fit box. Windows uses `lopdf` for metadata and AES-256 fallback.
+  Keep the original bytes for metadata. See the [PDF plan](../../.taskmaster/docs/pdf-plan.md).
+- **PDF selection.** Mac uses PDFKit. Windows and Linux read text with
+  [our pdftext fork](vendor/pdftext/VENDORED.md). Retain the time, memory, recursion and
+  cancellation limits. The default helper in `pdf/text_helper.rs` uses pipes, a Windows Job
+  Object or a Linux address-space limit, and a deadline. `PB_PDF_TEXT=inprocess` bypasses
+  process isolation for comparison. Test the parser (`cargo test -p blaze-decode --lib pdf::text`)
+  and the real child (`cargo test -p blaze-app --test pdf_text_helper`). Add `--features linux-pdf`
+  on Linux. For parser changes run `scripts/pdf-text-fuzz.ps1` and the relevant corpus checks
+  (`pdf_corpus` with `PB_PDF_CORPUS`, `pdf_text_corpus` with `PB_PDF_TEXT_LIST`, both ignored).
 - **Sharp zoom** (`vector.rs`, task #169.5): `VectorPicture` keeps an SVG or DXF parsed and draws
   any UV region of it at any size. Regions are measured against the picture as decoded at
   `base` pixels, and both backends derive their map from that size alone (SVG is stretched to its
@@ -160,34 +122,20 @@ pragmatic crate choices differ from the table above and are the current baseline
    in the scene pass (SDR×SDR-white-scale, HDR×1.0 absolute). P3 shows wider and HDR gets
    real headroom on a capable panel.
 
-## Video playback (tier 2, task #79 — Windows shipped; Linux/macOS = parity work)
+## Video playback
 
-Filesystem videos (one cross-platform container recognition list; per-file playability is
-a runtime property of the OS codecs) are **typed items** — `LibraryItemKind`, dispatched
-in `decode_item` *before* any `bytes()` read; path-only, never indexed inside archives;
-Live-Photo companion `.mov`s are hidden by same-stem-per-directory dedup at scan.
-Poster = a **scored walk** (tasks #92/#114/#121), not "the first non-black frame": a cheap
-head pass, then — only if that finds nothing genuinely good (bright AND textured) — seeks past
-the intro shallow→deep, since a feature film opens on black/logo/fade. Candidates are judged on
-a fixed 256 px reduction (`POSTER_JUDGE_WIDTH`) so the gate is resolution-independent and a
-thumb-fit walk and a display-fit walk agree. **The policy lives once, in `poster_walk.rs`**
-(task #121): a `PosterBackend` supplies only the mechanics (seek, decode, judge), and MF +
-FFmpeg are on it. ⚠ **`av_poster.rs` (macOS MP4/MOV) is NOT yet** — it remains the original
-first-bright-frame walk with no deep seek, so a clip that opens dark gets a black poster
-(pinned by an `#[ignore]`d test in that file; #121 phase 4b closes it). Rotation/color parity
-with playback is by construction; panel facts come from a ~20 ms header-only probe.
-
-Playback = a forward-only `VideoSession` (blaze-app-core, injected-time,
-fully unit-tested on fake producers) fed by a demand-driven MF reader thread (blaze-decode):
-one credit = one frame over a **single merged command channel** (Stop/SeekTo can never be
-deafened by backpressure), byte/frame-budgeted queue (constant memory at any clip
-length), rebuffer-don't-drift, audio = a **WASAPI** backend (`ae6f412e`; the shell WinRT
-`MediaPlayer` it replaced could not play legacy MJPEG-AVI, and MF cannot decode
-AC-3/E-AC-3/DTS at all — hence the FFmpeg-first audio path) whose clock is the master via
-~4 Hz `AudioClockSample`s. Seek recreates the reader positioned at the target (repositioning a
-warm HEVC reader blocks ~1 s — spike-measured); the producer parks after EOS so `P`
-replays via seek-to-0. 4K30 software decode is comfortable; 4K60 is borderline — NV12 +
-in-shader YUV or hardware decode is the reserved escalation (ADR-012).
+- Dispatch typed items before generic byte reads. A loose file can be opened by path.
+  Archive video uses in-memory input. Keep archive work off the event loop and avoid
+  extracting to disk. The scanner pairs a Live Photo with its same-stem MOV.
+- `poster_walk.rs` scores candidates at a fixed reduction. Media Foundation and FFmpeg
+  share the walk. The AVFoundation path in `av_poster.rs` has its own bounded first-bright
+  search. Check the actual route, rotation, colour, selection and replay separately.
+- In the shared `VideoSession`, a credit requests one frame. Keep the byte/frame budget,
+  seek generations, cancellation and replay after EOF intact. Do not let a full queue
+  block Stop or Seek. Match timestamps to the audio clock. Check playing and paused
+  seeks, scrubbing, stream switches and disc joins.
+- For HDR, run the [card checks](../../scripts/hdr/README.md). For audio, timing and
+  seeks see [playback diagnostics](../../scripts/av-sync/README.md).
 
 **Media Foundation traps (Windows, #146, 2026-12-18).** The Matroska source reports half the
 real frame rate, and advanced video processing resamples to the output type's rate, so every
@@ -210,34 +158,37 @@ on every hardware adapter, which is the regression test for #218. Every planar s
 (`mf_video_producer::prove`: GPU refusal, wrong surface format, empty chroma), and every
 negotiation names an output size, or the GPU AV1 decoder hands over its raw P010 surface.
 
-**macOS routing (2026-07-16, macos-video-smoothness plan):** MP4/MOV → `AVPlayer`;
-**everything else (MKV/WebM included) → the Session route** (FFmpeg → wgpu → Metal). The
-`AVSampleBufferDisplayLayer` "sample-buffer" presenter is **parked, opt-in only**
-(`PB_SAMPLE_BUFFER=1`) — it dropped ~3 frames/sec that both other routes play flawlessly;
-it is kept as the on-device Dolby-Vision **reference renderer** (DoVi itself is deferred;
-detection ships — a DoVi Profile-5 file on the Session route toasts an honest
-colors-can't-be-shown warning and the Details panel names every DoVi profile).
-`PB_TRACE=1` prints a per-2s Session dropped-frames diag (the `sb-play diag` analog).
+**Mac routing.** Follow `VideoContainer::macos_native` and `start_video_session`.
+MP4, MOV, 3GP and AVI normally try AVPlayer. With `ffvideo`, MKV and WebM normally use
+the FFmpeg session, which also handles classified native failures. The sample-buffer
+presenter is opt-in (`PB_SAMPLE_BUFFER=1`). Session audio uses AVAudioEngine.
 
-**Windows HEVC route (2026-12-21; Dolby Vision only from 2026-12-20):** every HEVC stream
-plays, posters and gives Copy/Export frames through FFmpeg, not Media Foundation
-(`ffmpeg::dovi::HevcRoute`). FFmpeg's HEVC decoder ships in the app, so HEVC needs no paid Store
-extension, and Dolby Vision gets Rowan's shared RPU mapping and enhancement-layer pairing
-(`ffmpeg/dovi.rs`), which Media Foundation ignores. The Windows FFmpeg trim carries the HEVC
-decoder and its D3D11VA hwaccel for this. A finished Details probe decides (the codec and
-`ff_probe_tracks_dovi`'s summary); before it lands, `ff_hevc_header_route` reads the container
-header only (0.2 ms local, 20–35 ms SMB, against 0.1–0.5 s for the stream probe). Levers:
+**Dolby Vision.** Mapping is implemented for compatible HEVC in the FFmpeg path on
+Mac and Windows. See `src/ffmpeg/dovi.rs`, `blaze-color` and the
+[disc plan](../../.taskmaster/docs/bluray-plan.md). Check Details for the actual
+mapping and enhancement-layer result. Native Mac playback follows AVFoundation.
+Linux requires a build with `ffvideo`, which the current AppImage omits.
+
+**Windows HEVC route.** The shipping build uses FFmpeg for HEVC playback, posters,
+Copy and Export (`ffmpeg::dovi::HevcRoute`). It includes the HEVC decoder and D3D11VA
+acceleration. HEVC video works without the paid Store extension. Dolby Vision uses
+the shared RPU mapping and enhancement-layer pairing in `ffmpeg/dovi.rs`.
+Routing uses the codec and `ff_probe_tracks_dovi` summary from Details if available.
+Otherwise `ff_hevc_header_route` reads the container header only (0.2 ms local,
+20–35 ms SMB, against 0.1–0.5 s for the stream probe).
 `BLAZE_HEVC=dovi` restores Dolby Vision-only routing and `BLAZE_HEVC=mf` none (as does
 `BLAZE_DOVI=0`, or an FFmpeg without the HEVC decoder). `BLAZE_MF_HIDE=HEVC` makes Media
 Foundation decode as if the Store extension were missing, which is how a PC that has it tests
 one that doesn't. FFmpeg posters keep no replay locator (`ff_dovi_poster_select`), so a recut
 walks again; measured on six 4K HEVC films over SMB they still came in faster than or level with
-Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). HEVC Live Photo
-motion follows the same route (`ffmpeg/live_motion.rs`, entered from `mf_video::decode_live_motion_streaming`),
-in **software** with four frame threads: a D3D11VA device costs ~200 ms to create, more than a whole
-clip's decode (first frame 30–44 ms against 225–269 ms on D3D11VA and 75–135 ms on MF). H.264 motion
-stays on MF; the Windows FFmpeg has no H.264 decoder. Live Photo audio is still the WinRT
-`MediaPlayer` (`blaze-app/src/live_audio.rs`). D3D11VA reads every 4K frame back
+Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). On the
+default animation route, HEVC Live Photo motion uses four software frame threads
+to avoid D3D11VA startup. H.264 uses MF. WinRT handles animation audio.
+`BLAZE_LIVE_PHOTO=session` opts into the shared video session and its audio engine.
+The Mac keeps automatic decoder selection. See the
+[Live Photo plan](../../.taskmaster/docs/live-photo-video-route-plan.md).
+
+D3D11VA reads every 4K frame back
 synchronously (~15 ms p50 at 4K, HDR10 alone), so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both
 clear 24 fps with room. libavcodec's default is one thread: `hw::software_threads` turns on
 frame threading whenever no device is attached.
@@ -254,7 +205,7 @@ the kept stream is video (producer, `VideoDemuxer`) — never in the audio
 decoder, whose `-1` default-stream seek it could break; on MKV discard saves
 parse work, not bytes (matroskadec reads payloads before the check).
 
-## Known v1 limitations (deliberate)
+## Format and capture caveats
 
 Radiance-HDR / OpenEXR (image-crate, not WIC) still clamped to SDR; CMYK JPEG
 mis-colored; multipage TIFF shows page 1 only; single-file HEIC image sequences (`msf1`, rare —
@@ -264,7 +215,6 @@ Live Photo motion all **play** on `P` (`animation.rs`) — browsing
 decodes only frame 1, by design.
 LUT/CLUT & CMYK ICC profiles → sRGB passthrough (the `lcms2`-behind-a-flag
 escalation). Gray ICC profiles are honoured since 2026-11-24 (their own curve, identity
-matrix; a near-sRGB curve stays a passthrough). SDR-white level is a 200-nit default (real value via DisplayConfig =
-TODO). ⚠ On an **HDR desktop**, GDI screen capture of the flip swapchain returns
-all-white — a Windows limit, not a render bug (use the `offscreen_png` example to
-verify rendering).
+matrix; a near-sRGB curve stays a passthrough). Windows reads the SDR white level from
+DisplayConfig with a 200-nit fallback. GDI capture on an HDR desktop can yield a white
+image. Use the HDR window harness to check presentation.

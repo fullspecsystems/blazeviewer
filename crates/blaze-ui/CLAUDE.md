@@ -1,9 +1,6 @@
 # blaze-ui — design-system inventory & how to extend it (crate-local context)
 
-Auto-loads when working in `crates/blaze-ui/`. The root `CLAUDE.md` carries the
-rules (use blaze-ui components, never hand-roll; conventions; the resolved
-brand-first accent). This file is the inventory + the extension workflows.
-`lib.rs`/`icon.rs` are the source of truth over both.
+See the [shared guide](../../AGENTS.md) for UI conventions. Check `src/lib.rs` and `src/icon.rs` for the current API.
 
 ## What's there (`src/lib.rs`)
 
@@ -66,5 +63,5 @@ primitives to `blaze-app`.
 Copy the glyph for each vendored family from the FA library
 (`D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\<family>\`) into
 `icons/<family>/`, add a variant to `icon::Icon` + a `glyph!` arm, show it in the
-gallery's Icons row. (FA **Pro** licensing: see the root `CLAUDE.md` — private
-repo only, never redistributable.)
+gallery's Icons row. Check the [asset policy](../../AGENTS.md#interface-and-copy)
+before including an SVG in the executable.

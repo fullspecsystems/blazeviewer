@@ -1,8 +1,6 @@
 # blaze-source — archive internals (crate-local context)
 
-Auto-loads when working in `crates/blaze-source/`. Root `CLAUDE.md` has the
-summary; the "doors" (deck-integration) side lives in
-`crates/blaze-app-core/CLAUDE.md`. Maintained here since 2026-07-19.
+See the [shared guide](../../AGENTS.md) for privacy and the [app core guide](../blaze-app-core/CLAUDE.md) for deck integration.
 
 ## Archive viewing (ZIP + 7z + the tar family + RAR5 + RAR4) — tasks #30, #102, #103
 

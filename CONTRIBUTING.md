@@ -21,7 +21,7 @@ the hot path (decode, upload, prefetch, present) needs numbers from the
 benchmark corpus, not reasoning about why it ought to be faster. "This should
 reduce allocations" is not evidence. A benchmark diff is.
 
-See [`CLAUDE.md`](./CLAUDE.md) for the performance model and the architecture it
+See [`AGENTS.md`](./AGENTS.md) for the performance model and the architecture it
 forces. It's worth reading before you write code — most rejected ideas are
 rejected for reasons documented there.
 

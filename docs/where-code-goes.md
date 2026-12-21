@@ -175,4 +175,4 @@ change it made hard — not architectural tidiness. Everything else has a better
   and §9 on why anti-regrowth is structural rather than a lint.
 - `.taskmaster/plans/126-dry-the-shell-orchestration.md` — the worked example of policy-in-core /
   mechanism-in-shell, and where the two-halves rule comes from.
-- `CLAUDE.md` → *Cross-platform discipline* — the platform priority and the two-machine rules.
+- [Shared project guide](../AGENTS.md) covers the host boundaries and cross-machine handoff.

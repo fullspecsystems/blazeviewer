@@ -1,509 +1,207 @@
-# Blaze Viewer — Project Guide
+# Blaze Viewer
 
-Blaze Viewer is an image viewer with exactly one obsession: **how fast you can flick
-through thousands of images.** No chrome, fit-to-screen, keyboard-driven, with images
-decoded ahead of time and held resident in GPU memory so the next frame is already
-there when you press a key.
+Shared project instructions for Codex, Claude Code and human contributors. Edit this file once.
+The root `CLAUDE.md` imports it. Check the relevant crate's `CLAUDE.md` for local conventions.
 
-## Prime directive
+**Make the user's next likely action feel instant. Keep viewing private.**
+Each change should improve a likely interaction or have negligible performance cost.
+Blaze is a keyboard-first viewer for photos, videos, archives, PDFs, discs and 3D models.
+Treat browsing speed, quality after stopping, responsive controls and uninterrupted playback
+as separate things to measure.
 
-> **Every architectural decision is answered by one question: "Will this make it
-> faster, or have basically zero performance impact?"** If it's neither, it
-> doesn't ship. Speed is the feature.
+## Start here
 
-Corollary: **we do not guess about speed — we measure it.** Performance claims
-require numbers from the benchmark corpus. Architecture choices that affect the
-hot path are built behind swappable seams and A/B tested (see *Instrumentation*).
+1. Check `git status -sb`, fetch `origin/main` and read recent changes. On shared `main`,
+   fast-forward when safe. Preserve other work, including unrelated edits in a file you need.
+   Check the diff before staging, stage selectively and fetch again before pushing.
+2. Find the task in [Taskmaster](.taskmaster/tasks/tasks.json) and read the relevant plan's
+   **Handoff** in `.taskmaster/docs/`. Check who owns shared files. For parallel work, record
+   your scope before overlapping changes. Rowan normally covers Mac and the Windows ARM64 VM,
+   Ember covers Windows x64 on Gremlin, and the site team works in `../blazeviewer-site`.
+3. Read [Where code goes](docs/where-code-goes.md) before adding a subsystem or extending
+   `AppCore`. Follow current code, manifests, scripts and tests when historical plans disagree.
+4. **Test first.** Reproduce a bug or write the failing test before changing behaviour. For a
+   performance change, capture a baseline with the same corpus, build profile and hardware.
 
-## The performance model (read this before optimizing anything)
+## Where to work
 
-The naive intuition is "tune the GPU rendering." That's wrong. Drawing one
-textured quad is microseconds; the GPU is never the bottleneck for display. The
-real wall is **decode throughput**, and the architecture exists to hide it:
+| Concern | Starting point |
+|---|---|
+| Pure playlist, shuffle, navigation, prefetch, residency, thumbnails | `crates/blaze-core`. Keep this deterministic, free of I/O, GPU, platform branches and unsafe code. |
+| Shared behaviour | `crates/blaze-app-core/src/`. Put decisions in a testable subsystem and orchestration in the matching `app_core_impl/<concern>.rs`. Add both halves together. Keep new feature methods out of `app_core_impl.rs`. |
+| Input and commands | `blaze-cli` parses arguments. Follow `action.rs`, `keymap.rs`, events, effects and menu state in `blaze-app-core` through both hosts. Check held keys, focus loss and context-specific bindings. |
+| Sources and media | `blaze-source` owns item access and archives. `blaze-decode` owns decoding, posters and media probes. `blaze-dvd` reads DVD title and clock data. `blaze-mesh` handles model geometry and camera logic. |
+| Colour, presentation and export | `blaze-color` for colour math, `blaze-render` for wgpu, textures and presentation, `blaze-hud` for overlays, `blaze-encode` and `blaze-jpegli` for export. |
+| Mac | `crates/blaze-mac-ffi/src/lib.rs` bridges Rust to `mac/Sources/BlazeViewerMac/` (SwiftUI/AppKit). `CoreModel.swift` drives the core. The app and Quick Look extension share the Rust dylib. Regenerate the bridge via the host build script. |
+| Windows and Linux | `crates/blaze-app/src/` owns the winit shell, platform integrations and egui UI. `blaze-ui` owns reusable controls and design tokens. |
 
-1. **Decode-to-fit.** Never decode more pixels than the display shows. On the
-   7680×3840 target, a 24 MP JPEG is decoded at a reduced scale (libjpeg-turbo
-   DCT scaling 1/2, 1/4, 1/8), often cutting decode several-fold. A major lever
-   in general — but **measured inert on this 7680-wide display for ≤24 MP photos**
-   (decode-spike: 0/200 triggered scaling), where full-decode throughput dominates
-   instead. Encoded in `blaze-decode::FitBox`.
-2. **Preview-first, then refine.** Show the embedded thumbnail/preview (EXIF,
-   HEIC, RAW) instantly, swap in the scaled full decode when ready. Makes fast
-   scrubbing feel instant even when full decode lags.
-3. **Prefetch ring → resident VRAM.** A direction-biased window of neighbors is
-   decoded and uploaded *ahead* of the user into a ring of resident GPU
-   textures. **A keypress is a rebind, never a decode or an upload.**
-4. **Self-paced advance.** Holding a key advances to the newest *ready* frame
-   each vsync — so you blaze when decode keeps up and degrade gracefully (to
-   previews) when it can't. Capped at the monitor refresh rate.
+Keep policy shared and OS APIs behind small platform helpers. Check **both** the winit
+`AppCore` literal in `blaze-app/src/main.rs` and `AppCore::new_host` when adding state.
+A green Mac build can miss a broken winit initialiser. Outside macOS the Mac bridge is a stub.
 
-The metric that matters is **keypress → photon** (input to the pixel actually
-scanning out), target ≤ one refresh interval (~8.3 ms @ 120 Hz). Throughput is
-capped by refresh: the job is "one fresh frame per vsync, with an instant preview
-fallback," not "infinite fps."
+Read local notes when relevant, especially for [item kinds](crates/blaze-app-core/CLAUDE.md),
+[archives](crates/blaze-source/CLAUDE.md), [decoders](crates/blaze-decode/CLAUDE.md),
+[HUD icons](crates/blaze-hud/CLAUDE.md) and [egui components](crates/blaze-ui/CLAUDE.md).
+Check the feature gates and the actual producer chosen on each platform.
 
-## Architecture
+## Performance
 
-```
-crates/
-  blaze-core    pure nav / precomputed-random / prefetch / cache-residency
-             — no I/O, no GPU, deterministic, 100% unit-testable
-  blaze-decode  decode abstraction (decode-to-fit + preview-first) + swappable backends
-  blaze-source  ItemSource seam: "encoded bytes + name for item i" over a filesystem
-             listing (FsSource), a ZIP (ZipSource), or a 7z (SevenZSource) — RAM-only,
-             read-only on the view path; archive viewing lives here
-  blaze-render  fit-to-screen geometry now; wgpu presenter (swapchain, ring, draw) later
-  blaze-ui      the chrome design system: egui tokens + components (cards, toggle,
-             buttons, text fields) + a Windows-tracking light/dark theme. egui-only,
-             no app deps; powers the dialogs and the standalone component gallery
-  blaze-app-core platform-neutral orchestration model (NS0/ADR-021): the action vocabulary,
-             the BlazeKey key model + keymap, slideshow + hold-to-blaze timing, the shared
-             config dir, and the CoreEvent/CoreEffect/MenuState/Modifiers/KeyResolution
-             contract. toml-only — no winit/egui/GPU — so the macOS SwiftUI shell and the
-             winit shell can drive the same core. The winit App re-exports its modules.
-  blaze-app     the winit shell binary: event loop, decode thread pool, egui dialogs, wiring
-             over blaze-app-core (still holds most orchestration until the NS0 AppCore-struct
-             inversion; the shell-neutral seams already live in blaze-app-core)
-```
+- **While blazing**, aim for keypress to photon within one refresh (~8.3 ms at 120 Hz).
+  Prefetch in the direction of travel. A keypress rebinds a resident texture. Keep decoding,
+  uploads, I/O, waits and per-frame heap allocation off this path. Reuse staging buffers.
+  Hold-to-blaze advances to ready frames at display cadence, with a preview when necessary.
+- **When parked**, measure both response and time to full quality. Refine from embedded preview
+  to display fit to original as needed. Anticipate zoom, 1:1, rotate, compare, fullscreen, Details
+  and Play. Reuse results within an enforced RAM/VRAM budget. Check costs before allocating.
+- Run expensive work on cancellable, prioritised workers. Reject stale completions by item,
+  generation and requested geometry. Keep the UI thread and Swift main actor responsive.
+  Never read a whole archive or film to show its tile. Check new item kinds against every
+  byte-read path, including metadata and background prefetch.
+- Compare alternatives behind a swappable boundary. Report interaction, sample count,
+  hardware, fit, cold/prepared state and p50/p95/p99. Separate draw submission, presentation
+  and physical display latency. Use `--metrics` for stages, `PB_PERF=1` for interactions,
+  `PB_VIDEO_DIAG=1` for playback and `ab_report` in `blaze-render` for resampling comparisons.
 
-The crate boundaries *are* the A/B seams. Anything whose "is this faster?" answer
-is non-obvious goes behind a trait so alternatives can be benchmarked: decode
-backend, cache/eviction policy, present mode, upload strategy.
+## Privacy
 
-### Threading
-- **Event-loop thread (winit):** input, swapchain, draw. Never blocks on I/O or
-  decode. On keypress: advance index → rebind resident texture → present.
-- **Decode pool:** a dedicated worker pool with **priorities + cancellation**
-  (not bare rayon — work-stealing reorders prefetch and there are no priorities).
-  Pulls jobs from the prefetch scheduler, decodes-to-fit, hands off for upload.
-- **Upload (`UploadStrategy` seam):** v1 uses a **persistent staging-buffer ring**
-  (`copy_buffer_to_texture`) — measured ~48 GB/s, 3.4× the 120 Hz budget. Never
-  `write_texture` (the trap: 60–75 fps on large frames). Uploads land in the
-  resident ring during prefetch — **never on the keypress frame**. A zero-copy CUDA
-  alias is the gated escalation behind the same seam.
+- Passive viewing must leave no app-maintained viewing history. Keep pixels, metadata, search
+  results, resume positions and derived previews in RAM/VRAM. No recent-files list, content
+  logs, thumbnail database, extracted archive files or exit-time cache writes. Audit new I/O
+  and helper processes. Preserve the `viewing_a_*_writes_nothing_to_disk` tests.
+- The picker may remember **one folder** after an explicit open (`last_folder`, ADR-022).
+  Pinning `picker_dir` clears it from memory and disk, including on upgrade. This holds even
+  when the pin is unavailable. Unpinning starts empty. Keep the live navigation root separate.
+- Explicit edits, saves, exports and preference changes may write the requested data. Preserve
+  destructive-action confirmations. Keep archive/PDF password reuse session-only, use
+  redacted `SecretString`, prompt only on explicit action and clear secrets on teardown.
+- Sending viewing content or metadata off-device requires informed opt-in. Explain the
+  destination and payload. Check the configured AI backend and auto-describe setting.
+  Keep results in memory. Do not promise control over OS traces such as Windows ShellBags.
+- Use synthetic fixtures, disposable profiles and read-only access to personal media.
+  Keep private samples, screenshots, paths, logs and credentials out of commits. Scope test
+  input to the test window and mute automated playback unless listening was requested.
+  See [privacy decisions](.taskmaster/docs/decisions.md) and the relevant plan for exceptions.
 
-## Test-Driven Development (required)
+## Interface and copy
 
-- **Write the test first.** Especially for `blaze-core` logic (nav, random walk,
-  prefetch window, eviction) — it's pure, so there is no excuse.
-- **Coverage target: >80%**, measured with **`cargo-llvm-cov`** (Windows-native;
-  tarpaulin is Linux-only). The hard-to-test GPU/present shell is marked
-  `#[coverage(off)]` so the number stays honest rather than gamed.
-- **Property tests** (`proptest`) for nav/cache invariants (e.g. a random cycle
-  visits each item exactly once; a residency plan never exceeds capacity).
-- **Golden-image tests** for rendering: a headless **wgpu** render reads back to
-  a CPU buffer, compared to reference PNGs with a perceptual diff (**nv-flip**) and
-  a tolerance. Run in CI on a software adapter (**WARP**/lavapipe, no GPU required).
-- **Fuzz** the decoders (`cargo-fuzz`) — they parse hostile bytes.
-- Keep logic testable by isolating it from I/O and GPU (the whole point of
-  `blaze-core`). If something is hard to test, that's usually a design smell.
+Keep controls discoverable and dismissible. Default to centred fit without cropping. Share
+actions across keys, menus, toolbar and context menus. Treat the keymap as authoritative.
+Check empty, loading, error, paused, resized and fullscreen states where applicable.
 
-## Instrumentation & A/B methodology (first-class, not an afterthought)
+- **Mac** uses native SwiftUI/AppKit conventions. Before Mac UI design or review, read the
+  [Mac app skill](.claude/skills/mac-arsed-mac-app/SKILL.md) and the
+  [native UI plan](.taskmaster/docs/macos-native-ui-plan.md).
+- **Windows/Linux** use `blaze-ui` components and tokens. Compose dialogs in `dialog.rs`.
+  Add reusable controls to `blaze-ui` and its gallery, then check both themes with
+  `cargo run -p blaze-ui --example gallery`. Preserve the guarded brand accent, neutral
+  secondary actions and danger styling for destructive actions.
+- Use Font Awesome **solid** for HUD icons. Rebuild overlays only when content changes.
+  Check redistribution rights before bundling assets. An SVG passed to `include_str!`
+  can be present verbatim in a binary even when users see a rendered icon.
+- Use **US English** in both UIs, help, errors and the changelog. Match wording across hosts,
+  use Title Case section headings and sentence-case settings, and avoid em dashes in app copy.
+  Use Canadian English in internal prose. Preserve identifiers and matched error strings.
 
-- **Live profiling:** `tracing` + `tracing-tracy` (Tracy) with **wgpu timestamp
-  queries** (+ `wgpu-profiler`) for unified CPU+GPU zones and frame markers. Behind a
-  feature; compiles out of release.
-- **keypress → photon:** timestamp input via QPC, read true scanout time from
-  DXGI `GetFrameStatistics().SyncQPCTime` (flip-model swapchain + waitable object
-  + max-frame-latency = 1). Validate against Intel **PresentMon** as an oracle.
-  GPU pass split (upload vs draw) via wgpu timestamp queries. macOS later uses
-  the same seam with `CAMetalDrawable.presentedTime`.
-- **Microbenchmarks:** **Criterion** locally over the pinned corpus (decode from
-  memory). **CI regression gate** runs deterministic instruction-count benches
-  (**CodSpeed** / iai-callgrind) on *platform-independent* code on Linux — never
-  gate on Windows wall-clock noise.
-- **A/B pattern:** `Box<dyn Trait>` at the swap seam (decode backend, cache
-  policy, present mode), generics in the hot inner loop, cargo features only for
-  whole-program/profiler toggles. One runner replays a scripted keypress workload
-  per variant and logs **per-frame NDJSON**; report **p50/p95/p99**, never means.
+## Build and test
 
-## Minimal UI (the entire user-facing surface)
-
-- Borderless, chrome-less window; borderless-fullscreen at native res (enables
-  DXGI Independent Flip for lowest latency).
-- Image fit to screen, centered, **never cropped** (`blaze-render::fit_rect`).
-- Keymap:
-  - `space` / `→` — next photo
-  - `backspace` / `←` — previous photo
-  - `enter` — random photo (precomputed shuffle order; reversible)
-  - `esc` — quit
-- Hold any nav key to iterate as fast as frames become ready.
-- Key handling tracks **held physical keys** (`Pressed`/`Released`), ignoring OS
-  key-repeat events, plus a focus-loss release net (avoids known winit repeat/lost
-  key-up bugs).
-
-### HUD / toast icons — Font Awesome solid (codified workflow)
-
-Overlay panels (`hud.rs`) composite white outlined text **and optional icons** into
-one software RGBA8 pill, drawn as a single alpha-blended quad — rebuilt only on
-change, never per frame (off the photo hot path). Icons are **Font Awesome `solid`**
-SVGs (the house style): a single `currentColor` path tinted white, with the text's
-black-outline pass for legibility. They're vendored into the repo and rasterized via
-the same `resvg`/`usvg`/`tiny-skia` stack `blaze-decode` uses (`icon::rasterize`).
-
-> **Style decision (2026-06-28, owner):** we tried `duotone` first but switched to
-> **solid** — "boring but reliable and effective." Duotone's 40%-opacity secondary
-> layer muddied at toast size. Use **solid** for any new icon; don't reintroduce
-> duotone without a reason.
-
-**To add an icon:**
-1. Find it in the local FA library:
-   `D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\solid\<name>.svg`
-   (`ls svgs/solid | grep <kw>` to search; always the `solid` weight).
-2. Copy it **verbatim** into `crates/blaze-app/icons/<name>.svg`.
-3. Add `pub const <NAME>: &str = include_str!("../icons/<name>.svg");` to
-   `icon::assets` (`crates/blaze-app/src/icon.rs`).
-4. Show it: `show_toast_icon(msg, Some(icon::assets::<NAME>), ..)` for icon+text, or
-   `show_toast_icon("", Some(..), ..)` for an icon-only square pill (e.g. rotate).
-
-**Licensing:** FA **Pro** assets are licensed to the owner but **not redistributable**.
-The repo is **private**, so vendoring the SVGs is in-bounds. If it ever goes public:
-git-ignore `icons/` and load from the local FA path at build, or swap to the free-tier
-solid set (most of these icons, including the ones used here, are in FA Free).
-(Privacy task #2 is unaffected — the SVGs are compile-time assets, not a viewing trace.)
-
-## Chrome design system — the `blaze-ui` crate (don't reinvent components)
-
-The viewer hot path is custom wgpu (above). The **chrome** — Settings, About, and
-the Confirm / Message / Password dialogs — is **egui**, in a second winit window
-(`blaze-app/src/dialog.rs`), and it is **component-based on `crates/blaze-ui`**. The rule:
-**when you need a button / field / toggle / card / section, reach for the `blaze-ui`
-component — never hand-roll one in a dialog.** That's the whole point of the crate; a
-one-off `egui::Button` in `dialog.rs` is a bug (it will drift in size/color/radius).
-
-`blaze-ui` is egui-only (no app deps), so it stays reusable and testable, and it powers
-the **gallery** — the egui equivalent of a Storybook page:
+Run from the repository root. Use the pinned Rust toolchain and `--locked` for verification.
+Select tests for the actual code paths changed. See [CI](.github/workflows/ci.yml) for exact
+jobs and [runner notes](.taskmaster/docs/self-hosted-runners.md) for machine setup.
 
 ```sh
-cargo run -p blaze-ui --example gallery   # every token + component, Light/Dark/Both
+cargo fmt --all --check
+cargo test --locked -p blaze-core -p blaze-app-core
+cargo clippy --locked -p blaze-core -p blaze-app-core --all-targets -- -D warnings
 ```
 
-The gallery is dev-only (eframe dev-dependency; never shipped) and is the place to
-**preview and A/B the system** — including light vs dark side by side, which a real
-single-theme dialog can't show.
+Use property tests for navigation and cache invariants, headless render comparisons for
+pixel changes and fuzz targets for untrusted formats. The coverage goal is above 80% using
+`cargo llvm-cov`. Run relevant ignored or device tests explicitly and report skips.
 
-**What's there (`blaze-ui/src/lib.rs`):**
-- **Tokens:** `SPACE_1..6` (4px scale), `GAP` (**the** standard gap — between rows, between
-  cards, and the dialog button gap/inset; one knob), `RADIUS_CONTROL`/`RADIUS_CARD`,
-  `CONTROL_H` (32px — set once, kills "every control a different size"), `FIELD_MARGIN`,
-  `CARD_WRAP_WIDTH`, and `Palette` (named color roles, light + dark).
-- **Theme:** `install_fonts` (native Segoe UI) once per dialog ctx; `apply_style(ctx,
-  dark)` each frame (cheap; survives egui's own theme bookkeeping); `apply_to_ui(ui,
-  dark)` to scope one region (e.g. a gallery column, or a **combo popup** — egui draws
-  popup *contents* with the global ctx style, so re-assert it inside `show_ui`).
-- **Components:** `group_card` (the **grouped-settings** card: a semibold heading inside
-  the card + `card_row`s that **auto-space by `GAP`** — no dividers; related settings share
-  one card, so a page is a few cards not one-per-setting), `card` (single), `card_row`
-  (responsive: control on the right when wide, stacked under the header below
-  `CARD_WRAP_WIDTH`), `toggle` / `toggle_with_label`, `page_title` / `section_label` (type ramp: page title
-  30 / section 17 — both semibold via the bundled Segoe UI Semibold face / card title 14.5
-  / description 12.5), `primary_button` / `secondary_button` / `danger_button`,
-  `text_field`, `slider` (stable-width value box + solid-accent fill — no jitter),
-  `icon_sized`. Section headings are Title Case; setting labels stay sentence case.
-- **Icons (`blaze-ui/src/icon.rs`):** Font Awesome SVGs **vendored per family**
-  (`icons/<family>/<name>.svg`), rasterized to a **white square sprite** and **tinted at
-  draw time** — one texture serves every tone and theme (cached in the egui ctx). A
-  semantic `Icon` enum (`Lock`, `Warning`, `Trash`, …) names *meaning* not glyph; `Tone`
-  (`Neutral`/`Accent`/`Warning`/`Danger`/`Success`) resolves through the `Palette` so it's
-  light/dark-correct. Placement helpers — `lead_row` (gutter icon centered on the first
-  content line: the dialog body shape) and `inline` — bake the alignment, so there is
-  **no per-call nudging or top-clipping** (the old pain). The square render is our own
-  `fa-fw` — FA glyphs aren't all square (lock is 384×512), so we center every glyph in a
-  square box. **Switch families** by flipping `icon::ACTIVE_FAMILY` (vendor that family
-  first). The HUD toasts keep their own CPU-composite rasterizer (`blaze-app/src/icon.rs`);
-  only the egui chrome uses `blaze-ui::icon`.
-
-**Conventions:** primary = accent default action (Save/OK/Unlock); secondary = neutral
-(Cancel); danger = red (Delete). Dialog status icons: Password = `Lock`/`Neutral`,
-Message = `Warning`/`Warning`, Confirm-delete = `Trash`/`Danger`. `dialog.rs` keeps only
-the *scaffold* (the second window + `button_bar` / `dialog_frame` panels) and **composes
-blaze-ui atoms** inside it. Theme is locked to the OS-resolved light/dark at open (explicit
-`ThemePreference`, not `System`, so `apply_style` isn't re-clobbered).
-
-**To add a component:** put it in `blaze-ui` (drive it from tokens/`Palette`, take a
-`&mut egui::Ui`, return the `Response`), add it to the gallery `catalog`, then use it.
-Don't add UI primitives to `blaze-app`. **To add an icon:** copy the glyph for each vendored
-family from the FA library (`D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\<family>\`) into
-`blaze-ui/icons/<family>/`, add a variant to `icon::Icon` + a `glyph!` arm, show it in the
-gallery's Icons row.
-
-> **Provisional (2026-06-28):** the theme currently leans *native-Windows*
-> (Segoe UI + an OS-ish accent). An *own-brand* identity (a tuned palette + Inter,
-> Rerun-`re_ui` style) is on the table; it's a one-file token+font swap in `blaze-ui`.
-> Accent colors are explicitly flagged for a later revisit.
-
-## Privacy guarantee (no record of viewed photos) — tasks.json #2
-
-**The line is content, not footprint** (owner, ADR-018): Blaze Viewer keeps **no
-persistent record of which photos were viewed, or any pixel/metadata derived from
-them.** The app's own *existence* on disk is fine — the MSI's registry writes
-(ProgID, file associations, folder verb), a Start-menu shortcut, and read-only
-config (the future task #8) are all explicitly in-bounds. What's forbidden is a
-trace of the *viewing*: no thumbnail DB or pixel cache, no recent-files/MRU of
-photo paths, no decoded-pixel temp files, no log of viewed paths.
-
-**Explicit user edits are a separate, allowed category** — not an exception to be
-minimized. Deleting a photo, saving a rotation (an EXIF Orientation write back to
-the file or a sidecar), and similar metadata updates *do* touch disk, but only ever
-on a **user-initiated command** — never as a passive byproduct of viewing. The line
-is *involuntary traces of viewing*, not *the user editing their own files*; nothing
-is persisted unless the user deliberately invokes the action.
-
-- **Every runtime cache is RAM-only and dropped on exit.** Inventory: the resident
-  GPU texture ring + its `blaze-core::ResidentRing` mirror, the decode pool's in-flight
-  buffers + `pending_uploads`, `meta_cache` (per-photo panel data), per-image
-  `rotations`, the `failed` set, the transient `toast`, and on-demand EXIF reads
-  (`Shift+I`) — all in memory, never serialized. `blaze-core` is pure (no `std::fs`).
-- **On-disk I/O is read-only on every view/cache hot path.** The only files
-  Blaze Viewer opens *while viewing* are the photos themselves, and only to *read*:
-  directory scan (`read_dir`), decode (`fs::read`), and the panel's
-  `fs::read`/`fs::metadata`.
-- **Writes happen only on an explicit user command, never on the view path.** The
-  Edit-menu file operations — delete a photo, save a rotation (write the EXIF
-  Orientation), future metadata edits — modify disk, but they are deliberate,
-  user-triggered actions on the user's own files: gated behind a command (with
-  confirmation for destructive ones), never automatic, never reached by scrolling or
-  decoding. Per-image `rotations` stay RAM-only until the user chooses *Save*.
-- **Esc teardown writes nothing** (task #6): hide the window, drop the RAM caches
-  (`clear_session_state`), exit — no flush-to-disk step exists.
-- **Enforced two ways:** a no-trace integration test
-  (`viewing_a_folder_writes_nothing_to_disk`) diffs a sandbox before/after a real
-  scan+decode+EXIF session and asserts zero files created or modified — it exercises
-  only *viewing*, so it still holds once the Edit commands land (a scan/decode never
-  triggers them); and a static audit that no `fs::write`/`File::create` sits on the
-  *passive view/decode path* (today the only ones in the tree are `#[cfg(test)]` code
-  and the `offscreen_png` example). The Edit-menu commands (delete, save-rotation) are
-  the one place app code writes — reachable only from an explicit user action. Re-run
-  the audit before adding any *passive* disk write; any on-disk scratch must be opt-in
-  + cleared.
-
-## Cross-platform discipline (Windows now, Apple Silicon later)
-
-Windows 11 is the target, but the spikes + codex review (see `decisions.md`,
-post-spike update) put us on the **portable path**: **wgpu is the v1 renderer**
-(DX12 backend on Windows, Metal on macOS), because CPU decode (2.5×) and the
-staging-ring upload (3.4×) already clear 120 Hz — wgpu's portability costs nothing
-measurable here.
-- **`winit` owns windowing + input**; the wgpu surface is created on its window
-  handle. Rendering/upload/decode sit behind the `Renderer`, `DecodeBackend`, and
-  `UploadStrategy` traits.
-- **macOS is a cheap port** (wgpu Metal backend + a hardware-decode/upload backend
-  swap), not a rewrite — deferred to v2.
-- **GPU decode + zero-copy is a gated acceleration backend** (native D3D12 +
-  nvImageCodec), pursued only if the high-MP stress test proves a need (ADR-012
-  kill criterion). The CPU pool is the permanent baseline and handles formats GPU
-  decode can't.
-- Do color management **in-shader** (matrix + TRC) so it ports unchanged.
-- Isolate every platform-specific call (refresh-rate query, swapchain latency
-  hook, photon timestamp) behind a single helper so the eventual port is a small
-  surface.
-
-## Current library picks
-
-These are the starting points from the research in `.taskmaster/docs/`. Each is
-**provisional and benchmark-justified** — the A/B seams exist precisely so we can
-replace any of them with data.
-
-| Concern | Primary | A/B alternative / notes |
-|---|---|---|
-| JPEG | `turbojpeg` (libjpeg-turbo, **native scaled decode**) | `zune-jpeg` (pure Rust, SIMD; pair with `fast_image_resize`) |
-| PNG/APNG | `png` (image-rs) + `zlib-rs` backend (pure Rust, fastest now) | — (no scaled decode exists for PNG) |
-| WebP | `libwebp-sys` (`use_scaling` = true downscale-on-decode) | `image-webp` (pure Rust, no SIMD/scaling) |
-| AVIF | `dav1d` crate + `avif-parse` | parallelize across images (single-tile ≈ no thread gain) |
-| HEIC | `libheif-rs` | ⚠ **highest** Windows build risk — pin vcpkg ports or ship DLLs |
-| JXL | `jxl-oxide` (pure Rust) | `jpegxl-rs` only if native DC downscale needed |
-| TIFF / BMP / QOI | `tiff` / `image` / `qoi` (all pure Rust) | — |
-| SVG | `resvg`/`usvg` → `tiny-skia` pixmap → texture | rasterize at on-screen res; watch `vello_hybrid` for live-zoom |
-| RAW | `kamadak-exif` → extract embedded JPEG preview → JPEG path | full demosaic deferred (100×+ cost); `rawler` optional (LGPL) |
-| Color | `moxcms` (pure Rust; 3×3 matrix + TRC in-shader) | `lcms2` behind a flag for exotic CLUT/CMYK profiles |
-| Windowing | `winit` (window + input; `refresh_rate_millihertz` for the advance cap) | portable; the wgpu surface is created on its window handle |
-| GPU API | **wgpu** (DX12 backend on Windows, Metal on macOS), present **Mailbox** | native D3D12 retained as a gated acceleration backend behind `Renderer` |
-| GPU decode | **CPU decode pool** (`zune-jpeg`; `turbojpeg` as A/B) — measured 2.5× @ 120 Hz | nvImageCodec/CUDA zero-copy is a gated escalation (ADR-012 kill criterion); benchmark 5090 HW-JPEG first |
-
-### Decode-to-fit value ranking
-JPEG ≫ WebP > JXL(C) ≫ everything else. Prioritize the scaled-decode path where
-it pays.
-
-### What's actually wired (2026-06-27) — deviations from the provisional table
-Multi-codec dispatch is implemented in `blaze-decode` behind the `ImageDecoder` seam
-(`decode_bytes` sniff-registry + extension routing for the ambiguous ones). The
-pragmatic crate choices differ from the table above and are the current baseline:
-- **`image` crate** (one dep, `default-features` curated) covers PNG/GIF/BMP/TIFF/
-  **WebP**/TGA/QOI/ICO/PNM/HDR/EXR — chosen over the per-format crates (libwebp-sys,
-  png+zlib-rs, …) for zero build risk; swap individual formats back behind the seam if
-  benchmarks justify it.
-- **JXL** `jxl-oxide`; **SVG** `resvg/usvg/tiny-skia` (rasterized at display res).
-- **RAW** (ARW/NEF/CR2/DNG/…, `raw.rs`): hybrid. If the embedded preview is full-size
-  (long edge ≥ `PREVIEW_FULL_MIN`=4000, e.g. Nikon's ≈7360) use it (fast); else **demosaic
-  to true sensor res** via `rawloader` + `imagepipe` (e.g. Sony's 1616 thumbnail → 6048).
-  Demosaic runs on a **256 MB-stack thread** — some RAW decoders recurse deep enough to
-  overflow the default stack (a Nikon D800 NEF does; it's why the preview path exists for
-  full-preview cameras). Slower than preview-only; "preview-first then refine" is the
-  future optimization. JPEG-segment-parse finds embedded previews (`jpeg_spans`).
-- **AVIF + HEIC**: **Windows WIC** (`wic.rs`, `cfg(windows)`, `windows` crate) using the
-  OS codec extensions — NOT dav1d/libheif/vcpkg. First platform-specific decode backend
-  (macOS would mirror with ImageIO). Needs the AV1/HEVC/HEIF Store extensions; absent →
-  graceful decode error. **JPEG-2000 not added** (no pure-Rust decoder; OpenJPEG/C, rare).
-- **Orientation** (subtle, was buggy): `common::read_orientation` scans **all** EXIF IFDs
-  (HEIC/RAW put Orientation outside the primary IFD; a PRIMARY-only lookup wrongly read 1).
-  WIC **already applies** the container rotation, so the WIC path passes orientation=1 (re-
-  applying double-rotated). imagepipe also self-orients (demosaic path → 1). The RAW
-  *preview* path applies the container's orientation to the sensor-order preview.
-- Every backend returns full-res RGBA8 → shared `common::finalize`/`finalize_oriented`
-  (orientation + Lanczos decode-to-fit). Native scaled-decode (JPEG DCT, WebP) still a TODO.
-- **Panic-safety**: `decode_bytes`/`decode_image_file` wrap the decoders in `catch_panics`
-  (`catch_unwind`) — a third-party decoder panicking on a hostile file becomes a
-  `DecodeError`, not an app crash. **Release profile is `panic = "unwind"`** (changed from
-  abort) so this works; the GPU present hot path never panics, so unwind tables don't cost
-  it. A hard *stack overflow* (some NEFs) is still uncatchable — mitigated by the demosaic
-  big-stack thread, not `catch_unwind`.
-- **TGA is routed by extension** (`.tga`), not content — Targa has no magic number, so
-  `image::guess_format` can't sniff it; `decode_image_file` hands it an explicit format hint.
-- **Color management + wide-gamut + HDR output are wired** (tasks.json #11). Three layers:
-  1. **In-shader ICC CMS.** `blaze_decode::color` parses the source profile (`moxcms`) to a
-     3×3 (source primaries → BT.709) + a 7-param TRC, carried on `DecodedImage::color`.
-     Read per backend: JPEG APP2 (zune `icc_profile`), PNG/TIFF/WebP (`image` `icc_profile`),
-     JXL `rendered_icc`, and — because the Windows HEIF decoder returns **no** WIC color
-     contexts — the ISOBMFF `colr` box parsed directly (`prof`/`rICC` ICC or `nclx` CICP) in
-     `wic.rs`. sRGB / ~2.2-gamma-sRGB-primaries → passthrough. Fixes oversaturated P3 HEICs.
-  2. **fp16 scRGB render path.** `blaze-render` renders to an `Rgba16Float` scRGB-linear
-     intermediate (no gamut clamp), then a present pass → the surface: SDR 8-bit gets an
-     extended-Reinhard tone-map (per-image `peak`) + sRGB-encode; HDR fp16 copies straight.
-  3. **Wide-gamut + HDR output (pure wgpu, no native D3D12).** A DXGI **fp16 flip swapchain
-     is always scRGB**, so `blaze_render::display::primary_hdr()` (DXGI `GetDesc1`) detects an
-     HDR desktop and configures an `Rgba16Float` surface. HDR AVIF/HEIC (PQ/HLG) decode to
-     fp16 scene-linear via WIC `128bppRGBAFloat` (`PixelFormat::Rgba16F`); brightness is baked
-     in the scene pass (SDR×SDR-white-scale, HDR×1.0 absolute). P3 shows wider and HDR gets
-     real headroom on a capable panel.
-- **Archive viewing (ZIP + 7z)** (tasks.json #30) is wired in the new `blaze-source` crate
-  behind the `ItemSource` seam, decoded via `blaze_decode::decode_named_bytes` (bytes +
-  extension hint). ZIP = lazy per-entry (handle pool for parallel reads); 7z = **eager
-  decode-to-RAM** (solid archives have no cheap random access), opened **off-thread** with
-  a RAM **pre-flight that predict-and-refuses** archives that won't fit (a real OOM aborts
-  uncatchably in Rust). RAM-only — never extracted to disk, so the no-trace guarantee holds
-  (`viewing_a_{zip,7z}_writes_nothing_to_disk`). Errors surface in the egui `Message` dialog.
-  Password-protected archives are *detected* (`OpenError::PasswordRequired` /
-  `ZipSource::needs_password`) but in-app password **entry is a TODO**. Crates: `zip` +
-  `sevenz-rust2` (both pure Rust, no C build risk).
-- **Known v1 limitations** (deliberate): Radiance-HDR / OpenEXR (image-crate, not WIC) still
-  clamped to SDR; CMYK JPEG mis-colored; multipage TIFF shows page 1 only; single-file HEIC image
-  sequences (`msf1`, rare — *not* Live Photos, which are a HEIC + `.mov` pair and play everywhere)
-  stay a still on Windows (dav1d is AV1-only). *Not* limits: animated GIF / APNG /
-  WebP / AVIF and Live Photo motion all play on `P` (`blaze-decode::animation`). LUT/CLUT & gray/CMYK ICC profiles → sRGB passthrough (the `lcms2`-behind-a-
-  flag escalation). SDR-white level is a 200-nit default (real value via DisplayConfig = TODO).
-  ⚠ On an **HDR desktop**, GDI screen capture of the flip swapchain returns all-white — a
-  Windows limit, not a render bug (use the `offscreen_png` example to verify rendering).
-
-## Build, test, bench
-
-> Rust toolchain required (`rustup`); `rust-toolchain.toml` pins stable + the
-> components for coverage.
+### Mac
 
 ```sh
-cargo test                 # unit + property + golden tests
-cargo llvm-cov --workspace # coverage (target >80%)
-cargo clippy --all-targets -- -D warnings
-cargo fmt --all
-cargo run -p blaze-app        # the viewer (scaffold today)
-cargo bench                # criterion microbenchmarks over the corpus
+scripts/build-swift-host.sh --debug --ffvideo
+swift test --package-path mac
+cargo test --locked -p blaze-mac-ffi -p blaze-app-core -p blaze-decode --features ffvideo
 ```
 
-## Working norms
+Build the Swift host before Swift tests, especially after changing the bridge. For changes
+to a standalone Swift package also run `swift test --package-path mac/<package>`.
+The normal CI app build uses `--no-ffvideo`. Exercise both configurations for routing changes.
+Dev `--ffvideo` can use Homebrew. For a local optimised build with the pinned libraries use
 
-- For work spanning both shells, Rowan covers macOS and Ember covers Windows.
-  Fetch before starting and before pushing. Read the task plan's **Handoff** for
-  current ownership and record the commit tested, results and remaining checks by
-  platform. See [the cross-machine handoff](CLAUDE.md#working-across-two-machines-the-cross-machine-handoff).
-- **Test first.** New `blaze-core` logic without a failing-then-passing test is not
-  done.
-- **No per-frame heap allocations on the hot path.** Pre-allocate pools; reuse.
-- **Never block the event loop.** Decode and I/O are always off-thread.
-- **Never decode or upload on the keypress frame.** If you're tempted to, the
-  prefetch window is wrong — fix that instead.
-- **Quarantine platform-specific code** behind the established helper seams.
-- When a decision touches the hot path and the answer isn't obvious, **put it
-  behind a seam and benchmark both** rather than arguing.
-- **Update `CHANGELOG.md`.** When you land a user-facing bug fix or feature, add a
-  line under `## [Unreleased]` (Keep a Changelog format — group under `Added` /
-  `Changed` / `Fixed` / `Removed`; write for users, not commits). Skip purely
-  internal churn (refactors, test-only changes, CI/workflow tweaks, formatting).
-  On release, the `[Unreleased]` block moves under the new version's heading + date
-  and a fresh empty `[Unreleased]` is left at the top.
-
-## Website and documentation
-
-For changes to user-facing behavior, update [the website handoff](docs/website-handoff.md)
-with platform differences and affected guides. Before a release, compare it with
-the site team's review in `../blazeviewer-site/docs/documentation/coverage.md`.
-
-## Cutting a release
-
-Releases are tag-driven: push a `v*` tag from a green `main` and
-`.github/workflows/release.yml` builds + signs both installers (Windows **MSI** via Azure
-Trusted Signing, macOS **DMG** via Developer ID + notarization), then **one** `release` job
-publishes a single GitHub Release with both attached. The step-by-step + signing setup is in
-`.taskmaster/docs/release-signing.md`. To cut one:
-
-1. **Roll the `CHANGELOG.md`.** Move `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>`,
-   leave a fresh empty `[Unreleased]`, and update the compare links at the bottom. The crate
-   version (`crates/blaze-app/Cargo.toml`) must match the tag's numeric core — the workflow fails
-   the build if they disagree (a `-beta.N` suffix lives only on the tag).
-2. **Tag + push:** `git tag -a v<version> -m "…" && git push origin v<version>`.
-3. **Synthesize real release notes — the notes ARE the CHANGELOG.** The `release` job sets the
-   GitHub Release body to the CHANGELOG section for that version (via
-   `scripts/changelog-section.sh`), so write a **real, curated, user-facing** set of notes in
-   the CHANGELOG *before* tagging — that's what users read, not a bare "Full Changelog" compare
-   link. **Never** enable `generate_release_notes` (with two build jobs it appended GitHub's
-   auto-notes twice — the bug this process fixes). After publishing you may still curate the
-   body — a short highlights/intro line is nice for a milestone — with
-   `gh release edit <tag> --notes-file <file>`.
-4. **Verify the published release:** both installers + their `.sha256` are attached, and the
-   macOS DMG is genuinely notarized — `xcrun stapler validate <dmg>` and
-   `spctl -a -t open --context context:primary-signature -vv <dmg>` → `source=Notarized
-   Developer ID`. A `-` in the tag publishes a pre-release; a clean `vX.Y.Z` is a full release.
-
-
-## Project Task Tracking
-
-This project uses [taskmaster](https://github.com/eyaltoledano/Codex-task-master) conventions for tracking tasks, with a `.taskmaster/tasks/tasks.json` using the following structure:
-
-### Directory Structure
-
-```
-.taskmaster/
-├── tasks/
-│   └── tasks.json    # Active tasks
-├── docs/             # Documentation or notes
-└── archive.json      # Completed tasks (optional)
+```sh
+scripts/build-swift-host.sh --release --bundle-ffmpeg
+open "$PWD/target/swift-host/release/Blaze Viewer.app"
 ```
 
-### Schema
+### Windows and Linux
 
-**Important:** Task and subtask IDs must be numbers, not strings. Task Studio cannot look up individual tasks if IDs are quoted strings like `"25"` instead of `25`.
+- Windows uses native PowerShell. Run `pwsh -NoProfile -File scripts/build-windows.ps1 -Release -Run`
+  for a representative local build with codecs. A bare Cargo build omits important media paths.
+  Follow the script for the matching vcpkg DLL triplet and Visual Studio environment.
+  Run `cargo test --workspace --locked` and, in the configured developer shell,
+  `cargo test --locked -p blaze-decode --features libheif,dav1d,ffprobe` and
+  `cargo test --locked -p blaze-app-core --features ffprobe` as relevant.
+- Linux uses the container gate `scripts/check-linux.sh amd64` with Docker or OrbStack.
+  It tests winit with the selected Linux features. Check the AppImage feature list before
+  claiming playback parity. Keep Linux support practical when changing shared behaviour.
+- Test on the target OS. Cross-compilation can catch type errors. Avoid temporary edits to
+  tracked manifests for a cross-check. Distinguish ARM64 VM, native x64, GPU and software results.
 
-```json
-{
-  "master": {
-    "tasks": [
-      {
-        "id": 1,
-        "title": "Brief task title",
-        "description": "What needs to be done",
-        "status": "pending|in-progress|done|review|deferred|cancelled",
-        "priority": "high|medium|low",
-        "dependencies": [],
-        "subtasks": [
-          {
-            "id": 1,
-            "title": "Subtask title",
-            "description": "Subtask details",
-            "status": "pending"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+### Media checks
 
----
+Check the actual feature set and playback route before diagnosing a codec problem.
+
+- Mac tries AVPlayer for native containers. MKV and WebM normally use FFmpeg. Windows
+  uses FFmpeg for HEVC and Media Foundation for other common video codecs.
+- Dolby Vision mapping is implemented in `crates/blaze-decode/src/ffmpeg/dovi.rs` with
+  `ffvideo` or Windows `ffprobe`. Check the Playback row in Details for the actual path.
+  The current [Linux AppImage](scripts/release-linux.sh) omits `ffvideo`. Enabling
+  `livephoto` alone does not enable movie playback.
+- PDFs render with Core Graphics, Windows.Data.Pdf or PDFium (`linux-pdf`). Check text
+  selection separately. Mac uses PDFKit and the other hosts run the vendored `pdftext`
+  reader in a bounded helper process by default.
+
+Use [playback diagnostics](scripts/av-sync/README.md) for timing and
+[HDR checks](scripts/hdr/README.md) for levels. Verify decoder selection, poster, playback,
+paused seeks, audio, subtitles and end/replay as applicable. An SDR Screen Sharing display
+cannot verify XDR output. Distinguish measured pixels, visible playback and audible checks.
+See the [PDF](.taskmaster/docs/pdf-plan.md), [disc](.taskmaster/docs/bluray-plan.md) and
+[Live Photo](.taskmaster/docs/live-photo-video-route-plan.md) plans for fixtures and handoffs.
+
+## Finish and hand off
+
+- Review `git diff`, `git diff --cached` and `git diff --check`. Confirm only intended files
+  changed. Keep existing unrelated work intact.
+- Update the plan's `## Handoff` with the revision, platform, checks, decisions and specific
+  work still owed on another shell. Only clear a check after verifying it. For uncertain
+  cross-platform UI changes, keep a way to restore the old behaviour. Document the
+  fallback, how to compare it and when to remove it.
+  Use direct coordination for blockers. A queued message does not establish receipt.
+- Taskmaster uses `master.tasks[]` with numeric task, subtask and dependency IDs. Check both
+  [active tasks](.taskmaster/tasks/tasks.json) and the [completion archive](.taskmaster/archive.json)
+  before assigning IDs. Preserve history, descriptions, status, priority and dependencies.
+- For user-visible changes, update the relevant section under Unreleased in [CHANGELOG.md](CHANGELOG.md)
+  and [website handoff](docs/website-handoff.md) with platform differences and affected
+  guides or screenshots. Skip changelog entries for internal refactors, tests and CI.
+  For help links, run `python3 scripts/check-doc-links.py --public-dir ../blazeviewer-site/public`
+  against the site build or use `--live` after deployment.
+
+## Licensing and releases
+
+Follow [LICENSE.md](LICENSE.md), [third-party notices](THIRD-PARTY-NOTICES.md) and the
+[FFmpeg compliance notes](.taskmaster/docs/ffmpeg-compliance.md). Audit new dependencies,
+including transitive encoder dependencies. Keep shipped encoders permissively licensed,
+LGPL components dynamically replaceable and GPL/nonfree builds out of distribution.
+Check the actual bundled libraries, including the Mac core dylib, with
+`scripts/bundle-ffmpeg-macos.sh "target/swift-host/release/Blaze Viewer.app" --audit-only`.
+Windows uses dynamic vcpkg triplets. Keep the codec scripts and notices in sync.
+
+A local release-profile test build is separate from publishing. For an authorised release,
+read the [release skill](.claude/skills/cutting-a-release/SKILL.md) first. Use a clean tree,
+the platform scripts and the documented verification steps. Mac ships a notarized DMG with
+Sparkle, Windows ships Velopack x64 and ARM64, and Linux ships an AppImage. A tag records
+the release. The hosted [release workflow](.github/workflows/release.yml) is manual and paid.
+Do not dispatch it as part of the local procedure.

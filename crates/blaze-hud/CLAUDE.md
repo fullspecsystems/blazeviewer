@@ -1,7 +1,6 @@
 # blaze-hud — overlay compositing & the toast-icon workflow (crate-local context)
 
-Auto-loads when working in `crates/blaze-hud/`. Root `CLAUDE.md` carries the style
-rule (Font Awesome **solid**, house style) and the FA Pro licensing constraint.
+See the [shared guide](../../AGENTS.md) for style and asset policy.
 
 ## How the compositor works
 
@@ -29,8 +28,8 @@ legibility. They're vendored into `icons/` and rasterized via the same
 4. Show it: `show_toast_icon(msg, Some(icon::assets::<NAME>), ..)` for icon+text, or
    `show_toast_icon("", Some(..), ..)` for an icon-only square pill (e.g. rotate).
 
-**Licensing:** FA **Pro** assets are licensed to the owner but **not
-redistributable**. The repo is **private**, so vendoring the SVGs is in-bounds. If
-it ever goes public: git-ignore `icons/` and load from the local FA path at build,
-or swap to the free-tier solid set (most of these icons are in FA Free). (Privacy
-task #2 is unaffected — the SVGs are compile-time assets, not a viewing trace.)
+**Bundling.** `include_str!` embeds the SVG text. Check source redistribution
+rights before adding artwork and use a redistributable solid glyph where possible.
+The [Font Awesome notice](../../THIRD-PARTY-NOTICES.md#font-awesome-pro-icons)
+describes build-time rasterisation. Reconcile that statement with the sources
+embedded by `src/icon.rs` when reviewing the release bundle.
