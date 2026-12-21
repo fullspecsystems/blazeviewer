@@ -20,7 +20,10 @@ The audit and playback clips use exact limited-range YUV samples from
 `make_card.py`. Encoding from RGB previously moved the 10-bit patches two to
 four codes high and hid a matching conversion error in FFmpeg poster decoding.
 Run `cargo test -p blaze-decode --features ffvideo --lib ffmpeg_exact_motion`
-to check both the poster brightness and the planar playback codes.
+to check poster brightness, planar playback codes and the scaled and rotated
+4K PQ cards. The rotated FFmpeg path converts to linear FP16, so the test
+checks RGB values and patch order. On Mac, repeat with `PB_NO_HWACCEL=1`
+to compare software decode with VideoToolbox.
 
 ## Window check
 

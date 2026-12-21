@@ -840,11 +840,19 @@ mod tests {
         input: VideoInput,
         options: crate::VideoProducerOptions,
     ) -> (Sender<VideoProducerMsg>, Receiver<VideoProducerEvent>) {
+        spawn_fitted(input, None, options)
+    }
+
+    fn spawn_fitted(
+        input: VideoInput,
+        fit: Option<FitBox>,
+        options: crate::VideoProducerOptions,
+    ) -> (Sender<VideoProducerMsg>, Receiver<VideoProducerEvent>) {
         let (events_tx, events_rx) = channel();
         let (msgs_tx, msgs_rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         std::thread::spawn(move || {
-            run_ff_video_producer(&input, None, SID, GEN, events_tx, msgs_rx, cancel, options);
+            run_ff_video_producer(&input, fit, SID, GEN, events_tx, msgs_rx, cancel, options);
         });
         (msgs_tx, events_rx)
     }
@@ -1423,6 +1431,54 @@ mod tests {
                     let measured =
                         u16::from_le_bytes(frame.pixels[pos..pos + 2].try_into().unwrap()) >> 6;
                     assert_eq!(measured, *code, "{name}, patch {i}");
+                }
+            }
+        }
+    }
+
+    /// Same 4K cards and small windows as the Media Foundation regression (#218).
+    /// FFmpeg scales the picture before presenting it. Rotation also takes the
+    /// linear RGB path, so check all three channels and the order of the patches.
+    #[test]
+    fn ffmpeg_exact_motion_scaled_and_rotated_pq() {
+        for (file, width, height) in [
+            ("pq-card-4k.mp4", 1280, 775),
+            ("pq-card-4k-rot90.mp4", 540, 960),
+        ] {
+            let fit = FitBox {
+                max_width: width,
+                max_height: height,
+            };
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/hdr")
+                .join(file);
+            let input = VideoInput::Path(path);
+            let (msgs, events) = spawn_fitted(input, Some(fit), opts(true, true));
+            let frame = first_frame(&msgs, &events);
+            assert!(frame.is_well_formed());
+            let (w, h) = (frame.width as usize, frame.height as usize);
+            let rotated = width < height;
+            assert_eq!((w, h), if rotated { (540, 960) } else { (1280, 720) });
+            for (i, code) in [64u16, 509, 573, 636, 723, 855].into_iter().enumerate() {
+                if rotated {
+                    assert_eq!(frame.format, PixelFormat::Rgba16F);
+                    let row = h - 1 - h * (2 * i + 1) / 12;
+                    let offset = 8 * (row * w + w / 2);
+                    let expected = crate::color::pq_to_scrgb(f32::from(code - 64) / 876.0);
+                    for channel in frame.pixels[offset..offset + 6].chunks_exact(2) {
+                        let value = half::f16::from_le_bytes([channel[0], channel[1]]).to_f32();
+                        assert!(
+                            (value - expected).abs() <= expected * 0.01 + 0.001,
+                            "{file} patch {i}: got {value}, expected {expected}"
+                        );
+                    }
+                } else {
+                    assert_eq!(frame.format, PixelFormat::P010);
+                    assert_eq!(frame.color.transfer, crate::VideoTransfer::Pq);
+                    let offset = 2 * ((h / 2) * w + w * (2 * i + 1) / 12);
+                    let y =
+                        u16::from_le_bytes(frame.pixels[offset..offset + 2].try_into().unwrap());
+                    assert_eq!(y >> 6, code, "{file} patch {i}");
                 }
             }
         }

@@ -343,6 +343,25 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · #218 verified on Windows ARM64 and checked on Mac**
+
+- Windows 11 ARM64 in Parallels, `a570c465`, native decoder features. All 23
+  active `mf_video_producer` tests passed. Three diagnostic probes were ignored.
+  The adapter test exercised the one available hardware adapter. With
+  `PB_MF_HDR_PROCESSOR=1`, its 1280×720 output read 64/507/572/635/719/851.
+  The default path retained 64/509/573/636/723/855 exactly. This was a smaller
+  error than on the Radeon. The rotated card was upright with neutral chroma
+  and the brightest patch on top using both GPU and software decode.
+- Mac uses a different decoder. The new FFmpeg test checks the same 4K cards
+  at 1280×720 (exact P010) and 540×960 (rotated, linear FP16 RGB). VideoToolbox
+  and `PB_NO_HWACCEL=1` both passed. All 578 active decoder tests and the 12
+  HDR audit checks passed with the bundled FFmpeg configuration.
+- The local Mac release build at `ef643e04` (unchanged Mac runtime) advanced
+  and paused both 4K motion cards. Screen Sharing exposed only a virtual
+  display with EDR 1.00/1.00, so the window harness correctly reported HDR
+  unavailable. Physical XDR output and native Snapdragon hardware remain
+  unverified in this round.
+
 **2026-12-21 · Ember → Rowan · x64 checks for #208, #194 and Dolby Vision · Windows x64 on `f1e4e1a3`**
 
 - **Concert clock reset (#208).** `dvd_local_clock_reset` passed on the RTX 5090

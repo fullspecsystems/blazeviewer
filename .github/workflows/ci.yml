@@ -300,9 +300,10 @@ jobs:
         # The extension's type table (checked against Info-quicklook.plist), the .scad and video
         # pages' escaping and CSP (task #172). Dependency-free like BlazeSeek.
         run: swift test --package-path mac/BlazeQuickLookPages
-      - name: Demux seek-contract tests (--features ffvideo)
+      - name: Demux seeks and HDR motion levels (--features ffvideo)
         # The one place CI compiles blaze-decode WITH the FFmpeg video backend (the swift host
         # above is --no-ffvideo). Exercises the demux seek contract the sample-buffer
-        # presenter leans on (plan §T4) against the committed longgop/shortgop fixtures.
+        # presenter leans on (plan §T4), plus exact HDR cards at native size,
+        # scaled to a window and rotated (#218).
         # Needs Homebrew FFmpeg for pkg-config — present on this runner (it's the dev Mac).
-        run: cargo test --locked -p blaze-decode --features ffvideo ffmpeg::demux
+        run: cargo test --locked -p blaze-decode --features ffvideo --lib -- ffmpeg::demux ffmpeg_exact_motion
