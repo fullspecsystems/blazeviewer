@@ -227,6 +227,79 @@ mod tests {
         assert!(!core.thumbs_visible(), "and the strip is still closed");
     }
 
+    /// An HDR poster's tile arrives as 16-bit half floats. The strip's store is RGBA8 and
+    /// both shells upload it as such, so storing the raw bytes crashed egui (`Shift+T` in a
+    /// folder of HDR movies). Whatever the walk hands over, the store gets 4 bytes a pixel.
+    #[test]
+    fn an_hdr_selection_tile_is_tone_mapped_before_it_is_stored() {
+        let mut core = test_core();
+        core.source = photos_named(&["hdr.mkv"]);
+        core.playlist = Playlist::new(1, 0);
+        core.fit = Some(FitBox {
+            max_width: 800,
+            max_height: 600,
+        });
+        core.targets = vec![0];
+        core.ring = ResidentRing::new(4);
+        core.poster_sel.reset(core.content_gen);
+        core.poster_sel
+            .want(0, crate::poster_select::Demand::Display);
+        let mut sel = poster_payload(0, (800, 450));
+        let tile = sel.thumb_img.as_mut().unwrap();
+        tile.format = blaze_decode::PixelFormat::Rgba16F;
+        tile.pixels = half_grey(tile.width, tile.height);
+        tile.peak = 4.0;
+        core.pending_uploads.push(Outcome::synthetic_selection(
+            0,
+            core.content_gen,
+            core.epoch,
+            core.decode_fit(),
+            Ok(sel),
+        ));
+        core.drain_results();
+        let t0 = std::time::Instant::now();
+        while core.thumbs.cache.get(0).is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(5), "the tile lands");
+            std::thread::sleep(Duration::from_millis(5));
+            core.thumbs.poll(0);
+        }
+        let e = core.thumbs.cache.get(0).unwrap();
+        // The walk's own tile or one derived from the displayed poster, whichever lands.
+        assert_eq!(e.payload.rgba.len(), (e.w * e.h * 4) as usize);
+        assert_eq!(e.bytes, e.w as u64 * e.h as u64 * 4);
+        assert_eq!(e.payload.orig_w, 3840, "true source size kept");
+    }
+
+    /// The worker half of the same fix: the tile leaves the walk as RGBA8, so it lands the
+    /// same tick as its poster. The poster itself stays HDR.
+    #[test]
+    fn an_hdr_walks_tile_leaves_the_worker_as_rgba8() {
+        let mut sel = poster_payload(0, (320, 180));
+        for img in [&mut sel.fit_img, &mut sel.thumb_img] {
+            let img = img.as_mut().unwrap();
+            img.format = blaze_decode::PixelFormat::Rgba16F;
+            img.pixels = half_grey(img.width, img.height);
+            img.peak = 4.0;
+        }
+        let sel = crate::engine::bake_hdr_tile(sel);
+        let tile = sel.thumb_img.expect("still has a tile");
+        assert_eq!(tile.format, blaze_decode::PixelFormat::Rgba8);
+        assert_eq!((tile.width, tile.height), (64, 36));
+        assert_eq!(tile.pixels.len(), 64 * 36 * 4);
+        assert!(tile.pixels[0] > 64 && tile.pixels[3] == 255, "tone-mapped");
+        assert_eq!(tile.orig_width, 3840);
+        assert_eq!(
+            sel.fit_img.unwrap().format,
+            blaze_decode::PixelFormat::Rgba16F
+        );
+    }
+
+    /// `w`×`h` scene-linear mid-grey pixels, RGBA half floats.
+    fn half_grey(w: u32, h: u32) -> Vec<u8> {
+        // 0.5 and 1.0 as IEEE half floats, little-endian.
+        [0x00, 0x38, 0x00, 0x38, 0x00, 0x38, 0x00, 0x3c].repeat((w * h) as usize)
+    }
+
     /// A movie must never be walked TWICE in one pass — once for the display poster and
     /// again for its thumbnail tile.
     ///

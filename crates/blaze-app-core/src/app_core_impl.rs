@@ -4216,7 +4216,9 @@ impl AppCore {
         // every displayed photo in a folder containing one video pay a derive on
         // every frame of a blaze.
         self.thumbs.enable_capture();
-        if img.color.enabled {
+        // The store is RGBA8 and the shells upload it as such. `select_item` bakes HDR
+        // tiles on its worker; anything else that still needs work goes to the derive.
+        if img.color.enabled || img.format != blaze_decode::PixelFormat::Rgba8 {
             self.thumbs.offer(item, img);
             return;
         }

@@ -646,6 +646,36 @@ pub fn select_item(
     replay: Option<(i64, i64)>,
     cancel: &AtomicBool,
 ) -> Result<blaze_decode::PosterSelection, DecodeError> {
+    walk_item(source, item, fit, display_class, replay, cancel).map(bake_hdr_tile)
+}
+
+/// An HDR walk cuts its tile as 16-bit half floats like the poster. Tone-map it here, on
+/// the worker, so it lands in the strip the same tick as the poster like any other tile
+/// instead of queueing for the derive thread, which drops work under a browse burst.
+pub(crate) fn bake_hdr_tile(
+    mut sel: blaze_decode::PosterSelection,
+) -> blaze_decode::PosterSelection {
+    if sel
+        .thumb_img
+        .as_ref()
+        .is_some_and(|t| t.format != blaze_decode::PixelFormat::Rgba8)
+    {
+        sel.thumb_img = sel
+            .thumb_img
+            .take()
+            .and_then(|t| blaze_decode::derive_thumbnail(t, crate::thumbs::THUMB_EDGE));
+    }
+    sel
+}
+
+fn walk_item(
+    source: &dyn ItemSource,
+    item: usize,
+    fit: Option<FitBox>,
+    display_class: bool,
+    replay: Option<(i64, i64)>,
+    cancel: &AtomicBool,
+) -> Result<blaze_decode::PosterSelection, DecodeError> {
     // Same fitted/thumbnail pair as a scored walk. A recut always comes
     // back here before the timestamp replay path, even after a resize.
     let artwork = disc_artwork(source, item, fit, cancel);
