@@ -1763,6 +1763,69 @@ mod tests {
         );
     }
 
+    /// What a level mismatch needs to be told apart: the session, the adapter that
+    /// processed the frame and the colour both sides of the processor declare. The
+    /// two scaled-HDR level checks pass on the desktop (HDR on or off, "Stream HDR
+    /// video" on or off) and compress highlights only under the CI service account
+    /// and in the ARM64 VM, so both print this; a failing test shows it (#167).
+    fn level_diag(b: &MfBackend) -> String {
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+        use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+        use windows::Win32::Media::MediaFoundation::{
+            IMFMediaType, MF_MT_MAX_LUMINANCE_LEVEL, MF_MT_MAX_MASTERING_LUMINANCE,
+            MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
+            MF_MT_YUV_MATRIX, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+        };
+        let colour = |t: &IMFMediaType| {
+            let get = |k| unsafe { t.GetUINT32(k).map_or("-".to_string(), |v| v.to_string()) };
+            format!(
+                "transfer {} primaries {} matrix {} range {} maxcll {} mastering {}",
+                get(&MF_MT_TRANSFER_FUNCTION),
+                get(&MF_MT_VIDEO_PRIMARIES),
+                get(&MF_MT_YUV_MATRIX),
+                get(&MF_MT_VIDEO_NOMINAL_RANGE),
+                get(&MF_MT_MAX_LUMINANCE_LEVEL),
+                get(&MF_MT_MAX_MASTERING_LUMINANCE),
+            )
+        };
+        let adapter = b.manager.as_ref().and_then(|m| unsafe {
+            let handle = m.OpenDeviceHandle().ok()?;
+            let mut raw = std::ptr::null_mut();
+            let got = m.GetVideoService(handle, &ID3D11Device::IID, &mut raw);
+            let _ = m.CloseDeviceHandle(handle);
+            got.ok()?;
+            let device = ID3D11Device::from_raw(raw);
+            let desc = device
+                .cast::<IDXGIDevice>()
+                .ok()?
+                .GetAdapter()
+                .ok()?
+                .GetDesc()
+                .ok()?;
+            let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(128);
+            Some(String::from_utf16_lossy(&desc.Description[..end]))
+        });
+        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let (out, native) = match b.active.as_ref() {
+            Some(r) => unsafe {
+                (
+                    r.GetCurrentMediaType(stream)
+                        .map_or("-".into(), |t| colour(&t)),
+                    r.GetNativeMediaType(stream, 0)
+                        .map_or("-".into(), |t| colour(&t)),
+                )
+            },
+            None => ("no reader".into(), "no reader".into()),
+        };
+        format!(
+            "user {:?} session {:?} adapter {:?}\n  output: {out}\n  native: {native}",
+            std::env::var("USERNAME").ok(),
+            std::env::var("SESSIONNAME").ok(),
+            adapter,
+        )
+    }
+
     /// The patch centres of the 4K card (`generate-hdr-cards.sh`): six 640-pixel patches in
     /// a strip from row 760 to 1400, exact limited-range PQ codes.
     const CARD_4K_CODES: [u16; 6] = [64, 509, 573, 636, 723, 855];
@@ -1807,6 +1870,7 @@ mod tests {
         let codes: Vec<u16> = (0..6)
             .map(|k| p010_y(&b, &pixels, 1280 * (2 * k + 1) / 12, 360))
             .collect();
+        eprintln!("{}", level_diag(&b));
         assert_eq!(codes, CARD_4K_CODES);
     }
 
@@ -1833,6 +1897,7 @@ mod tests {
                 let codes: Vec<u16> = (0..6)
                     .map(|k| p010_y(&b, &pixels, b.w / 2, b.h - pitch * k - pitch / 2))
                     .collect();
+                eprintln!("{}", level_diag(&b));
                 assert_eq!(codes, CARD_4K_CODES);
             }
         }
