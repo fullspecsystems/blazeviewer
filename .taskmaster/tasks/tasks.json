@@ -1861,12 +1861,24 @@
         "testStrategy": "Test a minimal timed dialogue through discovery, menu selection and playback. Include a seek and a switch back to PGS. Verify SRT, WebVTT and embedded ASS still work.",
         "subtasks": [],
         "updatedAt": "2026-12-20T17:36:08.462Z"
+      },
+      {
+        "id": 214,
+        "title": "A different photo briefly flashes during navigation in folders and archives",
+        "description": "JD has occasionally seen what may be the first photo flash before the next one while browsing, primarily on Windows. Include archive members. Holding the last correct frame on a miss is expected. Showing a third image is a bug.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Rowan is checking the common core and renderer on Mac and Windows ARM64. Ember is independently testing Windows x64. Compare the actual drawn identity against the displayed item, including on redraws between navigation events. Check for content swaps, texture reuse, resizes and the initial single texture. No confirmed cause yet.",
+        "testStrategy": "Run python scripts/nav-flash.py target/nav-qa in a clean destination. Open cards and cards.zip separately, sort by name ascending. Step 010 to 080, reverse, hold, and repeat during and after resize and fullscreen. Repeat with --scale 30 in a new destination for 4K. Only 001 is magenta. The middle row encodes the 1-based number in eight blocks (low bit left). Compare with zero-based core items. Use PB_DOOR_DIAG=1 on synthetic files only. Report backend, mode, transition, actual card and whether it happens cold or warm.",
+        "subtasks": [],
+        "updatedAt": "2026-12-21T06:50:59.915Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-20T23:17:57.748Z",
-      "taskCount": 67,
+      "lastModified": "2026-12-21T06:50:59.915Z",
+      "taskCount": 68,
       "completedCount": 3,
       "tags": [
         "master"

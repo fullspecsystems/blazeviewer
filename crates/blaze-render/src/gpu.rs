@@ -5005,8 +5005,16 @@ impl Renderer for WgpuRenderer {
             // photo" (quad = Held/Single while the core says door presented) from an overlay
             // problem — so the next occurrence is diagnosable, not guessed.
             if door_diag() {
+                // The slot number can stay the same across a replacement. Report the
+                // texture actually selected for this draw, including the held path.
+                let texture = match source {
+                    DrawSource::RingSlot => ring_slot,
+                    DrawSource::Held => self.held.as_ref(),
+                    _ => None,
+                }
+                .map(|s| s.identity);
                 eprintln!(
-                    "[door-diag] render source={source:?} present_idx={:?} ring_live={} held={} blank={} backend={:?} present_mode={:?} img={}x{}",
+                    "[door-diag] render source={source:?} present_idx={:?} ring_live={} held={} blank={} backend={:?} present_mode={:?} img={}x{} texture={texture:?}",
                     self.present_idx,
                     ring_slot.is_some(),
                     self.held.is_some(),

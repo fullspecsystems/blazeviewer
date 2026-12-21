@@ -5210,7 +5210,7 @@ impl AppCore {
             // archive (=> the deck/source was swapped back, a core bug). `name`/`door_card`
             // allocate — gated, so off the hot path.
             eprintln!(
-                "[door-diag] draw displayed={di:?} name={:?} src_len={} archive_scope={} archive_kind={:?} presented_epoch={:?} epoch={} door_presented={} door_card={:?}",
+                "[door-diag] draw displayed={di:?} name={:?} src_len={} archive_scope={} archive_kind={:?} presented_epoch={:?} epoch={} door_presented={} door_card={:?} target={:?} content_gen={} presented={presented}",
                 di.map(|i| self.source.name(i)),
                 self.source.len(),
                 self.archive_scope.is_some(),
@@ -5219,6 +5219,8 @@ impl AppCore {
                 self.epoch,
                 self.door_presented(),
                 self.door_card().map(|c| c.name),
+                self.target_item,
+                self.content_gen,
             );
         }
         // Push after the `self.renderer` borrow ends (can't touch `self.effects` inside it).
