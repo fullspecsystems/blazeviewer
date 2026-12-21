@@ -95,9 +95,10 @@ Check empty, loading, error, paused, resized and fullscreen states where applica
   Add reusable controls to `blaze-ui` and its gallery, then check both themes with
   `cargo run -p blaze-ui --example gallery`. Preserve the guarded brand accent, neutral
   secondary actions and danger styling for destructive actions.
-- Use Font Awesome **solid** for HUD icons. Rebuild overlays only when content changes.
-  Check redistribution rights before bundling assets. An SVG passed to `include_str!`
-  can be present verbatim in a binary even when users see a rendered icon.
+- Use Font Awesome **Free** solid for HUD and egui icons, never Pro: the repo is public
+  and `include_str!` ships the SVG text. If Free lacks a glyph, adapt a Free one or draw it.
+  Rebuild overlays only when content changes. Check redistribution rights before bundling
+  other assets.
 - Use **US English** in both UIs, help, errors and the changelog. Match wording across hosts,
   use Title Case section headings and sentence-case settings, and avoid em dashes in app copy.
   Use Canadian English in internal prose. Preserve identifiers and matched error strings.

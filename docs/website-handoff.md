@@ -6,6 +6,15 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Redrawn icons on Windows and Linux**
+
+- Twelve icons look slightly different: Undo, Recycle Bin, Quick Sort, up one
+  folder, Live Photo, Muted, 360°, subtitles, audio tracks, recognized text, AI
+  description and Ask. Meanings, labels and positions are the same. The Mac app
+  uses its own system symbols and hasn't changed.
+- No guide text changes. Existing Windows screenshots can stay until their next
+  recapture.
+
 **Unreleased · Ember · HEVC on Windows without the Store extension**
 
 - Windows plays all HEVC (H.265) video with Blaze's bundled FFmpeg, not

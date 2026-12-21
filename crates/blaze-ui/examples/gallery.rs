@@ -182,7 +182,7 @@ impl Gallery {
 
         // The icon set (neutral tone), then one icon across every tone — all white
         // sprites tinted at draw, theme-aware via the palette.
-        blaze_ui::section_label(ui, p, &format!("Icons ({})", blaze_ui::icon::family_name()));
+        blaze_ui::section_label(ui, p, "Icons");
         ui.horizontal_wrapped(|ui| {
             for ic in [
                 Icon::Lock,

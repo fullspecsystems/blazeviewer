@@ -6,8 +6,8 @@ See the [shared guide](../../AGENTS.md) for style and asset policy.
 
 Overlay panels (`hud.rs`) composite white outlined text **and optional icons**
 into one software RGBA8 pill, drawn as a single alpha-blended quad — rebuilt only
-on change, never per frame (off the photo hot path). Icons are FA `solid` SVGs: a
-single `currentColor` path tinted white, with the text's black-outline pass for
+on change, never per frame (off the photo hot path). Icons are solid SVGs:
+`currentColor` shapes tinted white, with the text's black-outline pass for
 legibility. They're vendored into `icons/` and rasterized via the same
 `resvg`/`usvg`/`tiny-skia` stack `blaze-decode` uses (`icon::rasterize`). Text is
 `fontdue`; subtitles have their own module (`subtitle.rs`).
@@ -19,17 +19,15 @@ legibility. They're vendored into `icons/` and rasterized via the same
 
 ## To add a toast icon
 
-1. Find it in the local FA library:
-   `D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\solid\<name>.svg`
-   (`ls svgs/solid | grep <kw>` to search; always the `solid` weight).
-2. Copy it **verbatim** into `crates/blaze-hud/icons/<name>.svg`.
+1. Find it in Font Awesome **Free**, `solid` weight (`npm pack @fortawesome/fontawesome-free`,
+   then `package/svgs/solid/<name>.svg`). The repo is public, so never copy from the
+   Font Awesome Pro library. If Free lacks it, combine Free parts or draw one.
+2. Save it as `crates/blaze-hud/icons/<name>.svg`. Keep the Free licence comment. A modified
+   file says it was modified, and an original one says `Drawn for Blaze Viewer`. A test checks.
 3. Add `pub const <NAME>: &str = include_str!("../icons/<name>.svg");` to
    `icon::assets` (`src/icon.rs`).
 4. Show it: `show_toast_icon(msg, Some(icon::assets::<NAME>), ..)` for icon+text, or
    `show_toast_icon("", Some(..), ..)` for an icon-only square pill (e.g. rotate).
 
-**Bundling.** `include_str!` embeds the SVG text. Check source redistribution
-rights before adding artwork and use a redistributable solid glyph where possible.
-The [Font Awesome notice](../../THIRD-PARTY-NOTICES.md#font-awesome-pro-icons)
-describes build-time rasterisation. Reconcile that statement with the sources
-embedded by `src/icon.rs` when reviewing the release bundle.
+**Bundling.** `include_str!` embeds the SVG text, so the app redistributes it. See the
+[Font Awesome notice](../../THIRD-PARTY-NOTICES.md#font-awesome-free-icons).

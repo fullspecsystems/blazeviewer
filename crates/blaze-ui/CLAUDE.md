@@ -28,8 +28,8 @@ See the [shared guide](../../AGENTS.md) for UI conventions. Check `src/lib.rs` a
   task #185: steps laid out from the end, an overflow list for the rest, roots shown but inert;
   the pure `first_shown` fit is unit-tested, and the click test drives it with real pointer
   events).
-- **Icons (`src/icon.rs`):** Font Awesome SVGs **vendored per family**
-  (`icons/<family>/<name>.svg`), rasterized to a **white square sprite** and **tinted at
+- **Icons (`src/icon.rs`):** Font Awesome Free solid SVGs and a few of our own
+  (`icons/solid/<name>.svg`), rasterized to a **white square sprite** and **tinted at
   draw time** — one texture serves every tone and theme (cached in the egui ctx). A
   semantic `Icon` enum (`Lock`, `Warning`, `Trash`, …) names *meaning* not glyph; `Tone`
   (`Neutral`/`Accent`/`Warning`/`Danger`/`Success`) resolves through the `Palette` so it's
@@ -37,8 +37,7 @@ See the [shared guide](../../AGENTS.md) for UI conventions. Check `src/lib.rs` a
   content line: the dialog body shape) and `inline` — bake the alignment, so there is
   **no per-call nudging or top-clipping** (the old pain). The square render is our own
   `fa-fw` — FA glyphs aren't all square (lock is 384×512), so we center every glyph in a
-  square box. **Switch families** by flipping `icon::ACTIVE_FAMILY` (vendor that family
-  first). The HUD toasts keep their own CPU-composite rasterizer (`blaze-hud/src/icon.rs`);
+  square box. The HUD toasts keep their own CPU-composite rasterizer (`blaze-hud/src/icon.rs`);
   only the egui chrome uses `blaze-ui::icon`.
 - **Text beside an icon, hand-painted (`lib.rs` + `icon.rs`):** never center a galley's box
   on the row (`cy - galley.size().y / 2.0`) or an icon's square on it. Both read off: the box
@@ -60,8 +59,7 @@ primitives to `blaze-app`.
 
 ## To add an icon
 
-Copy the glyph for each vendored family from the FA library
-(`D:\Media\fontawesome-pro-plus-7.3.0-web\svgs\<family>\`) into
-`icons/<family>/`, add a variant to `icon::Icon` + a `glyph!` arm, show it in the
+Follow the source rules in [blaze-hud](../blaze-hud/CLAUDE.md#to-add-a-toast-icon): Font
+Awesome Free or our own drawing, never Pro. Save it in `icons/solid/`, add a variant to `icon::Icon` + a `glyph!` arm, show it in the
 gallery's Icons row. Check the [asset policy](../../AGENTS.md#interface-and-copy)
 before including an SVG in the executable.

@@ -8,43 +8,24 @@
 //! ([`lead_row`], [`inline`]) which bake the gutter + vertical centering, is what makes
 //! icons sit consistently with text with no clipping or per-call nudging.
 //!
-//! Icons are **vendored per family** (`icons/<family>/<name>.svg`); flip
-//! [`ACTIVE_FAMILY`] to re-skin the whole UI. Semantic [`Icon`] names (what it *means*,
-//! not which glyph) keep the swap to one place. Rasterization runs once per (icon,
-//! family, size) and is cached in the egui context — off the photo hot path, RAM-only.
+//! Icons are vendored in `icons/solid/<name>.svg`: Font Awesome **Free** solid, plus a few
+//! drawn for Blaze. The repo is public and `include_str!` ships the SVG text, so never add
+//! a Font Awesome Pro file (a test checks). Semantic [`Icon`] names (what it *means*, not
+//! which glyph) keep a swap to one place. Rasterization runs once per (icon, size) and is
+//! cached in the egui context — off the photo hot path, RAM-only.
 
 use egui::Color32;
 use resvg::{tiny_skia, usvg};
 
 use crate::Palette;
 
-/// Font Awesome family/weight. Add a variant **and** vendor `icons/<family>/*.svg` for
-/// every [`Icon`] to make it selectable.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Family {
-    Solid,
-    Regular,
-}
-
-/// The family every chrome icon uses. **Flip this one line to re-skin the UI** (the
-/// chosen family must be vendored for every [`Icon`]).
-pub const ACTIVE_FAMILY: Family = Family::Solid;
-
-/// The active family's lowercase name (for the gallery / diagnostics).
-pub fn family_name() -> &'static str {
-    match ACTIVE_FAMILY {
-        Family::Solid => "solid",
-        Family::Regular => "regular",
-    }
-}
-
 /// Default size (logical px) of a dialog/notice **lead** icon.
 pub const LEAD_SIZE: f32 = 20.0;
 /// Default size of an **inline**-with-text icon.
 pub const INLINE_SIZE: f32 = 16.0;
 
-/// A **semantic** icon — named for meaning, not glyph, so changing the glyph (or
-/// family) is a one-line edit here, never at the call sites.
+/// A **semantic** icon — named for meaning, not glyph, so changing the glyph is a
+/// one-line edit here, never at the call sites.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
     Lock,
@@ -168,16 +149,12 @@ pub fn tone_color(tone: Tone, p: &Palette) -> Color32 {
     }
 }
 
-/// The vendored SVG source for `icon` in `family` (compiled in via `include_str!` — no
+/// The vendored SVG source for `icon` (compiled in via `include_str!` — no
 /// runtime file I/O, no viewing trace).
-fn svg(icon: Icon, family: Family) -> &'static str {
-    // Each arm includes both families' bytes; `ACTIVE_FAMILY` picks at the call.
+fn svg(icon: Icon) -> &'static str {
     macro_rules! glyph {
         ($name:literal) => {
-            match family {
-                Family::Solid => include_str!(concat!("../icons/solid/", $name, ".svg")),
-                Family::Regular => include_str!(concat!("../icons/regular/", $name, ".svg")),
-            }
+            include_str!(concat!("../icons/solid/", $name, ".svg"))
         };
     }
     match icon {
@@ -269,7 +246,8 @@ impl Fit {
         let tree = usvg::Tree::from_data(src.as_bytes(), &usvg::Options::default()).ok()?;
         let size = tree.size();
         let (vw, vh) = (size.width(), size.height());
-        let bbox = tree.root().abs_bounding_box();
+        // With strokes: some of our own glyphs are stroked lines, not filled outlines.
+        let bbox = tree.root().abs_stroke_bounding_box();
         let min_x = bbox.left().min(0.0);
         let min_y = bbox.top().min(0.0);
         let max_x = bbox.right().max(vw);
@@ -295,15 +273,15 @@ impl Fit {
     }
 }
 
-/// Get (or build + cache) the white sprite texture for `(icon, family, px)`. Cached in
+/// Get (or build + cache) the white sprite texture for `(icon, px)`. Cached in
 /// the egui context's temp data, so it's rasterized once and reused every frame; the
 /// handle is dropped with the context (RAM-only).
-fn texture(ctx: &egui::Context, icon: Icon, family: Family, px: u32) -> egui::TextureHandle {
-    let id = egui::Id::new(("blaze_ui::icon", icon, family, px));
+fn texture(ctx: &egui::Context, icon: Icon, px: u32) -> egui::TextureHandle {
+    let id = egui::Id::new(("blaze_ui::icon", icon, px));
     if let Some(handle) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return handle;
     }
-    let image = rasterize_white(svg(icon, family), px)
+    let image = rasterize_white(svg(icon), px)
         .unwrap_or_else(|| egui::ColorImage::new([px as usize, px as usize], Color32::TRANSPARENT));
     let handle = ctx.load_texture("blaze_ui_icon", image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
@@ -315,7 +293,7 @@ fn texture(ctx: &egui::Context, icon: Icon, family: Family, px: u32) -> egui::Te
 /// placement helpers build on; use it directly for a free-standing icon.
 pub fn image(ui: &mut egui::Ui, icon: Icon, size: f32, tone: Tone, p: &Palette) -> egui::Response {
     let px = (size * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
-    let tex = texture(ui.ctx(), icon, ACTIVE_FAMILY, px);
+    let tex = texture(ui.ctx(), icon, px);
     let src = egui::load::SizedTexture::new(tex.id(), egui::vec2(size, size));
     ui.add(egui::Image::new(src).tint(tone_color(tone, p)))
 }
@@ -361,7 +339,7 @@ fn paint_sprite(ui: &egui::Ui, rect: egui::Rect, icon: Icon, tint: Color32, mirr
         (rect.min.y * ppp).round() / ppp,
     );
     let dst = egui::Rect::from_min_size(min, egui::Vec2::splat(px / ppp));
-    let tex = texture(ui.ctx(), icon, ACTIVE_FAMILY, px as u32);
+    let tex = texture(ui.ctx(), icon, px as u32);
     // U runs 1→0 across the rect for the mirror, 0→1 otherwise.
     let uv = if mirror {
         egui::Rect::from_min_max(egui::pos2(1.0, 0.0), egui::pos2(0.0, 1.0))
@@ -375,13 +353,13 @@ fn paint_sprite(ui: &egui::Ui, rect: egui::Rect, icon: Icon, tint: Color32, mirr
 /// half its height for a glyph that fills its square, less for one Font Awesome draws high
 /// (the folder). Exact, from the glyph's outline rather than its antialiased pixels; worked out
 /// once per icon and size and cached in the context like the sprite.
-pub(crate) fn ink_middle(ctx: &egui::Context, icon: Icon, family: Family, px: u32) -> f32 {
-    let id = egui::Id::new(("blaze_ui::icon_ink", icon, family, px));
+pub(crate) fn ink_middle(ctx: &egui::Context, icon: Icon, px: u32) -> f32 {
+    let id = egui::Id::new(("blaze_ui::icon_ink", icon, px));
     if let Some(middle) = ctx.data(|d| d.get_temp::<f32>(id)) {
         return middle;
     }
-    let middle = Fit::new(svg(icon, family), px)
-        .map_or(px as f32 / 2.0, |fit| (fit.ink.0 + fit.ink.1) / 2.0);
+    let middle =
+        Fit::new(svg(icon), px).map_or(px as f32 / 2.0, |fit| (fit.ink.0 + fit.ink.1) / 2.0);
     ctx.data_mut(|d| d.insert_temp(id, middle));
     middle
 }
@@ -400,7 +378,7 @@ pub fn paint_on_line(
 ) {
     let ppp = ui.ctx().pixels_per_point();
     let px = (size * ppp).round().max(1.0) as u32;
-    let middle = ink_middle(ui.ctx(), icon, ACTIVE_FAMILY, px) / ppp;
+    let middle = ink_middle(ui.ctx(), icon, px) / ppp;
     let rect = egui::Rect::from_min_size(
         egui::pos2(center_x - size / 2.0, line - middle),
         egui::Vec2::splat(size),
@@ -506,20 +484,41 @@ mod tests {
             Icon::FolderTree,
             Icon::Expand,
         ] {
-            for family in [Family::Solid, Family::Regular] {
-                let img = rasterize_white(svg(icon, family), 32).expect("icon should rasterize");
-                assert_eq!(img.size, [32, 32], "sprite is square");
-                // The glyph paints some opaque white pixels (tinted later at draw).
-                let opaque_white = img
-                    .pixels
-                    .iter()
-                    .filter(|p| p.a() == 255)
-                    .all(|p| p.r() == 255 && p.g() == 255 && p.b() == 255);
-                let any_opaque = img.pixels.iter().any(|p| p.a() == 255);
-                assert!(any_opaque, "glyph produced opaque pixels");
-                assert!(opaque_white, "sprite is white (tint happens at draw)");
+            let img = rasterize_white(svg(icon), 32).expect("icon should rasterize");
+            assert_eq!(img.size, [32, 32], "sprite is square");
+            // The glyph paints some opaque white pixels (tinted later at draw).
+            let opaque_white = img
+                .pixels
+                .iter()
+                .filter(|p| p.a() == 255)
+                .all(|p| p.r() == 255 && p.g() == 255 && p.b() == 255);
+            let any_opaque = img.pixels.iter().any(|p| p.a() == 255);
+            assert!(any_opaque, "glyph produced opaque pixels");
+            assert!(opaque_white, "sprite is white (tint happens at draw)");
+        }
+    }
+
+    /// The repo is public and the SVG text ships in the binary, so every icon must be
+    /// redistributable: Font Awesome Free, or drawn here.
+    #[test]
+    fn vendored_icons_are_redistributable() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/icons");
+        let mut dirs = vec![std::path::PathBuf::from(dir)];
+        let mut seen = 0;
+        while let Some(d) = dirs.pop() {
+            for entry in std::fs::read_dir(d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "svg") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let ok = text.contains("Font Awesome Free") || text.contains("Drawn for Blaze");
+                    assert!(ok && !text.contains("Font Awesome Pro"), "{path:?}");
+                    seen += 1;
+                }
             }
         }
+        assert!(seen > 0);
     }
 
     #[test]
@@ -529,7 +528,7 @@ mod tests {
         // present, the overflow rendered and nothing was cropped. (A viewBox-only fit, or
         // resvg clipping to the viewBox, would leave the top rows empty.)
         let px = 64usize;
-        let img = rasterize_white(svg(Icon::Lock, Family::Solid), px as u32).unwrap();
+        let img = rasterize_white(svg(Icon::Lock), px as u32).unwrap();
         let row_has_ink = |y: usize| (0..px).any(|x| img.pixels[y * px + x].a() > 0);
         assert!(
             row_has_ink(0) || row_has_ink(1),

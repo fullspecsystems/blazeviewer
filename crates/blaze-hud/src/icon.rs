@@ -2,7 +2,7 @@
 //! RGBA8 bitmaps for the HUD/toast overlays, reusing the workspace's
 //! `resvg`/`usvg`/`tiny_skia` stack (the same one `blaze-decode`'s SVG backend uses).
 //!
-//! A solid icon is a single `<path fill="currentColor">`. We tint `currentColor` to
+//! A solid icon is a `currentColor` shape. We tint `currentColor` to
 //! one color (white, to match the overlay text); the outline pass in `hud.rs` gives
 //! legibility over photos. (We started with duotone but switched to solid — boring
 //! but reliable + crisp at toast size; see CLAUDE.md.) Rasterization happens only
@@ -12,8 +12,9 @@
 use resvg::{tiny_skia, usvg};
 
 /// The vendored icon sources (`include_str!` so they ship in the binary — no runtime
-/// file dependency, no privacy trace). Font Awesome Pro is licensed to the owner;
-/// the repo is private (see the discussion in CLAUDE.md / session notes).
+/// file dependency, no privacy trace). The repo is public and the SVG text ships in the
+/// binary, so these are Font Awesome **Free** or drawn for Blaze, never Font Awesome Pro
+/// (a test checks).
 pub mod assets {
     /// Clipboard — the Copy (`Ctrl+C`) toast.
     pub const CLIPBOARD: &str = include_str!("../icons/clipboard.svg");
@@ -38,8 +39,7 @@ pub mod assets {
     /// Play triangle — the "Press P to play" hint shown on an animated still (#37).
     pub const PLAY: &str = include_str!("../icons/play.svg");
     /// Live Photo mark (inner circle ringed by dots) — the play hint on a Live Photo
-    /// still (#38). Derived from the SF Symbols `livephoto` glyph as a placeholder; to be
-    /// replaced with an own-brand variant (owner).
+    /// still (#38). Drawn for Blaze.
     pub const LIVE_PHOTO: &str = include_str!("../icons/livephoto.svg");
     /// Speaker with sound waves — the "Live Photo audio on" toast (unmute). Mirrors the Mac
     /// keyboard's volume key (#38).
@@ -126,20 +126,38 @@ mod tests {
         assert!(partial > 0, "anti-aliased edges should be semi-transparent");
     }
 
-    /// The vendored SF-derived Live Photo glyph (a many-subpath fill) parses and
-    /// rasterizes to a white, near-square mark — guards against a malformed extraction.
+    /// The Live Photo mark (a stroked ring and dots) rasterizes to a white, square mark.
     #[test]
     fn live_photo_rasterizes_to_white() {
         let (rgba, w, h) = rasterize(assets::LIVE_PHOTO, 40, [255, 255, 255])
             .expect("livephoto icon should rasterize");
         assert_eq!(h, 40);
-        // viewBox is ~1750×1748 → essentially square.
         assert!((w as i32 - 40).abs() <= 2, "near-square width, got {w}");
         let opaque = rgba.chunks_exact(4).filter(|p| p[3] == 255).count();
         assert!(opaque > 0, "the ring + dots should produce opaque pixels");
         for p in rgba.chunks_exact(4).filter(|p| p[3] > 0) {
             assert_eq!([p[0], p[1], p[2]], [255, 255, 255], "currentColor → white");
         }
+    }
+
+    /// The repo is public and the SVG text ships in the binary, so every icon must be
+    /// redistributable: Font Awesome Free, or drawn here.
+    #[test]
+    fn vendored_icons_are_redistributable_and_rasterize() {
+        let mut seen = 0;
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/icons")).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let ok = text.contains("Font Awesome Free") || text.contains("Drawn for Blaze");
+            assert!(ok && !text.contains("Font Awesome Pro"), "{path:?}");
+            let (rgba, ..) = rasterize(&text, 32, [255, 255, 255]).expect("rasterizes");
+            assert!(
+                rgba.chunks_exact(4).any(|p| p[3] == 255),
+                "{path:?} is blank"
+            );
+            seen += 1;
+        }
+        assert!(seen > 0);
     }
 
     #[test]

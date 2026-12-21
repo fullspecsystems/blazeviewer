@@ -136,6 +136,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Changed
 
+- On Windows and Linux, a few icons have a slightly different look,
+  including Undo, Recycle Bin, Quick Sort and Muted.
 - **Settings → Video** brings playback and subtitle settings together.
   It replaces the Subtitles tab. Your subtitle style and preferences stay the same.
 - On Windows, a video that needs a Microsoft codec extension, such as AV1 or VP9, now says

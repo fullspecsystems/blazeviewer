@@ -355,11 +355,12 @@ Windows AVIF/HEIC still decode uses the user-installed Microsoft Store AV1/HEVC/
 via WIC; macOS uses Image I/O and VideoToolbox. These are components of the user's operating
 system — nothing is redistributed by Blaze Viewer, so nothing is licensed here.
 
-## Font Awesome Pro icons
+## Font Awesome Free icons
 
-UI icons are rasterized at build time from Font Awesome Pro SVGs under the owner's FA Pro
-license (see CLAUDE.md). The SVG sources are not redistributed; rendered icons in the shipped
-binary are permitted app usage under that license.
+Most UI icons in `crates/blaze-hud/icons` and `crates/blaze-ui/icons` are from
+[Font Awesome Free](https://fontawesome.com) 7.3.1, Copyright 2026 Fonticons, Inc., used under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each file names its source, and
+files that Blaze Viewer modified say so. The remaining icons there were drawn for Blaze Viewer.
 
 ## Rust crate dependencies
 

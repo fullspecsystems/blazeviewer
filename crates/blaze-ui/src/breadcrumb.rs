@@ -659,7 +659,7 @@ mod tests {
                     .zip(drawn)
                     .map(|(r, glyph)| {
                         let px = (r.height() * ppp).round() as u32;
-                        r.top() + icon::ink_middle(&ctx, glyph, icon::ACTIVE_FAMILY, px) / ppp
+                        r.top() + icon::ink_middle(&ctx, glyph, px) / ppp
                     })
                     .collect();
                 // Where each initial capital's outline starts and ends: its quad as drawn, less
