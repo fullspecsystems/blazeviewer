@@ -2117,13 +2117,13 @@
         "id": 220,
         "title": "Windows: Undo Delete fails when Explorer hides file extensions",
         "description": "With HideFileExt=1, the Windows default, Del recycles the file but Blaze shows the permanent-delete icon and Ctrl+Z restores nothing.",
-        "status": "review",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [],
-        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact. || 2026-12-21: fixed by Armin in dcfd1dc5. pick_binned needs the original folder, the listed name with or without its extension, the real extension on the bin's own $R file, and a deletion no older than this one. A tie offers no Undo. The handle takes the real file name before a restore. Checked on the ARM64 VM with extensions hidden: core 1453, the real-bin round trip, and Del then Ctrl+Z in the app with matching names and hashes. Rowan reviewed it: Mac core 1446 and the Linux gate pass. Dowd: Undo worked on x64 with extensions shown before the fix. Still owed: Ember's read as Windows expert, and the ignored round-trip test on x64 with extensions shown.",
+        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact. || 2026-12-21: fixed by Armin in dcfd1dc5. pick_binned needs the original folder, the listed name with or without its extension, the real extension on the bin's own $R file, and a deletion no older than this one. A tie offers no Undo. The handle takes the real file name before a restore. Checked on the ARM64 VM with extensions hidden: core 1453, the real-bin round trip, and Del then Ctrl+Z in the app with matching names and hashes. Rowan reviewed it: Mac core 1446 and the Linux gate pass. Dowd: Undo worked on x64 with extensions shown before the fix. Ember reviewed it and the round trip passes on x64 with extensions shown. Remaining gap, also in 0.8.0: trash resolves the parent folder before binning, so a folder opened through a junction, symlink, subst drive or 8.3 name finds no match and offers no Undo. From the library source Linux has it too. Armin will match the resolved folder as well as the opened one on both.",
         "testStrategy": "Pure matching tests, including two binned files with the same stem and different extensions. The ignored recycle_then_restore test on Windows with extensions hidden and shown. In the app: Del, then Ctrl+Z, and check the icon, the name and the contents.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T00:05:00.000Z"
+        "updatedAt": "2026-12-22T00:40:00.000Z"
       },
       {
         "id": 221,
@@ -2160,12 +2160,48 @@
         "testStrategy": "Launch the binary directly with and without a path and count windows. Compare with `open -n` and 0.8.0 before clearing any state.",
         "subtasks": [],
         "updatedAt": "2026-12-22T00:05:00.000Z"
+      },
+      {
+        "id": 224,
+        "title": "Windows: one unexplained freeze just after launch and resize",
+        "description": "A Blaze window stopped redrawing and ignored keys for 20 s after a script resized it about 1 s after launch.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Armin, 2026-12-21, ARM64 VM, release build of dcfd1dc5, Live Photo session route. Seen once. No panic, no Windows hang record, no dump. About 80 later launches were fine (20 single, 60 three at a time). It is not known whether the route matters or whether x64 can do it. Armin is looping launch and resize with a dump ready, then Ember runs the same loop on x64. Suspects, unproven: surface.configure or get_current_texture waiting on the graphics driver.",
+        "testStrategy": "100 launch-and-resize runs per route on the ARM64 VM and on x64, each answering within 3 s.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:40:00.000Z"
+      },
+      {
+        "id": 225,
+        "title": "Blaze exits without a message when graphics memory runs out",
+        "description": "wgpu panics with Out of Memory and the app disappears.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Armin, ARM64 VM: four windows at once failed in 25 of 56 launches, three at once in 3 of 60, one window never. The VM has little graphics memory, so this is about failing with an explanation, not about the limit.",
+        "testStrategy": "Open several windows in the VM and check that a failed one says why.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:40:00.000Z"
+      },
+      {
+        "id": 226,
+        "title": "No feedback while the first frame step on a 4K HEVC Live Photo loads",
+        "description": "The first step took 5 to 6 s on both routes with nothing on screen to say it was working.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Armin, ARM64 VM, a 4 s 4K60 HEVC clip decoded in software. Real iPhone clips are smaller. Existing behaviour, not a regression.",
+        "testStrategy": "Step from the still on a slow clip and check there is some sign of work.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:40:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T00:05:00.000Z",
-      "taskCount": 78,
+      "lastModified": "2026-12-22T00:40:00.000Z",
+      "taskCount": 81,
       "completedCount": 3,
       "tags": [
         "master"
