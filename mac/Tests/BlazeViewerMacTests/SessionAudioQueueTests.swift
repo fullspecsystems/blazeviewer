@@ -3,6 +3,22 @@ import XCTest
 @testable import BlazeViewerMac
 
 final class SessionAudioQueueTests: XCTestCase {
+    @MainActor
+    func testOpeningDoesNotDelayTheFirstAudioClockReport() async throws {
+        // No stashed input for this ID. The async open will fail without touching
+        // a device, which must release preroll as promptly as a successful open.
+        let player = SessionAudioPlayer(sessionId: .max, muted: true)
+        defer { player.stop() }
+        XCTAssertNil(player.pollClock(at: 10))
+        for _ in 0..<200 {
+            if player.sample().state != 0 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(player.pollClock(at: 10.01)?.state, 5)
+        XCTAssertNil(player.pollClock(at: 10.20))
+        XCTAssertEqual(player.pollClock(at: 10.27)?.state, 5)
+    }
+
     func testFlushedReadsAndBuffersCannotReleaseANewGenerationsSlots() throws {
         var queue = SessionAudioQueue()
         for _ in 0..<100 {
@@ -63,15 +79,19 @@ final class SessionAudioDeviceTests: XCTestCase {
     @MainActor
     func testEmptyNodeDoesNotAdvanceMediaThroughSilence() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PB_AUDIO_DEVICE_TEST"] == "1")
-        let engine = AVAudioEngine()
-        let node = AVAudioPlayerNode()
-        let rate = 48_000.0
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
-        try engine.start()
+        // Exercise the same off-thread startup and main-actor handoff as playback.
+        let prepared = await Task.detached {
+            SessionAudioGraph(rate: 48_000, channels: 2)
+        }.value
+        let graph = try XCTUnwrap(prepared)
+        let engine = graph.engine
+        let node = graph.node
+        let format = graph.format
+        let rate = format.sampleRate
         defer { node.stop(); engine.stop() }
-        node.volume = 0
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertFalse(node.isPlaying)
+        XCTAssertEqual(node.volume, 0)
         var timeline = SessionAudioTimeline(anchor: 0)
         func rendered() throws -> Int64 {
             let time = try XCTUnwrap(node.lastRenderTime)

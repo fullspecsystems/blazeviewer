@@ -26,25 +26,21 @@ final class OwnedAudioDecoder: @unchecked Sendable {
     /// (and in `deinit`, when no other reference — hence no queue work — remains).
     private var ptr: UInt = 0
 
-    /// Open the decoder for `sessionId` over the container `StartVideoAudio`
-    /// stashed Rust-side, off the main actor. `then` runs back on the main actor
-    /// with `(ok, rate, channels, stream)`; rate/channels are `0` and `stream` is
-    /// `-1` on failure. `stream` is the container stream index the decoder's
-    /// policy actually opened — it seeds the picker's tick (task #99), reported
-    /// never guessed.
-    func open(sessionId: UInt64, then: @escaping @Sendable (Bool, UInt32, UInt32, Int) -> Void) {
+    /// Build the output graph on the same feeder as the decoder. Even with
+    /// warm input, attaching the mixer and starting the device can take 30–40 ms.
+    /// Hand both the running graph and the actual stream index to the main actor.
+    func open(sessionId: UInt64, then: @escaping @MainActor @Sendable (SessionAudioGraph?, Int) -> Void) {
         queue.async { [weak self] in
-            guard let self else {
-                DispatchQueue.main.async { then(false, 0, 0, -1) }
-                return
-            }
+            guard let self else { return }
             let p = open_stashed_session_audio(sessionId)
             self.ptr = p
-            let ok = p != 0
-            let rate = ok ? session_audio_rate(p) : 0
-            let channels = ok ? session_audio_channels(p) : 0
-            let stream = ok ? Int(session_audio_stream_index(p)) : -1
-            DispatchQueue.main.async { then(ok, rate, channels, stream) }
+            guard p != 0 else {
+                DispatchQueue.main.async { then(nil, -1) }
+                return
+            }
+            let stream = Int(session_audio_stream_index(p))
+            let graph = SessionAudioGraph(rate: session_audio_rate(p), channels: session_audio_channels(p))
+            DispatchQueue.main.async { then(graph, stream) }
         }
     }
 
@@ -119,6 +115,34 @@ final class OwnedAudioDecoder: @unchecked Sendable {
     }
 }
 
+/// Single ownership transfer. The feeder constructs and starts a silent graph,
+/// then relinquishes it to the main actor. No buffers are scheduled or observers
+/// registered until the receiving player accepts it. A cancelled open can simply
+/// drop the graph. AVFoundation stops the engine on deallocation.
+final class SessionAudioGraph: @unchecked Sendable {
+    let engine = AVAudioEngine()
+    let node = AVAudioPlayerNode()
+    let format: AVAudioFormat
+
+    init?(rate: UInt32, channels: UInt32) {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        guard rate > 0, channels > 0, channels <= 2,
+            let format = AVAudioFormat(
+                standardFormatWithSampleRate: Double(rate),
+                channels: AVAudioChannelCount(channels))
+        else { return nil }
+        self.format = format
+        // A device in flux or format refusal can raise an Objective-C exception.
+        let error = BlazeCatchException { [engine, node] in
+            node.volume = 0
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: format)
+            try? engine.start()
+        }
+        guard error == nil, engine.isRunning else { return nil }
+    }
+}
+
 /// The **session-video audio sink** (task #84 plan §7): plays the audio track of a
 /// session-backed (FFmpeg) video — the containers `AVPlayer` can't open, so there
 /// is no system player to lean on. The Rust side owns demux/decode behind an
@@ -150,8 +174,7 @@ final class SessionAudioPlayer {
     /// core-side, so this only needs to ride along.
     let sessionId: UInt64
 
-    private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
+    private var graph: SessionAudioGraph?
     private let decoder = OwnedAudioDecoder()
 
     /// Built once open lands (the source rate/channels aren't known until then).
@@ -170,7 +193,7 @@ final class SessionAudioPlayer {
     private var paused = true
     private var failed = false
     /// The decoder opened and the engine is running — until then the clock is Opening.
-    private var opened = false
+    private var opened: Bool { graph != nil }
     private var muted: Bool
     private var gain: Float
     /// Bumped on every seek; a read/seek completion from an older generation is
@@ -211,52 +234,30 @@ final class SessionAudioPlayer {
         self.gain = gain
         self.sessionId = sessionId
         self.muted = muted
-        decoder.open(sessionId: sessionId) { [weak self] ok, rate, channels, stream in
-            // Delivered on the main thread by OwnedAudioDecoder — assert isolation.
-            MainActor.assumeIsolated {
-                self?.finishOpen(ok: ok, rate: rate, channels: channels, stream: stream)
-            }
+        decoder.open(sessionId: sessionId) { [weak self] graph, stream in
+            self?.finishOpen(graph: graph, stream: stream)
         }
     }
 
-    /// Stand the engine up once the decoder has opened (main actor). Builds the
-    /// standard stereo/mono format from the source rate, assembles + starts the
-    /// graph (shielded), then applies any deferred seek / play state.
-    private func finishOpen(ok: Bool, rate: UInt32, channels: UInt32, stream: Int) {
-        guard !failed else { return }  // stopped during open
-        // Standard = deinterleaved Float32 — the ONE format family the engine graph
-        // accepts everywhere. The Rust cap guarantees channels ≤ 2.
-        guard ok, rate > 0, channels > 0, channels <= 2,
-            let format = AVAudioFormat(
-                standardFormatWithSampleRate: Double(rate),
-                channels: AVAudioChannelCount(channels))
-        else {
+    /// Install the running graph on the main actor. A stop, mute, volume change
+    /// or seek during preparation must win over the original play request.
+    private func finishOpen(graph: SessionAudioGraph?, stream: Int) {
+        guard !failed else { return }
+        guard let graph, graph.engine.isRunning else {
             failed = true
             return
         }
-        self.format = format
-        self.rate = Double(rate)
-        self.channels = channels
-        node.volume = muted ? 0 : gain
-        // Graph assembly + start, shielded: AVFAudio reports failure by NSException
-        // (device in flux, aggregate-device weirdness, format refusal).
-        let graphError = BlazeCatchException { [engine, node, format] in
-            engine.attach(node)
-            engine.connect(node, to: engine.mainMixerNode, format: format)
-            try? engine.start()
-        }
-        if graphError != nil || !engine.isRunning {
-            blazeTrace("session audio \(sessionId): graph failed")
-            failed = true
-            return
-        }
-        opened = true
+        self.graph = graph
+        format = graph.format
+        rate = graph.format.sampleRate
+        channels = graph.format.channelCount
+        graph.node.volume = muted ? 0 : gain
         activeAudioStream = stream >= 0 ? stream : nil // seed the picker's tick (#99)
         // Reprime when the engine stops out from under us (plan 1G): AVFoundation
         // stops the engine on an output-device / format change, and audio hardware
         // re-inits across sleep/wake. Both restart + re-anchor via `repriming`.
         configObs = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            forName: .AVAudioEngineConfigurationChange, object: graph.engine, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reprimeAudio(reason: "device/format change") }
         }
@@ -280,7 +281,7 @@ final class SessionAudioPlayer {
     /// position (a seek to "here" re-anchors the clock and refills, so audio doesn't
     /// jump forward by the flushed lookahead). No-op if already running and idle.
     private func reprimeAudio(reason: String) {
-        guard opened, !failed else { return }
+        guard let engine = graph?.engine, !failed else { return }
         if !engine.isRunning {
             let err = BlazeCatchException { [engine] in try? engine.start() }
             if err != nil || !engine.isRunning {
@@ -334,7 +335,7 @@ final class SessionAudioPlayer {
         rebuffering = false  // a chunk landed — the stall (if any) is over
         let ch = Int(channels)
         let frames = samples.count / max(ch, 1)
-        guard ch > 0, frames > 0, let format,
+        guard ch > 0, frames > 0, let format, let node = graph?.node,
             let buf = AVAudioPCMBuffer(
                 pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
             let dst = buf.floatChannelData
@@ -386,7 +387,7 @@ final class SessionAudioPlayer {
 
     private func startNode() {
         // play() on an empty node starts counting silence before the decoder returns.
-        guard !timeline.needsBuffer, !switching, !node.isPlaying else { return }
+        guard !timeline.needsBuffer, !switching, let node = graph?.node, !node.isPlaying else { return }
         if BlazeCatchException({ [node] in node.play() }) != nil { failed = true }
     }
 
@@ -394,20 +395,19 @@ final class SessionAudioPlayer {
     /// with `playerTime`).
     func pause() {
         paused = true
-        guard opened else { return }
-        node.pause()
+        graph?.node.pause()
     }
 
     func setGain(_ gain: Float) {
         self.gain = gain
-        node.volume = muted ? 0 : gain
+        graph?.node.volume = muted ? 0 : gain
     }
 
     /// Mute in place: volume only, so rendering (and the clock) keeps running and
     /// A/V sync is mute-independent — the same posture as the Windows player.
     func setMuted(_ muted: Bool) {
         self.muted = muted
-        node.volume = muted ? 0 : gain
+        graph?.node.volume = muted ? 0 : gain
     }
 
     /// Seek: stop the node (flushes scheduled buffers AND resets its sample time to
@@ -427,7 +427,7 @@ final class SessionAudioPlayer {
     private func applySeek(_ target: Double) {
         lookahead.flush()
         timeline = SessionAudioTimeline(anchor: target)
-        node.stop()
+        graph?.node.stop()
         sourceDrained = false
         rebuffering = false
         let gen = seekGen
@@ -477,7 +477,7 @@ final class SessionAudioPlayer {
         switchPlayhead = playhead
         lookahead.flush() // superseded reads/seeks die before touching the graph
         let gen = seekGen
-        node.stop() // flush the old track's lookahead — it must not play over the switch
+        graph?.node.stop() // flush the old track's lookahead — it must not play over the switch
         timeline = SessionAudioTimeline(anchor: playhead)
         sourceDrained = false
         rebuffering = false
@@ -582,7 +582,8 @@ final class SessionAudioPlayer {
                 standardFormatWithSampleRate: Double(rate),
                 channels: AVAudioChannelCount(channels))
         else { return false }
-        let err = BlazeCatchException { [engine, node] in
+        guard let graph else { return false }
+        let err = BlazeCatchException { [engine = graph.engine, node = graph.node] in
             engine.disconnectNodeOutput(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
         }
@@ -594,9 +595,21 @@ final class SessionAudioPlayer {
     }
 
     private func renderedFrames() -> Int64? {
-        guard let time = node.lastRenderTime, let player = node.playerTime(forNodeTime: time),
+        guard let node = graph?.node, let time = node.lastRenderTime, let player = node.playerTime(forNodeTime: time),
               player.isSampleTimeValid else { return nil }
         return player.sampleTime
+    }
+
+    private var nextClockReport: TimeInterval = 0
+
+    /// Preroll needs the result of the asynchronous open on the first available
+    /// tick. Reporting Opening would consume the first 250 ms slot with no
+    /// usable clock. Once ready, keep the normal four updates per second.
+    func pollClock(at now: TimeInterval) -> (state: UInt8, positionSecs: Double, latencySecs: Double?)? {
+        guard opened || failed, now >= nextClockReport else { return nil }
+        nextClockReport = now + 0.25
+        topUp()
+        return sample()
     }
 
     /// One clock sample: (state, played position, measured output latency in seconds). The position is the
@@ -605,7 +618,7 @@ final class SessionAudioPlayer {
     /// States: 0 Opening, 1 Playing, 2 Paused, 3 Buffering, 4 Ended, 5 Failed.
     func sample() -> (state: UInt8, positionSecs: Double, latencySecs: Double?) {
         if failed { return (5, timeline.anchor, nil) }  // Failed
-        if !opened { return (0, 0, nil) }  // Opening — the async open is still in flight
+        guard let engine = graph?.engine else { return (0, 0, nil) }  // Opening — the async open is still in flight
         // A track switch in flight: Buffering at the captured playhead (the node is
         // stopped, so the live player time would read 0). The core applies no clock
         // corrections on a Buffering sample — video plays on, audio rejoins at the
@@ -633,8 +646,9 @@ final class SessionAudioPlayer {
     func stop() {
         failed = true  // gates any straggler completion / decoder / reprime callback
         removeReprimeObservers()
-        node.stop()
-        engine.stop()
+        graph?.node.stop()
+        graph?.engine.stop()
+        graph = nil
     }
 
     private func removeReprimeObservers() {

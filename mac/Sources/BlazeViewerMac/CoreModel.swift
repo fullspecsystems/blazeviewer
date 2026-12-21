@@ -2444,10 +2444,7 @@ final class CoreModel {
         // Session-video audio clock (task #84 §7): ~4 Hz played-position samples to
         // the core — the session's master clock while audio plays — plus a
         // scheduling top-up safety net (completion callbacks are the primary driver).
-        if let sa = sessionAudio, Date().timeIntervalSince(sessionAudioSampledAt) >= 0.25 {
-            sessionAudioSampledAt = Date()
-            sa.topUp()
-            let sample = sa.sample()
+        if let sa = sessionAudio, let sample = sa.pollClock(at: CACurrentMediaTime()) {
             core.video_audio_clock(sa.sessionId, sample.state, sample.positionSecs, sample.latencySecs ?? -1)
         }
         // The core keeps the entire info line visible through playback-bar
@@ -2889,7 +2886,6 @@ final class CoreModel {
     /// `StartVideoAudio`/`StopVideoAudio`/… effects; its clock samples flow back ~4×/s
     /// from `pump()`.
     @ObservationIgnored private var sessionAudio: SessionAudioPlayer?
-    @ObservationIgnored private var sessionAudioSampledAt = Date.distantPast
 
     // MARK: - Effects out
 
@@ -2989,7 +2985,6 @@ final class CoreModel {
         case .StartVideoAudio(let sessionId, let muted):
             sessionAudio?.stop()
             sessionAudio = SessionAudioPlayer(sessionId: sessionId, muted: muted, gain: movieGain)
-            sessionAudioSampledAt = Date.distantPast // sample immediately (readiness)
         case .StopVideoAudio:
             sessionAudio?.stop()
             sessionAudio = nil

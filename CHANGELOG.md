@@ -145,6 +145,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- On Mac, starting a video with sound could briefly freeze the window
+  and add up to a quarter of a second to the wait for the first frame.
 - During a slideshow, a Live Photo you play with **P** now finishes and
   returns to its photo before the slideshow moves on.
 - Resizing the window while a Live Photo's motion was still loading could
