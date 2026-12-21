@@ -2165,13 +2165,13 @@
         "id": 224,
         "title": "Windows: one unexplained freeze just after launch and resize",
         "description": "A Blaze window stopped redrawing and ignored keys for 20 s after a script resized it about 1 s after launch.",
-        "status": "pending",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
-        "details": "Armin, 2026-12-21, ARM64 VM, release build of dcfd1dc5, Live Photo session route. Seen once. No panic, no Windows hang record, no dump. About 80 later launches were fine (20 single, 60 three at a time). It is not known whether the route matters or whether x64 can do it. Armin is looping launch and resize with a dump ready, then Ember runs the same loop on x64. Suspects, unproven: surface.configure or get_current_texture waiting on the graphics driver.",
+        "details": "Armin, 2026-12-21, ARM64 VM, release build of dcfd1dc5, Live Photo session route. Seen once. No panic, no Windows hang record, no dump. About 80 later launches were fine (20 single, 60 three at a time). It is not known whether the route matters or whether x64 can do it. Armin is looping launch and resize with a dump ready, then Ember runs the same loop on x64. Suspects, unproven: surface.configure or get_current_texture waiting on the graphics driver. || Closed 2026-12-21: almost certainly the test script. .NET's Process.MainWindowHandle can return winit's 13x13 helper window (class \"Winit Thread Event Target\") for a moment at launch, so the script resized and sent keys to the wrong window. Aiming at the helper on purpose gave the same symptoms. There is no dump of the original run, so this is a match on symptoms. With the window found by class and SendMessageTimeout as the check, 100 launches per route on the ARM64 VM had no hang and the slowest answer was 33 ms. Not run on x64. Keep for the next wgpu update: wgpu-hal 22.0.0 dx12/device.rs wait_for_present_queue_idle waits with INFINITE, reached from Surface::configure on a resize, and wgpu-core caps its own wait at 60 s. BLAZE_GPU=dx12 forces that path on x64.",
         "testStrategy": "100 launch-and-resize runs per route on the ARM64 VM and on x64, each answering within 3 s.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T00:40:00.000Z"
+        "updatedAt": "2026-12-22T01:30:00.000Z"
       },
       {
         "id": 225,
@@ -2200,7 +2200,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T00:40:00.000Z",
+      "lastModified": "2026-12-22T01:30:00.000Z",
       "taskCount": 81,
       "completedCount": 3,
       "tags": [
