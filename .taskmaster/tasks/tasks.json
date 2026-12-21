@@ -1271,12 +1271,59 @@
       },
       {
         "id": 173,
-        "title": "Show a file's source in Blaze for text-based formats (.scad first)",
-        "description": "Owner idea, 2026-12-10, after seeing .scad source highlighted in Quick Look (task #172): \"The comments in the file are hella useful. I half want to see those in Blaze Viewer proper ... perhaps it goes with the details view for some types of files and shows source for supported files.\" To explore later, not committed to. Starting points: the Quick Look spike's OpenSCAD tokenizer (spikes/quicklook/Sources/QLSpikePreview/ScadHTML.swift, Swift; edge cases listed in quicklook-plan.md §4.4). Per the cross-platform rule the tokenizer belongs in the shared core (blaze-app-core or blaze-decode, test-first) with each shell drawing the spans natively (AppKit text on the Mac, egui on winit). Open questions: which formats beyond .scad (SVG? DXF is text but huge), where it lives (the details/info panel vs a toggle on the item), and RAM-only like every other panel cache.",
+        "title": "View text files in Blaze: read-only, highlighted, fast at any size (.scad first)",
+        "description": "Owner idea, 2026-12-10, after seeing .scad source highlighted in Quick Look (task #172): \"The comments in the file are hella useful. I half want to see those in Blaze Viewer proper ... perhaps it goes with the details view for some types of files and shows source for supported files.\" To explore later, not committed to. Starting points: the Quick Look spike's OpenSCAD tokenizer (spikes/quicklook/Sources/QLSpikePreview/ScadHTML.swift, Swift; edge cases listed in quicklook-plan.md §4.4). Per the cross-platform rule the tokenizer belongs in the shared core (blaze-app-core or blaze-decode, test-first) with each shell drawing the spans natively (AppKit text on the Mac, egui on winit). Open questions: which formats beyond .scad (SVG? DXF is text but huge), where it lives (the details/info panel vs a toggle on the item), and RAM-only like every other panel cache. Widened 2026-12-19 (owner): view text formats generally, not only .scad. A big job that needs a lot of testing, so not for the current release. The case for it: Blaze's edge is arrowing through a folder of mixed files without stalling, and text is the one common kind that still sends you to another app.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
-        "subtasks": []
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Text sniffing and encoding detection in the shared core, with the corpus",
+            "description": "",
+            "status": "pending",
+            "dependencies": []
+          },
+          {
+            "id": 2,
+            "title": "Virtualized read-only text view on Mac and winit: visible lines only, select and copy",
+            "description": "",
+            "status": "pending",
+            "dependencies": [
+              1
+            ]
+          },
+          {
+            "id": 3,
+            "title": "Choose the highlighter (syntect vs tree-sitter) and wire one light and one dark theme",
+            "description": "",
+            "status": "pending",
+            "dependencies": [
+              2
+            ]
+          },
+          {
+            "id": 4,
+            "title": "Big-file limits: size cap for highlighting, long-line cap, open-time and memory budget",
+            "description": "",
+            "status": "pending",
+            "dependencies": [
+              2
+            ]
+          },
+          {
+            "id": 5,
+            "title": "OpenSCAD: grammar or ported tokenizer, and where .scad source shows beside its render",
+            "description": "",
+            "status": "pending",
+            "dependencies": [
+              3
+            ]
+          }
+        ],
+        "details": "Scope rules: (1) A viewer, not an editor. Select and copy at most. No cursor, no saving. (2) No theme system. One light and one dark highlighting theme that follow the system appearance; add a setting only if someone asks. (3) Big files are the real engineering: a 2 GB log must open as fast as a 2 KB config. Memory-map or read in chunks, lay out only the visible lines, highlight lazily as you scroll, and turn highlighting off above a size cap. Very long lines (minified JS, one-line JSON) need their own cap. (4) Detect text by sniffing, not by extension: valid UTF-8 (or a BOM'd UTF-16) and no NUL bytes in the first few KB, so Makefile, .env.example and extensionless files work. Decide how to show other encodings (Latin-1 fallback?) and what happens to binary files that pass the sniff. (5) Markdown shows as highlighted source first. Rendered Markdown is a separate later task. Highlighter candidates: syntect (pure Rust, reads Sublime grammars, ships themes; check the regex backend builds the same on Mac, Windows and Linux, and its binary size) versus tree-sitter (per-language grammars, more work). OpenSCAD is not in syntect's default set: use a Sublime OpenSCAD grammar or port the Quick Look spike's tokenizer. Per the cross-platform rule, sniffing, decoding and tokenizing live in the shared core, test-first; each shell draws the spans natively (AppKit text on the Mac, egui on winit). RAM-only like every other panel cache. Open questions: does .scad source belong in the details panel beside its render or as a toggle on the item; how SVG and DXF (text, but rendered as pictures) offer their source; line numbers and word wrap defaults.",
+        "testStrategy": "A corpus: empty file, one-line file, CRLF and mixed line endings, UTF-8 with and without BOM, UTF-16, Latin-1, a 2 GB log, a 10 MB single-line JSON, a binary that looks like text, and one sample per highlighted language. Check open time and memory on the big files on each platform, that arrowing past a huge file never stalls the next item, that selection and copy give the exact bytes, and that highlighting matches between light and dark.",
+        "updatedAt": "2026-12-20T05:50:00.000Z"
       },
       {
         "id": 176,
@@ -1793,6 +1840,87 @@
         "updatedAt": "2026-12-20T19:00:44.943Z"
       },
       {
+        "id": 203,
+        "title": "Explore CD+G karaoke graphics support",
+        "description": "Find out what it would take to play karaoke CD+G rips: lyrics graphics shown in time with the matching audio file.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "An exploration only, low priority (owner, 2026-12-19). CD+G is the karaoke format: lyrics drawn as low-resolution graphics stored in an audio CD's subcode. Rips are usually a .cdg file beside an audio file with the same name (often called MP3+G), commonly zipped together as a pair. A .cdg file is a raw run of 24-byte packets at 300 packets per second, so a packet's position is its time. There are no timestamps. The picture is 300×216 including a border (288×192 inside it), 16 colours from a 12-bit palette, drawn in 6×12 tiles. It is stateful with no keyframes: packets clear the screen, set the border, load the palette, draw or XOR tiles (the XOR sweep highlights the sung words) and scroll. Questions to answer: (1) How a .cdg and its audio become one playable item, both loose and inside archives, and what a .cdg with no audio does. (2) Which decoder. Check whether each package's FFmpeg includes the cdg demuxer and cdgraphics decoder, and compare with a small pure-Rust decoder that behaves the same on Windows, Mac and Linux. (3) Seeking, which has to rebuild the screen by replaying packets from the start or from the last clear. (4) Scaling such a small picture: nearest or integer scaling, aspect and the border. (5) Damaged rips. A bad packet's damage stays on screen until the next clear, which is why scratched discs showed scrambled graphics. Each packet carries parity bytes. Find out whether rips keep them and whether correcting on load is worthwhile. Verify these format facts against a primary description before building. The commonly cited one is Jim Bumgardner's 'CD+G Revealed' (1995).",
+        "testStrategy": "Generate a small synthetic .cdg (clear, palette, tiles, an XOR highlight and a scroll) with a known expected picture at given packet counts. Check pairing by name both loose and inside a ZIP, that seeking backward and forward gives the same picture as straight playback, that graphics stay in step with the audio position after pause and seek, and what a deliberately corrupted packet does. Use owner-supplied files for manual checks only.",
+        "subtasks": [],
+        "updatedAt": "2026-12-19T21:46:38.605Z"
+      },
+      {
+        "id": 204,
+        "title": "Offer picture subtitles as real text (subtitle OCR)",
+        "description": "Let viewers read Blu-ray picture subtitles as text: sharp at any size, restylable and copyable. Keep the disc's own picture as the fallback whenever the reading is doubtful.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          199
+        ],
+        "details": "Easy to prototype and hard to perfect, so build it in stages and measure each one (owner, 2026-12-19). The rule that makes it survivable: the subtitle picture stays the source of truth. Read each cue on its own and show text only when the engine is confident. Otherwise show the original picture for that cue. Every edge case then degrades to the look the disc intended. Start from the on-device engines already in crates/blaze-app-core/src/image_text.rs (Apple Vision on Mac, Windows.Media.Ocr on Windows, nothing on Linux). That code is tuned for photos and differs in three ways that matter here: it takes its languages from the user's system, it leaves language correction on, and it regroups lines into paragraphs. Privacy (#2, ADR-018): readings stay in RAM, nothing about the cues is written to disk, and reading runs only while the viewer has chosen the text option. #199 left OCR out of its first pass. This task builds on its picture events. The format details in the subtasks come from general knowledge of PGS and DVD subpictures. Verify each against what the decoder actually delivers before relying on it.",
+        "testStrategy": "Free ground truth: many MKV files carry the same language as both a PGS track and a text track. Read the PGS track and score it against the text track cue by cue (character error rate after normalizing quotes, dashes and spacing), and report how many cues fell back to the picture. For automated tests, render known strings into PGS-style pictures (light fill, dark outline, shadow) covering italics, accents on capitals, ♪, two cues at once and a fade, so no film content is needed. Check that a doubtful cue shows the original picture, that seeking never shows a stale or duplicated cue, that text appears no later than the picture would have, and that nothing is written to disk. Repeat the scoring for each language and each platform before enabling it.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Prototype: one language on Mac, text with picture fallback",
+            "description": "Add a viewer option on a PGS track to show it as text. Read each cue once, in the time between the cue being demuxed and its display time, and hand the text to the existing text subtitle overlay. Show the original picture if the reading is not ready in time or its confidence is low. English on Mac with Vision only. Include a way to flip between text and picture on the same cue for comparison, and report the score against a matching text track. This stage decides whether the rest is worth doing.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Clean the picture before reading it",
+            "description": "Most of the accuracy comes from here. Use the palette and alpha to keep the letter fill and drop the outline and shadow, because outlines join neighbouring letters (rn reads as m). Composite dark on light, add a margin and upscale two to three times. Do not crop tightly: accents on capitals and descenders get clipped, and marks stacked above or below a letter must stay with it. Read each of a cue's objects separately. Compare scores before and after each step.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Keep the meaning that is not in the characters",
+            "description": "Italics mark off-screen voices, narration and titles. The engines do not report them, so estimate the slant per line and carry it as italic. Keep authored line breaks (do not regroup lines into paragraphs as the photo OCR does) and the leading dash that marks a second speaker. Keep position: cues move to the top to avoid on-screen text, and two can show at once in different places. Keep colour where a track uses it to tell speakers apart. Carry the forced flag, which PGS sets per object.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Music notes, other symbols and common misreadings",
+            "description": "Do not expect an engine to return ♪. It tends to come back as J, f or nothing, and it can corrupt the word beside it. Letters on one disc are usually drawn identically each time, so find symbol shapes by matching (♪, ♫, the # that some UK discs use for music, hearts, stars), mask them out before reading and put the right character back. Add a tidy-up pass for the usual confusions: I, l and 1; O and 0; quote styles; three dots and the ellipsis. Write text in Unicode NFC. Prefer what the picture shows over typographic improvement.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Decide when to trust the text",
+            "description": "Set the confidence rule for falling back to the picture, cue by cue. Some cues are not plain text at all: translated signs in styled or rotated type (common in anime), karaoke effects, logos and drawings. These should always fall back. Also fall back when a reading is empty or mixes scripts unexpectedly. Include the fallback rate per title in the score.",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Timing, repeats and memory",
+            "description": "PGS has no durations: a cue lasts until a later one replaces or clears it. Fades are a series of palette-only changes, so read the fully opaque state once and not each step. The same cue is sent again at intervals so that seeking works. Recognize repeats by hashing the picture, which also serves as an in-memory cache for lines that recur. Subtitles are interleaved through the file, so reading them all up front means reading the whole movie. Work ahead of the playhead instead, bound the queue and the memory, and drop work for cues that a seek has made stale.",
+            "status": "pending"
+          },
+          {
+            "id": 7,
+            "title": "Languages",
+            "description": "Choose the recognition language from the track's language code, not from the system. A French track read with an English model loses its accents. Ask each engine at run time which languages it supports and offer text only for those. Labels are coarse or wrong: zho does not say Simplified or Traditional, and some tracks are und, so detect the script when the label is not enough. Japanese has vertical lines, and small furigana above the kanji that get merged in as noise. Arabic and Hebrew come back in logical order and need true bidirectional layout when drawn, or punctuation lands on the wrong end. Thai and Vietnamese stack marks. Cyrillic and Greek readings can pick up lookalike Latin letters, which breaks copy and search. Language correction rewrites invented names and slang, so score each language with it on and off. Enable languages one at a time, each with its own score.",
+            "status": "pending"
+          },
+          {
+            "id": 8,
+            "title": "Windows and Linux",
+            "description": "Windows.Media.Ocr only reads languages whose packs are installed. Create the engine for the track's language and keep the picture when the pack is missing. Decide whether to tell the viewer which pack would enable text. Linux has no engine today. Either leave Linux on pictures or evaluate a bundled engine against the size, licence and no-download rules. Scores will differ between engines, so measure each platform separately.",
+            "status": "pending"
+          },
+          {
+            "id": 9,
+            "title": "DVD subtitles, closed captions and Blu-ray text subtitles",
+            "description": "Later, once DVD playback exists. The stages from symbols onward carry over. Decoding and cleaning differ and are harder: 720×480 or 720×576 with non-square pixels (correct the aspect before reading), two interlaced fields, only four colours with no smoothing, and no fixed rule for which colour is fill and which is outline, so that has to be inferred. The palette comes from the disc's IFO files, or from the idx file or MKV header in a rip. Start time, stop time and forced display are explicit commands. Expect small jagged letters and a lower score, Chinese and Japanese especially. Before reading pictures, check two sources of ready-made text: closed captions carried inside the video stream on many North American DVDs, and the rare Blu-ray text subtitle format, which ships real text with the disc's own fonts.",
+            "status": "pending"
+          }
+        ],
+        "updatedAt": "2026-12-19T21:49:21.930Z"
+      },
+      {
         "id": 205,
         "title": "Explore private, local natural-language search across folders",
         "description": "Find files across one or more chosen folders and their subfolders with a plain-language query. Keep the search local and leave no persistent index or history.",
@@ -1977,7 +2105,7 @@
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-21T14:32:28.400Z",
-      "taskCount": 68,
+      "taskCount": 70,
       "completedCount": 3,
       "tags": [
         "master"
