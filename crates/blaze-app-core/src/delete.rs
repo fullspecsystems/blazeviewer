@@ -89,10 +89,16 @@ pub struct RestoreHandle(trash::TrashItem);
 /// `Err` when the OS refused the trash operation (the caller then offers permanent delete).
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    #[cfg(windows)]
+    let started = unix_now();
     trash::delete(path).map_err(|e| e.to_string())?;
     // Confirm the file actually reached a restorable bin: a bypass-the-bin volume that slipped
     // past `will_recycle` will have permanently deleted it, and there's nothing to restore.
-    Ok(match find_trashed(path) {
+    #[cfg(windows)]
+    let found = find_trashed(path, started);
+    #[cfg(not(windows))]
+    let found = find_trashed(path);
+    Ok(match found {
         Some(item) => RecycleOutcome::Recycled(RestoreHandle(item)),
         None => RecycleOutcome::Permanent,
     })
@@ -105,33 +111,100 @@ pub fn restore(handle: RestoreHandle) -> Result<(), String> {
     trash::os_limited::restore_all([handle.0]).map_err(|e| e.to_string())
 }
 
-/// The newest Recycle-Bin entry whose original location is `original`, if any. Scans the whole
-/// bin (`os_limited::list`) and matches on the original path — case-insensitively on Windows,
-/// where paths aren't case-sensitive. Picks the most recently deleted on the off chance of
-/// duplicates.
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+/// The newest Trash entry whose original location is `original`, if any. Scans the whole
+/// Trash (`os_limited::list`) and matches the original path exactly.
+#[cfg(all(unix, not(target_os = "macos")))]
 fn find_trashed(original: &Path) -> Option<trash::TrashItem> {
     let items = trash::os_limited::list().ok()?;
     items
         .into_iter()
-        .filter(|it| same_path(&it.original_path(), original))
+        .filter(|it| it.original_path() == original)
         .max_by_key(|it| it.time_deleted)
 }
 
-/// Path equality for matching a trashed item to its origin: case-insensitive on Windows
-/// (NTFS/`SIGDN` parsing names aren't case-sensitive), exact elsewhere.
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
-fn same_path(a: &Path, b: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        a.as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
+/// The Recycle Bin entry for `original`, deleted no earlier than `started` (Unix seconds).
+/// The entry comes back under the file's real name: `restore_all` moves the file to
+/// `TrashItem::name`, which the shell gives without its extension when Explorer hides those.
+#[cfg(windows)]
+fn find_trashed(original: &Path, started: i64) -> Option<trash::TrashItem> {
+    let mut items = trash::os_limited::list().ok()?;
+    let texts: Vec<[String; 3]> = items
+        .iter()
+        .map(|it| {
+            [
+                it.id.to_string_lossy().into_owned(),
+                it.name.to_string_lossy().into_owned(),
+                it.original_parent.to_string_lossy().into_owned(),
+            ]
+        })
+        .collect();
+    let entries: Vec<BinEntry> = texts
+        .iter()
+        .zip(&items)
+        .map(|([id, name, parent], it)| BinEntry {
+            id,
+            name,
+            parent,
+            deleted: it.time_deleted,
+        })
+        .collect();
+    let hit = pick_binned(&entries, &original.to_string_lossy(), started)?;
+    let mut item = items.swap_remove(hit);
+    item.name = original.file_name()?.to_os_string();
+    Some(item)
+}
+
+#[cfg(windows)]
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// One Recycle Bin entry as the shell lists it, as text so the matching runs on every platform.
+#[cfg(any(windows, test))]
+struct BinEntry<'a> {
+    id: &'a str,
+    name: &'a str,
+    parent: &'a str,
+    deleted: i64,
+}
+
+/// Which entry is the file that was at `original` until a delete that began at `started`?
+///
+/// The listed name is a display name: Explorer's "hide extensions" setting (on by default)
+/// drops the extension, so `x.jpg` is listed as `x`, and `x.jpg.mov` as `x.jpg`. The bin's own
+/// file name keeps the real extension (`$R1A2B3C.jpg`), so both have to agree. `None` when
+/// nothing fits or two entries fit equally well: no Undo is better than the wrong file.
+#[cfg(any(windows, test))]
+fn pick_binned(entries: &[BinEntry], original: &str, started: i64) -> Option<usize> {
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let (folder, file) = original.rsplit_once(['\\', '/'])?;
+    let (stem, ext) = split_ext(file);
+    let fits = |e: &BinEntry, listed: &str| {
+        let stored = e.id.rsplit(['\\', '/']).next().unwrap_or_default();
+        // The two clocks are read separately, so allow for a second ticking over between them.
+        e.deleted >= started - 1
+            && stored.starts_with("$R")
+            && same(split_ext(stored).1, ext)
+            && same(e.name, listed)
+            // A drive's root is listed as `D:\`.
+            && same(e.parent.trim_end_matches(['\\', '/']), folder)
+    };
+    // An entry listed by stem means extensions are hidden, and then an entry listed as
+    // `x.jpg` is really `x.jpg.jpg`. So the full name counts only when no stem matches.
+    [stem, file].into_iter().find_map(|listed| {
+        let hits = || (0..entries.len()).filter(|&i| fits(&entries[i], listed));
+        let newest = hits().map(|i| entries[i].deleted).max()?;
+        let mut last = hits().filter(|&i| entries[i].deleted == newest);
+        Some(last.next().filter(|_| last.next().is_none()))
+    })?
+}
+
+/// Split a file name before its last dot, as the shell does: `.jpg` is all extension.
+#[cfg(any(windows, test))]
+fn split_ext(name: &str) -> (&str, &str) {
+    name.split_at(name.rfind('.').unwrap_or(name.len()))
 }
 
 // ── macOS: no `os_limited` in the `trash` crate, so we drive `NSFileManager` ourselves ──
@@ -312,36 +385,142 @@ mod win {
 mod tests {
     #[cfg(windows)]
     use super::recycle_decision;
+    use super::{pick_binned, BinEntry};
 
-    /// End-to-end round trip against the **real** Recycle Bin / Trash: recycle a throwaway temp
-    /// file, confirm [`recycle`] reports it restorable, [`restore`] puts it back byte-for-byte,
-    /// and the original path holds the same content again. `#[ignore]`d because it touches the OS
-    /// trash (side effects, needs a real desktop session) — run with `cargo test -- --ignored`.
+    /// End-to-end round trip against the **real** Recycle Bin / Trash: recycle throwaway temp
+    /// files, confirm [`recycle`] reports each restorable, [`restore`] puts it back under its
+    /// full name, and it holds its own content again. The two `IMG_0001` files are a Live Photo
+    /// pair, which Windows lists under one name when Explorer hides extensions (the default).
+    /// `#[ignore]`d because it touches the OS trash (side effects, needs a real desktop
+    /// session) — run with `cargo test -- --ignored`.
     /// Covers every platform's restore path (Windows/Linux `os_limited`, macOS `NSFileManager`).
     #[test]
     #[ignore = "touches the real OS Recycle Bin / Trash"]
-    fn recycle_then_restore_round_trips_a_temp_file() {
+    fn recycle_then_restore_round_trips_temp_files() {
         use super::{recycle, restore, RecycleOutcome};
         use std::fs;
         let dir = std::env::temp_dir().join(format!("blaze_undelete_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("mkdir");
-        let file = dir.join("victim.txt");
-        fs::write(&file, b"restore me").expect("seed");
-
-        let handle = match recycle(&file).expect("recycle") {
-            RecycleOutcome::Recycled(h) => h,
-            RecycleOutcome::Permanent => panic!("a temp-drive delete should recycle, not nuke"),
-        };
-        assert!(!file.exists(), "the file left its original location");
-
-        restore(handle).expect("restore from the trash");
-        assert_eq!(
-            fs::read(&file).expect("restored file readable"),
-            b"restore me",
-            "content survives the round trip"
-        );
+        let names = ["victim.txt", "IMG_0001.jpg", "IMG_0001.mov", "a.b.c.jpg"];
+        let mut handles = Vec::new();
+        for name in names {
+            let file = dir.join(name);
+            fs::write(&file, name).expect("seed");
+            match recycle(&file).expect("recycle") {
+                RecycleOutcome::Recycled(h) => handles.push(h),
+                RecycleOutcome::Permanent => {
+                    panic!("a temp-drive delete should recycle, not nuke: {name}")
+                }
+            }
+            assert!(!file.exists(), "{name} left its original location");
+        }
+        for (name, handle) in names.into_iter().zip(handles).rev() {
+            restore(handle).expect("restore from the trash");
+            assert_eq!(
+                fs::read_to_string(dir.join(name)).expect("restored under its own name"),
+                name,
+                "content survives the round trip"
+            );
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), names.len());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    const BIN: &str = r"C:\$Recycle.Bin\S-1-5-21-1";
+
+    /// Match `original` against `(stored file, listed name, original folder, deleted)` rows,
+    /// for a delete that started at 100. Returns the stored file that would be restored.
+    fn pick(original: &str, rows: &[(&str, &str, &str, i64)]) -> Option<String> {
+        let ids: Vec<String> = rows.iter().map(|r| format!(r"{BIN}\{}", r.0)).collect();
+        let entries: Vec<BinEntry> = rows
+            .iter()
+            .zip(&ids)
+            .map(|(&(_, name, parent, deleted), id)| BinEntry {
+                id,
+                name,
+                parent,
+                deleted,
+            })
+            .collect();
+        pick_binned(&entries, original, 100).map(|i| rows[i].0.to_string())
+    }
+
+    #[test]
+    fn a_binned_file_is_found_whether_or_not_extensions_are_hidden() {
+        for listed in ["x.jpg", "x"] {
+            let rows = [("$RAAAAAA.jpg", listed, r"C:\p", 100)];
+            assert_eq!(pick(r"C:\p\x.jpg", &rows).as_deref(), Some("$RAAAAAA.jpg"));
+        }
+        // Several dots, and a file at the root of a drive.
+        let rows = [("$RAAAAAA.jpg", "a.b.c", r"D:\", 100)];
+        assert_eq!(
+            pick(r"D:\a.b.c.jpg", &rows).as_deref(),
+            Some("$RAAAAAA.jpg")
+        );
+        // No extension at all.
+        let rows = [("$RAAAAAA", "x", r"C:\p", 100)];
+        assert_eq!(pick(r"C:\p\x", &rows).as_deref(), Some("$RAAAAAA"));
+    }
+
+    #[test]
+    fn a_live_photo_pair_listed_under_one_name_is_told_apart() {
+        let rows = [
+            ("$RAAAAAA.JPG", "IMG_1", r"C:\p", 100),
+            ("$RBBBBBB.MOV", "IMG_1", r"C:\p", 100),
+        ];
+        assert_eq!(
+            pick(r"C:\p\IMG_1.JPG", &rows).as_deref(),
+            Some("$RAAAAAA.JPG")
+        );
+        assert_eq!(
+            pick(r"C:\p\IMG_1.MOV", &rows).as_deref(),
+            Some("$RBBBBBB.MOV")
+        );
+        assert_eq!(pick(r"C:\p\IMG_1.HEIC", &rows), None);
+    }
+
+    #[test]
+    fn folder_and_case_are_compared_the_windows_way() {
+        let rows = [
+            ("$RAAAAAA.jpg", "x", r"C:\other", 105),
+            ("$RBBBBBB.JPG", "X", r"c:\P\Été", 100),
+        ];
+        assert_eq!(
+            pick(r"C:\p\été\x.jpg", &rows).as_deref(),
+            Some("$RBBBBBB.JPG")
+        );
+        assert_eq!(pick(r"C:\p\x.jpg", &rows), None);
+    }
+
+    /// With extensions hidden `x.jpg.mov` is listed as `x.jpg`: the right name on the wrong file.
+    #[test]
+    fn a_listed_name_alone_never_restores_another_file() {
+        let mov = ("$RAAAAAA.mov", "x.jpg", r"C:\p", 101);
+        assert_eq!(pick(r"C:\p\x.jpg", &[mov]), None);
+        // `x.jpg.jpg` is listed as `x.jpg` beside the real one, listed as `x`.
+        let double = ("$RBBBBBB.jpg", "x.jpg", r"C:\p", 101);
+        let real = ("$RCCCCCC.jpg", "x", r"C:\p", 100);
+        assert_eq!(
+            pick(r"C:\p\x.jpg", &[mov, double, real]).as_deref(),
+            Some("$RCCCCCC.jpg")
+        );
+        // A stored name that isn't the bin's own `$R` form proves nothing.
+        assert_eq!(pick(r"C:\p\x.jpg", &[("x.jpg", "x", r"C:\p", 100)]), None);
+    }
+
+    #[test]
+    fn only_this_delete_counts_and_a_tie_offers_no_undo() {
+        let old = ("$RAAAAAA.jpg", "x", r"C:\p", 50);
+        let new = ("$RBBBBBB.jpg", "x", r"C:\p", 100);
+        let twin = ("$RCCCCCC.jpg", "x", r"C:\p", 100);
+        assert_eq!(
+            pick(r"C:\p\x.jpg", &[old, new]).as_deref(),
+            Some("$RBBBBBB.jpg")
+        );
+        // The bin was bypassed, and an older photo of the same name is still in it.
+        assert_eq!(pick(r"C:\p\x.jpg", &[old]), None);
+        assert_eq!(pick(r"C:\p\x.jpg", &[new, twin]), None);
     }
 
     /// The pure decision: recycle unless a policy or the volume explicitly nukes.
