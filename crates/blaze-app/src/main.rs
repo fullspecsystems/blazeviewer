@@ -1253,6 +1253,7 @@ impl App {
             prepared: None,
             eager_prep_failed: None,
             live_reland: None,
+            prepared_live: None,
             live_route: blaze_app_core::animation::LiveRoute::current(),
             anim_gen: 0,
             anim_hint_shown_for: None,

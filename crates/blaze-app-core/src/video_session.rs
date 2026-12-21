@@ -224,6 +224,28 @@ pub struct ActiveVideo {
     pub live_revert_at: Option<Instant>,
 }
 
+/// A Live Photo session opened ahead of `P` (task #216 plan §4.3): filled, not started,
+/// held outside `AppCore::video` so nothing treats it as playing.
+pub struct PreparedLive {
+    pub active: ActiveVideo,
+    /// The decode fit and content generation it was made for; `P` drops it on a mismatch.
+    pub fit: Option<blaze_decode::FitBox>,
+    pub content_gen: u64,
+    /// The head is queued; it is no longer polled until promoted or dropped.
+    pub ready: bool,
+}
+
+/// Where a prepared session stands (task #216 plan §4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrepareState {
+    /// Still opening or filling its head.
+    Pending,
+    /// The head is queued (and the audio player, if any, is ready): `P` can start at once.
+    Ready,
+    /// The clip failed to open or decoded nothing.
+    Failed,
+}
+
 /// What a session plays (task #216). The session stays keyed by its item either way,
 /// so navigation, stale guards and teardown don't change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -435,6 +457,56 @@ impl VideoSession {
 
     pub fn state(&self) -> VideoSessionState {
         self.state
+    }
+
+    /// Prepare mode (task #216 plan §4.3): fill the head of the queue for an instant
+    /// start without starting anything. Drains producer events and grants credits up to
+    /// the preroll head (one at a time until `Opened` reports the real frame size); never
+    /// pops a frame, never starts the clock, never leaves `Opening`. Promoting the session
+    /// later is just the ordinary [`poll`](Self::poll), which prerolls from the queued head.
+    pub(crate) fn poll_prepare(&mut self) -> PrepareState {
+        let mut update = SessionUpdate::default();
+        self.drain_events(&mut update);
+        if self.state.is_terminal() {
+            return PrepareState::Failed;
+        }
+        if self.eos {
+            // A short clip: whatever is queued is the whole thing. Nothing is a failure.
+            return if self.queue.is_empty() {
+                PrepareState::Failed
+            } else {
+                PrepareState::Ready
+            };
+        }
+        let head = if self.has_audio.is_some() {
+            self.effective_preroll()
+        } else {
+            1 // before `Opened`, the frame-size estimate can undercount (fp16)
+        };
+        while self.queue.len() + self.credits_out < head {
+            let bytes = self.queued_bytes + self.credits_out as u64 * self.frame_bytes;
+            let frames = self.queue.len() + self.credits_out;
+            if !self.budget.admits(bytes, frames, self.frame_bytes) {
+                break;
+            }
+            if self.to_producer.send(VideoProducerMsg::Credit).is_err() {
+                break; // producer gone; the next drain reports it
+            }
+            self.credits_out += 1;
+        }
+        let audio_ready = self.audio_failed
+            || !matches!(self.has_audio, Some(true))
+            || self.audio_last.as_ref().is_some_and(|(s, _)| {
+                matches!(
+                    s.state,
+                    AudioClockState::Paused | AudioClockState::Playing | AudioClockState::Ended
+                )
+            });
+        if self.has_audio.is_some() && self.queue.len() >= head && audio_ready {
+            PrepareState::Ready
+        } else {
+            PrepareState::Pending
+        }
     }
 
     /// Play without sound and without waiting for an audio player: a muted Live Photo

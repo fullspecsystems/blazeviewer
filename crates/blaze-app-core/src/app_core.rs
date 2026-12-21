@@ -1069,6 +1069,9 @@ pub struct AppCore {
     /// Which player Live Photo motion uses (task #216). Read once at host construction
     /// (`LiveRoute::current`, the `BLAZE_LIVE_PHOTO` lever); tests set it directly.
     pub live_route: crate::animation::LiveRoute,
+    /// A Live Photo motion session prepared on dwell for an instant `P` (task #216),
+    /// RAM-only like any session; dropped on navigation and before file operations.
+    pub prepared_live: Option<crate::video_session::PreparedLive>,
     /// Animation generation; bumped on navigate so a late decode for a past item is discarded.
     pub anim_gen: u64,
     /// The item the `▶ P` play hint was last shown for, so it isn't re-shown while parked.

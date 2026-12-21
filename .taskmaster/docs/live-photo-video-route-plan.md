@@ -487,9 +487,21 @@ review is of the Phase 1 diff, with the tests, not another plan round.
   guard and the open intent, the session-owned revert and its tick, failure teardown,
   `reland_current_still` (also the animation route's `restore_still` now), same-index
   navigation, and the still-present gates. 8 unit tests in `app_core_impl/live_photo.rs`.
+- **Phase 2 landed** (same lever): `PreparedLive` in `AppCore.prepared_live`, built on dwell by
+  `build_session` (split out of `open_session_with`), filled by `VideoSession::poll_prepare`
+  (head = `effective_preroll`, one credit before `Opened`, never presents or starts), its audio
+  player opened paused during preparation when unmuted (clock samples routed to it), polled
+  every 4 ms only until ready, promoted by `P` after checking item, fit and content generation,
+  dropped on navigation, mute change, delete and Quick Sort. Measured the same way (20 presses,
+  muted): **prepared session `P` p50 23.5 ms, max 27.9** (target: within one 120 Hz refresh of
+  the animation route's 20.0 max: met, 7.9 ms); `P` 60 ms after landing p50 82.6 ms, against
+  137.7 for the animation route. On screen: play, revert, replay after revert, pause after
+  replay (3/3; one earlier capture showed Pause after a second `P` and didn't reproduce),
+  navigation drops the preparation. 13 unit tests.
+- **Not verified:** `P` with sound (standing rule: playback stays muted on this box), so the
+  prepared audio path is unit-tested only.
 - **Not done yet:** §4.6 capture, §4.7 companion facts for Details, the three animation-route
-  fixes in §4.1, Quick Sort failure re-land, Phase 2 (preparation, including audio for unmuted
-  `P`), on-screen checks of the rest of the Phase 1 list, and the Phase 1 diff review.
+  fixes in §4.1, the Phase 1 diff review, and flipping the Windows default.
 - **Cross-platform debt:** shared core changed (`ActiveVideo`, `video_session_active`,
   `video_showing`, `restore_still`); type-checked for aarch64-apple-darwin from Windows, not
   run on the Mac. With the default route unchanged, the Mac behaves as before except

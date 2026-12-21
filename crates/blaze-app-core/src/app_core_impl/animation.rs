@@ -477,6 +477,7 @@ impl AppCore {
         self.playback = None;
         self.anim_frame_shown_at = None;
         self.eager_prep_failed = None;
+        self.drop_prepared_live();
         self.cancel_anim_decode(); // stop an in-flight decode, don't just orphan it
                                    // Video rides the same teardown points (navigate / delete / new source):
                                    // stop the session; the producer exits on the Stop/disconnect and its
@@ -874,10 +875,24 @@ impl AppCore {
         if !self.has_motion(item) {
             return None;
         }
-        // A session-route Live Photo never decodes its whole clip ahead (task #216): `P`
-        // opens the video session, and frame-step decodes for scrub mode on demand.
+        // A session-route Live Photo never decodes its whole clip ahead (task #216): it
+        // prepares a video session instead (the first frames queued, not started), and
+        // frame-step decodes for scrub mode on demand.
         if self.live_session_route(item) {
-            return None;
+            if self.prepared_live.is_some()
+                || self.video.is_some()
+                || self.eager_prep_failed == Some(item)
+                || !self.live_engagement_ok(item)
+            {
+                return None;
+            }
+            return match self.last_present.map(|t| t + EAGER_PREP_DELAY) {
+                Some(due) if now < due => Some(due),
+                _ => {
+                    self.start_live_prepare(item);
+                    None
+                }
+            };
         }
         match self.last_present.map(|t| t + EAGER_PREP_DELAY) {
             // Still within the dwell window — wake at the deadline to kick it then.

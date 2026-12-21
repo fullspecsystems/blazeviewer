@@ -59,8 +59,14 @@ impl AppCore {
 
         // A playing video's reader holds the file open (task #79 action matrix) — stop it
         // before the worker tries to rename underneath it.
+        self.drop_prepared_live();
         if self.video.as_ref().is_some_and(|v| v.item() == item) {
-            self.stop_video();
+            // A copy keeps the item on screen: a Live Photo's still comes back.
+            if self.video.as_ref().is_some_and(|v| v.is_live_photo()) {
+                self.end_live_session(item);
+            } else {
+                self.stop_video();
+            }
         }
 
         let job = SortJob {

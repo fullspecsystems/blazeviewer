@@ -692,6 +692,41 @@ impl AppCore {
         // route above falling through (task #84 §8a).
         #[cfg(any(windows, all(unix, feature = "ffvideo")))]
         {
+            let live = clip.is_live_photo();
+            let active = self.build_session(item, clip, resume_to, play, held);
+            self.video = Some(ActiveVideoBackend::Session(active));
+            self.anim_hint_shown_for = Some(item); // engaged — retire the hint
+                                                   // Honest DoVi UX (macos-video-smoothness §2): warm the container probe
+                                                   // (async, never blocks) and warn now if it already landed; otherwise
+                                                   // `poll_details_probe` warns when it does. Also warms the track
+                                                   // pickers, which read the same catalog. A Live Photo's item is the
+                                                   // still: its catalog describes the HEIC, so skip both.
+            if !live {
+                self.ensure_exif_cached(item);
+                self.maybe_warn_dovi(item);
+            }
+            self.draw();
+        }
+        #[cfg(not(any(windows, all(unix, feature = "ffvideo"))))]
+        {
+            let _ = (item, clip, resume_to, play, held);
+            self.show_toast("Video playback is not available yet on this platform");
+        }
+    }
+
+    /// Create a session and start its producer thread for `clip`, without installing it:
+    /// [`open_session_with`](Self::open_session_with) installs it at once, a Live Photo's
+    /// preparation (task #216) holds it in `prepared_live` until `P`.
+    #[cfg(any(windows, all(unix, feature = "ffvideo")))]
+    pub(super) fn build_session(
+        &mut self,
+        item: usize,
+        clip: crate::video_session::SessionClip,
+        resume_to: Option<Duration>,
+        play: bool,
+        held: bool,
+    ) -> crate::video_session::ActiveVideo {
+        {
             let fit = self.decode_fit();
             // Credit-granting estimate of one fitted RGBA8 frame. The fit box is a
             // conservative bound (aspect makes real frames smaller); no fit
@@ -841,23 +876,8 @@ impl AppCore {
             if active.part.is_some() && active.audio_choice.is_none() {
                 active.audio_choice = self.disc_audio_choice();
             }
-            self.video = Some(ActiveVideoBackend::Session(active));
-            self.anim_hint_shown_for = Some(item); // engaged — retire the hint
-                                                   // Honest DoVi UX (macos-video-smoothness §2): warm the container probe
-                                                   // (async, never blocks) and warn now if it already landed; otherwise
-                                                   // `poll_details_probe` warns when it does. Also warms the track
-                                                   // pickers, which read the same catalog. A Live Photo's item is the
-                                                   // still: its catalog describes the HEIC, so skip both.
-            if !live {
-                self.ensure_exif_cached(item);
-                self.maybe_warn_dovi(item);
-            }
-            self.draw();
-        }
-        #[cfg(not(any(windows, all(unix, feature = "ffvideo"))))]
-        {
-            let _ = (item, clip, resume_to, play, held);
-            self.show_toast("Video playback is not available yet on this platform");
+            let _ = live;
+            active
         }
     }
 
@@ -1760,6 +1780,14 @@ impl AppCore {
 
     /// Only change output level. The audio renderer continues to drive the clock.
     pub(super) fn apply_video_mute(&mut self) {
+        // A prepared Live Photo filled its audio at the old gain: prepare it again.
+        if self
+            .prepared_live
+            .as_ref()
+            .is_some_and(|p| p.active.audio_started || p.active.session.is_silent())
+        {
+            self.drop_prepared_live();
+        }
         let muted = self.effective_mute();
         if let Some(video) = self.video.as_mut() {
             if let Some(p) = video.as_native_mut() {
@@ -1952,6 +1980,9 @@ impl AppCore {
         let now = self.now;
         if let Some(v) = self.session_mut() {
             v.session.on_audio_clock(sample, now);
+        } else if let Some(p) = self.prepared_live.as_mut() {
+            // A prepared Live Photo's player reports ready before `P` (task #216).
+            p.active.session.on_audio_clock(sample, now);
         }
     }
 

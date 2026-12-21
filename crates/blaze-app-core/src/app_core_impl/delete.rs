@@ -91,8 +91,13 @@ impl AppCore {
         // Release media handles FIRST (task #79 action matrix): a playing video's
         // reader holds the file open; stopping starts its (async) retirement so
         // the delete — or its brief retry below — can succeed.
+        self.drop_prepared_live();
         if self.video.as_ref().is_some_and(|v| v.item() == item) {
-            self.stop_video();
+            if self.video.as_ref().is_some_and(|v| v.is_live_photo()) {
+                self.end_live_session(item);
+            } else {
+                self.stop_video();
+            }
         }
         let res = if permanent {
             crate::delete::delete_permanently(path).map(|()| None)

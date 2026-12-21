@@ -410,6 +410,7 @@ impl AppCore {
             prepared: None,
             eager_prep_failed: None,
             live_reland: None,
+            prepared_live: None,
             live_route: crate::animation::LiveRoute::Animation,
             anim_gen: 0,
             anim_hint_shown_for: None,
@@ -1576,6 +1577,8 @@ impl AppCore {
         // 3b'. A Live Photo's motion session reverts to the still after its end (task #216),
         // before slideshow eligibility below, so a synchronous re-land can't lose its wake.
         let live_revert_wake = self.tick_live_revert(now);
+        // A Live Photo prepared on dwell fills its first frames (task #216 plan §4.3).
+        let live_prepare_wake = self.tick_live_prepare(now);
 
         // 3c. Slideshow auto-advance (task #23): on, not overridden by a held nav key or an open
         // dialog, and readiness-gated like hold-to-blaze (a not-ready slide holds, never skips).
@@ -2058,6 +2061,7 @@ impl AppCore {
             prep_wake,
             revert_wake,
             live_revert_wake,
+            live_prepare_wake,
             osd_wake,
             watchdog_wake,
         ]
