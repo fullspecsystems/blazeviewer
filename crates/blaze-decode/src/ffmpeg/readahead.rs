@@ -272,8 +272,9 @@ impl Ring {
         let win_end = st.win_off + st.valid as u64;
         if target < st.win_off || target > win_end {
             reposition(&mut st, target);
-            self.shared.space_ready.notify_all();
         }
+        // Inside the window too: moving `pos` can free room or end a probe's hold-off.
+        self.shared.space_ready.notify_all();
         true
     }
 
@@ -630,6 +631,43 @@ mod tests {
             before,
             "history hop must not re-read the source"
         );
+    }
+
+    /// A seek to exactly the end of the buffered bytes stays inside the window, so nothing
+    /// repositions, but a parked filler now has work. It must wake for it rather than sit
+    /// out its idle wait while the consumer blocks. Both with a full ring and mid-probe.
+    #[test]
+    fn seek_to_the_fill_frontier_wakes_a_parked_filler() {
+        const CAP: usize = 256 * 1024;
+        for probing in [false, true] {
+            let ring = Ring::start(Box::new(FakeSource::new(8 << 20)), CAP, false).unwrap();
+            if probing {
+                ring.set_probing(true);
+                assert!(ring.seek(4 << 20));
+                let _ = read_exact(&ring, 1000);
+            }
+            // Parked: the window stops growing.
+            let t0 = Instant::now();
+            let mut last = ring.window();
+            let mut since = Instant::now();
+            while since.elapsed() < Duration::from_millis(60) {
+                assert!(t0.elapsed() < Duration::from_secs(5), "filler never parked");
+                std::thread::sleep(Duration::from_millis(5));
+                if ring.window() != last || last.1 == 0 {
+                    last = ring.window();
+                    since = Instant::now();
+                }
+            }
+            let end = last.0 + last.1 as u64;
+            let t = Instant::now();
+            assert!(ring.seek(end));
+            assert_eq!(read_exact(&ring, 1000), expected(end, 1000));
+            let took = t.elapsed();
+            assert!(
+                took < IDLE_SLICE / 3,
+                "probing={probing}: read took {took:?}"
+            );
+        }
     }
 
     #[test]
