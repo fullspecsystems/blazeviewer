@@ -649,9 +649,9 @@ impl DialogWindow {
         // `LimitsExceeded` (it reports `max_compute_workgroups_per_dimension = 0`),
         // which killed the dialog entirely — no window, and the transient GL context
         // corrupted the main DX12 swapchain into a stretched frame. PRIMARY keeps the
-        // dialog on the same backend as the viewer.
+        // dialog on the same backend as the viewer (including a `BLAZE_GPU` choice).
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
+            backends: blaze_render::gpu::backends(),
             ..Default::default()
         });
         let surface = instance.create_surface(window.clone()).ok()?;

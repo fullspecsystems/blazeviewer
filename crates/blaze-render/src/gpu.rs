@@ -2821,10 +2821,28 @@ fn instance() -> wgpu::Instance {
         // `PRIMARY` = Vulkan, Metal and DX12 (not GL, so the "no GL fallback" posture
         // holds). On Windows wgpu tries Vulkan first, so an NVIDIA desktop (Gremlin's RTX
         // 5090) runs on Vulkan, not DX12. Vulkan's surface formats follow the monitor
-        // under the window: see `present_format`.
-        backends: wgpu::Backends::PRIMARY,
+        // under the window: see `present_format`. `BLAZE_GPU` narrows it: see `backends`.
+        backends: backends(),
         ..Default::default()
     })
+}
+
+/// The wgpu backends every window uses: `PRIMARY`, unless `BLAZE_GPU` names one. Read once
+/// per process. `dx12` (Windows) or `vulkan` (Windows, Linux) forces that backend, so a
+/// desktop that would run Vulkan can take the DX12 path a VM takes (task #224); any other
+/// value, or a backend this platform lacks, is ignored. A forced backend with no adapter
+/// fails the way a machine without a GPU does.
+pub fn backends() -> wgpu::Backends {
+    static BACKENDS: std::sync::OnceLock<wgpu::Backends> = std::sync::OnceLock::new();
+    *BACKENDS.get_or_init(|| backends_from(std::env::var("BLAZE_GPU").ok().as_deref()))
+}
+
+fn backends_from(setting: Option<&str>) -> wgpu::Backends {
+    match setting.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("dx12") if cfg!(windows) => wgpu::Backends::DX12,
+        Some("vulkan") if cfg!(any(windows, target_os = "linux")) => wgpu::Backends::VULKAN,
+        _ => wgpu::Backends::PRIMARY,
+    }
 }
 
 /// Per-adapter limits: conservative defaults except two raised to what *this* GPU
@@ -3456,6 +3474,11 @@ impl WgpuRenderer {
             })
             .await
             .expect("no compatible GPU adapter");
+        let info = adapter.get_info();
+        eprintln!(
+            "gpu: {} ({:?}, {:?})",
+            info.name, info.backend, info.device_type
+        );
         let (device, queue, supports_p010) = request_device_p010(&adapter).await;
 
         let caps = surface.get_capabilities(&adapter);
@@ -5757,6 +5780,27 @@ pub fn test_pattern(w: u32, h: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `BLAZE_GPU` forces one backend where the platform has it; unset or unknown keeps
+    /// `PRIMARY`, exactly as before the lever (task #224).
+    #[test]
+    fn blaze_gpu_picks_a_backend_or_keeps_primary() {
+        assert_eq!(backends_from(None), wgpu::Backends::PRIMARY);
+        assert_eq!(backends_from(Some("gl")), wgpu::Backends::PRIMARY);
+        assert_eq!(backends_from(Some("")), wgpu::Backends::PRIMARY);
+        let dx12 = if cfg!(windows) {
+            wgpu::Backends::DX12
+        } else {
+            wgpu::Backends::PRIMARY
+        };
+        assert_eq!(backends_from(Some(" DX12 ")), dx12);
+        let vulkan = if cfg!(any(windows, target_os = "linux")) {
+            wgpu::Backends::VULKAN
+        } else {
+            wgpu::Backends::PRIMARY
+        };
+        assert_eq!(backends_from(Some("vulkan")), vulkan);
+    }
 
     /// The picture is drawn only around a detail: the bands above, below and beside it tile
     /// the target exactly once with the detail's rect, and a detail covering everything leaves
