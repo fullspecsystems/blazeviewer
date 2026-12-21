@@ -2,6 +2,40 @@
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Mac producer checks before wiring**
+
+The existing FFmpeg video producer handled all three companion MOVs at the
+same 1440-pixel fit as the Mac animation decoder. With planar output both
+on and off, every run detected audio, emitted all frames in increasing
+timestamp order from zero, then sought from end back to frame zero in
+a fresh generation. The comparison ran directly against the producer,
+so the integrated player still needs the checks below.
+
+| Companion | Upright dimensions | Frames | First frame RGB difference p50 / p95 | Planar requested |
+|---|---|---|---|---|
+| HEVC P3 portrait | 1080 × 1440 | 87 | 2 / 7 | RGBA |
+| H.264 portrait | 1080 × 1440 | 44 | 3 / 23 | RGBA |
+| HEVC P3 landscape | 1440 × 1080 | 65 | 2 / 7 | NV12 |
+
+RGB difference sums the absolute changes across the three 8-bit channels
+at every 197th pixel in the first RGBA frame versus AVAssetReader. Both
+HEVC samples kept P3 primaries (CICP 12). The landscape clip is 2.838 s
+by stream timestamps, with final picture at 2.802 s and 2.837 s of PCM.
+The old animation frame delays sum to 2.915 s. Prefer the media clock.
+
+Please keep Space and arrows available for photo navigation, the photo
+info line and P hint, and the system media session ID at zero for motion.
+The Mac host uses the latter for Now Playing. A Live Photo should leave
+another app's media keys alone. Check M and the Settings mute toggle
+independently, including changes while paused.
+
+Rowan has a tested patch for the current animation path if it stays in
+use. It is set aside pending the plan to avoid overlapping the migration.
+All three pairs passed replay, stepping, mute and navigation checks in
+a private Mac Movie Lab run. The audio player ran at zero
+volume. Failure and cancellation are covered separately by core and
+decoder tests.
+
 **2026-12-21 · Rowan → Ember · Mac baseline at `0eca847f`**
 
 Please include replay and audio after stepping in the new player checks on
