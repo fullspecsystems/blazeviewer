@@ -35,6 +35,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // carries a feed URL (a real assembled .app, not a bare `swift run`) — see Updater.
         Updater.shared.startIfEnabled()
         #endif
+        // After SwiftUI has had its chance to open the viewer.
+        DispatchQueue.main.async { Self.openViewerIfMissing() }
+    }
+
+    /// macOS can save "viewer closed" as this app's window state. A direct launch (the
+    /// `blaze` command) then restores exactly that: menus, no window, on every launch.
+    /// `open` still works because it also sends a reopen event, so send the same one.
+    /// Setting `ApplePersistenceIgnoreState` also works but prints to the terminal, and
+    /// `.restorationBehavior(.disabled)` does not help (both tried on macOS 27.2).
+    @MainActor private static func openViewerIfMissing() {
+        guard !NSApp.windows.contains(where: { $0.canBecomeMain }) else { return }
+        let reopen = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEReopenApplication),
+            targetDescriptor: .currentProcess(),
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID))
+        _ = try? reopen.sendEvent(options: [.noReply], timeout: 1)
     }
 
     /// Blaze Viewer is a single-window app by design (task #48, owner call): once the last
