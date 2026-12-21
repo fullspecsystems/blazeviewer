@@ -145,6 +145,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- Resizing the window while a Live Photo's motion was still loading could
+  leave it stuck on a frame instead of returning to the photo.
 - Replaying a Live Photo right after it finished could cut the replay
   short. Sound now resumes at the displayed frame after stepping or
   unmuting, and changing mute in Settings also affects the current photo.
