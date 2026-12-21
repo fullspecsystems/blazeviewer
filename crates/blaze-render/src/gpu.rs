@@ -2941,6 +2941,37 @@ struct RingSlot {
     content_hdr: bool,
 }
 
+/// Relocate the retained textures and return the frame to hold until the next
+/// explicit present. Generic so the navigation race can be tested without a window.
+fn remap_slots<T>(
+    ring: &mut Vec<Option<Arc<T>>>,
+    presented: Option<usize>,
+    new_capacity: usize,
+    remaps: &[blaze_core::SlotRemap],
+) -> (Vec<usize>, Option<Arc<T>>) {
+    let mut old = std::mem::take(ring);
+    // Capture BEFORE taking the remapped entries. When Next is still decoding,
+    // the displayed Original can move as a neighbour without being re-presented.
+    // An Arc keeps those exact pixels live even if the new slot gets reused.
+    let held = presented.and_then(|i| old.get(i)?.clone());
+    let mut next: Vec<Option<Arc<T>>> = (0..new_capacity).map(|_| None).collect();
+    let mut moved = Vec::new();
+    for r in remaps {
+        // Release-validated (not just debug-asserted): an out-of-range or duplicate `to`
+        // is a caller bug — skip the move (the slot stays empty; the re-present falls
+        // through to the held fallback / async decode) rather than panic or clobber.
+        if r.to >= new_capacity || next[r.to].is_some() {
+            continue;
+        }
+        if let Some(slot) = old.get_mut(r.from).and_then(Option::take) {
+            next[r.to] = Some(slot);
+            moved.push(r.to);
+        }
+    }
+    *ring = next;
+    (moved, held)
+}
+
 /// What `render` draws this frame. Pure decision so the priority is unit-testable
 /// without a GPU (task #18 finding #5): a presented ring slot wins; else the frame
 /// **held** across a geometry-change ring rebuild (so a resize / scale-mode switch
@@ -4540,34 +4571,17 @@ impl Renderer for WgpuRenderer {
     }
 
     fn remap_ring(&mut self, new_capacity: usize, remaps: &[blaze_core::SlotRemap]) -> Vec<usize> {
-        let mut old = std::mem::take(&mut self.ring);
-        let mut next: Vec<Option<Arc<RingSlot>>> = (0..new_capacity).map(|_| None).collect();
-        let mut moved = Vec::new();
-        for r in remaps {
-            // Release-validated (not just debug-asserted): an out-of-range or duplicate `to`
-            // is a caller bug — skip the move (the slot stays empty; the re-present falls
-            // through to the held fallback / async decode) rather than panic or clobber.
-            if r.to >= new_capacity || next[r.to].is_some() {
-                continue;
-            }
-            if let Some(slot) = old.get_mut(r.from).and_then(Option::take) {
-                next[r.to] = Some(slot);
-                moved.push(r.to);
-            }
-        }
-        // Held fallback: the presented texture, when NOT itself relocated (already taken by a
-        // remap above), moves into `held` with img dims synced — exactly `reserve_ring`'s
-        // stash — so a no-retained-hit geometry change still shows the old frame, never blank.
-        if let Some(slot) = self
-            .present_idx
-            .and_then(|i| old.get_mut(i).and_then(Option::take))
-        {
+        let (moved, frame) = remap_slots(
+            &mut self.ring,
+            self.present_idx.take(),
+            new_capacity,
+            remaps,
+        );
+        if let Some(slot) = frame {
             self.img_w = slot.w;
             self.img_h = slot.h;
             self.held = Some(slot);
         }
-        self.ring = next;
-        self.present_idx = None;
         moved
     }
 
@@ -4594,6 +4608,11 @@ impl Renderer for WgpuRenderer {
             DeriveSource::Ring(s) if s == dst_slot => return None,
             DeriveSource::Ring(s) => self.ring.get(s)?.as_ref()?,
         };
+        // Never stamp pixels from another photo or deck with the requested
+        // identity. A held texture can outlive both its index and its deck.
+        if src.identity.item != identity.item || src.identity.content_gen != identity.content_gen {
+            return None;
+        }
         // Eligibility (#110 §6): a genuine mipped Original — only Originals are mipped, so the
         // chain length IS the rep check — never `clamp_to_max`'d (nearest-neighbour aliasing is
         // baked into every mip), never source-ICC mode 1 (its TRC isn't in the derive chain).
@@ -7765,6 +7784,40 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         assert_eq!(choose_draw_source(false, false, true), Held);
         // No slot, no hold: the single-image path (post-startup / after set_image).
         assert_eq!(choose_draw_source(false, false, false), Single);
+    }
+
+    #[test]
+    fn remapped_photo_stays_visible_while_the_next_photo_decodes() {
+        // Photo 10's Original was bound on resize. Next is still decoding at
+        // settle, so compaction keeps 10 as a neighbour but clears present_idx.
+        let mut ring = vec![None, Some(Arc::new(10))];
+        let moves = [blaze_core::SlotRemap {
+            from: 1,
+            to: 0,
+            item: 9,
+        }];
+        let (moved, held) = remap_slots(&mut ring, Some(1), 1, &moves);
+        assert_eq!(moved, [0]);
+        assert_eq!(
+            choose_draw_source(false, false, held.is_some()),
+            DrawSource::Held
+        );
+        assert!(Arc::ptr_eq(
+            held.as_ref().unwrap(),
+            ring[0].as_ref().unwrap()
+        ));
+        // The new ring can reuse even that slot before the next present.
+        ring[0] = Some(Arc::new(1));
+        assert_eq!(held.as_deref(), Some(&10));
+    }
+
+    #[test]
+    fn discarded_photo_also_survives_a_ring_rebuild() {
+        let mut ring = vec![Some(Arc::new(10))];
+        let (moved, held) = remap_slots(&mut ring, Some(0), 2, &[]);
+        assert!(moved.is_empty());
+        assert_eq!(held.as_deref(), Some(&10));
+        assert!(ring.iter().all(Option::is_none));
     }
 
     /// Headless device + the image bind-group layout, for the reuse-slot tests.

@@ -1,17 +1,22 @@
 """Build matching folder and ZIP decks for frame-by-frame navigation checks (#214).
 
     python scripts/nav-flash.py target/nav-qa
+    python scripts/nav-flash.py --check target/nav-qa/trace.log
 
 Open cards, then cards.zip, sorted by name ascending. Only 001 is magenta.
 Step from 010 to 080, reverse direction, hold to advance, and repeat during
 resize. On a miss the old card can stay up. No third number should appear.
 The eight blocks across the middle encode the number, least significant bit
 on the left. Sample the red channel at the block centers (>128 means 1).
+For the optional automated check, capture the viewer's stderr with
+PB_DOOR_DIAG=1 while browsing only these cards. The trace includes names.
+Checks renderer bindings on presented frames, not monitor scanout.
 No fonts or dependencies required. Use a new output directory for each run.
 """
 
 import argparse
 from pathlib import Path
+import re
 import struct
 import zipfile
 import zlib
@@ -51,17 +56,60 @@ def card(n, scale):
             + chunk(b'IDAT', zlib.compress(b''.join(rows), 1)) + chunk(b'IEND', b''))
 
 
+def check(path):
+    """Compare the actual texture with the last displayed card, even on a miss."""
+    render = re.compile(r'\[door-diag\] render source=(\w+).* texture=(.*)')
+    draw = re.compile(r'\[door-diag\] draw displayed=Some\((\d+)\) name=Some\(".*?'
+                      r'(\d{3})\.(?:png|jpg)"\).* content_gen=(\d+) presented=true')
+    bound = re.compile(r'item: (\d+), content_gen: (\d+)')
+    checked = failures = 0
+    live = pending = None
+    with path.open(encoding='utf-8-sig', errors='replace') as log:
+        for line_no, line in enumerate(log, 1):
+            if match := render.search(line):
+                pending = match.groups()
+            elif '[door-diag] draw ' in line:
+                frame, pending = pending, None
+                match = draw.search(line)
+                if not frame or not match:
+                    continue
+                item, card, generation = map(int, match.groups())
+                source, texture = frame
+                stamp = bound.search(texture)
+                actual = tuple(map(int, stamp.groups())) if stamp else None
+                # The startup image or a previous deck can legitimately stay
+                # visible until the first resident frame of this deck lands.
+                if live != generation:
+                    if source != 'RingSlot':
+                        continue
+                    live = generation
+                checked += 1
+                if actual != (item, generation) or card != item + 1:
+                    failures += 1
+                    if failures <= 5:
+                        print(f'Line {line_no}: card {card:03}, item {item}, '
+                              f'generation {generation}, drew {source} {texture.strip()}')
+    if not checked:
+        raise SystemExit("No presented cards found. Check PB_DOOR_DIAG, build and UTF-8 input.")
+    print(f'{checked} presented frames, {failures} mismatches')
+    if failures:
+        raise SystemExit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("path", type=Path, help="new output folder or existing trace with --check")
+    parser.add_argument("--check", action="store_true", help="check a UTF-8 diagnostic trace")
     parser.add_argument("--scale", type=int, choices=range(1, 33), default=10,
                         help="10 for 1280x720, 30 for 3840x2160")
     args = parser.parse_args()
-    args.output.mkdir(parents=True)
-    folder = args.output / 'cards'
+    if args.check:
+        return check(args.path)
+    args.path.mkdir(parents=True)
+    folder = args.path / 'cards'
     folder.mkdir()
     # Deliberately oppose storage order and name order.
-    with zipfile.ZipFile(args.output / 'cards.zip', 'x', zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(args.path / 'cards.zip', 'x', zipfile.ZIP_DEFLATED) as archive:
         for n in range(96, 0, -1):
             path = folder / f'{n:03}.png'
             path.write_bytes(card(n, args.scale))

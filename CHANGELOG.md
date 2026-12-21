@@ -138,6 +138,9 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- Changing photos during a resize or fullscreen switch could briefly
+  flash the first image. Opening a folder or archive at the same time
+  could leave the previous photo on screen.
 - On Mac, seeking backward in an HEVC movie could leave playback at
   the old position, including in Dolby Vision videos.
 - Surround sound on DVDs, Blu-rays and MKVs could play much too quietly

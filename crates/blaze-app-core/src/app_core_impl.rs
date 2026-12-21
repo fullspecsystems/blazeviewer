@@ -2483,14 +2483,14 @@ impl AppCore {
             return false; // already resident (e.g. the instant-toggle rebind path)
         }
         let (fw, fh) = self.derive_fit_box(item, fit);
-        // Source resolution BEFORE reserving (cheap miss, no rollback churn): the retained ring
-        // Original, else the held fallback — which holds the last-PRESENTED photo's texture, so
-        // it is a valid source ONLY when that photo is `item` (the settle case; `present_slot`
-        // clears `held` on every later present, so held-exists ⟹ it is the displayed frame).
-        // On nav it would be the WRONG PHOTO's pixels — refuse instead.
+        // A resize can reuse an earlier presentation of this photo. A deck
+        // change also sets displayed_item to the new cursor, but clears
+        // presented_epoch: the texture still belongs to the previous deck.
         let source = match self.ring.original_slot(item) {
             Some(s) => blaze_render::DeriveSource::Ring(s),
-            None if self.displayed_item == Some(item) => blaze_render::DeriveSource::Held,
+            None if self.displayed_item == Some(item) && self.presented_epoch.is_some() => {
+                blaze_render::DeriveSource::Held
+            }
             None => return false,
         };
         let est = fw as u64 * fh as u64 * 8;
@@ -2671,20 +2671,9 @@ impl AppCore {
                 d.w, d.h
             );
         }
-        // Re-bind so the renderer picks up the sharp texture's dims — via `present_slot`
-        // directly, exactly like the CPU upgrade path: `present_item` would run `view_for`
-        // and RESET the user's zoom/pan (and re-stamp `last_present`, skewing slideshow
-        // dwell) — an in-place quality upgrade of the already-presented photo must not
-        // touch the view (Codex).
-        // #124: same guard as `try_gpu_derive_fit` -- a zoom-selected `Original` outranks a
-        // freshly-sharpened `Fit`. The sharpen still happened and is banked for zoom-out.
+        // A zoom-selected Original outranks a freshly sharpened Fit (#124).
         if self.displayed_item == Some(item) && !self.keep_original_on_screen(item) {
-            let expected = self.slot_identity(item, blaze_core::RepKind::Fit);
-            if let Some(a) = self.renderer.as_mut() {
-                a.present_slot(dst, expected);
-            }
-            self.presented_kind = Some(blaze_core::RepKind::Fit);
-            self.draw();
+            self.rebind_texture(item, dst, blaze_core::RepKind::Fit);
         }
         true
     }
@@ -3504,18 +3493,24 @@ impl AppCore {
     /// core↔renderer ring desync, and recording a `presented_kind` we did not actually bind
     /// would make the §3.6 guards lie about what is on screen.
     fn rebind_same_item(&mut self, item: usize, slot: usize, kind: blaze_core::RepKind) -> bool {
-        let view = self.view; // the CURRENT view — never `view_for`
+        if let Some(r) = self.renderer.as_mut() {
+            r.set_view(self.view);
+        }
+        self.rebind_texture(item, slot, kind)
+    }
+
+    /// Refresh the texture with the existing view. A sharpen can switch from a
+    /// resize-held Original to Fit. Move the eviction pin with every successful
+    /// bind or prefetch can replace the texture still being drawn (#214).
+    fn rebind_texture(&mut self, item: usize, slot: usize, kind: blaze_core::RepKind) -> bool {
         let expected = self.slot_identity(item, kind);
         let bound = match self.renderer.as_mut() {
-            Some(r) => {
-                r.set_view(view);
-                r.present_slot(slot, expected)
-            }
+            Some(r) => r.present_slot(slot, expected),
             // Headless (unit tests) counts as bound, matching `present_item`.
             None => true,
         };
         if !bound {
-            eprintln!("[ring-desync] rebind_same_item({slot}) missed for item {item}");
+            eprintln!("[ring-desync] rebind_texture({slot}) missed for item {item}");
             return false;
         }
         self.ring.set_displayed(slot);
@@ -4707,30 +4702,12 @@ impl AppCore {
                     }
                 }
                 uploads += 1;
-                // If it's the photo on screen, re-present the slot so the renderer
-                // picks up the full texture's dimensions/peak and re-places the quad
-                // (it kept the preview's dims otherwise — visible in Original mode),
-                // then redraw it now-sharp. `present_slot` keeps the current view, so
-                // any zoom/pan is preserved.
-                // #124: don't bind the landed Fit over a zoom-selected `Original` (the third
-                // of the three background rebind paths). The comment above is right that
-                // `present_slot` preserves zoom/pan -- but it says nothing about the
-                // REPRESENTATION, which is exactly what a zoom chose.
-                // An Original upgraded in place (a model still redrawn at 100%) IS the
-                // representation on screen, so it re-presents too.
+                // Refresh dimensions/peak without disturbing zoom, pan or dwell.
+                // Preserve a zoom-selected Original when the Fit sharpens (#124).
                 if self.displayed_item == Some(item)
                     && (!self.keep_original_on_screen(item) || rk == blaze_core::RepKind::Original)
                 {
-                    let expected = blaze_core::SlotIdentity {
-                        item,
-                        content_gen: cg,
-                        rep: rk,
-                    };
-                    if let Some(a) = self.renderer.as_mut() {
-                        a.present_slot(slot, expected);
-                    }
-                    self.presented_kind = Some(rk);
-                    self.draw();
+                    self.rebind_texture(item, slot, rk);
                 }
                 self.thumbs_capture(outcome);
                 continue;
@@ -8352,6 +8329,67 @@ mod tests {
             core.preview_resident.contains(&0),
             "refused upgrade: the preview is still what's on screen — it must stay sharpen-eligible"
         );
+    }
+
+    #[test]
+    fn sharpening_protects_the_newly_displayed_slot_from_prefetch() {
+        use blaze_core::RepKind::{Fit, Original};
+        for gpu in [false, true] {
+            let mut core = stuck_preview_core();
+            core.source = five_photos();
+            core.playlist = Playlist::new(5, 0).with_cursor(0);
+            core.held.clear();
+            core.renderer = Some(Box::new(DeriveOk));
+            let fit = core.rep_of(Fit);
+            let original = core.rep_of(Original);
+            let keep = [0, 1, 2];
+            make_resident(&mut core, 0, original, &keep);
+            make_resident(&mut core, 1, fit, &keep);
+            make_resident(&mut core, 2, fit, &keep);
+            // An Original holds the display while a Fit preview is sharpened.
+            let slot = core.ring.original_slot(0).unwrap();
+            assert!(core.rebind_same_item(0, slot, Original));
+            if gpu {
+                assert!(core.try_gpu_sharpen());
+            } else {
+                core.pending_uploads.push(Outcome::synthetic(
+                    0,
+                    core.epoch,
+                    core.content_gen,
+                    Fit,
+                    Ok(rgba_full(100, 67, 6000, 4000)),
+                ));
+                core.drain_results();
+            }
+            assert_eq!(core.presented_kind, Some(Fit));
+            // Before the next bind, a background upload needs a slot. Only
+            // the two representations of the previous photo are expendable by rank.
+            let next = core
+                .ring
+                .reserve(3, core.content_gen, fit, &[1, 2, 3, 0])
+                .unwrap();
+            assert_eq!(
+                next.slot, slot,
+                "prefetch would overwrite the visible Fit (gpu={gpu})"
+            );
+        }
+    }
+
+    #[test]
+    fn opening_a_new_deck_during_resize_never_derives_from_the_old_photo() {
+        let mut core = stuck_preview_core();
+        core.held.clear();
+        core.renderer = Some(Box::new(DeriveOk));
+        make_resident(&mut core, 0, blaze_core::Representation::Original, &[0]);
+        core.resize(800, 600, 1.0);
+        core.rebuild_playlist(photos_named(&["other.jpg"]), "other".into(), None, false, 0);
+        // Both decks call this item zero. The renderer can still hold the old
+        // Original while the new deck's first decode is in flight.
+        assert_eq!(core.displayed_item, core.target_item);
+        core.invalidate_geometry();
+        core.refresh_after_geometry_change();
+        assert!(core.display_slot(0).is_none());
+        assert!(!core.target_caught_up());
     }
 
     #[test]

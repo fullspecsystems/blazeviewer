@@ -258,11 +258,10 @@ pub trait Renderer {
 
     /// item-6: rebuild the GPU slot vector to `new_capacity`, RELOCATING retained textures per
     /// `remaps` (`from` old slot → `to` new slot, from `ResidentRing::compact_to`) instead of
-    /// dropping them — a geometry change keeps resident Originals. The presented texture, when
-    /// it was NOT itself relocated, moves into the held fallback exactly as `reserve_ring` does
-    /// (the renderer knows its own presented slot, so no parameter is needed — a wrong caller
-    /// value could steal a relocated texture). `present_idx` clears; the caller re-presents via
-    /// `present_slot`. Returns the `to` indices that actually received a texture so a partial
+    /// dropping them — a geometry change keeps resident Originals. Hold the presented texture
+    /// even when it was relocated. Navigation can be waiting on a different item, so there
+    /// may be several draws before the next `present_slot`. The old slot index is invalid.
+    /// Returns the `to` indices that actually received a texture so a partial
     /// remap is detectable. Default (headless/tests): behave like `reserve_ring` — drop all.
     fn remap_ring(&mut self, new_capacity: usize, remaps: &[blaze_core::SlotRemap]) -> Vec<usize> {
         let _ = remaps;
