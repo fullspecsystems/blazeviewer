@@ -823,7 +823,9 @@ pub(crate) fn mf_hidden_codec(codec: &str) -> Result<(), DecodeError> {
             .unwrap_or_default()
     });
     if hidden.iter().any(|c| c.eq_ignore_ascii_case(codec)) {
-        return Err(DecodeError::Corrupt(crate::video::missing_codec_error(codec)));
+        return Err(DecodeError::Corrupt(crate::video::missing_codec_error(
+            codec,
+        )));
     }
     Ok(())
 }

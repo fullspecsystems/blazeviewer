@@ -541,7 +541,8 @@ mod tests {
             let input = VideoInput::Path(path.into());
             let mf = || {
                 let t = Instant::now();
-                let r = crate::decode_video_poster_select(&input, fit, thumb, false, false, &cancel);
+                let r =
+                    crate::decode_video_poster_select(&input, fit, thumb, false, false, &cancel);
                 (t.elapsed().as_secs_f64(), r.is_ok())
             };
             let ff = || {
@@ -551,7 +552,10 @@ mod tests {
             };
             let (m1, f1) = (mf(), ff());
             let (f2, m2) = (ff(), mf());
-            let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy();
+            let name = std::path::Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy();
             let short: String = name.chars().take(24).collect();
             eprintln!(
                 "{short:24} MF {:.2}s {:.2}s ok={}  FFmpeg {:.2}s {:.2}s ok={}",
