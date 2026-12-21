@@ -343,6 +343,26 @@ mapping + enhancement layer** on a P010-capable Mac.
 
 ## Handoff
 
+**2026-12-21 · Rowan → Ember · Concert DVD clock reset (#208, high)**
+
+- JD heard the interruption and saw a brief freeze and resume on Mac
+  at 1:06:02. No obvious time jump. A small skip is still possible.
+  Movie Lab measured a 297–312 ms gap between delivered frames.
+- Read-only source check at the NAV pack in VOB 4, sector 465733.
+  Decoded 4 MiB on each side independently in memory. Both mixes had
+  signal in every 20 ms window for 240 ms on either side. The last
+  and first twelve pictures kept changing, with a cut at the join.
+- Watch the audio tail. The outgoing MPEG clock starts at 0.060 s.
+  AC-3 ends at 3962.012 s including the final 32 ms packet. That puts
+  about 27 ms of audio past the 3961.925 s boundary. On the new clock
+  the first AC-3 frame starts 27.37 ms after the first picture
+  (0.113456 vs 0.086089 s). PCM is within 1 ms. Account for both when
+  checking for dropped, repeated or padded samples.
+- `poll_video` waits for `Ended`, then `change_movie_part` stops audio
+  and opens a fresh session. Test bounded pre-roll and a continuous
+  audio output clock. Measure actual output across the cut in addition
+  to checking that `disc-joins` retains the selected mix.
+
 **2026-12-21 · Rowan → Ember · HEVC software poster timing**
 
 - Four FFmpeg frame threads for HD through 4K poster walks in software.
