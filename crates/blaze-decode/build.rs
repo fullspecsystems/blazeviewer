@@ -36,6 +36,8 @@ fn main() {
         if target_os == "windows" {
             let (root, triplet) = vcpkg_tree();
             c.include(format!("{root}/installed/{triplet}/include"));
+            println!("cargo:rerun-if-changed=csrc/d3d11_video.c");
+            c.file("csrc/d3d11_video.c");
         } else if let Some(dir) = std::env::var_os("FFMPEG_DIR") {
             c.include(std::path::PathBuf::from(dir).join("include"));
         } else {

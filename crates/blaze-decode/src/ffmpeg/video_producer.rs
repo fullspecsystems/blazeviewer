@@ -1867,9 +1867,10 @@ mod dovi_tests {
             }
         }
         eprintln!(
-            "mapped {mapped}/{count} dual={dual} after {:?} hw={}",
+            "mapped {mapped}/{count} dual={dual} after {:?} hw={} threads={}",
             start.elapsed(),
-            super::super::hw::is_hw_frame(reader.decoder.format())
+            super::super::hw::is_hw_frame(reader.decoder.format()),
+            reader.decoder.threading().count
         );
         assert!(count > 0);
         times.sort_unstable();

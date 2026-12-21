@@ -199,6 +199,20 @@ pub fn try_enable(
     if rc < 0 || device_ctx.is_null() {
         return None;
     }
+    let session = HwSession { device_ctx };
+    #[cfg(windows)]
+    {
+        // Parallels can create the device but advertise zero decoders.
+        // Fall back before opening the codec so both HEVC layers can use
+        // frame threads. A fallback during format negotiation is too late.
+        unsafe extern "C" {
+            fn blaze_d3d11_has_video_profiles(device: *const ff::ffi::AVBufferRef) -> i32;
+        }
+        // SAFETY: session owns the initialized FFmpeg device for this call.
+        if unsafe { blaze_d3d11_has_video_profiles(device_ctx) } == 0 {
+            return None;
+        }
+    }
 
     // SAFETY: the context is freshly built from parameters and not yet opened;
     // set the hwaccel format callback (which selects `kind`'s hardware pixel
@@ -208,7 +222,7 @@ pub fn try_enable(
         (*raw).get_format = Some(get_hw_format);
         (*raw).hw_device_ctx = ff::ffi::av_buffer_ref(device_ctx);
     }
-    Some(HwSession { device_ctx })
+    Some(session)
 }
 
 /// Decode on every core when no hardware device is attached. libavcodec's

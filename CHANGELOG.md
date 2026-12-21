@@ -36,10 +36,10 @@ and copy text on Mac, Windows and now the Linux AppImage.
   Vision color mapping to compatible HEVC video, including Profile 5 files
   that would otherwise look green or purple. Supported Profile 7 UHD
   Blu-rays and MKVs can also use the enhancement layer. Open Details
-  during playback to see which layers Blaze is using. On Windows these
-  videos decode on the graphics card through Blaze's own decoder, so they
-  play without Microsoft's HEVC Video Extensions, and their posters and
-  copied frames show the corrected colors too.
+  during playback to see which layers Blaze is using. On Windows, Blaze
+  plays these videos without Microsoft's HEVC Video Extensions. It uses
+  the graphics card when supported and falls back to the CPU. Profile 5
+  posters and copied frames show the corrected colors too.
 - Open an unencrypted DVD folder, its `VIDEO_TS` directory or
   `VIDEO_TS/VIDEO_TS.IFO`. Press **P** to play the main feature across
   split VOB files. Browse other titles with **Space** and **Backspace**,
