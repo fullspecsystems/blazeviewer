@@ -2105,37 +2105,37 @@
         "id": 219,
         "title": "Windows: opening Thumbnails in a folder of HDR movies crashes",
         "description": "Shift+T on a folder with HDR movies panicked in egui's image upload: a poster tile reached the RGBA8 store as 16-bit half floats.",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
-        "details": "Dowd, 2026-12-21, Windows x64 on 0eca847f: 3 of 3 crashes on the Movies share, with the folder scan on and off (512×288 at 8 bytes a pixel). Rowan: AppCore::land_selection_tile stored any untagged tile without checking its format. HDR selections cut theirs as Rgba16F. Fixed in shared code: engine::select_item tone-maps the tile on its worker, and land_selection_tile sends anything that isn't RGBA8 to the derive thread. Mac and Linux have no selection route, so they were not affected. Dowd: released 0.8.0 opens the same folder normally, so the crash is new since then and needs no changelog entry. Windows ARM64 VM: core 1461 tests at b0d740a2 (Rowan), and Shift+T over 16 HDR and 6 SDR files in a release build of 96a946d1 with no crash (Armin). Still owed: Dowd's retest of the fix on the x64 Movies share.",
+        "details": "Dowd, 2026-12-21, Windows x64 on 0eca847f: 3 of 3 crashes on the Movies share, with the folder scan on and off (512×288 at 8 bytes a pixel). Rowan: AppCore::land_selection_tile stored any untagged tile without checking its format. HDR selections cut theirs as Rgba16F. Fixed in shared code: engine::select_item tone-maps the tile on its worker, and land_selection_tile sends anything that isn't RGBA8 to the derive thread. Mac and Linux have no selection route, so they were not affected. Dowd: released 0.8.0 opens the same folder normally, so the crash is new since then and needs no changelog entry. Windows ARM64 VM: core 1461 tests at b0d740a2 (Rowan), and Shift+T over 16 HDR and 6 SDR files in a release build of 96a946d1 with no crash (Armin). Dowd, Windows x64, b0d740a2: no crash on the Movies share with the scan on or off, HDR tiles match their main-view frames, and SDR tiles are pixel-identical to before the fix.",
         "testStrategy": "Unit tests an_hdr_selection_tile_is_tone_mapped_before_it_is_stored and an_hdr_walks_tile_leaves_the_worker_as_rgba8. On Windows, press Shift+T in a folder of HDR movies and check the tiles appear with sensible colours.",
         "subtasks": [],
-        "updatedAt": "2026-12-21T23:25:00.000Z"
+        "updatedAt": "2026-12-22T00:05:00.000Z"
       },
       {
         "id": 220,
         "title": "Windows: Undo Delete fails when Explorer hides file extensions",
         "description": "With HideFileExt=1, the Windows default, Del recycles the file but Blaze shows the permanent-delete icon and Ctrl+Z restores nothing.",
-        "status": "in-progress",
+        "status": "review",
         "priority": "high",
         "dependencies": [],
-        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact.",
+        "details": "Armin, 2026-12-21, ARM64 VM, 96a946d1. The file is safe in the Recycle Bin. trash 5.2.6 list() returns a display name without the extension, so find_trashed in crates/blaze-app-core/src/delete.rs finds no match and recycle returns Permanent, which records no undo. restore_all passes the same name to MoveItem, so the handle needs the real file name too, or the restore would drop the extension. The code and the trash version are the same in 0.8.0. Armin owns the fix. Keep Linux matching exact. || 2026-12-21: fixed by Armin in dcfd1dc5. pick_binned needs the original folder, the listed name with or without its extension, the real extension on the bin's own $R file, and a deletion no older than this one. A tie offers no Undo. The handle takes the real file name before a restore. Checked on the ARM64 VM with extensions hidden: core 1453, the real-bin round trip, and Del then Ctrl+Z in the app with matching names and hashes. Rowan reviewed it: Mac core 1446 and the Linux gate pass. Dowd: Undo worked on x64 with extensions shown before the fix. Still owed: Ember's read as Windows expert, and the ignored round-trip test on x64 with extensions shown.",
         "testStrategy": "Pure matching tests, including two binned files with the same stem and different extensions. The ignored recycle_then_restore test on Windows with extensions hidden and shown. In the app: Del, then Ctrl+Z, and check the icon, the name and the contents.",
         "subtasks": [],
-        "updatedAt": "2026-12-21T23:25:00.000Z"
+        "updatedAt": "2026-12-22T00:05:00.000Z"
       },
       {
         "id": 221,
         "title": "HDR thumbnails shift saturated colours",
         "description": "The strip compressed each channel on its own, so an orange HDR patch came out yellow. The main view, export and Copy keep hue.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "details": "Armin measured it on the colour cards, ARM64 VM: main view 219,134,0 against tile 219,178,0. Rowan: derive_f16 and scrgb_f16_to_srgb8 (HDR Live Photo motion on Windows) in crates/blaze-decode/src/thumb.rs now use blaze_color::tonemap::hdr_to_sdr. 0.8.0 has it for HDR photos. Still owed: Armin's second measurement of the cards.",
+        "details": "Armin measured it on the colour cards, ARM64 VM: main view 219,134,0 against tile 219,178,0. Rowan: derive_f16 and scrgb_f16_to_srgb8 (HDR Live Photo motion on Windows) in crates/blaze-decode/src/thumb.rs now use blaze_color::tonemap::hdr_to_sdr. 0.8.0 has it for HDR photos. Armin measured again on the ARM64 VM: the orange patch matches the main view on 7 of 8 cards and is within 2 levels on the other.",
         "testStrategy": "hdr_tiles_and_motion_keep_the_main_views_hue, then the colour cards in a Windows build.",
         "subtasks": [],
-        "updatedAt": "2026-12-21T23:25:00.000Z"
+        "updatedAt": "2026-12-22T00:05:00.000Z"
       },
       {
         "id": 222,
@@ -2148,12 +2148,24 @@
         "testStrategy": "Compare poster and first frame levels on the PQ and HLG cards on an SDR display.",
         "subtasks": [],
         "updatedAt": "2026-12-21T23:25:00.000Z"
+      },
+      {
+        "id": 223,
+        "title": "Mac: the blaze command can open menus and no window",
+        "description": "macOS can save the viewer window as closed for Blaze's app identity. A direct launch then restored that every time and came up with no window.",
+        "status": "done",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Reported by Dom, reproduced by Rowan 2026-12-21 on macOS 27.2. New since 0.8.0 (daaa0034, the single Window scene), so no changelog entry. Fixed in BlazeViewerMacApp.swift: with no window after launch, Blaze sends itself the reopen event that `open` sends. What puts macOS in that state is unknown: quitting, closing the window, SIGTERM, SIGKILL and upgrading from 0.8.0 did not. A scratch HOME does not isolate this state. Use an app copy with another bundle identifier.",
+        "testStrategy": "Launch the binary directly with and without a path and count windows. Compare with `open -n` and 0.8.0 before clearing any state.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:05:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-21T23:25:00.000Z",
-      "taskCount": 77,
+      "lastModified": "2026-12-22T00:05:00.000Z",
+      "taskCount": 78,
       "completedCount": 3,
       "tags": [
         "master"
