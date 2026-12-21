@@ -44,7 +44,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 - On Windows, HEVC (H.265) video plays without Microsoft's HEVC Video
   Extensions, including iPhone videos and most 4K movies. Blaze uses the
   graphics card when supported and falls back to the CPU. Posters for these
-  videos also appear faster. Live Photo motion still needs the extension.
+  videos also appear faster. Live Photo motion needs no extension either,
+  and it starts sooner.
 - Open an unencrypted DVD folder, its `VIDEO_TS` directory or
   `VIDEO_TS/VIDEO_TS.IFO`. Press **P** to play the main feature across
   split VOB files. Browse other titles with **Space** and **Backspace**,
@@ -144,6 +145,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- On Windows, some iPhone Live Photos showed black strips along the right
+  and bottom edges while their motion played.
 - Dolby Vision videos now use the bundled decoder for posters on Mac
   and Windows. Some previously showed an SDR image or a blank tile.
 - On Windows, 4K HDR posters appear faster when browsing or resizing

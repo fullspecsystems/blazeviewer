@@ -81,6 +81,8 @@ pub mod demux;
 pub mod frame_at;
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod hw;
+#[cfg(all(windows, feature = "ffprobe"))]
+pub mod live_motion;
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
 pub mod poster;
 #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]

@@ -18,8 +18,14 @@ the published manual. Use the Git history of this file for earlier releases.
   and Rowan's next note's Windows poster line (all HEVC posters on
   Windows now use the bundled decoder). The **Video Codec Needed** card
   remains for AV1, VP9 and MPEG-2 when their (free) extensions are missing.
-- One exception: Live Photo motion still plays through Windows, so an
-  iPhone Live Photo's motion still needs HEVC Video Extensions.
+- Live Photo motion follows (second commit): HEVC motion (iPhone 7 and
+  later) decodes with the bundled FFmpeg too, so it needs no extension,
+  starts sooner and no longer shows black strips on 1440x1080 clips. Older
+  H.264 Live Photos still use Windows' own decoder, which ships with
+  Windows. Unverified: Live Photo *audio* still plays through Windows'
+  media player, and whether that player plays the sound of an HEVC clip on
+  a PC without the extension hasn't been tested. Until it is, don't promise
+  Live Photo sound on such a PC.
 - Tested on Windows x64 with the extension hidden by a test switch:
   HEVC HDR10 MP4 and MKV, Dolby Vision Profile 5, and a 4K HDR10 film over
   the network (graphics card decode). Not yet seen on a PC that truly

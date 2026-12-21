@@ -68,6 +68,9 @@ pub fn ff_decode_video_poster_within(
 pub(super) enum DecodePurpose {
     Poster,
     FrameCapture,
+    /// A Live Photo's motion, decoded start to end in software.
+    #[cfg_attr(not(all(windows, feature = "ffprobe")), allow(dead_code))]
+    Motion,
 }
 
 /// Build the video decoder for `index`, attaching hardware decode
@@ -99,7 +102,10 @@ pub(super) fn decoder_for(
     let tiny = cfg!(target_os = "macos")
         && codec_id == ff::codec::Id::H264
         && u64::from(facts.width) * u64::from(facts.height) <= 320 * 240;
-    let mut hw = if tiny {
+    // Live Photo motion is short and at most about 1920x1440. Creating a D3D11VA
+    // device costs ~200 ms per clip, more than the whole software decode (4 frame
+    // threads: first frame in 30-44 ms against 225-269 ms, 2026-12-21, x64).
+    let mut hw = if tiny || purpose == DecodePurpose::Motion {
         None
     } else {
         super::hw::try_enable(&mut cctx, codec_id)
@@ -111,7 +117,7 @@ pub(super) fn decoder_for(
     let open = |mut ctx: ff::codec::context::Context, hardware: bool| {
         let pixels = u64::from(facts.width) * u64::from(facts.height);
         if !hardware
-            && purpose == DecodePurpose::Poster
+            && matches!(purpose, DecodePurpose::Poster | DecodePurpose::Motion)
             && codec_id == ff::codec::Id::HEVC
             && (1280 * 720..=4096 * 2160).contains(&pixels)
         {

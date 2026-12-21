@@ -1455,7 +1455,7 @@ pub(crate) fn fit_dims(w: u32, h: u32, fit: FitBox) -> (u32, u32) {
     (fw, fh)
 }
 
-fn codec_name(sub: &windows::core::GUID) -> &'static str {
+pub(crate) fn codec_name(sub: &windows::core::GUID) -> &'static str {
     let named = [
         (MFVideoFormat_H264, "H.264"),
         (MFVideoFormat_HEVC, "HEVC"),

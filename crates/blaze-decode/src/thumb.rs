@@ -157,6 +157,33 @@ fn srgb_oetf(c: f32) -> f32 {
 }
 
 /// Per-channel extended Reinhard — the mirror of the present shader's tone-map.
+/// fp16 scRGB scene-linear RGBA (8 bytes a pixel) to sRGB8 at the same size:
+/// the shader's per-channel extended Reinhard with white point `peak`, then the
+/// sRGB curve. For HDR frames headed to an SDR-only consumer (Live Photo
+/// motion). `None` if the buffer is the wrong length.
+#[cfg_attr(not(all(windows, feature = "ffprobe")), allow(dead_code))]
+pub(crate) fn scrgb_f16_to_srgb8(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    peak: f32,
+) -> Option<Vec<u8>> {
+    let n = width as usize * height as usize;
+    if pixels.len() != n * 8 {
+        return None;
+    }
+    let lw = peak.max(1.0);
+    let mut out = vec![0u8; n * 4];
+    for (src, dst) in pixels.chunks_exact(8).zip(out.chunks_exact_mut(4)) {
+        for c in 0..3 {
+            let v = half::f16::from_le_bytes([src[c * 2], src[c * 2 + 1]]).to_f32();
+            dst[c] = to_u8(srgb_oetf(reinhard(v, lw)));
+        }
+        dst[3] = 255;
+    }
+    Some(out)
+}
+
 fn reinhard(v: f32, lw: f32) -> f32 {
     let x = v.max(0.0);
     x * (1.0 + x / (lw * lw)) / (1.0 + x)

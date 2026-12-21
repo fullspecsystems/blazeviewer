@@ -3,9 +3,9 @@
 //! The Windows sibling of the macOS AVAssetReader decoder (`livephoto.rs`) and the Linux
 //! FFmpeg one (`ff_live.rs`), behind the same [`decode_live_motion_streaming`] seam: an
 //! `IMFSourceReader` reads the `.mov`'s video track and the OS decodes each sample to
-//! RGB32 (H.264 ships with Windows; HEVC — iPhone 7 and later — needs the **HEVC Video
-//! Extensions** Store package). A missing codec surfaces as a decode error, never a crash
-//! — exactly the WIC HEIC/AVIF pattern (`wic.rs`), whose codec-extension caveat this shares.
+//! RGB32. Only H.264 motion (older iPhones) reaches it now: HEVC motion (iPhone 7 and
+//! later) is handed to the bundled FFmpeg first (`ffmpeg::live_motion`), so it needs no
+//! HEVC Video Extensions. A missing codec surfaces as a decode error, never a crash.
 //!
 //! **Streaming** (task #69): the Source Reader is already a strictly sequential decoder,
 //! so each decoded frame is emitted through the [`MotionChunk`] contract the moment it's
@@ -64,6 +64,22 @@ pub fn decode_live_motion_streaming(
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(MotionChunk),
 ) {
+    // HEVC motion (iPhone 7 and later) decodes with the bundled FFmpeg, like
+    // every other HEVC video, so it needs no HEVC Video Extensions. H.264 motion
+    // stays here: its decoder ships with Windows and the FFmpeg build has none.
+    #[cfg(feature = "ffprobe")]
+    {
+        let input = crate::VideoInput::Path(path.to_path_buf());
+        if crate::ffmpeg::dovi::header_route(&input) {
+            crate::ffmpeg::live_motion::ff_live_motion_streaming(
+                &input,
+                max_long_edge,
+                cancel,
+                emit,
+            );
+            return;
+        }
+    }
     ensure_mf();
 
     // A COM failure that escapes `stream_inner` becomes a terminal `Failed` here (with the
@@ -141,6 +157,17 @@ unsafe fn stream_inner(
     let reader: IMFSourceReader = MFCreateSourceReaderFromURL(&url, &attrs)?;
 
     let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+    // `BLAZE_MF_HIDE` (a test switch) can make this codec act as if missing.
+    if let Ok(native) = reader.GetNativeMediaType(video, 0) {
+        if let Ok(subtype) = native.GetGUID(&MF_MT_SUBTYPE) {
+            let codec = crate::mf_poster::codec_name(&subtype);
+            if let Err(e) = crate::mf_poster::mf_hidden_codec(codec) {
+                emit(MotionChunk::Failed(e));
+                return Ok(());
+            }
+        }
+    }
 
     // Read the honest color transform from the *native* type, before we force RGB32 — the
     // video processor fixes the YUV→RGB matrix but not the primaries (see `native_color`).

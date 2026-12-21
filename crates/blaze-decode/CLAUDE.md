@@ -225,8 +225,12 @@ header only (0.2 ms local, 20–35 ms SMB, against 0.1–0.5 s for the stream pr
 Foundation decode as if the Store extension were missing, which is how a PC that has it tests
 one that doesn't. FFmpeg posters keep no replay locator (`ff_dovi_poster_select`), so a recut
 walks again; measured on six 4K HEVC films over SMB they still came in faster than or level with
-Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). Live Photo motion
-(`mf_video::decode_live_motion`) still decodes with Media Foundation. D3D11VA reads every 4K frame back
+Media Foundation's walk, 0.5–2.0 s against 0.9–5.9 s (`hevc_poster_timing`, an ignored test). HEVC Live Photo
+motion follows the same route (`ffmpeg/live_motion.rs`, entered from `mf_video::decode_live_motion_streaming`),
+in **software** with four frame threads: a D3D11VA device costs ~200 ms to create, more than a whole
+clip's decode (first frame 30–44 ms against 225–269 ms on D3D11VA and 75–135 ms on MF). H.264 motion
+stays on MF; the Windows FFmpeg has no H.264 decoder. Live Photo audio is still the WinRT
+`MediaPlayer` (`blaze-app/src/live_audio.rs`). D3D11VA reads every 4K frame back
 synchronously (~15 ms p50 at 4K, HDR10 alone), so the 5090 box decodes FEL in software slightly faster (frame threads, 14.5 ms p50); both
 clear 24 fps with room. libavcodec's default is one thread: `hw::software_threads` turns on
 frame threading whenever no device is attached.
