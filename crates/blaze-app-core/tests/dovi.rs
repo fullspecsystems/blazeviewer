@@ -4,7 +4,7 @@
 use blaze_decode::*;
 use std::{
     sync::{atomic::AtomicBool, mpsc::channel, Arc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[test]
@@ -93,16 +93,35 @@ fn mapped_playback_and_seek() {
     .enumerate()
     {
         let generation = SeekGeneration(i as u64 + 1);
+        let target = Duration::from_secs_f64(secs);
+        let started = Instant::now();
         cmd.send(VideoProducerMsg::SeekTo {
-            target: Duration::from_secs_f64(secs),
+            target,
             generation,
             preview_window: Duration::ZERO,
         })
         .unwrap();
         let mut matches = 0;
+        let mut previous = None;
         for j in 0..48 {
             let landed = next();
             assert_eq!(landed.seek_generation, generation);
+            // Both decoders buffer pictures. A stale pair could still have
+            // perfectly valid metadata and the new generation after a flush.
+            if let Some(pts) = previous {
+                assert!(landed.pts > pts, "out of order after {secs}s at frame {j}");
+            } else {
+                eprintln!(
+                    "seek {secs}s landed at {:?} in {:?}",
+                    landed.pts,
+                    started.elapsed()
+                );
+                // These fixtures are 23.976 fps or faster. Allow one frame
+                // forward and one millisecond of container timestamp rounding.
+                assert!(landed.pts + Duration::from_millis(1) >= target);
+                assert!(landed.pts <= target + Duration::from_millis(43));
+            }
+            previous = Some(landed.pts);
             assert!(landed.is_well_formed());
             if landed
                 .color

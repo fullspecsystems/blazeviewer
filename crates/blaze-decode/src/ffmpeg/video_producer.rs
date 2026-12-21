@@ -348,7 +348,11 @@ impl Reader {
                 out_w,
                 out_h,
                 fit_desc,
-                if reader._hw.is_some() { "VideoToolbox" } else { "SOFTWARE" },
+                if matches!(reader.initial, InitialState::Ready { .. }) {
+                    super::hw::hardware_backend(reader.decoder.format()).unwrap_or("SOFTWARE")
+                } else {
+                    "unknown"
+                },
                 reader.conv.output_format(),
                 reader.facts.rotation,
             );
@@ -599,7 +603,7 @@ impl Reader {
         if rc < 0 {
             return Err(format!("video seek failed: {}", ff::Error::from(rc)));
         }
-        self.decoder.flush();
+        super::hw::flush_video(&mut self.decoder);
         if let Some(el) = &mut self.layer {
             el.flush();
         }
@@ -1790,6 +1794,28 @@ mod dovi_tests {
         }
     }
 
+    // With one picture left in the 30-frame HEVC fixture, VideoToolbox
+    // can return frame 30 immediately after a seek to frame 1.
+    #[test]
+    fn hevc_backward_seek_discards_reordered_pictures() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/hdr_pq.mp4");
+        let (mut reader, _) = Reader::open(
+            &VideoInput::Path(path),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            opts(true, true),
+        )
+        .unwrap();
+        let first = reader.read_frame().unwrap().unwrap().0;
+        for _ in 1..29 {
+            reader.decode_raw().unwrap().unwrap();
+        }
+        reader.seek(first).unwrap();
+        let landed = reader.read_frame().unwrap().unwrap().0;
+        assert_eq!(landed, first);
+    }
+
     /// The real producer, after hardware decode, including reordered frames.
     #[test]
     #[ignore = "set PB_DOVI_TEST to an HEVC DoVi movie and BLAZE_DV_KIND to single or dual"]
@@ -1843,7 +1869,7 @@ mod dovi_tests {
         eprintln!(
             "mapped {mapped}/{count} dual={dual} after {:?} hw={}",
             start.elapsed(),
-            reader._hw.is_some()
+            super::super::hw::is_hw_frame(reader.decoder.format())
         );
         assert!(count > 0);
         times.sort_unstable();

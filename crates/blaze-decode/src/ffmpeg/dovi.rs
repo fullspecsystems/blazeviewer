@@ -216,7 +216,7 @@ pub(super) mod layer {
             })
         }
         pub fn flush(&mut self) {
-            self.decoder.flush();
+            hw::flush_video(&mut self.decoder);
             self.frames.clear();
             self.delayed.clear();
             self.minimal = false;
@@ -268,7 +268,7 @@ pub(super) mod layer {
                     if !self.minimal {
                         self.minimal = true;
                         self.frames.clear();
-                        self.decoder.flush();
+                        hw::flush_video(&mut self.decoder);
                     }
                     return Some(Picture {
                         mapping,

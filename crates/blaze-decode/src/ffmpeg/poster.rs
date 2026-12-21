@@ -219,7 +219,7 @@ impl PosterBackend for PosterWalk<'_> {
             }
             return Err(SeekError::Failed);
         }
-        self.decoder.flush();
+        super::hw::flush_video(&mut self.decoder);
         self.eof_sent = false;
         Ok(())
     }

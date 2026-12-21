@@ -87,10 +87,18 @@ impl HwKind {
 /// to `av_hwframe_transfer` before conversion. Everything else is already a CPU
 /// (software) frame the converter takes directly.
 pub fn is_hw_frame(fmt: ff::format::Pixel) -> bool {
-    matches!(
-        fmt,
-        ff::format::Pixel::VIDEOTOOLBOX | ff::format::Pixel::VAAPI | ff::format::Pixel::D3D11
-    )
+    hardware_backend(fmt).is_some()
+}
+
+/// Device creation can succeed even when the codec falls back to software.
+/// Report the negotiated surface format after decoding the first picture.
+pub(super) fn hardware_backend(fmt: ff::format::Pixel) -> Option<&'static str> {
+    match fmt {
+        ff::format::Pixel::VIDEOTOOLBOX => Some("VideoToolbox"),
+        ff::format::Pixel::VAAPI => Some("VAAPI"),
+        ff::format::Pixel::D3D11 => Some("D3D11VA"),
+        _ => None,
+    }
 }
 
 /// Codecs shipping silicon reliably hardware-decodes. **VP8 is excluded by
@@ -216,6 +224,20 @@ pub fn software_threads(ctx: &mut ff::codec::context::Context) {
     ctx.set_threading(config);
 }
 
+/// Reset a reused decoder before sending packets from a new position.
+/// With HEVC on VideoToolbox, libavcodec can still return a reordered
+/// picture immediately after avcodec_flush_buffers. Anything available
+/// before the first new packet belongs to the old position. Discard it
+/// here, before it can acquire the new seek generation or pair with a
+/// picture from the other layer.
+pub(super) fn flush_video(decoder: &mut ff::decoder::Video) {
+    decoder.flush();
+    if decoder.id() == ff::codec::Id::HEVC {
+        let mut stale = ff::frame::Video::empty();
+        while decoder.receive_frame(&mut stale).is_ok() {}
+    }
+}
+
 /// If `frame` is a hardware surface, transfer it to a CPU **NV12/P010** frame
 /// (the software format chosen by leaving `dst` clean) and copy its side data
 /// (color metadata, timestamps) across; otherwise `None` (it's already a CPU
@@ -246,6 +268,15 @@ pub fn transfer_if_hw(frame: &ff::frame::Video) -> Result<Option<ff::frame::Vide
 #[cfg(all(test, feature = "ffvideo"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_report_the_negotiated_surface_even_after_software_fallback() {
+        use ff::format::Pixel;
+        assert_eq!(hardware_backend(Pixel::VIDEOTOOLBOX), Some("VideoToolbox"));
+        assert_eq!(hardware_backend(Pixel::D3D11), Some("D3D11VA"));
+        assert_eq!(hardware_backend(Pixel::VAAPI), Some("VAAPI"));
+        assert_eq!(hardware_backend(Pixel::YUV420P10LE), None);
+    }
 
     #[test]
     fn vp8_and_legacy_codecs_stay_on_software() {

@@ -138,6 +138,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- On Mac, seeking backward in an HEVC movie could leave playback at
+  the old position, including in Dolby Vision videos.
 - Surround sound on DVDs, Blu-rays and MKVs could play much too quietly
   in stereo on Mac. Blaze now keeps dialogue at its intended level and
   limits peaks when needed. On Windows, dialogue could disappear when
