@@ -116,6 +116,16 @@ the published manual. Use the Git history of this file for earlier releases.
   is on while playing and resumed, and off when opened but not playing,
   paused, moved off, after the clip ended, and after quitting.
 
+**Unreleased · Ember · Close-only title bar on fixed-size dialogs (Windows)**
+
+- About, Confirm Delete, the Esc question and the other questions and messages
+  show only Close in the title bar. Settings, which can be resized, keeps
+  Minimize and Maximize. Linux window managers draw their own buttons, so
+  Linux may not change.
+- Recapture a Windows screenshot of a dialog only if the title bar shows.
+- Tested on Windows x64 (release build, scripted): window styles of Settings,
+  About, Confirm Delete and the Esc question, before and after.
+
 **Unreleased · Ember · Dialogs stay in front of the viewer (Windows)**
 
 - Settings, About and every question or message (Confirm Delete, Password

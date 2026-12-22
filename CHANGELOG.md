@@ -91,6 +91,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, Settings and Blaze Viewer's questions and messages stay in front of the
   viewer, including in full screen, even after you click the photo. When one closes,
   the viewer has the keyboard again.
+- On Windows, questions, messages and About have only a Close button in the title bar.
+  The Minimize and Maximize buttons there did nothing useful. Settings keeps all three.
 - The screen stays on while a video or slideshow plays, and can go to sleep again once it's
   paused or stopped.
 - On Windows and Linux, Reset in Settings asks before it restores the defaults, and

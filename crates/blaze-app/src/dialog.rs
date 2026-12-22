@@ -16,7 +16,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Theme, Window, WindowId};
+use winit::window::{Theme, Window, WindowButtons, WindowId};
 
 use blaze_app_core::prompt::{default_instruction, length_preset_index, LENGTH_PRESETS};
 use blaze_decode::{decode_named_bytes, FitBox};
@@ -562,6 +562,18 @@ pub struct DialogWindow {
     pub remember: bool,
 }
 
+/// The title bar's buttons. A dialog that can't be resized has only Close, as Windows' own
+/// questions do: a Maximize that does nothing, or a Minimize that hides a question, has no
+/// use. Settings can be resized, so it keeps all three. (Windows hides both boxes when
+/// neither is allowed, rather than drawing them greyed.)
+fn title_buttons(resizable: bool) -> WindowButtons {
+    if resizable {
+        WindowButtons::all()
+    } else {
+        WindowButtons::CLOSE
+    }
+}
+
 impl DialogWindow {
     /// Create and show the dialog window, centered over `parent` (the main viewer
     /// window) when given. `refresh_hz` caps the Settings "max photos/sec" slider;
@@ -604,6 +616,7 @@ impl DialogWindow {
             .with_title(title)
             .with_inner_size(LogicalSize::new(w, h))
             .with_resizable(resizable)
+            .with_enabled_buttons(title_buttons(resizable))
             // Use the Blaze Viewer icon, not the generic default (the Win32 call below
             // then upgrades it to the .exe's crisp multi-size .ico on Windows).
             .with_window_icon(crate::load_window_icon())
@@ -3764,6 +3777,14 @@ mod tests {
         let defaults = SettingsDraft::from_settings(&settings::Settings::default(), 120);
         assert_eq!(d.describe_model, defaults.describe_model);
         assert_eq!(d.subtitle_style(), defaults.subtitle_style());
+    }
+
+    /// A fixed-size dialog offers only Close; Settings, which resizes, keeps all three.
+    #[test]
+    fn only_a_resizable_dialog_can_be_maximized() {
+        use winit::window::WindowButtons;
+        assert_eq!(super::title_buttons(false), WindowButtons::CLOSE);
+        assert_eq!(super::title_buttons(true), WindowButtons::all());
     }
 
     /// From the keyboard: Space on Reset… asks, and a second Space answers Cancel, because
