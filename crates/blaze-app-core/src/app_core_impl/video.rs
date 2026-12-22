@@ -2140,6 +2140,17 @@ impl AppCore {
         }
     }
 
+    /// Whether the shell should keep the display on (and the system awake): true
+    /// while the video on screen is playing or means to (through a seek or a
+    /// buffering stall, so the request doesn't flicker), and false once it is
+    /// paused, stopped, ended, failed, closed, or no longer the item shown.
+    /// Each host turns this into its own power request (Windows
+    /// `SetThreadExecutionState`, macOS IOPMAssertion, Linux the idle inhibitor)
+    /// and re-reads it after every event it handles.
+    pub fn wants_display_awake(&self) -> bool {
+        self.video_shows_pause()
+    }
+
     /// Whether the playback clock is running. Drives timed repaints and
     /// cursor hiding independently of the Play/Pause button.
     pub fn video_playing(&self) -> bool {
@@ -2253,6 +2264,100 @@ mod tests {
             Some(Duration::from_secs_f64(12.5)),
             "a straggler must not be believed"
         );
+    }
+
+    /// The display stays on only while the video on screen plays (or is about to,
+    /// through a seek or a stall), on the backend the shells drive with state reports.
+    #[test]
+    fn the_display_stays_awake_only_while_the_shown_video_plays() {
+        use crate::video::VideoSessionState::*;
+        let mut core = core_with_a_native_video();
+        for (state, awake) in [
+            (Playing, true),
+            (Buffering, true),
+            (Paused, false),
+            (Ended, false),
+            (Failed, false),
+            (Stopped, false),
+        ] {
+            let Some(ActiveVideoBackend::Native(p)) = core.video.as_mut() else {
+                unreachable!()
+            };
+            p.on_state_changed(blaze_decode::VideoSessionId(7), state);
+            assert_eq!(core.wants_display_awake(), awake, "{state:?}");
+        }
+
+        let Some(ActiveVideoBackend::Native(p)) = core.video.as_mut() else {
+            unreachable!()
+        };
+        p.on_state_changed(blaze_decode::VideoSessionId(7), Playing);
+        assert!(core.wants_display_awake());
+        core.displayed_item = Some(1);
+        assert!(
+            !core.wants_display_awake(),
+            "moving to a photo lets the display sleep, even if the video winds down later"
+        );
+        core.displayed_item = Some(0);
+        core.video = None;
+        assert!(!core.wants_display_awake(), "a closed video lets it sleep");
+    }
+
+    /// The same rule on the session backend Windows and Linux decode into: playing keeps
+    /// the display on, pausing releases it, resuming takes it back, stopping releases it.
+    #[test]
+    fn a_session_video_keeps_the_display_awake_until_paused_or_stopped() {
+        use crate::video::{SeekGeneration, VideoProducerEvent, VideoSessionState};
+        use blaze_decode::video::VideoColorInfo;
+        let sid = blaze_decode::VideoSessionId(3);
+        let mut core = test_core();
+        let (session, io) = crate::video_session::VideoSession::new(sid, 4);
+        core.video = Some(ActiveVideoBackend::Session(
+            crate::video_session::ActiveVideo::new(session, 0),
+        ));
+        core.displayed_item = Some(0);
+        assert!(
+            !core.wants_display_awake(),
+            "still opening: nothing is playing yet"
+        );
+
+        io.events
+            .send(VideoProducerEvent::Opened {
+                session_id: sid,
+                duration: Some(Duration::from_secs(10)),
+                width: 1,
+                height: 1,
+                has_audio: false,
+                frame_bytes: 4,
+            })
+            .unwrap();
+        for i in 0..4u64 {
+            io.events
+                .send(VideoProducerEvent::Frame(blaze_decode::VideoFrame {
+                    session_id: sid,
+                    seek_generation: SeekGeneration::FIRST,
+                    pts: Duration::from_millis(i * 33),
+                    width: 1,
+                    height: 1,
+                    format: blaze_decode::PixelFormat::Rgba8,
+                    pixels: vec![0; 4],
+                    color: VideoColorInfo::srgb(),
+                }))
+                .unwrap();
+        }
+        core.poll_video();
+        assert_eq!(
+            core.video.as_ref().map(|v| v.state()),
+            Some(VideoSessionState::Playing)
+        );
+        assert!(core.wants_display_awake(), "playing");
+
+        let now = Instant::now();
+        core.session_mut().unwrap().session.pause(now);
+        assert!(!core.wants_display_awake(), "paused");
+        core.session_mut().unwrap().session.resume(now);
+        assert!(core.wants_display_awake(), "resumed");
+        core.session_mut().unwrap().session.stop();
+        assert!(!core.wants_display_awake(), "stopped");
     }
 
     /// A core with a live `VideoSession` on item 0 — the state `tick_subtitles` only
