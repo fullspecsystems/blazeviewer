@@ -3816,6 +3816,13 @@ impl App {
         if !self.core.may_quit() {
             return;
         }
+        // From here a new launch is refused and runs by itself: this process may live on a
+        // while writing exports, and a file handed to it now would never be shown. A launch
+        // that got in first keeps the app open instead; the next tick opens it.
+        #[cfg(windows)]
+        if !single_instance::close_for_exit() {
+            return;
+        }
         if let Some(a) = self.window.as_ref() {
             a.set_visible(false);
         }

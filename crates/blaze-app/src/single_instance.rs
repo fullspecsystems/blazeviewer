@@ -44,7 +44,6 @@
 
 use core::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -87,11 +86,54 @@ fn window_class() -> String {
 /// is actually one of ours, not an unrelated `WM_COPYDATA` from another app.
 const MAGIC: usize = 0x5042_3134;
 
-/// Paths received from secondary launches, drained by the app each tick.
-static INBOX: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// What secondary launches handed over, drained by the app each tick, and whether the app has
+/// begun to close. One lock for both, so a launch is either taken before the app starts closing
+/// (and keeps it open) or refused after (and runs by itself): never accepted and then lost.
+static INBOX: Mutex<Inbox> = Mutex::new(Inbox {
+    paths: Vec::new(),
+    raise: false,
+    closing: false,
+});
 
-/// A secondary launch asked the window to come forward ([`take_raise`]).
-static RAISE: AtomicBool = AtomicBool::new(false);
+struct Inbox {
+    /// Paths to open.
+    paths: Vec<PathBuf>,
+    /// A launch asked the window to come forward ([`take_raise`]).
+    raise: bool,
+    /// The app has begun to close ([`close_for_exit`]): launches are refused.
+    closing: bool,
+}
+
+impl Inbox {
+    /// Take a launch's paths (none for a bare launch, which only raises the window). False,
+    /// taking nothing, once the app has begun to close.
+    fn accept(&mut self, paths: Vec<PathBuf>) -> bool {
+        if self.closing {
+            return false;
+        }
+        self.paths.extend(paths);
+        self.raise = true;
+        true
+    }
+
+    /// Begin closing: refuse launches from now on. False, and nothing changes, when a launch is
+    /// already waiting: it was promised an answer, so the app stays open for it.
+    fn close(&mut self) -> bool {
+        if self.raise || !self.paths.is_empty() {
+            return false;
+        }
+        self.closing = true;
+        true
+    }
+}
+
+/// Called as the app starts to close for good (window hidden, files still being written).
+/// From then on a new launch is refused and runs by itself, instead of handing its file to a
+/// process that is going away. Returns false when a launch got in first: then the app should
+/// stay open and show it, which the next tick does.
+pub fn close_for_exit() -> bool {
+    INBOX.lock().map(|mut inbox| inbox.close()).unwrap_or(true)
+}
 
 /// Wakes the winit event loop when a forward arrives (the loop is `ControlFlow::Wait`,
 /// so an idle primary would otherwise never notice). Set once by [`serve`].
@@ -253,11 +295,15 @@ unsafe fn send_and_confirm(hwnd: HWND, paths: &[PathBuf]) -> Handoff {
     } else {
         None
     };
-    let mut result = if send_paths(hwnd, paths) {
-        Handoff::Delivered
-    } else {
-        Handoff::Lost
-    };
+    if !send_paths(hwnd, paths) {
+        // Refused (the primary is closing) or not ours: no need to watch it end. The election
+        // tries again at once and, if the primary is still there, runs this launch by itself.
+        if let Some(process) = process {
+            let _ = CloseHandle(process);
+        }
+        return Handoff::Lost;
+    }
+    let mut result = Handoff::Delivered;
     if let Some(process) = process {
         let ended = WaitForSingleObject(process, CONFIRM.as_millis() as u32) == WAIT_OBJECT_0;
         if ended {
@@ -320,13 +366,16 @@ pub fn serve<F: Fn() + Send + Sync + 'static>(waker: F) {
 /// accepted forward does, including one with nothing to open. Called by the app each tick
 /// after a wake, beside [`take_forwarded`].
 pub fn take_raise() -> bool {
-    RAISE.swap(false, Ordering::AcqRel)
+    INBOX
+        .lock()
+        .map(|mut inbox| std::mem::take(&mut inbox.raise))
+        .unwrap_or(false)
 }
 
 pub fn take_forwarded() -> Vec<PathBuf> {
     INBOX
         .lock()
-        .map(|mut v| std::mem::take(&mut *v))
+        .map(|mut inbox| std::mem::take(&mut inbox.paths))
         .unwrap_or_default()
 }
 
@@ -380,10 +429,11 @@ unsafe fn run_ipc_window() {
 }
 
 /// The message-only window's proc: accept our tagged `WM_COPYDATA`, split the
-/// newline-joined UTF-8 payload into paths, push them to the [`INBOX`], ask the window to
-/// come forward ([`RAISE`]), and wake the event loop. A launch with nothing to open sends
-/// an empty payload: it only raises the window, restoring it if minimized. Everything else
-/// falls through to the default proc.
+/// newline-joined UTF-8 payload into paths, put them in the [`INBOX`] with a request to come
+/// forward, and wake the event loop. A launch with nothing to open sends an empty payload: it
+/// only raises the window, restoring it if minimized. Once the app is closing the payload is
+/// refused (0), so the launch runs by itself. Everything else falls through to the default
+/// proc.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
         let cds = lparam.0 as *const COPYDATASTRUCT;
@@ -401,12 +451,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         .filter(|s| !s.is_empty())
                         .map(PathBuf::from)
                         .collect();
-                    if !paths.is_empty() {
-                        if let Ok(mut inbox) = INBOX.lock() {
-                            inbox.extend(paths);
-                        }
+                    let accepted = INBOX.lock().is_ok_and(|mut inbox| inbox.accept(paths));
+                    if !accepted {
+                        return LRESULT(0);
                     }
-                    RAISE.store(true, Ordering::Release);
                     if let Some(waker) = WAKER.get() {
                         waker();
                     }
@@ -526,6 +574,56 @@ mod tests {
             )
         };
         assert!(!take_raise());
+
+        // Once the app is closing, our own payload is refused, so the launch runs by itself.
+        assert!(close_for_exit());
+        let cds = COPYDATASTRUCT {
+            dwData: MAGIC,
+            cbData: 0,
+            lpData: std::ptr::null_mut(),
+        };
+        let r = unsafe {
+            wndproc(
+                HWND(std::ptr::null_mut()),
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM(&cds as *const COPYDATASTRUCT as isize),
+            )
+        };
+        assert_eq!(r.0, 0, "refused while closing");
+        assert!(!take_raise());
+    }
+
+    /// A launch that arrives before the app starts closing keeps it open; one that arrives after
+    /// is refused, so it runs by itself. Nothing accepted is ever dropped.
+    #[test]
+    fn a_closing_app_refuses_launches_and_keeps_those_it_took() {
+        let mut inbox = Inbox {
+            paths: Vec::new(),
+            raise: false,
+            closing: false,
+        };
+        assert!(inbox.accept(vec![PathBuf::from(r"C:\photos\a.jpg")]));
+        assert!(!inbox.close(), "a launch is waiting: stay open for it");
+        assert_eq!(inbox.paths.len(), 1, "and it is still there to open");
+
+        inbox.paths.clear();
+        assert!(
+            !inbox.close(),
+            "a bare launch waiting to raise the window counts too"
+        );
+        inbox.raise = false;
+
+        assert!(inbox.close(), "nothing waiting: close");
+        assert!(
+            !inbox.accept(vec![PathBuf::from(r"C:\photos\b.jpg")]),
+            "refused"
+        );
+        assert!(!inbox.accept(Vec::new()), "a bare launch too");
+        assert!(
+            inbox.paths.is_empty() && !inbox.raise,
+            "nothing taken that would be lost"
+        );
     }
 
     #[test]
