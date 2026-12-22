@@ -13,8 +13,9 @@
 //! Scope: **SDR HEIC (HEVC), plus AVIF (AV1) when the linked libheif has an AV1
 //! decoder.** The Windows vcpkg build is libde265-only (no aom/dav1d), so AVIF there
 //! stays on WIC; the Linux system libheif is typically built with dav1d, so it takes
-//! AVIF too. HDR (PQ/HLG) stays on WIC's fp16 float path (Windows); fast-scroll
-//! **previews** stay on WIC's embedded-thumbnail path. AVIF routing is gated at
+//! AVIF too. HDR (PQ/HLG) stays on WIC's fp16 float path on Windows; on Linux it is decoded
+//! here at its own bit depth ([`decode_hdr`]). On Windows, fast-scroll **previews** stay on
+//! WIC's embedded-thumbnail path. AVIF routing is gated at
 //! runtime on [`has_av1_decoder`] — see [`route_full_heic`].
 //!
 //! The binding is a small hand-rolled `extern "C"` surface (no `libheif-sys`
@@ -28,14 +29,21 @@ use std::sync::OnceLock;
 
 use crate::isobmff::{color_from_colr_box, colr_transfer, is_hdr_transfer, isobmff_brand};
 // The thumbnail carve-out only fires on Windows (it prefers WIC's GetThumbnail).
+#[cfg(not(windows))]
+use crate::isobmff::colr_primaries_transfer;
 #[cfg(windows)]
 use crate::isobmff::has_thumbnail_ref;
+#[cfg(not(windows))]
+use crate::png_hdr::{linear_scrgb_rgba16, PngCicp};
 use crate::{common, ColorTransform, DecodeError, DecodeRequest, DecodedImage, ImageDecoder};
 
 // --- libheif enum constants we use (from heif_image.h / heif_error.h) ---
 const HEIF_ERROR_OK: c_int = 0;
 const HEIF_COLORSPACE_RGB: c_int = 1;
 const HEIF_CHROMA_INTERLEAVED_RGBA: c_int = 11;
+/// RGBA with each sample in a little-endian u16, holding the image's own bit depth.
+#[cfg(not(windows))]
+const HEIF_CHROMA_INTERLEAVED_RRGGBBAA_LE: c_int = 15;
 const HEIF_CHANNEL_INTERLEAVED: c_int = 10;
 /// `heif_compression_AV1` (heif.h `enum heif_compression_format`) — probed via
 /// `heif_have_decoder_for_format` to learn whether this libheif can decode AVIF.
@@ -129,6 +137,8 @@ extern "C" {
     ) -> HeifError;
     fn heif_image_get_width(img: *const HeifImage, channel: c_int) -> c_int;
     fn heif_image_get_height(img: *const HeifImage, channel: c_int) -> c_int;
+    #[cfg(not(windows))]
+    fn heif_image_get_bits_per_pixel_range(img: *const HeifImage, channel: c_int) -> c_int;
     fn heif_image_get_plane_readonly(
         img: *const HeifImage,
         channel: c_int,
@@ -189,11 +199,48 @@ unsafe fn check(e: HeifError) -> Result<(), String> {
     Err(format!("{msg} (code {} subcode {})", e.code, e.subcode))
 }
 
-/// Decode the primary image (HEVC for HEIC, AV1 for AVIF — libheif dispatches to the
-/// registered plugin) to tightly-packed interleaved RGBA8. libheif applies the
-/// container's geometric transforms (rotation/crop/mirror) during decode, so the
-/// result is already display-oriented (caller passes orientation 1 to `finalize`).
+/// Decode the primary image to tightly-packed interleaved RGBA8.
 fn decode_primary(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    decode_interleaved(bytes, HEIF_CHROMA_INTERLEAVED_RGBA, 4).map(|(px, w, h, _)| (px, w, h))
+}
+
+/// Decode an HDR (PQ/HLG) still to scene-linear scRGB RGBA f32, 1.0 = 203 nits, like the other
+/// HDR stills. libheif undoes the YCbCr matrix and range, which leaves full-range RGB code
+/// values at the source's 10 or 12 bits; the curve and primaries are ours.
+#[cfg(not(windows))]
+fn decode_hdr(bytes: &[u8]) -> Result<(Vec<f32>, u32, u32), String> {
+    let (primaries, transfer) = colr_primaries_transfer(bytes).ok_or("no HDR colour box")?;
+    let (raw, w, h, bits) = decode_interleaved(bytes, HEIF_CHROMA_INTERLEAVED_RRGGBBAA_LE, 8)?;
+    if !(8..=16).contains(&bits) {
+        return Err(format!("unexpected bit depth {bits}"));
+    }
+    let max = (1u32 << bits) - 1;
+    let rgba: Vec<u16> = raw
+        .chunks_exact(2)
+        .map(|s| {
+            let v = u32::from(u16::from_le_bytes([s[0], s[1]])).min(max);
+            ((v * 65535 + max / 2) / max) as u16
+        })
+        .collect();
+    drop(raw);
+    let cicp = PngCicp {
+        primaries,
+        transfer,
+        full_range: true,
+    };
+    Ok((linear_scrgb_rgba16(&rgba, &cicp), w, h))
+}
+
+/// Decode the primary image (HEVC for HEIC, AV1 for AVIF — libheif dispatches to the
+/// registered plugin) to tightly-packed interleaved RGBA in `chroma`, `pixel_bytes` per pixel,
+/// with the sample bit depth. libheif applies the container's geometric transforms
+/// (rotation/crop/mirror) during decode, so the result is already display-oriented (caller
+/// passes orientation 1 to `finalize`).
+fn decode_interleaved(
+    bytes: &[u8],
+    chroma: c_int,
+    pixel_bytes: usize,
+) -> Result<(Vec<u8>, u32, u32, u32), String> {
     init_once();
     unsafe {
         let ctx = Ctx(heif_context_alloc());
@@ -239,7 +286,7 @@ fn decode_primary(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
             handle.0,
             &mut iptr,
             HEIF_COLORSPACE_RGB,
-            HEIF_CHROMA_INTERLEAVED_RGBA,
+            chroma,
             opts.0 as *const c_void,
         ))?;
         if iptr.is_null() {
@@ -260,18 +307,23 @@ fn decode_primary(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
             return Err("null pixel plane".into());
         }
         let stride = stride as usize;
-        let row_bytes = w * 4;
+        let row_bytes = w * pixel_bytes;
         if stride < row_bytes {
             return Err(format!("stride {stride} < row {row_bytes}"));
         }
 
-        // Copy out row by row, dropping the stride padding into a tight RGBA8 buffer.
+        #[cfg(not(windows))]
+        let bits = heif_image_get_bits_per_pixel_range(img.0, HEIF_CHANNEL_INTERLEAVED).max(0);
+        #[cfg(windows)]
+        let bits = 8;
+
+        // Copy out row by row, dropping the stride padding into a tight buffer.
         let mut out = vec![0u8; row_bytes * h];
         for y in 0..h {
             let row = std::slice::from_raw_parts(plane.add(y * stride), row_bytes);
             out[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(row);
         }
-        Ok((out, w as u32, h as u32))
+        Ok((out, w as u32, h as u32, bits as u32))
     }
 }
 
@@ -291,11 +343,16 @@ impl ImageDecoder for LibHeifDecoder {
     }
 
     fn decode(&self, req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
-        let (rgba, w, h) = decode_primary(req.bytes).map_err(DecodeError::Corrupt)?;
         let codec = match isobmff_brand(req.bytes) {
             Some("AVIF") => "AVIF",
             _ => "HEIC",
         };
+        #[cfg(not(windows))]
+        if colr_transfer(req.bytes).is_some_and(is_hdr_transfer) {
+            let (linear, w, h) = decode_hdr(req.bytes).map_err(DecodeError::Corrupt)?;
+            return common::finalize_hdr_scrgb(linear, w, h, codec, req.fit);
+        }
+        let (rgba, w, h) = decode_primary(req.bytes).map_err(DecodeError::Corrupt)?;
         // libheif self-orients (applies irot/imir), like WIC → pass orientation 1.
         let mut img = common::finalize_oriented(rgba, w, h, 1, codec, req.fit, false)?;
         // Source-native pixels (e.g. Display-P3); carry the colr transform for the
@@ -323,8 +380,8 @@ impl ImageDecoder for LibHeifDecoder {
 /// On **Linux** there is no WIC, so the WIC-preference carve-outs (the env switch,
 /// the thumbnail-preview exception) don't apply: libheif is the only ISOBMFF decoder,
 /// and it takes every SDR HEIC decode — previews included — plus SDR **AVIF** when the
-/// system libheif carries an AV1 decoder (the usual dav1d build). HDR (PQ/HLG) still
-/// routes away (the 8-bit RGBA path can't hold it) → a graceful `Unsupported`.
+/// libheif carries an AV1 decoder (ours is built with dav1d). HDR (PQ/HLG) comes here too and
+/// is decoded to fp16 (task #237).
 pub(crate) fn route_full_heic(bytes: &[u8], allow_preview: bool) -> bool {
     if !backend_is_libheif() {
         return false;
@@ -340,8 +397,9 @@ pub(crate) fn route_full_heic(bytes: &[u8], allow_preview: bool) -> bool {
     if !routable {
         return false;
     }
+    #[cfg(windows)]
     if colr_transfer(bytes).is_some_and(is_hdr_transfer) {
-        return false; // HDR → WIC float path (Windows); unsupported on Linux
+        return false; // HDR → WIC's float path
     }
     // Preview of a *thumbnailed* HEIC → WIC's fast GetThumbnail. No WIC off Windows,
     // so libheif handles previews there too.
@@ -461,11 +519,15 @@ mod tests {
     }
 
     #[test]
-    fn does_not_route_hdr_or_non_isobmff() {
-        // HDR (PQ=16, HLG=18) stays on WIC's fp16 float path / unsupported off Windows —
-        // regardless of codec, and even where AV1 is available.
-        assert!(!route_full_heic(&heic_nclx(16), false));
-        assert!(!route_full_heic(&heic_nclx(18), false));
+    fn routes_hdr_here_only_without_wic_and_never_other_formats() {
+        // HDR (PQ=16, HLG=18) stays on WIC's fp16 float path on Windows. Linux has no other
+        // decoder for it.
+        for transfer in [16, 18] {
+            assert_eq!(
+                route_full_heic(&heic_nclx(transfer), false),
+                cfg!(not(windows))
+            );
+        }
         // Not an ISOBMFF image at all.
         assert!(!route_full_heic(b"\x89PNG\r\n\x1a\n____________", false));
     }

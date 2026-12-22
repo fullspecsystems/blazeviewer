@@ -2326,13 +2326,13 @@
         "id": 237,
         "title": "Linux can't open 10-bit HDR HEIC and AVIF photos",
         "description": "They show 'unsupported format'. The same files open on Windows and the Mac.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "details": "Found 2026-12-21 with the eight files in blaze-decode/tests/fixtures/hdr. The original and rebuilt 0.9.0 AppImages behave the same, so this isn't from the rebuild. The bundled libheif and dav1d can decode them. Look at which reader Linux picks and what it refuses. Tone-mapped SDR output is enough there.",
+        "details": "Found 2026-12-21 with the eight files in blaze-decode/tests/fixtures/hdr. The original and rebuilt 0.9.0 AppImages behave the same, so this isn't from the rebuild. The bundled libheif and dav1d can decode them. Look at which reader Linux picks and what it refuses. Tone-mapped SDR output is enough there.\n\nDone 2026-12-21. The reader turned HDR away because it only made 8-bit pictures. libheif::decode_hdr asks for the source's own 10 or 12 bits and uses the HDR PNG path's curves and primaries (png_hdr::linear_scrgb_rgba16). hdr_audit now covers Linux: grey within 3% and colour within 5%, on screen and in exports. Windows still sends HDR to WIC. Memory peaks at about 24 bytes a pixel while converting, a little above WIC's path, which matters only for very large photos.",
         "testStrategy": "Open the eight fixtures in the AppImage, and add a decode test that runs on Linux.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T02:30:00.000Z"
+        "updatedAt": "2026-12-22T03:45:00.000Z"
       },
       {
         "id": 238,
@@ -2361,7 +2361,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T03:20:00.000Z",
+      "lastModified": "2026-12-22T03:45:00.000Z",
       "taskCount": 94,
       "completedCount": 3,
       "tags": [

@@ -113,6 +113,11 @@ fn widen(v: u16) -> u16 {
 pub(crate) fn linear_scrgb(img: &image::DynamicImage, cicp: &PngCicp) -> (Vec<f32>, u32, u32) {
     let rgba = img.to_rgba16();
     let (w, h) = rgba.dimensions();
+    (linear_scrgb_rgba16(rgba.as_raw(), cicp), w, h)
+}
+
+/// [`linear_scrgb`] for 16-bit RGBA code values from any still: Linux's HEIC and AVIF use it too.
+pub(crate) fn linear_scrgb_rgba16(rgba: &[u16], cicp: &PngCicp) -> Vec<f32> {
     let lut = lut(cicp.transfer);
     // Source-linear → BT.709-linear: the CICP primaries with a linear transfer (8).
     let m = ColorTransform::from_cicp(cicp.primaries, 8, 0, true).matrix;
@@ -121,9 +126,9 @@ pub(crate) fn linear_scrgb(img: &image::DynamicImage, cicp: &PngCicp) -> (Vec<f3
         lut[v as usize]
     };
     let hlg = cicp.transfer == TRC_HLG;
-    let mut out = Vec::with_capacity(rgba.as_raw().len());
-    for px in rgba.pixels() {
-        let [r, g, b, a] = px.0;
+    let mut out = Vec::with_capacity(rgba.len());
+    for px in rgba.chunks_exact(4) {
+        let [r, g, b, a] = [px[0], px[1], px[2], px[3]];
         let (r, g, b) = (code(r), code(g), code(b));
         let mut rgb = [
             m[0][0] * r + m[0][1] * g + m[0][2] * b,
@@ -135,7 +140,7 @@ pub(crate) fn linear_scrgb(img: &image::DynamicImage, cicp: &PngCicp) -> (Vec<f3
         }
         out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], a as f32 / 65535.0]);
     }
-    (out, w, h)
+    out
 }
 
 #[cfg(test)]

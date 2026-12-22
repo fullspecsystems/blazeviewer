@@ -141,11 +141,16 @@ pub(crate) fn is_hdr_transfer(transfer: u8) -> bool {
 /// The transfer characteristic from an `nclx` `colr` box, if present. (Embedded-ICC
 /// `prof` HDR is rare and not detected here.) Same byte-scan as the color parse.
 pub(crate) fn colr_transfer(bytes: &[u8]) -> Option<u8> {
+    colr_primaries_transfer(bytes).map(|(_, transfer)| transfer)
+}
+
+/// The colour primaries and transfer from the same `nclx` box as [`colr_transfer`].
+pub(crate) fn colr_primaries_transfer(bytes: &[u8]) -> Option<(u8, u8)> {
     let mut i = 4usize;
     while i + 12 <= bytes.len() {
         if &bytes[i..i + 4] == b"colr" && &bytes[i + 4..i + 8] == b"nclx" {
-            // transfer is the second u16 of the nclx payload (after primaries).
-            return Some(*bytes.get(i + 11)?); // low byte of the transfer u16
+            // Two big-endian u16s, primaries then transfer: the low byte of each.
+            return Some((bytes[i + 9], bytes[i + 11]));
         }
         i += 1;
     }

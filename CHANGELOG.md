@@ -18,6 +18,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Linux, HDR photos in HEIC and AVIF format (PQ and HLG) now open. They used to
+  show an "unsupported format" error.
 - A folder opened while Blaze Viewer is running (Open Folder, a dropped folder, the folder
   tree, the path bar, Go to the next folder and Alt+Up) now follows "Open new folders
   recursively". Before, only a folder opened at startup did.

@@ -516,7 +516,8 @@ fn the_cards_encode_the_intended_brightness() {
 /// the same 1000-nit reference OOTF as `blaze_color::hlg`. Windows (WIC
 /// `128bppRGBAFloat`) returns scRGB, where 1.0 is 80 nits, and its own HLG curve:
 /// `wic::to_reference_white` rescales both (#146). Within 1% on x64, 2026-12-18.
-#[cfg(any(target_os = "macos", windows))]
+/// Linux decodes them with libheif and our own curves (#237).
+#[cfg(any(target_os = "macos", windows, heic_libheif))]
 #[test]
 fn hdr_avif_and_heic_stills_decode_on_the_203_nit_scale() {
     for name in STILLS.iter().filter(|n| !n.ends_with(".jxl")) {
@@ -531,6 +532,25 @@ fn hdr_avif_and_heic_stills_decode_on_the_203_nit_scale() {
             .unwrap_or_else(|e| panic!("{name} export: {e}"));
         let m = export_patches(&src).unwrap_or_else(|| panic!("{name}: export isn't HDR"));
         assert_on_scale(&format!("{name} export"), &nits, &m, 0.03);
+    }
+}
+
+/// Linux: the colour cards, from both containers, on screen and in an export. Colour shows
+/// what grey can't: the wrong primaries, or HLG's OOTF applied to each channel by itself.
+#[cfg(all(heic_libheif, not(windows)))]
+#[test]
+fn libheif_hdr_stills_keep_their_colors() {
+    for name in COLOR_STILLS.iter().filter(|n| !n.ends_with(".png")) {
+        let bytes = fixture(name);
+        let img = crate::decode_named_bytes(name, &bytes, None, false)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let m = display_colors(&img)
+            .unwrap_or_else(|| panic!("{name}: displayed as {:?}, not HDR", img.format));
+        assert_colors(&format!("{name} display"), &m, 0.05);
+        let src = crate::decode_named_bytes_for_export(name, &bytes)
+            .unwrap_or_else(|e| panic!("{name} export: {e}"));
+        let m = export_colors(&src).unwrap_or_else(|| panic!("{name}: export isn't HDR"));
+        assert_colors(&format!("{name} export"), &m, 0.05);
     }
 }
 
