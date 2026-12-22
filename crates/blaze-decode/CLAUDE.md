@@ -167,7 +167,7 @@ presenter is opt-in (`PB_SAMPLE_BUFFER=1`). Session audio uses AVAudioEngine.
 Mac and Windows. See `src/ffmpeg/dovi.rs`, `blaze-color` and the
 [disc plan](../../.taskmaster/docs/bluray-plan.md). Check Details for the actual
 mapping and enhancement-layer result. Native Mac playback follows AVFoundation.
-Linux requires a build with `ffvideo`, which the current AppImage omits.
+Linux requires a build with `ffvideo`, which the AppImage has since 0.9.1.
 
 **Windows HEVC route.** The shipping build uses FFmpeg for HEVC playback, posters,
 Copy and Export (`ffmpeg::dovi::HevcRoute`). It includes the HEVC decoder and D3D11VA

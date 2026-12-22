@@ -7,7 +7,7 @@ Blaze Viewer lets you blaze through images as fast as your monitor refreshes. It
 - You almost never wait for images to load
 - Everything is controlled with customizable keyboard shortcuts
 - Virtually all modern image and video formats just work — even Apple Live Photos and HEIC files
-- Movie and disc playback is available on macOS and Windows. On Linux it requires a build with `ffvideo`, which the current AppImage omits.
+- Movies play on macOS, Windows and Linux. On Linux, the sound goes through PipeWire or PulseAudio.
 - During movie playback, move the pointer to the bottom of the window to see the controls. Adjust movie volume on the left, or choose audio and subtitle tracks on the right. Press `M` to mute or restore audio.
 - **Settings → Video → Night mode** is off by default. Turn it on and reopen the movie to raise quiet scenes and soften loud ones as you watch. It changes the volume throughout the movie. Leave it off to preserve the contrast between dialogue and action. On Mac it applies to discs, MKV and other video decoded by Blaze. Movies played by Apple's native player, typically MP4 and MOV, are unaffected.
 - Open an unencrypted Blu-ray folder and press `P` for the main feature. Compatible full clips play in playlist order. You can browse extras with Space. If Blaze can't identify or play one complete movie, choose **Browse Clips**.

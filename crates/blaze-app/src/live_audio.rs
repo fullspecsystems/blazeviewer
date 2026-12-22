@@ -8,13 +8,11 @@
 //! wall-clock-driven, so over a ~3 s clip they stay together to the ear. It is *not*
 //! sample-accurate — that would want the `AVPlayer` streaming rework (a v2 task).
 //!
-//! On **Linux** (feature `livephoto`) there's no such all-in-one player, so we extract the
-//! PCM (FFmpeg via `blaze_decode::decode_motion_audio`) and pipe it to PipeWire's `pw-cat` —
-//! see the Linux `imp` below for why that beats cpal/rodio on a PipeWire desktop. Without the
-//! feature (or on any other platform) it's a no-op stub, so the call sites stay cfg-free.
+//! On **Linux** (feature `livephoto`) there's no such all-in-one player, so FFmpeg extracts the
+//! sound (`blaze_decode::decode_motion_audio`) and [`crate::pulse`] plays it. Without the feature
+//! (or on any other platform) it's a no-op stub, so the call sites stay cfg-free.
 //!
-//! Read-only, RAM-only — no trace written (privacy #2); the PCM is streamed through a pipe,
-//! never staged to disk.
+//! Read-only, RAM-only — no trace written (privacy #2).
 
 use std::path::Path;
 
@@ -44,107 +42,84 @@ mod imp {
 #[cfg(all(unix, not(target_os = "macos"), feature = "livephoto"))]
 mod imp {
     use super::Path;
-    use std::io::Write;
-    use std::process::{Child, Command, Stdio};
+    use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
     use std::thread::JoinHandle;
 
-    /// Linux Live Photo audio: FFmpeg (`blaze_decode::decode_motion_audio`) decodes the `.mov`'s
-    /// audio track to interleaved f32 PCM, and we **pipe it to PipeWire's `pw-cat`** (raw f32
-    /// on stdin) — the Linux analog of the macOS `AVAudioPlayer` / Windows `MediaPlayer` paths.
-    ///
-    /// Why `pw-cat`, not cpal/rodio: on a PipeWire desktop cpal's ALSA PCM advertises
-    /// `buffer_size min: 1` and underruns nondeterministically (audible machine-gun clicks) no
-    /// matter the buffer/config strategy tried; talking to PipeWire directly — as `pw-cat` does
-    /// — plays clean. PipeWire also resamples/upmixes robustly, so we hand it the source
-    /// rate/channels verbatim and let it convert to the device. When the PCM is exhausted the
-    /// writer closes stdin, `pw-cat` hits EOF and exits on its own, so there is no idle stream
-    /// left open to underrun. `None` (graceful silent motion) if `pw-cat` isn't on `PATH`.
+    /// Linux Live Photo audio: a thread plays the decoded sound and listens for pause (`false`),
+    /// resume (`true`) and the end of the channel, which stops it.
     pub struct LiveAudio {
-        child: Child,
-        // Feeds stdin, paced by pw-cat's consumption (pipe backpressure). Joined on drop.
-        writer: Option<JoinHandle<()>>,
+        play: Option<Sender<bool>>,
+        player: Option<JoinHandle<()>>,
     }
 
     impl LiveAudio {
         /// Decode the `.mov`'s audio and start playing from `start_secs` in (0.0 = the top, to
         /// line up with the motion's first frame; a non-zero offset keeps a mid-playback unmute
-        /// in sync). `None` if there's no audio track or `pw-cat` can't be spawned — both stay
-        /// graceful (silent motion), never a crash.
+        /// in sync). `None` if there's no audio track. Without a sound server it's silent.
         pub fn play(path: &Path, start_secs: f64) -> Option<LiveAudio> {
             let audio = blaze_decode::decode_motion_audio(path).ok()?;
-            let ch = audio.channels.max(1);
-            let rate = audio.sample_rate.max(1);
-            // Skip whole interleaved frames for the start offset (mid-clip unmute stays in sync).
-            let skip = ((start_secs.max(0.0) * rate as f64) as usize * ch as usize)
-                .min(audio.samples.len());
-
-            let mut child = Command::new("pw-cat")
-                .args([
-                    "--playback",
-                    "--raw",
-                    "--format",
-                    "f32",
-                    "--rate",
-                    &rate.to_string(),
-                    "--channels",
-                    &ch.to_string(),
-                    "-",
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok()?; // pw-cat absent → None → silent motion (graceful)
-
-            let mut stdin = child.stdin.take()?;
-            let samples = audio.samples;
-            // Write raw little-endian f32; pw-cat consuming at playback rate paces us through
-            // pipe backpressure, so the kernel never holds the whole clip at once. A closed pipe
-            // (drop/kill) errors the write and ends the thread.
-            let writer = std::thread::spawn(move || {
-                let mut w = std::io::BufWriter::with_capacity(1 << 15, &mut stdin);
-                for &s in &samples[skip..] {
-                    if w.write_all(&s.to_le_bytes()).is_err() {
-                        return;
+            let (tx, rx) = channel();
+            let player = std::thread::Builder::new()
+                .name("live-audio".into())
+                .spawn(move || {
+                    let channels = usize::from(audio.channels.max(1));
+                    // Whole frames, so the channels stay in step.
+                    let skip = (start_secs.max(0.0) * f64::from(audio.sample_rate)) as usize;
+                    let from = (skip * channels).min(audio.samples.len());
+                    let sink = crate::pulse::Sink::open(audio.sample_rate, audio.channels, None);
+                    if let Some(sink) = sink {
+                        // About 50 ms at a time, so a pause is quick.
+                        let chunk = (audio.sample_rate as usize / 20).max(1) * channels;
+                        run(sink, audio.samples[from..].chunks(chunk), rx);
                     }
-                }
-                let _ = w.flush();
-            });
-
+                })
+                .ok()?;
             Some(LiveAudio {
-                child,
-                writer: Some(writer),
+                play: Some(tx),
+                player: Some(player),
             })
         }
 
-        /// Pause — SIGSTOP the `pw-cat` child (freezes playback, keeps position). Idempotent.
+        /// Pause, keeping the position.
         pub fn pause(&self) {
-            self.signal(libc::SIGSTOP);
+            self.send(false);
         }
 
-        /// Resume — SIGCONT the `pw-cat` child. Idempotent (a no-op if already running).
+        /// Resume from where it paused.
         pub fn resume(&self) {
-            self.signal(libc::SIGCONT);
+            self.send(true);
         }
 
-        fn signal(&self, sig: libc::c_int) {
-            // SIGSTOP/SIGCONT need no state tracking: SIGCONT to a running process (or SIGSTOP
-            // to a stopped one) is a no-op. Safe: `kill` just delivers a signal by pid.
-            unsafe {
-                libc::kill(self.child.id() as libc::pid_t, sig);
+        fn send(&self, play: bool) {
+            if let Some(tx) = &self.play {
+                let _ = tx.send(play);
             }
         }
     }
 
+    fn run(mut sink: crate::pulse::Sink, chunks: std::slice::Chunks<f32>, rx: Receiver<bool>) {
+        for chunk in chunks {
+            match rx.try_recv() {
+                Ok(false) => {
+                    sink.pause();
+                    while let Ok(false) = rx.recv() {}
+                    sink.resume();
+                }
+                Ok(true) | Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return,
+            }
+            if !sink.write(chunk) {
+                return;
+            }
+        }
+        sink.finish();
+    }
+
     impl Drop for LiveAudio {
         fn drop(&mut self) {
-            // Resume a possibly-paused child so it can die promptly, then terminate + reap it;
-            // closing its stdin ends the writer thread, which we join to avoid a stray thread.
-            self.signal(libc::SIGCONT);
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-            if let Some(w) = self.writer.take() {
-                let _ = w.join();
+            self.play = None;
+            if let Some(player) = self.player.take() {
+                let _ = player.join(); // a chunk's time at most
             }
         }
     }

@@ -1,7 +1,7 @@
 //! The streaming **video-audio decoder** (task #84 plan §7): a second FFmpeg
 //! demux/decoder instance over the same [`VideoInput`] the video producer
 //! reads, pulling the audio track as channel-interleaved f32 PCM — the source
-//! the platform sinks (macOS `AVAudioEngine`, Linux `pw-cat`) play.
+//! the platform sinks (macOS `AVAudioEngine`, Linux PulseAudio) play.
 //!
 //! Deliberately **pull-based and thread-agnostic**: the sink's feeder calls
 //! [`read`](FfAudioDecoder::read) for a chunk at a time (decoding ~100 ms of
@@ -229,7 +229,7 @@ pub struct FfAudioDecoder {
 }
 
 // SAFETY: the decoder is a single-owner value used strictly through `&mut self`
-// — moving it whole to a sink's feeder thread (the Linux pw-cat path) is sound.
+// — moving it whole to a sink's feeder thread (the Linux path) is sound.
 // Every field is owned heap state: the FFmpeg contexts (format/AVIO/codec/packet)
 // carry no thread affinity (libav requires only external synchronization, which
 // exclusive ownership provides), the in-RAM cursor owns an `Arc<Vec<u8>>` (Send),
@@ -1068,7 +1068,7 @@ mod tests {
     /// 6-channel source opened with the macOS cap folds to stereo — the engine
     /// graph never sees a wider-than-stereo format — and keeps real energy
     /// (the fixture's tone sits in the center channel, which feeds both sides).
-    /// Uncapped (the Linux/pw-cat path) it stays native 6-channel.
+    /// Uncapped (the Linux path) it stays native 6-channel.
     #[test]
     fn surround_source_folds_to_stereo_when_capped() {
         let mut capped = FfAudioDecoder::open_capped(&VideoInput::Path(fixture("tone_51.mp4")), 2)

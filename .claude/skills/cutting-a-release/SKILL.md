@@ -71,15 +71,14 @@ auto-update without shipping a new public key via a stopgap manual update.
 **Linux** ships a self-contained **AppImage** — one executable the user downloads, `chmod +x`es, and
 runs; **no `apt install`, no dependency hunt.** Built locally with `scripts/release-linux.sh` (→
 `dist/BlazeViewer-<version>-<arch>.AppImage`). It builds the full-feature release binary
-(`--features livephoto,blaze-decode/libheif,linux-pdf`) and uses **linuxdeploy** (fetched to `dist/appimage-tools`)
+(`--features ffvideo,livephoto,blaze-decode/libheif,linux-pdf`) and uses **linuxdeploy** (fetched to `dist/appimage-tools`)
 to bundle the *specialized* decode libraries — libheif, FFmpeg, and the AV1/HEVC codecs — while
 leaving the ~universal system stack (glibc, GTK, Mesa/GL, X11, Wayland) to the host, per the AppImage
-excludelist. Two things linuxdeploy/`ldd` can't see are handled by the script: **libheif's dlopen'd
-plugins** (`libheif-libde265.so` etc.) are copied into `usr/lib/libheif/plugins` with their own deps
-(libde265/libaom/…), and a **custom `AppRun`** exports `LIBHEIF_PLUGIN_PATH` + `LD_LIBRARY_PATH` so
-they resolve inside the bundle. Live Photo *audio* still needs `pw-cat` (PipeWire) on the user's PATH
-— present on any modern desktop, degrades to silent motion if absent, so it's intentionally **not**
-bundled. **Unsigned** (no Developer-ID/GPG equivalent yet), but it **does self-update** (below).
+excludelist. Our libraries come from
+`scripts/build-linux-libs.sh`, with libheif's decoders built in, and the launcher sets no
+`LD_LIBRARY_PATH`, which every program Blaze starts would inherit. **Sound** goes through the desktop's
+own `libpulse-simple.so.0`, loaded when first needed, so it isn't bundled. PipeWire answers to it too.
+**Unsigned** (no Developer-ID/GPG equivalent yet), but it **does self-update** (below).
 `dist/` is git-ignored, so the artifacts never get committed.
 
 `release-linux.sh` builds for the **host arch**, so from a Mac/Windows box (no Linux VM needed) use

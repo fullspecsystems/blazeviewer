@@ -8,10 +8,9 @@
 # Wayland) to the host. The result is one executable file the user downloads, marks
 # executable, and runs: no `apt install`, no dependency hunt.
 #
-# Full-feature build: `libheif` (HEIC/AVIF stills) + `livephoto` (Live Photo motion/audio
-# and animated AVIF/HEIC, via our FFmpeg). Live Photo *audio* additionally needs
-# `pw-cat` (PipeWire) on the user's PATH at runtime — present on any modern desktop, and
-# it degrades to silent motion if absent, so it isn't bundled.
+# Full-feature build: `ffvideo` (movies), `libheif` (HEIC/AVIF stills) and `livephoto` (Live
+# Photo motion and animated AVIF/HEIC), all with our FFmpeg. Sound goes through the desktop's own
+# PulseAudio client library, which PipeWire answers too. Without it movies play silently.
 #
 # Usage:  ./scripts/release-linux.sh          (PB_ALLOW_DIRTY=1 to downgrade the clean-tree
 #                                              gate to a warning — throwaway builds ONLY; the
@@ -49,7 +48,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 # ── 1. Build the full-feature release binary ─────────────────────────────────────────
 # shellcheck source=scripts/setup-pdfium.sh
 source "$ROOT/scripts/setup-pdfium.sh"
-cargo build --release -p blaze-app --features livephoto,blaze-decode/libheif,linux-pdf
+cargo build --release -p blaze-app --features ffvideo,livephoto,blaze-decode/libheif,linux-pdf
 # Gate 2 of 2: this build is what rewrites Cargo.lock after a version bump, so a tree that
 # passed the preflight can be dirty NOW — and build.rs already stamped that into the binary
 # above. Check before we spend minutes on linuxdeploy + AppImage packaging.

@@ -6,8 +6,8 @@
 # rebuild failed on Ubuntu 24.04, and an early rebuild crashed at the first key press on 26.04.
 # Another made the system's own tools load our libraries, which broke opening links.
 #
-# On each release this starts the app on X11 and on Wayland, steps through a photo, a HEIC and a
-# PDF with the keyboard, opens the file dialog, starts a system program the way Blaze does, and
+# On each release this starts the app on X11 and on Wayland, steps through a photo, a HEIC, a PDF
+# and a movie with the keyboard, listens for the movie's sound, opens the file dialog, starts a system program the way Blaze does, and
 # quits. release-linux-docker.sh runs it.
 #
 # Usage: scripts/test-appimage.sh amd64|arm64 [AppImage]
@@ -33,9 +33,9 @@ gtk=libgtk-3-0; [ "$VERSION_ID" = 22.04 ] || gtk=libgtk-3-0t64
 export DEBIAN_FRONTEND=noninteractive
 { apt-get update && apt-get install -y xvfb xdotool openbox weston mesa-vulkan-drivers \
 	libgl1-mesa-dri libegl1 $gtk libxkbcommon-x11-0 adwaita-icon-theme fonts-dejavu-core \
-	libglib2.0-bin; } \
+	libglib2.0-bin pulseaudio pulseaudio-utils; } \
 	>/tmp/setup.log 2>&1 || fail "installing the test desktop"
-mkdir /w; cp /in/a.jpg /in/b.heic /in/c.pdf /w; cp /in/app /w/app; chmod +x /w/app; cd /w
+mkdir /w; cp /in/a.jpg /in/b.heic /in/c.pdf /in/d.mkv /w; cp /in/app /w/app; chmod +x /w/app; cd /w
 export APPIMAGE_EXTRACT_AND_RUN=1 PB_UPDATE_FEED=http://localhost:1
 printf '#!/bin/sh\nout="$(gio version 2>&1)" && echo ok >/tmp/reveal || echo "$out" >/tmp/reveal\n' > /usr/local/bin/xdg-open
 chmod +x /usr/local/bin/xdg-open
@@ -46,6 +46,8 @@ n=60
 for MODE in x11 wayland; do
 	n=$((n + 1)); export DISPLAY=:$n XDG_RUNTIME_DIR=/tmp/run-$MODE; mkdir -m700 "$XDG_RUNTIME_DIR"
 	Xvfb "$DISPLAY" -screen 0 1280x800x24 >/dev/null 2>&1 & sleep 1
+	pulseaudio -n --exit-idle-time=-1 --daemonize=yes -L module-native-protocol-unix \
+		-L 'module-null-sink sink_name=speakers' 2>/dev/null
 	run=(./app /w/a.jpg)
 	if [ $MODE = x11 ]; then openbox >/dev/null 2>&1 &
 	else
@@ -57,11 +59,16 @@ for MODE in x11 wayland; do
 	for _ in $(seq 60); do grep -q 'update check skipped' /tmp/$MODE.log && break; kill -0 $app 2>/dev/null || fail "$MODE: didn't start"; sleep 1; done
 	sleep 4
 	[ $MODE = wayland ] && { xdotool mousemove 600 400 click 1; sleep 1; }
-	for want in a.jpg b.heic c.pdf; do
+	for want in a.jpg b.heic c.pdf d.mkv; do
 		kill -0 $app 2>/dev/null || fail "$MODE: stopped before $want"
 		if [ $MODE = x11 ]; then case "$(title)" in "$want"*) ;; *) fail "$MODE: expected $want, got '$(title)'" ;; esac; fi
-		[ $want = c.pdf ] || { xdotool key space; sleep 3; }
+		[ $want = d.mkv ] || { xdotool key space; sleep 3; }
 	done
+	# The movie's sound has to reach the speakers, here a stand-in that records them.
+	xdotool key p; sleep 3
+	timeout 2 parec -d speakers.monitor --raw --format=s16le >/tmp/$MODE.pcm 2>/dev/null
+	tr -d '\0' </tmp/$MODE.pcm | head -c 1000 | wc -c | grep -qx 1000 || fail "$MODE: the movie has no sound"
+	xdotool key p; sleep 1
 	# Show in File Manager runs xdg-open, which here is a stand-in that needs the system's gio.
 	rm -f /tmp/reveal; xdotool key j; for _ in $(seq 10); do [ -s /tmp/reveal ] && break; sleep 1; done
 	[ "$(cat /tmp/reveal 2>/dev/null)" = ok ] || fail "$MODE: system programs don't work from Blaze: $(cat /tmp/reveal 2>/dev/null)"
@@ -81,6 +88,7 @@ INSIDE
 cp "$IMAGE" "$OUT/app"
 cp "$FIXTURES/still-8bit.heic" "$OUT/b.heic"
 cp crates/blaze-app-core/tests/fixtures/orient6.jpg "$OUT/a.jpg"
+cp "$FIXTURES/video/longgop.mkv" "$OUT/d.mkv"
 printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>endobj\ntrailer<</Root 1 0 R>>\n' > "$OUT/c.pdf"
 
 echo ">> $(basename "$IMAGE") on Ubuntu ${RELEASES[*]} ($ARCH)"

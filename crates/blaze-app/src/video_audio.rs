@@ -14,8 +14,7 @@
 //! `wasapi_audio.rs` — decodes and plays any audio MF can, including legacy
 //! MJPEG-in-AVI/PCM the old WinRT `MediaPlayer` opened but refused to play) and
 //! Linux with `ffvideo` (task #84 §7: the FFmpeg audio decoder streamed to
-//! PipeWire's `pw-cat` — the proven Live-Photo output path, now streaming instead
-//! of whole-clip). The stub keeps call sites cfg-free — `open` returning `None`
+//! [`crate::pulse`]). The stub keeps call sites cfg-free — `open` returning `None`
 //! makes the shell report `Failed`, and the session degrades to silent playback on
 //! its monotonic clock.
 
@@ -67,31 +66,23 @@ mod imp {
 #[cfg(all(unix, not(target_os = "macos"), feature = "ffvideo"))]
 mod imp {
     use super::*;
-    use std::io::Write;
-    use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
     use std::sync::mpsc::{Receiver, Sender, TryRecvError};
-    use std::sync::Arc;
-    use std::time::Duration;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use blaze_app_core::video::AudioClockState;
     use blaze_decode::FfAudioDecoder;
 
-    /// The plan's §7 option (b) clock: `pw-cat` reports nothing, so the played
-    /// position is frames-written minus a **characterized queue estimate** — the
-    /// ~64 KiB stdin pipe plus pw-cat's quantum (`--latency` below). Constant,
-    /// so A/V sync error is a fixed offset, not drift. Second-class-platform
-    /// honest: documented estimate, not a measured device clock (pipewire-rs is
-    /// the upgrade path if a Linux tester reports audible offset).
-    const QUEUE_ESTIMATE: Duration = Duration::from_millis(150);
+    use crate::pulse::Sink;
+
     /// One write chunk (~50 ms @ 48 kHz) — also the control-latency bound: the
     /// feeder polls its control channel between chunk writes.
     const CHUNK_FRAMES: usize = 2400;
 
     /// Streaming video audio for Linux: a feeder thread pulls PCM from the
-    /// FFmpeg decoder and pipes it to `pw-cat` (see `live_audio.rs` for why
-    /// pw-cat beats cpal/rodio on a PipeWire desktop); pipe backpressure paces
-    /// it, so a 2-hour clip stays constant-memory.
+    /// FFmpeg decoder and plays it through [`Sink`], whose short queue paces it,
+    /// so a 2-hour clip stays constant-memory.
     pub struct VideoAudio {
         session_id: VideoSessionId,
         ctl: Sender<Ctl>,
@@ -102,16 +93,11 @@ mod imp {
     }
 
     struct Shared {
-        /// Interleaved frames written to the pipe since the last (re)anchor.
-        frames_written: AtomicU64,
-        /// Media position (µs) of the write counter's zero.
-        anchor_us: AtomicU64,
-        /// The playing track's sample rate — the clock's divisor. A track switch
-        /// (task #99) can change it, which is why it lives here and not on the handle.
-        rate: AtomicU32,
+        /// The place in the movie coming out of the speakers, and when that was measured.
+        heard: Mutex<(Duration, Instant)>,
         paused: AtomicBool,
         gain: AtomicU32,
-        /// The decoder drained — the tail is in the pipe/device queue.
+        /// The decoder drained and the last of the sound has played.
         ended: AtomicBool,
         failed: AtomicBool,
         /// The **FFmpeg stream index** actually decoding (`-1` = unknown) — the
@@ -135,10 +121,9 @@ mod imp {
     }
 
     impl VideoAudio {
-        /// Open the decoder + spawn `pw-cat` **paused** (SIGSTOP right after
-        /// spawn; the core's `ResumeVideoAudio` starts it with the video
-        /// preroll). `None` when there's no track, the decoder fails, or
-        /// `pw-cat` isn't on PATH — the caller reports `Failed` and the session
+        /// Open the decoder, **paused** (the core's `ResumeVideoAudio` starts it with
+        /// the video preroll). `None` when there's no track or the decoder fails.
+        /// Without a sound server the clock reports `Failed`. Either way the session
         /// plays silently.
         pub fn open(
             input: &VideoInput,
@@ -156,11 +141,8 @@ mod imp {
             if rate == 0 || channels == 0 {
                 return None;
             }
-            let child = spawn_pw_cat(rate, channels)?;
             let shared = Arc::new(Shared {
-                frames_written: AtomicU64::new(0),
-                anchor_us: AtomicU64::new(0),
-                rate: AtomicU32::new(rate),
+                heard: Mutex::new((Duration::ZERO, Instant::now())),
                 paused: AtomicBool::new(true),
                 gain: AtomicU32::new(gain.to_bits()),
                 ended: AtomicBool::new(false),
@@ -169,13 +151,11 @@ mod imp {
                 switch_done: AtomicU64::new(0),
                 switch_ok: AtomicBool::new(false),
             });
-            // Freeze immediately: opened-paused is the contract.
-            signal(&child, libc::SIGSTOP);
             let (ctl_tx, ctl_rx) = std::sync::mpsc::channel();
             let feeder = std::thread::spawn({
                 let shared = shared.clone();
                 let input = input.clone();
-                move || feeder_loop(decoder, child, input, rate, channels, shared, ctl_rx)
+                move || feeder_loop(decoder, input, shared, ctl_rx)
             });
             Some(VideoAudio {
                 session_id,
@@ -191,6 +171,7 @@ mod imp {
             let _ = self.ctl.send(Ctl::Pause);
         }
         pub fn resume(&self) {
+            self.shared.heard.lock().unwrap().1 = Instant::now();
             self.shared.paused.store(false, Ordering::Relaxed);
             let _ = self.ctl.send(Ctl::Resume);
         }
@@ -240,9 +221,8 @@ mod imp {
             -1
         }
 
-        /// One clock sample: anchor + written-frames time, minus the queue
-        /// estimate (never below the anchor — right after a seek nothing of the
-        /// new position has actually played yet).
+        /// One clock sample: the place last measured, carried forward while it plays,
+        /// but never by more than one chunk.
         pub fn sample(&self) -> Option<AudioClockSample> {
             let s = &self.shared;
             let state = if s.failed.load(Ordering::Relaxed) {
@@ -254,12 +234,10 @@ mod imp {
             } else {
                 AudioClockState::Playing
             };
-            let anchor = Duration::from_micros(s.anchor_us.load(Ordering::Relaxed));
-            let rate = s.rate.load(Ordering::Relaxed);
-            let written = Duration::from_secs_f64(
-                s.frames_written.load(Ordering::Relaxed) as f64 / rate.max(1) as f64,
-            );
-            let position = anchor + written.saturating_sub(QUEUE_ESTIMATE.min(written));
+            let (mut position, measured) = *s.heard.lock().unwrap();
+            if state == AudioClockState::Playing {
+                position += measured.elapsed().min(Duration::from_millis(50));
+            }
             Some(AudioClockSample {
                 session_id: self.session_id,
                 state,
@@ -279,172 +257,96 @@ mod imp {
         }
     }
 
-    /// The feeder: pull ~50 ms PCM chunks, apply mute, pipe to pw-cat (blocking
-    /// writes = pacing), polling the control channel between chunks. Owns the
-    /// decoder and the child; a seek repositions the decoder and **respawns**
-    /// pw-cat (dropping the old child flushes its queued audio instantly); a track
-    /// switch (task #99) additionally replaces the decoder — `input` is held for
-    /// exactly that reopen.
+    /// The feeder: pull ~50 ms PCM chunks, apply the volume and queue them (a full
+    /// queue waits, which is the pacing), polling the control channel between chunks.
+    /// `input` is held to reopen the decoder for another track (task #99).
     fn feeder_loop(
         mut decoder: FfAudioDecoder,
-        mut child: Child,
         input: VideoInput,
-        mut rate: u32,
-        mut channels: u16,
         shared: Arc<Shared>,
         ctl: Receiver<Ctl>,
     ) {
-        let mut stdin = child.stdin.take();
-        'outer: loop {
+        let Some(mut sink) = open_sink(&decoder) else {
+            eprintln!("video audio: no sound server, playing without sound");
+            shared.failed.store(true, Ordering::Relaxed);
+            return;
+        };
+        // The place in the movie where the sink began counting.
+        let mut anchor = decoder.position();
+        loop {
             // 1. Control (block while paused/ended — no busy spin).
             let blocking = shared.paused.load(Ordering::Relaxed)
-                || (shared.ended.load(Ordering::Relaxed))
+                || shared.ended.load(Ordering::Relaxed)
                 || shared.failed.load(Ordering::Relaxed);
             let msg = if blocking {
-                match ctl.recv() {
-                    Ok(m) => Some(m),
-                    Err(_) => break 'outer,
-                }
+                ctl.recv().map_err(|_| TryRecvError::Disconnected)
             } else {
-                match ctl.try_recv() {
-                    Ok(m) => Some(m),
-                    Err(TryRecvError::Empty) => None,
-                    Err(_) => break 'outer,
-                }
+                ctl.try_recv()
             };
             match msg {
-                Some(Ctl::Stop) => break 'outer,
-                Some(Ctl::Pause) => {
-                    signal(&child, libc::SIGSTOP);
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) | Ok(Ctl::Stop) => return,
+                Ok(Ctl::Pause) => {
+                    sink.pause();
+                    shared.measured(anchor + sink.heard());
                     continue;
                 }
-                Some(Ctl::Resume) => {
-                    signal(&child, libc::SIGCONT);
+                Ok(Ctl::Resume) => {
+                    if !sink.resume() {
+                        shared.failed.store(true, Ordering::Relaxed);
+                    }
                     continue;
                 }
-                Some(Ctl::Seek(target)) => {
-                    // Kill the old sink (drops its queued audio), reposition,
-                    // respawn, re-anchor the clock at the landing.
-                    let _ = stdin.take();
-                    signal(&child, libc::SIGCONT);
-                    let _ = child.kill();
-                    let _ = child.wait();
+                Ok(Ctl::Seek(target)) => {
+                    sink.restart();
                     if decoder.seek(target).is_err() {
                         shared.failed.store(true, Ordering::Relaxed);
                         continue;
                     }
-                    // Land the discard so `position()` reports the real anchor.
-                    let landing = decoder.read(1).unwrap_or_default();
-                    let anchor = decoder.position();
-                    match spawn_pw_cat(rate, channels) {
-                        Some(mut c) => {
-                            stdin = c.stdin.take();
-                            child = c;
-                            if shared.paused.load(Ordering::Relaxed) {
-                                signal(&child, libc::SIGSTOP);
-                            }
-                        }
-                        None => {
-                            shared.failed.store(true, Ordering::Relaxed);
-                            continue;
-                        }
-                    }
-                    shared
-                        .anchor_us
-                        .store(anchor.as_micros() as u64, Ordering::Relaxed);
-                    shared.frames_written.store(0, Ordering::Relaxed);
-                    shared.ended.store(false, Ordering::Relaxed);
-                    // Don't lose the landing frame.
-                    if !landing.is_empty()
-                        && write_chunk(&mut stdin, &landing, &shared, channels).is_err()
-                    {
-                        shared.failed.store(true, Ordering::Relaxed);
-                    }
+                    let landed = land(&mut decoder, &mut sink, &mut anchor, &shared);
+                    shared.failed.store(!landed, Ordering::Relaxed);
                     continue;
                 }
-                Some(Ctl::SetTrack { stream, seq }) => {
-                    // The audio track switch (task #99): build the ENTIRE new pipeline
-                    // — decoder, seek, sink — before touching the old one, so a failed
-                    // switch costs the choice, never the sound. Note `open_track` with
-                    // a stale/non-audio index falls back to the policy and still
-                    // succeeds; `active_track` below reports what actually plays.
-                    let target = {
-                        let anchor =
-                            Duration::from_micros(shared.anchor_us.load(Ordering::Relaxed));
-                        let written = Duration::from_secs_f64(
-                            shared.frames_written.load(Ordering::Relaxed) as f64
-                                / rate.max(1) as f64,
-                        );
-                        anchor + written
-                    };
-                    let next = FfAudioDecoder::open_movie(
-                        &input,
-                        u16::MAX,
-                        Some(stream),
-                        decoder.night_mode(),
-                    )
-                    .ok()
-                    .and_then(|mut d| d.seek(target).ok().map(|_| d))
-                    .and_then(|mut d| {
-                        let landing = d.read(1).unwrap_or_default();
-                        let sink = spawn_pw_cat(d.rate(), d.channels())?;
-                        Some((d, landing, sink))
-                    });
-                    let ok = match next {
-                        Some((d, landing, mut sink)) => {
-                            // The new pipeline is whole — now retire the old one.
-                            let _ = stdin.take();
-                            signal(&child, libc::SIGCONT);
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            stdin = sink.stdin.take();
-                            child = sink;
-                            if shared.paused.load(Ordering::Relaxed) {
-                                signal(&child, libc::SIGSTOP);
-                            }
-                            decoder = d;
-                            rate = decoder.rate();
-                            channels = decoder.channels();
-                            let anchor = decoder.position();
-                            shared.rate.store(rate.max(1), Ordering::Relaxed);
-                            shared
-                                .anchor_us
-                                .store(anchor.as_micros() as u64, Ordering::Relaxed);
-                            shared.frames_written.store(0, Ordering::Relaxed);
-                            shared.ended.store(false, Ordering::Relaxed);
-                            shared
-                                .active_track
-                                .store(decoder.stream_index() as i64, Ordering::Relaxed);
-                            if !landing.is_empty()
-                                && write_chunk(&mut stdin, &landing, &shared, channels).is_err()
-                            {
-                                shared.failed.store(true, Ordering::Relaxed);
-                            }
-                            true
-                        }
-                        None => {
-                            eprintln!(
-                                "video audio: track switch failed, keeping the current track"
-                            );
-                            false
-                        }
-                    };
+                Ok(Ctl::SetTrack { stream, seq }) => {
+                    // Build the ENTIRE new pipeline — decoder, seek, sink — before touching
+                    // the old one, so a failed switch costs the choice, never the sound. Note
+                    // `open_movie` with a stale/non-audio index falls back to the policy and
+                    // still succeeds; `active_track` below reports what actually plays.
+                    let target = anchor + sink.heard();
+                    let night = decoder.night_mode();
+                    let next = FfAudioDecoder::open_movie(&input, u16::MAX, Some(stream), night)
+                        .ok()
+                        .and_then(|mut d| d.seek(target).ok().map(|_| d))
+                        .and_then(|d| open_sink(&d).map(|sink| (d, sink)));
+                    let ok = next.is_some();
+                    if let Some((d, s)) = next {
+                        (decoder, sink) = (d, s);
+                        let landed = land(&mut decoder, &mut sink, &mut anchor, &shared);
+                        shared.failed.store(!landed, Ordering::Relaxed);
+                        shared
+                            .active_track
+                            .store(decoder.stream_index() as i64, Ordering::Relaxed);
+                    } else {
+                        eprintln!("video audio: track switch failed, keeping the current track");
+                    }
                     shared.switch_ok.store(ok, Ordering::Release);
                     shared.switch_done.store(seq, Ordering::Release);
                     continue;
                 }
-                None => {}
             }
 
             // 2. One chunk of audio.
             match decoder.read(CHUNK_FRAMES) {
                 Ok(chunk) if chunk.is_empty() => {
+                    sink.finish();
+                    shared.measured(anchor + sink.heard());
                     shared.ended.store(true, Ordering::Relaxed);
                 }
                 Ok(chunk) => {
-                    if write_chunk(&mut stdin, &chunk, &shared, channels).is_err() {
+                    if !sink.write(&shared.at_volume(chunk)) {
                         shared.failed.store(true, Ordering::Relaxed);
                     }
+                    shared.measured(anchor + sink.heard());
                 }
                 Err(e) => {
                     eprintln!("video audio decode failed: {e}");
@@ -452,63 +354,43 @@ mod imp {
                 }
             }
         }
-        signal(&child, libc::SIGCONT);
-        let _ = child.kill();
-        let _ = child.wait();
     }
 
-    /// Write one interleaved chunk (muted → zeros; the clock advances either way).
-    fn write_chunk(
-        stdin: &mut Option<std::process::ChildStdin>,
-        chunk: &[f32],
+    fn open_sink(decoder: &FfAudioDecoder) -> Option<Sink> {
+        Sink::open(decoder.rate(), decoder.channels(), decoder.layout_mask())
+    }
+
+    /// Start counting from where the decoder came down after a seek, and keep the frame it had
+    /// to read to find out.
+    fn land(
+        decoder: &mut FfAudioDecoder,
+        sink: &mut Sink,
+        anchor: &mut Duration,
         shared: &Shared,
-        channels: u16,
-    ) -> std::io::Result<()> {
-        let Some(w) = stdin.as_mut() else {
-            return Err(std::io::Error::other("pw-cat stdin gone"));
-        };
-        let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
-        let mut bytes = Vec::with_capacity(chunk.len() * 4);
-        for &s in chunk {
-            let v = super::scaled_sample(s, gain);
-            bytes.extend_from_slice(&v.to_le_bytes());
+    ) -> bool {
+        let landing = decoder.read(1).unwrap_or_default();
+        *anchor = decoder.position();
+        shared.measured(*anchor);
+        shared.ended.store(false, Ordering::Relaxed);
+        let ok = landing.is_empty() || sink.write(&shared.at_volume(landing));
+        if shared.paused.load(Ordering::Relaxed) {
+            sink.pause();
         }
-        w.write_all(&bytes)?;
-        shared.frames_written.fetch_add(
-            (chunk.len() / channels.max(1) as usize) as u64,
-            Ordering::Relaxed,
-        );
-        Ok(())
+        ok
     }
 
-    fn spawn_pw_cat(rate: u32, channels: u16) -> Option<Child> {
-        Command::new("pw-cat")
-            .args([
-                "--playback",
-                "--raw",
-                "--format",
-                "f32",
-                "--rate",
-                &rate.to_string(),
-                "--channels",
-                &channels.max(1).to_string(),
-                // A small quantum keeps pw-cat's own queue (part of the clock's
-                // QUEUE_ESTIMATE) tight.
-                "--latency",
-                "50ms",
-                "-",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()
-    }
+    impl Shared {
+        fn measured(&self, heard: Duration) {
+            *self.heard.lock().unwrap() = (heard, Instant::now());
+        }
 
-    fn signal(child: &Child, sig: libc::c_int) {
-        // SIGSTOP/SIGCONT need no state tracking (redundant deliveries no-op).
-        unsafe {
-            libc::kill(child.id() as libc::pid_t, sig);
+        /// Muted is zeros: the clock advances either way.
+        fn at_volume(&self, mut chunk: Vec<f32>) -> Vec<f32> {
+            let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
+            for sample in &mut chunk {
+                *sample = super::scaled_sample(*sample, gain);
+            }
+            chunk
         }
     }
 }

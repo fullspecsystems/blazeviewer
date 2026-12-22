@@ -838,7 +838,7 @@ dependencies = [
  "flate2",
  "gio",
  "half",
- "libc",
+ "libloading",
  "muda",
  "pollster",
  "resvg",

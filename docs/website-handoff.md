@@ -6,6 +6,38 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Movies on Linux**
+
+- The Linux download now plays movies: MP4, MOV, MKV, WebM and the other
+  containers the Mac and Windows apps list, with sound, subtitle and audio
+  tracks, chapters and the movie bar.
+- Sound uses the desktop's PipeWire or PulseAudio. Nothing extra to install on
+  Ubuntu 22.04 to 26.04 or Debian 12 and 13. This also gives Live Photos their
+  sound on Ubuntu 22.04, 24.04 and Debian 12, where they were silent.
+- Remove any "movies don't play on Linux" note, here and in the guides. Don't
+  claim HDR output or discs on Linux yet: neither has been tried on a real PC.
+- Hold until the new AppImage is out.
+
+**Unreleased · Rowan · Fixes to files and quitting (all platforms)**
+
+- Deleting a Live Photo deletes its movie too, and Undo brings both back. A
+  guide that says to delete the `.mov` separately should change.
+- Quitting with Quick Sort files still waiting finishes them first. Quitting
+  again stops right away. Undoing a Quick Sort copy moves the copy to the Trash
+  or Recycle Bin, and keeps it if it has been edited since.
+- Save Rotation changes only the orientation, and says so when it can't.
+- settings.toml keeps settings Blaze doesn't recognize. A damaged file is saved
+  as `settings.toml.bad` before a new one is written.
+- Export writes an SVG, CAD drawing or 3D model at the size it shows.
+- Hidden `._` files from a Mac no longer show up in folders.
+
+**Unreleased · Rowan · Text boxes and MP4s (Mac)**
+
+- Cut, Paste, Select All and Redo are in the Edit menu, and editing keys work
+  in every text box. Recapture any screenshot of the Edit menu.
+- MP4s labeled `hev1` play. The screen stays on during a video, on Mac and Linux
+  as on Windows.
+
 **Unreleased · Ember · Starting Blaze again brings it back (Windows)**
 
 - With Blaze Viewer running, starting it again from the Start menu, the

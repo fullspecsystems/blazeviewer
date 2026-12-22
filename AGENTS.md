@@ -166,7 +166,7 @@ Check the actual feature set and playback route before diagnosing a codec proble
   uses FFmpeg for HEVC and Media Foundation for other common video codecs.
 - Dolby Vision mapping is implemented in `crates/blaze-decode/src/ffmpeg/dovi.rs` with
   `ffvideo` or Windows `ffprobe`. Check the Playback row in Details for the actual path.
-  The current [Linux AppImage](scripts/release-linux.sh) omits `ffvideo`. Enabling
+  The [Linux AppImage](scripts/release-linux.sh) includes `ffvideo` since 0.9.1. Enabling
   `livephoto` alone does not enable movie playback.
 - PDFs render with Core Graphics, Windows.Data.Pdf or PDFium (`linux-pdf`). Check text
   selection separately. Mac uses PDFKit and the other hosts run the vendored `pdftext`

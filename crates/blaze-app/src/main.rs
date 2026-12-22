@@ -61,9 +61,9 @@ mod clipboard;
 #[cfg(windows)]
 mod darkmode;
 mod default_app;
+mod dialog;
 #[cfg(target_os = "linux")]
 mod display_awake;
-mod dialog;
 mod egui_overlay;
 mod egui_shot;
 mod hud_gallery;
@@ -71,6 +71,12 @@ mod live_audio;
 mod md;
 mod menu;
 mod panels_ui;
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    any(feature = "livephoto", feature = "ffvideo")
+))]
+mod pulse;
 mod reveal;
 mod save_dialog;
 mod sdf_rect;

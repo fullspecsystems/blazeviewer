@@ -48,7 +48,7 @@ echo ">> Linux gate  ($PLATFORM, via $ENGINE)"
 # blaze-app/livephoto + blaze-app/libheif still pull the livephoto/libheif paths through blaze-app-core/blaze-decode.
 CLIPPY_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-dvd -p blaze-source -p blaze-render -p blaze-hud -p blaze-ui"
 TEST_PKGS="-p blaze-app -p blaze-app-core -p blaze-core -p blaze-decode -p blaze-dvd"
-FEATURES="blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
+FEATURES="blaze-app/ffvideo,blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
 
 # A container-only target dir (cached volume) keeps it off the host's macOS `target/`; the shared
 # cargo registry volume is read-mostly. APPIMAGE_EXTRACT_AND_RUN isn't needed (no packaging here).
@@ -66,7 +66,7 @@ FEATURES="blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
     echo '== tests =='
     cargo test --locked $TEST_PKGS --features $FEATURES
     echo '== release build =='
-    cargo build --release --locked -p blaze-app --features livephoto,libheif,linux-pdf
+    cargo build --release --locked -p blaze-app --features ffvideo,livephoto,libheif,linux-pdf
   "
 
 echo ""

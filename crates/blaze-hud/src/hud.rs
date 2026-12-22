@@ -2262,7 +2262,9 @@ mod tests {
     #[test]
     fn messages_have_a_font_on_any_linux() {
         let none = any_font(&cosmic_text::fontdb::Database::new()).expect("the bundled font");
-        assert!("Moved to Trash · 3 of 12".chars().all(|c| none.has_glyph(c)));
+        assert!("Moved to Trash · 3 of 12"
+            .chars()
+            .all(|c| none.has_glyph(c)));
         assert!(Hud::load().is_some());
     }
 

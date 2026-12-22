@@ -21,22 +21,19 @@ libheif = ["blaze-decode/libheif"]
 # Windows-only in effect; off by default so the stock build stays pure-Rust + WIC.
 dav1d = ["blaze-decode/dav1d"]
 # Linux Live Photo support: the FFmpeg motion decoder (blaze-decode/blaze-app-core) plus the
-# audio-output backend in `live_audio.rs`, which pipes the decoded PCM to PipeWire's
-# `pw-cat`. Off by default; Linux-only in effect (Windows/macOS have native backends).
-# Needs system FFmpeg; audio needs `pw-cat` (from pipewire) on PATH at runtime.
-livephoto = ["blaze-app-core/livephoto", "blaze-decode/livephoto", "dep:libc"]
+# sound output in `pulse.rs`. Off by default; Linux-only in effect (Windows/macOS have native
+# backends). Needs system FFmpeg.
+livephoto = ["blaze-app-core/livephoto", "blaze-decode/livephoto", "dep:libloading"]
 # Cross-platform FFmpeg video (task #84): Linux video playback + posters through
 # blaze-decode's FFmpeg producer behind the shared VideoSession. Off by default (links
 # system FFmpeg); Linux-only in effect for this winit shell (Windows uses Media
-# Foundation). NOT in the Linux ship feature set until plan phases 5–6 pass
-# (ship-gating by discipline, plan §13).
-# dep:libc = the pw-cat SIGSTOP/SIGCONT pause control in video_audio.rs (Linux).
+# Foundation). In the Linux ship feature set since 0.9.1.
 # Pass-through: FFmpeg container reading without decoding (task #100). This IS in the
 # Windows ship feature set — it is the only way the Details tab can list subtitle
 # tracks, which Media Foundation cannot enumerate. Costs +3.06 MB with the
 # demuxers-only vcpkg build (scripts/setup-libheif.ps1).
 ffprobe = ["blaze-app-core/ffprobe", "blaze-decode/ffprobe"]
-ffvideo = ["blaze-app-core/ffvideo", "blaze-decode/ffvideo", "ffprobe", "dep:libc"]
+ffvideo = ["blaze-app-core/ffvideo", "blaze-decode/ffvideo", "ffprobe", "dep:libloading"]
 # Export's C/C++ codecs (task #89 rung 4): WebP (libwebp, cc) and JPEG XL (libjxl, cmake). In
 # the Windows ship set (build-windows.ps1); off by default so the Mac → Windows cross-check and a
 # bare build need no native toolchain. PNG, JPEG, TIFF and AVIF need nothing extra.
@@ -109,13 +106,11 @@ arboard = { version = "3", default-features = false }
 # cycles), and bounds open dir handles. Already in the lockfile (transitive), so it's free.
 walkdir = "2"
 
-# Linux Live Photo audio output (`--features livephoto`): `live_audio.rs` pipes the
-# FFmpeg-decoded PCM (blaze-decode's `decode_motion_audio`) to PipeWire's `pw-cat`, and uses
-# libc only to SIGSTOP/SIGCONT that child for pause/resume. We deliberately do NOT use
-# cpal/rodio: cpal's ALSA path on a PipeWire desktop advertises `buffer_size min: 1` and
-# underruns nondeterministically (clicks); piping straight to PipeWire plays clean.
-# Windows/macOS play audio through their native media players, so only Linux uses this.
-libc = { version = "0.2", optional = true }
+# Linux sound (src/pulse.rs) loads PulseAudio's client library, which PipeWire answers too, when
+# it's first needed. Not cpal/rodio: cpal's ALSA path on a PipeWire desktop advertises
+# `buffer_size min: 1` and underruns nondeterministically (clicks). Windows and the Mac play
+# through their own media players.
+libloading = { version = "0.8", optional = true }
 
 # Linux Copy Image: enable arboard's image clipboard (Wayland/X11). Windows and macOS use
 # their own native paths in clipboard.rs, so only Linux needs this.
