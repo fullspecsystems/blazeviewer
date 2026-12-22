@@ -251,8 +251,8 @@ fn copy_vcpkg_dlls(root: &str, triplet: &str) {
 /// cross-compilation) and the link kind from [`vcpkg_dynamic`]: plain `x64-windows` /
 /// `arm64-windows` are vcpkg's DLL triplets and are what we ship; the `-static-md` suffix
 /// (static libs + dynamic CRT) is the `PB_VCPKG_STATIC=1` escape hatch. Port versions are
-/// pinned by `scripts/setup-libheif.ps1 -VcpkgRef` (libheif 1.23.0, libde265 1.1.1,
-/// dav1d 1.5.3).
+/// pinned by `scripts/setup-libheif.ps1`: the vcpkg tree at `-VcpkgRef`, with libheif 1.23.7,
+/// libde265 1.1.3 and dav1d 1.5.5 from `scripts/decode-libs-windows.psd1` (task #227).
 ///
 /// Root is `VCPKG_ROOT`, else the conventional `~/vcpkg`.
 ///

@@ -29,10 +29,10 @@ is linked, and why that linkage complies). It points here; this is the legal tex
 
 | File | Library | License |
 |---|---|---|
-| `libheif-COPYING.txt` | libheif 1.23.0 | LGPL-3.0-or-later (+ GPL-3.0, + MIT for samples) |
-| `libde265-COPYING.txt` | libde265 1.1.1 | LGPL-3.0-or-later (+ GPL-3.0, + MIT for samples) |
+| `libheif-COPYING.txt` | libheif 1.23.7 | LGPL-3.0-or-later (+ GPL-3.0, + MIT for samples) |
+| `libde265-COPYING.txt` | libde265 1.1.3 | LGPL-3.0-or-later (+ GPL-3.0, + MIT for samples) |
 | `ffmpeg-COPYING.LGPLv2.1.txt` | FFmpeg 8.1.3 (Windows + macOS) | LGPL-2.1-or-later |
-| `dav1d-COPYING.txt` | dav1d 1.5.3 | BSD-2-Clause |
+| `dav1d-COPYING.txt` | dav1d 1.5.5 | BSD-2-Clause |
 | `libwebp-COPYING.txt`, `libwebp-PATENTS.txt` | libwebp 1.6.0 (WebP export) | BSD-3-Clause + Google's patent grant |
 | `libjxl-LICENSE.txt`, `libjxl-PATENTS.txt` | libjxl 0.12.0 (JPEG XL export) and jpegli (libjxl v0.10.2's JPEG encoder; the same texts) | BSD-3-Clause + Google's patent grant |
 | `libjpeg-turbo-README.ijg.txt` | libjpeg-turbo 2.1.5.1's libjpeg API headers (jpegli builds against them) | IJG License |

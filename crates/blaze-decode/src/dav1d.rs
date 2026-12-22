@@ -68,7 +68,7 @@ extern "C" {
     fn blaze_dav1d_picture_chroma_pos(p: *const RawPicture) -> c_int;
 }
 
-/// The linked dav1d's version string (e.g. `"1.5.3"`, the vcpkg pin).
+/// The linked dav1d's version string (e.g. `"1.5.5"`, the Windows pin).
 pub fn version() -> &'static str {
     // SAFETY: dav1d_version() returns a pointer to a static NUL-terminated
     // string inside the linked library; it is valid for the program's lifetime.

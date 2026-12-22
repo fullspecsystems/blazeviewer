@@ -155,7 +155,16 @@ if ($ffGot -ne $ffPin.Version) {
 if (-not (Test-BlazeDvdCodecs "$env:VCPKG_ROOT\installed\$Triplet\bin")) {
     throw "FFmpeg is missing DVD, Dolby Vision or deinterlacing support. Re-run scripts/setup-libheif.ps1 -Triplet $Triplet."
 }
-Write-Host "==> native decode libs: $env:VCPKG_ROOT ($Triplet, FFmpeg $ffGot)"
+# The same for libheif, libde265 and dav1d (task #227): their pins carry security fixes, so a
+# box that skipped setup after the bump must not package the old ones.
+. "$PSScriptRoot\native-pins.ps1"
+$decodePins = Import-PowerShellDataFile "$PSScriptRoot\decode-libs-windows.psd1"
+$decodeOff = @(Get-DecodeLibPinMismatches $env:VCPKG_ROOT $Triplet $decodePins)
+if ($decodeOff.Count) {
+    throw "Decode libraries ($Triplet) are not the pinned versions: $($decodeOff -join '; '). Run ``scripts/setup-libheif.ps1 -Triplet $Triplet`` to rebuild them."
+}
+$decodeGot = ($decodePins.Keys | Sort-Object | ForEach-Object { "$_ $($decodePins[$_].Version)" }) -join ', '
+Write-Host "==> native decode libs: $env:VCPKG_ROOT ($Triplet, FFmpeg $ffGot, $decodeGot)"
 
 # ── 2b. FFmpeg's bindgen needs libclang AND the MSVC/SDK include paths (task #100) — new
 #       with `ffprobe`, since a plain cargo build never needed a Developer shell. Skipped

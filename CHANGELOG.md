@@ -157,6 +157,8 @@ and copy text on Mac, Windows and now the Linux AppImage.
 
 ### Fixed
 
+- On Windows, updated the libraries that read HEIC and AVIF photos to versions with
+  security fixes. A specially crafted photo could otherwise exploit the older ones.
 - On Windows, **Ctrl+Z** brings back a deleted photo when Explorer hides file
   extensions, which is the Windows default. The photo was in the Recycle Bin,
   but Blaze showed the permanent-delete icon and Undo did nothing.

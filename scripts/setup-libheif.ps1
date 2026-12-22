@@ -8,11 +8,13 @@
   Idempotent — safe to re-run (e.g. after a `git pull` in the vcpkg tree, which
   reverts the portfile patch). It:
     1. Clones vcpkg at $VCPKG_ROOT (default: ~/vcpkg) if absent, pins the tree to the
-       recorded known-good commit (-VcpkgRef; carries libheif 1.23.0, libde265 1.1.1,
-       dav1d 1.5.3), and bootstraps the matching vcpkg.exe. The pin makes port versions
-       — and the C ABI our FFI builds against — reproducible across boxes (task #76).
-       FFmpeg is the one exception: step 5 patches its port in place to the version pinned
-       in ffmpeg-windows.psd1 (task #141) and rebuilds it whenever the installed copy differs.
+       recorded known-good commit (-VcpkgRef), and bootstraps the matching vcpkg.exe. The
+       pin makes port versions — and the C ABI our FFI builds against — reproducible across
+       boxes (task #76). Four ports are then patched in place to newer versions, because
+       moving the ref would also move FFmpeg across a soname major: libheif 1.23.7,
+       libde265 1.1.3 and dav1d 1.5.5 (step 1c, decode-libs-windows.psd1, task #227) and
+       FFmpeg (step 5, ffmpeg-windows.psd1, task #141). Each is rebuilt whenever the
+       installed copy differs from its pin.
     2. Patches the libheif portfile to add -DENABLE_PLUGIN_LOADING=OFF. This kills
        the dynamic-plugin scanner (which on Windows spams ~one LoadLibraryA per HEVC
        grid tile, ~98 per iPhone image, all failing) at the source. The built-in libde265 backend still works.
@@ -44,8 +46,9 @@ param(
     # `-static-md` default is the non-compliant configuration and must not ship.
     [string]$Triplet = "x64-windows",
     # The recorded known-good vcpkg commit (2026-06-26 tip: libheif 1.23.0, libde265 1.1.1,
-    # dav1d 1.5.3). Override to move the pin deliberately — then update this default so every
-    # box (x64, ARM64, CI) builds the same port versions.
+    # dav1d 1.5.3, FFmpeg 8.1.2, each then pinned newer in place, see step 1c and step 5).
+    # Override to move the pin deliberately — then update this default so every box (x64,
+    # ARM64, CI) builds the same port versions.
     [string]$VcpkgRef = "a0400024711b283056538ac19ced80b91a83c24c"
 )
 $ErrorActionPreference = "Stop"
@@ -72,6 +75,21 @@ if ($head -ne $VcpkgRef) {
 if (-not (Test-Path "$VcpkgRoot\vcpkg.exe")) {
     Write-Host "Bootstrapping vcpkg ..." -ForegroundColor Cyan
     & "$VcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
+}
+
+# 1c. Pin libheif, libde265 and dav1d to decode-libs-windows.psd1 (task #227): security fixes
+# reachable from a crafted photo. Like FFmpeg, the ports are patched in place, and classic mode
+# never re-evaluates a changed port, so any installed copy at another version is removed first.
+# `--recurse` also removes what depends on it (libheif on libde265); step 3 reinstalls both.
+. "$PSScriptRoot\native-pins.ps1"
+$decodePins = Import-PowerShellDataFile "$PSScriptRoot\decode-libs-windows.psd1"
+foreach ($name in 'libde265', 'libheif', 'dav1d') {
+    [void](Set-VcpkgPortPin $VcpkgRoot $name $decodePins[$name])
+    $got = Get-VcpkgInstalledVersion $VcpkgRoot $name $Triplet
+    if ($got -and $got -ne $decodePins[$name].Version) {
+        Write-Host "Removing installed ${name}:$Triplet ($got) so the pinned $($decodePins[$name].Version) replaces it ..." -ForegroundColor Cyan
+        & "$VcpkgRoot\vcpkg.exe" remove "${name}:$Triplet" --recurse --disable-metrics
+    }
 }
 
 # 2. Patch the portfile (idempotent).
@@ -231,7 +249,12 @@ $libdir = "$VcpkgRoot\installed\$Triplet\lib"
 foreach ($lib in "heif.lib", "dav1d.lib", "avcodec.lib", "avformat.lib", "avfilter.lib") {
     if (-not (Test-Path "$libdir\$lib")) { throw "Install reported success but $libdir\$lib is missing." }
 }
-# The version check is fatal: it is the bump trap above, and a release must not ship it.
+# The version checks are fatal: they are the bump trap above, and a release must not ship it.
+$decodeOff = @(Get-DecodeLibPinMismatches $VcpkgRoot $Triplet $decodePins)
+if ($decodeOff.Count) {
+    throw "Decode libraries for $Triplet are not the pinned versions: $($decodeOff -join '; '). Run: $VcpkgRoot\vcpkg.exe remove <name>:$Triplet --recurse, then re-run this script."
+}
+Write-Host "Decode libraries for ${Triplet}: $(($decodePins.Keys | Sort-Object | ForEach-Object { "$_ $($decodePins[$_].Version)" }) -join ', ')." -ForegroundColor Green
 $ffInstalled = Get-InstalledFfmpegVersion
 if ($ffInstalled -ne $ffPin.Version) {
     throw "ffmpeg:$Triplet installed as '$ffInstalled' but ffmpeg-windows.psd1 pins $($ffPin.Version). Run: $VcpkgRoot\vcpkg.exe remove ffmpeg:$Triplet, then re-run this script."
