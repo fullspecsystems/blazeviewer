@@ -114,7 +114,7 @@ impl DescribeError {
     pub fn user_message(&self) -> String {
         match self {
             DescribeError::NotConfigured => {
-                "No description backend is set up (Settings ▸ AI Descriptions).".to_string()
+                "No description backend is set up (Settings ▸ AI).".to_string()
             }
             DescribeError::Unreachable => {
                 // On macOS 15+ the usual cause of a blocked LAN endpoint is the app lacking
@@ -230,6 +230,23 @@ impl Describer for OnHost {
             self.max_tokens
         };
         self.host.describe(image, prompt, max_tokens)
+    }
+}
+
+/// The address Blaze comes with, which is LM Studio's usual one, so that a running LM Studio
+/// works with no setup. When nothing answers there, the person has most likely never heard of a
+/// model server, so `setup` says what descriptions need instead.
+pub struct Untouched {
+    pub server: LocalEndpoint,
+    pub setup: String,
+}
+
+impl Describer for Untouched {
+    fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError> {
+        self.server.describe(image, prompt).map_err(|e| match e {
+            DescribeError::Unreachable => DescribeError::Backend(self.setup.clone()),
+            e => e,
+        })
     }
 }
 
@@ -823,8 +840,8 @@ mod tests {
     #[test]
     fn speakable_turns_the_menu_arrow_into_a_pause() {
         assert_eq!(
-            speakable("No description backend is set up (Settings ▸ AI Descriptions)."),
-            "No description backend is set up (Settings, AI Descriptions)."
+            speakable("No description backend is set up (Settings ▸ AI)."),
+            "No description backend is set up (Settings, AI)."
         );
     }
 

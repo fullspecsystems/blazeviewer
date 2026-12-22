@@ -1098,7 +1098,7 @@ impl AppCoreHandle {
 
     /// The system wants the app to close: the Dock, a closed window or a logout, none of which
     /// go through the core. `false` while files are still being sorted or exported. The host then
-    /// waits for [`sorting_done`](Self::sorting_done) and asks again.
+    /// waits for [`poll_exit`](Self::poll_exit) and asks again.
     fn prepare_to_quit(&mut self) -> bool {
         self.core.now = Instant::now();
         if !self.core.may_quit() {
@@ -1115,9 +1115,15 @@ impl AppCoreHandle {
         self.core.wants_display_awake()
     }
 
-    fn sorting_done(&mut self) -> bool {
+    /// While the host waits to close: 0 quit now, 1 keep waiting, 2 stay open after all.
+    fn poll_exit(&mut self) -> u8 {
+        use blaze_app_core::app_core::QuitWait;
         self.core.now = Instant::now();
-        self.core.file_work_done()
+        match self.core.poll_exit() {
+            QuitWait::No => 0,
+            QuitWait::Yes => 1,
+            QuitWait::CalledOff => 2,
+        }
     }
 
     /// Open the paths stashed by [`apply_launch_args`](Self::apply_launch_args) — called by
@@ -6036,9 +6042,9 @@ mod ffi {
         fn launch_path_at(&self, i: usize) -> String;
         // The --metrics end-of-run summary ("" when off) — printed by the host on quit.
         fn metrics_report(&self) -> String;
-        // Closing by a route the core doesn't see: false = wait for sorting_done, then ask again.
+        // Closing by a route the core doesn't see: false = wait for poll_exit, then ask again.
         fn prepare_to_quit(&mut self) -> bool;
-        fn sorting_done(&mut self) -> bool;
+        fn poll_exit(&mut self) -> u8;
         fn wants_display_awake(&self) -> bool;
 
         // The Shortcuts editor (NS2.6): a Rust-side draft keymap; rows by (group, index),

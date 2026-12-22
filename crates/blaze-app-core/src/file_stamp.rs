@@ -24,9 +24,9 @@ impl FileStamp {
         })
     }
 
-    /// Whether `path` now holds a different file from the one stamped `before`. A file that has
-    /// gone is not a different file: acting on it fails by itself, and says so.
+    /// Whether `path` now holds a different file from the one stamped `before`, or one that wasn't
+    /// there then. No file at all is not a different one: acting on it fails by itself, and says so.
     pub fn changed(path: &Path, before: Option<Self>) -> bool {
-        matches!((before, Self::of(path)), (Some(a), Some(b)) if a != b)
+        Self::of(path).is_some_and(|now| before != Some(now))
     }
 }

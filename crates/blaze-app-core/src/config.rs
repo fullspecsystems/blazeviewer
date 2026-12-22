@@ -163,10 +163,19 @@ pub(crate) fn set_aside(path: &std::path::Path) -> bool {
 /// The text without the folder last opened. The app forgets that folder when the picker is
 /// pinned, and a copy nothing cleans up mustn't remember it (ADR-022).
 fn without_history(text: &str) -> String {
-    let lines = text.split_inclusive('\n');
-    lines
-        .filter(|l| !l.trim_start().starts_with("last_folder"))
-        .collect()
+    let names_it = |l: &&str| {
+        let key = l.trim_start().trim_start_matches(['"', '\'']);
+        key.starts_with("last_folder")
+    };
+    // Written over several lines, there's no telling where it ends in a damaged file.
+    let lines = || text.split_inclusive('\n');
+    if lines()
+        .filter(names_it)
+        .any(|l| l.contains("\"\"\"") || l.contains("'''"))
+    {
+        return String::new();
+    }
+    lines().filter(|l| !names_it(l)).collect()
 }
 
 #[cfg(test)]
@@ -184,6 +193,12 @@ mod tests {
         let kept = std::fs::read_to_string(dir.join("settings.toml.bad")).unwrap();
         assert_eq!(kept, "start = = 1\npicker_dir = \"/Pinned\"\n");
         assert!(!set_aside(&dir.join("missing.toml")));
+        assert_eq!(without_history("\"last_folder\" = \"/x\"\na = 1"), "a = 1");
+        assert_eq!(without_history("'last_folder' = '/x'\na = 1"), "a = 1");
+        assert_eq!(
+            without_history("a = 1\nlast_folder = \"\"\"\n/x\"\"\"\n"),
+            ""
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

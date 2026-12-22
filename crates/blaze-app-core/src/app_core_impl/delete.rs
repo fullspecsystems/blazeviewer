@@ -32,13 +32,19 @@ impl AppCore {
         if self.pending_delete.is_some() || self.redraw_pending {
             return None;
         }
-        // A rebuild clears both. The synchronous launch image has metadata before
-        // the ring first presents it. A resize or a pending navigation can leave
-        // a perfectly usable older frame visible, so don't require target_caught_up().
-        if self.presented_epoch.is_none() && self.current.is_none() {
+        // A resize or a pending navigation can leave a perfectly usable older frame visible, so
+        // don't require target_caught_up().
+        if self.next_not_shown_yet() {
             return None;
         }
         self.displayed_item
+    }
+
+    /// The deck was rebuilt, as after a delete, and nothing of it has been shown: the picture on
+    /// screen is still the one that left. (A rebuild clears both. The synchronous launch image
+    /// has metadata before the ring first presents it.)
+    pub(super) fn next_not_shown_yet(&self) -> bool {
+        self.presented_epoch.is_none() && self.current.is_none()
     }
 
     /// Request the permanent-delete confirmation for the displayed photo (`Shift+Del`, or the
@@ -76,7 +82,7 @@ impl AppCore {
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete {
             stamp: FileStamp::of(&path),
             path,
-            movie,
+            movie: movie.map(|m| (m.clone(), FileStamp::of(&m))),
         });
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name });
@@ -84,7 +90,7 @@ impl AppCore {
 
     /// Yes or No to the permanent-delete question. Yes deletes the files the question named,
     /// wherever the photo now sits in the deck. If it has left the deck, nothing is deleted. A
-    /// movie that turned up since, or that no longer belongs to the photo, stays.
+    /// movie that turned up or was edited since, or no longer belongs to the photo, stays.
     pub(super) fn answer_delete_confirm(&mut self, confirmed: bool) {
         let Some(named) = self.pending_confirm_delete.take().filter(|_| confirmed) else {
             return;
@@ -96,9 +102,11 @@ impl AppCore {
         }
         match self.index_of_path(&path) {
             Some(item) => {
-                let movie = named
-                    .movie
-                    .filter(|m| live_photo_movie(&path).as_ref() == Some(m));
+                let same = |(movie, stamp): &(PathBuf, _)| {
+                    !FileStamp::changed(movie, *stamp)
+                        && live_photo_movie(&path).as_ref() == Some(movie)
+                };
+                let movie = named.movie.filter(same).map(|(movie, _)| movie);
                 self.delete_files(item, &path, movie, true);
             }
             None => self.show_toast("That file is no longer open. Nothing was deleted."),
@@ -515,6 +523,15 @@ mod tests {
         deck.core.request_delete_confirm();
         deck.answer_yes();
         assert!(!a.exists());
+
+        // Already gone when the question came up: whatever arrives there wasn't in it.
+        let mut deck = FolderDeck::new("arrived", &["a.jpg", "b.jpg"]);
+        let a = deck.paths[0].clone();
+        std::fs::remove_file(&a).unwrap();
+        deck.core.request_delete_confirm();
+        std::fs::write(&a, b"another photo").unwrap();
+        deck.answer_yes();
+        assert_eq!(std::fs::read(&a).unwrap(), b"another photo");
     }
 
     /// Undo brings the photo back, so its movie, still waiting to follow it, stays too.
@@ -531,8 +548,30 @@ mod tests {
                 movie_of: Some(of.clone()),
                 stamp: None,
             });
-            deck.core.call_off_movie_of(&still);
+            deck.core.photo_restored(0, &still, "IMG_1.JPG");
             assert_eq!(deck.core.pending_delete_retry.is_none(), called_off);
+        }
+    }
+
+    /// Undo right after Delete, while the photo is still on its way out of the deck.
+    #[test]
+    fn undoing_at_once_puts_the_photo_back_once() {
+        let mut deck = FolderDeck::new("at_once", &["a.jpg", "b.jpg", "c.jpg"]);
+        let paths = deck.paths.clone();
+        let core = &mut deck.core;
+        for already_gone in [false, true] {
+            core.mark_resolved(1);
+            core.pending_delete = Some((core.now, 1));
+            if already_gone {
+                core.flush_pending_delete();
+                assert_eq!(core.source.len(), 2);
+            }
+            core.photo_restored(1, &paths[1], "b.jpg");
+            let listed: Vec<_> = (0..core.source.len())
+                .filter_map(|i| core.source.path(i).map(Path::to_path_buf))
+                .collect();
+            assert_eq!(listed, paths, "{already_gone}");
+            assert_eq!(core.pending_delete, None);
         }
     }
 
@@ -557,6 +596,16 @@ mod tests {
         std::fs::write(&movie, pair(ID).1).unwrap();
         deck.core.request_delete_confirm();
         std::fs::write(&movie, pair("FFFFFFFF-89AB-CDEF-0123-456789ABCDEF").1).unwrap();
+        deck.answer_yes();
+        assert!(!still.exists() && movie.exists());
+
+        // Edited, and still the same Live Photo's movie.
+        let mut deck = FolderDeck::new("edited", &["IMG_1.JPG", "IMG_1.MOV"]);
+        let [still, movie] = [0, 1].map(|i| deck.paths[i].clone());
+        std::fs::write(&still, pair(ID).0).unwrap();
+        std::fs::write(&movie, pair(ID).1).unwrap();
+        deck.core.request_delete_confirm();
+        std::fs::write(&movie, [pair(ID).1, b"trimmed".to_vec()].concat()).unwrap();
         deck.answer_yes();
         assert!(!still.exists() && movie.exists());
     }

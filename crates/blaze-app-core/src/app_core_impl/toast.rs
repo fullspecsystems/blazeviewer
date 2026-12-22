@@ -76,6 +76,7 @@ impl AppCore {
                     w,
                     h,
                     started: self.now,
+                    hold: Toast::hold_for(msg),
                     uploaded_alpha: -1.0,
                 });
                 self.push_toast(1.0);
@@ -123,7 +124,8 @@ impl AppCore {
         // (returning `true`) while it's live so the expiry actually fires.
         if self.native_toast {
             if let Some(t) = &self.toast_native {
-                if now.saturating_duration_since(t.started) > Toast::HOLD + Toast::FADE {
+                let stays = Toast::hold_for(&t.message) + Toast::FADE;
+                if now.saturating_duration_since(t.started) > stays {
                     self.toast_native = None;
                 }
             }

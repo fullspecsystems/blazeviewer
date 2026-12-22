@@ -80,6 +80,10 @@ mod imp {
     /// feeder polls its control channel between chunk writes.
     const CHUNK_FRAMES: usize = 2400;
 
+    /// Longer than this without a new measurement, and the sound server (or the disk) has
+    /// stopped taking part. The picture then goes on by its own clock.
+    const STALLED: Duration = Duration::from_millis(300);
+
     /// Streaming video audio for Linux: a feeder thread pulls PCM from the
     /// FFmpeg decoder and plays it through [`Sink`], whose short queue paces it,
     /// so a 2-hour clip stays constant-memory.
@@ -256,6 +260,11 @@ mod imp {
                 AudioClockState::Playing
             };
             let (mut position, measured) = *s.heard.lock().unwrap();
+            let state = if state == AudioClockState::Playing && measured.elapsed() > STALLED {
+                AudioClockState::Buffering
+            } else {
+                state
+            };
             if state == AudioClockState::Playing {
                 position += measured.elapsed().min(Duration::from_millis(50));
             }
@@ -339,12 +348,15 @@ mod imp {
                     let next = FfAudioDecoder::open_movie(&input, u16::MAX, Some(stream), night)
                         .ok()
                         .and_then(|mut d| d.seek(target).ok().map(|_| d))
-                        .and_then(|d| open_sink(&d).map(|sink| (d, sink)));
+                        .and_then(|d| open_sink(&d).map(|sink| (d, sink)))
+                        // Its first sound has to come out too.
+                        .and_then(|(mut d, mut s)| {
+                            land(target, &mut d, &mut s, &mut anchor, &shared).then_some((d, s))
+                        });
                     let ok = next.is_some();
                     if let Some((d, s)) = next {
                         (decoder, sink) = (d, s);
-                        let landed = land(target, &mut decoder, &mut sink, &mut anchor, &shared);
-                        shared.failed.store(!landed, Ordering::Relaxed);
+                        shared.failed.store(false, Ordering::Relaxed);
                         shared
                             .active_track
                             .store(decoder.stream_index() as i64, Ordering::Relaxed);
@@ -365,10 +377,22 @@ mod imp {
                     shared.ended.store(true, Ordering::Relaxed);
                 }
                 Ok(chunk) => {
+                    let writing = Instant::now();
                     if !sink.write(&shared.at_volume(chunk)) {
                         shared.failed.store(true, Ordering::Relaxed);
                     }
-                    shared.measured(anchor + sink.heard());
+                    let waited = writing.elapsed();
+                    let heard = anchor + sink.heard();
+                    if waited > STALLED && !shared.paused.load(Ordering::Relaxed) {
+                        // The picture went on meanwhile: join it where it is now.
+                        let target = heard + waited;
+                        sink.restart();
+                        let landed = decoder.seek(target).is_ok()
+                            && land(target, &mut decoder, &mut sink, &mut anchor, &shared);
+                        shared.failed.store(!landed, Ordering::Relaxed);
+                    } else {
+                        shared.measured(heard);
+                    }
                 }
                 Err(e) => {
                     eprintln!("video audio decode failed: {e}");
@@ -384,7 +408,7 @@ mod imp {
 
     /// Start counting from where the decoder came down after a seek, and keep the frame it had
     /// to read to find out. Past the end of the sound there's nothing to read: it has ended, at
-    /// the place asked for.
+    /// the place asked for. Nothing changes if it fails.
     fn land(
         target: Duration,
         decoder: &mut FfAudioDecoder,
@@ -396,14 +420,16 @@ mod imp {
             return false;
         };
         let ended = landing.is_empty();
+        if !ended && !sink.write(&shared.at_volume(landing)) {
+            return false;
+        }
         *anchor = if ended { target } else { decoder.position() };
         shared.measured(*anchor);
         shared.ended.store(ended, Ordering::Relaxed);
-        let ok = landing.is_empty() || sink.write(&shared.at_volume(landing));
         if shared.paused.load(Ordering::Relaxed) {
             sink.pause();
         }
-        ok
+        true
     }
 
     impl Shared {

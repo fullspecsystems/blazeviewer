@@ -498,7 +498,8 @@ final class CoreModel {
                 }
             }
             // ⌘ chords in a text field belong to the text (`TextFocus`). ⌘↩ and ⇧⌘E still export.
-            if event.type == .keyDown, f.contains(.command), name != "Enter", name != "E",
+            if event.type == .keyDown, f.contains(.command), name != "Return",
+                name != "NumpadEnter", name != "E",
                 (host.firstResponder as? NSTextView)?.isEditable == true
             {
                 return event
@@ -625,7 +626,8 @@ final class CoreModel {
 
         AppDelegate.quitHandlers = (
             prepare: { [weak self] in self?.core.prepare_to_quit() ?? true },
-            sorted: { [weak self] in self?.core.sorting_done() ?? true }
+            poll: { [weak self] in self?.core.poll_exit() ?? 0 },
+            failure: { [weak self] in self?.core.toast_message().toString() ?? "" }
         )
 
         // Finder / Dock / "Open with" URLs (application:open:) — route through the same

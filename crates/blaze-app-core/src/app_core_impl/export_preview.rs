@@ -625,7 +625,7 @@ mod tests {
             lib.join("a.jpg"),
             lib.join("b.jpg"),
         ]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         dims(&mut core, 0, 64, 48);
         dims(&mut core, 1, 40, 30);
         let log = Arc::new(Mutex::new(AuxLog::default()));

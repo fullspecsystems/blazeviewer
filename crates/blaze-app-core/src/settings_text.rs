@@ -32,10 +32,15 @@ pub(crate) fn read(text: &str) -> Option<Read> {
 
 /// [`read`] for a damaged file: skip the lines that aren't TOML by themselves. Settings are one
 /// line each, so a typo costs that line. A Quick Sort folder that no longer says Move or Copy
-/// is emptied: it may have lost the line that said Copy, and Move is the default.
+/// is emptied: it may have lost the line that said Copy, and Move is the default. When the lost
+/// line started a section, which folder is which number is anyone's guess, so all are emptied.
 pub(crate) fn salvage(text: &str) -> Option<Read> {
-    let lines = text.lines().filter(|l| toml::from_str::<Table>(l).is_ok());
-    let mut table: Table = toml::from_str(&lines.collect::<Vec<_>>().join("\n")).ok()?;
+    let reads = |l: &&str| toml::from_str::<Table>(l).is_ok();
+    let (lines, lost): (Vec<&str>, Vec<&str>) = text.lines().partition(reads);
+    let mut table: Table = toml::from_str(&lines.join("\n")).ok()?;
+    if lost.iter().any(|l| l.trim_start().starts_with('[')) {
+        table.remove("quick_sort");
+    }
     if let Some(Value::Array(slots)) = table.get_mut("quick_sort") {
         for slot in slots.iter_mut().filter_map(Value::as_table_mut) {
             if !slot.contains_key("mode") {
@@ -167,6 +172,13 @@ folder = "/Rejects"
         for lost in ["mode = = \"copy\"", "mode = \"co", "mo"] {
             let text = one.replace("mode = \"copy\"", lost);
             assert_eq!(folders(&text), [None], "{lost}");
+        }
+        // A damaged header would make the second folder the first.
+        let second = one.replace("Keepers", "Rejects").replace("copy", "move");
+        for header in ["[[quick_sort]", "[quick_sort]]", "  [[quick"] {
+            let text = one.replace("[[quick_sort]]", header);
+            let kept = folders(&format!("{text}\n{second}"));
+            assert!(kept.iter().all(Option::is_none), "{header}: {kept:?}");
         }
         let two = format!("start_speed = = 1\n{one}\n{}", one.replace("Keepers", "B"));
         assert_eq!(

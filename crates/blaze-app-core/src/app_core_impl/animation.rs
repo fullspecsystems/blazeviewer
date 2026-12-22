@@ -63,7 +63,8 @@ impl AppCore {
     /// Nothing while the next item is still loading: what's on screen is the one being left, and
     /// playing it would put its video over the photo that lands, which Delete then acts on.
     pub fn toggle_play_pause(&mut self) {
-        if self.target_item.is_some() && self.target_item != self.displayed_item {
+        let leaving = self.target_item.is_some() && self.target_item != self.displayed_item;
+        if leaving {
             return;
         }
         self.disc_fallback = None;

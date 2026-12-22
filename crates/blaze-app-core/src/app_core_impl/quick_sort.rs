@@ -75,6 +75,7 @@ impl AppCore {
             dest_dir,
             mode: slot.mode,
             slot_label: label.clone(),
+            seen: None,
         };
         if !self.quick_sort_queue().submit(SortWork::File(job)) {
             self.show_toast("Sort failed");
@@ -115,8 +116,11 @@ impl AppCore {
                     result,
                 } => {
                     if let Err(e) = result {
-                        if e == UndoError::CopyChanged {
-                            self.show_toast("The copy has changed since, so it was kept");
+                        if e == UndoError::Changed {
+                            self.show_toast(match mode {
+                                SortMode::Copy => "The copy has changed since, so it was kept",
+                                SortMode::Move => "That file has changed since, so it stays there",
+                            });
                         } else {
                             eprintln!("quick sort undo failed: {}: {e:?}", from.display());
                             self.show_toast("Couldn't undo the sort");
@@ -181,7 +185,7 @@ impl AppCore {
                     from: job.src,
                     to: outcome.dest,
                     sidecars: outcome.sidecars,
-                    copies: outcome.copies,
+                    files: outcome.files,
                     name,
                     mode: outcome.mode,
                 });
@@ -253,6 +257,7 @@ mod tests {
             dest_dir: t.path("out"),
             mode: SortMode::Move,
             slot_label: "Keepers".into(),
+            seen: None,
         };
         let outcome = crate::quick_sort::perform(&a, &job.dest_dir, SortMode::Copy);
         core.finish_quick_sort(true, job, outcome);
@@ -262,7 +267,7 @@ mod tests {
         assert!(toast_of(&core).is_some_and(|m| m.contains("couldn't be removed")));
         assert!(matches!(
             core.undo_stack.last(),
-            Some(UndoAction::Sorted { mode: SortMode::Copy, copies, .. }) if copies.len() == 1
+            Some(UndoAction::Sorted { mode: SortMode::Copy, files, .. }) if files.len() == 1
         ));
     }
 

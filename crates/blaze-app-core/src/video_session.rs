@@ -1005,6 +1005,24 @@ impl VideoSession {
         now.saturating_duration_since(since) >= AUDIO_READY_TIMEOUT
     }
 
+    /// The sound opened after the picture had given up waiting and started: where it has to join.
+    /// It would start from the beginning, and the picture follows it.
+    pub fn late_audio(&mut self, sample: &AudioClockSample, now: Instant) -> Option<Duration> {
+        use AudioClockState::{Opening, Paused, Playing};
+        let first = self
+            .audio_last
+            .as_ref()
+            .is_none_or(|(s, _)| s.state == Opening);
+        let picture = self.clock.position(now);
+        let late = first
+            && sample.session_id == self.id
+            && self.state == VideoSessionState::Playing
+            && self.audio_seek_ack.is_none()
+            && matches!(sample.state, Paused | Playing)
+            && picture > sample.position + AUDIO_HARD_REANCHOR;
+        late.then(|| *self.audio_seek_ack.insert(picture))
+    }
+
     /// Shell → session: the platform audio player's latest clock sample. While
     /// both sides play, audio is the **master clock**: small gaps converge via
     /// bounded corrections (never a visible jump); a large gap is a discontinuity
@@ -2082,6 +2100,29 @@ mod tests {
             s2.state(),
             VideoSessionState::Playing,
             "timeout degrades to silent playback"
+        );
+
+        // It opens after all, at the beginning. It joins the picture instead of pulling it back.
+        let late = t0 + AUDIO_READY_TIMEOUT + Duration::from_secs(3);
+        s2.on_audio_clock(audio_sample(0, AudioClockState::Opening), late);
+        let picture = s2.position(late);
+        assert!(picture >= Duration::from_secs(2));
+        let first = audio_sample(0, AudioClockState::Playing);
+        assert_eq!(s2.late_audio(&first, late), Some(picture));
+        s2.on_audio_clock(first, late);
+        assert_eq!(s2.position(late), picture, "not pulled back");
+        assert_eq!(s2.late_audio(&first, late), None, "asked once");
+        let there = AudioClockSample {
+            position: picture,
+            ..first
+        };
+        s2.on_audio_clock(there, late);
+        assert!(s2.audio_seek_ack.is_none(), "it's there, and leads again");
+
+        // One that opened in time has nothing to catch up with.
+        assert_eq!(
+            s.late_audio(&audio_sample(0, AudioClockState::Playing), t0),
+            None
         );
     }
 

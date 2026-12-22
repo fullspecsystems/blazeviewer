@@ -360,8 +360,15 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         .filter(|sib| sib.eq_ignore_ascii_case(image_name) && *sib != image_name)
         .map(String::as_str)
         .collect();
+    let owns = |picture: &str, sib: &str| {
+        sib.strip_prefix(picture)
+            .is_some_and(|t| t.starts_with('.'))
+    };
     let twins_file = |sib: &str| {
-        !sib.starts_with(stem) && twins.iter().any(|twin| sib.starts_with(split_name(twin).0))
+        // `A.jpg.xmp` names the whole file, so `A.JPG` has no claim to it.
+        let whole = |twin: &&str| owns(twin, sib) && !owns(image_name, sib);
+        let by_stem = |twin: &&str| !sib.starts_with(stem) && sib.starts_with(split_name(twin).0);
+        twins.iter().any(|twin| whole(twin) || by_stem(twin))
     };
 
     let mut out: Vec<SidecarCandidate> = Vec::new();
@@ -473,30 +480,32 @@ pub struct SortOutcome {
     /// What really happened. A Move whose original couldn't be removed (a locked card) ends as a
     /// `Copy`.
     pub mode: SortMode,
-    /// Every file made by a `Copy`, so Undo can tell whether it is still the file we made.
-    pub copies: Vec<CopyMade>,
+    /// Every file that arrived, so Undo can tell whether it is still the one we put there.
+    pub files: Vec<SortedFile>,
 }
 
-/// One file a sort copied, and what both files looked like at that moment.
+/// One file a sort filed: the original as it was before, and what arrived.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CopyMade {
+pub struct SortedFile {
     from: PathBuf,
     to: PathBuf,
     from_stamp: Option<FileStamp>,
     to_stamp: Option<FileStamp>,
 }
 
-impl CopyMade {
-    fn new(from: &Path, to: &Path) -> Self {
+impl SortedFile {
+    /// `before` is the original's stamp from before the transfer. A big file takes a while, and
+    /// one saved over it meanwhile is not what was copied.
+    fn new(from: &Path, before: Option<FileStamp>, to: &Path) -> Self {
         Self {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
-            from_stamp: FileStamp::of(from),
+            from_stamp: before,
             to_stamp: FileStamp::of(to),
         }
     }
 
-    fn copy_changed(&self) -> bool {
+    fn arrival_changed(&self) -> bool {
         self.to_stamp.is_none() || FileStamp::of(&self.to) != self.to_stamp
     }
 
@@ -518,6 +527,10 @@ pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcom
         .parent()
         .ok_or_else(|| format!("{} has no parent folder", src.display()))?;
 
+    // The photo was a file when its key was pressed. Another program can have been quicker.
+    if !std::fs::metadata(src).is_ok_and(|m| m.is_file()) {
+        return Err(format!("{} is not a file any more", src.display()));
+    }
     std::fs::create_dir_all(dest_dir)
         .map_err(|e| format!("Couldn't create {}: {e}", dest_dir.display()))?;
 
@@ -542,6 +555,7 @@ pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcom
     let dest = dest_dir.join(&dest_name);
 
     // An original that couldn't be removed is still in its folder, so its companions stay too.
+    let before = FileStamp::of(src);
     let mode = transfer(src, &dest, mode)?;
 
     // Sidecars are best-effort from here: the image has already moved, and a stalled `.xmp`
@@ -551,18 +565,15 @@ pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcom
         mode,
         ..Default::default()
     };
-    if mode == SortMode::Copy {
-        outcome.copies.push(CopyMade::new(src, &dest));
-    }
+    outcome.files.push(SortedFile::new(src, before, &dest));
     outcome.dest = dest;
     for candidate in present {
         let from = src_dir.join(&candidate.name);
         let to = dest_dir.join(candidate.renamed_for(&dest_name));
+        let before = FileStamp::of(&from);
         match transfer(&from, &to, mode) {
             Ok(_) => {
-                if mode == SortMode::Copy {
-                    outcome.copies.push(CopyMade::new(&from, &to));
-                }
+                outcome.files.push(SortedFile::new(&from, before, &to));
                 outcome.sidecars.push((from, to));
             }
             Err(e) => {
@@ -692,6 +703,9 @@ pub struct SortJob {
     /// The slot's display name, carried so the completion toast can name it without the core
     /// re-reading settings that may have changed since the press.
     pub slot_label: String,
+    /// The photo as it was at the press, which the queue notes: its turn can be minutes away,
+    /// behind a film.
+    pub(crate) seen: Option<FileStamp>,
 }
 
 /// All edits share the same FIFO, including Undo. Otherwise undo can race
@@ -703,7 +717,7 @@ pub(crate) enum SortWork {
         from: PathBuf,
         to: PathBuf,
         sidecars: Vec<(PathBuf, PathBuf)>,
-        copies: Vec<CopyMade>,
+        files: Vec<SortedFile>,
         name: String,
         mode: SortMode,
     },
@@ -723,8 +737,8 @@ pub(crate) enum SortDone {
 /// Why a sort couldn't be undone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UndoError {
-    /// The copy isn't the file we made any more, so it was kept.
-    CopyChanged,
+    /// What's there isn't the file we put there any more, so it stays.
+    Changed,
     Failed(String),
 }
 
@@ -732,7 +746,14 @@ impl SortWork {
     fn run(self) -> SortDone {
         match self {
             Self::File(job) => {
-                let result = perform(&job.src, &job.dest_dir, job.mode);
+                // Copying whatever is there now loses nothing. Moving it takes away a file that
+                // wasn't the one on screen.
+                let result = if job.mode == SortMode::Move && FileStamp::changed(&job.src, job.seen)
+                {
+                    Err(format!("{} has changed since", job.src.display()))
+                } else {
+                    perform(&job.src, &job.dest_dir, job.mode)
+                };
                 SortDone::Filed(job, result)
             }
             Self::Undo {
@@ -740,13 +761,13 @@ impl SortWork {
                 from,
                 to,
                 sidecars,
-                copies,
+                files,
                 name,
                 mode,
             } => {
                 let result = match mode {
-                    SortMode::Move => undo_move(&from, &to, &sidecars).map_err(UndoError::Failed),
-                    SortMode::Copy => undo_copy(&copies, to_trash),
+                    SortMode::Move => undo_move(&from, &to, &sidecars, &files),
+                    SortMode::Copy => undo_copy(&files, to_trash),
                 };
                 SortDone::Undone {
                     index,
@@ -783,8 +804,24 @@ pub struct SortQueue {
 
 impl SortQueue {
     pub fn new() -> SortQueue {
-        let (jobs, rx) = std::sync::mpsc::channel::<(u64, SortWork)>();
+        let (jobs, pressed) = std::sync::mpsc::channel::<(u64, SortWork)>();
+        let (noted, rx) = std::sync::mpsc::channel::<(u64, SortWork)>();
         let (tx, done) = std::sync::mpsc::channel();
+        // Looking at a file can take a moment on a share, so the keypress doesn't wait for it
+        // either.
+        std::thread::Builder::new()
+            .name("blaze-quick-sort-note".into())
+            .spawn(move || {
+                for (deck, mut work) in pressed {
+                    if let SortWork::File(job) = &mut work {
+                        job.seen = FileStamp::of(&job.src);
+                    }
+                    if noted.send((deck, work)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn the quick-sort note taker");
         let stop = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
         let stopped = stop.clone();
         std::thread::Builder::new()
@@ -877,6 +914,10 @@ fn to_trash(path: &Path) -> Result<(), String> {
     if cfg!(test) {
         return Err("tests leave the real Trash alone".into());
     }
+    // Windows can be told to delete for good instead, and `recycle` then reports success.
+    if !crate::delete::will_recycle(path) {
+        return Err("this drive has no Recycle Bin".into());
+    }
     crate::delete::recycle(path).map(drop)
 }
 
@@ -887,16 +928,16 @@ fn to_trash(path: &Path) -> Result<(), String> {
 /// copies go to the Trash (`trash`). Where there is no Trash, a copy is removed only if its
 /// original is still there and unchanged too, so nothing is lost.
 fn undo_copy(
-    copies: &[CopyMade],
+    files: &[SortedFile],
     trash: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<(), UndoError> {
     // One the user already removed needs no undoing.
-    let present: Vec<&CopyMade> = copies.iter().filter(|c| c.to.exists()).collect();
+    let present: Vec<&SortedFile> = files.iter().filter(|c| c.to.exists()).collect();
     if present.is_empty() {
         return Err(UndoError::Failed("the copy is gone".into()));
     }
-    if present.iter().any(|c| c.copy_changed()) {
-        return Err(UndoError::CopyChanged);
+    if present.iter().any(|c| c.arrival_changed()) {
+        return Err(UndoError::Changed);
     }
     for copy in present {
         let Err(e) = trash(&copy.to) else {
@@ -914,11 +955,29 @@ fn undo_copy(
 /// back. Refuses if the original path is occupied again rather than overwriting whatever now
 /// lives there — the same collision stance as `delete::restore`, and the file stays safely at its
 /// sorted location.
-fn undo_move(from: &Path, to: &Path, sidecars: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+///
+/// Only what the sort put there comes back. A file that another program edited or replaced since
+/// stays where it is.
+fn undo_move(
+    from: &Path,
+    to: &Path,
+    sidecars: &[(PathBuf, PathBuf)],
+    files: &[SortedFile],
+) -> Result<(), UndoError> {
+    let changed = |at: &Path| {
+        let ours = files.iter().find(|f| f.to == at);
+        ours.is_none_or(|f| f.to.exists() && f.arrival_changed())
+    };
     if from.try_exists().unwrap_or(false) {
-        return Err(format!("{} already exists", from.display()));
+        return Err(UndoError::Failed(format!(
+            "{} already exists",
+            from.display()
+        )));
     }
-    move_file(to, from)?;
+    if changed(to) {
+        return Err(UndoError::Changed);
+    }
+    move_file(to, from).map_err(UndoError::Failed)?;
     // Sidecars are best-effort on the way back too: the image is the operation, and a stuck
     // `.xmp` must not leave the undo half-done and unreportable.
     for (orig, moved) in sidecars {
@@ -931,6 +990,13 @@ fn undo_move(from: &Path, to: &Path, sidecars: &[(PathBuf, PathBuf)]) -> Result<
             eprintln!(
                 "quick sort undo: {} reappeared — leaving the sorted copy alone",
                 orig.display()
+            );
+            continue;
+        }
+        if changed(moved) {
+            eprintln!(
+                "quick sort undo: {} has changed, so it stays",
+                moved.display()
             );
             continue;
         }
@@ -1183,6 +1249,9 @@ mod tests {
         let folder = ["A.jpg", "A.txt", "a.jpg", "a.txt", "a.xmp"];
         assert_eq!(found("A.jpg", &folder), ["A.txt"]);
         assert_eq!(found("a.jpg", &folder), ["a.txt", "a.xmp"]);
+        let folder = ["A.JPG", "A.jpg", "A.jpg.xmp", "A.JPG.pp3"];
+        assert_eq!(found("A.JPG", &folder), ["A.JPG.pp3"]);
+        assert_eq!(found("A.jpg", &folder), ["A.jpg.xmp"]);
         // Alone, a picture still takes a label whose case differs.
         assert_eq!(found("A.jpg", &["A.jpg", "a.txt"]), ["a.txt"]);
         assert_eq!(found("A.jpg", &["A.jpg", "a.txt", "A.txt"]), ["A.txt"]);
@@ -1544,7 +1613,7 @@ mod tests {
         // An editor writes a NEW label at the source before the user undoes.
         t.write("src/a.txt", "freshly written label");
 
-        undo_move(&src, &outcome.dest, &outcome.sidecars).expect("undo");
+        undo_move(&src, &outcome.dest, &outcome.sidecars, &outcome.files).expect("undo");
 
         assert_eq!(
             std::fs::read_to_string(t.path("src/a.txt")).expect("read"),
@@ -1785,7 +1854,7 @@ mod tests {
         let src = t.write("src/a.jpg", "pixels");
         t.write("src/a.txt", "label");
         let outcome = perform(&src, &t.path("out"), SortMode::Copy).expect("sort");
-        assert_eq!(outcome.copies.len(), 2);
+        assert_eq!(outcome.files.len(), 2);
         (src, outcome)
     }
 
@@ -1794,7 +1863,7 @@ mod tests {
         let t = TempTree::new("undo_copy");
         let (_, outcome) = copied(&t);
         let trashed = std::cell::RefCell::new(Vec::new());
-        undo_copy(&outcome.copies, |path| {
+        undo_copy(&outcome.files, |path| {
             trashed.borrow_mut().push(path.to_path_buf());
             Ok(())
         })
@@ -1809,8 +1878,8 @@ mod tests {
             let t = TempTree::new("undo_edited");
             let (_, outcome) = copied(&t);
             t.write(edited, "hours of retouching");
-            let result = undo_copy(&outcome.copies, |_| panic!("nothing may be trashed"));
-            assert_eq!(result, Err(UndoError::CopyChanged), "{edited}");
+            let result = undo_copy(&outcome.files, |_| panic!("nothing may be trashed"));
+            assert_eq!(result, Err(UndoError::Changed), "{edited}");
             assert!(t.path("out/a.jpg").exists() && t.path("out/a.txt").exists());
         }
     }
@@ -1820,13 +1889,107 @@ mod tests {
         let no_trash = |_: &Path| Err("no Trash here".to_string());
         let t = TempTree::new("undo_no_trash");
         let (src, outcome) = copied(&t);
-        undo_copy(&outcome.copies, no_trash).expect("undo");
+        undo_copy(&outcome.files, no_trash).expect("undo");
         assert!(!t.path("out/a.jpg").exists() && src.exists());
 
         let (src, outcome) = copied(&t);
         std::fs::remove_file(&src).expect("the original goes");
-        assert!(undo_copy(&outcome.copies, no_trash).is_err());
+        assert!(undo_copy(&outcome.files, no_trash).is_err());
         assert!(t.path("out/a.jpg").exists(), "the last copy is kept");
+    }
+
+    /// The original was saved over while a big file was on its way: it isn't what was copied, so
+    /// it's no reason to remove the copy for good.
+    #[test]
+    fn the_original_is_remembered_as_it_was_before_the_copy() {
+        let t = TempTree::new("late_stamp");
+        let src = t.write("src/a.jpg", "old");
+        let before = FileStamp::of(&src);
+        let copy = t.write("out/a.jpg", "old");
+        t.write("src/a.jpg", "another photo");
+        let filed = [SortedFile::new(&src, before, &copy)];
+        let no_trash = |_: &Path| Err("no Trash here".to_string());
+        assert!(undo_copy(&filed, no_trash).is_err());
+        assert!(copy.exists());
+    }
+
+    /// Undoing a move brings back what the move put there, never a file that took its place.
+    #[test]
+    fn undoing_a_move_leaves_a_replacement_where_it_is() {
+        for replaced in ["out/a.jpg", "out/a.txt"] {
+            let t = TempTree::new("undo_replaced");
+            let src = t.write("src/a.jpg", "pixels");
+            t.write("src/a.txt", "label");
+            let out = perform(&src, &t.path("out"), SortMode::Move).unwrap();
+            t.write(replaced, "somebody else's");
+            let undone = undo_move(&src, &out.dest, &out.sidecars, &out.files);
+            let photo = replaced == "out/a.jpg";
+            assert_eq!(undone == Err(UndoError::Changed), photo);
+            assert_eq!(src.exists(), !photo);
+            let left = std::fs::read_to_string(t.path(replaced)).unwrap();
+            assert_eq!(left, "somebody else's");
+        }
+    }
+
+    /// A photo replaced while it waited its turn isn't the one that was on screen.
+    #[test]
+    fn a_photo_replaced_while_it_waited_is_not_moved() {
+        for (mode, replaced, sorted) in [
+            (SortMode::Move, true, false),
+            (SortMode::Move, false, true),
+            (SortMode::Copy, true, true),
+        ] {
+            let t = TempTree::new("replaced_waiting");
+            let src = t.write("src/a.jpg", "pixels");
+            let seen = FileStamp::of(&src);
+            if replaced {
+                t.write("src/a.jpg", "another photo");
+            }
+            let work = SortWork::File(SortJob {
+                index: 0,
+                src: src.clone(),
+                dest_dir: t.path("out"),
+                mode,
+                slot_label: String::new(),
+                seen,
+            });
+            let SortDone::Filed(_, result) = work.run() else {
+                panic!("filed")
+            };
+            assert_eq!(result.is_ok(), sorted, "{mode:?} {replaced}");
+            assert_eq!(src.exists(), mode == SortMode::Copy || !sorted);
+        }
+    }
+
+    #[test]
+    fn the_queue_notes_the_photo_at_the_press() {
+        let t = TempTree::new("noted");
+        let src = t.write("src/a.jpg", "pixels");
+        let stamp = FileStamp::of(&src);
+        let mut queue = SortQueue::new();
+        assert!(queue.submit(SortWork::File(SortJob {
+            index: 0,
+            src,
+            dest_dir: t.path("out"),
+            mode: SortMode::Move,
+            slot_label: String::new(),
+            seen: None,
+        })));
+        let done = queue.done.recv_timeout(std::time::Duration::from_secs(10));
+        let Ok((_, SortDone::Filed(job, result))) = done else {
+            panic!("filed")
+        };
+        assert!(stamp.is_some() && job.seen == stamp);
+        assert!(result.is_ok());
+    }
+
+    /// Waiting its turn behind a big copy, the photo's name can end up on something else.
+    #[test]
+    fn a_folder_in_the_photos_place_is_not_sorted() {
+        let t = TempTree::new("folder_instead");
+        let inside = t.write("src/a.jpg/other.jpg", "pixels");
+        assert!(perform(&t.path("src/a.jpg"), &t.path("out"), SortMode::Move).is_err());
+        assert!(inside.exists());
     }
 
     #[test]

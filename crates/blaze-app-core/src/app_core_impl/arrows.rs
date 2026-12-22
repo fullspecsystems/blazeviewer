@@ -13,8 +13,11 @@ impl AppCore {
             self.nav_start(key, nav);
             return;
         }
-        self.held.insert(key, action);
-        if !self.arrow_does_something(action) {
+        if self.arrow_does_something(action) {
+            self.held.insert(key, action);
+        } else {
+            // Not held either. At the end of a video a forward seek would land a moment before
+            // the end, paused, and Space would then play that moment instead of moving on.
             self.dead_press();
         }
     }

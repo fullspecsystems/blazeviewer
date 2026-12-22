@@ -406,7 +406,7 @@ impl AppCore {
             video_seek_last: None,
             pending_delete_retry: None,
             quick_sort_queue: None,
-            quit_waits: false,
+            quit_waits: Default::default(),
             export: Default::default(),
             video_pill_text: None,
             video_osd: None,
@@ -5801,7 +5801,7 @@ mod tests {
         assert!(core.describe_scan.is_none(), "no worker kicked");
         let msg = core.descriptions[&0].as_ref().unwrap_err();
         assert!(
-            msg.contains("backend is set up"),
+            msg.contains("in Settings ▸ AI"),
             "points at Settings: {msg}"
         );
     }
@@ -5819,7 +5819,7 @@ mod tests {
         assert_eq!(core.panels.inspector, Some(InspectorTab::Describe));
         let msg = core.descriptions[&0].as_ref().unwrap_err();
         assert!(
-            msg.contains("backend is set up"),
+            msg.contains("in Settings ▸ AI"),
             "the stale error was cleared and the describe re-ran (got: {msg})"
         );
     }

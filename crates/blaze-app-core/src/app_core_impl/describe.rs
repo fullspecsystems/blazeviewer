@@ -293,25 +293,25 @@ impl AppCore {
         &self,
         cancel: &Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Box<dyn crate::describe::Describer>, String> {
-        use crate::describe::{Describer, LocalEndpoint, OnHost};
+        use crate::describe::{Describer, LocalEndpoint, OnHost, Untouched};
         use crate::settings::DescribeBackend;
-        const NO_BACKEND: &str = "No description backend is set up (Settings ▸ AI Descriptions).";
+        const NO_BACKEND: &str = "No description backend is set up (Settings ▸ AI).";
         let on_host = |host: &Arc<dyn crate::describe::HostDescriber>| -> Box<dyn Describer> {
             Box::new(OnHost {
                 host: Arc::clone(host),
                 max_tokens: self.settings.describe_max_tokens,
             })
         };
-        let endpoint = || -> Option<Box<dyn Describer>> {
+        let endpoint = || {
             let url = self.settings.describe_endpoint.trim();
-            (!url.is_empty()).then(|| -> Box<dyn Describer> {
+            (!url.is_empty()).then(|| {
                 let mut backend = LocalEndpoint::new(
                     url.to_string(),
                     self.settings.describe_model.clone(),
                     self.settings.describe_max_tokens,
                 );
                 backend.cancel = cancel.clone();
-                Box::new(backend)
+                backend
             })
         };
         let host = self.host_describer.as_ref();
@@ -324,21 +324,41 @@ impl AppCore {
                         .to_string(),
                 ),
             },
-            DescribeBackend::LocalEndpoint => endpoint().ok_or_else(|| NO_BACKEND.to_string()),
+            DescribeBackend::LocalEndpoint => match endpoint() {
+                Some(server) => Ok(Box::new(server)),
+                None => Err(NO_BACKEND.to_string()),
+            },
             DescribeBackend::Auto => {
                 let host_status = host.map(|h| (h, h.availability()));
                 if let Some((h, Ok(()))) = host_status {
                     return Ok(on_host(h));
                 }
-                endpoint().ok_or_else(|| match host_status {
-                    // Say why the on-device model is out, rather than only "set something up".
-                    Some((_, Err(why))) => {
-                        format!("{why} Or set up a model server in Settings ▸ AI Descriptions.")
+                // Say why the on-device model is out, rather than only "set something up".
+                let setup = match host_status {
+                    Some((_, Err(why))) => format!(
+                        "{why} You can also connect your own model server in Settings ▸ AI."
+                    ),
+                    _ => "AI descriptions need a model server, such as LM Studio. Connect one in \
+                          Settings ▸ AI."
+                        .to_string(),
+                };
+                match endpoint() {
+                    None => Err(setup),
+                    Some(server) if self.nothing_set_up() => {
+                        Ok(Box::new(Untouched { server, setup }))
                     }
-                    _ => NO_BACKEND.to_string(),
-                })
+                    Some(server) => Ok(Box::new(server)),
+                }
             }
         }
+    }
+
+    /// Whether the AI settings are still the ones Blaze comes with.
+    fn nothing_set_up(&self) -> bool {
+        let (now, ours) = (&self.settings, crate::settings::Settings::default());
+        now.describe_backend == ours.describe_backend
+            && now.describe_endpoint.trim() == ours.describe_endpoint
+            && now.describe_model.trim().is_empty()
     }
 
     /// The default describe prompt for `item`: salient EXIF + filename/folder framed as
@@ -610,6 +630,51 @@ mod tests {
             "{why}"
         );
         assert!(why.contains("model server"), "{why}");
+    }
+
+    /// Nothing set up, and nothing at the address Blaze comes with: say what's needed, not that
+    /// a server the person never heard of is down.
+    #[test]
+    fn with_nothing_set_up_it_says_what_descriptions_need() {
+        use crate::describe::{Describer, PreparedImage, Untouched};
+        let ours = crate::settings::Settings::default().describe_endpoint;
+        let refused = |core: &AppCore, setup: &str| {
+            let server = crate::describe::LocalEndpoint::new("http://127.0.0.1:1/v1", "", 64);
+            let setup = setup.to_string();
+            let image = PreparedImage { jpeg: Vec::new() };
+            let told = Untouched { server, setup }
+                .describe(&image, "?")
+                .unwrap_err();
+            // The same words as with no address at all.
+            assert_eq!(told.user_message(), describe_with_policy(core).unwrap_err());
+        };
+        let (mut core, _) = with_host(Err("Apple's on-device model needs macOS 27.".to_string()));
+        core.settings.describe_endpoint = String::new();
+        let mac = "Apple's on-device model needs macOS 27. You can also connect your own model \
+                   server in Settings ▸ AI.";
+        refused(&core, mac);
+        let mut core = test_core();
+        core.settings.describe_endpoint = String::new();
+        let others = "AI descriptions need a model server, such as LM Studio. Connect one in \
+                      Settings ▸ AI.";
+        refused(&core, others);
+
+        // Only while nothing was changed. Someone's own server that's off is still "can't reach".
+        for (url, model, backend, untouched) in [
+            (ours.as_str(), "", DescribeBackend::Auto, true),
+            ("http://127.0.0.1:1/v1", "", DescribeBackend::Auto, false),
+            (ours.as_str(), "gemma", DescribeBackend::Auto, false),
+            (ours.as_str(), "", DescribeBackend::LocalEndpoint, false),
+        ] {
+            core.settings.describe_endpoint = url.to_string();
+            core.settings.describe_model = model.to_string();
+            core.settings.describe_backend = backend;
+            assert_eq!(
+                core.nothing_set_up(),
+                untouched,
+                "{url} {model} {backend:?}"
+            );
+        }
     }
 
     #[test]
@@ -995,13 +1060,13 @@ mod tests {
         let mut core = speaking_core();
         core.descriptions.insert(
             0,
-            Err("No description backend is set up (Settings ▸ AI Descriptions).".to_string()),
+            Err("No description backend is set up (Settings ▸ AI).".to_string()),
         );
         core.update_speech();
         assert_eq!(
             speech(&mut core),
             vec![Some(
-                "No description backend is set up (Settings, AI Descriptions).".to_string()
+                "No description backend is set up (Settings, AI).".to_string()
             )]
         );
     }

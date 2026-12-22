@@ -2453,12 +2453,22 @@
         "dependencies": [],
         "details": "Found by the Codex review of 0.9.1 (2026-12-22). Older than 0.9.1. Write a version number into keymap.toml on save and run the migration only for files without one. migrate_fullscreen_f has the same shape.",
         "testStrategy": "Clear Shift+Right, save, load: still cleared. A file from before the chord existed still gets it."
+      },
+      {
+        "id": 249,
+        "title": "Extract files from an archive",
+        "description": "Blaze opens archives but can't take a file out of one. Let the person save the picture, video or document on screen, or everything in the archive, to a folder they choose, so other apps can open it.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Owner idea, 2026-12-22, very low priority. An explicit save, so it fits the privacy rules: nothing is written until the person picks a folder, and nothing goes to a temp folder on its own. Read entries through ItemSource. Write under a temporary name and rename with rename_no_replace, as Quick Sort does. Entry names come from the archive, so never let one leave the chosen folder (.., absolute paths, links, Windows device names), and keep the decompression caps. Quick Sort in Copy mode could then accept archive entries too (today: \"Can't sort this\"). Related: #107 (one honest Copy).",
+        "testStrategy": "Extract one entry and a whole ZIP, 7z and RAR; compare bytes. Entries named ../x, /x and C:\\x stay inside the folder. A name that's taken is not replaced. A locked archive asks for its password first."
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 103,
+      "taskCount": 104,
       "completedCount": 3,
       "tags": [
         "master"

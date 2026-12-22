@@ -1263,7 +1263,7 @@ impl App {
             video_seek_last: None,
             pending_delete_retry: None,
             quick_sort_queue: None,
-            quit_waits: false,
+            quit_waits: Default::default(),
             export: Default::default(),
             video_pill_text: None,
             movie_volume: 100,
@@ -6717,6 +6717,7 @@ mod tests {
             w: 1,
             h: 1,
             started: t0,
+            hold: Toast::HOLD,
             uploaded_alpha: -1.0,
         };
         assert_eq!(toast.alpha(t0), Some(1.0));

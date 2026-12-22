@@ -4,13 +4,14 @@
 //! screen Esc usually means "let me out". In a window, Esc always quits.
 
 use super::*;
+use crate::app_core::QuitWait;
 use crate::settings::EscFullscreen;
 
 impl AppCore {
     /// Esc was pressed and nothing closer, such as a list or a dialog, wanted it.
     pub fn escape_pressed(&mut self) {
         // Already quitting, and finishing files. Asking again means stop waiting.
-        if self.quit_waits || (self.windowed && self.native_fullscreen.is_none()) {
+        if self.quit_waits == QuitWait::Yes || (self.windowed && self.native_fullscreen.is_none()) {
             return self.dispatch_action(Action::Quit);
         }
         match self.settings.esc_fullscreen {
@@ -34,7 +35,9 @@ impl AppCore {
     /// this says so on screen, and [`poll_quit`](Self::poll_quit) asks the host to quit once they
     /// are done. Asking again gives up on what's still waiting. Sorted files stay where they are.
     pub fn may_quit(&mut self) -> bool {
-        if self.files_left() == 0 || std::mem::replace(&mut self.quit_waits, true) {
+        if self.files_left() == 0
+            || std::mem::replace(&mut self.quit_waits, QuitWait::Yes) == QuitWait::Yes
+        {
             return true;
         }
         self.show_files_left();
@@ -44,24 +47,33 @@ impl AppCore {
     /// Someone opened something while the last files were being finished, or one of them failed:
     /// finish the rest, and stay.
     pub fn stay_open(&mut self) {
-        self.quit_waits = false;
+        if self.quit_waits == QuitWait::Yes {
+            self.quit_waits = QuitWait::CalledOff;
+        }
     }
 
-    /// For a host that is closing and no longer ticks: apply what has finished, and say whether
-    /// everything has.
-    pub fn file_work_done(&mut self) -> bool {
+    /// For a host that is closing by itself, after [`may_quit`](Self::may_quit) told it to wait:
+    /// apply what has finished, and say where that leaves it. `No` means quit now.
+    pub fn poll_exit(&mut self) -> QuitWait {
         self.poll_quick_sort();
         self.poll_export();
-        self.files_left() == 0
+        match self.quit_waits {
+            QuitWait::CalledOff => {
+                self.quit_waits = QuitWait::No;
+                QuitWait::CalledOff
+            }
+            _ if self.files_left() > 0 => QuitWait::Yes,
+            _ => QuitWait::No,
+        }
     }
 
     /// Quit, if that was only waiting for files that are now done.
     pub(super) fn poll_quit(&mut self) {
-        if !self.quit_waits {
+        if self.quit_waits != QuitWait::Yes {
             return;
         }
         if self.files_left() == 0 {
-            self.quit_waits = false;
+            self.quit_waits = QuitWait::No;
             self.effects
                 .push(contract::CoreEffect::ShellFlowAction(Action::Quit));
         } else if self.toast.is_none() && self.toast_native.is_none() {

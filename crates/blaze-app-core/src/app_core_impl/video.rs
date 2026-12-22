@@ -1993,7 +1993,12 @@ impl AppCore {
         // Session backends only — on macOS the native `AVPlayer` is its own clock.
         let now = self.now;
         if let Some(v) = self.session_mut() {
+            let late = v.session.late_audio(&sample, now);
             v.session.on_audio_clock(sample, now);
+            if let Some(position) = late {
+                self.effects
+                    .push(contract::CoreEffect::SeekVideoAudio { position });
+            }
         } else if let Some(p) = self.prepared_live.as_mut() {
             // A prepared Live Photo's player reports ready before `P` (task #216).
             p.active.session.on_audio_clock(sample, now);
@@ -3257,12 +3262,11 @@ mod tests {
             core.apply_view_holds(core.now);
             assert_eq!(core.target_item, before, "{state:?}");
             assert_eq!(core.held_nav(), None);
-            assert!(
-                core.effects
-                    .iter()
-                    .any(|e| matches!(e, contract::CoreEffect::SeekVideoBy { .. })),
-                "{state:?} seeks"
-            );
+            let seeks = core
+                .effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::SeekVideoBy { .. }));
+            assert_eq!(seeks, state != Ended, "{state:?}: nothing ahead at the end");
         }
     }
 
@@ -3285,6 +3289,9 @@ mod tests {
                     mods: contract::Modifiers::NONE,
                     repeat: false,
                 });
+                // Held, the next tick would seek to a moment before the end and pause there.
+                let dead = state == Ended && key == BlazeKey::ArrowRight;
+                assert_eq!(core.held.is_empty(), dead, "{state:?} {key:?}");
                 core.handle(contract::CoreEvent::KeyUp { key });
             }
             core.toast_native.map(|t| t.message)

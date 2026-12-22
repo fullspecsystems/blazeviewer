@@ -275,6 +275,8 @@ pub struct Toast {
     pub w: u32,
     pub h: u32,
     pub started: Instant,
+    /// How long it stays before it fades: [`Toast::hold_for`] its message.
+    pub hold: Duration,
     /// Alpha last pushed to the renderer, so the fade re-uploads only on change.
     pub uploaded_alpha: f32,
 }
@@ -284,13 +286,20 @@ impl Toast {
     pub const HOLD: Duration = Duration::from_millis(950);
     pub const FADE: Duration = Duration::from_millis(380);
 
+    /// How long `message` stays at full opacity. A sentence, such as why nothing was deleted,
+    /// takes longer to read than the name of a folder.
+    pub fn hold_for(message: &str) -> Duration {
+        let more = message.chars().count().saturating_sub(24) as u32;
+        (Self::HOLD + Duration::from_millis(60) * more).min(Duration::from_secs(4))
+    }
+
     /// The toast's alpha at `now`, or `None` once it has fully expired.
     pub fn alpha(&self, now: Instant) -> Option<f32> {
         let e = now.saturating_duration_since(self.started);
-        if e <= Self::HOLD {
+        if e <= self.hold {
             Some(1.0)
         } else {
-            let f = (e - Self::HOLD).as_secs_f32() / Self::FADE.as_secs_f32();
+            let f = (e - self.hold).as_secs_f32() / Self::FADE.as_secs_f32();
             (f < 1.0).then_some(1.0 - f)
         }
     }
@@ -300,6 +309,14 @@ impl Toast {
 mod tests {
     use super::*;
     use InspectorTab::*;
+
+    #[test]
+    fn a_sentence_stays_longer_than_a_word() {
+        assert_eq!(Toast::hold_for("Keepers"), Toast::HOLD);
+        let why = Toast::hold_for("That file has changed. Nothing was deleted.");
+        assert!(why >= Duration::from_secs(2), "{why:?}");
+        assert_eq!(Toast::hold_for(&"x".repeat(500)), Duration::from_secs(4));
+    }
 
     #[test]
     fn inspector_toggle_opens_switches_and_closes() {

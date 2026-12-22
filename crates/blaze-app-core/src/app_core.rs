@@ -112,12 +112,23 @@ pub struct Viewport {
     pub scale_factor: f32,
 }
 
+/// Where quitting stands while files are still being sorted or exported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuitWait {
+    #[default]
+    No,
+    /// Asked to quit. It happens once they're done.
+    Yes,
+    /// It was going to, but one failed, or the person opened something.
+    CalledOff,
+}
+
 /// The files the open permanent-delete question names. Yes deletes these and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingDelete {
     pub path: PathBuf,
-    /// The Live Photo's movie, when the question named one.
-    pub movie: Option<PathBuf>,
+    /// The Live Photo's movie, when the question named one, as it was then.
+    pub movie: Option<(PathBuf, Option<crate::file_stamp::FileStamp>)>,
     /// The photo as it was when the question was asked.
     pub stamp: Option<crate::file_stamp::FileStamp>,
 }
@@ -1060,7 +1071,7 @@ pub struct AppCore {
     /// on-disk queue, so an unfinished sort simply never happened.
     pub quick_sort_queue: Option<crate::quick_sort::SortQueue>,
     /// Asked to quit while files were still being sorted or exported: quit when they're done.
-    pub quit_waits: bool,
+    pub quit_waits: QuitWait,
     /// Image export (task #89): frozen requests, the write worker, in-flight exports and the
     /// pinned-session export folder. One field, so the winit struct literal changes once.
     pub export: crate::export::ExportState,

@@ -21,6 +21,8 @@ with any pre-release suffix carried only by the tag.
   Previous Random is Z, side by side, or Shift+X. If you've saved your own shortcuts, they
   stay as they are.
 - In Export, Enter presses Export….
+- Before AI descriptions are set up, Describe and Ask say what they need.
+- Longer messages stay on screen longer.
 - Pressing a key that has nothing to do, twice in a row, shows which keys change photos.
 - Esc in full screen asks before it quits, unless you choose otherwise. Press Esc again to
   stay. In a window, Esc still quits.
@@ -44,7 +46,10 @@ with any pre-release suffix carried only by the tag.
   folder changes while the question is open. If that file is no longer open, or another one
   has taken its place, nothing is deleted.
 - Files that another program changes while Blaze Viewer is moving, exporting, rotating or undoing
-  keep the newer version.
+  keep the newer version. That includes photos waiting their turn in Quick Sort.
+- Undoing a Quick Sort copy never removes the last copy of a photo.
+- On Mac, if a file can't be saved or sorted while Blaze Viewer is quitting, it says so.
+- On Linux, a video keeps playing when the sound stops responding.
 - Playing while the next photo is still loading waits for it. The video before it could start
   again on top.
 - Deleting a Live Photo also deletes its movie, and Undo brings both back. A video that

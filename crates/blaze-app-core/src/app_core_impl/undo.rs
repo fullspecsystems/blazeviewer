@@ -104,12 +104,10 @@ impl AppCore {
                 movie,
             } => match crate::delete::restore(handle) {
                 Ok(()) => {
-                    self.call_off_movie_of(&path);
                     if let Some(Err(e)) = movie.map(crate::delete::restore) {
                         eprintln!("undo delete: a Live Photo's movie stayed in the bin: {e}");
                     }
-                    self.reinsert_after_restore(index, &path);
-                    self.show_toast_icon(&format!("Restored {name}"), ToastIcon::Undo);
+                    self.photo_restored(index, &path, &name);
                 }
                 Err(e) => {
                     eprintln!("undo delete failed: {}: {e}", path.display());
@@ -126,7 +124,7 @@ impl AppCore {
                 from,
                 to,
                 sidecars,
-                copies,
+                files,
                 name,
                 mode,
             } => {
@@ -135,7 +133,7 @@ impl AppCore {
                     from,
                     to,
                     sidecars,
-                    copies,
+                    files,
                     name,
                     mode,
                 };
@@ -144,6 +142,18 @@ impl AppCore {
                 }
             }
         }
+    }
+
+    /// A deleted photo is back on disk: put it back in the deck, at `index`.
+    pub(super) fn photo_restored(&mut self, index: usize, path: &Path, name: &str) {
+        self.call_off_movie_of(path);
+        // Undone at once, the photo is still on its way out of the deck. Let it leave first, or
+        // it would be listed twice.
+        self.flush_pending_delete();
+        if self.index_of_path(path).is_none() {
+            self.reinsert_after_restore(index, path);
+        }
+        self.show_toast_icon(&format!("Restored {name}"), ToastIcon::Undo);
     }
 
     /// Restore a just-undeleted file to the playlist: rebuild the `FsSource` from the current

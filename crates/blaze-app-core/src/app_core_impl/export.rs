@@ -411,6 +411,7 @@ mod tests {
         assert!(image.pixels[mid + 1] > 200 && image.pixels[mid] < 150);
     }
 
+    use crate::app_core::QuitWait;
     use crate::export_worker::commit_file;
 
     fn sandbox(tag: &str) -> PathBuf {
@@ -569,7 +570,7 @@ mod tests {
         let mut core = test_core();
         core.persist_prefs = false;
         core.source = Arc::new(blaze_source::FsSource::new(vec![lib.join("a.jpg")]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         core.rotations.insert(0, blaze_render::Rotation::R90);
 
         core.dispatch_action(Action::ExportMode);
@@ -810,12 +811,20 @@ mod tests {
         // Asked twice, it goes.
         let mut core = flying();
         assert!(!core.may_quit() && core.may_quit());
-        // One that failed keeps it open, so the message can be read.
+        // One that failed keeps it open, so the message can be read, and a host that is closing
+        // by itself is told so.
         let mut core = flying();
         assert!(!core.may_quit());
+        assert_eq!(core.poll_exit(), QuitWait::Yes);
         core.finish_export(done(Err("disk full".into())));
         core.poll_export();
         assert!(!quits(&core));
+        assert_eq!(core.poll_exit(), QuitWait::CalledOff);
+        // One that worked lets it go.
+        let mut core = flying();
+        assert!(!core.may_quit());
+        core.export.in_flight.clear();
+        assert_eq!(core.poll_exit(), QuitWait::No);
     }
 
     /// The dialog asks before replacing a file that's there. One that arrives after it closes,

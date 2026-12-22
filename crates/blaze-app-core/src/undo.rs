@@ -51,7 +51,7 @@ pub enum UndoAction {
     ///
     /// The two modes reverse differently, which is why `mode` is carried:
     /// [`SortMode::Move`](crate::quick_sort::SortMode::Move) renames `to` back to `from`;
-    /// [`Copy`](crate::quick_sort::SortMode::Copy) takes the `copies` back, unless they were
+    /// [`Copy`](crate::quick_sort::SortMode::Copy) takes the `files` back, unless they were
     /// edited since (the original never left, so restoring it would be a no-op).
     Sorted {
         index: usize,
@@ -64,7 +64,7 @@ pub enum UndoAction {
         /// set. A sidecar that failed to move is absent here and needs no reversing.
         sidecars: Vec<(PathBuf, PathBuf)>,
         /// The files a Copy made. Empty for a Move.
-        copies: Vec<crate::quick_sort::CopyMade>,
+        files: Vec<crate::quick_sort::SortedFile>,
         name: String,
         mode: crate::quick_sort::SortMode,
     },

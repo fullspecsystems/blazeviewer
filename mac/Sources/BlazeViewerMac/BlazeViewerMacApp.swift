@@ -67,9 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    /// Set by the model. `prepare` is false while Quick Sort still has files to finish, and
-    /// `sorted` says when it has.
-    @MainActor static var quitHandlers: (prepare: () -> Bool, sorted: () -> Bool)?
+    /// Set by the model. `prepare` is false while files are still being sorted or exported. Then
+    /// `poll` says where that stands: 0 quit now, 1 keep waiting, 2 stay open after all, and
+    /// `failure` is the message on screen, which says why.
+    @MainActor static var quitHandlers:
+        (prepare: () -> Bool, poll: () -> UInt8, failure: () -> String)?
 
     /// The Dock, a closed window and a logout end up here without passing through the core, so
     /// this is where they finish sorted files and confirmed exports.
@@ -79,8 +81,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `.common`, because AppKit runs a modal loop while it waits for the reply.
             let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
                 MainActor.assumeIsolated {
-                    guard quit.sorted() else { return }
+                    let answer = quit.poll()
+                    guard answer != 1 else { return }
                     timer.invalidate()
+                    let viewer = NSApp.windows.contains { $0.canBecomeMain && $0.isVisible }
+                    if answer == 2, viewer {
+                        // A file failed, or the person opened another: the window says which.
+                        NSApp.reply(toApplicationShouldTerminate: false)
+                        return
+                    }
+                    if answer == 2 { Self.tellAfterTheWindowClosed(quit.failure()) }
                     _ = quit.prepare()
                     NSApp.reply(toApplicationShouldTerminate: true)
                 }
@@ -88,6 +98,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RunLoop.main.add(timer, forMode: .common)
             return .terminateLater
         }
+    }
+
+    /// The viewer's window is already closed, so there's nowhere else to say it.
+    @MainActor private static func tellAfterTheWindowClosed(_ message: String) {
+        guard !message.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.runModal()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

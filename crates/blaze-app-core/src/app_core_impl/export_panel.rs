@@ -75,6 +75,9 @@ impl AppCore {
 
     /// Export… with the panel's settings: freeze the request, then the save dialog.
     pub fn export_commit(&mut self) {
+        if self.next_not_shown_yet() {
+            return; // the picture on screen isn't the one this would export
+        }
         if let Some(why) = self.displayed_item.and_then(|i| self.export_blocked(i)) {
             self.show_toast(&why);
             return;
@@ -423,8 +426,27 @@ mod tests {
         let mut core = test_core();
         core.persist_prefs = false;
         core.source = photos_named(names);
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         core
+    }
+
+    /// Delete rebuilds the deck, and the photo that left stays on screen while the next one
+    /// loads. Export would write that next one, unseen.
+    #[test]
+    fn nothing_is_exported_before_it_has_been_shown() {
+        for shown in [false, true] {
+            let mut core = core_on(&["a.png", "b.png"]);
+            core.export_enter_or_commit();
+            with_dims(&mut core, 0, 64, 48);
+            if !shown {
+                core.current = None;
+                core.presented_epoch = None;
+            }
+            core.effects.clear();
+            core.export_commit();
+            let asked = !core.export.suggesting.is_empty();
+            assert_eq!(asked, shown);
+        }
     }
 
     fn key(core: &mut AppCore, chord: &str) {
