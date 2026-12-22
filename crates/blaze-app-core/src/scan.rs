@@ -359,11 +359,14 @@ pub enum Probe {
 /// followed, unreadable entries skipped rather than fatal.
 pub fn dir_has_image(
     dir: &Path,
+    recursive: bool,
     show_archives: bool,
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Probe {
-    for entry in image_walker(dir, true) {
+    // Probe as deep as the open will scan: with "Open new folders recursively" off, a folder
+    // whose photos are all in subfolders opens empty, so it must not count (task #230).
+    for entry in image_walker(dir, recursive) {
         if cancel.load(Ordering::Relaxed) || Instant::now() > deadline {
             return Probe::Aborted;
         }

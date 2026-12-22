@@ -16,6 +16,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- A folder opened while Blaze Viewer is running (Open Folder, a dropped folder, the folder
+  tree, the path bar, Go to the next folder and Alt+Up) now follows "Open new folders
+  recursively". Before, only a folder opened at startup did.
 - Opening one photo now shows just its own folder when Blaze Viewer starts, as it
   already did when Blaze Viewer was running. The "open new folders recursively" setting
   still applies to folders. On Windows and Linux, `blazeviewer photo.jpg` typed in a

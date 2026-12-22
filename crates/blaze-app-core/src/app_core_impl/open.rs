@@ -57,8 +57,9 @@ impl AppCore {
     }
 
     /// Open `dir` exactly like choosing it in the Open Folder picker or dropping it
-    /// on the window — the shared plan (recursive per the launch policy), so tree
-    /// clicks and the Go commands can't drift from the canonical open path.
+    /// on the window — the shared plan, recursive per "Open new folders recursively"
+    /// (task #230), so tree clicks, breadcrumbs, Alt+Up and the Go commands can't drift
+    /// from the canonical open path.
     pub fn open_dir(&mut self, dir: PathBuf) {
         self.open_dir_at(dir, None);
     }
@@ -69,7 +70,10 @@ impl AppCore {
     /// archive is only surfaced when `show_archives` is on), or the streaming scanner would gate
     /// its first batch on an unreachable target and show nothing — the caller gates that.
     pub fn open_dir_at(&mut self, dir: PathBuf, at: Option<PathBuf>) {
-        let plan = blaze_core::open::plan(blaze_core::open::LaunchInput::Directory(dir));
+        let plan = blaze_core::open::plan_with(
+            blaze_core::open::LaunchInput::Directory(dir),
+            self.settings.recursive,
+        );
         let cursor = match at {
             Some(p) => blaze_core::open::Cursor::At(p),
             None => plan.cursor,
@@ -234,8 +238,9 @@ impl AppCore {
                 self.tree_io = Some(crate::folder_tree::spawn_sibling(
                     self.root.clone(),
                     dir,
-                    true, // show_archives
-                    true, // archives_only — flick archive → archive
+                    self.settings.recursive, // unused: archives only
+                    true,                    // show_archives
+                    true,                    // archives_only — flick archive → archive
                 ));
             } else {
                 self.show_toast("No more folders with images");
@@ -274,6 +279,7 @@ impl AppCore {
         self.tree_io = Some(crate::folder_tree::spawn_sibling(
             anchor,
             dir,
+            self.settings.recursive, // probe as deep as the sibling's open will scan
             self.settings.show_archives,
             false, // archives_only=false — a folder deck steps to folder-or-archive siblings
         ));
@@ -385,6 +391,26 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::test_core;
+
+    /// Task #230: a folder opened while Blaze runs (tree, breadcrumbs, Alt+Up, Go) follows
+    /// "Open new folders recursively", like a launch.
+    #[test]
+    fn opening_a_folder_follows_the_subfolder_setting() {
+        for setting in [true, false] {
+            let mut core = test_core();
+            core.settings.recursive = setting;
+            core.effects.clear();
+            core.open_dir(PathBuf::from("/p/trip"));
+            let scanned = core.effects.iter().find_map(|e| match e {
+                contract::CoreEffect::BeginDirScan {
+                    source: blaze_core::open::Source::Scan { recursive, .. },
+                    ..
+                } => Some(*recursive),
+                _ => None,
+            });
+            assert_eq!(scanned, Some(setting), "setting {setting}");
+        }
+    }
 
     /// `open_disk_target` (task #108): a `Directory` re-roots as a folder scan; an `Archive`
     /// opens as its own deck (the door / File-open path), never a folder scan.

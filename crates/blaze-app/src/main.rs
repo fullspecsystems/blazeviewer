@@ -1377,7 +1377,10 @@ impl App {
     /// photo, or the first of a folder). Empty selections are ignored so the
     /// current photo isn't blanked.
     fn open_input(&mut self, input: LaunchInput) {
-        let plan = open::plan(input);
+        // The picker, a drop and a forwarded open (an Explorer double-click on a folder) follow
+        // "Open new folders recursively", like a launch; one file still opens just its folder
+        // (task #230).
+        let plan = open::plan_with(input, self.core.settings.recursive);
         self.core.open_plan(plan.source, plan.cursor);
     }
 
