@@ -5413,17 +5413,23 @@ impl ApplicationHandler for App {
         // us foreground rights (AllowSetForegroundWindow on the sender) so this sticks.
         #[cfg(windows)]
         {
+            // Every launch that reached us brings the window forward, restored if it was
+            // minimized, including one with nothing to open: that launch has exited, so the
+            // window is its only answer.
+            let raise = single_instance::take_raise();
             let forwarded = single_instance::take_forwarded();
+            if raise || !forwarded.is_empty() {
+                if let Some(w) = self.window.as_ref() {
+                    w.set_minimized(false);
+                    w.focus_window();
+                }
+            }
             if !forwarded.is_empty() {
                 println!(
                     "{}: opened {} forwarded path(s)",
                     blaze_app_core::APP_NAME,
                     forwarded.len()
                 );
-                if let Some(w) = self.window.as_ref() {
-                    w.set_minimized(false);
-                    w.focus_window();
-                }
                 self.open_input(classify_inputs(forwarded));
                 self.core.effects.push(contract::CoreEffect::RequestRender);
             }

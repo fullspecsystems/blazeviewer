@@ -6,6 +6,16 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Starting Blaze again brings it back (Windows)**
+
+- With Blaze Viewer running, starting it again from the Start menu, the
+  taskbar or a shortcut, with nothing to open, brings the running window to
+  the front and restores it if it was minimized. Opening a file already did.
+- No guide text changes.
+- Tested on Windows x64 (release build, scripted, disposable profile): a
+  minimized window comes back and takes the foreground, with and without a
+  file to open, and the second launch exits.
+
 **Unreleased · Ember · Reset settings asks first (Windows and Linux)**
 
 - Settings ▸ General ▸ **Reset settings** now shows **Reset…**. Clicking it

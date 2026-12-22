@@ -44,6 +44,7 @@
 
 use core::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -88,6 +89,9 @@ const MAGIC: usize = 0x5042_3134;
 
 /// Paths received from secondary launches, drained by the app each tick.
 static INBOX: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A secondary launch asked the window to come forward ([`take_raise`]).
+static RAISE: AtomicBool = AtomicBool::new(false);
 
 /// Wakes the winit event loop when a forward arrives (the loop is `ControlFlow::Wait`,
 /// so an idle primary would otherwise never notice). Set once by [`serve`].
@@ -312,6 +316,13 @@ pub fn serve<F: Fn() + Send + Sync + 'static>(waker: F) {
 
 /// Drain the paths forwarded by secondary launches since the last call. Cheap when
 /// empty; called by the app each tick after a wake.
+/// Whether a launch has asked this primary to come forward since the last call: every
+/// accepted forward does, including one with nothing to open. Called by the app each tick
+/// after a wake, beside [`take_forwarded`].
+pub fn take_raise() -> bool {
+    RAISE.swap(false, Ordering::AcqRel)
+}
+
 pub fn take_forwarded() -> Vec<PathBuf> {
     INBOX
         .lock()
@@ -369,16 +380,21 @@ unsafe fn run_ipc_window() {
 }
 
 /// The message-only window's proc: accept our tagged `WM_COPYDATA`, split the
-/// newline-joined UTF-8 payload into paths, push them to the [`INBOX`], and wake the
-/// event loop. Everything else falls through to the default proc.
+/// newline-joined UTF-8 payload into paths, push them to the [`INBOX`], ask the window to
+/// come forward ([`RAISE`]), and wake the event loop. A launch with nothing to open sends
+/// an empty payload: it only raises the window, restoring it if minimized. Everything else
+/// falls through to the default proc.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
         let cds = lparam.0 as *const COPYDATASTRUCT;
         if !cds.is_null() {
             let cds = &*cds;
-            if cds.dwData == MAGIC && !cds.lpData.is_null() && cds.cbData > 0 {
-                let bytes =
-                    std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+            if cds.dwData == MAGIC {
+                let bytes = if cds.lpData.is_null() || cds.cbData == 0 {
+                    &[][..]
+                } else {
+                    std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize)
+                };
                 if let Ok(text) = std::str::from_utf8(bytes) {
                     let paths: Vec<PathBuf> = text
                         .split('\n')
@@ -389,9 +405,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         if let Ok(mut inbox) = INBOX.lock() {
                             inbox.extend(paths);
                         }
-                        if let Some(waker) = WAKER.get() {
-                            waker();
-                        }
+                    }
+                    RAISE.store(true, Ordering::Release);
+                    if let Some(waker) = WAKER.get() {
+                        waker();
                     }
                 }
             }
@@ -469,6 +486,46 @@ mod tests {
             ("forwarded", 2)
         );
         assert_eq!(run(&[false; 3], &[Handoff::Lost; 3]), ("standalone", 3));
+    }
+
+    /// Starting Blaze Viewer again with nothing to open still reaches the running one, which
+    /// must come forward (restored if minimized): the launch exits, so it's the only answer
+    /// the person gets.
+    #[test]
+    fn a_launch_with_nothing_to_open_raises_the_running_window() {
+        let cds = COPYDATASTRUCT {
+            dwData: MAGIC,
+            cbData: 0,
+            lpData: std::ptr::null_mut(),
+        };
+        let r = unsafe {
+            wndproc(
+                HWND(std::ptr::null_mut()),
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM(&cds as *const COPYDATASTRUCT as isize),
+            )
+        };
+        assert_eq!(r.0, 1, "accepted");
+        assert!(take_raise(), "the running window is asked to come forward");
+        assert!(!take_raise(), "once per launch");
+
+        // Another app's `WM_COPYDATA` raises nothing. (One test, not two: the flag is
+        // process-wide, and parallel tests would take each other's raise.)
+        let cds = COPYDATASTRUCT {
+            dwData: 0x1234,
+            cbData: 0,
+            lpData: std::ptr::null_mut(),
+        };
+        unsafe {
+            wndproc(
+                HWND(std::ptr::null_mut()),
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM(&cds as *const COPYDATASTRUCT as isize),
+            )
+        };
+        assert!(!take_raise());
     }
 
     #[test]
