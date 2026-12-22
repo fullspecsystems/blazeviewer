@@ -148,6 +148,14 @@ pub(crate) fn write_atomic(path: &std::path::Path, body: &str) -> bool {
     std::fs::rename(&tmp, path).is_ok()
 }
 
+/// Keep a file the app can't read as `<name>.bad`, so a new one can take its place. `false` if
+/// that didn't work, and then the file must not be written over.
+pub(crate) fn set_aside(path: &std::path::Path) -> bool {
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    !cfg!(test) && std::fs::rename(path, bad).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

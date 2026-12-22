@@ -1455,6 +1455,9 @@ impl AppCore {
         if self.redraw_pending {
             self.draw();
         }
+        if std::mem::take(&mut self.settings.load_notice) {
+            self.show_toast("Some settings couldn't be read, so they're at their defaults");
+        }
         // 0. Deferred delete-advance: once the trash icon has shown for a beat, drop the
         // item. In the core (not the host) so every host that drives `Tick` gets it —
         // the wake condition below already polls while one is pending.

@@ -87,6 +87,32 @@ fn pinned_picker_privacy() {
     assert!(migrated.last_folder.is_none());
     assert_eq!(read(), legacy.replace("last_folder = 'private-old'\n", ""));
 
+    // A pin holds through a value this version doesn't know, and through a typo. The damaged
+    // file is kept.
+    let odd = "picker_dir = 'offline'\nappearance_mode = 'sepia'\n";
+    fs::write(&path, odd).unwrap();
+    let loaded = Settings::load();
+    assert!(loaded.load_notice && loaded.picker_dir.is_some());
+    assert!(loaded.save());
+    assert_eq!(read(), odd);
+    let typo = "picker_dir = 'offline'\nfullscreen = = true\n";
+    fs::write(&path, typo).unwrap();
+    let loaded = Settings::load();
+    assert!(loaded.load_notice && loaded.picker_dir.is_some());
+    assert_eq!(read(), typo, "loading changes nothing");
+    assert!(loaded.save());
+    assert!(read().contains("picker_dir"));
+    assert_eq!(
+        fs::read_to_string(config.join("settings.toml.bad")).unwrap(),
+        typo
+    );
+    // A file that can't be read is never replaced.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(!Settings::load().save());
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, legacy.replace("last_folder = 'private-old'\n", "")).unwrap();
+
     let mut stale = migrated;
     stale.last_folder = Some("private-stale".into());
     assert!(stale.save());

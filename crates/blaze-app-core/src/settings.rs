@@ -9,10 +9,12 @@
 //! never break viewing). The file is TOML; an older `key = value` `fullscreen` file
 //! is a valid TOML subset, so it still loads (its other fields default).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+use crate::settings_text;
 
 use crate::slideshow;
 
@@ -390,6 +392,9 @@ pub struct Settings {
     /// never resets the rest of `settings.toml`.
     #[serde(deserialize_with = "crate::export_panel::lenient_prefs")]
     pub export: crate::export_panel::ExportPrefs,
+    /// Some of the file couldn't be used. The core says so once and clears this.
+    #[serde(skip)]
+    pub load_notice: bool,
 }
 
 impl Default for Settings {
@@ -457,6 +462,7 @@ impl Default for Settings {
             // folder, so the digit keys stay inert on a fresh install (task #136).
             quick_sort: crate::quick_sort::cleared_slots(),
             export: crate::export_panel::ExportPrefs::default(),
+            load_notice: false,
         }
     }
 }
@@ -526,18 +532,22 @@ impl Settings {
         }
     }
 
-    /// Load the settings, clamped. A missing / unreadable / malformed file yields the
-    /// defaults (never an error — viewing must work with no config).
+    /// Load the settings, clamped. A missing or unreadable file yields the defaults (never an
+    /// error — viewing must work with no config). A value that can't be used costs only itself,
+    /// and sets [`load_notice`](Self::load_notice).
     pub fn load() -> Settings {
-        let Some(path) = settings_path() else {
+        let Some((path, text)) =
+            settings_path().and_then(|p| Some((p.clone(), text_at(&p).ok()??)))
+        else {
             return Self::default();
         };
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let damaged = settings_text::read(&text).is_none();
+        let Some(read) = settings_text::read(&text).or_else(|| settings_text::salvage(&text))
+        else {
             return Self::default();
         };
-        let Ok(mut settings) = toml::from_str::<Self>(&text) else {
-            return Self::default();
-        };
+        let mut settings = read.settings;
+        settings.load_notice = damaged || !read.unusable.is_empty();
 
         // Older versions wrote both keys. Remove just the obsolete entry so a
         // migration preserves comments, unknown keys and the user's other values.
@@ -562,7 +572,14 @@ impl Settings {
         let Some(path) = settings_path() else {
             return false;
         };
-        let existing = std::fs::read_to_string(&path).ok();
+        // A file that is there but can't be read isn't ours to replace.
+        let Ok(existing) = text_at(&path) else {
+            return false;
+        };
+        let damaged = |old: &str| settings_text::read(old).is_none();
+        if existing.as_deref().is_some_and(damaged) && !crate::config::set_aside(&path) {
+            return false;
+        }
         match self.file_body(existing.as_deref()) {
             Some(body) => crate::config::write_atomic(&path, &body),
             None => true, // already says this
@@ -570,8 +587,9 @@ impl Settings {
     }
 
     /// What to write for these settings over `existing` (the file's text, if any): `None`
-    /// when the file already says exactly this. A file that doesn't parse, or doesn't read
-    /// as settings, is replaced by a fresh one, as before.
+    /// when the file already says exactly this. A value this version couldn't use stays in the
+    /// file until the user sets that setting to something else. Text that isn't TOML gives a
+    /// fresh file.
     fn file_body(&self, existing: Option<&str>) -> Option<String> {
         let clean;
         let settings = if self.picker_dir.is_some() && self.last_folder.is_some() {
@@ -584,15 +602,23 @@ impl Settings {
             self
         };
         let fresh = toml::to_string_pretty(settings).ok()?;
-        if let Some(old) = existing {
-            if let Some(unknown) = unknown_keys(old) {
-                let keep = |path: &str| unknown.iter().any(|u| u == path);
-                let defaults = toml::to_string_pretty(&Settings::default()).ok();
-                if let Some(merged) =
-                    crate::config::merge_toml(old, &fresh, defaults.as_deref(), &keep)
-                {
-                    return (merged != old).then_some(merged);
+        if let Some((old, read)) = existing.and_then(|old| Some((old, settings_text::read(old)?))) {
+            let mut loaded = read.settings;
+            loaded.clamp();
+            let loaded = toml::Table::try_from(&loaded).ok()?;
+            let mut now = toml::Table::try_from(settings).ok()?;
+            let mut keep = unknown_keys(read.table);
+            for path in read.unusable {
+                if value_at(&loaded, &path) == value_at(&now, &path) {
+                    remove_at(&mut now, &path);
+                    keep.push(path);
                 }
+            }
+            let now = toml::to_string_pretty(&now).ok()?;
+            let keep = |path: &str| keep.iter().any(|k| k == path);
+            let defaults = toml::to_string_pretty(&Settings::default()).ok();
+            if let Some(merged) = crate::config::merge_toml(old, &now, defaults.as_deref(), &keep) {
+                return (merged != old).then_some(merged);
             }
         }
         Some(format!(
@@ -603,12 +629,42 @@ impl Settings {
 }
 
 /// The dotted paths of keys in a settings file that [`Settings`] doesn't read (a newer
-/// version's, or a person's own), or `None` when the text isn't valid settings at all.
-fn unknown_keys(text: &str) -> Option<Vec<String>> {
+/// version's, or a person's own).
+fn unknown_keys(table: toml::Table) -> Vec<String> {
     let mut unknown = Vec::new();
-    let de = toml::Deserializer::new(text);
-    serde_ignored::deserialize::<_, _, Settings>(de, |path| unknown.push(path.to_string())).ok()?;
-    Some(unknown)
+    let note = |path: serde_ignored::Path| unknown.push(path.to_string());
+    let _ = serde_ignored::deserialize::<_, _, Settings>(toml::Value::Table(table), note);
+    unknown
+}
+
+fn value_at<'a>(table: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
+    match path.split_once('.') {
+        Some((first, rest)) => value_at(table.get(first)?.as_table()?, rest),
+        None => table.get(path),
+    }
+}
+
+fn remove_at(table: &mut toml::Table, path: &str) {
+    match path.split_once('.') {
+        Some((first, rest)) => {
+            if let Some(toml::Value::Table(inner)) = table.get_mut(first) {
+                remove_at(inner, rest);
+            }
+        }
+        None => {
+            table.remove(path);
+        }
+    }
+}
+
+/// The file's text, `None` if there is no file. Stray bytes that aren't UTF-8 are replaced, so
+/// they cost at most the line they are on.
+fn text_at(path: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 fn settings_path() -> Option<PathBuf> {
@@ -759,11 +815,35 @@ mod tests {
         let fresh = s.file_body(None).unwrap();
         assert!(fresh.starts_with("# "), "the header comment");
         assert_eq!(s.file_body(Some("start_speed = = 1\n[")).unwrap(), fresh);
-        // Parses as TOML but isn't settings (a wrong type): also replaced, as before.
-        assert_eq!(
-            s.file_body(Some("start_speed = \"fast\"\n")).unwrap(),
-            fresh
+    }
+
+    /// Values from a newer version stay in the file until the user changes that setting here.
+    #[test]
+    fn a_value_it_could_not_use_survives_a_save() {
+        let newer = "describe_backend = \"cloud\" # new in 2.0\npicker_dir = \"/Pinned\"\n\n[subtitle_style]\nsize_pct = \"huge\"\n\n[[quick_sort]]\nfolder = \"/Shared\"\nmode = \"link\"\n";
+        let mut s = settings_text::read(newer).unwrap().settings;
+        s.clamp();
+        assert_eq!(s.file_body(Some(newer)), None, "nothing changed");
+        s.movie_night_mode = true;
+        let saved = s.file_body(Some(newer)).unwrap();
+        for kept in [
+            "\"cloud\" # new in 2.0",
+            "\"/Pinned\"",
+            "\"huge\"",
+            "\"link\"",
+        ] {
+            assert!(saved.contains(kept), "{kept} in {saved}");
+        }
+        assert!(saved.contains("movie_night_mode = true"));
+        s.describe_backend = DescribeBackend::LocalEndpoint;
+        s.quick_sort[1].folder = Some(PathBuf::from("/Mine"));
+        let saved = s.file_body(Some(&saved)).unwrap();
+        assert!(saved.contains("describe_backend = \"local_endpoint\" # new in 2.0"));
+        assert!(
+            saved.contains("/Mine") && !saved.contains("\"link\""),
+            "{saved}"
         );
+        assert!(saved.contains("\"huge\""));
     }
 
     #[test]

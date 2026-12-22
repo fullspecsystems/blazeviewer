@@ -107,6 +107,7 @@ pub mod save_rotation;
 pub mod scan;
 pub mod secret;
 pub mod settings;
+mod settings_text;
 // Sidecar subtitle discovery (task #90.1): pure matching rules over a list of sibling
 // names, so one implementation serves both loose files and archive entries.
 pub mod sidecar;

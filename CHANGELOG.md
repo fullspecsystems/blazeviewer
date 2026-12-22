@@ -30,6 +30,9 @@ with any pre-release suffix carried only by the tag.
   so and leaves the photo alone.
 - Photos with one unusual metadata tag now show the rest of their details, and turn the
   right way up.
+- One setting that Blaze Viewer doesn't recognize, such as one from a newer version, no longer
+  resets all your settings. It's kept in settings.toml. If the file is damaged, Blaze Viewer
+  keeps what it can read and saves the old file as settings.toml.bad.
 - Quitting with files still waiting in Quick Sort finishes them first, then quits. Quit
   again to stop right away.
 - Quick Sort copies to another drive appear under their real name only when they're
