@@ -33,7 +33,7 @@ as separate things to measure.
 | Sources and media | `blaze-source` owns item access and archives. `blaze-decode` owns decoding, posters and media probes. `blaze-dvd` reads DVD title and clock data. `blaze-mesh` handles model geometry and camera logic. |
 | Colour, presentation and export | `blaze-color` for colour math, `blaze-render` for wgpu, textures and presentation, `blaze-hud` for overlays, `blaze-encode` and `blaze-jpegli` for export. |
 | Mac | `crates/blaze-mac-ffi/src/lib.rs` bridges Rust to `mac/Sources/BlazeViewerMac/` (SwiftUI/AppKit). `CoreModel.swift` drives the core. The app and Quick Look extension share the Rust dylib. Regenerate the bridge via the host build script. |
-| Windows and Linux | `crates/blaze-app/src/` owns the winit shell, platform integrations and egui UI. `blaze-ui` owns reusable controls and design tokens. |
+| Windows and Linux | `crates/blaze-app/src/` owns the winit shell, platform integrations and egui UI. `blaze-ui` owns reusable controls and design tokens. `blaze-fonts` finds the PC's fonts for scripts the interface font lacks. |
 
 Keep policy shared and OS APIs behind small platform helpers. Check **both** the winit
 `AppCore` literal in `blaze-app/src/main.rs` and `AppCore::new_host` when adding state.

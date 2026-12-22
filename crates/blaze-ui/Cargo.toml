@@ -9,6 +9,8 @@ description = "Blaze Viewer design system: egui tokens + components (cards, togg
 [dependencies]
 # The chrome toolkit. Pinned to match blaze-app's egui (0.29 ↔ wgpu 22 ↔ winit 0.30).
 egui = "0.29"
+# The fonts a PC has for scripts its interface font lacks.
+blaze-fonts = { workspace = true }
 # Rasterize the vendored Font Awesome SVG icons into white sprites (tinted at draw
 # time). Same version + default-features-off as blaze-app/blaze-decode, so it's already in
 # the lockfile (re-exports usvg + tiny_skia). Runs only when an icon is first needed

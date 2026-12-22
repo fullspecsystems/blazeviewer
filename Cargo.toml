@@ -21,6 +21,7 @@ members = [
     "crates/blaze-source",
     "crates/blaze-dvd",
     "crates/blaze-render",
+    "crates/blaze-fonts",
     "crates/blaze-ui",
     "crates/blaze-hud",
     "crates/blaze-app-core",
@@ -56,6 +57,7 @@ blaze-mesh = { path = "crates/blaze-mesh" }
 blaze-source = { path = "crates/blaze-source" }
 blaze-dvd = { path = "crates/blaze-dvd" }
 blaze-render = { path = "crates/blaze-render" }
+blaze-fonts = { path = "crates/blaze-fonts" }
 blaze-ui = { path = "crates/blaze-ui" }
 blaze-hud = { path = "crates/blaze-hud" }
 blaze-app-core = { path = "crates/blaze-app-core" }

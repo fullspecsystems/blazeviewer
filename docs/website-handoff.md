@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Names in other scripts (Windows and Linux)**
+
+- File and folder names in Korean, Japanese, Chinese, Thai, Hindi and more now
+  show their letters in Folders, Thumbnails, the info line, messages, Details
+  and questions such as "Permanently delete…?". They were rows of boxes. The Mac
+  already showed them.
+- Blaze uses the fonts the PC already has, so a Linux without any for a script
+  still shows boxes. Ubuntu's desktop includes them.
+- Don't claim Arabic or Hebrew yet: letters aren't joined or ordered right to
+  left. Hindi letters show, but some that should combine don't.
+- Tested in the Linux app. Windows still needs a look.
+
 **Unreleased · Rowan · The screen stays on during a slideshow (all platforms)**
 
 - A running slideshow keeps the screen on, like a video. It can sleep again when

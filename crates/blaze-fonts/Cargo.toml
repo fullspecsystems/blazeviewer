@@ -1,0 +1,13 @@
+[package]
+name = "blaze-fonts"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Finds the fonts a PC already has for scripts its interface font lacks, such as Korean, Japanese, Chinese and Thai, for Blaze Viewer's panels (blaze-ui) and on-screen messages (blaze-hud)."
+
+# The Mac's panels are native, and macOS finds fonts for them. All three are already in the app:
+# through fontdb, egui's epaint and cosmic-text.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ab_glyph = "0.2"
+memmap2 = "0.9"
+sys-locale = "0.3"

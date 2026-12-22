@@ -1611,7 +1611,10 @@ impl Hud {
         let mut glyphs = Vec::new();
         let mut pen = 0.0f32;
         for ch in text.chars() {
-            let (m, bitmap) = font.rasterize(ch, px);
+            let borrowed = (!font.has_glyph(ch))
+                .then(|| borrowed_glyph(ch, px))
+                .flatten();
+            let (m, bitmap) = borrowed.unwrap_or_else(|| font.rasterize(ch, px));
             let (m, bitmap) = if extra > 0 {
                 embolden_glyph(&m, &bitmap, extra)
             } else {
@@ -2114,6 +2117,49 @@ fn embolden_glyph(
     (nm, out)
 }
 
+/// Draw a letter the interface font lacks with a font the PC has for it.
+#[cfg(not(target_os = "macos"))]
+fn borrowed_glyph(ch: char, px: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+    static FONTS: std::sync::OnceLock<Vec<FontRef<'static>>> = std::sync::OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        let faces = blaze_fonts::fallbacks().iter();
+        faces
+            .filter_map(|f| FontRef::try_from_slice_and_index(f.data, f.index).ok())
+            .collect()
+    });
+    let font = fonts.iter().find(|f| f.glyph_id(ch).0 != 0)?;
+    // `px` is the size of the em. ab_glyph counts from the top of the line to the bottom.
+    let scale = PxScale::from(px * font.height_unscaled() / font.units_per_em()?);
+    let id = font.glyph_id(ch);
+    let mut metrics = fontdue::Metrics {
+        advance_width: font.as_scaled(scale).h_advance(id),
+        ..Default::default()
+    };
+    // A space has a width and nothing to draw.
+    let Some(outline) = font.outline_glyph(id.with_scale(scale)) else {
+        return Some((metrics, Vec::new()));
+    };
+    let bounds = outline.px_bounds();
+    metrics.width = bounds.width() as usize;
+    metrics.height = bounds.height() as usize;
+    metrics.xmin = bounds.min.x as i32;
+    metrics.ymin = -bounds.max.y as i32;
+    let mut coverage = vec![0; metrics.width * metrics.height];
+    outline.draw(|x, y, c| {
+        if let Some(p) = coverage.get_mut(y as usize * metrics.width + x as usize) {
+            *p = (c * 255.0).round() as u8;
+        }
+    });
+    Some((metrics, coverage))
+}
+
+/// The Mac shows its messages natively, and macOS finds the letters.
+#[cfg(target_os = "macos")]
+fn borrowed_glyph(_: char, _: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+    None
+}
+
 /// The Windows fonts directory (from `WINDIR`/`SystemRoot`). Windows-only: macOS and
 /// Linux use absolute font paths directly in the `*_font_faces()` helpers below, so
 /// this would be dead code there.
@@ -2266,6 +2312,25 @@ mod tests {
             .chars()
             .all(|c| none.has_glyph(c)));
         assert!(Hud::load().is_some());
+    }
+
+    /// A name in another script is drawn with its own letters, not a row of the same box.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_korean_name_has_its_own_letters() {
+        let Some(hud) = Hud::load().filter(|_| !blaze_fonts::fallbacks().is_empty()) else {
+            eprintln!("no fonts for other scripts here: skipped");
+            return;
+        };
+        let (glyphs, width) = hud.layout("한국어", 20.0, Weight::Regular);
+        let ink = |i: usize| -> &[u8] { &glyphs[i].1 };
+        assert!((0..3).all(|i| ink(i).iter().any(|&c| c > 128)));
+        assert!(ink(0) != ink(1) && ink(1) != ink(2) && ink(0) != ink(2));
+        // Korean letters are about as wide as the text is tall, and stand on its baseline.
+        assert!((45.0..75.0).contains(&width), "{width}");
+        assert!(glyphs.iter().all(|(m, ..)| (-6..=2).contains(&m.ymin)));
+        let bold = hud.layout("한", 20.0, Weight::Bold).0;
+        assert!(!bold[0].1.is_empty());
     }
 
     /// Task #79: the info line's playback row — the panel takes the top row's

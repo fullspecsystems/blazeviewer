@@ -817,9 +817,9 @@
           },
           {
             "id": 3,
-            "title": "egui/blaze-ui CJK fallback font on Windows/Linux",
-            "description": "blaze-ui install_fonts loads one UI font with no CJK fallback; non-Latin descriptions may render as boxes (untested). Retargeted from #44.1.",
-            "status": "pending"
+            "title": "Names and descriptions in other scripts on Windows and Linux",
+            "description": "blaze-ui install_fonts loads one UI font with no CJK fallback; non-Latin descriptions may render as boxes (untested). Retargeted from #44.1. || 2026-12-22: built. blaze-fonts maps the PC's own fonts (Malgun Gothic, Yu Gothic, YaHei, JhengHei, Leelawadee and Nirmala on Windows, Noto CJK and others on Linux) as last in line for the panels (blaze-ui) and on-screen messages (blaze-hud). Tried in the Linux app. Left: a look on Windows. Not covered: joining and right-to-left order for Arabic and Hebrew, and combined letters in Indic scripts, which need text shaping.",
+            "status": "review"
           }
         ]
       },

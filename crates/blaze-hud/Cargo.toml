@@ -19,6 +19,12 @@ cosmic-text = "0.19"
 fontdue = "0.9"
 resvg = { version = "0.47", default-features = false }
 
+# Letters the interface font lacks, such as Korean, from the fonts the PC already has. ab_glyph
+# draws them: fontdue would first unpack all of a Chinese font's 30,000 characters.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+blaze-fonts = { workspace = true }
+ab_glyph = "0.2"
+
 # The last resort when a Linux has no usable font. egui already ships these bytes in the app, so
 # this adds nothing to the download.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]

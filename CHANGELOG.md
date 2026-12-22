@@ -70,6 +70,8 @@ with any pre-release suffix carried only by the tag.
 - On cards and shared drives used with a Mac, the hidden files that start with "._" no
   longer show up as broken photos.
 - On Linux, Live Photos play with sound on Ubuntu 22.04, Ubuntu 24.04 and Debian 12 too.
+- On Windows and Linux, file and folder names in Korean, Japanese, Chinese, Thai and other
+  scripts show their own letters in the panels, messages and questions. They were boxes.
 - On Linux, the Open File window lists photos whose names end in capitals, such as .JPG.
 - On Linux, on-screen messages and the info line show whatever fonts are installed.
 - On Linux, HDR photos in HEIC and AVIF format (PQ and HLG) now open. They used to

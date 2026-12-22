@@ -474,6 +474,17 @@ pub fn install_fonts(ctx: &egui::Context) {
             .insert(0, "system-ui".to_owned());
     }
 
+    // Last in line, for letters no other font has: Korean, Japanese, Chinese, Thai and more.
+    for (i, face) in blaze_fonts::fallbacks().iter().enumerate() {
+        let name = format!("fallback-{i}");
+        let mut data = egui::FontData::from_static(face.data).tweak(tweak);
+        data.index = face.index;
+        fonts.font_data.insert(name.clone(), data);
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.clone());
+        }
+    }
+
     // Semibold face for headers (see `section_label`). Register the `SEMIBOLD` family
     // pointing at it, with the proportional stack behind as fallback — so if the file is
     // missing, headers still render (in the regular face) rather than failing to resolve.
