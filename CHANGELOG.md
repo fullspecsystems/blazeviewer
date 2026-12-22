@@ -7,6 +7,12 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Changed
+
+- Blaze Viewer's source code is now under the PolyForm Perimeter License 1.0.1.
+  You can use, change and share it, but not to offer a competing product.
+  Version 0.9.0 and earlier keep their original license.
+
 ## [0.9.0] - 2026-12-21
 
 ### Highlights

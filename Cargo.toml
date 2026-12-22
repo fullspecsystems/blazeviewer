@@ -37,10 +37,9 @@ exclude = ["spikes", "crates/blaze-decode/vendor/pdftext"]
 
 [workspace.package]
 edition = "2021"
-# Proprietary / closed-source: free to use, source not licensed. SPDX `LicenseRef-`
-# marks a custom (non-OSI) license; the terms live in the root LICENSE file. Not
-# published to crates.io (private), so this string is informational only.
-license = "LicenseRef-Proprietary"
+# Source-available under the PolyForm Perimeter License 1.0.1 (LICENSE.md). It has no SPDX ID,
+# hence `LicenseRef-`. The crates aren't published to crates.io, so this is informational only.
+license = "LicenseRef-PolyForm-Perimeter-1.0.1"
 # Tracks the pinned toolchain (rust-toolchain.toml) — a private app with no external
 # consumers, so this is the version we build/ship with, not an independently-tested MSRV
 # floor. Bump it alongside the pin (task #71).

@@ -1651,8 +1651,8 @@
           {
             "id": 3,
             "title": "Preserve rights granted for earlier versions",
-            "description": "Record which revisions each set of terms covers. Preserve existing grants, including the two-year Apache-2.0 provision for each version offered under FSL-1.1-ALv2.",
-            "status": "pending"
+            "description": "Record which revisions each set of terms covers. Preserve existing grants, including the two-year Apache-2.0 provision for each version offered under FSL-1.1-ALv2. Done 2026-12-21: LICENSE.md says 0.9.0 and earlier, and the source published before the change, stay under FSL-1.1-ALv2, including its Apache-2.0 promise.",
+            "status": "done"
           },
           {
             "id": 4,
@@ -1661,8 +1661,8 @@
             "status": "pending"
           }
         ],
-        "updatedAt": "2026-12-21T18:22:32.000Z",
-        "details": "2026-12-21 (owner): FullSpec Systems Inc. is solely owned by the owner, who considers this settled and not a blocker for the next release. The written records are not to hand yet; file them in private company records when available. Nothing here was checked by an agent."
+        "updatedAt": "2026-12-22T02:00:00.000Z",
+        "details": "2026-12-21 (owner): FullSpec Systems Inc. is solely owned by the owner, who considers this settled and not a blocker for the next release. The written records are not to hand yet; file them in private company records when available. Nothing here was checked by an agent.\n\n2026-12-21 (owner): change the source licence now, from the next version on, to PolyForm Perimeter, with FullSpec Systems Inc. as licensor. The owner is its sole owner and only employee and is willing to hand their rights to the company. Done in LICENSE.md with the official 1.0.1 text. Every commit so far is by the owner. Still open: a signed written assignment, a lawyer's review, the contributor agreement, and how the paid binary terms fit beside it."
       },
       {
         "id": 187,
@@ -2325,7 +2325,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T01:45:00.000Z",
+      "lastModified": "2026-12-22T02:00:00.000Z",
       "taskCount": 91,
       "completedCount": 3,
       "tags": [

@@ -194,7 +194,7 @@ app's own DXF code draws; only its DWG reader and DXF writer are used. Pinned ex
 published crate: https://crates.io/crates/acadrust/0.6.9).
 
 MPL-2.0 is a **file-level** copyleft: it covers acadrust's own source files, not the app that
-links them, so it sits beside the FSL and the permissive licenses above without changing either.
+links them, so it sits beside Blaze Viewer's own license and the permissive licenses above without changing either.
 What it asks of a binary distribution (§3.2) is met as follows:
 
 - **Source.** We ship acadrust **unmodified**, as published; its source code form is available
