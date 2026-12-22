@@ -784,13 +784,13 @@
         "id": 155,
         "title": "quick-xml >= 0.41 (RUSTSEC-2026-0194/0195): take little_exif 0.6.24+ when released",
         "description": "Found during the #151 library research, verified on rustsec.org 2026-11-23. (1) zip 2.4.2 with aes-crypto (blaze-source, blaze-app-core): WinZip-AES entries are accepted without their HMAC check when the data ends early or is empty (CVSS 6.5); this is reachable on the view path, since encrypted ZIPs open as archive doors. Fixed in zip >= 9.0, a major-version jump, so expect API churn in blaze-source. (2) quick-xml < 0.41: a quadratic duplicate-attribute check and unbounded namespace allocation (both DoS, CVSS 7.5). In the lock at 0.37.5 via little_exif, which only the explicit Save Rotation command uses, and at 0.30 (zbus_xml) and 0.39 (wayland-scanner), which are build-time, trusted input. Low exposure today, but the #151 3MF parser must start on >= 0.41. ALSO (2026-11-23): zip 2.x rejects ZIPs whose ZIP64 extra field carries a stale local-header offset beside a valid 32-bit one (Bambu Studio writes 3MFs this way; other tools may write ZIPs this way), reporting a misleading 'Could not find EOCD'. blaze-mesh already moved to zip 9.8 for this; blaze-source's archive doors still have the bug until this bump. PROGRESS (2026-11-26): part (1) DONE. zip 2.4.2 is gone from both lockfiles; blaze-source (+ the blaze-app-core / blaze-decode / blaze-app test fixtures) are on zip 9.8 with deflate-flate2 (+ aes-crypto where needed). ZipSource reads every whole entry through read_zip_entry, which makes one probe read past the declared size: zip only checks the CRC-32 and the AES HMAC when a read returns EOF, and the old take(size) never made that read, so the bump alone left empty and early-ending deflated AES entries unauthenticated (proven by tests that fail without the probe). Regression tests: zip_aes_empty_entry_with_a_bad_auth_code_is_refused, zip_aes_deflate_tail_is_authenticated, zip_with_stale_zip64_offsets_opens_and_reads. zip 0.6.6 is velopack's (blaze-app, Windows only), built with deflate only (no aes/pbkdf2/hmac in its lock entry), so unaffected. REMAINING: part (2) quick-xml. little_exif 0.6.23 is the newest release and still requires quick-xml ^0.37.5; upstream main already depends on quick-xml 0.41.0 but is unreleased. Take little_exif's next release (0.6.24+) when it ships, or exact-pin a reviewed git rev if it can't wait. Also still open from details: the local cargo-audit / cargo-deny step in the release checklist (neither tool is installed on the Studio yet). || TRIAGE 2026-11-29: zip is fixed (5a94acba, 0.5.0 Security). Cargo.lock still has little_exif 0.6.23 -> quick-xml 0.37.5, reachable only from the explicit Save Rotation command. The cargo-audit/cargo-deny release step moved to #165.",
-        "details": "Check whether velopack's zip 0.6.6 enables AES (probably not; then it is unaffected). Bump little_exif if a release pulls quick-xml >= 0.41, otherwise note the residual. Add a local cargo-audit (or cargo-deny advisories) step to the release checklist: run locally, never as a paid CI job.\n\nChecked 2026-11-26: velopack's zip 0.6.6 is built without AES (its Cargo.lock entry depends on byteorder, crc32fast, crossbeam-utils and flate2 only; no aes, hmac or pbkdf2), so it is unaffected. little_exif is still 0.6.23 on crates.io, pulling quick-xml 0.37.5: the residual stands until a release. The other quick-xml < 0.41 in the lock are Linux-only and read trusted XML (wayland-scanner 0.39.4 at build time, zbus_xml 0.30.0 for D-Bus introspection); blaze-mesh's 3MF reader is on 0.42.0.",
+        "details": "Check whether velopack's zip 0.6.6 enables AES (probably not; then it is unaffected). Bump little_exif if a release pulls quick-xml >= 0.41, otherwise note the residual. Add a local cargo-audit (or cargo-deny advisories) step to the release checklist: run locally, never as a paid CI job.\n\nChecked 2026-11-26: velopack's zip 0.6.6 is built without AES (its Cargo.lock entry depends on byteorder, crc32fast, crossbeam-utils and flate2 only; no aes, hmac or pbkdf2), so it is unaffected. little_exif is still 0.6.23 on crates.io, pulling quick-xml 0.37.5: the residual stands until a release. The other quick-xml < 0.41 in the lock are Linux-only and read trusted XML (wayland-scanner 0.39.4 at build time, zbus_xml 0.30.0 for D-Bus introspection); blaze-mesh's 3MF reader is on 0.42.0.\n\nDONE 2026-12-22: little_exif is gone. Save Rotation now changes the two Orientation bytes itself (blaze-app-core/src/jpeg_orientation.rs), so quick-xml 0.37.5 left the lock. What remains below 0.41 is Linux-only and reads trusted XML (zbus_xml, and wayland-scanner at build time).",
         "testStrategy": "The existing archive suites (ZIP incl. AES password entries) stay green after the zip bump; cargo audit reports no advisories for zip or quick-xml on the shipped dependency graph.",
-        "status": "pending",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
         "subtasks": [],
-        "updatedAt": "2026-11-29"
+        "updatedAt": "2026-12-22T19:30:00.000Z"
       },
       {
         "id": 159,
@@ -2381,12 +2381,24 @@
         "testStrategy": "Unit tests: the defaults map Enter and NumpadEnter to PlayPause, X to Random, and Z and Shift+X to RandomPrev, with Z first. Ctrl+Z and Cmd+Z still map to Undo. Enter no longer maps to Random. slot(PlayPause, 0) is still P. A keymap.toml that binds Random to Enter keeps it. By hand on Mac, Windows and Linux: Enter on a ZIP poster goes in, on a video plays and pauses, and on a locked PDF asks for the password. Enter typed in the Ask field stays in the field. X jumps to a random photo, and Z or Shift+X retraces it. The menus show X and Z for Random and Previous Random, and the Shortcuts editor shows P and Enter for Play/Pause. In Export mode, Enter presses Export… and never changes the photo.",
         "subtasks": [],
         "updatedAt": "2026-12-22T15:00:00.000Z"
+      },
+      {
+        "id": 242,
+        "title": "Keys: ← and → change photos when the picture fits, and pan when it doesn't",
+        "description": "Owner decision 2026-12-22, passed on by Dom. Left and Right go to the previous or next photo when there is nothing to pan sideways, and pan when there is.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Use the rule video already uses for seek or pan (task #79): AppCore::pannable_horizontally(), at the check in view.rs around line 450.\n\nDom's suggested limits:\n- Never chain from panning at the edge into the next photo.\n- Check each axis by itself, so Fill with only vertical overflow still changes photos on Left and Right.\n- Holding speeds up, as Space does (hold-to-blaze).\n- 3D models keep the arrows for turning, and video keeps them for seeking.\n- Space stays the key we teach.\n\nDo it together with #241, so people relearn the keys once. Not decided: whether the first run shows a tip about Space and holding.",
+        "testStrategy": "Unit tests: at fit, Right advances and Left goes back, and holding either blazes. Zoomed in, both pan, and stop at the edge without changing photos. Fill with only vertical overflow changes photos on Left and Right and pans on Up and Down. Video still seeks and a 3D model still turns. By hand on Mac, Windows and Linux.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T19:30:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T15:00:00.000Z",
-      "taskCount": 96,
+      "lastModified": "2026-12-22T19:30:00.000Z",
+      "taskCount": 97,
       "completedCount": 3,
       "tags": [
         "master"
