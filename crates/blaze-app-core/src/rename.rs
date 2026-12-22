@@ -69,7 +69,48 @@ fn exclusive(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (HSTRING::from(long(from)?), HSTRING::from(long(to)?));
     // SAFETY: two nul-terminated strings that outlive the call. Without flags it neither
     // replaces a file nor copies across disks.
-    unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(|_| io::Error::last_os_error())
+    let moved = unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) };
+    let Err(_) = moved else { return Ok(()) };
+    let e = io::Error::last_os_error();
+    // A file another program holds open without delete sharing fails with a sharing violation
+    // before Windows looks at the drives. Across drives it is a copy's job anyway, which only
+    // needs to read the file, so say so; on one drive it stays a refusal.
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) && volume(&from) != volume(&to) {
+        return Err(io::ErrorKind::CrossesDevices.into());
+    }
+    Err(e)
+}
+
+/// The root of the volume `path` is on (`C:\`, `\\server\share\`, a mount point), or `None` when
+/// Windows can't tell. It works for a path that doesn't exist yet.
+#[cfg(windows)]
+fn volume(path: &windows::core::HSTRING) -> Option<Vec<u16>> {
+    use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
+    let mut root = [0u16; 1024];
+    // SAFETY: a nul-terminated input and a buffer whose length is passed with it.
+    unsafe { GetVolumePathNameW(path, &mut root) }.ok()?;
+    let len = root.iter().position(|&c| c == 0).unwrap_or(root.len());
+    // Drive letters compare without case, and a long path's `\\?\` (`\\?\UNC\` on a share)
+    // names the same volume as the short form `long` leaves alone.
+    let upper = |c: &u16| {
+        if (0x61..=0x7A).contains(c) {
+            c - 0x20
+        } else {
+            *c
+        }
+    };
+    let root: Vec<u16> = root[..len].iter().map(upper).collect();
+    let unc: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
+    let plain: Vec<u16> = r"\\?\".encode_utf16().collect();
+    Some(if root.starts_with(&unc) {
+        // `\\?\UNC\server\share\` → `\\server\share\`.
+        [&[0x5C_u16][..], &root[unc.len() - 1..]].concat()
+    } else if root.starts_with(&plain) {
+        root[plain.len()..].to_vec()
+    } else {
+        root
+    })
 }
 
 /// A path Windows takes at any length. The standard library does this for its own calls.
@@ -125,6 +166,88 @@ mod tests {
         let gone = rename_no_replace(&dir.join("none"), &dir.join("x")).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::NotFound);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file held open by another program without delete sharing (an editor, a preview pane)
+    /// can't be renamed, and Windows says so with a sharing violation before it notices the two
+    /// paths are on different drives. Across drives that must still read as "crosses devices",
+    /// so the caller copies instead: an Undo of a move to another drive then brings the original
+    /// back and leaves the held copy. On one drive it stays a refusal.
+    ///
+    /// Needs a second fixed drive beside the temporary folder's; skipped (and said so) without.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_on_another_drive_reads_as_crossing_devices() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = std::env::temp_dir().join(format!("blaze_held_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tmp_drive = tmp
+            .to_string_lossy()
+            .chars()
+            .next()
+            .unwrap()
+            .to_ascii_uppercase();
+        let other = ('C'..='Z')
+            .filter(|d| *d != tmp_drive)
+            .map(|d| std::path::PathBuf::from(format!(r"{d}:\")))
+            .find_map(|root| {
+                let dir = root.join(format!("blaze_held_{}", std::process::id()));
+                std::fs::create_dir_all(&dir).ok().map(|_| dir)
+            });
+        let Some(other) = other else {
+            eprintln!("no second writable drive here: skipped");
+            let _ = std::fs::remove_dir_all(&tmp);
+            return;
+        };
+        // Removed even if an assertion fails: the folders sit at the top of real drives.
+        struct Cleanup(Vec<std::path::PathBuf>);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                for dir in &self.0 {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+        }
+        let _cleanup = Cleanup(vec![other.clone(), tmp.clone()]);
+        let held = other.join("a.jpg");
+        std::fs::write(&held, b"sorted").unwrap();
+        // Read and write sharing, not delete: what most programs that open a file do.
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&held)
+            .unwrap();
+
+        let across = exclusive(&held, &tmp.join("a.jpg")).unwrap_err();
+        assert_eq!(across.kind(), io::ErrorKind::CrossesDevices, "{across:?}");
+        let same = exclusive(&held, &other.join("b.jpg")).unwrap_err();
+        assert_ne!(
+            same.kind(),
+            io::ErrorKind::CrossesDevices,
+            "one drive: a plain refusal"
+        );
+        // The same with one path long enough to carry the `\\?\` prefix.
+        let deep = other.join("d".repeat(250));
+        std::fs::create_dir_all(&deep).unwrap();
+        let same_long = exclusive(&held, &deep.join("b.jpg")).unwrap_err();
+        assert_ne!(
+            same_long.kind(),
+            io::ErrorKind::CrossesDevices,
+            "a long path on the same drive"
+        );
+
+        // And the move a sort's Undo makes copies it back, leaving the held one where it is.
+        let back = tmp.join("a.jpg");
+        let mode = crate::quick_sort::move_file(&held, &back).unwrap();
+        assert_eq!(
+            mode,
+            crate::quick_sort::SortMode::Copy,
+            "copied; the original stays"
+        );
+        assert_eq!(std::fs::read(&back).unwrap(), b"sorted");
+        assert!(held.exists());
+
+        drop(handle);
     }
 
     /// Long paths get the prefix that lifts the length limit: `\\?\` on a drive, `\\?\UNC\` on a
