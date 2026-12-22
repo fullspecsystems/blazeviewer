@@ -123,7 +123,13 @@ if [ ! -x "$LD" ]; then
     "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$ARCH.AppImage"
   chmod +x "$LD"
 fi
-"$LD" --appdir "$APPDIR" --custom-apprun "$APPRUN_TMPL"
+# libxkbcommon must come from the user's system. Its other half, libxkbcommon-x11, is loaded from
+# there at run time, and the two share private structures: with ours bundled, the first key press
+# crashed on Ubuntu 26.04 (task #235). Any desktop has it, since GTK needs it.
+"$LD" --appdir "$APPDIR" --custom-apprun "$APPRUN_TMPL" --exclude-library 'libxkbcommon*'
+if compgen -G "$APPDIR/usr/lib/libxkbcommon*" >/dev/null; then
+  echo "error: libxkbcommon is in the bundle" >&2; exit 1
+fi
 test -s "$APPDIR/usr/lib/libpdfium.so" || { echo "Missing bundled PDFium" >&2; exit 1; }
 
 # ── 4. Check the bundle: our own libraries, and nothing newer than the glibc we promise ──
