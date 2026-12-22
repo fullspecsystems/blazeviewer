@@ -601,7 +601,7 @@ mod tests {
         };
 
         assert!(
-            wait(audio.set_track(-1, s0, Duration::ZERO)),
+            wait(audio.set_track(-1, s0, std::time::Duration::ZERO)),
             "switching to a real AAC stream must be confirmed"
         );
         assert_eq!(
@@ -611,7 +611,7 @@ mod tests {
         );
 
         assert!(
-            !wait(audio.set_track(-1, 99, Duration::ZERO)),
+            !wait(audio.set_track(-1, 99, std::time::Duration::ZERO)),
             "a stream the file hasn't got must be refused, not half-taken"
         );
         assert_eq!(
