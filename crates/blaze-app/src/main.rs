@@ -1398,10 +1398,20 @@ impl App {
     /// photo, or the first of a folder). Empty selections are ignored so the
     /// current photo isn't blanked.
     fn open_input(&mut self, input: LaunchInput) {
-        // The picker, a drop and a forwarded open (an Explorer double-click on a folder) follow
-        // "Open new folders recursively", like a launch; one file still opens just its folder
-        // (task #230).
-        let plan = open::plan_with(input, self.core.settings.recursive);
+        self.open_input_with(input, None);
+    }
+
+    /// [`open_input`](Self::open_input) with a launch's `--recursive` / `--no-recursive`.
+    ///
+    /// The picker, a drop and a forwarded open (an Explorer double-click on a folder) follow
+    /// "Open new folders recursively", like a launch; one file still opens just its folder
+    /// (task #230). A typed override wins, and reaches a single file's folder too, exactly as
+    /// it does at launch.
+    fn open_input_with(&mut self, input: LaunchInput, recursive: Option<bool>) {
+        let mut plan = open::plan_with(input, recursive.unwrap_or(self.core.settings.recursive));
+        if let (Some(flag), Source::Scan { recursive, .. }) = (recursive, &mut plan.source) {
+            *recursive = flag;
+        }
         self.core.open_plan(plan.source, plan.cursor);
     }
 
@@ -5471,24 +5481,27 @@ impl ApplicationHandler for App {
             // Every launch that reached us brings the window forward, restored if it was
             // minimized, including one with nothing to open: that launch has exited, so the
             // window is its only answer.
-            let raise = single_instance::take_raise();
-            let forwarded = single_instance::take_forwarded();
-            if raise || !forwarded.is_empty() {
+            let forwarded = single_instance::take();
+            if forwarded.raise || !forwarded.paths.is_empty() {
                 self.core.stay_open();
                 if let Some(w) = self.window.as_ref() {
                     w.set_minimized(false);
                     w.focus_window();
                 }
             }
-            if !forwarded.is_empty() {
+            if !forwarded.paths.is_empty() {
                 println!(
                     "{}: opened {} forwarded path(s)",
                     blaze_app_core::APP_NAME,
-                    forwarded.len()
+                    forwarded.paths.len()
                 );
-                self.open_input(classify_inputs(forwarded));
+                // A typed `--recursive` / `--no-recursive` came along, as at launch.
+                self.open_input_with(classify_inputs(forwarded.paths), forwarded.recursive);
                 self.core.effects.push(contract::CoreEffect::RequestRender);
             }
+            // Taken in hand: the launches can stop waiting, and quitting now won't bring
+            // Blaze back.
+            single_instance::acknowledge(&forwarded.senders);
         }
         // 0c. Video audio clock bridge (task #79 phase 5): sample the player's
         // position/state into the core — the master clock while audio plays.
@@ -6253,7 +6266,10 @@ fn main() {
     let _single_instance = if cli.new_window {
         None
     } else {
-        match single_instance::elect(&single_instance::absolutize(&launch_paths)) {
+        match single_instance::elect(
+            &single_instance::absolutize(&launch_paths),
+            overrides.recursive,
+        ) {
             // Delivered to the running instance — nothing more to do.
             single_instance::Elected::Forwarded => std::process::exit(0),
             single_instance::Elected::Primary(guard) => Some(guard),

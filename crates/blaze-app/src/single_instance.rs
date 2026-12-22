@@ -56,7 +56,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    CreateEventW, CreateMutexW, OpenEventW, OpenProcess, SetEvent, WaitForMultipleObjects,
+    EVENT_MODIFY_STATE, PROCESS_SYNCHRONIZE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW,
@@ -82,6 +83,49 @@ fn window_class() -> String {
     format!("{}.SingleInstance.Ipc", blaze_app_core::APP_IDENT)
 }
 
+/// The event a launch waits on to hear that the primary took its request ([`acknowledge`]).
+/// Named after the launch's process, which creates it before sending and holds it while it
+/// waits, so the name can't be reused meanwhile.
+fn ack_event_name(sender: u32) -> String {
+    format!(
+        "Local\\{}.SingleInstance.Ack.{sender}",
+        blaze_app_core::APP_IDENT
+    )
+}
+
+/// What a launch says beside its paths, carried in `WM_COPYDATA`'s `wParam` (the payload
+/// stays the newline-joined paths an older primary also reads; it ignores `wParam`, so it
+/// still opens them, just without these). Low 32 bits: the launch's process ID, for the
+/// acknowledgement. Bits 32-33: its `--recursive` (1) / `--no-recursive` (2), 0 for neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Request {
+    sender: u32,
+    recursive: Option<bool>,
+}
+
+impl Request {
+    fn to_wparam(self) -> usize {
+        let flag: u64 = match self.recursive {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        (u64::from(self.sender) | (flag << 32)) as usize
+    }
+
+    fn from_wparam(w: usize) -> Request {
+        let w = w as u64;
+        Request {
+            sender: w as u32,
+            recursive: match (w >> 32) & 3 {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// `COPYDATASTRUCT::dwData` tag ("PB14") so the primary only accepts a payload that
 /// is actually one of ours, not an unrelated `WM_COPYDATA` from another app.
 const MAGIC: usize = 0x5042_3134;
@@ -89,31 +133,67 @@ const MAGIC: usize = 0x5042_3134;
 /// What secondary launches handed over, drained by the app each tick, and whether the app has
 /// begun to close. One lock for both, so a launch is either taken before the app starts closing
 /// (and keeps it open) or refused after (and runs by itself): never accepted and then lost.
-static INBOX: Mutex<Inbox> = Mutex::new(Inbox {
-    paths: Vec::new(),
-    raise: false,
-    closing: false,
-});
+static INBOX: Mutex<Inbox> = Mutex::new(Inbox::new());
 
 struct Inbox {
     /// Paths to open.
     paths: Vec<PathBuf>,
-    /// A launch asked the window to come forward ([`take_raise`]).
+    /// A launch asked the window to come forward.
     raise: bool,
+    /// The latest `--recursive` / `--no-recursive` among the waiting launches.
+    recursive: Option<bool>,
+    /// The waiting launches' process IDs, to acknowledge once taken.
+    senders: Vec<u32>,
     /// The app has begun to close ([`close_for_exit`]): launches are refused.
     closing: bool,
 }
 
+/// What the launches since the last tick asked for ([`take`]).
+#[derive(Debug, Default, PartialEq)]
+pub struct Forwarded {
+    /// Some launch asked the window to come forward (every accepted one does).
+    pub raise: bool,
+    /// Paths to open, merged across launches, as one drop would be.
+    pub paths: Vec<PathBuf>,
+    /// The launches' `--recursive` / `--no-recursive`, if one was given.
+    pub recursive: Option<bool>,
+    /// Who to tell, with [`acknowledge`], once this has been taken in hand.
+    pub senders: Vec<u32>,
+}
+
 impl Inbox {
+    const fn new() -> Inbox {
+        Inbox {
+            paths: Vec::new(),
+            raise: false,
+            recursive: None,
+            senders: Vec::new(),
+            closing: false,
+        }
+    }
+
     /// Take a launch's paths (none for a bare launch, which only raises the window). False,
     /// taking nothing, once the app has begun to close.
-    fn accept(&mut self, paths: Vec<PathBuf>) -> bool {
+    fn accept(&mut self, paths: Vec<PathBuf>, request: Request) -> bool {
         if self.closing {
             return false;
         }
         self.paths.extend(paths);
         self.raise = true;
+        self.recursive = request.recursive.or(self.recursive);
+        if request.sender != 0 {
+            self.senders.push(request.sender);
+        }
         true
+    }
+
+    fn take(&mut self) -> Forwarded {
+        Forwarded {
+            raise: std::mem::take(&mut self.raise),
+            paths: std::mem::take(&mut self.paths),
+            recursive: self.recursive.take(),
+            senders: std::mem::take(&mut self.senders),
+        }
     }
 
     /// Begin closing: refuse launches from now on. False, and nothing changes, when a launch is
@@ -176,12 +256,19 @@ const BETWEEN_ROUNDS: Duration = Duration::from_millis(200);
 
 /// Decide primary or secondary, forwarding `paths` when another primary runs. See the
 /// module notes on a dying primary (task #232).
-pub fn elect(paths: &[PathBuf]) -> Elected {
+///
+/// `recursive` is this launch's `--recursive` / `--no-recursive`, which a forward carries so the
+/// primary opens a folder the way it was asked to.
+pub fn elect(paths: &[PathBuf], recursive: Option<bool>) -> Elected {
     elect_with(acquire, |round| {
         if round > 0 {
             std::thread::sleep(BETWEEN_ROUNDS);
         }
-        forward(paths, if round == 0 { FIRST_LOOK } else { RETRY_LOOK })
+        forward(
+            paths,
+            recursive,
+            if round == 0 { FIRST_LOOK } else { RETRY_LOOK },
+        )
     })
 }
 
@@ -263,7 +350,7 @@ pub fn absolutize(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// Polls for up to `look`: the primary can hold the mutex a moment before its IPC window
 /// exists (a cold start racing this launch). After a send it waits [`CONFIRM`] for the
 /// primary's process: one that ends right after accepting was being torn down (task #232).
-fn forward(paths: &[PathBuf], look: Duration) -> Handoff {
+fn forward(paths: &[PathBuf], recursive: Option<bool>, look: Duration) -> Handoff {
     let class = wide(&window_class());
     let tries = (look.as_millis() / 100).max(1);
     for _ in 0..tries {
@@ -277,7 +364,7 @@ fn forward(paths: &[PathBuf], look: Duration) -> Handoff {
         };
         if let Ok(hwnd) = hwnd {
             if !hwnd.0.is_null() {
-                return unsafe { send_and_confirm(hwnd, paths) };
+                return unsafe { send_and_confirm(hwnd, paths, recursive) };
             }
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -285,9 +372,31 @@ fn forward(paths: &[PathBuf], look: Duration) -> Handoff {
     Handoff::Lost
 }
 
-/// Send, then check the primary outlives it. Without a process handle (access refused) a
-/// delivered send counts, as before.
-unsafe fn send_and_confirm(hwnd: HWND, paths: &[PathBuf]) -> Handoff {
+/// What a launch heard back after a delivered send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    /// The primary took the request in hand ([`acknowledge`]).
+    Taken,
+    /// The primary's process ended first: it accepted the request while being torn down
+    /// (task #232) and nothing will open it.
+    Ended,
+    /// Neither within [`CONFIRM`] (or nothing to wait on): a live primary that is busy.
+    Neither,
+}
+
+/// A primary that took the request may quit straight away (the person closed the window
+/// right after it came forward), and that must not bring Blaze back. Only one that ended
+/// before taking it lost the request.
+fn handoff_for(heard: Heard) -> Handoff {
+    match heard {
+        Heard::Taken | Heard::Neither => Handoff::Delivered,
+        Heard::Ended => Handoff::Lost,
+    }
+}
+
+/// Send, then wait for the primary to take the request or end. Without a process handle
+/// (access refused) or an event, a delivered send counts, as before.
+unsafe fn send_and_confirm(hwnd: HWND, paths: &[PathBuf], recursive: Option<bool>) -> Handoff {
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
     let process = if pid != 0 {
@@ -295,23 +404,40 @@ unsafe fn send_and_confirm(hwnd: HWND, paths: &[PathBuf]) -> Handoff {
     } else {
         None
     };
-    if !send_paths(hwnd, paths) {
+    // Created before the send, so the primary can always find it.
+    let me = std::process::id();
+    let name = wide(&ack_event_name(me));
+    let ack = CreateEventW(None, true, false, PCWSTR(name.as_ptr())).ok();
+    let request = Request {
+        sender: if ack.is_some() { me } else { 0 },
+        recursive,
+    };
+    let handoff = if send_paths(hwnd, paths, request) {
+        handoff_for(wait_for_answer(ack, process))
+    } else {
         // Refused (the primary is closing) or not ours: no need to watch it end. The election
         // tries again at once and, if the primary is still there, runs this launch by itself.
-        if let Some(process) = process {
-            let _ = CloseHandle(process);
-        }
-        return Handoff::Lost;
+        Handoff::Lost
+    };
+    for handle in ack.into_iter().chain(process) {
+        let _ = CloseHandle(handle);
     }
-    let mut result = Handoff::Delivered;
-    if let Some(process) = process {
-        let ended = WaitForSingleObject(process, CONFIRM.as_millis() as u32) == WAIT_OBJECT_0;
-        if ended {
-            result = Handoff::Lost;
-        }
-        let _ = CloseHandle(process);
+    handoff
+}
+
+/// Wait up to [`CONFIRM`] for the acknowledgement or the primary's end, whichever comes
+/// first. Both signalled counts as taken: it took the request, then quit.
+unsafe fn wait_for_answer(ack: Option<HANDLE>, process: Option<HANDLE>) -> Heard {
+    let handles: Vec<HANDLE> = ack.into_iter().chain(process).collect();
+    if handles.is_empty() {
+        return Heard::Neither;
     }
-    result
+    let waited = WaitForMultipleObjects(&handles, false, CONFIRM.as_millis() as u32);
+    match waited.0.wrapping_sub(WAIT_OBJECT_0.0) as usize {
+        0 if ack.is_some() => Heard::Taken,
+        i if i < handles.len() => Heard::Ended,
+        _ => Heard::Neither,
+    }
 }
 
 /// Send `paths` to the primary window as a single `WM_COPYDATA` (newline-joined
@@ -320,7 +446,7 @@ unsafe fn send_and_confirm(hwnd: HWND, paths: &[PathBuf]) -> Handoff {
 ///
 /// `SendMessageW` (never `PostMessage`) is mandatory for `WM_COPYDATA`: the call is
 /// synchronous, so the payload buffer stays valid until the primary has copied it.
-unsafe fn send_paths(hwnd: HWND, paths: &[PathBuf]) -> bool {
+unsafe fn send_paths(hwnd: HWND, paths: &[PathBuf], request: Request) -> bool {
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
     if pid != 0 {
@@ -342,7 +468,7 @@ unsafe fn send_paths(hwnd: HWND, paths: &[PathBuf]) -> bool {
     let r = SendMessageW(
         hwnd,
         WM_COPYDATA,
-        Some(WPARAM(0)),
+        Some(WPARAM(request.to_wparam())),
         Some(LPARAM(&cds as *const COPYDATASTRUCT as isize)),
     );
     // Our wndproc returns 1 for an accepted payload.
@@ -360,23 +486,29 @@ pub fn serve<F: Fn() + Send + Sync + 'static>(waker: F) {
         .spawn(|| unsafe { run_ipc_window() });
 }
 
-/// Drain the paths forwarded by secondary launches since the last call. Cheap when
-/// empty; called by the app each tick after a wake.
-/// Whether a launch has asked this primary to come forward since the last call: every
-/// accepted forward does, including one with nothing to open. Called by the app each tick
-/// after a wake, beside [`take_forwarded`].
-pub fn take_raise() -> bool {
+/// Drain what launches have handed over since the last call. Cheap when empty; called by the
+/// app each tick after a wake. Once the app has taken it in hand (the window raised, the files
+/// being opened), it calls [`acknowledge`].
+pub fn take() -> Forwarded {
     INBOX
         .lock()
-        .map(|mut inbox| std::mem::take(&mut inbox.raise))
-        .unwrap_or(false)
+        .map(|mut inbox| inbox.take())
+        .unwrap_or_default()
 }
 
-pub fn take_forwarded() -> Vec<PathBuf> {
-    INBOX
-        .lock()
-        .map(|mut inbox| std::mem::take(&mut inbox.paths))
-        .unwrap_or_default()
+/// Tell the launches in `senders` that their request was taken: each stops waiting and exits,
+/// and a primary that quits right after no longer looks like one that died with it.
+pub fn acknowledge(senders: &[u32]) {
+    for &sender in senders {
+        let name = wide(&ack_event_name(sender));
+        // SAFETY: a named event opened by name and closed here; nothing else is touched.
+        unsafe {
+            if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) {
+                let _ = SetEvent(event);
+                let _ = CloseHandle(event);
+            }
+        }
+    }
 }
 
 /// Register the class, create the `HWND_MESSAGE` window, and pump its messages
@@ -451,7 +583,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         .filter(|s| !s.is_empty())
                         .map(PathBuf::from)
                         .collect();
-                    let accepted = INBOX.lock().is_ok_and(|mut inbox| inbox.accept(paths));
+                    let request = Request::from_wparam(wparam.0);
+                    let accepted = INBOX
+                        .lock()
+                        .is_ok_and(|mut inbox| inbox.accept(paths, request));
                     if !accepted {
                         return LRESULT(0);
                     }
@@ -470,6 +605,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Threading::WaitForSingleObject;
 
     #[test]
     fn absolutize_makes_relative_paths_absolute() {
@@ -536,32 +672,9 @@ mod tests {
         assert_eq!(run(&[false; 3], &[Handoff::Lost; 3]), ("standalone", 3));
     }
 
-    /// Starting Blaze Viewer again with nothing to open still reaches the running one, which
-    /// must come forward (restored if minimized): the launch exits, so it's the only answer
-    /// the person gets.
-    #[test]
-    fn a_launch_with_nothing_to_open_raises_the_running_window() {
+    fn copydata(magic: usize, request: Request) -> LRESULT {
         let cds = COPYDATASTRUCT {
-            dwData: MAGIC,
-            cbData: 0,
-            lpData: std::ptr::null_mut(),
-        };
-        let r = unsafe {
-            wndproc(
-                HWND(std::ptr::null_mut()),
-                WM_COPYDATA,
-                WPARAM(0),
-                LPARAM(&cds as *const COPYDATASTRUCT as isize),
-            )
-        };
-        assert_eq!(r.0, 1, "accepted");
-        assert!(take_raise(), "the running window is asked to come forward");
-        assert!(!take_raise(), "once per launch");
-
-        // Another app's `WM_COPYDATA` raises nothing. (One test, not two: the flag is
-        // process-wide, and parallel tests would take each other's raise.)
-        let cds = COPYDATASTRUCT {
-            dwData: 0x1234,
+            dwData: magic,
             cbData: 0,
             lpData: std::ptr::null_mut(),
         };
@@ -569,41 +682,125 @@ mod tests {
             wndproc(
                 HWND(std::ptr::null_mut()),
                 WM_COPYDATA,
-                WPARAM(0),
+                WPARAM(request.to_wparam()),
                 LPARAM(&cds as *const COPYDATASTRUCT as isize),
             )
-        };
-        assert!(!take_raise());
+        }
+    }
 
-        // Once the app is closing, our own payload is refused, so the launch runs by itself.
+    /// The app's side of a hand-over, through the real window procedure and the shared inbox
+    /// (one test, not several: parallel tests would take each other's requests).
+    ///
+    /// - Starting Blaze Viewer again with nothing to open still reaches the running one, which
+    ///   must come forward (restored if minimized): the launch exits, so it's the only answer.
+    /// - The launch's `--recursive` comes along, and once the request is taken the launch hears
+    ///   so, through its event: a primary that quits right after is not one that died with it.
+    /// - Another app's `WM_COPYDATA` raises nothing.
+    /// - Once the app is closing, our own payload is refused, so the launch runs by itself.
+    #[test]
+    fn the_running_window_takes_launches_and_says_so() {
+        // A process ID no live launch has, for its acknowledgement event.
+        let sender = 0xFFFF_FF01;
+        let name = wide(&ack_event_name(sender));
+        let event = unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }.unwrap();
+        let request = Request {
+            sender,
+            recursive: Some(true),
+        };
+        assert_eq!(copydata(MAGIC, request).0, 1, "accepted");
+        let taken = take();
+        assert!(taken.raise, "the running window is asked to come forward");
+        assert_eq!(
+            taken.recursive,
+            Some(true),
+            "the launch's --recursive came along"
+        );
+        assert_eq!(taken.senders, vec![sender]);
+        let waiting = unsafe { WaitForSingleObject(event, 0) };
+        assert_ne!(
+            waiting, WAIT_OBJECT_0,
+            "not acknowledged before it's taken in hand"
+        );
+        acknowledge(&taken.senders);
+        assert_eq!(
+            unsafe { WaitForSingleObject(event, 0) },
+            WAIT_OBJECT_0,
+            "acknowledged"
+        );
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+        assert!(!take().raise, "once per launch");
+
+        let none = Request {
+            sender: 0,
+            recursive: None,
+        };
+        copydata(0x1234, none);
+        assert_eq!(
+            take(),
+            Forwarded::default(),
+            "another app's message is not ours"
+        );
+
         assert!(close_for_exit());
-        let cds = COPYDATASTRUCT {
-            dwData: MAGIC,
-            cbData: 0,
-            lpData: std::ptr::null_mut(),
-        };
-        let r = unsafe {
-            wndproc(
-                HWND(std::ptr::null_mut()),
-                WM_COPYDATA,
-                WPARAM(0),
-                LPARAM(&cds as *const COPYDATASTRUCT as isize),
-            )
-        };
-        assert_eq!(r.0, 0, "refused while closing");
-        assert!(!take_raise());
+        assert_eq!(copydata(MAGIC, none).0, 0, "refused while closing");
+        assert_eq!(take(), Forwarded::default());
+    }
+
+    /// The process ID and the recursive choice survive the trip through `wParam`.
+    #[test]
+    fn a_request_round_trips_through_wparam() {
+        for recursive in [None, Some(true), Some(false)] {
+            for sender in [0, 1, 4242, u32::MAX] {
+                let r = Request { sender, recursive };
+                assert_eq!(Request::from_wparam(r.to_wparam()), r);
+            }
+        }
+        // What an older launch sends (wParam 0) asks for nothing.
+        assert_eq!(
+            Request::from_wparam(0),
+            Request {
+                sender: 0,
+                recursive: None
+            }
+        );
+    }
+
+    /// Launches merge, as one drop would: paths add up, the latest typed choice wins, and a
+    /// launch without one doesn't undo it.
+    #[test]
+    fn launches_between_ticks_merge() {
+        let mut inbox = Inbox::new();
+        let r = |sender, recursive| Request { sender, recursive };
+        assert!(inbox.accept(vec![PathBuf::from(r"C:\a")], r(10, Some(false))));
+        assert!(inbox.accept(vec![PathBuf::from(r"C:\b")], r(11, None)));
+        let taken = inbox.take();
+        assert_eq!(taken.paths.len(), 2);
+        assert_eq!(taken.recursive, Some(false));
+        assert_eq!(taken.senders, vec![10, 11]);
+        assert_eq!(inbox.take(), Forwarded::default(), "taken once");
+    }
+
+    /// Quitting right after the window came forward must not bring Blaze back: once the
+    /// request was taken, the primary's end is not a lost hand-over. Ending first still is.
+    #[test]
+    fn only_a_primary_that_ended_before_taking_the_request_lost_it() {
+        assert_eq!(handoff_for(Heard::Taken), Handoff::Delivered);
+        assert_eq!(handoff_for(Heard::Neither), Handoff::Delivered);
+        assert_eq!(handoff_for(Heard::Ended), Handoff::Lost);
     }
 
     /// A launch that arrives before the app starts closing keeps it open; one that arrives after
     /// is refused, so it runs by itself. Nothing accepted is ever dropped.
     #[test]
     fn a_closing_app_refuses_launches_and_keeps_those_it_took() {
-        let mut inbox = Inbox {
-            paths: Vec::new(),
-            raise: false,
-            closing: false,
+        let mut inbox = Inbox::new();
+        let r = Request {
+            sender: 7,
+            recursive: None,
         };
-        assert!(inbox.accept(vec![PathBuf::from(r"C:\photos\a.jpg")]));
+        assert!(inbox.accept(vec![PathBuf::from(r"C:\photos\a.jpg")], r));
         assert!(!inbox.close(), "a launch is waiting: stay open for it");
         assert_eq!(inbox.paths.len(), 1, "and it is still there to open");
 
@@ -616,19 +813,13 @@ mod tests {
 
         assert!(inbox.close(), "nothing waiting: close");
         assert!(
-            !inbox.accept(vec![PathBuf::from(r"C:\photos\b.jpg")]),
+            !inbox.accept(vec![PathBuf::from(r"C:\photos\b.jpg")], r),
             "refused"
         );
-        assert!(!inbox.accept(Vec::new()), "a bare launch too");
+        assert!(!inbox.accept(Vec::new(), r), "a bare launch too");
         assert!(
             inbox.paths.is_empty() && !inbox.raise,
             "nothing taken that would be lost"
         );
-    }
-
-    #[test]
-    fn take_forwarded_is_empty_by_default() {
-        // Nothing has been pushed in this unit-test process.
-        assert!(take_forwarded().is_empty());
     }
 }
