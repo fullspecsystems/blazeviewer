@@ -21,7 +21,7 @@ missing rather than shipping a binary without them:
 | libheif | **1.23.7** | Windows: the vcpkg port at commit `a0400024` (`scripts/setup-libheif.ps1 -VcpkgRef`), moved to the version + source SHA512 in `scripts/decode-libs-windows.psd1` |
 | libde265 | **1.1.3** | same as libheif |
 | dav1d | **1.5.5** | same as libheif |
-| FFmpeg | **8.1.3** | Windows: the vcpkg port, moved to the version + source SHA512 in `scripts/ffmpeg-windows.psd1` · macOS: pinned tarball + sha256 in `scripts/build-ffmpeg-macos.sh` |
+| FFmpeg | **8.1.4** | Windows: the vcpkg port, moved to the version + source SHA512 in `scripts/ffmpeg-windows.psd1` · macOS and Linux: pinned tarball + sha256 in `scripts/build-ffmpeg-macos.sh` |
 | Sparkle (macOS only) | 2.9.4 | `mac/Package.resolved` (SwiftPM) |
 | libwebp (export) | 1.6.0 | vendored in the `libwebp-sys` 0.14.4 crate (`Cargo.lock`) |
 | libjxl (export) | 0.12.0 | vendored in the `jxl-sys` 0.1.12+libjxl-0.12.0 crate (`Cargo.lock`), with its Highway, Brotli and skcms |

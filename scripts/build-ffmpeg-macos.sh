@@ -38,15 +38,15 @@
 # Usage: scripts/build-ffmpeg-macos.sh [--arch arm64|x86_64] [--clean]
 set -euo pipefail
 
-FF_VERSION="8.1.3"
+FF_VERSION="8.1.4"
 # sha256 of ffmpeg-${FF_VERSION}.tar.xz from https://ffmpeg.org/releases/ — computed from
 # the official HTTPS download and pinned here (a mismatch aborts, catching a tampered/wrong
-# file). 8.1.3's tarball was also checked against its detached PGP signature
-# (ffmpeg-8.1.3.tar.xz.asc): good signature from the FFmpeg release signing key
+# file). 8.1.4's tarball was also checked against its detached PGP signature
+# (ffmpeg-8.1.4.tar.xz.asc): good signature from the FFmpeg release signing key
 # FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8. Repeat that check on every re-pin:
 #   export GNUPGHOME=$(mktemp -d); curl -fsSL https://ffmpeg.org/ffmpeg-devel.asc | gpg --import
 #   gpg --verify ffmpeg-X.tar.xz.asc ffmpeg-X.tar.xz   # "Good signature" + that fingerprint
-FF_SHA256="7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3"
+FF_SHA256="8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac"
 
 ARCH="$(uname -m)"   # arm64 on Apple Silicon; override with --arch
 CLEAN=0

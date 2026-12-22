@@ -38,14 +38,14 @@ task #77 moved it (with libheif/libde265) to DLLs, validated in the shipped 0.2.
 
 Pinned in `scripts/build-ffmpeg-macos.sh`:
 
-- **Version:** FFmpeg **8.1.3** (soname majors libavcodec.62 / libavformat.62 / libavutil.60 /
+- **Version:** FFmpeg **8.1.4** (soname majors libavcodec.62 / libavformat.62 / libavutil.60 /
   libswscale.9 / libswresample.6). `ffmpeg-sys-next` 9.1 binds to whatever FFmpeg pkg-config
   finds, and `build-swift-host.sh --bundle-ffmpeg` points pkg-config at this pin, so the Rust
   side is always bindgen'd against the headers of the dylibs it bundles. The install is stamped
   (`.ffmpeg-version`); a stamp that differs from the pin forces a clean rebuild.
-- **Source integrity:** the upstream `ffmpeg-8.1.3.tar.xz` sha256 is recorded in the script and
-  verified on fetch (`7138d28c…78a3`), and the tarball was checked against FFmpeg's detached PGP
-  signature (good signature, release key `FCF9 86EA … D676 58D8`) when pinned (2026-11-12).
+- **Source integrity:** the upstream `ffmpeg-8.1.4.tar.xz` sha256 is recorded in the script and
+  verified on fetch (`8155bdaf…4bac`), and the tarball was checked against FFmpeg's detached PGP
+  signature (good signature, release key `FCF9 86EA … D676 58D8`) when pinned (2026-12-21).
 - **Configure flags** (rationale):
   - `--enable-shared --disable-static` — shared libs are the LGPL relink mechanism (below).
   - `--disable-programs --disable-doc` — no `ffmpeg`/`ffplay`/`ffprobe` binaries.
@@ -71,15 +71,15 @@ single slice, ADR-021); a universal build is a future `--arch x86_64` + `lipo` s
 Built by vcpkg from the tree pinned in `scripts/setup-libheif.ps1 -VcpkgRef`, with two local
 changes the script applies to that tree's `ports\ffmpeg` on every run:
 
-- **Version (task #141):** FFmpeg **8.1.3**, the same as macOS. The port at the pinned commit is
+- **Version (tasks #141, #229):** FFmpeg **8.1.4**, the same as macOS. The port at the pinned commit is
   8.1.2, and upstream vcpkg went from there straight to 9.0.x, a soname major. So the script
   moves the port's `version` and source `SHA512` to the values in `scripts/ffmpeg-windows.psd1`
   rather than moving the ref. Same sonames (avcodec-62 / avformat-62 / avutil-60 /
   swresample-6) and API, so it is a pure patch bump. The script rebuilds FFmpeg whenever the
   installed `ffversion.h` differs from the pin, and `release-windows.ps1` refuses to package any
   other version.
-- **Source integrity (2026-11-13):** the `n8.1.3` tag is the same object (`23151b11`, commit
-  `1041abdc`) on GitHub and `git.ffmpeg.org`. The release tarball has a good PGP signature from
+- **Source integrity (2026-12-21):** the `n8.1.4` tag is the same object (`c76d21d9`, commit
+  `b591b1fc`) on GitHub and `git.ffmpeg.org`. The release tarball has a good PGP signature from
   the release key `FCF9 86EA … D676 58D8`, and GitHub's tag archive (what vcpkg downloads, pinned
   by SHA512) matches it file for file. The archive adds only `.gitignore` / `.gitattributes`, and
   the tarball adds only `VERSION`.
@@ -181,7 +181,7 @@ resolve it; it flags it.
 3. **Clean-machine validation** — `otool -L` closure (the bundle script's audit, run automatically
    during the build) + a launch on a Mac **without** Homebrew FFmpeg, confirming playback with
    zero external dependency. **Owner-run** (needs a second/clean machine).
-4. **Done for 8.1.3.** The pinned macOS tarball's release signature was checked
+4. **Done for 8.1.4.** The pinned macOS tarball's release signature was checked
    as recorded above. Repeat the signature check when changing the pin.
    The build checks SHA-256 on fetch and targets arm64 (ADR-021).
 5. **Patent-licensing decision** (above) for public/commercial distribution. **Owner decision.**

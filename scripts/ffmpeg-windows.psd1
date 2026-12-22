@@ -8,7 +8,7 @@
 # major (avcodec-62 -> 63) that would also drag libheif / libde265 / dav1d to new versions.
 # macOS pins the same version from the release tarball (scripts/build-ffmpeg-macos.sh).
 #
-# Re-pin checklist (all four were done for 8.1.3 on 2026-11-13):
+# Re-pin checklist (all four were done for 8.1.4 on 2026-12-21):
 #   1. The tag commit is the same on GitHub and FFmpeg's own git:
 #        git ls-remote https://github.com/FFmpeg/FFmpeg   refs/tags/nX.Y.Z
 #        git ls-remote https://git.ffmpeg.org/ffmpeg.git refs/tags/nX.Y.Z
@@ -20,6 +20,6 @@
 #      https://github.com/ffmpeg/ffmpeg/archive/nX.Y.Z.tar.gz.
 #   4. Every patch in the port's ports\ffmpeg\ still applies (setup fails loudly if not).
 @{
-    Version = '8.1.3'
-    Sha512  = '8c667090bcdc70796caaa8cdc2cf82e57d7c7f6feedcb0ec7251cefd6a0c63b7cad203a86c800d3e2f69ca91255167aa4e631701060b96d576d1a9666ca7aafe'
+    Version = '8.1.4'
+    Sha512  = '81e823efa7ea4174daf7e882fa7081ab96b222cbd72190f8c04d183ce4df6d3d4a41ffdb550744be98a64181615cae95312b3bd710565942de20a57e757f8a30'
 }
