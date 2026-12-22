@@ -125,6 +125,8 @@ pub struct DeleteRetry {
     pub path: std::path::PathBuf,
     pub permanent: bool,
     pub tries_left: u32,
+    /// Set when `path` is the movie of this Live Photo, whose still is already deleted.
+    pub movie_of: Option<std::path::PathBuf>,
 }
 
 /// What the shells draw over the letterbox when an **archive door** is presented

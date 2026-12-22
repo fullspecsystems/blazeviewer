@@ -12,6 +12,16 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::live_pair::live_photo_movie;
+
+/// Trash `path`, or remove it for good (`None`: nothing to restore).
+fn remove(path: &Path, permanent: bool) -> Result<Option<crate::delete::RecycleOutcome>, String> {
+    if permanent {
+        crate::delete::delete_permanently(path).map(|()| None)
+    } else {
+        crate::delete::recycle(path).map(Some)
+    }
+}
 
 impl AppCore {
     /// After a move or deletion the old frame stays up through the feedback delay
@@ -53,7 +63,14 @@ impl AppCore {
             self.show_toast("Can't delete this"); // archive entry — no file
             return;
         };
-        let name = crate::engine::file_name_of(self.source.name(item));
+        let mut name = crate::engine::file_name_of(self.source.name(item));
+        if let Some(movie) = live_photo_movie(&path) {
+            // Both files go, so the question names both.
+            name = format!(
+                "{name} + {}",
+                crate::engine::file_name_of(&movie.to_string_lossy())
+            );
+        }
         self.pending_confirm_delete = Some(path);
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name });
@@ -111,13 +128,15 @@ impl AppCore {
                 self.stop_video();
             }
         }
-        let res = if permanent {
-            crate::delete::delete_permanently(path).map(|()| None)
-        } else {
-            crate::delete::recycle(path).map(Some)
-        };
-        match res {
-            Ok(outcome) => self.finish_delete(Some(item), path, permanent, outcome),
+        // Found while both files are still there to compare.
+        let movie = live_photo_movie(path);
+        match remove(path, permanent) {
+            Ok(outcome) => {
+                self.finish_delete(Some(item), path, permanent, outcome);
+                if let Some(movie) = movie {
+                    self.delete_movie_of(path, movie, permanent, DELETE_RETRY_MAX);
+                }
+            }
             Err(e) => {
                 // A video's decoder can still be retiring (~1 s on HEVC) — the handle
                 // clears momentarily, so retry off the event loop instead of failing.
@@ -131,6 +150,7 @@ impl AppCore {
                         path: path.to_path_buf(),
                         permanent,
                         tries_left: DELETE_RETRY_MAX,
+                        movie_of: None,
                     });
                     return;
                 }
@@ -187,6 +207,7 @@ impl AppCore {
                     path: path.to_path_buf(),
                     name,
                     handle,
+                    movie: None,
                 });
                 ToastIcon::Recycle
             }
@@ -196,6 +217,41 @@ impl AppCore {
         };
         self.show_toast_icon("", icon);
         self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
+    }
+
+    /// Delete a Live Photo's movie after its still, and let the still's Undo bring both back. The
+    /// motion may have been playing, and its reader can hold the file for a moment, so a failure
+    /// is tried again.
+    fn delete_movie_of(&mut self, still: &Path, movie: PathBuf, permanent: bool, tries_left: u32) {
+        match remove(&movie, permanent) {
+            Ok(Some(crate::delete::RecycleOutcome::Recycled(handle))) => {
+                let entry = self
+                    .undo_stack
+                    .iter_mut()
+                    .rev()
+                    .find_map(|entry| match entry {
+                        UndoAction::Deletion { path, movie, .. } if path == still => Some(movie),
+                        _ => None,
+                    });
+                if let Some(slot) = entry {
+                    *slot = Some(handle);
+                }
+            }
+            Ok(_) => {}
+            Err(e) if tries_left == 0 => {
+                eprintln!("a Live Photo's movie stayed: {}: {e}", movie.display());
+                self.show_toast("The Live Photo's movie couldn't be deleted");
+            }
+            Err(_) => {
+                self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
+                    at: self.now + DELETE_RETRY_INTERVAL,
+                    path: movie,
+                    permanent,
+                    tries_left,
+                    movie_of: Some(still.to_path_buf()),
+                });
+            }
+        }
     }
 
     /// Drive a scheduled delete retry (a video whose reader was still retiring).
@@ -209,12 +265,10 @@ impl AppCore {
             return;
         }
         let mut retry = self.pending_delete_retry.take().expect("checked above");
-        let res = if retry.permanent {
-            crate::delete::delete_permanently(&retry.path).map(|()| None)
-        } else {
-            crate::delete::recycle(&retry.path).map(Some)
-        };
-        match res {
+        if let Some(still) = retry.movie_of {
+            return self.delete_movie_of(&still, retry.path, retry.permanent, retry.tries_left - 1);
+        }
+        match remove(&retry.path, retry.permanent) {
             Ok(outcome) => {
                 // Looked up now: the deck can have changed while the retry waited.
                 let item = self.index_of_path(&retry.path);
@@ -371,11 +425,39 @@ mod tests {
             path: film.clone(),
             permanent: true,
             tries_left: 1,
+            movie_of: None,
         });
         deck.core.source = Arc::new(FsSource::new(vec![film.clone(), deck.paths[0].clone()]));
         deck.core.poll_delete_retry();
         assert!(!film.exists());
         assert_eq!(deck.core.pending_delete.map(|(_, item)| item), Some(0));
+    }
+
+    /// The movie goes with its Live Photo, and the question names both. A video that only shares
+    /// the name stays.
+    #[test]
+    fn deleting_a_live_photo_takes_its_movie_and_no_other() {
+        use crate::live_pair::tests::{pair, ID};
+        let other = "FFFFFFFF-89AB-CDEF-0123-456789ABCDEF";
+        for (movie_id, goes) in [(ID, true), (other, false)] {
+            let mut deck = FolderDeck::new("live", &["IMG_1.JPG", "IMG_1.MOV", "IMG_1.xmp"]);
+            let [still, movie, edits] = [0, 1, 2].map(|i| deck.paths[i].clone());
+            std::fs::write(&still, pair(ID).0).unwrap();
+            std::fs::write(&movie, pair(movie_id).1).unwrap();
+            deck.core.request_delete_confirm();
+            let asked = deck.core.effects.iter().find_map(|e| match e {
+                contract::CoreEffect::ShowDeleteConfirm { name } => Some(name.clone()),
+                _ => None,
+            });
+            let both = "IMG_1.JPG + IMG_1.MOV";
+            assert_eq!(
+                asked.as_deref(),
+                Some(if goes { both } else { "IMG_1.JPG" })
+            );
+            deck.answer_yes();
+            assert!(!still.exists() && edits.exists());
+            assert_eq!(movie.exists(), !goes);
+        }
     }
 
     /// Undo puts the photo back while its folder is still loading. The next batch must agree.

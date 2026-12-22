@@ -158,7 +158,14 @@ pub fn is_supported_library_file(p: &Path) -> bool {
 /// deck builders + the folder-skip probe consult, so hiding archives is uniform — the
 /// playlist, `⌘←/→` folder navigation, and the tree all agree. `admits_library_file(p,
 /// true)` is exactly [`is_supported_library_file`] (archives always shown).
+///
+/// macOS writes a `._IMG_1.CR3` beside `IMG_1.CR3` on cards and shares that can't hold its extra
+/// data. It has the photo's extension but no photo in it.
 pub fn admits_library_file(p: &Path, show_archives: bool) -> bool {
+    let name = p.file_name().unwrap_or_default().as_encoded_bytes();
+    if name.starts_with(b"._") {
+        return false;
+    }
     match crate::video::classify_library_file(p) {
         None => false,
         Some(crate::video::LibraryItemKind::Archive(_)) => show_archives,
@@ -1223,6 +1230,18 @@ pub(crate) mod archive_video_tests {
     /// Show Archives (task #104): the `show_archives` flag gates only the archive
     /// "doors" — images and videos are admitted either way, junk never is, and with
     /// the flag on `admits_library_file` is exactly `is_supported_library_file`.
+    #[test]
+    fn mac_side_files_are_not_photos() {
+        for name in ["._IMG_1.CR3", "._a.jpg", "._film.mov", "._album.zip"] {
+            assert!(
+                !admits_library_file(&Path::new("/card").join(name), true),
+                "{name}"
+            );
+        }
+        assert!(admits_library_file(Path::new("/card/.hidden.jpg"), true));
+        assert!(admits_library_file(Path::new("/._card/a.jpg"), true));
+    }
+
     #[test]
     fn admits_library_file_gates_only_archive_doors() {
         let jpg = Path::new("/p/a.jpg");

@@ -23,6 +23,8 @@ with any pre-release suffix carried only by the tag.
 - A permanent delete now always applies to the file named in the question, even if the
   folder changes while the question is open. If that file is no longer open, nothing is
   deleted.
+- Deleting a Live Photo also deletes its movie, and Undo brings both back. A video that
+  only has the same name is left alone.
 - Undoing a delete while a folder is still loading keeps the photo on screen and the
   file list in step.
 - Save Rotation changes only the photo's orientation. The date, location and other camera
@@ -51,6 +53,8 @@ with any pre-release suffix carried only by the tag.
 - On Mac, quitting from the Dock or by closing the window waits for exports to finish.
 - Deleting or sorting one photo no longer drops rotations you haven't saved on other photos,
   or your place in videos.
+- On cards and shared drives used with a Mac, the hidden files that start with "._" no
+  longer show up as broken photos.
 - On Linux, HDR photos in HEIC and AVIF format (PQ and HLG) now open. They used to
   show an "unsupported format" error.
 - A folder opened while Blaze Viewer is running (Open Folder, a dropped folder, the folder

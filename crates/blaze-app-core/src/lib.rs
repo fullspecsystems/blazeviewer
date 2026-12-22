@@ -85,6 +85,7 @@ mod jpeg_orientation;
 pub mod keymap;
 pub mod launch;
 pub mod live_model;
+mod live_pair;
 // The off-thread video Details probe (task #98): opening a container is an unbounded
 // wait, so it never happens on the event loop.
 pub mod media_details;

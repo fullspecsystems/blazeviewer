@@ -33,6 +33,8 @@ pub enum UndoAction {
         path: PathBuf,
         name: String,
         handle: crate::delete::RestoreHandle,
+        /// A Live Photo's movie, deleted with it.
+        movie: Option<crate::delete::RestoreHandle>,
     },
     /// Undo a Quick Sort (task #136): put the file back where it came from and re-insert it
     /// into the playlist at `index`.

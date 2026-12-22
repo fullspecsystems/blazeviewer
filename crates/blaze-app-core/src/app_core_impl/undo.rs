@@ -75,8 +75,12 @@ impl AppCore {
                 path,
                 name,
                 handle,
+                movie,
             } => match crate::delete::restore(handle) {
                 Ok(()) => {
+                    if let Some(Err(e)) = movie.map(crate::delete::restore) {
+                        eprintln!("undo delete: a Live Photo's movie stayed in the bin: {e}");
+                    }
                     self.reinsert_after_restore(index, &path);
                     self.show_toast_icon(&format!("Restored {name}"), ToastIcon::Undo);
                 }
