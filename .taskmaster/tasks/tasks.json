@@ -2196,12 +2196,27 @@
         "testStrategy": "Step from the still on a slow clip and check there is some sign of work.",
         "subtasks": [],
         "updatedAt": "2026-12-22T00:40:00.000Z"
+      },
+      {
+        "id": 227,
+        "title": "Security updates that need more than a version bump",
+        "description": "Advisories left after the compatible updates taken before 0.9.0.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          155,
+          165
+        ],
+        "details": "Checked Cargo.lock against OSV on 2026-12-21. (1) ruzstd 0.8.3, RUSTSEC-2026-0344, a tiny zstd input can exhaust memory. Fixed in 0.9.1, an API-breaking update. blaze-source already refuses oversized windows before decoding (zstd_huge_declared_window_is_refused), which covers at least that route. Check whether it covers the whole advisory. (2) quick-xml: #155. (3) zip 0.6.6 comes in through velopack 0.0.70 on Windows and reads only our own update packages. Update velopack. (4) lru 0.16 through rqrr, and several unmaintained crates with no known exploit here. Neither cargo-deny nor cargo-audit is installed. See #165.",
+        "testStrategy": "Repeat the OSV check, then the archive tests on all platforms.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T03:30:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T01:30:00.000Z",
-      "taskCount": 81,
+      "lastModified": "2026-12-22T03:30:00.000Z",
+      "taskCount": 82,
       "completedCount": 3,
       "tags": [
         "master"
