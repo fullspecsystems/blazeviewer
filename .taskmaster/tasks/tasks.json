@@ -2211,12 +2211,48 @@
         "testStrategy": "Repeat the OSV check, then the archive tests on all platforms.",
         "subtasks": [],
         "updatedAt": "2026-12-22T03:30:00.000Z"
+      },
+      {
+        "id": 228,
+        "title": "Windows: update libheif, libde265 and dav1d for security fixes",
+        "description": "0.8.0 and main ship libheif 1.23.0 and libde265 1.1.1. A crafted HEIC can reach critical holes in them.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Found 2026-12-21 when JD asked about updating dependencies before 0.9.0. libheif 1.23.2 and 1.23.3 fix issues rated critical, and the 1.23.2 notes confirm a working code-execution exploit (GHSA-2jg2-4ch7-h545). Target: libheif 1.23.7, libde265 1.1.3, dav1d 1.5.5. Ember has x64 and the pins, Armin has ARM64. Blocks 0.9.0. Not affected: the Mac (Image I/O), and Linux (Ubuntu's libheif 1.21.2-3ubuntu0.8 has the security patches, and the builder image already had the newest one). The Rust advisory check in #227 does not see these libraries, so include them in any future check.",
+        "testStrategy": "Decode suites on x64 and ARM64, then real grid, rotated, HDR and Live Photo HEICs and AVIFs compared with the old build.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:50:00.000Z"
+      },
+      {
+        "id": 229,
+        "title": "Update FFmpeg from 8.1.3 to 8.1.4",
+        "description": "A bug-fix release from 2026-11-30 with many bounds and leak fixes.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Planned for 0.9.1. Every 0.9.0 movie test ran on 8.1.3, and FFmpeg's security page listed no CVE against 8.1.3 on 2026-12-21. Re-pin with the checklist in scripts/ffmpeg-windows.psd1 and the Mac build script. Look at Sparkle 2.11.0 at the same time (we ship 2.9.4).",
+        "testStrategy": "The movie, disc, seek and sync checks on Mac and Windows.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:50:00.000Z"
+      },
+      {
+        "id": 230,
+        "title": "Opening one file scans subfolders only when Blaze was closed",
+        "description": "A cold launch with a single file follows 'Open new folders recursively'. The same file sent to a running Blaze browses only its own folder.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Dowd, 2026-12-21, Windows x64, the same in 0.8.0: 470 items against 87 for one movie folder. The manual describes the second behaviour. A candidate for 0.9.1. Check the Mac and Linux too.",
+        "testStrategy": "Open one file cold and warm with the setting on and off, and compare the item counts.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T00:50:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T03:30:00.000Z",
-      "taskCount": 82,
+      "lastModified": "2026-12-22T00:50:00.000Z",
+      "taskCount": 85,
       "completedCount": 3,
       "tags": [
         "master"
