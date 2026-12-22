@@ -2503,6 +2503,16 @@
         "dependencies": [],
         "details": "Older than 0.9.0. Only noticeable on slow drives. Either keep a place in the undo list when the sort is submitted, or hold Undo until the queue's newest sort settles. See app_core_impl/undo.rs and quick_sort.rs.",
         "subtasks": []
+      },
+      {
+        "id": 254,
+        "title": "Night mode takes effect while the video plays",
+        "description": "JD, 2026-12-22, for the next major release and not 0.9.1: changing Settings > Video > Night mode should be heard at once in the video that's playing or paused, without reopening it. Today the setting is read when a video's sound starts, so pausing, seeking, replaying and switching audio tracks don't pick it up.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "The mix (blaze-decode movie_audio.rs) takes night_mode when it's made. Give it a way to change, and send the change to the running player on each system: SessionAudioPlayer through the FFI decoder on the Mac, wasapi_audio.rs on Windows and video_audio.rs on Linux. Ramp the gain so there's no click or jump, and keep the place and the audio clock. Sound that's already queued plays out first, so check how long the change takes to be heard. MP4 and MOV on the Mac play through AVPlayer, which Night mode doesn't reach. Afterwards remove 'Reopen the video to apply changes' from the setting in both apps, and update the video and settings guides and the Night mode item in owner-manual-checks.md. Follows #211.",
+        "subtasks": []
       }
     ],
     "metadata": {
