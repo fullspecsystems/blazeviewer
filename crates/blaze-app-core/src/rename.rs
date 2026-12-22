@@ -73,24 +73,27 @@ fn exclusive(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// A path Windows takes at any length. The standard library does this for its own calls.
+/// Worked on as UTF-16, as Windows stores names, so a name that isn't valid Unicode survives.
 #[cfg(windows)]
 fn long(path: &Path) -> io::Result<std::ffi::OsString> {
-    let full = std::path::absolute(path)?.into_os_string();
-    let text = full.to_string_lossy();
-    if full.len() < 248 || text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
-        return Ok(full);
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let full: Vec<u16> = std::path::absolute(path)?
+        .as_os_str()
+        .encode_wide()
+        .collect();
+    let starts = |prefix: &str| full.starts_with(&prefix.encode_utf16().collect::<Vec<_>>());
+    if full.len() < 248 || starts(r"\\?\") || starts(r"\\.\") {
+        return Ok(std::ffi::OsString::from_wide(&full));
     }
-    let mut long = std::ffi::OsString::from(if text.starts_with(r"\\") {
-        r"\\?\UNC"
+    // `\\server\share\…` becomes `\\?\UNC\server\share\…`; `D:\…` becomes `\\?\D:\…`.
+    let (prefix, rest) = if starts(r"\\") {
+        (r"\\?\UNC", &full[1..])
     } else {
-        r"\\?\"
-    });
-    if text.starts_with(r"\\") {
-        long.push(&text[1..]);
-    } else {
-        long.push(&full);
-    }
-    Ok(long)
+        (r"\\?\", &full[..])
+    };
+    let mut long: Vec<u16> = prefix.encode_utf16().collect();
+    long.extend_from_slice(rest);
+    Ok(std::ffi::OsString::from_wide(&long))
 }
 
 #[cfg(test)]
@@ -122,5 +125,42 @@ mod tests {
         let gone = rename_no_replace(&dir.join("none"), &dir.join("x")).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::NotFound);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Long paths get the prefix that lifts the length limit: `\\?\` on a drive, `\\?\UNC\` on a
+    /// share. Short ones, and ones that already have it, are left alone. A name Windows allows
+    /// but Unicode doesn't (an unpaired surrogate) must come through intact.
+    #[cfg(windows)]
+    #[test]
+    fn long_paths_get_the_prefix_for_their_kind() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let deep = "f".repeat(260);
+        let share = format!(r"\\server\share\{deep}\a.jpg");
+        assert_eq!(
+            long(Path::new(&share)).unwrap(),
+            OsString::from(format!(r"\\?\UNC\server\share\{deep}\a.jpg"))
+        );
+        let drive = format!(r"D:\{deep}\a.jpg");
+        assert_eq!(
+            long(Path::new(&drive)).unwrap(),
+            OsString::from(format!(r"\\?\D:\{deep}\a.jpg"))
+        );
+        for short in [r"\\server\share\a.jpg", r"D:\photos\a.jpg"] {
+            assert_eq!(long(Path::new(short)).unwrap(), OsString::from(short));
+        }
+        let prefixed = format!(r"\\?\D:\{deep}\a.jpg");
+        assert_eq!(
+            long(Path::new(&prefixed)).unwrap(),
+            OsString::from(&prefixed)
+        );
+
+        for base in [format!(r"\\server\share\{deep}\"), format!(r"D:\{deep}\")] {
+            let mut name: Vec<u16> = OsString::from(&base).encode_wide().collect();
+            name.extend([0xD800, u16::from(b'x')]); // a lone high surrogate, then "x"
+            let path = OsString::from_wide(&name);
+            let out: Vec<u16> = long(Path::new(&path)).unwrap().encode_wide().collect();
+            assert!(out.ends_with(&name[1..]), "the name comes through intact");
+        }
     }
 }
