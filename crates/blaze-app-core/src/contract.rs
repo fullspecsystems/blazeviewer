@@ -128,7 +128,7 @@ pub enum DialogKind {
     GoToPage,
     /// Esc in full screen asks before it quits (task #244).
     QuitPrompt,
-    /// After the first Copy of a photo: include the original file from now on?
+    /// After copying a photo: include the original file?
     /// ([`crate::frame_capture::COPY_PROMPT`])
     CopyPrompt,
 }
@@ -366,6 +366,7 @@ pub enum DialogResult {
     /// The [`DialogKind::CopyPrompt`] answered: whether Copy includes the original file.
     CopyAnswered {
         with_file: bool,
+        remember: bool,
     },
     /// The Custom… size dialog's OK (task #89): the size to export at.
     ExportSizeChosen(crate::export_panel::SizeChoice),

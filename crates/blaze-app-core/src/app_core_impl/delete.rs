@@ -378,10 +378,8 @@ impl AppCore {
                     .filter(|&i| i != removed)
                     .filter_map(|i| self.source.path(i).map(Path::to_path_buf))
                     .collect();
-                let src: Arc<dyn ItemSource> = Arc::new(FsSource::with_features(
-                    remaining,
-                    self.source.disc_titles().to_vec(),
-                ));
+                let src: Arc<dyn ItemSource> =
+                    Arc::new(FsSource::with_discs_of(self.source.as_ref(), remaining));
                 let root = self.root.clone();
                 let scan_root = self.scan_root.clone();
                 let recursive = self.recursive;

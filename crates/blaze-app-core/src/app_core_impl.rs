@@ -1002,7 +1002,7 @@ impl AppCore {
                 self.effects.push(E::CloseDialog);
                 self.pending_confirm_delete = None; // Esc / close = cancel the confirm
                 if kind == Some(DialogKind::CopyPrompt) {
-                    self.answer_copy_prompt(false); // the private way, and don't ask again
+                    self.answer_copy_prompt(false, false); // the clipboard stays as it is
                 }
                 // Esc / close = abandon the password prompt
                 if let Some(path) = self.password_archive.take() {
@@ -1066,9 +1066,12 @@ impl AppCore {
                 self.answer_delete_confirm(confirmed);
             }
             R::QuitAnswered { quit, remember } => self.answer_quit_prompt(quit, remember),
-            R::CopyAnswered { with_file } => {
+            R::CopyAnswered {
+                with_file,
+                remember,
+            } => {
                 self.effects.push(E::CloseDialog);
-                self.answer_copy_prompt(with_file);
+                self.answer_copy_prompt(with_file, remember);
             }
             R::PageChosen { deck, page } => {
                 self.effects.push(E::CloseDialog);
@@ -1097,10 +1100,7 @@ impl AppCore {
             .filter_map(|i| r.source.path(i).map(Path::to_path_buf))
             .filter(|p| !self.deleted.contains(p))
             .collect();
-        let source = Arc::new(FsSource::with_features(
-            paths,
-            r.source.disc_titles().to_vec(),
-        ));
+        let source = Arc::new(FsSource::with_discs_of(r.source.as_ref(), paths));
         let start = r.start.min(source.len().saturating_sub(1));
         crate::scan::Resolved {
             source,

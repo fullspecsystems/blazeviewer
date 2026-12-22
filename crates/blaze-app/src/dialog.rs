@@ -45,7 +45,7 @@ pub enum DialogKind {
     Message,
     /// Esc in full screen: quit, or leave full screen, with "Remember my choice".
     QuitPrompt,
-    /// After the first Copy of a photo: include the original file from now on?
+    /// After copying a photo: include the original file?
     CopyPrompt,
     /// An archive password prompt: a lock icon + the prompt, a masked text field,
     /// an optional inline error (after a wrong attempt), and an Unlock/Cancel bar.
@@ -1145,7 +1145,7 @@ impl DialogWindow {
                 confirm_click = quit_dialog(ctx, &msg, remember);
             }
             DialogKind::CopyPrompt => {
-                confirm_click = copy_dialog(ctx);
+                confirm_click = copy_dialog(ctx, remember);
             }
             DialogKind::Password => {
                 confirm_click = password_dialog(
@@ -1673,22 +1673,22 @@ fn quit_dialog(ctx: &egui::Context, message: &str, remember: &mut bool) -> Optio
     result
 }
 
-/// After the first Copy of a photo (task #107): `Some(true)` to include the original file from
-/// now on, or `Some(false)`, the default, for only the picture. Esc is the default too.
-fn copy_dialog(ctx: &egui::Context) -> Option<bool> {
+/// After copying a photo (task #107): `Some(true)` to include the original file, or
+/// `Some(false)`, the default, for only the picture. Esc leaves the copy as it is.
+fn copy_dialog(ctx: &egui::Context, remember: &mut bool) -> Option<bool> {
     let mut result = None;
     let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
-    // Right-to-left: [Picture Only] [Include Original File].
+    // Right-to-left: [Image Only] [Complete Original File].
     button_bar(ctx, "copy_bar", |ui| {
-        if pbui::secondary_button(ui, "Include Original File").clicked() {
+        if pbui::secondary_button(ui, "Complete Original File").clicked() {
             result = Some(true);
         }
-        let picture = pbui::primary_button(ui, &p, "Picture Only");
-        if picture.clicked() {
+        let image = pbui::primary_button(ui, &p, "Image Only");
+        if image.clicked() {
             result = Some(false);
         }
         if ui.memory(|m| m.focused().is_none()) {
-            picture.request_focus();
+            image.request_focus();
         }
     });
     egui::CentralPanel::default()
@@ -1700,6 +1700,8 @@ fn copy_dialog(ctx: &egui::Context) -> Option<bool> {
                 ui.label(egui::RichText::new(title).size(16.0));
                 ui.add_space(6.0);
                 ui.add(egui::Label::new(text).wrap());
+                ui.add_space(pbui::GAP);
+                ui.checkbox(remember, "Remember my choice");
             });
         });
     result
@@ -2889,8 +2891,8 @@ fn general_tab(
                     use settings::CopyPhoto as Copy;
                     let label = |copy: Copy| match copy {
                         Copy::Ask => "Ask first",
-                        Copy::Picture => "Picture only",
-                        Copy::WithFile => "Picture and original file",
+                        Copy::Picture => "Image only",
+                        Copy::WithFile => "Complete original file",
                     };
                     egui::ComboBox::from_id_salt("copy_photo")
                         .width(190.0)

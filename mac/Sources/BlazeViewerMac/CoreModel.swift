@@ -1849,18 +1849,25 @@ final class CoreModel {
         }
     }
 
-    /// After the first Copy of a photo (task #107). The first line is the question. Return and
-    /// Esc both keep the copy to the picture.
+    /// After copying a photo (task #107). The first line is the question. Return and Esc both
+    /// keep the copy to the picture.
     private func presentCopyPrompt(_ message: String) {
         let parts = message.split(separator: "\n", maxSplits: 1).map(String.init)
         let alert = NSAlert()
         alert.messageText = parts.first ?? ""
         alert.informativeText = parts.count > 1 ? parts[1] : ""
-        alert.addButton(withTitle: "Picture Only")
-        alert.addButton(withTitle: "Include Original File")
+        alert.addButton(withTitle: "Image Only")
+        alert.addButton(withTitle: "Complete Original File")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Remember my choice"
         presentQuestion(alert) { [weak self] response in
             guard let self else { return }
-            self.core.dialog_copy_answered(response == .alertSecondButtonReturn)
+            if response == .cancel {
+                self.core.dialog_dismissed()
+            } else {
+                self.core.dialog_copy_answered(
+                    response == .alertSecondButtonReturn, alert.suppressionButton?.state == .on)
+            }
             self.kick()
             self.drainEffects()
         }

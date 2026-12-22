@@ -47,6 +47,13 @@ select its Blu-ray item. Opening a specific JPEG or `.m2ts`, or browsing
 replace a user's new selection. Do not recursively search a movie library
 for discs as a side effect of ordinary browsing.
 
+**2026-12-22, JD:** a folder that holds only discs looked empty. It now opens as
+a shelf (`scan.rs`: `disc_inside`, `for_the_shelf`): one item for each film, or
+one for each episode. A shelf has no title menu and no autoplay into the next
+item. The search stops at the first file outside a disc, so a folder of photos
+costs nothing extra. Discs go before files in the deck, so nothing but discs is
+published until no more can turn up.
+
 ## #197 · Chapters for ordinary videos
 
 **2026-12-19 implementation update.** Mac and Windows offer a chapter

@@ -962,8 +962,11 @@ enum DialogOutcome {
         quit: bool,
         remember: bool,
     },
-    /// The first Copy of a photo: whether to include the original file.
-    CopyAnswered(bool),
+    /// A copied photo: whether to include the original file, and whether to remember it.
+    CopyAnswered {
+        with_file: bool,
+        remember: bool,
+    },
     /// A Message (or any other) dialog's OK / close.
     Closed,
 }
@@ -3646,7 +3649,10 @@ impl App {
                     quit: confirmed,
                     remember: self.dialog.as_ref().is_some_and(|d| d.remember),
                 },
-                Some(dialog::DialogKind::CopyPrompt) => DialogOutcome::CopyAnswered(confirmed),
+                Some(dialog::DialogKind::CopyPrompt) => DialogOutcome::CopyAnswered {
+                    with_file: confirmed,
+                    remember: self.dialog.as_ref().is_some_and(|d| d.remember),
+                },
                 _ => DialogOutcome::Closed,
             };
             self.route_dialog_outcome(outcome);
@@ -3677,9 +3683,13 @@ impl App {
             DialogOutcome::QuitAnswered { quit, remember } => {
                 contract::DialogResult::QuitAnswered { quit, remember }
             }
-            DialogOutcome::CopyAnswered(with_file) => {
-                contract::DialogResult::CopyAnswered { with_file }
-            }
+            DialogOutcome::CopyAnswered {
+                with_file,
+                remember,
+            } => contract::DialogResult::CopyAnswered {
+                with_file,
+                remember,
+            },
             DialogOutcome::PageChosen(deck, page) => {
                 contract::DialogResult::PageChosen { deck, page }
             }
@@ -4939,9 +4949,13 @@ impl ApplicationHandler for App {
                             });
                             self.drain_effects(event_loop);
                         }
-                        // And Picture Only here.
+                        // And Image Only here.
                         if kind == Some(dialog::DialogKind::CopyPrompt) && enter && !repeat {
-                            self.route_dialog_outcome(DialogOutcome::CopyAnswered(false));
+                            let remember = self.dialog.as_ref().is_some_and(|d| d.remember);
+                            self.route_dialog_outcome(DialogOutcome::CopyAnswered {
+                                with_file: false,
+                                remember,
+                            });
                             self.drain_effects(event_loop);
                         }
                         // Anything else: swallow. A modal dialog never drives the viewer.

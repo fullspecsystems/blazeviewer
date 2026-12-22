@@ -7,6 +7,7 @@
 //! (seconds, worst case), and Copy used to run even a video's poster walk synchronously.
 
 use super::*;
+use crate::frame_capture::CopyJob;
 use crate::frame_capture::{FrameKey, FrameSource};
 
 /// Where the item is on screen right now — cheap (no pixel clones); the one decision both
@@ -164,9 +165,18 @@ impl AppCore {
             self.show_toast("Copying video frames isn't supported in this build");
             return;
         }
-        let source = Arc::clone(&self.source);
-        let rot = self.capture_rotation(item, &frame);
+        let job = CopyJob {
+            source: Arc::clone(&self.source),
+            item,
+            rot: self.capture_rotation(item, &frame),
+            with_file: false,
+        };
+        self.start_copy(job, frame);
+    }
+
+    fn start_copy(&mut self, job: CopyJob, frame: FrameSource) {
         let still = frame.is_still();
+        let (source, item, rot) = (Arc::clone(&job.source), job.item, job.rot);
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("blaze-frame-copy".into())
@@ -180,7 +190,7 @@ impl AppCore {
             return;
         }
         // A second Copy replaces the first (its receiver drops; that worker's send fails).
-        self.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx });
+        self.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx, job });
         if !still {
             self.show_toast("Copying frame…");
         }
@@ -189,28 +199,39 @@ impl AppCore {
     /// Land a finished frame copy (called each tick).
     pub fn poll_frame_copy(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let result = match self.frame_capture.copy.as_ref().map(|c| c.rx.try_recv()) {
-            None | Some(Err(TryRecvError::Empty)) => return,
-            Some(Ok(r)) => r,
-            Some(Err(TryRecvError::Disconnected)) => Err("the capture worker stopped".into()),
+        let Some(copy) = self.frame_capture.copy.take() else {
+            return;
         };
-        self.frame_capture.copy = None;
+        let result = match copy.rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                self.frame_capture.copy = Some(copy);
+                return;
+            }
+            Ok(r) => r,
+            Err(TryRecvError::Disconnected) => Err("the capture worker stopped".into()),
+        };
         match result {
             Ok(payload) => {
-                self.write_photo(payload, crate::frame_capture::CAN_COPY_FILE);
+                self.write_photo(payload, copy.job, crate::frame_capture::CAN_COPY_FILE);
             }
             Err(_) => self.show_toast("Copy failed"),
         }
     }
 
     /// Put a copied photo on the clipboard. The original file goes along only if the person
-    /// chose that, because it carries the photo's location and camera details. The first time,
-    /// the picture is copied and then the question comes up.
-    fn write_photo(&mut self, mut payload: contract::ClipboardPayload, can_copy_file: bool) {
+    /// chose that, because it carries the photo's location and camera details. Until they have
+    /// a remembered answer, the picture is copied and then the question comes up.
+    fn write_photo(
+        &mut self,
+        mut payload: contract::ClipboardPayload,
+        job: CopyJob,
+        can_copy_file: bool,
+    ) {
         use crate::settings::CopyPhoto;
         let mut ask = false;
         if let contract::ClipboardPayload::Image { file, .. } = &mut payload {
-            if !can_copy_file || self.settings.copy_photo != CopyPhoto::WithFile {
+            let include = job.with_file || self.settings.copy_photo == CopyPhoto::WithFile;
+            if !(can_copy_file && include) {
                 let had_file = file.take().is_some();
                 ask = had_file && can_copy_file && self.settings.copy_photo == CopyPhoto::Ask;
             }
@@ -218,26 +239,29 @@ impl AppCore {
         self.effects
             .push(contract::CoreEffect::WriteClipboard(payload));
         if ask {
+            self.frame_capture.asked = Some(job);
             self.effects.push(contract::CoreEffect::ShowDialog(
                 contract::DialogKind::CopyPrompt,
             ));
         }
     }
 
-    /// The answer to that question, which holds from now on. With the file, copy again: what's
-    /// on the clipboard now doesn't have it.
-    pub(super) fn answer_copy_prompt(&mut self, with_file: bool) {
+    /// The answer to that question. `remember` makes it the setting. With the file, copy the
+    /// same photo again: what's on the clipboard now doesn't have it.
+    pub(super) fn answer_copy_prompt(&mut self, with_file: bool, remember: bool) {
         use crate::settings::CopyPhoto;
-        self.settings.copy_photo = if with_file {
-            CopyPhoto::WithFile
-        } else {
-            CopyPhoto::Picture
-        };
-        if self.persist_prefs {
-            self.settings.save();
+        if remember {
+            self.settings.copy_photo = if with_file {
+                CopyPhoto::WithFile
+            } else {
+                CopyPhoto::Picture
+            };
+            if self.persist_prefs {
+                self.settings.save();
+            }
         }
-        if with_file {
-            self.copy_image();
+        if let Some(job) = self.frame_capture.asked.take().filter(|_| with_file) {
+            self.start_copy(CopyJob { with_file, ..job }, FrameSource::Still);
         }
     }
 }
@@ -280,73 +304,122 @@ mod tests {
         }
     }
 
-    /// The original file leaves only for someone who chose it, and the question comes up once.
+    /// What the next Copy puts on the clipboard: the original file, or None, and whether the
+    /// question comes up after it.
+    fn copied(core: &mut AppCore) -> (Option<PathBuf>, bool) {
+        pump(core, |c| {
+            c.effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::WriteClipboard(_)))
+        });
+        let (mut copied, mut asked) = (None, false);
+        for effect in core.effects.drain(..) {
+            match effect {
+                contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
+                    file,
+                    ..
+                }) => {
+                    assert!(!asked, "the picture first");
+                    copied = file;
+                }
+                contract::CoreEffect::ShowDialog(contract::DialogKind::CopyPrompt) => asked = true,
+                _ => {}
+            }
+        }
+        (copied, asked)
+    }
+
+    /// The original file leaves only for someone who chose it.
     #[test]
     fn a_copied_photo_leaves_the_file_out_until_asked_for() {
         use crate::settings::CopyPhoto::{Ask, Picture, WithFile};
-        let photo = || contract::ClipboardPayload::Image {
+        assert_eq!(crate::settings::Settings::default().copy_photo, Ask);
+        let photo = |file: Option<&str>| contract::ClipboardPayload::Image {
             rgba: vec![0; 4],
             w: 1,
             h: 1,
-            file: Some("/p/IMG_1.jpg".into()),
+            file: file.map(PathBuf::from),
             icc: None,
         };
-        let copied = |core: &mut AppCore, payload, can: bool| {
-            core.effects.clear();
-            core.write_photo(payload, can);
-            let mut with_file = false;
-            let mut asked = false;
-            for effect in core.effects.drain(..) {
-                match effect {
-                    contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
-                        file,
-                        ..
-                    }) => {
-                        assert!(!asked, "the picture first");
-                        with_file = file.is_some();
-                    }
-                    contract::CoreEffect::ShowDialog(contract::DialogKind::CopyPrompt) => {
-                        asked = true;
-                    }
-                    _ => {}
-                }
-            }
-            (with_file, asked)
-        };
-        assert_eq!(crate::settings::Settings::default().copy_photo, Ask);
-        for (setting, can, expected) in [
-            (Ask, true, (false, true)),
-            (Picture, true, (false, false)),
-            (WithFile, true, (true, false)),
-            (Ask, false, (false, false)),
-            (WithFile, false, (false, false)),
+        // The setting, whether this system can copy a file, and whether this copy was asked to.
+        for (setting, can, wanted, expected) in [
+            (Ask, true, false, (false, true)),
+            (Ask, true, true, (true, false)),
+            (Picture, true, false, (false, false)),
+            (WithFile, true, false, (true, false)),
+            (Ask, false, false, (false, false)),
+            (WithFile, false, true, (false, false)),
         ] {
             let mut core = test_core();
             core.settings.copy_photo = setting;
-            assert_eq!(copied(&mut core, photo(), can), expected, "{setting:?}");
+            let mut job = job(&core);
+            job.with_file = wanted;
+            core.write_photo(photo(Some("/p/IMG_1.jpg")), job, can);
+            let (file, asked) = copied(&mut core);
+            assert_eq!(
+                (file.is_some(), asked),
+                expected,
+                "{setting:?} {can} {wanted}"
+            );
         }
         // A frame of a film or a page has no file to include, so there's nothing to ask.
-        let mut frame = photo();
-        if let contract::ClipboardPayload::Image { file, .. } = &mut frame {
-            *file = None;
-        }
-        assert_eq!(copied(&mut test_core(), frame, true), (false, false));
+        let mut core = test_core();
+        let job = job(&core);
+        core.write_photo(photo(None), job, true);
+        assert_eq!(copied(&mut core), (None, false));
+    }
 
-        // Each answer holds. Closing the question is the private one.
-        type Answer = contract::DialogResult;
-        for (answer, setting) in [
-            (Answer::CopyAnswered { with_file: false }, Picture),
-            (Answer::CopyAnswered { with_file: true }, WithFile),
-            (
-                Answer::Dismissed(Some(contract::DialogKind::CopyPrompt)),
-                Picture,
-            ),
-            (Answer::Dismissed(Some(contract::DialogKind::About)), Ask),
+    fn job(core: &AppCore) -> CopyJob {
+        CopyJob {
+            source: Arc::clone(&core.source),
+            item: 0,
+            rot: Rotation::default(),
+            with_file: false,
+        }
+    }
+
+    /// An answer holds from now on only with the box ticked. Asking for the file copies the
+    /// photo in question again, even if another is on screen by then.
+    #[test]
+    fn the_copy_answer_is_for_that_photo_and_remembered_on_request() {
+        use crate::settings::CopyPhoto::{Ask, Picture, WithFile};
+        use contract::DialogResult as Answer;
+        let folder = tempfile::tempdir().unwrap();
+        let photos = ["1.jpg", "2.jpg"].map(|n| folder.path().join(n));
+        for photo in &photos {
+            let jpeg = blaze_encode::encode_jpeg_rgba8(&[90; 8 * 8 * 4], 8, 8, 90).unwrap();
+            std::fs::write(photo, jpeg).unwrap();
+        }
+        let answer = |with_file, remember| Answer::CopyAnswered {
+            with_file,
+            remember,
+        };
+        let closed = |kind| Answer::Dismissed(Some(kind));
+        for (result, setting, file) in [
+            (answer(false, true), Picture, false),
+            (answer(false, false), Ask, false),
+            (answer(true, true), WithFile, true),
+            (answer(true, false), Ask, true),
+            (closed(contract::DialogKind::CopyPrompt), Ask, false),
         ] {
             let mut core = test_core();
             core.persist_prefs = false;
-            core.handle(contract::CoreEvent::DialogResolved(answer));
+            core.source = Arc::new(blaze_source::FsSource::new(photos.to_vec()));
+            core.displayed_item = Some(0);
+            core.copy_image();
+            let asks = crate::frame_capture::CAN_COPY_FILE;
+            assert_eq!(copied(&mut core), (None, asks));
+            if !asks {
+                return;
+            }
+            core.displayed_item = Some(1); // a slideshow moved on
+            core.handle(contract::CoreEvent::DialogResolved(result));
             assert_eq!(core.settings.copy_photo, setting);
+            assert!(core.frame_capture.asked.is_none());
+            assert_eq!(core.frame_capture.copy.is_some(), file);
+            if file {
+                assert_eq!(copied(&mut core), (Some(photos[0].clone()), false));
+            }
         }
     }
 
@@ -356,7 +429,8 @@ mod tests {
         core.source = Arc::new(FsSource::new(vec![PathBuf::from("newer.jpg")]));
         core.displayed_item = Some(0);
         let (tx, rx) = std::sync::mpsc::channel();
-        core.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx });
+        let job = job(&core);
+        core.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx, job });
         core.dispatch_action(Action::CopyPath);
         let _ = tx.send(Ok(contract::ClipboardPayload::Image {
             rgba: vec![0; 4],

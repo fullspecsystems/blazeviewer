@@ -138,6 +138,17 @@ impl FrameSource {
 /// Never look up the original index in a potentially different playlist on delivery.
 pub struct CopyCapture {
     pub rx: std::sync::mpsc::Receiver<Result<crate::contract::ClipboardPayload, String>>,
+    pub job: CopyJob,
+}
+
+/// What was copied, kept so that the answer to [`COPY_PROMPT`] copies that same photo again.
+#[derive(Clone)]
+pub struct CopyJob {
+    pub source: std::sync::Arc<dyn ItemSource>,
+    pub item: usize,
+    pub rot: blaze_render::Rotation,
+    /// Include the original file whatever the setting says: the person just asked for it.
+    pub with_file: bool,
 }
 
 /// Preserve an RGB profile only on pasteboards with a way to carry it. Use
@@ -214,13 +225,15 @@ pub(crate) fn copy_pixels(
 /// Whether Copy can offer the original file beside the picture. Linux copies only the picture.
 pub const CAN_COPY_FILE: bool = cfg!(any(windows, target_os = "macos"));
 
-/// The question after the first Copy of a photo, and what it means. The answers are "Picture
-/// Only", the default, and "Include Original File".
+/// The question after copying a photo, and what it means. The answers are "Image Only", the
+/// default, and "Complete Original File".
 pub const COPY_PROMPT: [&str; 2] = [
-    "Include the original file when you copy a photo?",
-    "The picture is on your clipboard, without its location, camera details or other metadata. \
-     The original file has all of that, and some apps paste the file instead of the picture.\n\n\
-     You can change this in Settings \u{2192} General.",
+    "Include all info from the original photo?",
+    "Picture copied without location and some other details.
+
+\
+     If you want the complete, original file to be copied, you can change this in \
+     Settings \u{2192} General.",
 ];
 
 /// `AppCore::frame_capture` — the one field this subsystem adds.
@@ -228,6 +241,8 @@ pub const COPY_PROMPT: [&str; 2] = [
 pub struct FrameCaptureState {
     /// Copy Image of a video/animation frame, capturing off the event loop.
     pub copy: Option<CopyCapture>,
+    /// The copied photo that [`COPY_PROMPT`] is asking about.
+    pub asked: Option<CopyJob>,
     /// Which frame each cached description (`AppCore::descriptions`) was made from. A
     /// description cached without an entry here is the still's.
     pub described: std::collections::HashMap<usize, FrameKey>,

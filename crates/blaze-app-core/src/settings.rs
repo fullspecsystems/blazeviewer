@@ -138,7 +138,7 @@ pub enum EscFullscreen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CopyPhoto {
-    /// The picture only, and the first time, ask.
+    /// The picture only, and then ask.
     #[default]
     Ask,
     Picture,

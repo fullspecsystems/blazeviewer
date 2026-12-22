@@ -71,20 +71,21 @@ pub fn build_resolved(
     scan_root: Option<PathBuf>,
     recursive: bool,
 ) -> Resolved {
-    build_folder(paths, cursor, root, scan_root, recursive, Vec::new())
+    let source = Arc::new(FsSource::new(paths.clone()));
+    build_folder(&paths, source, cursor, root, scan_root, recursive)
 }
 
 fn build_folder(
-    paths: Vec<PathBuf>,
+    paths: &[PathBuf],
+    source: Arc<dyn ItemSource>,
     cursor: &open::Cursor,
     root: PathBuf,
     scan_root: Option<PathBuf>,
     recursive: bool,
-    features: Vec<Arc<blaze_source::bluray::MainFeature>>,
 ) -> Resolved {
-    let start = open::resolve_cursor(&paths, cursor);
+    let start = open::resolve_cursor(paths, cursor);
     Resolved {
-        source: Arc::new(FsSource::with_features(paths, features)),
+        source,
         root,
         scan_root,
         recursive,
@@ -126,7 +127,9 @@ pub enum ScanUpdate {
 /// How often the streaming scan worker publishes a growing playlist snapshot. Time-bounded
 /// (not per-count) so the number of snapshots — and thus the per-snapshot O(N) `FsSource`
 /// rebuild — stays small (≈ scan_duration / this) regardless of folder size.
-const SCAN_BATCH_INTERVAL: Duration = Duration::from_millis(150);
+///
+/// Tests publish at every chance, so that they see every state a slow disk could show.
+const SCAN_BATCH_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 150 });
 
 /// Whether a path's extension is a supported image format (the decoder's single
 /// source of truth — see `blaze_decode::is_supported_extension`).
@@ -323,6 +326,79 @@ fn disc_dir(e: &walkdir::DirEntry) -> bool {
         && (e.file_name() == "BDMV" || e.file_name().eq_ignore_ascii_case("VIDEO_TS"))
 }
 
+/// A disc's own folder inside `dir`, if `dir` holds a disc.
+fn disc_inside(dir: &Path) -> Option<PathBuf> {
+    ["VIDEO_TS", "BDMV", "video_ts"]
+        .map(|name| dir.join(name))
+        .into_iter()
+        .find(|disc| disc.is_dir())
+}
+
+type Titles = Vec<Arc<blaze_source::bluray::MainFeature>>;
+
+/// What a `VIDEO_TS` or `BDMV` folder turned out to be.
+enum Disc {
+    /// Its titles, and what to say about them, if anything.
+    Titles(Titles, Option<ScanUpdate>),
+    /// A disc Blaze can't play as it is, and why.
+    Unusable(ScanUpdate),
+    NotOne,
+}
+
+fn read_disc(dir: &Path, cancelled: impl Fn() -> bool) -> Disc {
+    let warning = ScanUpdate::DiscWarning;
+    if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("VIDEO_TS"))
+    {
+        use blaze_source::dvd::{scan, Unavailable};
+        if !cfg!(any(feature = "ffvideo", all(windows, feature = "ffprobe"))) {
+            return Disc::Unusable(warning("This build lacks DVD playback support."));
+        }
+        return match scan(dir, cancelled) {
+            Ok(disc) => Disc::Titles(
+                disc.titles
+                    .into_iter()
+                    .map(blaze_source::bluray::MainFeature::from_dvd)
+                    .map(Arc::new)
+                    .collect(),
+                disc.incomplete
+                    .then(|| warning("Incomplete DVD. Showing only complete titles.")),
+            ),
+            Err(Unavailable::NotRecognized) => Disc::NotOne,
+            Err(Unavailable::Incomplete) => {
+                Disc::Unusable(warning("Blaze couldn’t find a complete title on this DVD."))
+            }
+            Err(Unavailable::Unsupported) => {
+                Disc::Unusable(warning("This DVD has no supported titles."))
+            }
+        };
+    }
+    use blaze_source::bluray::{disc_titles, Unavailable};
+    let reason = match disc_titles(dir, cancelled) {
+        Ok(titles) => return Disc::Titles(titles.into_iter().map(Arc::new).collect(), None),
+        Err(Unavailable::NotRecognized) => return Disc::NotOne,
+        Err(Unavailable::Ambiguous) => "No clear main feature on this Blu-ray.",
+        Err(Unavailable::Unsupported) => "Blaze can't play this Blu-ray as one movie.",
+    };
+    Disc::Unusable(ScanUpdate::DiscFallback {
+        reason,
+        clips: dir.join("STREAM"),
+    })
+}
+
+/// What stands for a disc in a folder of discs: its film, or its episodes. A disc with neither,
+/// such as one of music videos, gives everything on it.
+fn for_the_shelf(mut titles: Titles) -> Titles {
+    let episodes = blaze_source::bluray::episode_count(&titles);
+    if titles.first().is_some_and(|t| t.is_main()) {
+        titles.truncate(1);
+    } else if episodes > 0 {
+        titles.truncate(episodes);
+    }
+    titles
+}
+
 fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> walkdir::WalkDir {
     walkdir::WalkDir::new(root)
         .max_depth(if recursive { usize::MAX } else { 1 })
@@ -374,6 +450,11 @@ pub fn dir_has_image(
         let Ok(entry) = entry else {
             continue; // permission-denied / vanished mid-walk — skip, don't abort
         };
+        // A disc, or a folder of them, opens as films. Files come first, so a folder of photos
+        // is never searched for one.
+        if entry.file_type().is_dir() && disc_inside(entry.path()).is_some() {
+            return Probe::Found;
+        }
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
         // on a deck that would show nothing.
@@ -612,17 +693,33 @@ pub fn stream_scan(
     // run resolves, so a companion .mov is never in a batch and later gone (task #79).
     // The explicitly-opened target is exempt — it must appear even if it's a companion.
     let mut filter = CompanionFilter::new(target.clone());
-    // Only enter a disc by opening it. Never probe a library recursively or
-    // steal the selection from an explicit file or multi-root open.
+    // Never steal the selection from an explicit file or multi-root open.
     let discover = roots.len() == 1 && target.is_none();
-    let mut features: Vec<Arc<blaze_source::bluray::MainFeature>> = Vec::new();
+    let mut features: Titles = Vec::new();
+    // A folder of discs is a shelf: each disc in it is an item. A folder that starts with files
+    // of its own is an ordinary one, and its folders aren't searched for discs (#202).
+    let mut shelf = false;
+    let mut has_files = false;
+    // A disc on it that can't be played as a film. Its clips are still files to browse.
+    let mut unusable: Option<(PathBuf, ScanUpdate)> = None;
+    let snapshot = |paths: &[PathBuf], features: &Titles, shelf: bool| {
+        let (files, discs) = (paths.to_vec(), features.clone());
+        let source = if shelf {
+            FsSource::with_disc_library(files, discs)
+        } else {
+            FsSource::with_features(files, discs)
+        };
+        let (root, scan_root) = (root.clone(), scan_root.clone());
+        let resolved = build_folder(paths, Arc::new(source), &cursor, root, scan_root, recursive);
+        ScanUpdate::Batch(resolved)
+    };
     let mut completion = ScanUpdate::Done;
     let mut roots = roots.into_iter();
     let mut disc_assets = None;
     // A recognized disc is one browsable unit even in flat mode. Walk its
     // assets last so any files alongside BDMV keep their normal positions.
     'outer: while let Some(r) = roots.next().or_else(|| disc_assets.take()) {
-        let assets = !features.is_empty();
+        let assets = !features.is_empty(); // only a single disc gets a second round
         let inside = discover
             && !assets
             && r.file_name().is_some_and(|n| {
@@ -634,6 +731,10 @@ pub fn stream_scan(
             if progress.is_cancelled() {
                 break 'outer;
             }
+            // Discs come before files in the deck, and a published item never moves. So while
+            // another disc may turn up, only discs are published.
+            let more_discs =
+                discover && !inside && !assets && (shelf || (features.is_empty() && !has_files));
             let Ok(entry) = entry else {
                 continue; // skip unreadable entries (permissions, races) — don't abort
             };
@@ -644,6 +745,7 @@ pub fn stream_scan(
                 // PC site's buttons and manuals out of the DVD deck. An
                 // explicit open of DVD-ROM is still an ordinary folder.
                 if entry.depth() == 1
+                    && !shelf
                     && features.first().is_some_and(|f| f.dvd.is_some())
                     && entry.file_name().eq_ignore_ascii_case("DVD-ROM")
                 {
@@ -662,57 +764,12 @@ pub fn stream_scan(
                     discover && disc_dir(&entry)
                 };
                 if candidate && features.is_empty() {
-                    if entry.file_name().eq_ignore_ascii_case("VIDEO_TS") {
-                        use blaze_source::dvd::{scan, Unavailable};
-                        if !cfg!(any(feature = "ffvideo", all(windows, feature = "ffprobe"))) {
-                            completion =
-                                ScanUpdate::DiscWarning("This build lacks DVD playback support.");
-                            continue;
-                        }
-                        match scan(entry.path(), || progress.is_cancelled()) {
-                            Ok(disc) => {
-                                if disc.incomplete {
-                                    completion = ScanUpdate::DiscWarning(
-                                        "Incomplete DVD. Showing only complete titles.",
-                                    );
-                                }
-                                features = disc
-                                    .titles
-                                    .into_iter()
-                                    .map(blaze_source::bluray::MainFeature::from_dvd)
-                                    .map(Arc::new)
-                                    .collect();
-                            }
-                            Err(Unavailable::NotRecognized) => continue,
-                            Err(Unavailable::Incomplete) => {
-                                completion = ScanUpdate::DiscWarning(
-                                    "Blaze couldn’t find a complete title on this DVD.",
-                                );
-                            }
-                            Err(Unavailable::Unsupported) => {
-                                completion =
-                                    ScanUpdate::DiscWarning("This DVD has no supported titles.");
-                            }
-                        }
-                    } else {
-                        use blaze_source::bluray::{disc_titles, Unavailable};
-                        match disc_titles(entry.path(), || progress.is_cancelled()) {
-                            Ok(titles) => features = titles.into_iter().map(Arc::new).collect(),
-                            Err(why) => {
-                                let reason = match why {
-                                    Unavailable::Ambiguous => {
-                                        "No clear main feature on this Blu-ray."
-                                    }
-                                    Unavailable::Unsupported => {
-                                        "Blaze can't play this Blu-ray as one movie."
-                                    }
-                                    Unavailable::NotRecognized => continue,
-                                };
-                                completion = ScanUpdate::DiscFallback {
-                                    reason,
-                                    clips: entry.path().join("STREAM"),
-                                };
-                            }
+                    match read_disc(entry.path(), || progress.is_cancelled()) {
+                        Disc::NotOne => continue,
+                        Disc::Unusable(why) => completion = why,
+                        Disc::Titles(titles, note) => {
+                            features = titles;
+                            completion = note.unwrap_or(completion);
                         }
                     }
                     if progress.is_cancelled() {
@@ -730,6 +787,42 @@ pub fn stream_scan(
                             walk.skip_current_dir();
                         }
                     }
+                } else if more_discs && entry.depth() > 0 {
+                    let Some(disc) = disc_inside(entry.path()) else {
+                        continue;
+                    };
+                    match read_disc(&disc, || progress.is_cancelled()) {
+                        Disc::NotOne => continue,
+                        Disc::Unusable(why) => {
+                            unusable = Some((entry.into_path(), why));
+                            continue;
+                        }
+                        Disc::Titles(titles, _) => {
+                            for title in for_the_shelf(titles) {
+                                progress.incr_found();
+                                features.push(title);
+                            }
+                            shelf = true;
+                        }
+                    }
+                    if recursive {
+                        walk.skip_current_dir(); // the disc's files belong to it
+                    }
+                    if progress.is_cancelled() {
+                        break 'outer;
+                    }
+                    let found = features.len();
+                    if paths.is_empty()
+                        && found > sent_len
+                        && (sent_len == 0 || last_emit.elapsed() >= SCAN_BATCH_INTERVAL)
+                    {
+                        let batch = snapshot(&paths, &features, shelf);
+                        if tx.send((generation, batch)).is_err() {
+                            return;
+                        }
+                        sent_len = found;
+                        last_emit = Instant::now();
+                    }
                 }
             } else if ft.is_file() && admits_library_file(entry.path(), show_archives) {
                 // Leave an explicitly requested stream accessible.
@@ -745,6 +838,9 @@ pub fn stream_scan(
                 if features.iter().any(|movie| movie.includes(entry.path())) {
                     continue;
                 }
+                has_files |= !unusable
+                    .as_ref()
+                    .is_some_and(|(disc, _)| entry.path().starts_with(disc));
                 for p in filter.push(entry.into_path()) {
                     progress.incr_found();
                     if gated && target.as_ref() == Some(&p) {
@@ -752,19 +848,18 @@ pub fn stream_scan(
                     }
                     paths.push(p);
                 }
-                if !gated && paths.len() > sent_len && last_emit.elapsed() >= SCAN_BATCH_INTERVAL {
-                    let snap = build_folder(
-                        paths.clone(),
-                        &cursor,
-                        root.clone(),
-                        scan_root.clone(),
-                        recursive,
-                        features.clone(),
-                    );
-                    if tx.send((generation, ScanUpdate::Batch(snap))).is_err() {
+                let found = paths.len() + features.len();
+                let more_discs = more_discs && (shelf || !has_files);
+                if !gated
+                    && !more_discs
+                    && found > sent_len
+                    && last_emit.elapsed() >= SCAN_BATCH_INTERVAL
+                {
+                    let batch = snapshot(&paths, &features, shelf);
+                    if tx.send((generation, batch)).is_err() {
                         return; // receiver dropped — superseded; stop and free our buffers
                     }
-                    sent_len = paths.len();
+                    sent_len = found;
                     last_emit = Instant::now();
                 }
             }
@@ -777,9 +872,15 @@ pub fn stream_scan(
         paths.push(p);
     }
     // Final batch: the un-emitted remainder, or the only batch for a fast folder.
-    if (!paths.is_empty() || !features.is_empty()) && (paths.len() > sent_len || sent_len == 0) {
-        let snap = build_folder(paths, &cursor, root, scan_root, recursive, features);
-        let _ = tx.send((generation, ScanUpdate::Batch(snap)));
+    if paths.len() + features.len() > sent_len {
+        let _ = tx.send((generation, snapshot(&paths, &features, shelf)));
+    }
+    if let Some((_, why)) = unusable {
+        if shelf {
+            completion = ScanUpdate::DiscWarning("Some discs here can’t be played as movies.");
+        } else if paths.is_empty() {
+            completion = why;
+        }
     }
     let _ = tx.send((generation, completion));
 }
@@ -1559,6 +1660,69 @@ mod stream_video_tests {
     use super::*;
     use std::sync::mpsc;
 
+    /// `PB_DISC_SHELF=<folder of discs>` lists what opening it shows. Read only.
+    #[test]
+    #[ignore = "set PB_DISC_SHELF to a folder of discs"]
+    fn a_real_folder_of_discs() {
+        let dir = PathBuf::from(std::env::var_os("PB_DISC_SHELF").expect("PB_DISC_SHELF"));
+        for recursive in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let started = Instant::now();
+            stream_scan(
+                vec![dir.clone()],
+                recursive,
+                true,
+                open::Cursor::First,
+                dir.clone(),
+                Some(dir.clone()),
+                1,
+                ScanProgress::new(),
+                tx,
+            );
+            println!("recursive {recursive}: {:?}", started.elapsed());
+            let decks = rx.into_iter().filter_map(|(_, update)| match update {
+                ScanUpdate::Batch(deck) => Some(deck.source),
+                _ => None,
+            });
+            let deck = decks.last().expect("discs");
+            for i in 0..deck.len() {
+                println!("  {}", deck.name(i));
+            }
+        }
+    }
+
+    /// What stands for a disc: its film, its episodes, or everything when it has neither.
+    #[test]
+    fn a_disc_on_a_shelf_is_its_film_or_its_episodes() {
+        let titles = |list: &[(Option<u32>, u64)]| -> Titles {
+            let title = |&(playlist, secs): &(Option<u32>, u64)| {
+                Arc::new(blaze_source::bluray::MainFeature {
+                    dvd: None,
+                    playlist,
+                    parts: vec![],
+                    artwork: Default::default(),
+                    title: None,
+                    path: format!("Disc/BDMV/STREAM/{secs:05}.m2ts").into(),
+                    duration: Duration::from_secs(secs),
+                    chapters: vec![],
+                    stream_languages: Default::default(),
+                })
+            };
+            list.iter().map(title).collect()
+        };
+        let film = [(None, 7200), (Some(3), 600), (Some(4), 300)];
+        let show = [
+            (Some(1), 1296),
+            (Some(2), 1254),
+            (Some(3), 1296),
+            (Some(4), 7),
+        ];
+        let clips = [(Some(1), 240), (Some(2), 610), (Some(3), 95)];
+        for (disc, items) in [(&film[..], 1), (&show, 3), (&clips, 3)] {
+            assert_eq!(for_the_shelf(titles(disc)).len(), items);
+        }
+    }
+
     #[cfg(any(feature = "ffvideo", all(windows, feature = "ffprobe")))]
     #[test]
     fn dvd_titles_are_virtual_read_only_items_only_on_an_explicit_open() {
@@ -1626,10 +1790,79 @@ mod stream_video_tests {
         }
         let (rom, _) = scan(&extras, open::Cursor::First, true);
         assert_eq!(rom.path(0), Some(bullet.as_path()));
-        assert!(scan(tmp.path(), open::Cursor::First, true)
-            .0
-            .feature(0)
-            .is_none());
+        // A folder of discs is a shelf with one item for each, and a disc's own cover, extras
+        // and further titles stay on the disc.
+        for name in ["A Film", "Shows/Another"] {
+            let to = tmp.path().join(name).join("VIDEO_TS");
+            fs::create_dir_all(&to).unwrap();
+            for file in ["VIDEO_TS.IFO", "VTS_01_0.IFO", "VTS_01_1.VOB"] {
+                fs::hard_link(ts.join(file), to.join(file)).unwrap();
+            }
+        }
+        fs::create_dir(tmp.path().join("Empty")).unwrap();
+        for (recursive, films) in [
+            (false, &["A Film", "Movie"][..]),
+            (true, &["A Film", "Movie", "Another"]),
+        ] {
+            let (shelf, warn) = scan(tmp.path(), open::Cursor::First, recursive);
+            assert!(!warn && shelf.is_disc_library());
+            let names: Vec<_> = (0..shelf.len())
+                .map(|i| shelf.name(i).split(" · ").next().unwrap())
+                .collect();
+            assert_eq!(names, films);
+            assert!((0..shelf.len()).all(|i| shelf.feature(i).unwrap().is_main()));
+            assert_eq!(shelf.disc_episode_count(), 0);
+        }
+        let found = |dir: &Path, recursive| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            dir_has_image(dir, recursive, true, &AtomicBool::new(false), deadline) == Probe::Found
+        };
+        // Discs, with a folder of photos between them. What's on screen while the rest loads
+        // keeps its place: each batch only adds to the one before.
+        let photos = tmp.path().join("Holiday");
+        fs::create_dir(&photos).unwrap();
+        for name in ["1.jpg", "2.jpg", "3.jpg"] {
+            fs::write(photos.join(name), []).unwrap();
+        }
+        let (tx, rx) = mpsc::channel();
+        stream_scan(
+            vec![tmp.path().to_owned()],
+            true,
+            true,
+            open::Cursor::First,
+            tmp.path().to_owned(),
+            Some(tmp.path().to_owned()),
+            1,
+            ScanProgress::new(),
+            tx,
+        );
+        let decks: Vec<Vec<String>> = rx
+            .into_iter()
+            .filter_map(|(_, update)| match update {
+                ScanUpdate::Batch(deck) => Some(deck.source),
+                _ => None,
+            })
+            .map(|deck| (0..deck.len()).map(|i| deck.name(i).to_owned()).collect())
+            .collect();
+        assert!(decks.windows(2).all(|two| two[1].starts_with(&two[0])));
+        assert_eq!(decks[0].len(), 1, "the first disc shows at once");
+        assert_eq!(decks.last().unwrap().len(), 6);
+        fs::remove_dir_all(&photos).unwrap();
+        // Next Folder stops at a disc, and at a folder of them.
+        assert!(found(&tmp.path().join("A Film"), false) && found(tmp.path(), false));
+        assert!(found(&tmp.path().join("Shows"), false));
+        assert!(!found(&tmp.path().join("Empty"), true));
+        // A folder that starts with files of its own is an ordinary one.
+        let loose = tmp.path().join("notes.png");
+        fs::write(&loose, []).unwrap();
+        for recursive in [false, true] {
+            let (deck, _) = scan(tmp.path(), open::Cursor::First, recursive);
+            assert!(deck.feature(0).is_none() && deck.path(0) == Some(loose.as_path()));
+        }
+        fs::remove_file(loose).unwrap();
+        for name in ["A Film", "Shows"] {
+            fs::remove_dir_all(tmp.path().join(name)).unwrap();
+        }
         assert!(scan(&root, open::Cursor::At(photo.clone()), false)
             .0
             .feature(0)
@@ -1803,10 +2036,18 @@ mod stream_video_tests {
         assert_eq!(deck.source.path(deck.start), Some(cover.as_path()));
         let deck = scan(&streams, false, open::Cursor::First);
         assert_eq!(deck.source.path(0), Some(clip.as_path()));
+        // A folder of discs shows the film. The disc's cover and clips stay on the disc.
+        for recursive in [false, true] {
+            let deck = scan(&parent, recursive, open::Cursor::First);
+            assert!(deck.source.is_disc_library() && deck.source.feature(0).is_some());
+            assert_eq!(deck.source.len(), 1);
+        }
+        fs::write(bd.join("PLAYLIST/00002.mpls"), b"bad").unwrap();
+        // One that can't be played as a film hides nothing, and the next disc still counts.
         let deck = scan(&parent, true, open::Cursor::First);
         assert!(deck.source.feature(0).is_none());
-        assert_eq!(deck.source.len(), 4);
-        fs::write(bd.join("PLAYLIST/00002.mpls"), b"bad").unwrap();
+        assert_eq!(deck.source.path(0), Some(cover.as_path()));
+        assert!((0..deck.source.len()).any(|i| deck.source.path(i) == Some(clip.as_path())));
         let deck = scan(&root, false, open::Cursor::First);
         assert_eq!(deck.source.path(0), Some(cover.as_path()));
         fs::remove_dir_all(parent).unwrap();

@@ -814,7 +814,7 @@ fn episode_run(seconds: impl Iterator<Item = u64>) -> usize {
     }
 }
 
-pub(crate) fn episode_count(features: &[std::sync::Arc<MainFeature>]) -> usize {
+pub fn episode_count(features: &[std::sync::Arc<MainFeature>]) -> usize {
     if features.iter().any(|f| f.is_main()) {
         return 0;
     }

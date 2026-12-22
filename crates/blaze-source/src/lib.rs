@@ -145,6 +145,11 @@ pub trait ItemSource: Send + Sync {
     fn disc_episode_count(&self) -> usize {
         0
     }
+    /// The titles come from several discs side by side, so each is an item of its own and not a
+    /// row in one disc's menu.
+    fn is_disc_library(&self) -> bool {
+        false
+    }
 
     /// Read-only streaming input for posters, playback and media metadata.
     fn media_path(&self, i: usize) -> Option<&Path> {
@@ -250,6 +255,7 @@ pub struct FsSource {
     passwords: std::sync::OnceLock<Arc<dyn DocumentPasswords>>,
     features: Vec<Arc<bluray::MainFeature>>,
     episodes: usize,
+    disc_library: bool,
     paths: Vec<PathBuf>,
     names: Vec<String>,
     /// Byte size, resolved at construction for **archives only** — see
@@ -273,6 +279,25 @@ impl FsSource {
     /// When present, slot zero is the disc. Only ordinary items have paths.
     pub fn with_feature(paths: Vec<PathBuf>, feature: Option<Arc<bluray::MainFeature>>) -> Self {
         Self::with_features(paths, feature.into_iter().collect())
+    }
+
+    /// Titles from several discs, then the files around them.
+    pub fn with_disc_library(paths: Vec<PathBuf>, features: Vec<Arc<bluray::MainFeature>>) -> Self {
+        Self {
+            episodes: 0,
+            disc_library: true,
+            ..Self::with_features(paths, features)
+        }
+    }
+
+    /// `source`'s discs, with these files around them.
+    pub fn with_discs_of(source: &dyn ItemSource, paths: Vec<PathBuf>) -> Self {
+        let discs = source.disc_titles().to_vec();
+        if source.is_disc_library() {
+            Self::with_disc_library(paths, discs)
+        } else {
+            Self::with_features(paths, discs)
+        }
     }
 
     /// Virtual disc titles precede the folder's files. They only have a media
@@ -302,6 +327,7 @@ impl FsSource {
         Self {
             passwords: Default::default(),
             episodes: bluray::episode_count(&features),
+            disc_library: false,
             features,
             paths,
             names,
@@ -328,6 +354,9 @@ impl ItemSource for FsSource {
     }
     fn disc_episode_count(&self) -> usize {
         self.episodes
+    }
+    fn is_disc_library(&self) -> bool {
+        self.disc_library
     }
 
     fn media_path(&self, i: usize) -> Option<&Path> {

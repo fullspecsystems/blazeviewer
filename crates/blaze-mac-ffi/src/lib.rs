@@ -1761,11 +1761,14 @@ impl AppCoreHandle {
         ));
     }
 
-    /// The question after the first Copy of a photo answered.
-    fn dialog_copy_answered(&mut self, with_file: bool) {
+    /// The question after copying a photo answered.
+    fn dialog_copy_answered(&mut self, with_file: bool, remember: bool) {
         self.core.now = Instant::now();
         self.core.handle(CoreEvent::DialogResolved(
-            contract::DialogResult::CopyAnswered { with_file },
+            contract::DialogResult::CopyAnswered {
+                with_file,
+                remember,
+            },
         ));
     }
 
@@ -5852,7 +5855,7 @@ mod ffi {
         fn dialog_closed(&mut self);
         fn dialog_confirm_answered(&mut self, confirmed: bool);
         fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
-        fn dialog_copy_answered(&mut self, with_file: bool);
+        fn dialog_copy_answered(&mut self, with_file: bool, remember: bool);
         fn set_native_fullscreen(&mut self, on: bool, shortcut: String);
         fn password_submitted(&mut self, password: String);
         fn password_cancelled(&mut self);

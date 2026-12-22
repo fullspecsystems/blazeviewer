@@ -6,15 +6,29 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · A folder of discs (all platforms)**
+
+- Opening a folder that holds DVD or Blu-ray folders shows the discs. Before, it
+  looked empty. A film is one item. A disc of episodes shows each episode, and a
+  bonus disc each title. Space, Backspace, X and Z move between them, P plays.
+- Opening one disc's own folder still shows its title menu, extras and artwork.
+- With subfolders included, discs are found at any depth, and other photos and
+  videos follow them. A folder with files of its own at the top is treated as an
+  ordinary one, and its subfolders aren't searched for discs.
+- Next Folder and Previous Folder stop at discs too.
+- Guides: DVD and Blu-ray say to open the disc's own folder. Its parent works now.
+
 **Unreleased · Rowan · Copy leaves the original file out (Mac and Windows)**
 
 - **Copy** puts only the picture on the clipboard. Before, the original file went
   along, with its location, camera details and other metadata, and some apps
   pasted that instead of the picture.
-- After the first Copy of a photo, Blaze asks "Include the original file when you
-  copy a photo?" **Picture Only** is the default, and closing the question means
-  the same. The answer holds until it's changed in **Settings > General >
-  Copying a photo** (Ask first, Picture only, Picture and original file).
+- After copying a photo, Blaze asks "Include all info from the original photo?"
+  **Image Only** is the default, **Complete Original File** copies the photo again
+  with its file, and closing the question leaves the copy as it is. **Remember my
+  choice** works as in the Esc question: without it, the next Copy asks again.
+  The setting is **Settings > General > Copying a photo** (Ask first, Image only,
+  Complete original file).
 - Linux has always copied only the picture. It has no question and no setting.
 - Frames of a video and PDF pages never had a file to include, so nothing asks.
 - Guides: Copy and Reveal and the Privacy guide both warn that Copy can include

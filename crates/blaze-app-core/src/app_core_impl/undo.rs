@@ -169,7 +169,8 @@ impl AppCore {
         let first = titles.len();
         let at = index.clamp(first, paths.len() + first);
         paths.insert(at - first, path.to_path_buf());
-        let src: Arc<dyn ItemSource> = Arc::new(FsSource::with_features(paths, titles.to_vec()));
+        let src: Arc<dyn ItemSource> =
+            Arc::new(FsSource::with_discs_of(self.source.as_ref(), paths));
         let root = self.root.clone();
         let scan_root = self.scan_root.clone();
         let recursive = self.recursive;

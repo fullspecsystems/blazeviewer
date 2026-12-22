@@ -21,6 +21,16 @@ impl AppCore {
         }
         if self.source.feature(i).is_some() {
             let label = self.disc_title_label(i);
+            if self.source.is_disc_library() {
+                // Which disc, and for one of several episodes which of them.
+                let disc = self.source.name(i).split(" · ").next().unwrap_or_default();
+                let one_film = self.source.feature(i).is_some_and(|f| f.is_main());
+                return if one_film {
+                    disc.to_string()
+                } else {
+                    format!("{disc} · {label}")
+                };
+            }
             return if i >= self.disc_extras_start() {
                 format!("Extra · {label}")
             } else {

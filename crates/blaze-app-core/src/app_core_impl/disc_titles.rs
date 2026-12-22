@@ -3,7 +3,11 @@
 use super::*;
 
 impl AppCore {
+    /// The open disc's titles. None in a folder of discs, where each is an item of its own.
     pub fn disc_title_count(&self) -> usize {
+        if self.source.is_disc_library() {
+            return 0;
+        }
         self.source.disc_titles().len()
     }
     pub fn disc_episode_count(&self) -> usize {
@@ -191,6 +195,26 @@ mod tests {
         assert_eq!(c.target_item, Some(2));
         c.thumb_jump(1);
         assert!(c.pending_disc_play.is_none());
+    }
+
+    /// Several discs side by side: each is an item, and nothing treats them as one disc's titles.
+    #[test]
+    fn a_folder_of_discs_has_no_title_menu() {
+        let mut core = disc();
+        let discs = core.source.disc_titles().to_vec();
+        let shelf = FsSource::with_disc_library(vec!["still.png".into()], discs);
+        core.rebuild_playlist(Arc::new(shelf), "Shelf".into(), None, false, 0);
+        core.mark_resolved(0);
+        assert_eq!((core.disc_title_count(), core.disc_episode_count()), (0, 0));
+        assert_eq!((core.disc_menu_id(), core.current_disc_title()), (0, None));
+        assert_eq!(core.next_at_end(), None);
+        assert!(core.thumbnail_name(0).starts_with("TV · Playlist 00003"));
+        assert_ne!(core.play_hint_kind(), 0, "P plays it");
+        // It stays one when a file around the discs goes.
+        core.pending_delete = Some((core.now, 4));
+        core.flush_pending_delete();
+        assert_eq!(core.source.len(), 4);
+        assert!(core.source.is_disc_library());
     }
 
     #[test]

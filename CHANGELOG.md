@@ -22,8 +22,10 @@ with any pre-release suffix carried only by the tag.
   stay as they are.
 - On Mac and Windows, Copy puts only the picture on the clipboard, without the photo's location,
   camera details or other metadata. The original file used to go along, and some apps pasted it.
-  The first time you copy a photo, Blaze Viewer asks whether to include the file. Change it in
-  **Settings → General → Copying a photo**.
+  Blaze Viewer now asks whether to copy the complete original file instead, until you choose
+  **Remember my choice**. Change it in **Settings → General → Copying a photo**.
+- Opening a folder of DVDs or Blu-rays shows the discs. Each film is one item, and a disc of
+  episodes shows each episode. Space and Backspace move between them, and P plays.
 - In Export, Enter presses Export….
 - Before AI descriptions are set up, Describe and Ask say what they need.
 - Longer messages stay on screen longer.

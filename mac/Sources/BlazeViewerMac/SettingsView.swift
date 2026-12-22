@@ -220,8 +220,8 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 Picker(selection: $draft.copyPhoto) {
                     Text("Ask first").tag(0)
-                    Text("Picture only").tag(1)
-                    Text("Picture and original file").tag(2)
+                    Text("Image only").tag(1)
+                    Text("Complete original file").tag(2)
                 } label: {
                     Text("Copying a photo")
                     Text("The original file can include its location and camera details.")
