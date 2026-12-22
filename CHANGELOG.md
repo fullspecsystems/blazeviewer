@@ -74,6 +74,8 @@ with any pre-release suffix carried only by the tag.
   the viewer has the keyboard again.
 - On Windows, the screen stays on while a video plays. It can go to sleep again once
   the video is paused, stopped or finished, or you move to another file.
+- On Windows and Linux, Reset in Settings asks before it restores the defaults, and
+  names what it would clear: Quick Sort folders, AI setup and subtitle style.
 
 ## [0.9.0] - 2026-12-21
 

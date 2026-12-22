@@ -6,6 +6,19 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Reset settings asks first (Windows and Linux)**
+
+- Settings ▸ General ▸ **Reset settings** now shows **Reset…**. Clicking it
+  asks inside the card, naming what the reset would clear (for example "your
+  3 Quick Sort folders, your AI setup and your subtitle style"), with
+  **Cancel** and a red **Reset**. Nothing changes until that second click.
+  Shortcuts are still reset separately, on the Shortcuts tab.
+- A guide that describes Reset should mention the question. Recapture any
+  screenshot of the bottom of the General tab.
+- Tested on Windows x64: unit tests for the two steps and the question's
+  wording, plus a rendered preview in both themes. The click in the live
+  dialog wasn't scripted.
+
 **Unreleased · Ember · The screen stays on during a video (Windows)**
 
 - While a video plays, Windows no longer dims the screen or sleeps. Pausing,

@@ -467,6 +467,9 @@ pub struct DialogWindow {
     /// Quick Sort ▸ Clear All is armed (task #136) — the second step of its two-step
     /// confirm. Dialog-local and transient: it resets whenever Settings is reopened.
     qs_confirm_clear: bool,
+    /// General ▸ Reset is asking whether to go ahead. Dialog-local and transient, like
+    /// `qs_confirm_clear`: reopening Settings starts unasked.
+    reset_confirm: bool,
     /// Which Settings tab (General / Appearance / Video / AI / Quick Sort / Shortcuts) is showing.
     settings_tab: SettingsTab,
     /// The AI tab's Test-connection state (probe runs off the UI thread).
@@ -756,6 +759,7 @@ impl DialogWindow {
             keymap_note: None,
             settings_tab: SettingsTab::default(),
             qs_confirm_clear: false,
+            reset_confirm: false,
             conn_test: ConnTest::default(),
             describe_models: Vec::new(),
             subtitle_preview: None,
@@ -1063,6 +1067,7 @@ impl DialogWindow {
         };
         let settings_tab = &mut self.settings_tab;
         let qs_confirm_clear = &mut self.qs_confirm_clear;
+        let reset_confirm = &mut self.reset_confirm;
         let conn_test = &mut self.conn_test;
         let describe_models = &mut self.describe_models;
         let mut preview = PreviewCtx {
@@ -1095,6 +1100,7 @@ impl DialogWindow {
                             describe_models,
                             &mut preview,
                             qs_confirm_clear,
+                            reset_confirm,
                         )
                     });
             }
@@ -2014,6 +2020,7 @@ fn settings_ui(
     models: &mut Vec<String>,
     preview: &mut PreviewCtx,
     qs_confirm_clear: &mut bool,
+    reset_confirm: &mut bool,
 ) {
     let p = pbui::Palette::new(ui.visuals().dark_mode);
 
@@ -2039,7 +2046,7 @@ fn settings_ui(
                     // Explicit vertical spacing only (the gap between cards is uniform).
                     ui.spacing_mut().item_spacing.y = 0.0;
                     match *tab {
-                        SettingsTab::General => general_tab(ui, &p, d),
+                        SettingsTab::General => general_tab(ui, &p, d, reset_confirm),
                         SettingsTab::Display => display_tab(ui, &p, d),
                         SettingsTab::Video => video_tab(ui, &p, d, preview),
                         SettingsTab::Ai => ai_tab(ui, &p, d, conn_test, models),
@@ -2130,7 +2137,19 @@ pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) 
                     let mut confirming = std::env::var("PB_SHOT_QS_CONFIRM").is_ok();
                     quick_sort_tab(ui, &p, &mut draft, &keymap, &mut confirming);
                 }
-                _ => general_tab(ui, &p, &mut draft),
+                _ => {
+                    // `PB_SHOT_RESET_CONFIRM` previews the Reset question, as above, with some
+                    // setup in place so it has something to name.
+                    let mut confirming = std::env::var("PB_SHOT_RESET_CONFIRM").is_ok();
+                    if confirming {
+                        for slot in draft.quick_sort.iter_mut().take(3) {
+                            slot.folder = Some(std::path::PathBuf::from(r"D:\Sorted"));
+                        }
+                        draft.describe_model = "llava".to_string();
+                        draft.subtitle.size_pct *= 1.5;
+                    }
+                    general_tab(ui, &p, &mut draft, &mut confirming)
+                }
             }
         });
 }
@@ -2607,7 +2626,12 @@ fn render_conn_test(
 }
 
 /// The **General** tab: hold-to-blaze tuning, startup defaults, and system actions.
-fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
+fn general_tab(
+    ui: &mut egui::Ui,
+    p: &pbui::Palette,
+    d: &mut SettingsDraft,
+    reset_confirm: &mut bool,
+) {
     let cap = d.refresh_hz;
     pbui::group_card(ui, p, Some("Navigation Feel"), |ui| {
         pbui::card_row(
@@ -2815,15 +2839,89 @@ fn general_tab(ui: &mut egui::Ui, p: &pbui::Palette, d: &mut SettingsDraft) {
             "Reset settings",
             Some("Restore every setting to its default"),
             |ui| {
-                if pbui::secondary_button(ui, "Reset").clicked() {
-                    // Repopulate the form with the defaults; the post-frame fold sees the
-                    // diff and applies + persists it live, same as any other edit.
-                    let hz = d.refresh_hz;
-                    *d = SettingsDraft::from_settings(&settings::Settings::default(), hz);
-                }
+                ui.add_enabled_ui(!*reset_confirm, |ui| {
+                    if pbui::secondary_button(ui, "Reset\u{2026}").clicked() {
+                        apply_reset_step(ResetStep::Ask, d, reset_confirm);
+                    }
+                });
             },
         );
+        // Ask first, inline like Quick Sort's Clear All, and name the setup that took real
+        // work to build: a reset can't be undone.
+        if *reset_confirm {
+            ui.add_space(pbui::SPACE_3);
+            ui.label(egui::RichText::new(reset_question(d)).color(p.text_secondary));
+            ui.add_space(pbui::SPACE_3);
+            let mut step = None;
+            // One row high (the outer `horizontal`), with the buttons at its right end.
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if pbui::danger_button(ui, p, "Reset").clicked() {
+                        step = Some(ResetStep::Confirm);
+                    }
+                    if pbui::secondary_button(ui, "Cancel").clicked() {
+                        step = Some(ResetStep::Cancel);
+                    }
+                });
+            });
+            if let Some(step) = step {
+                apply_reset_step(step, d, reset_confirm);
+            }
+        }
     });
+}
+
+/// A step of General ▸ Reset's two-step question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResetStep {
+    /// The first click: ask, and change nothing yet.
+    Ask,
+    Cancel,
+    /// The answer to the question: restore the defaults.
+    Confirm,
+}
+
+/// Apply one step of the Reset question to the draft. Only `Confirm` touches the settings:
+/// it repopulates the form with the defaults, and the post-frame fold sees the diff and
+/// applies + persists it live, same as any other edit. Shortcuts have their own reset.
+fn apply_reset_step(step: ResetStep, d: &mut SettingsDraft, confirming: &mut bool) {
+    match step {
+        ResetStep::Ask => *confirming = true,
+        ResetStep::Cancel => *confirming = false,
+        ResetStep::Confirm => {
+            let hz = d.refresh_hz;
+            *d = SettingsDraft::from_settings(&settings::Settings::default(), hz);
+            *confirming = false;
+        }
+    }
+}
+
+/// The Reset question, naming what a reset would erase beyond ordinary preferences:
+/// Quick Sort folders, the AI setup and a customized subtitle style.
+fn reset_question(d: &SettingsDraft) -> String {
+    let defaults = SettingsDraft::from_settings(&settings::Settings::default(), d.refresh_hz);
+    let mut lost = Vec::new();
+    let folders = d.quick_sort.iter().filter(|s| s.is_configured()).count();
+    match folders {
+        0 => {}
+        1 => lost.push("your Quick Sort folder".to_string()),
+        n => lost.push(format!("your {n} Quick Sort folders")),
+    }
+    if d.describe_endpoint.trim() != defaults.describe_endpoint.trim()
+        || d.describe_model != defaults.describe_model
+        || d.describe_prompt != defaults.describe_prompt
+    {
+        lost.push("your AI setup".to_string());
+    }
+    if d.subtitle_style() != defaults.subtitle_style() {
+        lost.push("your subtitle style".to_string());
+    }
+    let list = match lost.as_slice() {
+        [] => return "Reset every setting to its default? This can't be undone.".to_string(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    format!("Reset every setting to its default? This also clears {list}, and can't be undone.")
 }
 
 /// The live swatch's cached texture and the exact inputs it was drawn for.
@@ -3546,7 +3644,61 @@ fn clamp_to_monitor(pos: (f64, f64), size: (f64, f64), mon: (f64, f64, f64, f64)
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_to_monitor, settings, SettingsDraft};
+    use super::SettingsDraft;
+    use super::{apply_reset_step, clamp_to_monitor, reset_question, settings, ResetStep};
+
+    fn customized_draft() -> SettingsDraft {
+        let mut d = SettingsDraft::from_settings(&settings::Settings::default(), 120);
+        for slot in d.quick_sort.iter_mut().take(3) {
+            slot.folder = Some(std::path::PathBuf::from(r"D:\Sorted"));
+        }
+        d.describe_endpoint = "http://localhost:11434".to_string();
+        d.describe_model = "llava".to_string();
+        d.subtitle.size_pct *= 2.0;
+        d
+    }
+
+    /// The first click on Reset only asks. Nothing changes until the answer is Reset,
+    /// and Cancel leaves everything as it was.
+    #[test]
+    fn reset_asks_before_it_erases_anything() {
+        let mut d = customized_draft();
+        let mut confirming = false;
+
+        apply_reset_step(ResetStep::Ask, &mut d, &mut confirming);
+        assert!(confirming, "the first click asks");
+        assert_eq!(d.quick_sort.iter().filter(|s| s.is_configured()).count(), 3);
+        assert_eq!(d.describe_model, "llava");
+
+        apply_reset_step(ResetStep::Cancel, &mut d, &mut confirming);
+        assert!(!confirming);
+        assert_eq!(d.quick_sort.iter().filter(|s| s.is_configured()).count(), 3);
+
+        apply_reset_step(ResetStep::Ask, &mut d, &mut confirming);
+        apply_reset_step(ResetStep::Confirm, &mut d, &mut confirming);
+        assert!(!confirming);
+        assert_eq!(d.quick_sort.iter().filter(|s| s.is_configured()).count(), 0);
+        let defaults = SettingsDraft::from_settings(&settings::Settings::default(), 120);
+        assert_eq!(d.describe_model, defaults.describe_model);
+        assert_eq!(d.subtitle_style(), defaults.subtitle_style());
+    }
+
+    /// The question names the setup a reset would erase, and only what is actually set up.
+    #[test]
+    fn the_reset_question_names_what_would_be_lost() {
+        let d = customized_draft();
+        let q = reset_question(&d);
+        assert!(q.contains("your 3 Quick Sort folders"), "{q}");
+        assert!(q.contains("your AI setup"), "{q}");
+        assert!(q.contains("and your subtitle style"), "{q}");
+
+        let plain = SettingsDraft::from_settings(&settings::Settings::default(), 120);
+        let q = reset_question(&plain);
+        assert!(
+            !q.contains("Quick Sort") && !q.contains("AI") && !q.contains("subtitle"),
+            "{q}"
+        );
+    }
 
     // Auto-save invariant #1 (privacy-critical): opening Settings and changing nothing must
     // write nothing. The dialog seeds its fold baseline from the *normalized* round-trip, so
