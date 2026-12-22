@@ -2870,7 +2870,7 @@ fn general_tab(
                     Esc::Leave => "Leave full screen",
                 };
                 egui::ComboBox::from_id_salt("esc_fullscreen")
-                    .width(150.0)
+                    .width(190.0) // as wide as Copying a photo's, below it
                     .selected_text(label(d.esc_fullscreen))
                     .show_ui(ui, |ui| {
                         pbui::apply_to_ui(ui, p.dark);

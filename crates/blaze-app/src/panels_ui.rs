@@ -1895,7 +1895,7 @@ fn key_tips(ui: &mut egui::Ui, p: &Palette, width: f32, tips: &[(&str, &String)]
     let mut x = rect.center().x - total / 2.0;
     for (w, word, key) in tips {
         paint_vtext(ui, x, rect.center().y, &word);
-        draw_keycaps(ui, p, key, x + w, rect.center().y, 1.0);
+        draw_keycaps(ui, p, key, p.control, x + w, rect.center().y, 1.0);
         x += w + TIP_GAP;
     }
 }
@@ -1952,7 +1952,8 @@ fn draw_open_button(
         f32::INFINITY,
     );
     blaze_ui::icon::paint_with_label(ui, ix, cy, icon, OPEN_ICON, p.text, OPEN_ICON_GAP, &g);
-    draw_keycaps(ui, p, shortcut, rect.right() - OPEN_PAD, cy, fade);
+    let on = Color32::TRANSPARENT;
+    draw_keycaps(ui, p, shortcut, on, rect.right() - OPEN_PAD, cy, fade);
 }
 
 /// One welcome open button at fixed `width`, brightening on hover. Returns whether it was
@@ -2918,7 +2919,7 @@ fn help_column(ui: &mut egui::Ui, p: &Palette, rows: &[(String, String)], width:
 fn help_row(ui: &mut egui::Ui, p: &Palette, label: &str, shortcut: &str, col_w: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(col_w, HELP_ROW_H), egui::Sense::hover());
     let cy = rect.center().y;
-    let keys_w = draw_keycaps(ui, p, shortcut, rect.right(), cy, 1.0);
+    let keys_w = draw_keycaps(ui, p, shortcut, Color32::TRANSPARENT, rect.right(), cy, 1.0);
     // Match the section heading's small left pad so headings and descriptions align.
     let avail = (rect.width() - HELP_TEXT_PAD - keys_w - 8.0).max(20.0);
     let g = galley(
@@ -2977,11 +2978,13 @@ fn keycaps_width(ui: &egui::Ui, shortcut: &str) -> f32 {
 
 /// Draw a shortcut's keycaps (and "/" separators) **right-aligned** ending at `right_x`,
 /// v-centered on `cy`. Returns the total width used. A shortcut is groups split on " / ",
-/// each group's keys split on whitespace.
+/// each group's keys split on whitespace. A keycap lets some of what's behind it through: `on` is
+/// painted under each, so one on the bare canvas can look like one on a button.
 fn draw_keycaps(
     ui: &mut egui::Ui,
     p: &Palette,
     shortcut: &str,
+    on: Color32,
     right_x: f32,
     cy: f32,
     fade: f32,
@@ -3018,6 +3021,9 @@ fn draw_keycaps(
                     egui::pos2(x, cy - HELP_KEYCAP_H / 2.0),
                     egui::vec2(*w, HELP_KEYCAP_H),
                 );
+                if on != Color32::TRANSPARENT {
+                    crate::sdf_rect::round_rect(ui, rect, KEYCAP_RADIUS, on, 0.0, on);
+                }
                 crate::sdf_rect::round_rect(ui, rect, KEYCAP_RADIUS, bg, 1.0, border);
                 let g = galley(ui, cap, key_font.clone(), key_col, f32::INFINITY);
                 paint_vtext(ui, rect.center().x - g.size().x / 2.0, cy, &g);
