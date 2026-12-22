@@ -514,6 +514,25 @@ impl SortedFile {
     }
 }
 
+/// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
+const REASONS: [&str; 4] = [DISK_FULL, CHANGED, GONE, NO_FOLDER];
+const DISK_FULL: &str = "The disk is full.";
+const CHANGED: &str = "Another program has changed it.";
+const GONE: &str = "It's no longer there.";
+const NO_FOLDER: &str = "That folder can't be opened.";
+
+/// The part of a sort's error that the person can use, if there is one.
+pub(crate) fn reason(error: &str) -> Option<&'static str> {
+    REASONS.into_iter().find(|r| error.starts_with(r))
+}
+
+fn io_text(e: std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull => format!("{DISK_FULL} {e}"),
+        _ => e.to_string(),
+    }
+}
+
 /// File `src` into `dest_dir` per `mode`, taking its sidecars along.
 ///
 /// Creates `dest_dir` if it is missing — the folder was configured deliberately, so recreating
@@ -537,10 +556,11 @@ pub(crate) fn file_photo(
 
     // The photo was a file when its key was pressed. Another program can have been quicker.
     if !std::fs::metadata(src).is_ok_and(|m| m.is_file()) {
-        return Err(format!("{} is not a file any more", src.display()));
+        let why = if src.exists() { CHANGED } else { GONE };
+        return Err(format!("{why} {}", src.display()));
     }
     std::fs::create_dir_all(dest_dir)
-        .map_err(|e| format!("Couldn't create {}: {e}", dest_dir.display()))?;
+        .map_err(|e| format!("{NO_FOLDER} {}: {e}", dest_dir.display()))?;
 
     // Which companions actually sit beside the image. One `read_dir` rather than a fixed set
     // of `try_exists` probes: matching case-insensitively, spotting a Live Photo's `.MOV`, and
@@ -565,7 +585,7 @@ pub(crate) fn file_photo(
     // Checked now, because all of the above can take a while on a slow drive or in a big folder.
     let before = FileStamp::of(src);
     if mode == SortMode::Move && (seen.is_none() || before != seen) {
-        return Err(format!("{} has changed since", src.display()));
+        return Err(format!("{CHANGED} {}", src.display()));
     }
     // An original that couldn't be removed is still in its folder, so its companions stay too.
     let mode = transfer(src, &dest, mode)?;
@@ -619,7 +639,7 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
     let temp = temp_path(to, "sort");
     let copy = || -> Result<(), String> {
         let original = std::fs::metadata(from).map_err(|e| e.to_string())?;
-        std::fs::copy(from, &temp).map_err(|e| e.to_string())?;
+        std::fs::copy(from, &temp).map_err(io_text)?;
         // A read-only original makes a read-only copy, which can only be opened for reading.
         let file = std::fs::OpenOptions::new()
             .write(true)
@@ -631,7 +651,7 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
             let _ = file.set_modified(modified);
         }
         match file.sync_all() {
-            Err(e) if !flush_unsupported(&e) => return Err(e.to_string()),
+            Err(e) if !flush_unsupported(&e) => return Err(io_text(e)),
             _ => {}
         }
         let written = file.metadata().map_err(|e| e.to_string())?.len();
@@ -1922,6 +1942,14 @@ mod tests {
         std::fs::remove_file(&src).expect("the original goes");
         assert!(undo_copy(&outcome.files, no_trash).is_err());
         assert!(t.path("out/a.jpg").exists(), "the last copy is kept");
+    }
+
+    #[test]
+    fn a_full_disk_is_said_in_words() {
+        let full = std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 });
+        assert_eq!(reason(&io_text(full)), Some("The disk is full."));
+        let other = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(reason(&io_text(other)), None);
     }
 
     /// The label is edited while the Trash is still busy with the photo.

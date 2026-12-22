@@ -23,6 +23,8 @@ with any pre-release suffix carried only by the tag.
 - In Export, Enter presses Export….
 - Before AI descriptions are set up, Describe and Ask say what they need.
 - Longer messages stay on screen longer.
+- When Quick Sort can't move or copy a file, the message names the file and the folder, and says
+  why when it can, such as a full disk.
 - Pressing a key that has nothing to do, twice in a row, shows which keys change photos.
 - Esc in full screen asks before it quits, unless you choose otherwise. Press Esc again to
   stay. In a window, Esc still quits.

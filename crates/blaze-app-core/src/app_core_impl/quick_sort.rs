@@ -53,7 +53,7 @@ impl AppCore {
         // Already there: a no-op that must not remove the item from the deck, and must not
         // read as a failure either.
         if src.parent() == Some(dest_dir.as_path()) {
-            self.show_toast(&format!("Already in {label}"));
+            self.show_toast(&format!("Already in “{label}”"));
             return;
         }
 
@@ -127,7 +127,10 @@ impl AppCore {
                             });
                         } else {
                             eprintln!("quick sort undo failed: {}: {e:?}", from.display());
-                            self.show_toast("Couldn't undo the sort");
+                            self.show_toast(&match mode {
+                                SortMode::Move => format!("Couldn't bring back {name}"),
+                                SortMode::Copy => format!("Couldn't remove the copy of {name}"),
+                            });
                         }
                     } else if current {
                         if mode == SortMode::Move {
@@ -171,10 +174,11 @@ impl AppCore {
                                       // The image is filed — that is the operation — but a label file left
                                       // behind is exactly the silent corruption this feature must not cause,
                                       // so it is said out loud rather than buried in stderr.
-                    self.show_toast(&format!(
-                        "Sorted, but {} sidecar file(s) stayed behind",
-                        outcome.sidecar_failures
-                    ));
+                    let left = match outcome.sidecar_failures {
+                        1 => "a file that belongs with it".to_string(),
+                        n => format!("{n} files that belong with it"),
+                    };
+                    self.show_toast(&format!("Sorted {name}, but {left} stayed behind"));
                 }
                 // A locked card or a file open elsewhere: the copy is safe, but the photo is still
                 // here, so it goes back into the deck.
@@ -182,7 +186,7 @@ impl AppCore {
                 if original_left {
                     self.stay_open();
                     self.show_toast(&format!(
-                        "Copied to {}, but the original couldn't be removed",
+                        "Copied {name} to “{}”, but the original couldn't be removed",
                         job.slot_label
                     ));
                 }
@@ -205,7 +209,15 @@ impl AppCore {
             Err(e) => {
                 eprintln!("quick sort failed: {}: {e}", job.src.display());
                 self.stay_open(); // so the message can be read
-                self.show_toast(&format!("Couldn't sort into {}", job.slot_label));
+                let verb = match job.mode {
+                    SortMode::Move => "move",
+                    SortMode::Copy => "copy",
+                };
+                let why = crate::quick_sort::reason(&e).map_or(String::new(), |r| format!(". {r}"));
+                self.show_toast(&format!(
+                    "Couldn't {verb} {name} to “{}”{why}",
+                    job.slot_label
+                ));
                 // A Move already retired the item from the deck on the keypress. The file is
                 // still on disk, so put it back where it was rather than leaving the user with
                 // a photo that silently vanished from the deck but not from the folder.
@@ -248,6 +260,47 @@ mod tests {
         fn path(&self, rel: &str) -> PathBuf {
             self.0.join(rel)
         }
+    }
+
+    /// A failed sort names the file and the folder, and says why when it knows.
+    #[test]
+    fn a_failed_sort_says_which_file_where_and_why() {
+        use crate::quick_sort::{file_photo, perform};
+        let t = TempTree::new("why");
+        let a = t.write("a.jpg", "x");
+        let blocked = t.write("blocked", "a file where the folder should be");
+        let said = |mode, result| {
+            let mut core = test_core();
+            core.native_toast = true;
+            core.source = Arc::new(FsSource::new(vec![a.clone()]));
+            let job = SortJob {
+                index: 0,
+                src: a.clone(),
+                dest_dir: t.path("out"),
+                mode,
+                slot_label: "Keepers".into(),
+                seen: None,
+            };
+            core.finish_quick_sort(false, job, result);
+            toast_of(&core).unwrap()
+        };
+        let (moving, copying) = (SortMode::Move, SortMode::Copy);
+        assert_eq!(
+            said(copying, perform(&a, &blocked, copying)),
+            "Couldn't copy a.jpg to “Keepers”. That folder can't be opened."
+        );
+        assert_eq!(
+            said(moving, file_photo(&a, &t.path("out"), moving, None)),
+            "Couldn't move a.jpg to “Keepers”. Another program has changed it."
+        );
+        assert_eq!(
+            said(moving, perform(&t.path("gone.jpg"), &t.path("out"), moving)),
+            "Couldn't move a.jpg to “Keepers”. It's no longer there."
+        );
+        assert_eq!(
+            said(copying, Err("os error 5".into())),
+            "Couldn't copy a.jpg to “Keepers”"
+        );
     }
 
     /// A locked card: the copy landed but the original is still there, so the photo stays in the
@@ -675,7 +728,7 @@ mod tests {
 
         core.quick_sort_to_slot(0);
 
-        assert_eq!(toast_of(&core).as_deref(), Some("Already in src"));
+        assert_eq!(toast_of(&core).as_deref(), Some("Already in “src”"));
         assert!(
             core.pending_delete.is_none(),
             "an already-there photo must not leave the deck"
