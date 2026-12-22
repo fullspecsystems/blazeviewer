@@ -272,11 +272,7 @@ impl AppCore {
             self.show_toast("No more folders");
             return;
         }
-        // From a folder with one disc in it, the next folder is that folder's neighbour.
-        let anchor = self
-            .current_folder_abs()
-            .filter(|_| !self.source.is_disc_library())
-            .unwrap_or_else(|| self.root.clone());
+        let anchor = self.sibling_anchor();
         if anchor.as_os_str().is_empty() {
             return;
         }
@@ -287,6 +283,14 @@ impl AppCore {
             self.settings.show_archives,
             false, // archives_only=false — a folder deck steps to folder-or-archive siblings
         ));
+    }
+
+    /// The folder whose neighbours Next Folder and Previous Folder open.
+    pub(super) fn sibling_anchor(&self) -> PathBuf {
+        // From a folder with one disc in it, the next folder is that folder's neighbour.
+        self.current_folder_abs()
+            .filter(|_| !self.source.is_disc_library())
+            .unwrap_or_else(|| self.root.clone())
     }
 
     /// The source index at the next (`dir > 0`) / previous folder **boundary** in the deck

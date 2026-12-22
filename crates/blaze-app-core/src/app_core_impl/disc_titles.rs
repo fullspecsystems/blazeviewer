@@ -240,6 +240,29 @@ mod tests {
         shelf.open_sibling_cmd(1);
         assert_eq!(shelf.target_item, Some(1));
         assert!(shelf.tree_io.is_none());
+        // One disc in a folder: the next folder is that folder's neighbour, and it opens.
+        let tmp = tempfile::tempdir().unwrap();
+        for folder in ["A/Disc 1/BDMV", "B"] {
+            std::fs::create_dir_all(tmp.path().join(folder)).unwrap();
+        }
+        std::fs::write(tmp.path().join("B/photo.jpg"), b"x").unwrap();
+        let film = tmp.path().join("A");
+        let one = named(film.to_str().unwrap().trim_start_matches('/'));
+        let one = FsSource::with_disc_library(vec![], vec![one]);
+        shelf.rebuild_playlist(Arc::new(one), film.clone(), Some(film), false, 0);
+        shelf.mark_resolved(0);
+        shelf.open_sibling_cmd(1);
+        assert!(shelf.tree_io.is_some());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while shelf.tree_io.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+            let now = shelf.now;
+            shelf.handle(contract::CoreEvent::Tick(now));
+        }
+        let opens =
+            |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+        assert!(shelf.effects.iter().any(opens), "B opens");
         // It stays one when a file around the discs goes.
         core.pending_delete = Some((core.now, 4));
         core.flush_pending_delete();

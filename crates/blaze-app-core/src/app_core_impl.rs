@@ -1903,10 +1903,7 @@ impl AppCore {
                     // current photo's folder, or the deck root when there's none). If the
                     // user has since navigated to a different folder, the result is stale —
                     // it must not yank navigation somewhere they already left.
-                    let anchor = self
-                        .current_folder_abs()
-                        .unwrap_or_else(|| self.root.clone());
-                    if from_root != anchor {
+                    if from_root != self.sibling_anchor() {
                         // Stale — the folder moved on while the probe ran.
                     } else if let Some(t) = target {
                         // A folder re-roots the deck; an archive opens as its own deck (task #108).

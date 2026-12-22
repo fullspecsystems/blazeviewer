@@ -1845,9 +1845,9 @@ final class CoreModel {
             if response == .cancel {
                 self.core.dialog_dismissed()
             } else {
-                self.core.dialog_quit_answered(
-                    response == .alertFirstButtonReturn, alert.suppressionButton?.state == .on)
-                self.answersGiven += 1
+                let remember = alert.suppressionButton?.state == .on
+                self.core.dialog_quit_answered(response == .alertFirstButtonReturn, remember)
+                if remember { self.escAnswersRemembered += 1 }
             }
             self.kick()
             self.drainEffects()
@@ -1870,17 +1870,18 @@ final class CoreModel {
             if response == .cancel {
                 self.core.dialog_dismissed()
             } else {
-                self.core.dialog_copy_answered(
-                    response == .alertSecondButtonReturn, alert.suppressionButton?.state == .on)
-                self.answersGiven += 1
+                let remember = alert.suppressionButton?.state == .on
+                self.core.dialog_copy_answered(response == .alertSecondButtonReturn, remember)
+                if remember { self.copyAnswersRemembered += 1 }
             }
             self.kick()
             self.drainEffects()
         }
     }
 
-    /// Counts the questions answered, for an open Settings window: an answer can be a setting.
-    private(set) var answersGiven = 0
+    /// "Remember my choice" makes an answer the setting. An open Settings window watches these.
+    private(set) var escAnswersRemembered = 0
+    private(set) var copyAnswersRemembered = 0
 
     /// `presentAlert` for a question without a Cancel button. An alert gives Esc only to a
     /// button of that name, so here Esc answers `.cancel`. A held Esc, which may have opened the

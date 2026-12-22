@@ -345,7 +345,12 @@ enum Disc {
     NotOne,
 }
 
+#[cfg(test)]
+thread_local!(static DISCS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 fn read_disc(dir: &Path, cancelled: impl Fn() -> bool) -> Disc {
+    #[cfg(test)]
+    DISCS_READ.with(|n| n.set(n.get() + 1));
     let warning = ScanUpdate::DiscWarning;
     if dir
         .file_name()
@@ -443,6 +448,19 @@ pub fn dir_has_image(
 ) -> Probe {
     // Probe as deep as the open will scan: with "Open new folders recursively" off, a folder
     // whose photos are all in subfolders opens empty, so it must not count (task #230).
+    // A disc, or a folder of them, opens as films. Its name isn't enough: opening half a copy
+    // shows nothing, and the next press would find it again.
+    let opens = |disc: PathBuf| {
+        let stop = || cancel.load(Ordering::Relaxed) || Instant::now() > deadline;
+        match read_disc(&disc, stop) {
+            Disc::Titles(titles, _) => !titles.is_empty(),
+            // Half a copy is refused at once. This one is only slow.
+            _ => !cancel.load(Ordering::Relaxed) && Instant::now() > deadline,
+        }
+    };
+    // Reading a disc can take seconds on a slow share, so a folder's own files are looked at
+    // before the disc in it.
+    let mut disc = None;
     for entry in image_walker(dir, recursive) {
         if cancel.load(Ordering::Relaxed) || Instant::now() > deadline {
             return Probe::Aborted;
@@ -450,19 +468,11 @@ pub fn dir_has_image(
         let Ok(entry) = entry else {
             continue; // permission-denied / vanished mid-walk — skip, don't abort
         };
-        // A disc, or a folder of them, opens as films. Files come first, so a folder of photos
-        // is never searched for one.
         if entry.file_type().is_dir() {
-            if let Some(disc) = disc_inside(entry.path()) {
-                let stop = || cancel.load(Ordering::Relaxed) || Instant::now() > deadline;
-                // Its name isn't enough: opening half a copy shows nothing, and the next press
-                // would find it again.
-                match read_disc(&disc, stop) {
-                    Disc::Titles(titles, _) if !titles.is_empty() => return Probe::Found,
-                    _ if stop() => return Probe::Aborted,
-                    _ => {}
-                }
+            if disc.take().is_some_and(opens) {
+                return Probe::Found;
             }
+            disc = disc_inside(entry.path());
         }
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
@@ -470,6 +480,12 @@ pub fn dir_has_image(
         if entry.file_type().is_file() && admits_library_file(entry.path(), show_archives) {
             return Probe::Found;
         }
+    }
+    if disc.is_some_and(opens) {
+        return Probe::Found;
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Probe::Aborted;
     }
     Probe::Empty
 }
@@ -1870,6 +1886,12 @@ mod stream_video_tests {
         }
         fs::remove_dir_all(half).unwrap();
         fs::remove_dir_all(tmp.path().join("Half 2")).unwrap();
+        // A folder's own photo answers before its disc is read, which can be slow.
+        let slow = tmp.path().join("Movie");
+        assert!(slow.join("cover.jpg").exists() && slow.join("VIDEO_TS").exists());
+        let reads = DISCS_READ.with(std::cell::Cell::get);
+        assert!(found(&slow, false) && found(&slow, true));
+        assert_eq!(DISCS_READ.with(std::cell::Cell::get), reads);
         // A folder that starts with files of its own is an ordinary one.
         let loose = tmp.path().join("notes.png");
         fs::write(&loose, []).unwrap();

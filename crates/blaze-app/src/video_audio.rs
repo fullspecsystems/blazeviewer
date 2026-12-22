@@ -399,13 +399,26 @@ mod imp {
                         // Its first sound has to come out too. The picture went on while it
                         // opened, unless it was paused, so it joins further on.
                         .and_then(|(mut d, mut s)| {
-                            let target = from + (played() - asked);
-                            d.seek(target).ok()?;
-                            land(target, &mut d, &mut s, &mut anchor, &shared).then_some((d, s))
+                            let picture = || from + (played() - asked);
+                            let mut start = anchor;
+                            // Getting there takes time too, on a slow share.
+                            for tries in 0.. {
+                                let target = picture();
+                                d.seek(target).ok()?;
+                                if !land(target, &mut d, &mut s, &mut start, &shared) {
+                                    return None;
+                                }
+                                let late = picture() - target;
+                                if late <= Duration::from_millis(100) || tries == 3 {
+                                    break;
+                                }
+                                s.restart();
+                            }
+                            Some((d, s, start))
                         });
                     let ok = next.is_some();
-                    if let Some((d, s)) = next {
-                        (decoder, sink) = (d, s);
+                    if let Some((d, s, start)) = next {
+                        (decoder, sink, anchor) = (d, s, start);
                         shared.failed.store(false, Ordering::Relaxed);
                         shared
                             .active_track

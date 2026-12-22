@@ -8,6 +8,7 @@ use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::file_stamp::FileStamp;
+use crate::video::companion_key;
 
 /// A Live Photo's movie is about three seconds, a few megabytes. Don't read a film to find out.
 const MAX_MOVIE_BYTES: u64 = 64 << 20;
@@ -17,6 +18,8 @@ const IDENTIFIER_LEN: usize = 36;
 
 /// A photo's identifier is among its camera details, which come first.
 const STILL_HEAD: u64 = 512 << 10;
+/// More than a phone's photo. Reading a larger file takes too long while someone waits.
+const MAX_STILL_BYTES: u64 = 32 << 20;
 
 /// The movie that is part of the Live Photo `still`, if the two files say they belong together,
 /// stamped before it was read. This runs while the person waits, perhaps for a slow share, so it
@@ -27,7 +30,7 @@ pub fn live_photo_movie(still: &Path) -> Option<(PathBuf, Option<FileStamp>)> {
     let details = movie_details(&movie).ok()?;
     let id = movie_identifier(&details)?;
     // Another photo with the same claim, such as a JPEG made from the HEIC, still needs it.
-    let ours = has_identifier(still, id).ok()? && !another_has_it(still, id)?;
+    let ours = has_identifier(still, id).ok()? && !another_may_have_it(still, id);
     ours.then_some((movie, stamp))
 }
 
@@ -36,21 +39,37 @@ fn has_identifier(still: &Path, id: &[u8]) -> std::io::Result<bool> {
     let mut bytes = Vec::new();
     file.by_ref().take(STILL_HEAD).read_to_end(&mut bytes)?;
     if find(&bytes, id).is_none() {
-        file.read_to_end(&mut bytes)?;
+        file.take(MAX_STILL_BYTES).read_to_end(&mut bytes)?;
     }
     Ok(find(&bytes, id).is_some())
 }
 
-/// Whether another photo of the same name carries `id` too. One that can't be read might.
-fn another_has_it(still: &Path, id: &[u8]) -> Option<bool> {
-    let (name, stem) = (still.file_name()?, still.file_stem()?);
-    let others = std::fs::read_dir(still.parent()?).ok()?;
-    let mut others = others.filter_map(Result::ok).map(|e| e.path()).filter(|p| {
-        p.file_name() != Some(name)
-            && p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(stem))
-            && can_be_live(p)
-    });
-    Some(others.any(|other| has_identifier(&other, id).unwrap_or(true)))
+/// Whether another photo of the same name could carry `id` too, by the rule that pairs names
+/// when a folder is scanned. Anything we can't look at, or not quickly, could.
+fn another_may_have_it(still: &Path, id: &[u8]) -> bool {
+    let folder = still.parent().map(std::fs::read_dir);
+    let (Some(key), Some(Ok(mut entries))) = (companion_key(still), folder) else {
+        return true;
+    };
+    entries.any(|entry| {
+        let Ok(other) = entry.map(|e| e.path()) else {
+            return true;
+        };
+        let a_photo = other
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(blaze_decode::is_supported_extension);
+        if !a_photo
+            || other.file_name() == still.file_name()
+            || companion_key(&other).as_ref() != Some(&key)
+        {
+            return false;
+        }
+        // Not a link or a pipe, which could lead anywhere or never end.
+        let readable = std::fs::symlink_metadata(&other)
+            .is_ok_and(|m| m.is_file() && m.len() <= MAX_STILL_BYTES);
+        !readable || has_identifier(&other, id).unwrap_or(true)
+    })
 }
 
 fn can_be_live(still: &Path) -> bool {
@@ -236,6 +255,41 @@ pub(crate) mod tests {
             assert_eq!(live_photo_movie(&photo).is_some(), goes);
         }
         std::fs::remove_file(&heic).unwrap();
+        let claims = |name: &str| {
+            let other = dir.join(name);
+            std::fs::write(&other, pair(ID).0).unwrap();
+            let kept = live_photo_movie(&photo).is_none();
+            std::fs::remove_file(&other).unwrap();
+            kept
+        };
+        assert!(claims("IMG_1.jfif") && claims("img_1.png"));
+        assert!(!claims("IMG_1.xmp") && !claims("IMG_10.HEIC"));
+        // Names pair as they do in a scan, whatever the alphabet.
+        for ext in ["JPG", "MOV"] {
+            let from = dir.join("IMG_1").with_extension(ext);
+            std::fs::copy(from, dir.join("\u{c9}t\u{e9}").with_extension(ext)).unwrap();
+        }
+        let summer = dir.join("\u{c9}t\u{e9}.JPG");
+        assert!(live_photo_movie(&summer).is_some());
+        std::fs::write(dir.join("\u{e9}t\u{e9}.heic"), pair(ID).0).unwrap();
+        assert_eq!(live_photo_movie(&summer), None);
+        // What we can't read in a moment might need the movie: a file of 1 GB, and a pipe that
+        // nobody writes to.
+        let huge = std::fs::File::create(&heic).unwrap();
+        huge.set_len(1 << 30).unwrap();
+        assert_eq!(live_photo_movie(&photo), None);
+        std::fs::remove_file(&heic).unwrap();
+        #[cfg(unix)]
+        {
+            let made = std::process::Command::new("mkfifo").arg(&heic).status();
+            assert!(made.unwrap().success());
+            let (tx, rx) = std::sync::mpsc::channel();
+            let photo = photo.clone();
+            std::thread::spawn(move || tx.send(live_photo_movie(&photo)));
+            let answer = rx.recv_timeout(std::time::Duration::from_secs(10));
+            assert_eq!(answer.expect("doesn't wait"), None);
+            std::fs::remove_file(&heic).unwrap();
+        }
         // A photo with a lot in front of its camera details.
         std::fs::write(&mov, film(b"", &details)).unwrap();
         let padded = [vec![0; 600 << 10], pair(ID).0].concat();
