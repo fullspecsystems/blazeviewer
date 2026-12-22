@@ -36,7 +36,7 @@ let package = Package(
         // embed Sparkle.framework into the .app (no Xcode "Embed Frameworks" phase), so
         // build-swift-host.sh copies the framework into Contents/Frameworks and the rpath
         // linker flag below lets the bundle resolve it at runtime.
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.4"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
     ],
     targets: [
         // Objective-C exception-catch shim (task #84 §7): AVFoundation's audio

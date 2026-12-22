@@ -68,6 +68,10 @@
 	<true/>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
+	<!-- We only ship a DMG with the app in it, so never accept an update that is a .pkg installer
+	     (Sparkle 2.11). -->
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
 
 	<!-- Local Network access (task #44): the AI image-description feature can send the
 	     current photo to an OpenAI-compatible model server the user configures — typically
