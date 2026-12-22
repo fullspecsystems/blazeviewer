@@ -543,9 +543,10 @@ impl Keymap {
     /// ```toml
     /// [keys]
     /// rotate_cw = "R"
-    /// random    = ["Enter", "NumpadEnter"]
+    /// random_prev = ["Z", "Shift+X"]
     /// ```
-    /// A configured action *replaces* that action's bindings. Returns human warnings
+    /// A configured action *replaces* that action's bindings, and its keys leave the defaults
+    /// of every action the file doesn't mention. Returns human warnings
     /// (unparseable file, unknown action, bad chord, duplicate key) — collected
     /// rather than printed so it's unit-testable.
     pub fn merge_toml(&mut self, text: &str) -> Vec<String> {
@@ -581,19 +582,17 @@ impl Keymap {
             }
             self.by_action.insert(action, chords);
         }
-        // Pre-chapter keymaps can already use these chords, even on actions
-        // that come later in ALL. Only yield an inherited chapter default.
-        for chapter in [Action::ChapterPrev, Action::ChapterNext] {
-            if keys.contains_key(chapter.id()) {
-                continue;
-            }
-            if let Some(chord) = self.slot(chapter, 0) {
-                if self.by_action.iter().any(|(&other, bindings)| {
-                    other != chapter && keys.contains_key(other.id()) && bindings.contains(&chord)
-                }) {
-                    self.by_action.remove(&chapter);
-                }
-            }
+        // A file from before a default existed can already use its key, even on an action that
+        // comes later in ALL. The key the person chose wins.
+        let chosen = |a: &Action| keys.contains_key(a.id());
+        let taken: std::collections::HashSet<KeyChord> = self
+            .by_action
+            .iter()
+            .filter(|(a, _)| chosen(a))
+            .flat_map(|(_, chords)| chords.iter().copied())
+            .collect();
+        for (_, chords) in self.by_action.iter_mut().filter(|(a, _)| !chosen(a)) {
+            chords.retain(|c| !taken.contains(c));
         }
         warnings.extend(self.rebuild_index());
         warnings
@@ -658,15 +657,15 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // "Space with intent": always the next item, and it hold-to-blazes.
         (Action::SkipNext, vec![p("Shift+Space")]),
         (Action::Prev, vec![p("Backspace")]),
-        (Action::Random, vec![p("Enter"), p("NumpadEnter")]),
-        (
-            Action::RandomPrev,
-            vec![p("Shift+Enter"), p("Shift+NumpadEnter")],
-        ),
+        // Z and X sit side by side, so they read as back and forward (task #241). Keys match by
+        // position, so they stay together on every layout, whatever the caps say.
+        one(Action::Random, "X"),
+        (Action::RandomPrev, vec![p("Z"), p("Shift+X")]),
         // Shift+Left/Right ride the same pan actions so the video-seek context
         // (task #79 phase 6: bare = ±2 s, Shift = ±10 s) works out of the box;
-        // outside a video they just pan, same as bare. (`migrate_seek_chords`
-        // heals saved keymaps that predate these chords.)
+        // outside a video they do what bare does: pan, or change photos when there's
+        // nothing to pan (task #242). (`migrate_seek_chords` heals saved keymaps that
+        // predate these chords.)
         (Action::PanLeft, vec![p("Left"), p("Shift+Left")]),
         (Action::PanRight, vec![p("Right"), p("Shift+Right")]),
         one(Action::PanUp, "Up"),
@@ -804,7 +803,15 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // there.
         (
             Action::PlayPause,
-            vec![p("P"), p("Cmd+Down"), p("Alt+Down")],
+            // Enter opens or plays, as it does elsewhere (task #241). Second, so the Shortcuts
+            // editor's two columns show P and Enter.
+            vec![
+                p("P"),
+                p("Enter"),
+                p("Cmd+Down"),
+                p("Alt+Down"),
+                p("NumpadEnter"),
+            ],
         ),
         one(Action::FrameNext, "."),
         one(Action::FramePrev, ","),
@@ -1271,8 +1278,9 @@ mod tests {
     #[test]
     fn merge_warns_on_a_duplicate_key() {
         let mut km = Keymap::defaults();
-        // Bind Copy's key onto another action too → collision on rebuild.
-        let warnings = km.merge_toml("[keys]\ninfo = \"Ctrl+C\"\n");
+        // One file giving a key to two actions. (Taking a default's key is no clash:
+        // `saved_keys_win_over_new_defaults`.)
+        let warnings = km.merge_toml("[keys]\ninfo = \"Ctrl+C\"\ncopy = \"Ctrl+C\"\n");
         assert!(
             warnings.iter().any(|w| w.contains("bound to both")),
             "expected a duplicate-key warning, got {warnings:?}"
@@ -1319,10 +1327,67 @@ mod tests {
     fn clear_slot_removes_a_binding_and_promotes() {
         let mut km = Keymap::defaults();
         let chord = |s: &str| KeyChord::parse(s).unwrap();
-        // Random defaults to [Enter, NumpadEnter]; clearing the primary promotes it.
-        km.clear_slot(Action::Random, 0);
-        assert_eq!(km.slot(Action::Random, 0), Some(chord("NumpadEnter")));
-        assert_eq!(km.action_for(&chord("Enter")), None);
+        // Previous Random defaults to [Z, Shift+X]; clearing the primary promotes the other.
+        km.clear_slot(Action::RandomPrev, 0);
+        assert_eq!(km.slot(Action::RandomPrev, 0), Some(chord("Shift+X")));
+        assert_eq!(km.action_for(&chord("Z")), None);
+    }
+
+    /// Task #241: Enter opens or plays, X is Random and Z goes back.
+    #[test]
+    fn enter_opens_x_is_random_and_z_goes_back() {
+        let km = Keymap::defaults();
+        let on = |s: &str| km.action_for(&KeyChord::parse(s).unwrap());
+        for (key, action) in [
+            ("P", Action::PlayPause),
+            ("Enter", Action::PlayPause),
+            ("NumpadEnter", Action::PlayPause),
+            ("X", Action::Random),
+            ("Z", Action::RandomPrev),
+            ("Shift+X", Action::RandomPrev),
+            ("Ctrl+Z", Action::Undo),
+        ] {
+            assert_eq!(on(key), Some(action), "{key}");
+        }
+        assert_eq!(on("Shift+Enter"), None);
+        // The first key is the one menus, tooltips and hints teach; the editor shows two.
+        let slot = |a, i| km.slot(a, i).unwrap().to_string();
+        assert_eq!(slot(Action::PlayPause, 0), "P");
+        assert_eq!(slot(Action::PlayPause, 1), "Enter");
+        assert_eq!(slot(Action::Random, 0), "X");
+        assert_eq!(slot(Action::RandomPrev, 0), "Z");
+    }
+
+    /// A shortcuts file from before #241 keeps its keys, and one that names only a few
+    /// actions never loses a key to a default it doesn't mention.
+    #[test]
+    fn saved_keys_win_over_new_defaults() {
+        let on = |km: &Keymap, s: &str| km.action_for(&KeyChord::parse(s).unwrap());
+        let mut km = Keymap::defaults();
+        let warnings = km.merge_toml(
+            "[keys]\nrandom = [\"Enter\", \"NumpadEnter\"]\nrandom_prev = [\"Shift+Enter\"]\n\
+             play_pause = [\"P\", \"Cmd+Down\", \"Alt+Down\"]\n",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(on(&km, "Enter"), Some(Action::Random));
+        assert_eq!(on(&km, "Shift+Enter"), Some(Action::RandomPrev));
+        assert_eq!(on(&km, "X"), None);
+
+        for (line, key, action) in [
+            ("random = \"Enter\"", "Enter", Action::Random),
+            ("rotate_cw = \"X\"", "X", Action::RotateCw),
+            ("mute_live_audio = \"Z\"", "Z", Action::MuteLiveAudio),
+        ] {
+            let mut km = Keymap::defaults();
+            let warnings = km.merge_toml(&format!("[keys]\n{line}\n"));
+            assert!(warnings.is_empty(), "{line}: {warnings:?}");
+            assert_eq!(on(&km, key), Some(action), "{line}");
+        }
+        // The action that lost a default keeps its others, and shows the one that works.
+        let mut km = Keymap::defaults();
+        km.merge_toml("[keys]\nmute_live_audio = \"Z\"\n");
+        let prev = km.slot(Action::RandomPrev, 0).unwrap();
+        assert_eq!(prev.to_string(), "Shift+X");
     }
 
     #[test]

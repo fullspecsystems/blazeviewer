@@ -536,7 +536,7 @@ fn help_sections() -> Vec<hud::ShortcutSection> {
             &[
                 ("Next image", "Space"),
                 ("Previous image", "\u{232b}"),
-                ("Random image", "Enter"),
+                ("Random image", "X"),
                 ("Slideshow", "S"),
             ],
         ),

@@ -348,6 +348,8 @@ pub struct WelcomePanel {
     pub file_key: String,
     /// The keyboard shortcut hint for Open Folder (e.g. `⇧O` / `Shift+O`), or empty.
     pub folder_key: String,
+    /// The one line about moving through files ([`AppCore::welcome_tip`]), or empty.
+    pub tip: String,
 }
 
 /// The **play hint** (bottom-center, above the info line): a `[icon] Play [P]` button that
@@ -537,6 +539,7 @@ impl PanelFrame {
         let welcome = core.open_panel_visible().then(|| WelcomePanel {
             file_key: core.shortcut_for(Action::OpenFile),
             folder_key: core.shortcut_for(Action::OpenFolder),
+            tip: core.welcome_tip(),
         });
         PanelFrame {
             help,
@@ -1839,22 +1842,30 @@ fn welcome_panel(
                 actions.push(PanelAction::OpenFolder);
             }
             ui.add_space(OPEN_STACK_GAP);
-            // "or drag and drop here" — secondary, centered under the button column.
-            let hint = galley(
-                ui,
-                "or drag and drop here",
-                FontId::new(OPEN_HINT_SIZE, FontFamily::Proportional),
-                panel_secondary(p),
-                f32::INFINITY,
-            );
-            let (hrect, _) =
-                ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
-            paint_vtext(
-                ui,
-                hrect.center().x - hint.size().x / 2.0,
-                hrect.center().y,
-                &hint,
-            );
+            // Secondary lines, centered under the button column. Each takes the column's width
+            // and may be wider than it, so the buttons stay put.
+            let line = |ui: &mut egui::Ui, text: &str| {
+                let hint = galley(
+                    ui,
+                    text,
+                    FontId::new(OPEN_HINT_SIZE, FontFamily::Proportional),
+                    panel_secondary(p),
+                    f32::INFINITY,
+                );
+                let (hrect, _) =
+                    ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
+                paint_vtext(
+                    ui,
+                    hrect.center().x - hint.size().x / 2.0,
+                    hrect.center().y,
+                    &hint,
+                );
+            };
+            line(ui, "or drag and drop here");
+            if !welcome.tip.is_empty() {
+                ui.add_space(OPEN_STACK_GAP);
+                line(ui, &welcome.tip);
+            }
         });
 }
 

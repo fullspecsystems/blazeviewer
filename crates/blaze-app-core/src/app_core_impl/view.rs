@@ -351,6 +351,10 @@ impl AppCore {
     /// The current image texture + screen dimensions for pan-clamp math.
     pub fn screen_and_image(&self) -> Option<(u32, u32, u32, u32)> {
         let fit = self.fit?;
+        #[cfg(test)]
+        if let Some((iw, ih)) = self.nav_tip.image {
+            return Some((iw, ih, fit.max_width, fit.max_height));
+        }
         let (iw, ih) = self.renderer.as_ref()?.image_size();
         Some((iw, ih, fit.max_width, fit.max_height))
     }
@@ -442,7 +446,8 @@ impl AppCore {
         // Contextual seek (task #79 phase 6): while a video plays and the image has
         // no horizontal overflow to pan, the horizontal pan actions seek instead
         // (±2 s, Shift ±10 s, self-timed repeat — OS key-repeat stays ignored).
-        // Pan wins when zoomed with horizontal overflow; vertical pan is untouched.
+        // Pan wins when zoomed with horizontal overflow; vertical pan is untouched. Off a
+        // video, a press with nothing to pan changes photos instead (`arrows.rs`).
         let (raw_px, py) = self.pan_held();
         let mut px = raw_px;
         if raw_px != 0.0

@@ -97,6 +97,7 @@ pub mod perf;
 // the text really was double-encoded. Pure.
 pub mod blaze_key;
 pub mod mojibake;
+pub mod nav_tip;
 pub mod overlay;
 pub mod panels;
 pub mod pdf_text;

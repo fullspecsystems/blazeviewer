@@ -362,12 +362,23 @@ impl AppCore {
     pub(super) fn export_key(
         &mut self,
         key: crate::blaze_key::BlazeKey,
+        mods: contract::Modifiers,
+        repeat: bool,
         res: contract::KeyResolution,
     ) -> bool {
+        use crate::blaze_key::BlazeKey;
         if !self.export_mode_active() {
             return false;
         }
-        let Some(k) = export_key_override(res) else {
+        // Export… is the panel's highlighted button, so Enter presses it, whatever the key does
+        // elsewhere (task #241).
+        let enter = matches!(key, BlazeKey::Enter | BlazeKey::NumpadEnter)
+            && mods == contract::Modifiers::NONE;
+        let k = if enter && !repeat {
+            ExportKey::Commit
+        } else if let Some(k) = export_key_override(res) {
+            k
+        } else {
             return false;
         };
         match k {
@@ -406,7 +417,7 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{photos_named, test_core};
-    use crate::contract::{CoreEvent, KeyResolution, Modifiers};
+    use crate::contract::{CoreEvent, Modifiers};
 
     fn core_on(names: &[&str]) -> AppCore {
         let mut core = test_core();
@@ -727,18 +738,35 @@ mod tests {
     }
 
     #[test]
-    fn row_esc_and_enter_keep_their_global_meanings() {
-        // Owner decision 11 (pinned for revisit): the key layer leaves them alone.
-        let mut core = core_on(&["a.jpg", "b.jpg", "c.jpg"]);
+    fn enter_presses_export_and_never_changes_the_photo() {
+        // Task #241: Export… is the panel's highlighted button, whatever Enter does elsewhere.
+        for bound in ["play_pause", "random"] {
+            for chord in ["Enter", "NumpadEnter"] {
+                let mut core = core_on(&["a.jpg", "b.jpg", "c.jpg"]);
+                core.keymap
+                    .merge_toml(&format!("[keys]\n{bound} = \"{chord}\"\n"));
+                with_dims(&mut core, 0, 4000, 3000);
+                key(&mut core, "E");
+                assert!(!core.export.busy());
+                key(&mut core, chord);
+                assert_eq!(core.target_item, None, "{bound} {chord}: the photo stays");
+                assert_eq!(core.displayed_item, Some(0));
+                assert!(core.held.is_empty());
+                assert!(core.export.busy(), "{bound} {chord}: Export… was pressed");
+            }
+        }
+        // With the panel closed it exports nothing, and neither does a key held since before.
+        let mut core = core_on(&["a.jpg", "b.jpg"]);
+        with_dims(&mut core, 0, 4000, 3000);
+        key(&mut core, "Enter");
+        assert!(!core.export.busy());
         key(&mut core, "E");
-        let res = contract::resolve_key_down(
-            &core.keymap,
-            crate::keymap::KeyChord::parse("Enter").unwrap().code,
-            Modifiers::NONE,
-            false,
-        );
-        assert!(crate::export_panel::export_key_override(res).is_none());
-        assert!(matches!(res, KeyResolution::NavStart(Action::Random)));
+        core.handle(CoreEvent::KeyDown {
+            key: crate::keymap::KeyChord::parse("Enter").unwrap().code,
+            mods: Modifiers::NONE,
+            repeat: true,
+        });
+        assert!(!core.export.busy());
     }
 
     #[test]

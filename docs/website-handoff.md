@@ -6,6 +6,31 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Arrows, Enter, Random and Previous Random (all platforms)**
+
+- **Left** and **Right** go to the previous or next photo when there's nothing to
+  pan sideways, and holding one blazes, like Space. Zoomed in, they pan and stop
+  at the edge. They still seek a video, playing, paused or ended, and turn a 3D
+  model. Up and Down only pan.
+- **Enter** does what P does: goes into an archive or PDF, asks for a locked PDF's
+  password, plays or pauses. On a plain photo it does nothing. P stays the key
+  shown in menus and on the Open and Play buttons.
+- **Random** is **X**. **Previous Random** is **Z** or **Shift+X**, and now returns
+  to the photo you jumped from. Enter and Shift+Enter no longer do either.
+- In Export, Enter presses **Export…**. Ctrl+Enter and Command-Return still work.
+- Anyone who saved a change in Settings > Shortcuts keeps all their old keys,
+  Enter for Random included, until they reset them there.
+- The second press in a row of a key with nothing to do (Up at fit, Right at a
+  zoomed photo's edge, Enter on a photo) shows "Space for next · Backspace for
+  previous", with the person's own keys. The Mac shows ⌫. Over a playing video it
+  names Shift+Space. Never during a slideshow.
+- The blank window says "Space for next · hold to blaze through files". The
+  toolbar's Previous and Next tooltips and the shortcuts list mention holding too.
+- Guides: Keyboard Shortcuts (Random, Previous Random, Play/Pause, Pan, Enter an
+  archive, Browse a PDF), Browse in Random Order, Zoom and Pan, Export, and any
+  screenshot of the blank window.
+- Tested in the app on macOS 15 and Linux. Windows still needs a look.
+
 **Unreleased · Rowan · Names in other scripts (Windows and Linux)**
 
 - File and folder names in Korean, Japanese, Chinese, Thai, Hindi and more now
@@ -16,7 +41,7 @@ the published manual. Use the Git history of this file for earlier releases.
   still shows boxes. Ubuntu's desktop includes them.
 - Don't claim Arabic or Hebrew yet: letters aren't joined or ordered right to
   left. Hindi letters show, but some that should combine don't.
-- Tested in the Linux app. Windows still needs a look.
+- Tested in the app on Linux, Windows x64 and Windows ARM64.
 
 **Unreleased · Rowan · The screen stays on during a slideshow (all platforms)**
 

@@ -14,6 +14,7 @@
 /// dispatch and the residency engine.
 mod animation;
 mod archive_open;
+mod arrows;
 mod audio_tracks;
 mod background;
 mod chapters;
@@ -362,6 +363,7 @@ impl AppCore {
             play_hint_seq: 0,
             toast_native: None,
             toast_seq: 0,
+            nav_tip: Default::default(),
             wait_started: None,
             pie_finish: None,
             pie_glow_started: None,
@@ -852,22 +854,31 @@ impl AppCore {
             CoreEvent::KeyDown { key, mods, repeat } => {
                 self.mods = mods;
                 let res = contract::resolve_key_down(&self.keymap, key, mods, repeat);
-                // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick) comes first.
-                if self.export_key(key, res) {
-                    return;
+                if !repeat {
+                    self.nav_tip.begin_press();
                 }
                 match res {
+                    // Export mode's contextual layer (`[` / `]` = quality, `Y` = flick, Enter =
+                    // Export…) comes first.
+                    _ if self.export_key(key, mods, repeat, res) => {}
                     KeyResolution::Ignore => {}
                     KeyResolution::OneShot(Action::Quit) if key == BlazeKey::Escape => {
                         self.escape_pressed()
                     }
                     KeyResolution::OneShot(act) => self.dispatch_action(act),
                     KeyResolution::NavStart(act) => self.nav_press(key, act),
+                    KeyResolution::HeldStart(
+                        act
+                        @ (Action::PanLeft | Action::PanRight | Action::PanUp | Action::PanDown),
+                    ) => self.pan_press(key, act),
                     KeyResolution::HeldStart(act) => {
                         self.held.insert(key, act);
                     }
                     KeyResolution::FrameStepStart(act) => self.frame_step_press(key, act),
                     KeyResolution::RepeatStart(act) => self.slideshow_adjust_press(key, act),
+                }
+                if !repeat {
+                    self.end_key_press();
                 }
             }
             CoreEvent::KeyUp { key } => {

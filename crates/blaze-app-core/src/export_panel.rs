@@ -1009,8 +1009,7 @@ pub enum ExportKey {
     Quality(i32),
     /// Flick between the export and the original (a hold peeks).
     Flick,
-    /// Export… with the current settings (reserved for the pinned `Enter` revisit).
-    #[allow(dead_code)]
+    /// Export… with the current settings: Enter, as for any highlighted button (task #241).
     Commit,
     /// Leave the mode (reserved for the pinned `Esc` revisit).
     #[allow(dead_code)]

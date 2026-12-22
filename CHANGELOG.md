@@ -15,6 +15,13 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- The Left and Right arrows go to the previous and next photo when the photo fits the window.
+  Zoomed in, they still move around it. They still seek a video and turn a 3D model.
+- Enter opens an archive or PDF and plays or pauses a video, like P. Random is now X and
+  Previous Random is Z, side by side, or Shift+X. If you've saved your own shortcuts, they
+  stay as they are.
+- In Export, Enter presses Export….
+- Pressing a key that has nothing to do, twice in a row, shows which keys change photos.
 - Esc in full screen asks before it quits, unless you choose otherwise. Press Esc again to
   stay. In a window, Esc still quits.
 - Files and folders sort by number the way Finder and Explorer do, so photo2 comes before
@@ -31,6 +38,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Previous Random goes back to the photo you were on. After a single jump, it could show an
+  unrelated one.
 - A permanent delete now always applies to the file named in the question, even if the
   folder changes while the question is open. If that file is no longer open, nothing is
   deleted.

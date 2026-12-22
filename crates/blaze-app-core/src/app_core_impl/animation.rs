@@ -155,6 +155,8 @@ impl AppCore {
         }
         if self.has_motion(item) {
             self.start_animation_decode(item, AnimWant::Play);
+        } else {
+            self.dead_press();
         }
     }
 

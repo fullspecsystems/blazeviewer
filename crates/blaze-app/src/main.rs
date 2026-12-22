@@ -9,9 +9,11 @@
 //! frame until its decode lands, then shows it — blaze speed is min(refresh, decode).
 //!
 //!   space       next photo  ·  ⌫  previous photo
-//!   enter       random photo (precomputed shuffle; hold to blaze)
-//!   shift+enter  previous random photo (step back through the random walk)
-//!   ← ↑ ↓ →     pan around the photo (hold; accelerates)
+//!   ← / →       previous / next photo when it fits; pan when it doesn't
+//!   ↑ / ↓       pan (hold; accelerates)
+//!   p / enter   open an archive or PDF, play or pause a video
+//!   x           random photo (precomputed shuffle; hold to blaze)
+//!   z / shift+x  previous random photo (step back through the random walk)
 //!   = / -       zoom in / out (hold; accelerates; numpad +/- too)
 //!   8 / 9       scaling mode: fit / fill (all prefetched)
 //!   0           toggle original 1:1 ↔ fit
@@ -268,7 +270,7 @@ fn esc_quits(guard: Option<Instant>, now: Instant) -> bool {
 ///
 /// How it bites (#138): egui fires a focused button on key *press*, so the Enter that confirms a
 /// delete closes the dialog while the key is still down. Focus returns to the main window, the
-/// dialog guard is already off, and the replayed Enter ran `Action::Random` on top of the delete.
+/// dialog guard is already off, and the replayed Enter ran its viewer action on top of the delete.
 ///
 /// Presses only: the fabricated *release* on focus loss is part of the held-key release net.
 fn is_focus_replay_press(is_synthetic: bool, state: ElementState) -> bool {
@@ -1207,6 +1209,7 @@ impl App {
             play_hint_seq: 0,
             toast_native: None,
             toast_seq: 0,
+            nav_tip: Default::default(),
             wait_started: None,
             pie_finish: None,
             pie_glow_started: None,

@@ -81,6 +81,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         }
         for item in toolbar.items {
             switch item.itemIdentifier {
+            case .navigation, .random:
+                refreshTips(item.view as? HoldSegmentedControl)
             case .scale:
                 (item as? NSToolbarItemGroup)?.selectedIndex = Int(s.scale)
             case .folderTree:
@@ -112,6 +114,15 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             default:
                 break
             }
+        }
+    }
+
+    /// Previous / Next / Random name their keys, which the Shortcuts editor can change.
+    private func refreshTips(_ seg: HoldSegmentedControl?) {
+        guard let seg, let model else { return }
+        for (i, segment) in seg.names.enumerated() {
+            let tip = model.toolbarTip(segment.name, segment.id)
+            if seg.toolTip(forSegment: i) != tip { seg.setToolTip(tip, forSegment: i) }
         }
     }
 
@@ -322,8 +333,9 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         seg.focusRingType = .none
         for (i, img) in images.enumerated() {
             seg.setImage(img, forSegment: i)
-            if i < tips.count { seg.setToolTip(tips[i], forSegment: i) }
         }
+        seg.names = Array(zip(tips, actionIds)).map { (name: $0, id: $1) }
+        refreshTips(seg)
         seg.onPress = { [weak self] idx in
             guard idx >= 0, idx < actionIds.count else { return }
             self?.model?.beginPointerNav(actionIds[idx])
@@ -487,6 +499,8 @@ final class HoldSegmentedControl: NSSegmentedControl {
     var onPress: ((Int) -> Void)?
     /// Released (regardless of where the cursor ended up — the down-view gets the up).
     var onRelease: (() -> Void)?
+    /// Each segment's name and Action id, for its tooltip.
+    var names: [(name: String, id: String)] = []
 
     private var holding = false
 

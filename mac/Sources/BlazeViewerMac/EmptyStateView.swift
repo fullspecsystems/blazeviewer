@@ -2,8 +2,8 @@
 // blank canvas when no photos are loaded. It replaces the HUD "Press O to open" panel;
 // because it's a real SwiftUI view, its buttons carry their own hover/click (so the
 // cursor no longer leaks through an overlaid panel to a HUD hit-rect). Kept deliberately
-// minimal (owner call 2026-07-05): just the two opens + drag-and-drop — see the note in
-// `body` on why the nav/shortcut tips were removed. The core owns visibility
+// minimal (owner calls 2026-07-05 and 2026-12-22): the two opens, drag-and-drop and one line
+// about moving through files. The core owns visibility
 // (`open_panel_visible`) and the shortcut lookups (`action_shortcut`); this view just
 // composes them.
 
@@ -60,12 +60,16 @@ struct EmptyStateView: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, Layout.edge - 6)
 
-            // Owner call (2026-07-05): the Next/Previous/Random tips + "Show Shortcuts"
-            // link that used to live here made the welcome screen feel cluttered. This
-            // screen should stay just the two opens + drag-and-drop for a clean first
-            // impression; a togglable toolbar (task #55) is the planned home for
-            // discoverable nav/panel affordances instead — visible by default for new
-            // users, hideable for advanced ones.
+            // One line about moving through files, and no more (owner, 2026-12-22): the list
+            // of Next/Previous/Random tips that used to be here felt cluttered.
+            if !model.welcomeTip.isEmpty {
+                Text(model.welcomeTip)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.top, Layout.edge)
+            }
         }
         .padding(48)
         // No keyboard-focus ring on the opens — the core owns keys, and a blue outline

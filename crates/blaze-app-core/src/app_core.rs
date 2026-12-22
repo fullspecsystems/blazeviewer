@@ -863,6 +863,8 @@ pub struct AppCore {
     /// Monotonic toast counter — the shell keys its entrance animation off it, so an identical
     /// message firing twice still re-animates.
     pub toast_seq: u64,
+    /// Two dead key presses in a row name the keys that change photos (task #242).
+    pub nav_tip: crate::nav_tip::NavTip,
     /// When the current decode-wait started, for the delayed loading pie.
     pub wait_started: Option<Instant>,
     /// When the loading pie should finish its sweep.

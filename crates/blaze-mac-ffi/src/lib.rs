@@ -396,6 +396,28 @@ impl AppCoreHandle {
             .unwrap_or_default()
     }
 
+    /// The blank window's one line about moving through files, or "" when Next has no key.
+    fn welcome_tip(&self) -> String {
+        self.core.welcome_tip()
+    }
+
+    /// The tooltip for a toolbar button: its name, the action's key, and for Previous and Next
+    /// what holding does (task #242).
+    fn toolbar_tip(&self, name: &str, id: &str) -> String {
+        let key = self.action_shortcut(id);
+        let tip = if key.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name} ({key})")
+        };
+        match Action::from_id(id) {
+            Some(Action::Next | Action::Prev) => {
+                format!("{tip} \u{b7} {}", blaze_app_core::nav_tip::HOLD_HINT)
+            }
+            _ => tip,
+        }
+    }
+
     fn help_row_count(&self) -> usize {
         self.help_snapshot.len()
     }
@@ -5716,6 +5738,8 @@ mod ffi {
         // shortcut lookup by Action id for the welcome surface's tips.
         fn open_panel_visible(&self) -> bool;
         fn action_shortcut(&self, id: &str) -> String;
+        fn welcome_tip(&self) -> String;
+        fn toolbar_tip(&self, name: &str, id: &str) -> String;
 
         // The native Inspector (Details / Text / Describe tabs, task #54).
         fn inspector_visible(&self) -> bool;

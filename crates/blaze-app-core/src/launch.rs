@@ -94,7 +94,7 @@ impl LaunchOverrides {
     /// | `false`   | `false`   | `Forward`     | 1 → 2 → 3 … |
     /// | `false`   | `true`    | `Backward`    | … 3 → 2 → 1 |
     /// | `true`    | `false`   | `Random`      | random walk forward |
-    /// | `true`    | `true`    | `RandomPrev`  | random walk backward (the `Shift+Enter` action) |
+    /// | `true`    | `true`    | `RandomPrev`  | random walk backward (the `Z` action) |
     pub fn launch_nav(&self) -> Nav {
         match (self.shuffle, self.reverse) {
             (false, false) => Nav::Forward,
@@ -166,7 +166,7 @@ mod tests {
         assert_eq!(nav(false, false), Nav::Forward);
         assert_eq!(nav(false, true), Nav::Backward);
         assert_eq!(nav(true, false), Nav::Random);
-        // --shuffle --reverse == reverse shuffle == the Shift+Enter (RandomPrev) action.
+        // --shuffle --reverse == reverse shuffle == the Z (RandomPrev) action.
         assert_eq!(nav(true, true), Nav::RandomPrev);
     }
 

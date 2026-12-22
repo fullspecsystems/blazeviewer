@@ -3230,6 +3230,35 @@ mod tests {
         );
     }
 
+    /// #242: ← and → seek a video and never leave it, to the last frame and past it.
+    #[test]
+    fn a_video_keeps_left_and_right_for_seeking() {
+        use crate::blaze_key::BlazeKey;
+        use crate::video::VideoSessionState::*;
+        for state in [Playing, Paused, Ended] {
+            let mut core = core_with_a_native_video();
+            if let Some(crate::video_native::ActiveVideoBackend::Native(p)) = core.video.as_mut() {
+                p.on_state_changed(blaze_decode::VideoSessionId(7), state);
+            }
+            let before = core.target_item;
+            core.effects.clear();
+            core.handle(contract::CoreEvent::KeyDown {
+                key: BlazeKey::ArrowRight,
+                mods: contract::Modifiers::NONE,
+                repeat: false,
+            });
+            core.apply_view_holds(core.now);
+            assert_eq!(core.target_item, before, "{state:?}");
+            assert_eq!(core.held_nav(), None);
+            assert!(
+                core.effects
+                    .iter()
+                    .any(|e| matches!(e, contract::CoreEffect::SeekVideoBy { .. })),
+                "{state:?} seeks"
+            );
+        }
+    }
+
     /// #94: once the clip has ENDED (or the session is gone), space is plain
     /// navigation again — it must not replay the video, and it arms
     /// hold-to-blaze exactly like before.

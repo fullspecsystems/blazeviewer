@@ -274,6 +274,12 @@ pub fn toolbar(
         }
     };
 
+    // Previous and Next also say what holding them does (task #242).
+    let hold_tip = |name: &str, action: Action| {
+        let hint = blaze_app_core::nav_tip::HOLD_HINT;
+        format!("{} \u{b7} {hint}", tip(name, action))
+    };
+
     // Accumulated across both nav groups, reconciled after the panel closes.
     let pressed_now = egui::TopBottomPanel::top("blaze_toolbar")
         .exact_height(TOOLBAR_H)
@@ -296,7 +302,7 @@ pub fn toolbar(
                     Icon::ChevronLeft,
                     Action::Prev,
                     false,
-                    &tip("Previous", Action::Prev),
+                    &hold_tip("Previous", Action::Prev),
                     &mut pressed,
                 );
                 nav_btn(
@@ -305,7 +311,7 @@ pub fn toolbar(
                     Icon::ChevronRight,
                     Action::Next,
                     false,
-                    &tip("Next", Action::Next),
+                    &hold_tip("Next", Action::Next),
                     &mut pressed,
                 );
 

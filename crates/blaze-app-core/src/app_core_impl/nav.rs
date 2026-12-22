@@ -320,6 +320,12 @@ impl AppCore {
             }
             return;
         }
+        self.nav_start(key, action);
+    }
+
+    /// Change photos with `action`, and keep going while `key` is held: what a navigation key
+    /// does, and what ← and → do on a photo that fits (`arrows.rs`).
+    pub(super) fn nav_start(&mut self, key: BlazeKey, action: Action) {
         self.held.insert(key, action);
         self.hold_start = Some(self.now);
         let Some(nav) = nav_of(action) else {
@@ -469,12 +475,12 @@ mod tests {
     use crate::contract::CoreEvent;
     use crate::BlazeKey;
 
-    /// Shift+Return steps back through the random walk, end to end from the key the Mac host
-    /// sends ("Return") through the keymap to the playlist.
+    /// X goes to a random photo, and Z or Shift+X steps back through the walk, end to end from
+    /// the key name the Mac host sends through the keymap to the playlist.
     #[test]
-    fn shift_return_steps_back_through_the_random_walk() {
-        let press = |core: &mut AppCore, shift: bool| {
-            let key = BlazeKey::from_name("Return").unwrap();
+    fn z_and_shift_x_step_back_through_the_random_walk() {
+        let press = |core: &mut AppCore, name: &str, shift: bool| {
+            let key = BlazeKey::from_name(name).unwrap();
             let mods = crate::contract::Modifiers {
                 shift,
                 ..Default::default()
@@ -492,12 +498,17 @@ mod tests {
         core.playlist = Playlist::new(5, 7).with_cursor(0);
         core.displayed_item = Some(0);
         core.target_item = Some(0);
-        press(&mut core, false);
+        press(&mut core, "X", false);
         let first = core.target_item;
-        press(&mut core, false);
-        assert_ne!(core.target_item, first);
-        press(&mut core, true);
+        press(&mut core, "X", false);
+        let second = core.target_item;
+        assert_ne!(second, first);
+        press(&mut core, "Z", false);
         assert_eq!(core.target_item, first, "back to the previous random photo");
+        press(&mut core, "X", false);
+        assert_eq!(core.target_item, second);
+        press(&mut core, "X", true);
+        assert_eq!(core.target_item, first, "Shift+X is the same step back");
     }
 
     #[test]

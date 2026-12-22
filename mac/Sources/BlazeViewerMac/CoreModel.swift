@@ -1570,6 +1570,14 @@ final class CoreModel {
         core.action_shortcut(id).toString()
     }
 
+    /// The line under the Open buttons ("Space for next · hold to blaze through files").
+    var welcomeTip: String { core.welcome_tip().toString() }
+
+    /// A toolbar button's tooltip, with the action's current key ("Next (Space) · hold to…").
+    func toolbarTip(_ name: String, _ id: String) -> String {
+        core.toolbar_tip(name, id).toString()
+    }
+
     /// Right-click over the photo: ask the core for the context-menu description; the
     /// resulting ShowContextMenu effect pops it at the stashed event location.
     func contextMenu(at event: NSEvent, in view: NSView) {

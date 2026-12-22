@@ -116,8 +116,7 @@ impl AppCore {
     /// The keybindings help table: a title row, then every hotkey → action as a
     /// shaded-key / description pair. The key labels are read from the live keymap
     /// (task #8 — single source of truth), so rebinding a key updates the help. A
-    /// few rows stay curated: pan (shown as arrow glyphs), help (`/ or ?`), and the
-    /// "hold to blaze" hint (no single binding).
+    /// few rows stay curated: pan (shown as arrow glyphs) and help (`/ or ?`).
     /// The user-facing shortcut hint for an action, formatted for this platform: on macOS the
     /// menu's ⌘-accelerator ([`menu::macos_menu_chord`]) where one exists — so Copy shows ⌘C and
     /// Move to Trash shows ⌘⌫, matching the menu bar rather than the keymap's legacy binding —
@@ -164,6 +163,9 @@ impl AppCore {
                         sc(Action::SkipNext),
                     ),
                     row("Previous image", sc(Action::Prev)),
+                    row("Blaze ahead (hold)", sc(Action::Next)),
+                    // When it fits the window; Pan is under View & Zoom.
+                    row("Change photo", two(Action::PanLeft, Action::PanRight)),
                     row("Random image", sc(Action::Random)),
                     row("Previous random", sc(Action::RandomPrev)),
                     row("Slideshow", sc(Action::SlideshowToggle)),
