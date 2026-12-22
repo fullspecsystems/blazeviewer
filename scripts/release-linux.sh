@@ -102,14 +102,15 @@ MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/avif;im
 EOF
 cp "$DESKTOP" "$APPDIR/blazeviewer.desktop"
 
-# Custom launcher: look in our lib dir first at load time.
+# Custom launcher. Don't set LD_LIBRARY_PATH here: every program Blaze starts would inherit it
+# and load our older libraries, which broke xdg-open's helpers on newer systems (task #235).
+# linuxdeploy gives the app and each bundled library a relative runpath, so nothing needs it.
 # Written *outside* the AppDir — linuxdeploy copies it in as AppRun (copying it onto itself
 # would fail), so it must not already sit at the destination path.
 APPRUN_TMPL="$DIST/AppRun.template"
 cat > "$APPRUN_TMPL" <<'EOF'
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "${0}")")"
-export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
 exec "$HERE/usr/bin/blazeviewer" "$@"
 EOF
 chmod +x "$APPRUN_TMPL"
