@@ -70,6 +70,7 @@ with any pre-release suffix carried only by the tag.
 - Quick Sort never replaces a file that's already there, and where names can differ only in
   capitals, each photo keeps its own label files.
 - Opening a photo while Blaze Viewer finishes Quick Sort files before quitting keeps it open.
+- On Windows, a photo you open just as Blaze Viewer is closing opens. It could be lost.
 - An export never replaces a file that arrives after you choose its name.
 - Changing a shortcut keeps an action's other keys. They were lost if Settings didn't show them.
 - Undoing a Quick Sort copy moves the copy to the Trash or Recycle Bin. If you've edited the
