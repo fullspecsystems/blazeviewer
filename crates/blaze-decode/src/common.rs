@@ -11,6 +11,21 @@ use std::io::Cursor;
 use crate::orientation::apply_orientation;
 use crate::{ColorTransform, DecodeError, DecodedImage, FitBox, PixelFormat};
 
+/// The EXIF in a container's bytes. A tag that breaks the rules costs only that tag: cameras
+/// write such tags, and the date and orientation beside them are still good.
+pub(crate) fn read_exif(bytes: &[u8]) -> Option<exif::Exif> {
+    exif::Reader::new()
+        .continue_on_error(true)
+        .read_from_container(&mut Cursor::new(bytes))
+        .or_else(|e| e.distill_partial_result(|_| {}))
+        .ok()
+}
+
+/// [`read_orientation`] for callers outside the crate, who must agree with how photos are drawn.
+pub fn exif_orientation(bytes: &[u8]) -> u32 {
+    read_orientation(bytes)
+}
+
 /// Read the EXIF Orientation tag (1..=8) from a container's bytes; 1 (upright) if
 /// absent or unparseable. Works for any container `exif` understands (JPEG, TIFF,
 /// HEIF, PNG, WebP).
@@ -20,8 +35,7 @@ use crate::{ColorTransform, DecodeError, DecodedImage, FitBox, PixelFormat};
 /// returns 1 and the photo shows sideways. `fields()` yields primary IFD first, so
 /// the first Orientation found is the most authoritative.
 pub(crate) fn read_orientation(bytes: &[u8]) -> u32 {
-    let mut cursor = Cursor::new(bytes);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor) {
+    if let Some(exif) = read_exif(bytes) {
         for field in exif.fields() {
             if field.tag == exif::Tag::Orientation {
                 if let Some(v) = field.value.get_uint(0) {

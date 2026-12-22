@@ -81,6 +81,7 @@ pub use pdf::pdf_bytes;
 // when every viable candidate agrees, else omitted."
 pub mod genmeta;
 pub mod image_text;
+mod jpeg_orientation;
 pub mod keymap;
 pub mod launch;
 pub mod live_model;

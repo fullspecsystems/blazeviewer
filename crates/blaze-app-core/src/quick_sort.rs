@@ -621,7 +621,7 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Some network drives refuse a flush, and so does a read-only file on Windows. The size check
 /// still covers the copy.
-fn flush_unsupported(e: &std::io::Error) -> bool {
+pub(crate) fn flush_unsupported(e: &std::io::Error) -> bool {
     use std::io::ErrorKind::{InvalidInput, PermissionDenied, Unsupported};
     matches!(e.kind(), InvalidInput | PermissionDenied | Unsupported)
 }

@@ -18,7 +18,6 @@
 //! export worker to run per file; panic-safe like the decode.
 
 use std::borrow::Cow;
-use std::io::Cursor;
 use std::sync::Arc;
 
 use blaze_encode::SourceMetadata;
@@ -41,10 +40,7 @@ fn exif_block(bytes: &[u8]) -> Option<Vec<u8>> {
     if let Some(block) = jxl_exif(bytes) {
         return Some(block.to_vec());
     }
-    let exif = exif::Reader::new()
-        .read_from_container(&mut Cursor::new(bytes))
-        .ok()?;
-    Some(exif.buf().to_vec())
+    Some(crate::common::read_exif(bytes)?.buf().to_vec())
 }
 
 /// The file as a TIFF structure, when it is one: borrowed for a plain TIFF, or a copy with the
@@ -105,6 +101,7 @@ mod tests {
     use blaze_encode::{MetadataChoice, OutputMetadata, PrepareSpec};
     use exif::experimental::Writer;
     use exif::{Field, In, Rational, Tag, Value};
+    use std::io::Cursor;
 
     fn field(tag: Tag, value: Value) -> Field {
         Field {

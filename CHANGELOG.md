@@ -25,6 +25,11 @@ with any pre-release suffix carried only by the tag.
   deleted.
 - Undoing a delete while a folder is still loading keeps the photo on screen and the
   file list in step.
+- Save Rotation changes only the photo's orientation. The date, location and other camera
+  details stay exactly as they were. If a photo's metadata can't be read, Blaze Viewer says
+  so and leaves the photo alone.
+- Photos with one unusual metadata tag now show the rest of their details, and turn the
+  right way up.
 - Quitting with files still waiting in Quick Sort finishes them first, then quits. Quit
   again to stop right away.
 - Quick Sort copies to another drive appear under their real name only when they're

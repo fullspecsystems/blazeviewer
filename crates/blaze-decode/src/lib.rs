@@ -276,6 +276,7 @@ pub use ffmpeg::video_producer::run_ff_video_producer;
 // The demux-only compressed packet source (video-overhaul Phase 3): feeds the
 // macOS AVSampleBufferDisplayLayer presenter compressed access units + the
 // hvcC/avcC/DoVi config a CMVideoFormatDescription needs.
+pub use common::exif_orientation;
 pub use export::{
     decode_named_bytes_for_export, export_source_from_decoded, read_export_metadata,
     ExportDecodeError,

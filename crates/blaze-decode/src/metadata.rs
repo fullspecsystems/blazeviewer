@@ -3,14 +3,11 @@
 //! Reads every EXIF field as `(tag, value)` display strings from in-memory bytes.
 //! Privacy (task #2): on-demand from RAM only — nothing is cached to disk.
 
-use std::io::Cursor;
-
 /// All EXIF fields as `(tag, display value)` pairs, in file order. Empty when the
 /// bytes carry no EXIF (or aren't a container `exif` understands).
 pub fn read_exif_fields(bytes: &[u8]) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let mut cursor = Cursor::new(bytes);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor) {
+    if let Some(exif) = crate::common::read_exif(bytes) {
         for f in exif.fields() {
             let tag = f.tag.to_string();
             out.push((tag, field_value(f, &exif)));
@@ -60,8 +57,7 @@ fn field_value(f: &exif::Field, exif: &exif::Exif) -> String {
 /// the overwhelmingly common case. `JIS` is not decoded (no sample, and guessing
 /// an encoding is exactly what this function exists to avoid).
 pub fn read_exif_user_comment(bytes: &[u8]) -> Option<String> {
-    let mut cursor = Cursor::new(bytes);
-    let exif = exif::Reader::new().read_from_container(&mut cursor).ok()?;
+    let exif = crate::common::read_exif(bytes)?;
     let field = exif.get_field(exif::Tag::UserComment, exif::In::PRIMARY)?;
     let exif::Value::Undefined(raw, _) = &field.value else {
         return None;

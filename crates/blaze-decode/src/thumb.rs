@@ -197,9 +197,7 @@ fn to_u8(v: f32) -> u8 {
 /// order, like RAW previews). `None` when there is no usable thumbnail — the
 /// caller falls through to a normal fitted decode.
 pub fn exif_thumbnail(bytes: &[u8]) -> Option<DecodedImage> {
-    let exif = exif::Reader::new()
-        .read_from_container(&mut std::io::Cursor::new(bytes))
-        .ok()?;
+    let exif = crate::common::read_exif(bytes)?;
     let offset = exif
         .get_field(exif::Tag::JPEGInterchangeFormat, exif::In::THUMBNAIL)?
         .value

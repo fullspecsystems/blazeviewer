@@ -5,16 +5,21 @@
 //! The pure parts — composing the new orientation from the file's existing
 //! orientation plus the applied quarter-turns ([`compose_orientation`]) and the
 //! format-eligibility gate ([`is_orientation_writable`]) — are unit-tested here. The
-//! actual EXIF write (atomic temp-write → rename) is the I/O shell ([`write_orientation`]).
+//! actual EXIF write (atomic temp-write → rename) is the I/O shell ([`write_orientation`]), and
+//! [`crate::jpeg_orientation`] changes the bytes.
 //!
 //! Policy: this **modifies the user's file**, so it only ever runs on an explicit
 //! command (File ▸ Save Rotation / `Ctrl+S`), never as a byproduct of viewing — the
 //! "modify only on explicit command" boundary documented in CLAUDE.md.
 
+use std::io::Write;
+use std::path::Path;
+
 use blaze_render::Rotation;
-use little_exif::exif_tag::ExifTag;
-use little_exif::metadata::Metadata;
-use std::path::{Path, PathBuf};
+
+use crate::export_worker::temp_path;
+use crate::jpeg_orientation::with_orientation;
+use crate::quick_sort::flush_unsupported;
 
 /// Apply one 90° **clockwise** turn to an EXIF orientation (1..=8). The eight
 /// orientations split into two 4-cycles under a quarter turn: the rotation-only set
@@ -65,82 +70,52 @@ pub fn is_orientation_writable(path: &Path) -> bool {
     matches!(ext.as_deref(), Some("jpg" | "jpeg" | "jpe" | "jfif"))
 }
 
-/// Read the file's current EXIF Orientation from already-parsed `md` (default `1` =
-/// normal if absent).
-fn base_orientation(md: &Metadata) -> u8 {
-    md.get_tag(&ExifTag::Orientation(Vec::new()))
-        .next()
-        .and_then(|t| match t {
-            ExifTag::Orientation(v) => v.first().copied(),
-            _ => None,
-        })
-        .unwrap_or(1) as u8
-}
-
-/// Read `path`'s current EXIF Orientation (1 if absent/unreadable). Captured *before*
-/// a save so the change can be reversed (Edit ▸ Undo) by writing this value back via
-/// [`set_orientation`].
-pub fn read_orientation(path: &Path) -> u8 {
-    Metadata::new_from_path(path)
-        .map(|md| base_orientation(&md))
-        .unwrap_or(1)
-}
-
-/// Write an absolute EXIF **Orientation** value to `path`, losslessly and atomically —
-/// the shared core of [`write_orientation`] (save) and the Edit ▸ Undo restore. Copies
-/// the file to a sibling temp, rewrites only the Orientation tag (so the compressed
-/// scan + other segments — ICC, etc. — ride along untouched), then renames the temp
-/// over the original (atomic on the same volume, so a crash mid-write can't corrupt the
-/// photo). Caller must gate on [`is_orientation_writable`] (JPEG only).
-pub fn set_orientation(path: &Path, orientation: u8) -> std::io::Result<()> {
-    // Read existing metadata. little_exif errors ("No EXIF data found!") on a JPEG
-    // with no EXIF segment — that's not a failure for us; we start fresh and
-    // write_to_file inserts a new APP1/EXIF segment. A genuinely missing/unreadable
-    // file surfaces at the copy step below.
-    let mut md = Metadata::new_from_path(path).unwrap_or_else(|_| Metadata::new());
-    md.set_tag(ExifTag::Orientation(vec![orientation as u16]));
-
-    // Operate on a temp copy in the same directory, then rename over the original.
-    let tmp = temp_sibling(path);
-    std::fs::copy(path, &tmp)?;
-    if let Err(e) = md.write_to_file(&tmp) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
-}
-
 /// Persist the in-RAM rotation `rot` to `path`'s EXIF Orientation tag, losslessly.
-/// Composes the file's current orientation with the applied quarter-turns and writes
-/// the result via [`set_orientation`]. Returns the orientation value written. Caller
-/// must gate on [`is_orientation_writable`] (JPEG only).
+/// Composes the orientation the viewer applied with the quarter-turns, and writes the result.
+/// Returns the orientation from before, for Edit ▸ Undo. Caller must gate on
+/// [`is_orientation_writable`] (JPEG only).
 pub fn write_orientation(path: &Path, rot: Rotation) -> std::io::Result<u8> {
-    let new = compose_orientation(read_orientation(path), rot);
-    set_orientation(path, new)?;
-    Ok(new)
+    let jpeg = std::fs::read(path)?;
+    // The viewer's own reading, so the turns are added to the picture the user saw.
+    let before = u8::try_from(blaze_decode::exif_orientation(&jpeg))
+        .ok()
+        .filter(|o| (1..=8).contains(o))
+        .unwrap_or(1);
+    replace(path, &jpeg, compose_orientation(before, rot))?;
+    Ok(before)
 }
 
-/// A sibling temp path in the same directory as `path`, **preserving the original
-/// extension** (e.g. `IMG.jpg` → `IMG.pbsave.jpg`) so `little_exif` still recognizes
-/// it as JPEG (it dispatches by extension) and the final rename is same-volume, hence
-/// atomic. A fixed infix is fine: Save is interactive and one-at-a-time, and the copy
-/// overwrites any stale leftover.
-fn temp_sibling(path: &Path) -> PathBuf {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut name = std::ffi::OsString::new();
-    if let Some(stem) = path.file_stem() {
-        name.push(stem);
+/// Write an absolute EXIF **Orientation** value to `path` — the Edit ▸ Undo half of
+/// [`write_orientation`].
+pub fn set_orientation(path: &Path, orientation: u8) -> std::io::Result<()> {
+    replace(path, &std::fs::read(path)?, orientation)
+}
+
+/// Put `jpeg`, with its orientation changed, in place of `path`. A copy is changed, flushed and
+/// then renamed over the original (atomic on the same volume), so a crash can't leave part of a
+/// photo. Starting from a copy keeps the file's permissions and tags. Metadata that can't be
+/// followed is `InvalidData`, and the photo is left alone.
+fn replace(path: &Path, jpeg: &[u8], orientation: u8) -> std::io::Result<()> {
+    let changed = with_orientation(jpeg, orientation)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    let temp = temp_path(path, "rotate");
+    let written = std::fs::copy(path, &temp)
+        .and_then(|_| {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&temp)?;
+            file.write_all(&changed)?;
+            match file.sync_all() {
+                Err(e) if !flush_unsupported(&e) => Err(e),
+                _ => Ok(()),
+            }
+        })
+        .and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
     }
-    name.push(".pbsave.");
-    match path.extension() {
-        Some(ext) => name.push(ext),
-        None => name.push("jpg"),
-    }
-    parent.join(name)
+    written
 }
 
 #[cfg(test)]
@@ -174,17 +149,13 @@ mod tests {
         let orig = std::fs::read(&tmp).unwrap();
         // The fixture has no EXIF, so base is 1 — the first save *creates* the APP1
         // segment; the second save then *reads* the orientation it wrote.
-        let base = Metadata::new_from_path(&tmp)
-            .map(|m| base_orientation(&m))
-            .unwrap_or(1);
+        let read = || blaze_decode::exif_orientation(&std::fs::read(&tmp).unwrap()) as u8;
+        let base = read();
 
         // First save: base → compose(base, R90).
-        let w1 = write_orientation(&tmp, Rotation::R90).unwrap();
+        assert_eq!(write_orientation(&tmp, Rotation::R90).unwrap(), base);
+        let w1 = read();
         assert_eq!(w1, compose_orientation(base, Rotation::R90));
-        assert_eq!(
-            base_orientation(&Metadata::new_from_path(&tmp).unwrap()),
-            w1
-        );
         assert_eq!(
             jpeg_scan(&orig),
             jpeg_scan(&std::fs::read(&tmp).unwrap()),
@@ -192,12 +163,8 @@ mod tests {
         );
 
         // Second save reads the just-written (non-default) orientation as its base.
-        let w2 = write_orientation(&tmp, Rotation::R90).unwrap();
-        assert_eq!(w2, compose_orientation(w1, Rotation::R90));
-        assert_eq!(
-            base_orientation(&Metadata::new_from_path(&tmp).unwrap()),
-            w2
-        );
+        assert_eq!(write_orientation(&tmp, Rotation::R90).unwrap(), w1);
+        assert_eq!(read(), compose_orientation(w1, Rotation::R90));
         assert_eq!(
             jpeg_scan(&orig),
             jpeg_scan(&std::fs::read(&tmp).unwrap()),
@@ -218,18 +185,13 @@ mod tests {
         let orig_scan = jpeg_scan(&std::fs::read(&tmp).unwrap()).to_vec();
 
         // Capture what undo will restore, then save a rotation (changes the tag).
-        let prev = read_orientation(&tmp);
-        let saved = write_orientation(&tmp, Rotation::R90).unwrap();
-        assert_ne!(saved, prev, "the save must change the orientation");
-        assert_eq!(read_orientation(&tmp), saved);
+        let read = || blaze_decode::exif_orientation(&std::fs::read(&tmp).unwrap()) as u8;
+        let prev = write_orientation(&tmp, Rotation::R90).unwrap();
+        assert_ne!(read(), prev, "the save must change the orientation");
 
         // Undo: write the captured value straight back.
         set_orientation(&tmp, prev).unwrap();
-        assert_eq!(
-            read_orientation(&tmp),
-            prev,
-            "undo restores the pre-save orientation"
-        );
+        assert_eq!(read(), prev, "undo restores the pre-save orientation");
         assert_eq!(
             jpeg_scan(&std::fs::read(&tmp).unwrap()),
             orig_scan.as_slice(),
@@ -237,6 +199,24 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn a_photo_whose_metadata_cannot_be_followed_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("blaze_rotate_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("a.jpg");
+        let odd = b"\xFF\xD8\xFF\xE1\0\x10Exif\0\0nonsense\xFF\xDA\0\x02scan";
+        std::fs::write(&photo, odd).unwrap();
+        let e = write_orientation(&photo, Rotation::R90).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read(&photo).unwrap(), odd);
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "nothing left over"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -71,11 +71,9 @@ impl AppCore {
             self.show_toast("Save rotation: JPEG only");
             return;
         }
-        // Capture the file's orientation *before* the write so the save can be reversed
-        // (Edit ▸ Undo) by restoring this exact value.
-        let prev = crate::save_rotation::read_orientation(&path);
         match crate::save_rotation::write_orientation(&path, rot) {
-            Ok(_) => {
+            // `prev` is the file's orientation before the write, so Edit ▸ Undo can restore it.
+            Ok(prev) => {
                 // The rotation is now baked into the file's EXIF: drop the RAM override and
                 // re-read from disk so the pixels are re-oriented from the file.
                 self.rotations.remove(&item);
@@ -100,7 +98,11 @@ impl AppCore {
             }
             Err(e) => {
                 eprintln!("save rotation failed: {}: {e}", path.display());
-                self.show_toast("Save failed");
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    self.show_toast("Can't save rotation: this photo's metadata couldn't be read");
+                } else {
+                    self.show_toast("Save failed");
+                }
             }
         }
     }
