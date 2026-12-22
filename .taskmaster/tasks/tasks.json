@@ -2369,12 +2369,24 @@
         "testStrategy": "Open a real H.264 Blu-ray folder and compare its Details with the same clip as a loose .m2ts.",
         "subtasks": [],
         "updatedAt": "2026-12-22T04:45:00.000Z"
+      },
+      {
+        "id": 241,
+        "title": "Keys: Enter opens or plays the item like P, and X is Random",
+        "description": "Owner decision 2026-12-22. Enter becomes another key for Play/Pause, which already opens an archive, PDF or disc, plays a video, and unlocks a locked PDF. Random moves from Enter to X, and Previous Random from Shift+Enter to Shift+X.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "From Dom's pre-v1 review (DOC-7 in .taskmaster/local/review-2026-12-22/findings/docs-and-site.md). Enter is the key people press to open or use something, and today it jumps to a random photo far from the one they were looking at.\n\nDefaults in crates/blaze-app-core/src/keymap.rs:\n- Random (line 661): Enter and NumpadEnter become X.\n- Previous Random (lines 662-665): Shift+Enter and Shift+NumpadEnter become Shift+X.\n- Play/Pause (line 807): add Enter and NumpadEnter. P must stay first, because AppCore::shortcut_for takes .first() for the door card, play hint and toolbar. Suggested order: P, Enter, then Cmd+Down and Alt+Down, then NumpadEnter. That way the two-slot Shortcuts editor shows P and Enter, and the rest stay bound but hidden, like F11 for Quick Full Screen on the Mac.\n- Update the doc comment at line 546 and the clear_slot test at lines 1318-1327, which assumes Random defaults to Enter.\n\nWhy X: Alt+Space was ruled out, because Windows uses it for the window menu, GNOME and KDE for theirs, and Alfred and ChatGPT for their default global shortcut on the Mac. Shift+Space is Skip Next. X is unbound on all three platforms, sits beside Space and Shift for the left hand, and looks like the shuffle icon.\n\nKeep unchanged: Enter in text fields (Ask, Settings, password prompts) goes to the field. Alt+Enter or Option+Return stays Quick Full Screen. Ctrl+Enter or Cmd+Return still submits Ask and Export. Users who rebound Random in keymap.toml keep their keys (#231 merges the file).\n\nAdd a CHANGELOG line under Unreleased, Changed, and a handoff note. Dom then updates shortcuts.md (the Random, Previous Random, Browse a PDF and Enter an archive rows) and navigate.md (Browse in Random Order).\n\nNot part of this task, and not decided: the Play/Pause menu label, which doesn't mention opening, and P doing nothing on an unlocked one-page PDF (DOC-7).\n\nPanels (owner confirmed 2026-12-22): when a panel has a highlighted button (Export, Go to Page, the password prompt), Enter presses it. Otherwise Enter opens or plays the item. In 0.9.0, Enter in Export mode jumps to a random photo even though Export… looks like the default button (seen on Mac in the pre-v1 review). Export… opens the save dialog first, so a stray Enter costs one Escape. Cmd/Ctrl+Enter can stay as quiet aliases.",
+        "testStrategy": "Unit tests: the defaults map Enter and NumpadEnter to PlayPause, X to Random, and Shift+X to RandomPrev. Enter no longer maps to Random. slot(PlayPause, 0) is still P. A keymap.toml that binds Random to Enter keeps it. By hand on Mac, Windows and Linux: Enter on a ZIP poster goes in, on a video plays and pauses, and on a locked PDF asks for the password. Enter typed in the Ask field stays in the field. X jumps to a random photo and Shift+X retraces it. The menus show X and Shift+X for Random and Previous Random, and the Shortcuts editor shows P and Enter for Play/Pause. In Export mode, Enter presses Export… and never changes the photo.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T15:00:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T04:45:00.000Z",
-      "taskCount": 95,
+      "lastModified": "2026-12-22T15:00:00.000Z",
+      "taskCount": 96,
       "completedCount": 3,
       "tags": [
         "master"
