@@ -59,6 +59,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, Settings and Blaze Viewer's questions and messages stay in front of the
   viewer, including in full screen, even after you click the photo. When one closes,
   the viewer has the keyboard again.
+- On Windows, the screen stays on while a video plays. It can go to sleep again once
+  the video is paused, stopped or finished, or you move to another file.
 
 ## [0.9.0] - 2026-12-21
 

@@ -6,6 +6,16 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · The screen stays on during a video (Windows)**
+
+- While a video plays, Windows no longer dims the screen or sleeps. Pausing,
+  stopping, the end of the video, moving to another file or quitting lets it
+  sleep again on its usual schedule. Photos and slideshows are unchanged.
+- Mac and Linux follow later, using the same shared rule.
+- Tested on Windows x64 (release build, scripted, muted): the display request
+  is on while playing and resumed, and off when opened but not playing,
+  paused, moved off, after the clip ended, and after quitting.
+
 **Unreleased · Ember · Dialogs stay in front of the viewer (Windows)**
 
 - Settings, About and every question or message (Confirm Delete, Password

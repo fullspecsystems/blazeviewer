@@ -211,6 +211,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_Pointer",
     # Speak descriptions (task #159, src/speech.rs): SAPI's ISpVoice, the on-device system voice.
     "Win32_Media_Speech",
+    # SetThreadExecutionState: keep the display on while a video plays.
+    "Win32_System_Power",
 ] }
 
 # Test-only: build archive fixtures for the no-trace integration tests. Same crates

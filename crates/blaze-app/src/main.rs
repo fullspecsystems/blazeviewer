@@ -767,6 +767,9 @@ struct App {
     /// never relying on redraw self-pump, which stalls on Linux (the pill would otherwise linger
     /// until the next input event). `None` when static (hover-pinned) or hidden.
     play_hint_wake: Option<Instant>,
+    /// Whether this shell is holding the display on for a playing video
+    /// ([`AppCore::wants_display_awake`], applied by [`App::sync_display_awake`]).
+    display_awake: bool,
     /// The subtitle generation this shell has already handed to the renderer (task #90.5).
     /// A cue lives for seconds, so this skips the re-upload on all but a few frames — the
     /// `thumb_gen` contract, same as the macOS host's `NSImage` cache.
@@ -1343,6 +1346,7 @@ impl App {
             play_hint_hovered: false,
             play_hint_frame: None,
             play_hint_wake: None,
+            display_awake: false,
             subtitle_gen: 0,
             subtitle_tracks_menu: None,
             subtitle_menu_sig: None,
@@ -3397,6 +3401,20 @@ impl App {
         if let Some(input) = input {
             self.open_input(input);
         }
+    }
+
+    /// Hold the display on while the shown video plays, and release it once it is paused,
+    /// stopped, ended or closed ([`AppCore::wants_display_awake`]). Called once per event
+    /// loop turn, on the event loop thread, which owns the request: Windows keeps a
+    /// thread's execution state until it changes or the thread exits.
+    fn sync_display_awake(&mut self) {
+        let want = self.core.wants_display_awake();
+        if want == self.display_awake {
+            return;
+        }
+        self.display_awake = want;
+        #[cfg(windows)]
+        set_display_awake(want);
     }
 
     /// Open (or focus, if already open) one of our egui dialog windows. Only one
@@ -5617,6 +5635,10 @@ impl ApplicationHandler for App {
             touch_diag("long press -> context menu");
         }
 
+        // Keep the display on while a video plays, after this turn's tick has settled the
+        // video's state.
+        self.sync_display_awake();
+
         // The event loop's next wake: the earliest of the core's requested wake, the shell's
         // own dialog-repaint deadline, and the overlay's egui repaint; `None` = idle.
         let wake = [
@@ -5867,6 +5889,24 @@ pub(crate) fn load_window_icon() -> Option<Icon> {
     };
     let img = decode_bytes(PNG, Some(fit), false).ok()?;
     Icon::from_rgba(img.pixels, img.width, img.height).ok()
+}
+
+/// Ask Windows to keep the display on (and the system awake) until told otherwise, or drop
+/// that request. Only the calling thread's request changes.
+#[cfg(windows)]
+fn set_display_awake(on: bool) {
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+    let flags = if on {
+        ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    };
+    // SAFETY: sets a flag on the calling thread; no pointers.
+    unsafe {
+        SetThreadExecutionState(flags);
+    }
 }
 
 /// The window's Win32 `HWND` as an `isize` (what muda's `init_for_hwnd` expects),
