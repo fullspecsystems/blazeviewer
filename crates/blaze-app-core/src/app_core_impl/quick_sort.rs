@@ -324,13 +324,14 @@ mod tests {
     }
 
     /// Wait for the worker to report, then apply it. Bounded so a hang fails the test rather
-    /// than wedging the suite.
+    /// than wedging the suite, but not tightly: a copy is flushed to disk, which can wait
+    /// seconds behind the rest of the suite's writes.
     fn settle(core: &mut AppCore) {
         settle_sorts(core, 1);
     }
 
     fn settle_sorts(core: &mut AppCore, count: usize) {
-        for _ in 0..200 {
+        for _ in 0..2000 {
             core.poll_quick_sort();
             if core
                 .undo_stack
@@ -347,7 +348,7 @@ mod tests {
     }
 
     fn drain_worker(core: &mut AppCore) {
-        for _ in 0..200 {
+        for _ in 0..4000 {
             core.poll_quick_sort();
             if !core.quick_sort_queue.as_ref().unwrap().busy() {
                 return;

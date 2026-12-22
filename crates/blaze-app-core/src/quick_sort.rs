@@ -338,12 +338,12 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
     let lower_stem = stem.to_ascii_lowercase();
     // A still can own a `.mov`; a video cannot (`movie.mkv` + `movie.mov` are two films).
     let image_is_video = is_video_name(image_name);
-    // Other pictures with this stem, such as the RAW beside a JPEG. They may have the better
-    // claim to a companion named after the stem alone.
+    // Other files with this stem, such as the RAW beside a JPEG, may have the better claim to a
+    // companion named after the stem alone.
     let rivals: Vec<&str> = siblings
         .iter()
         .filter(|sib| !sib.eq_ignore_ascii_case(image_name))
-        .filter(|sib| split_name(sib).0.eq_ignore_ascii_case(stem) && is_picture_name(sib))
+        .filter(|sib| split_name(sib).0.eq_ignore_ascii_case(stem))
         .map(String::as_str)
         .collect();
     let better_owner = |ext: &str| {
@@ -424,12 +424,6 @@ fn claim(picture: &str, companion_ext: &str) -> u8 {
         },
         _ => 0,
     }
-}
-
-fn is_picture_name(name: &str) -> bool {
-    let (_, ext) = split_name(name);
-    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
-    blaze_decode::is_supported_extension(&ext) && !is_video_name(name)
 }
 
 /// Whether a name is one of our video containers — the guard that stops `movie.mkv` claiming
