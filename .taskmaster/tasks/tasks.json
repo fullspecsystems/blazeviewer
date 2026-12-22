@@ -2317,7 +2317,7 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "details": "The scripts are in .taskmaster/local/release-0.9.0 on the release Mac: win-feed.py (checks hashes and the delta's base, and trims the manifest to files that are on the server), publish-win.sh (hidden staging folder, verify, manifest last) and two Linux update tests. Move them into scripts/ without the hardcoded version and paths. Also fix scripts/test-sparkle-update.sh, which quits any running Blaze and needs clicks: the silent update can be tested on the clean macOS VM. update-site-version.sh should drop older versions whose files return 404.",
+        "details": "The scripts are in .taskmaster/local/release-0.9.0 on the release Mac: win-feed.py (checks hashes and the delta's base, and trims the manifest to files that are on the server), publish-win.sh (hidden staging folder, verify, manifest last) and two Linux update tests. Move them into scripts/ without the hardcoded version and paths. Also fix scripts/test-sparkle-update.sh, which quits any running Blaze and needs clicks: the silent update can be tested on the clean macOS VM. update-site-version.sh should drop older versions whose files return 404. 0.9.1 reused all of it with the version numbers changed, plus mac-old.sh for the Mac update test: see .taskmaster/local/release-0.9.1.",
         "testStrategy": "Rehearse with a scratch feed folder.",
         "subtasks": [],
         "updatedAt": "2026-12-22T01:45:00.000Z"

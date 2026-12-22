@@ -192,6 +192,18 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
 - **A new Sparkle version needs the owner once.** Its `sign_update` is a new program, so macOS asks
   on the release Mac's screen whether it may use the update key. Get that answered before release
   day, with Always Allow. Check with `sign_update <any file>`, which must return at once.
+- **The Mac update test on the clean VM (0.9.1).** Sparkle doesn't check the first time an app
+  ever runs, so open it, quit, clear `SULastCheckTime` and open it again. macOS 15 keeps apps
+  off the local network without asking, so serve a test feed from inside the VM
+  (`/Library/WebServer/Documents`, `apachectl start` as root) and point a re-signed old app at
+  `http://localhost/appcast.xml`. After publishing, repeat it with the public DMG and feed.
+- **A Windows update test registers file types** in the account it runs in, pointing at the test
+  copy. Put them back afterwards: rerun the installed app's `--veloapp-updated`, or the test
+  copy's uninstall clean-up when Blaze isn't installed. Check on both Windows machines.
+- **Windows downloads the full package** even with a delta in the feed (velopack 0.0.70), so the
+  full package has to be there before the manifest.
+- **Guides and pictures go in the same publish.** Tell the docs team when the release commit is
+  made. They need the signed build for pictures and can finish while the packages build.
 - **Check the native libraries for security fixes** as well as Cargo.lock: libheif, libde265,
   dav1d and FFmpeg don't show up in a RustSec or OSV check of the lock file.
 

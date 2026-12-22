@@ -6,6 +6,10 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**0.9.1 is released (December 22).** The app is tagged `v0.9.1` at `1f1fbd3b`. The
+site is live at `7b15b0a`, with the text and the new Mac and Windows pictures. Every
+entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.
+
 **Unreleased · Rowan · A folder of discs (all platforms)**
 
 - Opening a folder that holds DVD or Blu-ray folders shows the discs. Before, it
