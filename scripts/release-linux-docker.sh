@@ -5,8 +5,8 @@
 #
 # On Apple Silicon + OrbStack (or Docker Desktop), `linux/amd64` runs under Rosetta, so the
 # **x86_64** AppImage most Linux users want builds at near-native speed. Pass `arm64` for the
-# aarch64 build instead. The container is Ubuntu 26.04 (scripts/appimage.Dockerfile) to match
-# the FFmpeg 8 / libheif 1.21 the code targets; inside it, this runs the normal
+# aarch64 build instead. The container is Ubuntu 22.04 (scripts/appimage.Dockerfile), so
+# the AppImage runs on that release and later; inside it, this runs the normal
 # scripts/release-linux.sh.
 #
 # Usage:
@@ -73,7 +73,7 @@ build_arch() {
   # APPIMAGE_EXTRACT_AND_RUN avoids FUSE (no --privileged / /dev/fuse needed).
   "$ENGINE" run --rm --platform "$platform" \
     -v "$PWD":/src -w /src \
-    -v "blazeviewer-target-$arch:/cargo-target" \
+    -v "blazeviewer-target-2204-$arch:/cargo-target" \
     -v "blazeviewer-cargo-registry:/opt/cargo/registry" \
     -e CARGO_TARGET_DIR=/cargo-target \
     -e APPIMAGE_EXTRACT_AND_RUN=1 \

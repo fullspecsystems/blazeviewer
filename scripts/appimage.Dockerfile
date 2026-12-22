@@ -1,28 +1,32 @@
 # Reproducible Linux AppImage builder for Blaze Viewer.
 #
-# Base = Ubuntu 26.04 to MATCH the dev distro: Blaze Viewer's `livephoto` backend targets
-# FFmpeg 8 (libavcodec 62) via `ffmpeg-next 8.1`, and libheif 1.21 — both bleeding-edge, so
-# an older LTS image (24.04 ships FFmpeg 6 / libavcodec 60) would fail to link. glibc here is
-# 2.43, which becomes the AppImage's runtime floor: it runs on similarly-recent distros.
-# Lowering that floor would mean building FFmpeg/libheif from source on an older base — a
-# future enhancement, not needed to ship.
+# Base = Ubuntu 22.04, because the build distro's glibc is the AppImage's runtime floor: 2.35 here,
+# so it runs on Ubuntu 22.04 and later and on other systems of that age. Until 0.9.0 the base was
+# 26.04 (glibc 2.43), and the AppImage couldn't start on Ubuntu 24.04 (task #235).
+# This base's FFmpeg and libheif are too old for us, so scripts/build-linux-libs.sh builds the
+# versions we ship on the other platforms.
 #
 # Built/run by scripts/release-linux-docker.sh. Build context is the repo root (so the pinned
 # rust-toolchain.toml can pre-warm the toolchain into the image).
-FROM ubuntu:26.04
+FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Build toolchain + the same -dev packages the dev VM uses (winit/rfd/muda GTK chain, FFmpeg,
-# libheif + its de265/aom decode plugins so the bundle step can vendor them).
+# Build toolchain + the -dev packages for the winit/rfd/muda GTK chain, and what the library
+# build needs. The distro's own FFmpeg and libheif must stay out: they'd win over ours.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential curl ca-certificates pkg-config git file \
-      clang libclang-dev \
+      clang libclang-dev cmake meson ninja-build nasm xz-utils \
       libgtk-3-dev libxdo-dev \
       libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-      libavcodec-dev libavformat-dev libavfilter-dev libswscale-dev libswresample-dev \
-      libheif-dev libheif-plugin-libde265 libde265-0 libheif-plugin-aomdec \
+      zlib1g-dev libbz2-dev liblzma-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# FFmpeg, libheif, libde265 and dav1d. The pins come from the files the other platforms use.
+COPY scripts/build-linux-libs.sh scripts/decode-libs-windows.psd1 scripts/build-ffmpeg-macos.sh /opt/blaze-build/
+RUN /opt/blaze-build/build-linux-libs.sh /opt/blaze-libs \
+    && echo /opt/blaze-libs/lib > /etc/ld.so.conf.d/blaze-libs.conf && ldconfig
+ENV PKG_CONFIG_PATH=/opt/blaze-libs/lib/pkgconfig
 
 # Rust via rustup, into a system prefix. The exact toolchain + components come from
 # rust-toolchain.toml — the ONE source of truth shared with dev + CI (task #71): install rustup

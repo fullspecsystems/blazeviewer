@@ -3,13 +3,13 @@
 # Build a self-contained Blaze Viewer **AppImage** for Linux.
 #
 # Philosophy (matches the AppImage excludelist): bundle the *specialized* libraries a
-# desktop won't already have — libheif (+ its dlopen'd HEVC/AV1 plugins), FFmpeg, and the
-# AV1/HEVC codecs — while leaving the ~universal system stack (glibc, GTK, Mesa/GL, X11,
+# desktop won't already have — libheif, FFmpeg and the AV1/HEVC decoders, all built from
+# pinned sources by scripts/build-linux-libs.sh — while leaving the ~universal system stack (glibc, GTK, Mesa/GL, X11,
 # Wayland) to the host. The result is one executable file the user downloads, marks
 # executable, and runs: no `apt install`, no dependency hunt.
 #
 # Full-feature build: `libheif` (HEIC/AVIF stills) + `livephoto` (Live Photo motion/audio
-# and animated AVIF/HEIC, via system FFmpeg). Live Photo *audio* additionally needs
+# and animated AVIF/HEIC, via our FFmpeg). Live Photo *audio* additionally needs
 # `pw-cat` (PipeWire) on the user's PATH at runtime — present on any modern desktop, and
 # it degrades to silent motion if absent, so it isn't bundled.
 #
@@ -66,7 +66,7 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" \
 cp "$BIN" "$APPDIR/usr/bin/blazeviewer"
 
 # Bundled-library license texts + the notices summary (task #77). The AppImage bundles libheif,
-# its libde265/libaom plugins, and FFmpeg as shared libraries, which satisfies the LGPL *relink*
+# its libde265 and dav1d decoders, and FFmpeg as shared libraries, which satisfies the LGPL *relink*
 # condition by construction — but "You must supply a copy of this License" (LGPL-2.1 §6) and
 # "accompany the Combined Work with a copy of the GNU GPL and this License" (LGPL-3.0 §4(b)) are
 # separate clauses that dynamic linking does not answer. They live inside the AppImage, next to
@@ -102,7 +102,7 @@ MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/avif;im
 EOF
 cp "$DESKTOP" "$APPDIR/blazeviewer.desktop"
 
-# Custom launcher: point libheif at the bundled plugins and our lib dir at load time.
+# Custom launcher: look in our lib dir first at load time.
 # Written *outside* the AppDir — linuxdeploy copies it in as AppRun (copying it onto itself
 # would fail), so it must not already sit at the destination path.
 APPRUN_TMPL="$DIST/AppRun.template"
@@ -110,8 +110,6 @@ cat > "$APPRUN_TMPL" <<'EOF'
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "${0}")")"
 export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
-# libheif dlopen's its HEVC/AV1 decoders (libde265, …) at runtime — tell it where they are.
-export LIBHEIF_PLUGIN_PATH="$HERE/usr/lib/libheif/plugins"
 exec "$HERE/usr/bin/blazeviewer" "$@"
 EOF
 chmod +x "$APPRUN_TMPL"
@@ -128,31 +126,20 @@ fi
 "$LD" --appdir "$APPDIR" --custom-apprun "$APPRUN_TMPL"
 test -s "$APPDIR/usr/lib/libpdfium.so" || { echo "Missing bundled PDFium" >&2; exit 1; }
 
-# ── 4. Bundle libheif's dlopen'd plugins (invisible to ldd/linuxdeploy) + their deps ──
-# Find the system libheif plugin dir and copy every plugin; then pull each plugin's own
-# NEEDED libs (e.g. libde265, libaom) into usr/lib so the dlopen resolves inside the bundle.
-HEIF_SO="$(ldconfig -p | awk '/libheif\.so/{print $NF; exit}')"
-PLUGIN_DIR="$(dirname "$HEIF_SO")/libheif/plugins"
-if [ -d "$PLUGIN_DIR" ]; then
-  echo ">> bundling libheif plugins from $PLUGIN_DIR"
-  mkdir -p "$APPDIR/usr/lib/libheif/plugins"
-  cp -v "$PLUGIN_DIR"/*.so "$APPDIR/usr/lib/libheif/plugins/"
-  # Copy each plugin's NEEDED shared libs (resolve symlinks to the real .so file).
-  for plug in "$APPDIR/usr/lib/libheif/plugins/"*.so; do
-    ldd "$plug" 2>/dev/null | awk '/=>/{print $3}' | while read -r dep; do
-      case "$dep" in
-        */libde265*|*/libaom*|*/libx265*|*/libdav1d*|*/libheif*)
-          real="$(readlink -f "$dep")"
-          cp -n "$real" "$APPDIR/usr/lib/$(basename "$real")" 2>/dev/null || true
-          # Preserve the SONAME symlink the loader looks for.
-          ln -sf "$(basename "$real")" "$APPDIR/usr/lib/$(basename "$dep")" 2>/dev/null || true
-          ;;
-      esac
-    done
-  done
-else
-  echo "!! WARNING: no libheif plugin dir found ($PLUGIN_DIR) — HEIC/HEVC decode may fail in the bundle"
-fi
+# ── 4. Check the bundle: our own libraries, and nothing newer than the glibc we promise ──
+# libheif's decoders are built in (scripts/build-linux-libs.sh), so there are no plugins to copy.
+for lib in libheif.so.1 libde265.so.0 libdav1d.so.7 libavcodec.so.62 libavformat.so.62; do
+  test -s "$APPDIR/usr/lib/$lib" || { echo "error: $lib is missing from the bundle" >&2; exit 1; }
+  cmp -s <(readelf -n "$APPDIR/usr/lib/$lib" | grep 'Build ID') <(readelf -n "/opt/blaze-libs/lib/$lib" | grep 'Build ID') ||
+    { echo "error: the bundled $lib isn't the one we built" >&2; exit 1; }
+done
+# The AppImage can't start on a system older than this. The website states it (task #235).
+GLIBC_FLOOR=2.35
+NEEDS="$(find "$APPDIR/usr" -type f \( -name '*.so*' -o -name blazeviewer \) -exec objdump -T {} + 2>/dev/null |
+  grep -o 'GLIBC_2\.[0-9.]*' | sort -uV | tail -1)"
+[ "$(printf 'GLIBC_%s\n%s\n' "$GLIBC_FLOOR" "$NEEDS" | sort -V | tail -1)" = "GLIBC_$GLIBC_FLOOR" ] ||
+  { echo "error: the bundle needs $NEEDS, newer than glibc $GLIBC_FLOOR" >&2; exit 1; }
+echo ">> bundle needs $NEEDS (limit $GLIBC_FLOOR)"
 
 # ── 5. Package the AppDir into a single .AppImage ─────────────────────────────────────
 PKG="$TOOLS/linuxdeploy-plugin-appimage-$ARCH.AppImage"
