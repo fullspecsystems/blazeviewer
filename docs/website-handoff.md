@@ -29,7 +29,7 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Keyboard Shortcuts (Random, Previous Random, Play/Pause, Pan, Enter an
   archive, Browse a PDF), Browse in Random Order, Zoom and Pan, Export, and any
   screenshot of the blank window.
-- Tested in the app on macOS 15 and Linux. Windows still needs a look.
+- Tested in the app on macOS 15, Windows x64 and Linux.
 
 **Unreleased · Rowan · Names in other scripts (Windows and Linux)**
 

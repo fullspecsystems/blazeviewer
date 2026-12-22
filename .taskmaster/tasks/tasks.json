@@ -2374,7 +2374,7 @@
         "id": 241,
         "title": "Keys: Enter opens or plays the item like P, X is Random and Z is Previous Random",
         "description": "Owner decision 2026-12-22. Enter becomes another key for Play/Pause, which already opens an archive, PDF or disc, plays a video, and unlocks a locked PDF. Random moves from Enter to X. Previous Random moves from Shift+Enter to Z, the key left of X, with Shift+X as its second key.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
         "details": "From Dom's pre-v1 review (DOC-7 in .taskmaster/local/review-2026-12-22/findings/docs-and-site.md). Enter is the key people press to open or use something, and today it jumps to a random photo far from the one they were looking at.\n\nDefaults in crates/blaze-app-core/src/keymap.rs:\n- Random (line 661): Enter and NumpadEnter become X.\n- Previous Random (lines 662-665): Shift+Enter and Shift+NumpadEnter become Z, then Shift+X. Z comes first, so menus and Help show it (owner, 2026-12-22).\n- Play/Pause (line 807): add Enter and NumpadEnter. P must stay first, because AppCore::shortcut_for takes .first() for the door card, play hint and toolbar. Suggested order: P, Enter, then Cmd+Down and Alt+Down, then NumpadEnter. That way the two-slot Shortcuts editor shows P and Enter, and the rest stay bound but hidden, like F11 for Quick Full Screen on the Mac.\n- Update the doc comment at line 546 and the clear_slot test at lines 1318-1327, which assumes Random defaults to Enter.\n\nWhy X: Alt+Space was ruled out, because Windows uses it for the window menu, GNOME and KDE for theirs, and Alfred and ChatGPT for their default global shortcut on the Mac. Shift+Space is Skip Next. X is unbound on all three platforms, sits beside Space and Shift for the left hand, and looks like the shuffle icon.\n\nWhy Z: it sits just left of X, so Z and X read as back and forward. Plain Z is unbound; only Ctrl+Z and Cmd+Z are taken, by Undo. Both apps match keys by position (winit PhysicalKey, NSEvent keyCode), so the pair stays side by side on every layout, though the key is labelled Y on German QWERTZ and W on French AZERTY. If shortcuts ever follow the printed letter, keep these two by position and show the label the layout prints.\n\nKeep unchanged: Enter in text fields (Ask, Settings, password prompts) goes to the field. Alt+Enter or Option+Return stays Quick Full Screen. Ctrl+Enter or Cmd+Return still submits Ask and Export. Users who rebound Random in keymap.toml keep their keys (#231 merges the file).\n\nAdd a CHANGELOG line under Unreleased, Changed, and a handoff note. Dom then updates shortcuts.md (the Random, Previous Random, Browse a PDF and Enter an archive rows) and navigate.md (Browse in Random Order).\n\nNot part of this task, and not decided: the Play/Pause menu label, which doesn't mention opening, and P doing nothing on an unlocked one-page PDF (DOC-7).\n\nPanels (owner confirmed 2026-12-22): when a panel has a highlighted button (Export, Go to Page, the password prompt), Enter presses it. Otherwise Enter opens or plays the item. In 0.9.0, Enter in Export mode jumps to a random photo even though Export… looks like the default button (seen on Mac in the pre-v1 review). Export… opens the save dialog first, so a stray Enter costs one Escape. Cmd/Ctrl+Enter can stay as quiet aliases.",
@@ -2386,7 +2386,7 @@
         "id": 242,
         "title": "Keys: ← and → change photos when the picture fits, and pan when it doesn't",
         "description": "Owner decision 2026-12-22, passed on by Dom. Left and Right go to the previous or next photo when there is nothing to pan sideways, and pan when there is.",
-        "status": "review",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
         "details": "Use the rule video already uses for seek or pan (task #79): AppCore::pannable_horizontally(), at the check in view.rs around line 450.\n\nDom's suggested limits:\n- Never chain from panning at the edge into the next photo.\n- Check each axis by itself, so Fill with only vertical overflow still changes photos on Left and Right.\n- Holding speeds up, as Space does (hold-to-blaze).\n- 3D models keep the arrows for turning, and video keeps them for seeking.\n- Space stays the key we teach.\n\nDo it together with #241, so people relearn the keys once. There is no first-run tour.\n\nTips (owner decisions 2026-12-22, passed on by Dom). Nothing is stored on disk.\n1. A toast, \"Space for next · Backspace for previous\", on the second press in a row of a key that does nothing, such as Right at a zoomed picture's right edge, or Up and Down when the picture fits. It shows every time that happens. A press that still pans stays quiet. It doesn't block anything, goes away on the next key and never shows during a slideshow.\n2. Holding is taught only where someone looks for it, never by a toast:\n   - One line in the blank window under the Open buttons: \"Space for next · hold to blaze through files\".\n   - The tooltips on the toolbar's Previous and Next buttons, such as \"Next (Space) · hold to blaze through files\", with the user's own key if they changed it.\n   - The keyboard shortcuts overlay (Shift+/).\n   It says \"files\" because Blaze also opens videos, PDFs and models.\nThe owner will judge in testing whether any of it is annoying.",
@@ -2433,12 +2433,22 @@
         "dependencies": [],
         "details": "Ignore clicks on the toolbar, panels and photo while a modal dialog is open, and bring the dialog to the front. EnableWindow(false) on the owner is the Windows way. Settings and About can stay non-modal if the owner prefers. Also give the keyboard back to the dialog after a click on the viewer: today it stays with the viewer, which swallows it.",
         "testStrategy": "With the delete question open, click Next, Trash and a thumbnail: nothing changes. Type in the password box after clicking the photo."
+      },
+      {
+        "id": 247,
+        "title": "Windows: the screen is let go a few seconds late after quick seeks and a pause",
+        "description": "Play a video, press Right three times half a second apart, then pause half a second later: the display request stays on for about 3.5 s (4 of 4 tries on Windows x64, 2026-12-22). A single seek before the pause is fine. The same with P and Enter, and older than the 0.9.1 keys.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "The trace shows the pause taking effect at the right place. Find out whether the picture keeps playing or only the request lingers, for example a session that stays in Seeking or Buffering after the pause. See AppCore::wants_display_awake.",
+        "testStrategy": "Headless session test: seek three times, pause while a seek is in flight, and check that wants_display_awake is false once paused. Then read the power requests on Windows."
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 101,
+      "taskCount": 102,
       "completedCount": 3,
       "tags": [
         "master"
