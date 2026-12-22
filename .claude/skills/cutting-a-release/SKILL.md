@@ -83,15 +83,16 @@ bundled. **Unsigned** (no Developer-ID/GPG equivalent yet), but it **does self-u
 `dist/` is git-ignored, so the artifacts never get committed.
 
 `release-linux.sh` builds for the **host arch**, so from a Mac/Windows box (no Linux VM needed) use
-**`scripts/release-linux-docker.sh [amd64|arm64|both] [--upload] [--skip-gate]`** — it builds an **Ubuntu 26.04**
-container (`scripts/appimage.Dockerfile`, matching the FFmpeg 8 / libheif 1.21 the code targets) and
+**`scripts/release-linux-docker.sh [amd64|arm64|both] [--upload] [--skip-gate]`** — it builds an **Ubuntu 22.04**
+container (`scripts/appimage.Dockerfile`, with our own FFmpeg, libheif, libde265 and dav1d) and
 runs `release-linux.sh` inside it. `both` builds x86_64 then aarch64; `--upload` publishes the
 result afterwards (see below). On **Apple Silicon + OrbStack** `linux/amd64` runs under **Rosetta**,
 so the **x86_64** artifact (what most Linux users need) builds at near-native speed; `arm64` is
 native. It uses a container-only `CARGO_TARGET_DIR` (a cached volume) so it never clashes with the
 host's macOS `target/`, and `APPIMAGE_EXTRACT_AND_RUN=1` so no FUSE/`--privileged` is required. The
-build distro sets the glibc floor (2.43 here → recent-distro runtime); dropping it means building
-FFmpeg/libheif from source on an older base. **AppImages can only be built on Linux** (the container
+build distro sets the glibc floor: 2.35, so Ubuntu 22.04 and later. The build stops if the bundle
+needs more. Then `scripts/test-appimage.sh` opens the package on Ubuntu 22.04, 24.04 and 26.04.
+Don't publish one that fails there: the build image can't show what breaks on a user's system. **AppImages can only be built on Linux** (the container
 *is* that Linux) — there's no native macOS/Windows AppImage build. ⚠ The container build image
 pre-installs the Rust toolchain via `rustup-init`, whose `--component` takes a **comma-separated**
 list (`rustfmt,clippy,…`) — a space-separated list makes it reject the second component.

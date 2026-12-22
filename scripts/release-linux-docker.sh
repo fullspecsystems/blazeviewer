@@ -93,6 +93,7 @@ fi
 for arch in "${ARCHES[@]}"; do
   build_arch "$arch"
   triple=x86_64; [ "$arch" = arm64 ] && triple=aarch64
+  bash scripts/test-appimage.sh "$arch" "dist/BlazeViewer-$VERSION-$triple.AppImage"
   echo ">> done -> dist/BlazeViewer-$VERSION-$triple.AppImage"
   echo ""
 done

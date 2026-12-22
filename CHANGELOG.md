@@ -9,6 +9,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- The Windows installer shows the current Blaze Viewer logo and artwork.
 - Blaze Viewer's source code is now under the PolyForm Perimeter License 1.0.1.
   You can use, change and share it, but not to offer a competing product.
   Version 0.9.0 and earlier keep their original license.
@@ -153,6 +154,8 @@ and copy text on Mac, Windows, and now the Linux AppImage.
 
 ### Changed
 
+- The Linux AppImages run on Ubuntu 22.04 and later. They used to need Ubuntu
+  26.04. They are also less than half the size.
 - On Windows and Linux, a few icons have a slightly different look,
   including Undo, Recycle Bin, Quick Sort and Muted. **Spin** on a 3D model
   now shows a cube on a turntable.

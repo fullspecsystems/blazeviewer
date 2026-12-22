@@ -2,7 +2,7 @@
 #
 # Windows is the real target (winit, wgpu/DX12, WIC decode, the build.rs icon),
 # so the full workspace builds and tests there. The `linux-gate` lane runs the FULL
-# workspace clippy + tests + release build in the Ubuntu 26.04 appimage container
+# workspace clippy + tests + release build in the Ubuntu 22.04 appimage container
 # (task #71 — `scripts/check-linux.sh`), gating the Linux winit shell + the livephoto/
 # libheif build that the Windows lane can't see. The mac-swift lane (NS1, ADR-021) gates
 # the SwiftUI host: clippy over the shipped macOS graph, the blaze-mac-ffi bridge tests, and
@@ -246,7 +246,7 @@ jobs:
         run: cargo test -p blaze-app-core --features ffprobe --locked
 
   # The Linux gate (task #71): clippy -D warnings + tests + release build over the FULL crate
-  # graph, inside the Ubuntu 26.04 appimage container (the only env with the FFmpeg 8 / libheif
+  # graph, inside the Ubuntu 22.04 appimage container (the only env with the FFmpeg 8 / libheif
   # 1.21 the livephoto+libheif build links — a stock ubuntu-latest can't do it, and hosted
   # billing is broken anyway). Runs on the self-hosted Mac via OrbStack/Docker. This is a REQUIRED
   # gate — it replaces the old advisory `core-linux` (`cargo test -p blaze-core`, which check-linux.sh

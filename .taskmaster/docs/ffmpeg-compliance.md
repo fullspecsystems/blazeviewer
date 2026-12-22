@@ -10,7 +10,7 @@ remain before a public/commercial ship.
 | Platform | FFmpeg? | Linkage | Source of the libs |
 |---|---|---|---|
 | **macOS** | yes (task #84) | **shared dylibs** in `Blaze Viewer.app/Contents/Frameworks` | `scripts/build-ffmpeg-macos.sh` (pinned source, LGPL config) |
-| **Linux** | yes | **shared `.so`** in the AppImage's `usr/lib` | `scripts/release-linux.sh` (system/distro FFmpeg, bundled by linuxdeploy) |
+| **Linux** | yes | **shared `.so`** in the AppImage's `usr/lib` | `scripts/build-linux-libs.sh` (our LGPL, decode-only build, since the 0.9.0 rebuild of 2026-12-21; earlier AppImages bundled Ubuntu's GPL build with x264, x265 and Xvid) |
 | **Windows** | yes | **shared DLLs** beside the exe (`x64-windows` / `arm64-windows`) | vcpkg with the pin in `scripts/ffmpeg-windows.psd1` and the decoder list in `scripts/setup-libheif.ps1` |
 
 The compliance argument below holds on all three platforms: **FFmpeg is a shared library the

@@ -332,7 +332,7 @@ $packArgs = @(
     "--packTitle", "Blaze Viewer",
     "--packAuthors", "FullSpec Systems",
     "--icon", "crates\blaze-app\icons\blazeviewer.ico",
-    "--splashImage", "crates\blaze-app\icons\blazeviewer-splash.jpg",
+    "--splashImage", "crates\blaze-app\icons\blazeviewer-splash.png",
     "--splashProgressColor", "#FF4915",
     "--framework", $ArchCfg.Framework,
     "--channel", $ArchCfg.Channel,
