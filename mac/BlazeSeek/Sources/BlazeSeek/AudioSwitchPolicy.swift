@@ -48,6 +48,13 @@ public struct AudioSwitchDecision: Equatable, Sendable {
 /// - the reported outcome and the cached stream always describe what is actually
 ///   playing, never what was requested.
 public enum AudioSwitchPolicy {
+    /// Where the new track starts, in seconds. The picture plays on after a short track ends, and
+    /// the sound is the clock it follows: joining at the old track's end would hold the picture
+    /// still until the sound caught up.
+    public static func start(ended: Bool, sound: Double, picture: Double) -> Double {
+        ended ? max(sound, picture) : sound
+    }
+
     /// Whether a switch request may start at all.
     public enum Entry: Equatable, Sendable {
         /// Not playable audio right now (unopened / failed / mid-switch) — report

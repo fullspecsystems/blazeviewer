@@ -456,7 +456,10 @@ final class SessionAudioPlayer {
     /// after the decoder was replaced → roll back to the old stream + re-prime;
     /// a rollback failure → latch `failed` (the core's permanent silent fallback —
     /// playback never dies with the audio).
-    func switchTrack(ffStream: Int, then: @escaping @Sendable (Bool) -> Void) {
+    /// `pictureAt` is the picture's place, in seconds: where to join when the old track has ended.
+    func switchTrack(
+        ffStream: Int, pictureAt: Double, then: @escaping @Sendable (Bool) -> Void
+    ) {
         switch AudioSwitchPolicy.entry(
             opened: opened, failed: failed, switching: switching,
             activeStream: activeAudioStream, requested: ffStream)
@@ -471,7 +474,9 @@ final class SessionAudioPlayer {
             break
         }
         // Capture BEFORE stopping the node: node.stop() collapses the player time.
-        let playhead = sample().positionSecs
+        let heard = sample()
+        let playhead = AudioSwitchPolicy.start(
+            ended: heard.state == 4, sound: heard.positionSecs, picture: pictureAt)
         let oldStream = activeAudioStream
         switching = true
         switchPlayhead = playhead

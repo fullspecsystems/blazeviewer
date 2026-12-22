@@ -102,8 +102,14 @@ mod imp {
             match rx.try_recv() {
                 Ok(false) => {
                     sink.pause();
-                    while let Ok(false) = rx.recv() {}
-                    sink.resume();
+                    loop {
+                        match rx.recv() {
+                            Ok(true) => break,
+                            Ok(false) => {}
+                            Err(_) => return, // left while paused: play no more of it
+                        }
+                    }
+                    sink.resume(false);
                 }
                 Ok(true) | Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return,

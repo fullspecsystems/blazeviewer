@@ -4185,7 +4185,9 @@ final class CoreModel {
                 audioTrackSwitched(row: row, ok: false)
                 return
             }
-            sa.switchTrack(ffStream: stream) { [weak self, weak sa] ok in
+            sa.switchTrack(
+                ffStream: stream, pictureAt: core.video_session_elapsed_secs()
+            ) { [weak self, weak sa] ok in
                 MainActor.assumeIsolated {
                     // A stale callback (the video changed mid-switch) must not
                     // touch the tick or toast for whatever plays now.

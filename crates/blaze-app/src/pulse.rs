@@ -195,8 +195,12 @@ impl Sink {
         self.flush();
     }
 
-    pub fn resume(&mut self) -> bool {
-        let unheard = std::mem::take(&mut self.unheard);
+    /// `muted` silences what was waiting: it was queued before the mute, at the old volume.
+    pub fn resume(&mut self, muted: bool) -> bool {
+        let mut unheard = std::mem::take(&mut self.unheard);
+        if muted {
+            unheard.fill(0.0);
+        }
         unheard.is_empty() || self.write(&unheard)
     }
 

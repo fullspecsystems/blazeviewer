@@ -48,7 +48,7 @@ mod imp {
             None
         }
         /// No backend, no switch: completes immediately as refused.
-        pub fn set_track(&self, _ff: i64, _mf: i64) -> u64 {
+        pub fn set_track(&self, _ff: i64, _mf: i64, _at: std::time::Duration) -> u64 {
             0
         }
         pub fn switch_result(&self, _seq: u64) -> Option<bool> {
@@ -115,6 +115,8 @@ mod imp {
         /// Switch to FFmpeg audio stream `stream` (task #99), completing `seq`.
         SetTrack {
             stream: usize,
+            /// Where the picture is, for a track that has already ended.
+            at: Duration,
             seq: u64,
         },
         Stop,
@@ -189,11 +191,13 @@ mod imp {
         /// `_mf` exists for signature parity with the Windows engine, which
         /// speaks two currencies; there is no MF here. Poll the returned sequence
         /// with [`Self::switch_result`]; a refused switch leaves the current
-        /// track playing.
-        pub fn set_track(&self, ff: i64, _mf: i64) -> u64 {
+        /// track playing. `at` is where the picture is: it goes on after a short track ends,
+        /// and the new one has to join it there.
+        pub fn set_track(&self, ff: i64, _mf: i64, at: Duration) -> u64 {
             let seq = self.switch_seq.fetch_add(1, Ordering::Relaxed) + 1;
             let _ = self.ctl.send(Ctl::SetTrack {
                 stream: ff.max(0) as usize,
+                at,
                 seq,
             });
             seq
@@ -292,7 +296,7 @@ mod imp {
                     continue;
                 }
                 Ok(Ctl::Resume) => {
-                    if !sink.resume() {
+                    if !sink.resume(shared.muted()) {
                         shared.failed.store(true, Ordering::Relaxed);
                     }
                     continue;
@@ -307,12 +311,16 @@ mod imp {
                     shared.failed.store(!landed, Ordering::Relaxed);
                     continue;
                 }
-                Ok(Ctl::SetTrack { stream, seq }) => {
+                Ok(Ctl::SetTrack { stream, at, seq }) => {
                     // Build the ENTIRE new pipeline — decoder, seek, sink — before touching
                     // the old one, so a failed switch costs the choice, never the sound. Note
                     // `open_movie` with a stale/non-audio index falls back to the policy and
                     // still succeeds; `active_track` below reports what actually plays.
-                    let target = anchor + sink.heard();
+                    let target = if shared.ended.load(Ordering::Relaxed) {
+                        at
+                    } else {
+                        anchor + sink.heard()
+                    };
                     let night = decoder.night_mode();
                     let next = FfAudioDecoder::open_movie(&input, u16::MAX, Some(stream), night)
                         .ok()
@@ -382,6 +390,10 @@ mod imp {
     impl Shared {
         fn measured(&self, heard: Duration) {
             *self.heard.lock().unwrap() = (heard, Instant::now());
+        }
+
+        fn muted(&self) -> bool {
+            f32::from_bits(self.gain.load(Ordering::Relaxed)) == 0.0
         }
 
         /// Muted is zeros: the clock advances either way.
@@ -464,8 +476,8 @@ mod imp {
         /// located in that one (task #99). The engine serves whichever its decoders
         /// can, FFmpeg first. Poll the returned sequence with
         /// [`Self::switch_result`]; a refused switch leaves the current track
-        /// playing.
-        pub fn set_track(&self, ff: i64, mf: i64) -> u64 {
+        /// playing. The Linux engine needs `_at`, where the picture is.
+        pub fn set_track(&self, ff: i64, mf: i64, _at: std::time::Duration) -> u64 {
             self.0.set_track(ff, mf)
         }
 
@@ -589,7 +601,7 @@ mod tests {
         };
 
         assert!(
-            wait(audio.set_track(-1, s0)),
+            wait(audio.set_track(-1, s0, Duration::ZERO)),
             "switching to a real AAC stream must be confirmed"
         );
         assert_eq!(
@@ -599,7 +611,7 @@ mod tests {
         );
 
         assert!(
-            !wait(audio.set_track(-1, 99)),
+            !wait(audio.set_track(-1, 99, Duration::ZERO)),
             "a stream the file hasn't got must be refused, not half-taken"
         );
         assert_eq!(

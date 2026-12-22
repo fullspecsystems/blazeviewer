@@ -46,6 +46,11 @@ final class AudioSwitchPolicyTests: XCTestCase {
 
     // MARK: - Commit
 
+    func testATrackChosenAfterTheOldOneEndedJoinsThePicture() {
+        XCTAssertEqual(AudioSwitchPolicy.start(ended: true, sound: 3, picture: 60), 60)
+        XCTAssertEqual(AudioSwitchPolicy.start(ended: false, sound: 59.9, picture: 60), 59.9)
+    }
+
     func testRefusedSwitchReprimesTheOldTrackAtThePlayhead() {
         let d = AudioSwitchPolicy.commit(
             setTrackOk: false, reconciled: false, genCurrent: true, actualStream: 1)
