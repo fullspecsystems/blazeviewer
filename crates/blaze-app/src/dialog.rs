@@ -45,6 +45,8 @@ pub enum DialogKind {
     Message,
     /// Esc in full screen: quit, or leave full screen, with "Remember my choice".
     QuitPrompt,
+    /// After the first Copy of a photo: include the original file from now on?
+    CopyPrompt,
     /// An archive password prompt: a lock icon + the prompt, a masked text field,
     /// an optional inline error (after a wrong attempt), and an Unlock/Cancel bar.
     /// Unlock surfaces as [`take_confirm_result`] `Some(true)` with the entered text
@@ -148,6 +150,7 @@ struct SettingsDraft {
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
     esc_fullscreen: settings::EscFullscreen,
+    copy_photo: settings::CopyPhoto,
     deinterlace: bool,
     movie_night_mode: bool,
     continuous_episodes: bool,
@@ -253,6 +256,7 @@ impl SettingsDraft {
                 settings::StartupMode::Remember => 2,
             },
             esc_fullscreen: s.esc_fullscreen,
+            copy_photo: s.copy_photo,
             slideshow_interval: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
@@ -336,6 +340,7 @@ impl SettingsDraft {
             _ => settings::StartupMode::Remember,
         };
         s.esc_fullscreen = self.esc_fullscreen;
+        s.copy_photo = self.copy_photo;
         s.slideshow_interval_secs = self.slideshow_interval;
         s.deinterlace = self.deinterlace;
         s.movie_night_mode = self.movie_night_mode;
@@ -604,6 +609,7 @@ impl DialogWindow {
             DialogKind::Confirm => (450.0, 172.0, false, "Confirm Delete".to_string()),
             DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
             DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
+            DialogKind::CopyPrompt => (510.0, 262.0, false, "Copy Photo".to_string()),
             DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
             DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
             DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
@@ -1138,6 +1144,9 @@ impl DialogWindow {
             DialogKind::QuitPrompt => {
                 confirm_click = quit_dialog(ctx, &msg, remember);
             }
+            DialogKind::CopyPrompt => {
+                confirm_click = copy_dialog(ctx);
+            }
             DialogKind::Password => {
                 confirm_click = password_dialog(
                     ctx,
@@ -1659,6 +1668,38 @@ fn quit_dialog(ctx: &egui::Context, message: &str, remember: &mut bool) -> Optio
                 ui.add(egui::Label::new(message).wrap());
                 ui.add_space(pbui::GAP);
                 ui.checkbox(remember, "Remember my choice");
+            });
+        });
+    result
+}
+
+/// After the first Copy of a photo (task #107): `Some(true)` to include the original file from
+/// now on, or `Some(false)`, the default, for only the picture. Esc is the default too.
+fn copy_dialog(ctx: &egui::Context) -> Option<bool> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    // Right-to-left: [Picture Only] [Include Original File].
+    button_bar(ctx, "copy_bar", |ui| {
+        if pbui::secondary_button(ui, "Include Original File").clicked() {
+            result = Some(true);
+        }
+        let picture = pbui::primary_button(ui, &p, "Picture Only");
+        if picture.clicked() {
+            result = Some(false);
+        }
+        if ui.memory(|m| m.focused().is_none()) {
+            picture.request_focus();
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            let (icon, tone) = (pbui::icon::Icon::Help, pbui::icon::Tone::Accent);
+            pbui::icon::lead_row(ui, &p, icon, tone, |ui| {
+                let [title, text] = blaze_app_core::frame_capture::COPY_PROMPT;
+                ui.label(egui::RichText::new(title).size(16.0));
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(text).wrap());
             });
         });
     result
@@ -2837,6 +2878,32 @@ fn general_tab(
                     });
             },
         );
+        if blaze_app_core::frame_capture::CAN_COPY_FILE {
+            pbui::card_row(
+                ui,
+                p,
+                None,
+                "Copying a photo",
+                Some("The original file can include its location and camera details."),
+                |ui| {
+                    use settings::CopyPhoto as Copy;
+                    let label = |copy: Copy| match copy {
+                        Copy::Ask => "Ask first",
+                        Copy::Picture => "Picture only",
+                        Copy::WithFile => "Picture and original file",
+                    };
+                    egui::ComboBox::from_id_salt("copy_photo")
+                        .width(190.0)
+                        .selected_text(label(d.copy_photo))
+                        .show_ui(ui, |ui| {
+                            pbui::apply_to_ui(ui, p.dark);
+                            for copy in [Copy::Ask, Copy::Picture, Copy::WithFile] {
+                                ui.selectable_value(&mut d.copy_photo, copy, label(copy));
+                            }
+                        });
+                },
+            );
+        }
         pbui::card_row(
             ui,
             p,

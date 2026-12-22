@@ -962,6 +962,8 @@ enum DialogOutcome {
         quit: bool,
         remember: bool,
     },
+    /// The first Copy of a photo: whether to include the original file.
+    CopyAnswered(bool),
     /// A Message (or any other) dialog's OK / close.
     Closed,
 }
@@ -3644,6 +3646,7 @@ impl App {
                     quit: confirmed,
                     remember: self.dialog.as_ref().is_some_and(|d| d.remember),
                 },
+                Some(dialog::DialogKind::CopyPrompt) => DialogOutcome::CopyAnswered(confirmed),
                 _ => DialogOutcome::Closed,
             };
             self.route_dialog_outcome(outcome);
@@ -3673,6 +3676,9 @@ impl App {
             DialogOutcome::ConfirmAnswered(c) => contract::DialogResult::ConfirmAnswered(c),
             DialogOutcome::QuitAnswered { quit, remember } => {
                 contract::DialogResult::QuitAnswered { quit, remember }
+            }
+            DialogOutcome::CopyAnswered(with_file) => {
+                contract::DialogResult::CopyAnswered { with_file }
             }
             DialogOutcome::PageChosen(deck, page) => {
                 contract::DialogResult::PageChosen { deck, page }
@@ -4933,6 +4939,11 @@ impl ApplicationHandler for App {
                             });
                             self.drain_effects(event_loop);
                         }
+                        // And Picture Only here.
+                        if kind == Some(dialog::DialogKind::CopyPrompt) && enter && !repeat {
+                            self.route_dialog_outcome(DialogOutcome::CopyAnswered(false));
+                            self.drain_effects(event_loop);
+                        }
                         // Anything else: swallow. A modal dialog never drives the viewer.
                     } else if blaze_key_winit::media_toggle(code, repeat) {
                         // Don't let the multi-purpose P action open a poster, a PDF
@@ -5771,6 +5782,7 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         contract::DialogKind::Scanning => None,
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
         contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
+        contract::DialogKind::CopyPrompt => Some(dialog::DialogKind::CopyPrompt),
     }
 }
 
@@ -5791,6 +5803,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::Loading => contract::DialogKind::Loading,
         dialog::DialogKind::ExportSize => contract::DialogKind::ExportSize,
         dialog::DialogKind::QuitPrompt => contract::DialogKind::QuitPrompt,
+        dialog::DialogKind::CopyPrompt => contract::DialogKind::CopyPrompt,
     }
 }
 

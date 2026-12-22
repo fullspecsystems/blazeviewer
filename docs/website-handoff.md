@@ -6,6 +6,21 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Copy leaves the original file out (Mac and Windows)**
+
+- **Copy** puts only the picture on the clipboard. Before, the original file went
+  along, with its location, camera details and other metadata, and some apps
+  pasted that instead of the picture.
+- After the first Copy of a photo, Blaze asks "Include the original file when you
+  copy a photo?" **Picture Only** is the default, and closing the question means
+  the same. The answer holds until it's changed in **Settings > General >
+  Copying a photo** (Ask first, Picture only, Picture and original file).
+- Linux has always copied only the picture. It has no question and no setting.
+- Frames of a video and PDF pages never had a file to include, so nothing asks.
+- Guides: Copy and Reveal and the Privacy guide both warn that Copy can include
+  the original file. That's now only true for people who choose it. Settings
+  needs the new row.
+
 **Unreleased · Rowan · Arrows, Enter, Random and Previous Random (all platforms)**
 
 - **Left** and **Right** go to the previous or next photo when there's nothing to
@@ -24,8 +39,8 @@ the published manual. Use the Git history of this file for earlier releases.
   zoomed photo's edge, Enter on a photo) shows "Space for next · Backspace for
   previous", with the person's own keys. The Mac shows ⌫. Over a playing video it
   names Shift+Space. Never during a slideshow.
-- The blank window says "Space for next · hold to blaze through files". The
-  toolbar's Previous and Next tooltips and the shortcuts list mention holding too.
+- The blank window shows **Next** and **Previous** with their keys, in the same
+  capsules as the Open buttons, and nothing about holding. The toolbar's Previous and Next tooltips and the shortcuts list mention holding too.
 - Guides: Keyboard Shortcuts (Random, Previous Random, Play/Pause, Pan, Enter an
   archive, Browse a PDF), Browse in Random Order, Zoom and Pan, Export, and any
   screenshot of the blank window.

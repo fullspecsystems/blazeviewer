@@ -93,14 +93,6 @@ impl AppCore {
         }
     }
 
-    /// The one line under the Open buttons in a blank window. Empty when Next has no key.
-    pub fn welcome_tip(&self) -> String {
-        match self.shortcut_for(Action::Next) {
-            key if key.is_empty() => key,
-            key => format!("{key} for next \u{b7} {}", crate::nav_tip::HOLD_HINT),
-        }
-    }
-
     /// The end of a key press: one that did something takes the tip away.
     pub(super) fn end_key_press(&mut self) {
         if self.nav_tip.end_press() {
@@ -295,11 +287,7 @@ mod tests {
 
     #[test]
     fn holding_is_taught_where_people_look() {
-        let mut core = test_core();
-        assert_eq!(
-            core.welcome_tip(),
-            "Space for next \u{b7} hold to blaze through files"
-        );
+        let core = test_core();
         let rows: Vec<_> = core
             .help_panel()
             .sections
@@ -311,10 +299,6 @@ mod tests {
             .find(|(what, _)| what == "Blaze ahead (hold)")
             .expect("a row for holding");
         assert_eq!(keys, "Space");
-        core.keymap.merge_toml("[keys]\nnext = \"N\"\n");
-        assert!(core.welcome_tip().starts_with("N for next"));
-        core.keymap.merge_toml("[keys]\nnext = []\n");
-        assert_eq!(core.welcome_tip(), "");
     }
 
     #[test]

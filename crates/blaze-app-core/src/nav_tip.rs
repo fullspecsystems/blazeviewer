@@ -1,8 +1,9 @@
 //! When to say which keys change photos (task #242): after two presses in a row that did
 //! nothing. Kept in memory only. [`AppCore`](crate::AppCore) decides which presses those are.
 
-/// What holding a navigation key or button does, where someone looks for it: the blank window,
-/// the toolbar's tooltips and the shortcuts list. Never a message. It says "files" because Blaze
+/// What holding a navigation key or button does, where someone looks for it: the toolbar's
+/// tooltips and the shortcuts list. Never a message, and not in the blank window, which should
+/// stay nearly blank. It says "files" because Blaze
 /// opens videos, PDFs and models too.
 pub const HOLD_HINT: &str = "hold to blaze through files";
 

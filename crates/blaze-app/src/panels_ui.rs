@@ -348,8 +348,9 @@ pub struct WelcomePanel {
     pub file_key: String,
     /// The keyboard shortcut hint for Open Folder (e.g. `⇧O` / `Shift+O`), or empty.
     pub folder_key: String,
-    /// The one line about moving through files ([`AppCore::welcome_tip`]), or empty.
-    pub tip: String,
+    /// The keys for Next and Previous (e.g. `Space`), or empty.
+    pub next_key: String,
+    pub prev_key: String,
 }
 
 /// The **play hint** (bottom-center, above the info line): a `[icon] Play [P]` button that
@@ -539,7 +540,8 @@ impl PanelFrame {
         let welcome = core.open_panel_visible().then(|| WelcomePanel {
             file_key: core.shortcut_for(Action::OpenFile),
             folder_key: core.shortcut_for(Action::OpenFolder),
-            tip: core.welcome_tip(),
+            next_key: core.shortcut_for(Action::Next),
+            prev_key: core.shortcut_for(Action::Prev),
         });
         PanelFrame {
             help,
@@ -1862,11 +1864,40 @@ fn welcome_panel(
                 );
             };
             line(ui, "or drag and drop here");
-            if !welcome.tip.is_empty() {
-                ui.add_space(OPEN_STACK_GAP);
-                line(ui, &welcome.tip);
-            }
+            ui.add_space(OPEN_STACK_GAP);
+            key_tips(
+                ui,
+                p,
+                w,
+                &[("Next", &welcome.next_key), ("Previous", &welcome.prev_key)],
+            );
         });
+}
+
+/// What a few keys do, in a row centred in `width`: each a word and its keycap, as on the Open
+/// buttons, but nothing to click. A command without a key is left out.
+fn key_tips(ui: &mut egui::Ui, p: &Palette, width: f32, tips: &[(&str, &String)]) {
+    const KEY_GAP: f32 = 7.0;
+    const TIP_GAP: f32 = 18.0;
+    let tips: Vec<_> = tips
+        .iter()
+        .filter(|(_, key)| !key.trim().is_empty())
+        .map(|(word, key)| {
+            let font = FontId::new(OPEN_HINT_SIZE, FontFamily::Proportional);
+            let word = galley(ui, word, font, panel_secondary(p), f32::INFINITY);
+            let keys = keycaps_width(ui, key);
+            (word.size().x + KEY_GAP + keys, word, *key)
+        })
+        .collect();
+    let total =
+        tips.iter().map(|t| t.0).sum::<f32>() + TIP_GAP * tips.len().saturating_sub(1) as f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HELP_KEYCAP_H), egui::Sense::hover());
+    let mut x = rect.center().x - total / 2.0;
+    for (w, word, key) in tips {
+        paint_vtext(ui, x, rect.center().y, &word);
+        draw_keycaps(ui, p, key, x + w, rect.center().y, 1.0);
+        x += w + TIP_GAP;
+    }
 }
 
 /// The natural content width of an open button (`[icon] label ···· [keycap]`) — the welcome

@@ -20,6 +20,10 @@ with any pre-release suffix carried only by the tag.
 - Enter opens an archive or PDF and plays or pauses a video, like P. Random is now X and
   Previous Random is Z, side by side, or Shift+X. If you've saved your own shortcuts, they
   stay as they are.
+- On Mac and Windows, Copy puts only the picture on the clipboard, without the photo's location,
+  camera details or other metadata. The original file used to go along, and some apps pasted it.
+  The first time you copy a photo, Blaze Viewer asks whether to include the file. Change it in
+  **Settings → General → Copying a photo**.
 - In Export, Enter presses Export….
 - Before AI descriptions are set up, Describe and Ask say what they need.
 - Longer messages stay on screen longer.

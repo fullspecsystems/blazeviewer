@@ -218,6 +218,15 @@ struct SettingsView: View {
                     Text("In a window, Esc always quits.")
                 }
                 .pickerStyle(.menu)
+                Picker(selection: $draft.copyPhoto) {
+                    Text("Ask first").tag(0)
+                    Text("Picture only").tag(1)
+                    Text("Picture and original file").tag(2)
+                } label: {
+                    Text("Copying a photo")
+                    Text("The original file can include its location and camera details.")
+                }
+                .pickerStyle(.menu)
                 Toggle("Include subfolders when opening a folder", isOn: $draft.recursive)
                 // "Current image's folder" is deliberately not "last used folder": the
                 // dialog follows what you're *viewing* (archive → its containing folder,
@@ -930,6 +939,7 @@ struct SettingsDraft: Equatable {
     var modelSpinRpm: Double = 5
     var startupMode = 2
     var escFullscreen = 1
+    var copyPhoto = 0
     var slideshowInterval: Double = 4
     var deinterlace = true
     var movieNightMode = false
@@ -992,6 +1002,7 @@ struct SettingsDraft: Equatable {
         modelSpinRpm = Double(form.model_spin_rpm)
         startupMode = Int(form.startup_mode)
         escFullscreen = Int(form.esc_fullscreen)
+        copyPhoto = Int(form.copy_photo)
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
         movieNightMode = form.movie_night_mode
@@ -1064,6 +1075,7 @@ struct SettingsDraft: Equatable {
             model_spin_rpm: Float(modelSpinRpm.clamped(0.25, 20)),
             startup_mode: UInt8(startupMode),
             esc_fullscreen: UInt8(escFullscreen),
+            copy_photo: UInt8(copyPhoto),
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
             movie_night_mode: movieNightMode,

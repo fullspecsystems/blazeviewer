@@ -1572,9 +1572,6 @@ final class CoreModel {
         core.action_shortcut(id).toString()
     }
 
-    /// The line under the Open buttons ("Space for next · hold to blaze through files").
-    var welcomeTip: String { core.welcome_tip().toString() }
-
     /// A toolbar button's tooltip, with the action's current key ("Next (Space) · hold to…").
     func toolbarTip(_ name: String, _ id: String) -> String {
         core.toolbar_tip(name, id).toString()
@@ -1713,6 +1710,8 @@ final class CoreModel {
             presentMessageAlert(core.dialog_message().toString())
         case "quit":
             presentQuitPrompt(core.dialog_message().toString())
+        case "copy":
+            presentCopyPrompt(core.dialog_message().toString())
         case "password":
             dialogMessage = core.dialog_message().toString()
             passwordError = core.dialog_password_error().toString()
@@ -1837,15 +1836,7 @@ final class CoreModel {
         alert.addButton(withTitle: "Leave Full Screen")
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = "Remember my choice"
-        // An alert gives Esc only to a button named Cancel, and this one has none. Keep a held
-        // Esc, which opened it, from closing it again.
-        let esc = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 0x35 else { return event }
-            if !event.isARepeat { self?.hostWindow?.endSheet(alert.window, returnCode: .cancel) }
-            return nil
-        }
-        presentAlert(alert) { [weak self] response in
-            if let esc { NSEvent.removeMonitor(esc) }
+        presentQuestion(alert) { [weak self] response in
             guard let self else { return }
             if response == .cancel {
                 self.core.dialog_dismissed()
@@ -1855,6 +1846,44 @@ final class CoreModel {
             }
             self.kick()
             self.drainEffects()
+        }
+    }
+
+    /// After the first Copy of a photo (task #107). The first line is the question. Return and
+    /// Esc both keep the copy to the picture.
+    private func presentCopyPrompt(_ message: String) {
+        let parts = message.split(separator: "\n", maxSplits: 1).map(String.init)
+        let alert = NSAlert()
+        alert.messageText = parts.first ?? ""
+        alert.informativeText = parts.count > 1 ? parts[1] : ""
+        alert.addButton(withTitle: "Picture Only")
+        alert.addButton(withTitle: "Include Original File")
+        presentQuestion(alert) { [weak self] response in
+            guard let self else { return }
+            self.core.dialog_copy_answered(response == .alertSecondButtonReturn)
+            self.kick()
+            self.drainEffects()
+        }
+    }
+
+    /// `presentAlert` for a question without a Cancel button. An alert gives Esc only to a
+    /// button of that name, so here Esc answers `.cancel`. A held Esc, which may have opened the
+    /// question, doesn't close it again.
+    private func presentQuestion(
+        _ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void
+    ) {
+        let esc = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 0x35 else { return event }
+            if !event.isARepeat { self?.hostWindow?.endSheet(alert.window, returnCode: .cancel) }
+            return nil
+        }
+        // With full keyboard access the ring would start on the second button, and Space, which
+        // the hand is used to pressing here, would choose it.
+        alert.layout()
+        alert.window.initialFirstResponder = alert.buttons.first
+        presentAlert(alert) { response in
+            if let esc { NSEvent.removeMonitor(esc) }
+            completion(response)
         }
     }
 

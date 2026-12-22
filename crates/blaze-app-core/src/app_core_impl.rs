@@ -1001,7 +1001,10 @@ impl AppCore {
                 }
                 self.effects.push(E::CloseDialog);
                 self.pending_confirm_delete = None; // Esc / close = cancel the confirm
-                                                    // Esc / close = abandon the password prompt
+                if kind == Some(DialogKind::CopyPrompt) {
+                    self.answer_copy_prompt(false); // the private way, and don't ask again
+                }
+                // Esc / close = abandon the password prompt
                 if let Some(path) = self.password_archive.take() {
                     self.forget_pending_archive_pdf(Some(&path));
                 }
@@ -1063,6 +1066,10 @@ impl AppCore {
                 self.answer_delete_confirm(confirmed);
             }
             R::QuitAnswered { quit, remember } => self.answer_quit_prompt(quit, remember),
+            R::CopyAnswered { with_file } => {
+                self.effects.push(E::CloseDialog);
+                self.answer_copy_prompt(with_file);
+            }
             R::PageChosen { deck, page } => {
                 self.effects.push(E::CloseDialog);
                 if deck == self.content_gen && (1..=self.pdf_page_count()).contains(&page) {

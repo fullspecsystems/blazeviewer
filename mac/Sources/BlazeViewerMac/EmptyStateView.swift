@@ -60,21 +60,31 @@ struct EmptyStateView: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, Layout.edge - 6)
 
-            // One line about moving through files, and no more (owner, 2026-12-22): the list
-            // of Next/Previous/Random tips that used to be here felt cluttered.
-            if !model.welcomeTip.isEmpty {
-                Text(model.welcomeTip)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.top, Layout.edge)
+            // The two keys that move through files, and no more (owner, 2026-12-22): this
+            // screen should stay nearly blank. The keycaps match the buttons' above, but
+            // there is nothing to press yet, so these are plain text.
+            HStack(spacing: 18) {
+                keyTip("Next", key: model.shortcut("next"))
+                keyTip("Previous", key: model.shortcut("prev"))
             }
+            .padding(.top, Layout.edge)
         }
         .padding(48)
         // No keyboard-focus ring on the opens — the core owns keys, and a blue outline
         // on the first button reads as an errant default.
         .focusEffectDisabled()
+    }
+
+    /// What a key does. Nothing when the command has no key.
+    @ViewBuilder private func keyTip(_ label: String, key: String) -> some View {
+        if !key.isEmpty {
+            HStack(spacing: 7) {
+                Text(label).font(.callout).foregroundStyle(.secondary)
+                ShortcutView(shortcut: key)
+            }
+            .fixedSize()
+            .accessibilityElement(children: .combine)
+        }
     }
 
     /// An equal-weight open button: icon + label on the left, shortcut keycap pushed to

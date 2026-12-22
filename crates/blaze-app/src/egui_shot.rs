@@ -600,7 +600,8 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             welcome: Some(panels_ui::WelcomePanel {
                 file_key: "O".into(),
                 folder_key: "\u{21e7}O".into(),
-                tip: "Space for next \u{b7} hold to blaze through files".into(),
+                next_key: "Space".into(),
+                prev_key: "Backspace".into(),
             }),
             failure: None,
             play_hint: None,

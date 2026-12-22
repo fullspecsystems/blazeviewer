@@ -396,11 +396,6 @@ impl AppCoreHandle {
             .unwrap_or_default()
     }
 
-    /// The blank window's one line about moving through files, or "" when Next has no key.
-    fn welcome_tip(&self) -> String {
-        self.core.welcome_tip()
-    }
-
     /// The tooltip for a toolbar button: its name, the action's key, and for Previous and Next
     /// what holding does (task #242).
     fn toolbar_tip(&self, name: &str, id: &str) -> String {
@@ -1766,6 +1761,14 @@ impl AppCoreHandle {
         ));
     }
 
+    /// The question after the first Copy of a photo answered.
+    fn dialog_copy_answered(&mut self, with_file: bool) {
+        self.core.now = Instant::now();
+        self.core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::CopyAnswered { with_file },
+        ));
+    }
+
     /// Whether the window is in its own (Spaces) full screen, where Esc may ask before it quits,
     /// and the shortcut that leaves it.
     fn set_native_fullscreen(&mut self, on: bool, shortcut: String) {
@@ -2614,8 +2617,8 @@ impl AppCoreHandle {
     /// `refresh_hz` rides along as the max-speed slider's ceiling (out-only).
     fn settings_form(&self) -> ffi::SettingsFormFfi {
         use blaze_app_core::settings::{
-            AppearanceMode, CursorAutoHide, DescribeBackend, EscFullscreen, InfoLineAlign,
-            ScaleModePref, ScrollAction, StartupMode,
+            AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, EscFullscreen,
+            InfoLineAlign, ScaleModePref, ScrollAction, StartupMode,
         };
         let s = &self.core.settings;
         let hz = self.core.refresh_hz().max(1);
@@ -2681,6 +2684,11 @@ impl AppCoreHandle {
                 EscFullscreen::Quit => 0,
                 EscFullscreen::Ask => 1,
                 EscFullscreen::Leave => 2,
+            },
+            copy_photo: match s.copy_photo {
+                CopyPhoto::Ask => 0,
+                CopyPhoto::Picture => 1,
+                CopyPhoto::WithFile => 2,
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
@@ -3442,6 +3450,9 @@ impl AppCoreHandle {
                 // keep the core's `dialog_open` in sync — it pauses the slideshow while a
                 // dialog is up. About is the standalone NSApp panel, not tracked.
                 C::ShowDialog(kind) => {
+                    if kind == contract::DialogKind::CopyPrompt {
+                        self.dialog_message = blaze_app_core::frame_capture::COPY_PROMPT.join("\n");
+                    }
                     if kind != contract::DialogKind::About {
                         self.shown_dialog = Some(kind);
                         self.core.dialog_open = true;
@@ -3905,7 +3916,7 @@ fn fold_settings_form(
     refresh_hz: u32,
 ) -> blaze_app_core::settings::Settings {
     use blaze_app_core::settings::{
-        AppearanceMode, CursorAutoHide, DescribeBackend, EscFullscreen, InfoLineAlign,
+        AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, EscFullscreen, InfoLineAlign,
         ScaleModePref, ScrollAction, StartupMode,
     };
     let mut s = base.clone();
@@ -3968,6 +3979,11 @@ fn fold_settings_form(
         0 => EscFullscreen::Quit,
         2 => EscFullscreen::Leave,
         _ => EscFullscreen::Ask,
+    };
+    s.copy_photo = match form.copy_photo {
+        1 => CopyPhoto::Picture,
+        2 => CopyPhoto::WithFile,
+        _ => CopyPhoto::Ask,
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
@@ -4238,6 +4254,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::Scanning => "scanning",
                     D::ExportSize => "export_size",
                     D::QuitPrompt => "quit",
+                    D::CopyPrompt => "copy",
                 }
                 .to_string(),
             )
@@ -5366,6 +5383,8 @@ mod ffi {
         startup_mode: u8,
         // 0 quit / 1 ask first / 2 leave full screen (task #244).
         esc_fullscreen: u8,
+        // 0 ask first / 1 picture only / 2 with the original file (task #107).
+        copy_photo: u8,
         slideshow_interval_secs: f64,
         deinterlace: bool,
         movie_night_mode: bool,
@@ -5755,7 +5774,6 @@ mod ffi {
         // shortcut lookup by Action id for the welcome surface's tips.
         fn open_panel_visible(&self) -> bool;
         fn action_shortcut(&self, id: &str) -> String;
-        fn welcome_tip(&self) -> String;
         fn toolbar_tip(&self, name: &str, id: &str) -> String;
 
         // The native Inspector (Details / Text / Describe tabs, task #54).
@@ -5834,6 +5852,7 @@ mod ffi {
         fn dialog_closed(&mut self);
         fn dialog_confirm_answered(&mut self, confirmed: bool);
         fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
+        fn dialog_copy_answered(&mut self, with_file: bool);
         fn set_native_fullscreen(&mut self, on: bool, shortcut: String);
         fn password_submitted(&mut self, password: String);
         fn password_cancelled(&mut self);

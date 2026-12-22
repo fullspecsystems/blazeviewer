@@ -133,6 +133,18 @@ pub enum EscFullscreen {
     Leave,
 }
 
+/// What Copy puts on the clipboard for a photo (task #107). The original file carries its
+/// location, camera details and other metadata, and an app can paste it instead of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyPhoto {
+    /// The picture only, and the first time, ask.
+    #[default]
+    Ask,
+    Picture,
+    WithFile,
+}
+
 /// Which backend generates AI image descriptions (task #44). `Auto` (the default)
 /// prefers Apple's on-device Foundation Models when the host reports it available
 /// (macOS 27+, Apple Intelligence on), else falls back to a configured local endpoint;
@@ -196,6 +208,8 @@ pub struct Settings {
     pub startup_mode: StartupMode,
     /// What Esc does in full screen.
     pub esc_fullscreen: EscFullscreen,
+    /// What Copy puts on the clipboard for a photo.
+    pub copy_photo: CopyPhoto,
     /// Open folders recursively by default (picker / drag-drop / association).
     pub recursive: bool,
     /// Show archives (`.zip`/`.7z`/tar/rar…) as "doors" while browsing a folder (task
@@ -417,6 +431,7 @@ impl Default for Settings {
             fullscreen: false,
             startup_mode: StartupMode::Remember,
             esc_fullscreen: EscFullscreen::Ask,
+            copy_photo: CopyPhoto::Ask,
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze
@@ -849,12 +864,14 @@ mod tests {
         one.quick_sort[0].mode = crate::quick_sort::SortMode::Copy;
         one.subtitle_style.size_pct += 0.01;
         two.quick_sort[1].folder = Some("/Rejects".into());
+        two.subtitle_style.opacity = 0.5;
         let sorts = one.merged_body(Some(&sorts), Some(&base)).unwrap();
         let sorts = two.merged_body(Some(&sorts), Some(&base)).unwrap();
         let both: Settings = toml::from_str(&sorts).unwrap();
         assert_eq!(both.quick_sort[0], one.quick_sort[0]);
         assert_eq!(both.quick_sort[1], two.quick_sort[1]);
-        assert_eq!(both.subtitle_style, one.subtitle_style);
+        assert_eq!(both.subtitle_style.size_pct, one.subtitle_style.size_pct);
+        assert_eq!(both.subtitle_style.opacity, 0.5);
         // Unpinning here is a change, and counts.
         let base = toml::Table::try_from(&now).unwrap();
         let unpinned = Settings {

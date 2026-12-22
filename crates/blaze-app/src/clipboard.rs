@@ -1,7 +1,8 @@
 //! Copy the current photo to the OS clipboard (tasks.json #27).
 //!
-//! We put the photo on the clipboard in **two formats at once** so a paste does the
-//! right thing wherever it lands:
+//! The photo's pixels always go on the clipboard. The original file goes along only when the
+//! person chose that (`CopyPhoto::WithFile`, task #107), because it carries the photo's location
+//! and camera details. Then a paste does the right thing wherever it lands:
 //! - **CF_DIBV5** — the (rotation-baked) pixels, for pasting into image editors,
 //!   documents, and chat. (Windows synthesizes CF_DIB / CF_BITMAP from it for older
 //!   consumers.)

@@ -211,6 +211,18 @@ pub(crate) fn copy_pixels(
     })
 }
 
+/// Whether Copy can offer the original file beside the picture. Linux copies only the picture.
+pub const CAN_COPY_FILE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// The question after the first Copy of a photo, and what it means. The answers are "Picture
+/// Only", the default, and "Include Original File".
+pub const COPY_PROMPT: [&str; 2] = [
+    "Include the original file when you copy a photo?",
+    "The picture is on your clipboard, without its location, camera details or other metadata. \
+     The original file has all of that, and some apps paste the file instead of the picture.\n\n\
+     You can change this in Settings \u{2192} General.",
+];
+
 /// `AppCore::frame_capture` — the one field this subsystem adds.
 #[derive(Default)]
 pub struct FrameCaptureState {
