@@ -41,7 +41,14 @@ pub(crate) fn salvage(text: &str) -> Option<Read> {
     let header = |l: &&str| ["[[", "]]", "quick_sort"].iter().any(|h| l.contains(h));
     let slot = |t: &Table| t.contains_key("folder") || t.contains_key("mode");
     // A slot whose header is gone leaves its folder in whatever came before it.
-    let stray = slot(&table) || table.values().filter_map(Value::as_table).any(slot);
+    let stray = slot(&table)
+        || table.iter().any(|(key, value)| match value {
+            Value::Table(t) => slot(t),
+            Value::Array(a) if key != "quick_sort" => {
+                a.iter().filter_map(Value::as_table).any(slot)
+            }
+            _ => false,
+        });
     if stray
         || lost
             .iter()
@@ -190,6 +197,7 @@ folder = "/Rejects"
             "quick_sort]]",
             "x[[quick_sort]]",
             "quick",
+            "a = = 1\n[[quick-sort]]", // readable, but not a header we know
         ] {
             let text = one.replace("[[quick_sort]]", header);
             let kept = folders(&format!("{text}\n{second}"));

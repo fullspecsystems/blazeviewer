@@ -4,7 +4,10 @@
 //! neither: `IMG_1234.JPG` from a camera can sit beside an unrelated `IMG_1234.MOV` from a phone.
 //! So here the two must carry the same identifier, which an iPhone writes into both.
 
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+
+use crate::file_stamp::FileStamp;
 
 /// A Live Photo's movie is about three seconds, a few megabytes. Don't read a film to find out.
 const MAX_MOVIE_BYTES: u64 = 64 << 20;
@@ -12,16 +15,61 @@ const IDENTIFIER_KEY: &[u8] = b"com.apple.quicktime.content.identifier";
 /// An identifier's length: `8-4-4-4-12` hexadecimal digits.
 const IDENTIFIER_LEN: usize = 36;
 
-/// The movie that is part of the Live Photo `still`, if the two files say they belong together.
-pub fn live_photo_movie(still: &Path) -> Option<PathBuf> {
+/// A photo's identifier is among its camera details, which come first.
+const STILL_HEAD: u64 = 512 << 10;
+
+/// The movie that is part of the Live Photo `still`, if the two files say they belong together,
+/// stamped before it was read. This runs while the person waits, perhaps for a slow share, so it
+/// reads the parts that hold the identifier and rarely more.
+pub fn live_photo_movie(still: &Path) -> Option<(PathBuf, Option<FileStamp>)> {
     let movie = movie_beside(still)?;
-    if std::fs::metadata(&movie).ok()?.len() > MAX_MOVIE_BYTES {
-        return None;
+    let stamp = FileStamp::of(&movie);
+    let details = movie_details(&movie).ok()?;
+    let id = movie_identifier(&details)?;
+    let mut file = std::fs::File::open(still).ok()?;
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(STILL_HEAD)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if find(&bytes, id).is_none() {
+        file.read_to_end(&mut bytes).ok()?;
+        find(&bytes, id)?;
     }
-    let bytes = std::fs::read(&movie).ok()?;
-    let id = movie_identifier(&bytes)?;
-    let still = std::fs::read(still).ok()?;
-    find(&still, id).is_some().then_some(movie)
+    Some((movie, stamp))
+}
+
+/// A movie's `moov` box, which holds everything but the pictures and the sound. The whole file
+/// when it isn't built that way.
+fn movie_details(movie: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(movie)?;
+    let len = file.metadata()?.len();
+    if len > MAX_MOVIE_BYTES {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    let mut at = 0;
+    while at + 8 <= len {
+        let mut head = [0; 16];
+        file.seek(SeekFrom::Start(at))?;
+        let got = file.by_ref().take(16).read(&mut head)?;
+        let short = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+        let size = match short {
+            0 => len - at, // to the end of the file
+            1 if got == 16 => u64::from_be_bytes(head[8..].try_into().expect("8 bytes")),
+            size => size.into(),
+        };
+        if size < 8 || size > len - at {
+            break;
+        }
+        if &head[4..8] == b"moov" {
+            let mut moov = vec![0; size as usize]; // no more than the file, so 64 MB
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut moov)?;
+            return Ok(moov);
+        }
+        at += size;
+    }
+    std::fs::read(movie)
 }
 
 fn movie_beside(still: &Path) -> Option<PathBuf> {
@@ -140,6 +188,29 @@ pub(crate) mod tests {
             std::fs::write(&mov, bytes).unwrap();
             assert_eq!(live_photo_movie(&photo).is_some(), is_its_movie);
         }
+        // As a real one is built: pictures and sound first, and the details last. An identifier
+        // among the pictures is not the movie's own.
+        let boxed = |kind: &[u8; 4], body: &[u8]| {
+            let size = (body.len() as u32 + 8).to_be_bytes();
+            [&size, kind.as_slice(), body].concat()
+        };
+        let (_, details) = pair(ID);
+        let film = |pictures: &[u8], details: &[u8]| {
+            [boxed(b"mdat", pictures), boxed(b"moov", details)].concat()
+        };
+        std::fs::write(&mov, film(&[7; 100_000], &details)).unwrap();
+        assert!(live_photo_movie(&photo).is_some());
+        assert!(
+            movie_details(&mov).unwrap().len() < 1000,
+            "only the details"
+        );
+        std::fs::write(&mov, film(&details, b"nothing")).unwrap();
+        assert_eq!(live_photo_movie(&photo), None);
+        // A photo with a lot in front of its camera details.
+        std::fs::write(&mov, film(b"", &details)).unwrap();
+        let padded = [vec![0; 600 << 10], pair(ID).0].concat();
+        std::fs::write(&photo, padded).unwrap();
+        assert!(live_photo_movie(&photo).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

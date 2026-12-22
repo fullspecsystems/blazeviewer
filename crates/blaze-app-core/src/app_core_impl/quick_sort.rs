@@ -115,23 +115,18 @@ impl AppCore {
                     mode,
                     result,
                 } => {
-                    // However it ends, a message that something stayed behind has to be read.
-                    if result.is_err() || result == Ok(SortMode::Copy) && mode == SortMode::Move {
-                        self.stay_open();
-                    }
                     if let Err(e) = result {
-                        if e == UndoError::Changed {
-                            self.show_toast(match mode {
-                                SortMode::Copy => "The copy has changed since, so it was kept",
-                                SortMode::Move => "That file has changed since, so it stays there",
-                            });
-                        } else {
-                            eprintln!("quick sort undo failed: {}: {e:?}", from.display());
-                            self.show_toast(&match mode {
-                                SortMode::Move => format!("Couldn't bring back {name}"),
-                                SortMode::Copy => format!("Couldn't remove the copy of {name}"),
-                            });
-                        }
+                        eprintln!("quick sort undo failed: {}: {e:?}", from.display());
+                        self.file_failed(&match (e, mode) {
+                            (UndoError::Changed, SortMode::Copy) => {
+                                "The copy has changed since, so it was kept".to_string()
+                            }
+                            (UndoError::Changed, SortMode::Move) => {
+                                "That file has changed since, so it stays there".to_string()
+                            }
+                            (_, SortMode::Move) => format!("Couldn't bring back {name}"),
+                            (_, SortMode::Copy) => format!("Couldn't remove the copy of {name}"),
+                        });
                     } else if current {
                         if mode == SortMode::Move {
                             self.restore_sorted_photo(index, &from);
@@ -139,7 +134,7 @@ impl AppCore {
                         if result == Ok(mode) {
                             self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
                         } else {
-                            self.show_toast(&format!(
+                            self.file_failed(&format!(
                                 "Returned {name}, but the sorted copy couldn't be removed"
                             ));
                         }
@@ -170,22 +165,20 @@ impl AppCore {
         match result {
             Ok(outcome) => {
                 if outcome.sidecar_failures > 0 {
-                    self.stay_open(); // so the message can be read
-                                      // The image is filed — that is the operation — but a label file left
-                                      // behind is exactly the silent corruption this feature must not cause,
-                                      // so it is said out loud rather than buried in stderr.
+                    // The image is filed — that is the operation — but a label file left
+                    // behind is exactly the silent corruption this feature must not cause,
+                    // so it is said out loud rather than buried in stderr.
                     let left = match outcome.sidecar_failures {
                         1 => "a file that belongs with it".to_string(),
                         n => format!("{n} files that belong with it"),
                     };
-                    self.show_toast(&format!("Sorted {name}, but {left} stayed behind"));
+                    self.file_failed(&format!("Sorted {name}, but {left} stayed behind"));
                 }
                 // A locked card or a file open elsewhere: the copy is safe, but the photo is still
                 // here, so it goes back into the deck.
                 let original_left = job.mode == SortMode::Move && outcome.mode == SortMode::Copy;
                 if original_left {
-                    self.stay_open();
-                    self.show_toast(&format!(
+                    self.file_failed(&format!(
                         "Copied {name} to “{}”, but the original couldn't be removed",
                         job.slot_label
                     ));
@@ -208,14 +201,13 @@ impl AppCore {
             }
             Err(e) => {
                 eprintln!("quick sort failed: {}: {e}", job.src.display());
-                self.stay_open(); // so the message can be read
                 let verb = match job.mode {
                     SortMode::Move => "move",
                     SortMode::Copy => "copy",
                 };
                 let why = crate::quick_sort::reason(&e).map_or(String::new(), |r| format!(". {r}"));
-                self.show_toast(&format!(
-                    "Couldn't {verb} {name} to “{}”{why}",
+                self.file_failed(&format!(
+                    "Couldn\'t {verb} {name} to “{}”{why}",
                     job.slot_label
                 ));
                 // A Move already retired the item from the deck on the keypress. The file is

@@ -38,6 +38,40 @@ fn finish_walk(core: &mut AppCore) {
     assert!(core.scan_bootstrapped);
 }
 
+/// Make saving `path` fail until this is dropped. False when nothing can, as for root on Linux.
+struct Blocked<'a>(bool, &'a Path, Option<fs::File>);
+
+#[cfg(unix)]
+fn block_saving<'a>(config: &'a Path, _: &Path) -> Blocked<'a> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(config, fs::Permissions::from_mode(0o500)).unwrap();
+    let probe = config.join("probe");
+    let works = fs::write(&probe, "").is_err();
+    let _ = fs::remove_file(probe);
+    Blocked(works, config, None)
+}
+
+/// A file someone else has open without sharing it can't be replaced.
+#[cfg(windows)]
+fn block_saving<'a>(config: &'a Path, path: &Path) -> Blocked<'a> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let only_reading = 1;
+    let mut open = fs::OpenOptions::new();
+    let file = open.read(true).share_mode(only_reading).open(path);
+    Blocked(true, config, Some(file.unwrap()))
+}
+
+impl Drop for Blocked<'_> {
+    fn drop(&mut self) {
+        self.2 = None;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(self.1, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+}
+
 #[test]
 fn pinned_picker_privacy() {
     const SANDBOX: &str = "PB_TEST_PICKER_CONFIG";
@@ -76,11 +110,12 @@ fn pinned_picker_privacy() {
     let legacy = "picker_dir = 'offline'\nlast_folder = 'private-old'\n# keep\nfuture_option = 43\nfullscreen = false\n";
     fs::write(&path, legacy).unwrap();
     // A failed write still clears memory and the next launch retries.
-    let tmp = path.with_extension("toml.tmp");
-    fs::create_dir(&tmp).unwrap();
-    assert_eq!(Settings::load().last_folder, None);
-    assert_eq!(read(), legacy);
-    fs::remove_dir(tmp).unwrap();
+    {
+        let blocked = block_saving(&config, &path);
+        assert_eq!(Settings::load().last_folder, None);
+        assert!(!blocked.0 || read() == legacy);
+    }
+    fs::write(&path, legacy).unwrap();
     let migrated = Settings::load();
     assert_eq!(migrated.picker_dir.as_deref(), Some(Path::new("offline")));
     assert!(!migrated.fullscreen);

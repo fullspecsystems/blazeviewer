@@ -35,6 +35,9 @@ impl AppCore {
     /// this says so on screen, and [`poll_quit`](Self::poll_quit) asks the host to quit once they
     /// are done. Asking again gives up on what's still waiting. Sorted files stay where they are.
     pub fn may_quit(&mut self) -> bool {
+        if self.quit_waits == QuitWait::No {
+            self.quit_failures.clear();
+        }
         if self.files_left() == 0
             || std::mem::replace(&mut self.quit_waits, QuitWait::Yes) == QuitWait::Yes
         {
@@ -50,6 +53,15 @@ impl AppCore {
         if self.quit_waits == QuitWait::Yes {
             self.quit_waits = QuitWait::CalledOff;
         }
+    }
+
+    /// A file couldn't be saved or sorted. Say so, and stay open so it can be read.
+    pub(super) fn file_failed(&mut self, message: &str) {
+        if self.quit_waits != QuitWait::No {
+            self.quit_failures.push(message.to_string());
+        }
+        self.stay_open();
+        self.show_toast(message);
     }
 
     /// For a host that is closing by itself, after [`may_quit`](Self::may_quit) told it to wait:

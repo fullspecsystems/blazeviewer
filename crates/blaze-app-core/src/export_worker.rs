@@ -331,12 +331,17 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A unique, visible temp name beside `dest` (no leading dot — a crash leftover stays
-/// visible and recognizable, review F7).
+/// visible and recognizable, review F7). Only the start of a long name goes into it: a name
+/// that just fits on the disk leaves no room for more.
 pub(crate) fn temp_path(dest: &Path, purpose: &str) -> PathBuf {
     let stem = dest
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| purpose.into());
+    let mut stem = stem;
+    while stem.len() > 100 {
+        stem.pop();
+    }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
@@ -583,6 +588,11 @@ mod tests {
 
     #[test]
     fn temp_names_are_unique_and_visible() {
+        for long in ["a".repeat(251), "写".repeat(83)] {
+            let temp = temp_path(Path::new(&format!("/o/{long}.jpg")), "rotate");
+            let name = temp.file_name().unwrap().to_str().unwrap();
+            assert!(name.len() <= 140, "{name}");
+        }
         let a = temp_path(Path::new("/o/beach.png"), "export");
         let b = temp_path(Path::new("/o/beach.png"), "export");
         assert_ne!(a, b);

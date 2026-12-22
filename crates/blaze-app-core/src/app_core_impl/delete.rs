@@ -71,19 +71,16 @@ impl AppCore {
             return;
         };
         let mut name = crate::engine::file_name_of(self.source.name(item));
+        let stamp = FileStamp::of(&path);
         let movie = live_photo_movie(&path);
-        if let Some(movie) = &movie {
+        if let Some((movie, _)) = &movie {
             // Both files go, so the question names both.
             name = format!(
                 "{name} + {}",
                 crate::engine::file_name_of(&movie.to_string_lossy())
             );
         }
-        self.pending_confirm_delete = Some(crate::app_core::PendingDelete {
-            stamp: FileStamp::of(&path),
-            path,
-            movie: movie.map(|m| (m.clone(), FileStamp::of(&m))),
-        });
+        self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name });
     }
@@ -104,7 +101,7 @@ impl AppCore {
             Some(item) => {
                 let same = |(movie, stamp): &(PathBuf, _)| {
                     !FileStamp::changed(movie, *stamp)
-                        && live_photo_movie(&path).as_ref() == Some(movie)
+                        && live_photo_movie(&path).is_some_and(|(now, _)| now == *movie)
                 };
                 let movie = named.movie.filter(same);
                 self.delete_files(item, &path, named.stamp, movie, true);
@@ -144,7 +141,7 @@ impl AppCore {
     pub fn do_delete(&mut self, item: usize, path: &Path, permanent: bool) {
         // Found while both files are still there to compare.
         let stamp = FileStamp::of(path);
-        let movie = live_photo_movie(path).map(|m| (m.clone(), FileStamp::of(&m)));
+        let movie = live_photo_movie(path);
         self.delete_files(item, path, stamp, movie, permanent);
     }
 
@@ -617,6 +614,59 @@ mod tests {
         assert_eq!(
             core.source.path(core.displayed_item.unwrap()),
             Some(&*batch[2])
+        );
+    }
+
+    fn batch(deck: &FolderDeck, paths: &[PathBuf]) -> crate::scan::Resolved {
+        crate::scan::Resolved {
+            source: Arc::new(FsSource::new(paths.to_vec())),
+            root: deck.dir.clone(),
+            scan_root: Some(deck.dir.clone()),
+            recursive: false,
+            start: 0,
+        }
+    }
+
+    /// A folder is still loading when a photo that came back once is deleted again. The next
+    /// batch, listed before that, doesn't bring it back.
+    #[test]
+    fn a_batch_never_brings_back_a_photo_that_is_leaving() {
+        let mut deck = FolderDeck::new("leaving", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+        let all = deck.paths.clone();
+        let next = batch(&deck, &all);
+        let core = &mut deck.core;
+        core.source = Arc::new(FsSource::new(all[..3].to_vec()));
+        core.playlist = Playlist::new(3, 0);
+        core.scanning = true;
+        core.scan_bootstrapped = true;
+        core.deck_reordered = true;
+        std::fs::remove_file(&all[0]).unwrap();
+        core.pending_delete = Some((core.now, 0));
+        core.apply_scan_batch(next);
+        assert_eq!(core.index_of_path(&all[0]), None);
+        assert_eq!(core.source.len(), 3);
+        assert_eq!(core.pending_delete, None);
+    }
+
+    /// Everything that had loaded was deleted. What comes in next is shown.
+    #[test]
+    fn a_batch_after_an_emptied_deck_starts_again() {
+        let mut deck = FolderDeck::new("emptied", &["a.jpg", "b.jpg"]);
+        let all = deck.paths.clone();
+        let next = batch(&deck, &all);
+        let core = &mut deck.core;
+        core.source = Arc::new(FsSource::new(all[..1].to_vec()));
+        core.playlist = Playlist::new(1, 0);
+        core.scanning = true;
+        core.scan_bootstrapped = true;
+        core.pending_delete = Some((core.now, 0));
+        core.flush_pending_delete();
+        assert_eq!(core.displayed_item, None);
+        core.apply_scan_batch(next);
+        assert_eq!(core.source.len(), 1);
+        assert_eq!(
+            core.source.path(core.displayed_item.unwrap()),
+            Some(&*all[1])
         );
     }
 

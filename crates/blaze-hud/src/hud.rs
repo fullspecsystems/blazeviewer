@@ -1601,6 +1601,20 @@ impl Hud {
     /// Rasterize `text` into glyphs with their pen offsets; returns them plus the
     /// total advance width.
     fn layout(&self, text: &str, px: f32, weight: Weight) -> (Vec<Glyph>, f32) {
+        // Arabic, Hebrew and India's scripts: the whole line is one picture.
+        if text.contains(crate::shaped::needs_shaping) {
+            if let Some(line) = crate::shaped::line(text, px, !matches!(weight, Weight::Regular)) {
+                let metrics = fontdue::Metrics {
+                    width: line.width,
+                    height: line.height,
+                    xmin: line.left,
+                    ymin: line.top - line.height as i32,
+                    advance_width: line.advance,
+                    ..Default::default()
+                };
+                return (vec![(metrics, line.coverage, 0.0)], line.advance);
+            }
+        }
         let (font, embolden) = self.font_for(weight);
         // Faux-bold width in whole px (≥1 when synthesizing), 0 for a real heavier face.
         let extra = if embolden > 0.0 {

@@ -1072,6 +1072,8 @@ pub struct AppCore {
     pub quick_sort_queue: Option<crate::quick_sort::SortQueue>,
     /// Asked to quit while files were still being sorted or exported: quit when they're done.
     pub quit_waits: QuitWait,
+    /// What went wrong while quitting waited. A host whose window is closed shows it all at once.
+    pub quit_failures: Vec<String>,
     /// A photo came back into the deck while the folder is still loading, perhaps not in its
     /// place, so the next batch rebuilds the deck instead of adding to its end.
     pub deck_reordered: bool,

@@ -339,18 +339,26 @@ mod imp {
                     // the old one, so a failed switch costs the choice, never the sound. Note
                     // `open_movie` with a stale/non-audio index falls back to the policy and
                     // still succeeds; `active_track` below reports what actually plays.
-                    let target = if shared.ended.load(Ordering::Relaxed) {
+                    let from = if shared.ended.load(Ordering::Relaxed) {
                         at
                     } else {
                         anchor + sink.heard()
                     };
+                    let (asked, paused) = (Instant::now(), shared.paused.load(Ordering::Relaxed));
                     let night = decoder.night_mode();
                     let next = FfAudioDecoder::open_movie(&input, u16::MAX, Some(stream), night)
                         .ok()
-                        .and_then(|mut d| d.seek(target).ok().map(|_| d))
                         .and_then(|d| open_sink(&d).map(|sink| (d, sink)))
-                        // Its first sound has to come out too.
+                        // Its first sound has to come out too. The picture went on while it
+                        // opened, so it joins further on.
                         .and_then(|(mut d, mut s)| {
+                            let waited = if paused {
+                                Duration::ZERO
+                            } else {
+                                asked.elapsed()
+                            };
+                            let target = from + waited;
+                            d.seek(target).ok()?;
                             land(target, &mut d, &mut s, &mut anchor, &shared).then_some((d, s))
                         });
                     let ok = next.is_some();

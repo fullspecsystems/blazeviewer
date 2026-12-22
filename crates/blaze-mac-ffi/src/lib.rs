@@ -1935,6 +1935,11 @@ impl AppCoreHandle {
         self.core.toast_native.is_some()
     }
 
+    /// What went wrong since quitting began to wait, one to a line, and only once.
+    fn take_quit_failures(&mut self) -> String {
+        std::mem::take(&mut self.core.quit_failures).join("\n")
+    }
+
     /// The toast message (may be empty for an icon-only pill, e.g. rotate).
     fn toast_message(&self) -> String {
         self.core
@@ -5850,6 +5855,7 @@ mod ffi {
         fn dialog_progress(&self) -> DialogProgressFfi;
         fn panel_opacity(&self) -> u8;
         fn toast_visible(&self) -> bool;
+        fn take_quit_failures(&mut self) -> String;
         fn toast_message(&self) -> String;
         fn toast_icon(&self) -> u8;
         fn toast_seq(&self) -> u64;

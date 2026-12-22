@@ -480,6 +480,37 @@ impl Default for Settings {
     }
 }
 
+/// Take every setting that is the same in `now` and `base` from `theirs`. Groups of settings go
+/// one setting at a time, and the Quick Sort folders one folder at a time.
+fn keep_theirs(now: &mut toml::Table, base: &toml::Table, theirs: &toml::Table) {
+    use toml::Value::{Array, Table};
+    let keys: Vec<String> = now.keys().chain(theirs.keys()).cloned().collect();
+    for key in keys {
+        if now.get(&key) == base.get(&key) {
+            match theirs.get(&key) {
+                Some(theirs) => now.insert(key, theirs.clone()),
+                None => now.remove(&key),
+            };
+            continue;
+        }
+        match (now.get_mut(&key), base.get(&key), theirs.get(&key)) {
+            (Some(Table(now)), Some(Table(base)), Some(Table(theirs))) => {
+                keep_theirs(now, base, theirs);
+            }
+            (Some(Array(now)), Some(Array(base)), Some(Array(theirs)))
+                if key == "quick_sort" && now.len() == base.len() && now.len() == theirs.len() =>
+            {
+                for ((now, base), theirs) in now.iter_mut().zip(base).zip(theirs) {
+                    if now == base {
+                        now.clone_from(theirs);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The settings this process last read from the file or wrote to it.
 fn lock_base() -> std::sync::MutexGuard<'static, Option<toml::Table>> {
     static BASE: std::sync::Mutex<Option<toml::Table>> = std::sync::Mutex::new(None);
@@ -643,15 +674,7 @@ impl Settings {
             let loaded = toml::Table::try_from(&loaded).ok()?;
             let mut now = toml::Table::try_from(settings).ok()?;
             if let Some(base) = base {
-                let keys: Vec<String> = now.keys().chain(loaded.keys()).cloned().collect();
-                for key in keys {
-                    if now.get(&key) == base.get(&key) {
-                        match loaded.get(&key) {
-                            Some(theirs) => now.insert(key, theirs.clone()),
-                            None => now.remove(&key),
-                        };
-                    }
-                }
+                keep_theirs(&mut now, base, &loaded);
                 if now.contains_key("picker_dir") {
                     now.remove("last_folder"); // pinned in the other window (ADR-022)
                 }
@@ -815,6 +838,23 @@ mod tests {
         let base = toml::Table::try_from(&ours).unwrap();
         ours.last_folder = Some("/Other".into());
         assert_eq!(ours.merged_body(Some(&file), Some(&base)), None);
+        // Two windows change two Quick Sort folders: both changes stay.
+        let mut one = Settings::default();
+        one.clamp();
+        one.quick_sort[0].folder = Some("/Keepers".into());
+        one.quick_sort[0].mode = crate::quick_sort::SortMode::Move;
+        let base = toml::Table::try_from(&one).unwrap();
+        let sorts = one.file_body(None).unwrap();
+        let mut two = one.clone();
+        one.quick_sort[0].mode = crate::quick_sort::SortMode::Copy;
+        one.subtitle_style.size_pct += 0.01;
+        two.quick_sort[1].folder = Some("/Rejects".into());
+        let sorts = one.merged_body(Some(&sorts), Some(&base)).unwrap();
+        let sorts = two.merged_body(Some(&sorts), Some(&base)).unwrap();
+        let both: Settings = toml::from_str(&sorts).unwrap();
+        assert_eq!(both.quick_sort[0], one.quick_sort[0]);
+        assert_eq!(both.quick_sort[1], two.quick_sort[1]);
+        assert_eq!(both.subtitle_style, one.subtitle_style);
         // Unpinning here is a change, and counts.
         let base = toml::Table::try_from(&now).unwrap();
         let unpinned = Settings {

@@ -16,7 +16,8 @@ pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
         return format!("{}\0{page}", path.display());
     }
     match source.path(item) {
-        Some(p) => p.to_string_lossy().into_owned(),
+        // Linux allows names that aren't text. Those have to stay apart too.
+        Some(p) => p.to_str().map_or_else(|| format!("{p:?}"), str::to_string),
         None => source.name(item).to_string(),
     }
 }

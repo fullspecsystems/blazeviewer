@@ -69,9 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Set by the model. `prepare` is false while files are still being sorted or exported. Then
     /// `poll` says where that stands: 0 quit now, 1 keep waiting, 2 stay open after all, and
-    /// `failure` is the message on screen, which says why.
+    /// `failures` says what went wrong meanwhile, one to a line.
     @MainActor static var quitHandlers:
-        (prepare: () -> Bool, poll: () -> UInt8, failure: () -> String)?
+        (prepare: () -> Bool, poll: () -> UInt8, failures: () -> String)?
 
     /// The Dock, a closed window and a logout end up here without passing through the core, so
     /// this is where they finish sorted files and confirmed exports.
@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         NSApp.reply(toApplicationShouldTerminate: false)
                         return
                     }
-                    if answer == 2 { failures.append(quit.failure()) }
+                    failures += quit.failures().split(separator: "\n").map(String.init)
                     // One failed. The others still have to finish.
                     guard quit.prepare() else { return }
                     timer.invalidate()

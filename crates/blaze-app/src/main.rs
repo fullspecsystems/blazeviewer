@@ -82,6 +82,7 @@ mod pulse;
 mod reveal;
 mod save_dialog;
 mod sdf_rect;
+mod shaped_text;
 // Windows single-instance: elect one primary process, forward later launches
 // (Explorer double-click / multi-select) to it via WM_COPYDATA (task #14).
 #[cfg(windows)]
@@ -1264,6 +1265,7 @@ impl App {
             pending_delete_retry: None,
             quick_sort_queue: None,
             quit_waits: Default::default(),
+            quit_failures: Vec::new(),
             deck_reordered: false,
             export: Default::default(),
             video_pill_text: None,

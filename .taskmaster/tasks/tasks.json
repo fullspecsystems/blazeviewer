@@ -2483,12 +2483,22 @@
         "dependencies": [],
         "details": "Owner approved the new on-disk note 2026-12-22. Not part of 0.9.1. Never file names, paths, pictures or raw panic text, since messages can quote paths. One note at most, replaced each time, deleted from the dialog. List it in the Privacy guide and in decisions.md, and extend the viewing_a_*_writes_nothing_to_disk tests: normal viewing still writes nothing. Report a Problem fills in version and system facts, and nothing about files.",
         "testStrategy": "Force a panic in a debug build with a file open whose name is unique: the note exists, holds the version and code location, and doesn't contain the name or path. The next launch shows it once. Delete removes the file. A normal session writes no note."
+      },
+      {
+        "id": 252,
+        "title": "Small leftovers from the 0.9.1 review",
+        "description": "Each is rare and loses nothing. (1) Two Live Photo movies that another program holds open: deleting the second gives up on the first, without saying so (one pending_delete_retry slot). (2) Mac: after a slow change of audio track the picture steps back to where the change began (SessionAudioPlayer.switchPlayhead). Linux joins further on since 0.9.1. (3) A text box shows Arabic and Hebrew correctly, but its cursor still moves left to right. (4) The info line keeps the width of the letters drawn one by one, so an Arabic name leaves a gap before the badge.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "From the fourth review round and the shaping work, 2026-12-22.",
+        "testStrategy": "One test per fix."
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 106,
+      "taskCount": 107,
       "completedCount": 3,
       "tags": [
         "master"

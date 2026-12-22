@@ -268,8 +268,7 @@ impl AppCore {
             }
             Err(why) => {
                 eprintln!("export failed: {why}");
-                self.stay_open(); // so the message can be read
-                self.show_toast(&format!("Export failed: {why}"));
+                self.file_failed(&format!("Export failed: {why}"));
             }
         }
     }
@@ -823,8 +822,11 @@ mod tests {
         // With others still being written, closing has to wait for those too.
         let mut core = flying();
         assert!(!core.may_quit());
-        core.stay_open();
+        for name in ["a", "b"] {
+            core.file_failed(name); // both at once
+        }
         assert_eq!(core.poll_exit(), QuitWait::CalledOff);
+        assert_eq!(std::mem::take(&mut core.quit_failures), ["a", "b"]);
         assert!(!core.may_quit());
         assert_eq!(core.poll_exit(), QuitWait::Yes);
         // One that worked lets it go.

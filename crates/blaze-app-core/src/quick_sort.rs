@@ -604,7 +604,10 @@ pub(crate) fn file_photo(
         let to = dest_dir.join(candidate.renamed_for(&dest_name));
         let before = FileStamp::of(&from);
         match transfer(&from, &to, mode) {
-            Ok(_) => {
+            Ok(done) => {
+                if done != mode {
+                    outcome.sidecar_failures += 1; // copied, but still in the old folder too
+                }
                 outcome.files.push(SortedFile::new(&from, before, &to));
                 outcome.sidecars.push((from, to));
             }

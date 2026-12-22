@@ -173,7 +173,8 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
             renderer.update_texture(&device, &queue, *id, d);
         }
     }
-    let full = ctx.run(raw(), build);
+    let mut full = ctx.run(raw(), build);
+    crate::shaped_text::ShapedText::default().apply(&ctx, &mut full);
     let jobs = ctx.tessellate(full.shapes, full.pixels_per_point);
     let desc = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [w, h],
@@ -422,7 +423,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             renderer.update_texture(&device, &queue, *id, d);
         }
     }
-    let full = ctx.run(raw(), |ctx| {
+    let mut full = ctx.run(raw(), |ctx| {
         panels_ui::build(ctx, &frame, &mut actions);
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -438,6 +439,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             }
         }
     });
+    crate::shaped_text::ShapedText::default().apply(&ctx, &mut full);
     let jobs = ctx.tessellate(full.shapes, full.pixels_per_point);
     let desc = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [w, h],

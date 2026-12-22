@@ -141,8 +141,14 @@ pub(crate) fn write_atomic(path: &std::path::Path, body: &str) -> bool {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("toml.tmp");
-    write_new(&tmp, body).is_ok() && std::fs::rename(&tmp, path).is_ok()
+    // Its own name each time: another Blaze can be saving too, and one of them would put the
+    // other's unfinished file in place.
+    let tmp = crate::export_worker::temp_path(path, "save");
+    let saved = write_new(&tmp, body).and_then(|()| std::fs::rename(&tmp, path));
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    saved.is_ok()
 }
 
 /// Write a file of our own under a fixed name. Whatever has that name goes first: writing into it

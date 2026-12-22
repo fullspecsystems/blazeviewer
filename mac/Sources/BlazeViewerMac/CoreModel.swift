@@ -627,7 +627,7 @@ final class CoreModel {
         AppDelegate.quitHandlers = (
             prepare: { [weak self] in self?.core.prepare_to_quit() ?? true },
             poll: { [weak self] in self?.core.poll_exit() ?? 0 },
-            failure: { [weak self] in self?.core.toast_message().toString() ?? "" }
+            failures: { [weak self] in self?.core.take_quit_failures().toString() ?? "" }
         )
 
         // Finder / Dock / "Open with" URLs (application:open:) — route through the same

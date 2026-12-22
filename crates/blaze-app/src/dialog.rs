@@ -431,6 +431,7 @@ pub struct DialogWindow {
     config: wgpu::SurfaceConfiguration,
     // egui
     egui_ctx: egui::Context,
+    shaped: crate::shaped_text::ShapedText,
     egui_state: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
     /// Whether this dialog renders in dark mode (resolved once from the OS theme at
@@ -763,6 +764,7 @@ impl DialogWindow {
             queue,
             config,
             egui_ctx,
+            shaped: Default::default(),
             egui_state,
             egui_renderer,
             dark_ui,
@@ -1100,7 +1102,7 @@ impl DialogWindow {
         let store_url = self.store_url.as_deref();
         let remember = &mut self.remember;
         let mut confirm_click: Option<bool> = None;
-        let full_output = ctx.run(raw_input, |ctx| match kind {
+        let mut full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
                 refresh_about_logo(ctx, dark_ui, about_logo);
                 let logo = about_logo.as_ref().map(|(_, texture)| texture);
@@ -1206,6 +1208,7 @@ impl DialogWindow {
             // + persisted live above, so there is nothing to commit on the way out.
         }
 
+        self.shaped.apply(&self.egui_ctx, &mut full_output);
         self.egui_state
             .handle_platform_output(&self.window, full_output.platform_output);
         let paint_jobs = self

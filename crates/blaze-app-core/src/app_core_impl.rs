@@ -407,6 +407,7 @@ impl AppCore {
             pending_delete_retry: None,
             quick_sort_queue: None,
             quit_waits: Default::default(),
+            quit_failures: Vec::new(),
             deck_reordered: false,
             export: Default::default(),
             video_pill_text: None,
@@ -1110,6 +1111,9 @@ impl AppCore {
     /// every per-image cache (indices are append-only). An empty snapshot is skipped. The host owns
     /// the worker thread + generation check, so a superseded batch never reaches here.
     fn apply_scan_batch(&mut self, resolved: crate::scan::Resolved) {
+        // A photo on its way out leaves now. The batch still lists it, and one that rebuilds the
+        // deck would forget that it was leaving.
+        self.flush_pending_delete();
         let resolved = self.filter_deleted(resolved);
         if resolved.source.is_empty() {
             return; // nothing to show yet (shouldn't happen — worker skips empties)
@@ -1164,6 +1168,16 @@ impl AppCore {
             // and a matching `scan_root`. Anything else is a stale/cross-type batch — drop it.
             // The shells also drop the other worker on each open (belt), but this keeps the core
             // correct on its own (and covers macOS).
+        } else if self.source.is_empty() {
+            // Everything shown so far was deleted: start again with what has come in since.
+            let crate::scan::Resolved {
+                source,
+                root,
+                scan_root,
+                recursive,
+                ..
+            } = resolved;
+            self.install_playlist(source, root, scan_root, recursive, 0, false);
         } else {
             self.extend_playlist(resolved.source);
         }

@@ -1021,9 +1021,13 @@ impl VideoSession {
         self.audio_joined |= ready;
         let picture = self.clock.position(now);
         let behind = picture.saturating_sub(sample.position);
+        let started = matches!(
+            self.state,
+            VideoSessionState::Playing | VideoSessionState::Paused
+        );
         let late = first
             && sample.state != Ended
-            && self.state == VideoSessionState::Playing
+            && started
             && self.audio_seek_ack.is_none()
             && behind > AUDIO_HARD_REANCHOR;
         // Until it lands it plays on from the beginning, which mustn't count as being there.
@@ -2167,6 +2171,24 @@ mod tests {
                 assert!(s.audio_seek_ack.is_none(), "it's there, and leads again");
             }
         }
+        // Paused before the sound came in: it joins the still picture.
+        let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        opened_audio(&io, 10_000, true);
+        for pts in [0, 33] {
+            io.events
+                .send(VideoProducerEvent::Frame(frame(pts)))
+                .unwrap();
+        }
+        s.poll(t0);
+        let start = t0 + AUDIO_READY_TIMEOUT + ms(1);
+        s.poll(start);
+        s.on_audio_clock(audio_sample(0, Opening), start);
+        s.pause(start + ms(2_000));
+        let picture = s.position(start + ms(4_000));
+        assert_eq!(picture, ms(2_000));
+        let ready = s.on_audio_clock(audio_sample(0, Paused), start + ms(4_000));
+        assert_eq!(ready, Some(picture));
         // Ready before the picture, a stall much later is not a late start.
         let (mut s, _io) = VideoSession::new(SID, FRAME_BYTES);
         let t0 = Instant::now();

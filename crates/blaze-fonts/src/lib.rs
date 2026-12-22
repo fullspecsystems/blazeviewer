@@ -23,6 +23,16 @@ pub fn fallbacks() -> &'static [Face] {
     imp::fallbacks()
 }
 
+/// The interface font itself, which on most PCs holds Arabic and Hebrew. The panels and messages
+/// load it in their own way. This is for shaping whole names. Its regular face, then the heavier
+/// one that headers use.
+pub fn interface() -> &'static [Face] {
+    #[cfg(target_os = "macos")]
+    return &[];
+    #[cfg(not(target_os = "macos"))]
+    imp::interface()
+}
+
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use super::Face;
@@ -35,6 +45,35 @@ mod imp {
             let locale = sys_locale::get_locale().unwrap_or_default();
             files(Script::of(&locale)).iter().filter_map(open).collect()
         })
+    }
+
+    pub fn interface() -> &'static [Face] {
+        static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            #[cfg(windows)]
+            let pairs = [["segoeui.ttf", "seguisb.ttf"].map(|file| windows_fonts().join(file))];
+            #[cfg(not(windows))]
+            let pairs = [
+                ("truetype/dejavu/DejaVuSans", ""),   // Debian, Ubuntu
+                ("TTF/DejaVuSans", ""),               // Arch
+                ("dejavu-sans-fonts/DejaVuSans", ""), // Fedora
+                ("truetype/noto/NotoSans", "-Regular"),
+            ]
+            .map(|(file, regular)| {
+                [regular, "-Bold"].map(|w| PathBuf::from(format!("/usr/share/fonts/{file}{w}.ttf")))
+            });
+            let open_pair = |pair: [PathBuf; 2]| {
+                let faces: Vec<Face> = pair.into_iter().filter_map(|f| open(&(f, 0))).collect();
+                (!faces.is_empty()).then_some(faces)
+            };
+            pairs.into_iter().find_map(open_pair).unwrap_or_default()
+        })
+    }
+
+    #[cfg(windows)]
+    fn windows_fonts() -> PathBuf {
+        let windir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
+        Path::new(&windir).join("Fonts")
     }
 
     /// Chinese characters look different in Japan, Korea, Taiwan and China. The user's own form
@@ -64,8 +103,7 @@ mod imp {
     /// The faces to look for: a file, and the face in it.
     #[cfg(windows)]
     fn files(first: Script) -> Vec<(PathBuf, u32)> {
-        let windir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
-        let fonts = Path::new(&windir).join("Fonts");
+        let fonts = windows_fonts();
         // The second face of each collection is the narrower one made for interfaces.
         let mut han = [
             (Script::Simplified, "msyh.ttc", 1),
@@ -107,18 +145,45 @@ mod imp {
             ("DroidSansFallback.ttf", 0),
             ("wqy-microhei.ttc", 0),
             ("NanumGothic.ttf", 0),
-            ("NotoSansThai-Regular.ttf", 0),
-            ("NotoSansThai[wght].ttf", 0),
-            ("NotoSansDevanagari-Regular.ttf", 0),
-            ("NotoSansDevanagari[wght].ttf", 0),
         ];
+        // The rest come one script to a file, under one of three names.
+        let scripts = [
+            "Thai",
+            "Arabic",
+            "Hebrew",
+            "Devanagari",
+            "Bengali",
+            "Gujarati",
+            "Gurmukhi",
+            "Kannada",
+            "Malayalam",
+            "Oriya",
+            "Sinhala",
+            "Tamil",
+            "Telugu",
+            "Khmer",
+            "Lao",
+            "Myanmar",
+        ];
+        let named = |script: &&str| {
+            [
+                format!("NotoSans{script}-Regular.ttf"),
+                format!("NotoSans{script}[wght].ttf"),
+                format!("Lohit-{script}.ttf"),
+            ]
+        };
+        let wanted: Vec<(String, u32)> = wanted
+            .map(|(file, index)| (file.to_string(), index))
+            .into_iter()
+            .chain(scripts.iter().flat_map(named).map(|file| (file, 0)))
+            .collect();
         let mut found = vec![None; wanted.len()];
         let home = std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share/fonts"));
         let system = ["/usr/share/fonts", "/usr/local/share/fonts"].map(PathBuf::from);
         for root in system.into_iter().chain(home) {
             look(&root, 0, &mut |path| {
                 let name = path.file_name().and_then(|n| n.to_str());
-                if let Some(at) = wanted.iter().position(|(file, _)| Some(*file) == name) {
+                if let Some(at) = wanted.iter().position(|(file, _)| Some(&**file) == name) {
                     found[at].get_or_insert_with(|| path.to_path_buf());
                 }
             });

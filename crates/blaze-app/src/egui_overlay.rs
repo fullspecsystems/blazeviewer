@@ -40,6 +40,7 @@ pub struct EguiOverlay {
     target_view: wgpu::TextureView,
     size: (u32, u32),
     dark: bool,
+    shaped: crate::shaped_text::ShapedText,
     /// When egui next wants a *timed* repaint (an animation in flight) — folded into the
     /// event loop's wake `min`, exactly like the dialog's `repaint_at`.
     next_repaint: Option<Instant>,
@@ -83,6 +84,7 @@ impl EguiOverlay {
             target_view,
             size: (w.max(1), h.max(1)),
             dark,
+            shaped: Default::default(),
             next_repaint: None,
             cursor: egui::CursorIcon::Default,
         }
@@ -207,7 +209,8 @@ impl EguiOverlay {
         let live = window.inner_size();
         self.resize(device, live.width, live.height);
         let raw_input = frame_input(self.state.take_egui_input(window), window.has_focus());
-        let full_output = self.ctx.run(raw_input, build);
+        let mut full_output = self.ctx.run(raw_input, build);
+        self.shaped.apply(&self.ctx, &mut full_output);
         // Capture egui's desired cursor for the shell's single-writer cursor resolve (the
         // shell overrides the window cursor authoritatively each frame, after this).
         self.cursor = full_output.platform_output.cursor_icon;
