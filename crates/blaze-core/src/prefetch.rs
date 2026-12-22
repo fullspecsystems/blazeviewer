@@ -165,7 +165,15 @@ fn extend_random(
     // for positions past the current deck's end (wrapping within the current deck
     // would target items already shown this cycle). Computed once, and only when
     // the window genuinely spills over the boundary.
-    let next = (sign > 0 && pos + count >= len).then(|| pl.next_shuffle());
+    // The next cycle starts from this deck's last photo, so it isn't in it a second time.
+    let last = len.checked_sub(1).and_then(|p| pl.shuffle().at(p));
+    let next: Vec<u32> = if sign > 0 && pos + count >= len {
+        let deck = pl.next_shuffle();
+        let items = (0..len).filter_map(|p| deck.at(p));
+        items.filter(|&i| Some(i) != last).take(count).collect()
+    } else {
+        Vec::new()
+    };
     for k in 1..=count {
         let raw = pos as isize + sign * k as isize;
         let item = if raw >= 0 && (raw as usize) < len {
@@ -173,7 +181,7 @@ fn extend_random(
             pl.shuffle().at(raw as usize)
         } else if sign > 0 {
             // Past the end of the current deck → the reshuffled next deck.
-            next.as_ref().and_then(|d| d.at(raw as usize - len))
+            next.get(raw as usize - len).copied()
         } else if pl.wraps() {
             // Behind, before the start → wrap to the deck's tail, matching
             // `random_prev` (which wraps within the same deck, not un-shuffling).
@@ -344,6 +352,35 @@ mod tests {
         // The prefetched random look-ahead spans the reshuffle seam: it equals the
         // next three photos the user will see, drawn from the *reshuffled* deck.
         assert_eq!(&predicted[1..=3], &upcoming[..]);
+    }
+
+    proptest::proptest! {
+        /// The random look-ahead is what X shows next and the look-behind is what Z shows, at
+        /// any point of a walk, across the seam between two decks included.
+        #[test]
+        fn random_prefetch_is_what_the_keys_show(
+            len in 6usize..14, seed in 0u64..1000, start in 0usize..14,
+            steps in proptest::collection::vec(proptest::bool::weighted(0.75), 1..40),
+        ) {
+            let mut pl = Playlist::new(len, seed).with_cursor(start);
+            for forward in steps {
+                if forward { pl.random_next() } else { pl.random_prev() }
+                let window = prefetch_targets(&pl, 5, 2);
+                let walk = |step: fn(&mut Playlist), n: usize| {
+                    let mut pl = pl.clone();
+                    (0..n).map(|_| { step(&mut pl); pl.current().unwrap() }).collect::<Vec<_>>()
+                };
+                // Near the seam a photo can come up twice this soon; it's loaded once.
+                let mut want = vec![window[0]];
+                for item in walk(Playlist::random_next, 3) {
+                    if !want.contains(&item) { want.push(item) }
+                }
+                assert_eq!(&window[..want.len()], &want[..]);
+                for back in walk(Playlist::random_prev, 2) {
+                    assert!(window.contains(&back), "{back} is a Z away: {window:?}");
+                }
+            }
+        }
     }
 
     fn assert_no_duplicates(v: &[usize]) {

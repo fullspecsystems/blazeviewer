@@ -53,6 +53,35 @@ impl ShuffleOrder {
         self.order.iter().position(|&v| v == item)
     }
 
+    /// Move `item` to position `to`, keeping the others in order. A no-op for an unknown item.
+    pub(crate) fn move_to(&mut self, item: u32, to: usize) {
+        let Some(from) = self.position_of(item) else {
+            return;
+        };
+        let to = to.min(self.order.len() - 1);
+        if from >= to {
+            self.order[to..=from].rotate_right(1);
+        } else {
+            self.order[from..=to].rotate_left(1);
+        }
+    }
+
+    /// Move `item` to right after the item now at `pos`, and return where it ended up.
+    pub(crate) fn move_after(&mut self, item: u32, pos: usize) -> usize {
+        // Coming from before `pos`, it leaves a gap that everything up to `pos` closes.
+        let earlier = self.position_of(item).is_some_and(|from| from <= pos);
+        let to = if earlier { pos } else { pos + 1 };
+        self.move_to(item, to);
+        to
+    }
+
+    /// Bring the last item to the front.
+    pub(crate) fn last_to_front(&mut self) {
+        if !self.order.is_empty() {
+            self.order.rotate_right(1);
+        }
+    }
+
     /// A fresh permutation of `0..new_len` from the **same seed** — used when a
     /// streaming scan grows the universe and the deck must cover the newly found
     /// items. Deterministic for a given (seed, len), so it stays reproducible/testable.
