@@ -95,6 +95,8 @@ mod imp {
     struct Shared {
         /// The place in the movie coming out of the speakers, and when that was measured.
         heard: Mutex<(Duration, Instant)>,
+        /// The feeder is still opening the file and the sound server.
+        opening: AtomicBool,
         paused: AtomicBool,
         gain: AtomicU32,
         /// The decoder drained and the last of the sound has played.
@@ -123,10 +125,10 @@ mod imp {
     }
 
     impl VideoAudio {
-        /// Open the decoder, **paused** (the core's `ResumeVideoAudio` starts it with
-        /// the video preroll). `None` when there's no track or the decoder fails.
-        /// Without a sound server the clock reports `Failed`. Either way the session
-        /// plays silently.
+        /// Open the sound, **paused** (the core's `ResumeVideoAudio` starts it with the video
+        /// preroll). The feeder opens the file, because that can take seconds on a slow share
+        /// and this is the event loop. Without a track, a decoder or a sound server the clock
+        /// reports `Failed`, and the session plays silently.
         pub fn open(
             input: &VideoInput,
             session_id: VideoSessionId,
@@ -138,18 +140,14 @@ mod imp {
                 Some(blaze_decode::TrackLocator::FfStream(index)) => Some(*index),
                 _ => None,
             };
-            let decoder = FfAudioDecoder::open_movie(input, u16::MAX, selected, night_mode).ok()?;
-            let (rate, channels) = (decoder.rate(), decoder.channels());
-            if rate == 0 || channels == 0 {
-                return None;
-            }
             let shared = Arc::new(Shared {
                 heard: Mutex::new((Duration::ZERO, Instant::now())),
+                opening: AtomicBool::new(true),
                 paused: AtomicBool::new(true),
                 gain: AtomicU32::new(gain.to_bits()),
                 ended: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
-                active_track: AtomicI64::new(decoder.stream_index() as i64),
+                active_track: AtomicI64::new(-1),
                 switch_done: AtomicU64::new(0),
                 switch_ok: AtomicBool::new(false),
             });
@@ -157,7 +155,24 @@ mod imp {
             let feeder = std::thread::spawn({
                 let shared = shared.clone();
                 let input = input.clone();
-                move || feeder_loop(decoder, input, shared, ctl_rx)
+                move || {
+                    let opened = FfAudioDecoder::open_movie(&input, u16::MAX, selected, night_mode)
+                        .ok()
+                        .filter(|d| d.rate() > 0 && d.channels() > 0)
+                        .and_then(|d| open_sink(&d).map(|sink| (d, sink)));
+                    match opened {
+                        Some((decoder, sink)) => {
+                            let track = decoder.stream_index() as i64;
+                            shared.active_track.store(track, Ordering::Relaxed);
+                            shared.opening.store(false, Ordering::Release);
+                            feeder_loop(decoder, sink, input, shared, ctl_rx)
+                        }
+                        None => {
+                            eprintln!("video audio: no sound to play, or nowhere to play it");
+                            shared.failed.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
             });
             Some(VideoAudio {
                 session_id,
@@ -231,6 +246,8 @@ mod imp {
             let s = &self.shared;
             let state = if s.failed.load(Ordering::Relaxed) {
                 AudioClockState::Failed
+            } else if s.opening.load(Ordering::Acquire) {
+                AudioClockState::Opening
             } else if s.ended.load(Ordering::Relaxed) {
                 AudioClockState::Ended
             } else if s.paused.load(Ordering::Relaxed) {
@@ -256,7 +273,8 @@ mod imp {
         fn drop(&mut self) {
             let _ = self.ctl.send(Ctl::Stop);
             if let Some(f) = self.feeder.take() {
-                let _ = f.join(); // bounded: the feeder polls ctl every ~50 ms chunk
+                // The feeder polls ctl every ~50 ms chunk.
+                crate::pulse::finish_soon(f);
             }
         }
     }
@@ -266,15 +284,11 @@ mod imp {
     /// `input` is held to reopen the decoder for another track (task #99).
     fn feeder_loop(
         mut decoder: FfAudioDecoder,
+        mut sink: Sink,
         input: VideoInput,
         shared: Arc<Shared>,
         ctl: Receiver<Ctl>,
     ) {
-        let Some(mut sink) = open_sink(&decoder) else {
-            eprintln!("video audio: no sound server, playing without sound");
-            shared.failed.store(true, Ordering::Relaxed);
-            return;
-        };
         // The place in the movie where the sink began counting.
         let mut anchor = decoder.position();
         loop {
@@ -307,7 +321,7 @@ mod imp {
                         shared.failed.store(true, Ordering::Relaxed);
                         continue;
                     }
-                    let landed = land(&mut decoder, &mut sink, &mut anchor, &shared);
+                    let landed = land(target, &mut decoder, &mut sink, &mut anchor, &shared);
                     shared.failed.store(!landed, Ordering::Relaxed);
                     continue;
                 }
@@ -329,7 +343,7 @@ mod imp {
                     let ok = next.is_some();
                     if let Some((d, s)) = next {
                         (decoder, sink) = (d, s);
-                        let landed = land(&mut decoder, &mut sink, &mut anchor, &shared);
+                        let landed = land(target, &mut decoder, &mut sink, &mut anchor, &shared);
                         shared.failed.store(!landed, Ordering::Relaxed);
                         shared
                             .active_track
@@ -369,17 +383,22 @@ mod imp {
     }
 
     /// Start counting from where the decoder came down after a seek, and keep the frame it had
-    /// to read to find out.
+    /// to read to find out. Past the end of the sound there's nothing to read: it has ended, at
+    /// the place asked for.
     fn land(
+        target: Duration,
         decoder: &mut FfAudioDecoder,
         sink: &mut Sink,
         anchor: &mut Duration,
         shared: &Shared,
     ) -> bool {
-        let landing = decoder.read(1).unwrap_or_default();
-        *anchor = decoder.position();
+        let Ok(landing) = decoder.read(1) else {
+            return false;
+        };
+        let ended = landing.is_empty();
+        *anchor = if ended { target } else { decoder.position() };
         shared.measured(*anchor);
-        shared.ended.store(false, Ordering::Relaxed);
+        shared.ended.store(ended, Ordering::Relaxed);
         let ok = landing.is_empty() || sink.write(&shared.at_volume(landing));
         if shared.paused.load(Ordering::Relaxed) {
             sink.pause();

@@ -39,6 +39,8 @@ final class NativeVideoPlayer {
     private var timeObserver: Any?
     private var revealed = false
     private var reportedOpened = false
+    /// Torn down: whatever still comes back about this clip isn't about the one on screen.
+    private var stopped = false
     private var ended = false
     /// `PB_TRACE=1 PB_VIDEO_DIAG=1` (task #139): trace the playhead on every progress tick
     /// (~20 Hz), so wall time can be read against media time — the way to tell a clip whose
@@ -353,6 +355,7 @@ final class NativeVideoPlayer {
         for track in pictures where (try? await track.load(.isDecodable)) != false {
             return reportOpened()
         }
+        guard !stopped else { return } // the answer came after the person moved on
         guard !tracks.isEmpty else { return reportOpened() }
         blazeTrace("native video \(sessionId): no picture AVPlayer can show of \(pictures.count)")
         model?.nativeVideoFailed(
@@ -363,7 +366,7 @@ final class NativeVideoPlayer {
     }
 
     private func reportOpened() {
-        guard !reportedOpened else { return }
+        guard !reportedOpened, !stopped else { return }
         reportedOpened = true
         let d = item.duration
         let durationMs: Int64 = d.isNumeric ? Int64((CMTimeGetSeconds(d) * 1000).rounded()) : -1
@@ -578,6 +581,7 @@ final class NativeVideoPlayer {
 
     /// Tear down fully: pause, drop every observer, detach the layer. Idempotent.
     func stop() {
+        stopped = true
         chapterTask?.cancel()
         chapterTask = nil
         player.pause()

@@ -57,6 +57,8 @@ final class MenuBar: NSObject {
     private var spaceTogglesVideo = false
     /// The last `MenuStateFfi.step_keys` applied (0 = the slideshow's `[` / `]`).
     private var stepKeys: UInt8 = 0
+    /// Undo as the core last described it: whether there is one, and its name.
+    private var fileUndo = (false, "Undo")
 
     init(model: CoreModel) {
         self.model = model
@@ -188,14 +190,25 @@ final class MenuBar: NSObject {
         items["delete"]?.isEnabled = s.file_actions_enabled
         items["delete_permanent"]?.isEnabled = s.file_actions_enabled
         items["cancel_scan"]?.isEnabled = s.cancel_scan_enabled
-        items["undo"]?.isEnabled = s.undo_enabled
-        items["undo"]?.title = s.undo_label.toString()
+        fileUndo = (s.undo_enabled, s.undo_label.toString())
+        refreshUndo()
         // Contextual: only offered while a video is in playback (task #94).
         items["skip_next"]?.isHidden = !s.space_toggles_video
         // The same context swaps the Next / Play/Pause badges (task #142).
         if s.space_toggles_video != spaceTogglesVideo {
             spaceTogglesVideo = s.space_toggles_video
             refreshShortcutBadges()
+        }
+    }
+
+    /// Undo belongs to the text being edited while there is some, and to files otherwise.
+    private func refreshUndo() {
+        guard let undo = items["undo"] else { return }
+        if let text = TextFocus.view, text.isEditable {
+            undo.isEnabled = text.undoManager?.canUndo ?? false
+            undo.title = text.undoManager?.undoMenuItemTitle ?? "Undo"
+        } else {
+            (undo.isEnabled, undo.title) = fileUndo
         }
     }
 
@@ -219,7 +232,7 @@ final class MenuBar: NSObject {
 
     private func submenu(_ title: String, _ children: [NSMenuItem]) -> NSMenuItem {
         let menu = NSMenu(title: title)
-        if title == "Playback" { menu.delegate = self }
+        if title == "Playback" || title == "Edit" { menu.delegate = self }
         menu.autoenablesItems = false // SetMenuState owns the enabled flags
         children.forEach(menu.addItem)
         let holder = NSMenuItem()
@@ -614,6 +627,11 @@ extension MenuBar: NSMenuDelegate {
     /// so the three cannot disagree; row 0 is always Off.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let model else { return }
+        // Asked before Edit opens, and before ⌘Z looks for its item.
+        if menu === items["undo"]?.menu {
+            refreshUndo()
+            return
+        }
         if let titlesMenu, menu === titlesMenu.supermenu {
             menu.items.first { $0.submenu === titlesMenu }?.isHidden = model.discMenuID == 0
             return

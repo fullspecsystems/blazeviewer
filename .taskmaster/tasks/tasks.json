@@ -2443,12 +2443,22 @@
         "dependencies": [],
         "details": "The trace shows the pause taking effect at the right place. Find out whether the picture keeps playing or only the request lingers, for example a session that stays in Seeking or Buffering after the pause. See AppCore::wants_display_awake.",
         "testStrategy": "Headless session test: seek three times, pause while a seek is in flight, and check that wants_display_awake is false once paused. Then read the power requests on Windows."
+      },
+      {
+        "id": 248,
+        "title": "A cleared Shift+arrow shortcut comes back after a restart",
+        "description": "Clear the second key of Pan Right (Shift+Right) in the Shortcuts editor and restart: it's back. Keymap::migrate_seek_chords adds it to any file that has bare Right on Pan Right and no Shift+Right, so it can't tell an old file from one where it was cleared.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Found by the Codex review of 0.9.1 (2026-12-22). Older than 0.9.1. Write a version number into keymap.toml on save and run the migration only for files without one. migrate_fullscreen_f has the same shape.",
+        "testStrategy": "Clear Shift+Right, save, load: still cleared. A file from before the chord existed still gets it."
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 102,
+      "taskCount": 103,
       "completedCount": 3,
       "tags": [
         "master"

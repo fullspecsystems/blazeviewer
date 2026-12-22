@@ -155,18 +155,44 @@ fn full_res(bytes: &[u8]) -> DecodeRequest<'_> {
     }
 }
 
+/// Draw something that has no pixels of its own at exactly `size`, the size it was shown at. That
+/// size is already rounded, and fitting the picture inside it can round to a pixel less, so then
+/// one side gets a pixel of slack.
+fn drawn(
+    bytes: &[u8],
+    size: Option<(u32, u32)>,
+    draw: impl Fn(&DecodeRequest) -> Result<DecodedImage, DecodeError>,
+) -> Result<DecodedImage, DecodeError> {
+    let within = |(max_width, max_height)| {
+        draw(&DecodeRequest {
+            fit: Some(FitBox {
+                max_width,
+                max_height,
+            }),
+            ..full_res(bytes)
+        })
+    };
+    let Some((w, h)) = size else {
+        return draw(&full_res(bytes));
+    };
+    let first = within((w, h))?;
+    if (first.width, first.height) == (w, h) {
+        return Ok(first);
+    }
+    for slack in [(w, h + 1), (w + 1, h)] {
+        let img = within(slack)?;
+        if (img.width, img.height) == (w, h) {
+            return Ok(img);
+        }
+    }
+    Ok(first)
+}
+
 fn export_named_inner(
     name: &str,
     bytes: &[u8],
     drawn_at: Option<(u32, u32)>,
 ) -> Result<ExportSource, ExportDecodeError> {
-    let drawing = DecodeRequest {
-        fit: drawn_at.map(|(max_width, max_height)| FitBox {
-            max_width,
-            max_height,
-        }),
-        ..full_res(bytes)
-    };
     let ext = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -180,11 +206,11 @@ fn export_named_inner(
         return Ok(from_decoded(crate::pdf::decode(bytes, None)?, "pdf"));
     }
     if matches!(ext.as_str(), "svg" | "svgz") {
-        let img = crate::SvgDecoder.decode(&drawing)?;
+        let img = drawn(bytes, drawn_at, |r| crate::SvgDecoder.decode(r))?;
         return Ok(from_decoded(img, "resvg"));
     }
     if let Some(format) = crate::dxf::Format::of(&ext) {
-        let img = crate::dxf::decode(&drawing, format)?;
+        let img = drawn(bytes, drawn_at, |r| crate::dxf::decode(r, format))?;
         let backend = match format {
             crate::dxf::Format::Dxf => "dxf",
             crate::dxf::Format::Dwg => "acadrust",
@@ -193,14 +219,14 @@ fn export_named_inner(
     }
     // An OpenSCAD design the user hasn't turned: its still at the nominal size, as for a model.
     if ext == "scad" {
-        let img = crate::scad::decode(name, &drawing)?;
+        let img = drawn(bytes, drawn_at, |r| crate::scad::decode(name, r))?;
         return Ok(from_decoded(img, "openscad"));
     }
     // A 3D model the user hasn't turned: the still at its nominal size, as Copy takes it and
     // the panel sizes it, routed by name like the display decode. (A turned one never comes
     // here: its view is captured as a frame.)
     if let Some(format) = blaze_mesh::ModelFormat::from_extension(&ext) {
-        let img = crate::model::decode_model(format, &drawing)?;
+        let img = drawn(bytes, drawn_at, |r| crate::model::decode_model(format, r))?;
         return Ok(from_decoded(img, "blaze-mesh"));
     }
     if ext == "tga" {

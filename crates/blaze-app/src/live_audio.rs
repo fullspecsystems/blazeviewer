@@ -125,7 +125,7 @@ mod imp {
         fn drop(&mut self) {
             self.play = None;
             if let Some(player) = self.player.take() {
-                let _ = player.join(); // a chunk's time at most
+                crate::pulse::finish_soon(player); // a chunk's time, normally
             }
         }
     }

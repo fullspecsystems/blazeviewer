@@ -272,14 +272,15 @@ impl SessionClip {
 
 impl ActiveVideo {
     pub(crate) fn movie_position(&self, now: Instant) -> Duration {
-        match self.part {
-            Some(part) => {
-                part.start
-                    + self
-                        .resume_to
-                        .unwrap_or_else(|| self.session.desired_position(now))
-            }
-            None => self.session.desired_position(now),
+        self.part.map_or(Duration::ZERO, |part| part.start) + self.clip_position(now)
+    }
+
+    /// The place in the file that's playing: a disc's feature can be several, each with its own
+    /// clock, which is the one its sound follows.
+    pub(crate) fn clip_position(&self, now: Instant) -> Duration {
+        match (self.part, self.resume_to) {
+            (Some(_), Some(place)) => place,
+            _ => self.session.desired_position(now),
         }
     }
 

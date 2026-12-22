@@ -1,7 +1,8 @@
 //! Keep the screen on while a video or slideshow plays, by asking the Linux desktop over D-Bus.
 //!
 //! The answer can take a moment, so a thread of its own does the asking. The desktop drops the
-//! request by itself if Blaze closes or crashes.
+//! request by itself when the connection that made it closes, as when Blaze quits or crashes, so
+//! the connection is kept for as long as the request.
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
@@ -67,10 +68,25 @@ pub fn set(on: bool) {
     }
 }
 
-fn hold() -> Option<(&'static Service, u32)> {
-    let held = SERVICES.iter().find_map(|service| {
-        let answer = call(service, service.ask, (service.request)())?;
-        Some((service, answer.child_value(0).get::<u32>()?))
+/// A request the desktop is keeping, with the connection it belongs to. GIO shares one
+/// connection and closes it when nobody holds it any more.
+struct Held {
+    bus: gio::DBusConnection,
+    service: &'static Service,
+    cookie: u32,
+}
+
+fn hold() -> Option<Held> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok();
+    let held = bus.and_then(|bus| {
+        SERVICES.iter().find_map(|service| {
+            let answer = call(&bus, service, service.ask, (service.request)())?;
+            Some(Held {
+                bus: bus.clone(),
+                service,
+                cookie: answer.child_value(0).get::<u32>()?,
+            })
+        })
     });
     if held.is_none() {
         eprintln!("video: this desktop has no way to keep the screen on");
@@ -78,12 +94,17 @@ fn hold() -> Option<(&'static Service, u32)> {
     held
 }
 
-fn release((service, cookie): (&'static Service, u32)) {
-    call(service, service.drop, (cookie,).to_variant());
+fn release(held: Held) {
+    let body = (held.cookie,).to_variant();
+    call(&held.bus, held.service, held.service.drop, body);
 }
 
-fn call(service: &Service, method: &str, body: Variant) -> Option<Variant> {
-    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+fn call(
+    bus: &gio::DBusConnection,
+    service: &Service,
+    method: &str,
+    body: Variant,
+) -> Option<Variant> {
     let answer = bus.call_sync(
         Some(service.name),
         service.path,

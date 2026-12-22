@@ -3050,7 +3050,7 @@ impl App {
         // end-to-end and ignores `mf`).
         let ff = self.core.audio_row_ff_stream(row);
         let mf = self.core.audio_row_mf_stream(row);
-        let at = self.core.video_position().unwrap_or_default();
+        let at = self.core.video_clip_position().unwrap_or_default();
         let seq = match &self.video_audio {
             Some(audio) if ff >= 0 || mf >= 0 => audio.set_track(ff, mf, at),
             // The poster case was handled above. The engine can still be

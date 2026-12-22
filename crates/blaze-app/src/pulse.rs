@@ -107,6 +107,19 @@ fn channel_map(channels: u8, mask: Option<u64>) -> Option<ChannelMap> {
     Some(ChannelMap { channels, map })
 }
 
+/// Wait for a sound thread that was told to stop, but not for a sound server that has stopped
+/// answering: a write to it ends only when it does. That thread then finishes by itself.
+pub fn finish_soon(thread: std::thread::JoinHandle<()>) {
+    let started = std::time::Instant::now();
+    while !thread.is_finished() {
+        if started.elapsed() > Duration::from_millis(250) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let _ = thread.join();
+}
+
 /// A stream to the speakers. It belongs to the thread that opened it.
 pub struct Sink {
     api: &'static Api,
@@ -248,6 +261,25 @@ mod tests {
 
     fn speakers(channels: u8, mask: Option<u64>) -> Option<Vec<c_int>> {
         channel_map(channels, mask).map(|m| m.map[..usize::from(channels)].to_vec())
+    }
+
+    #[test]
+    fn a_stuck_sound_thread_holds_nobody_up() {
+        let (stuck, wait) = std::sync::mpsc::channel::<()>();
+        let started = std::time::Instant::now();
+        finish_soon(std::thread::spawn(move || {
+            let _ = wait.recv();
+        }));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(stuck);
+        // One that does stop is waited for, so two films never sound at once.
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let set = done.clone();
+        finish_soon(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            set.store(true, std::sync::atomic::Ordering::Relaxed);
+        }));
+        assert!(done.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]

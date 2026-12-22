@@ -141,13 +141,33 @@ mod imp {
         }
     }
 
-    /// Map one font for the life of the app, if it can be read as one.
-    fn open((path, index): &(PathBuf, u32)) -> Option<Face> {
-        let file = std::fs::File::open(path).ok()?;
-        // SAFETY: a system font, which nothing shortens in place while it's in use. fontdb maps
-        // the same files for subtitles.
-        let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-        let data: &'static [u8] = Box::leak(Box::new(map));
+    /// More than any font needs: Noto's largest collection is 30 MB.
+    const MAX_READ: u64 = 64 << 20;
+
+    /// Whether a file belongs to the system, which updates a font by putting a new file in its
+    /// place. A person's own fonts can be written over, and a mapped file that gets shorter
+    /// stops the app.
+    fn from_the_system(path: &Path) -> bool {
+        cfg!(windows) || path.starts_with("/usr")
+    }
+
+    /// Map one font for the life of the app, or read it, if it can be read as one.
+    pub(super) fn open((path, index): &(PathBuf, u32)) -> Option<Face> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None; // opening a pipe would wait for its other end
+        }
+        let data: &'static [u8] = if from_the_system(path) {
+            let file = std::fs::File::open(path).ok()?;
+            // SAFETY: a system font, which nothing shortens in place while it's in use. fontdb
+            // maps the same files for subtitles.
+            let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+            Box::leak(Box::new(map))
+        } else if meta.len() <= MAX_READ {
+            Box::leak(std::fs::read(path).ok()?.into_boxed_slice())
+        } else {
+            return None;
+        };
         // egui stops the app on a face it can't read, so check with the reader it uses.
         let readable = |i: &u32| ab_glyph::FontRef::try_from_slice_and_index(data, *i).is_ok();
         let index = [*index, 0].into_iter().find(readable)?;
@@ -173,6 +193,22 @@ mod tests {
         ] {
             assert_eq!(Script::of(locale), script, "{locale}");
         }
+    }
+
+    /// In a person's own font folder anything can carry a font's name.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_not_a_font_is_passed_over() {
+        let dir = std::env::temp_dir().join(format!("blaze_fonts_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [pipe, text] = ["NotoSansThai-Regular.ttf", "wqy-microhei.ttc"].map(|n| dir.join(n));
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        std::fs::write(&text, "not a font").unwrap();
+        for path in [pipe, text, dir.clone(), dir.join("missing.ttf")] {
+            assert!(super::imp::open(&(path, 0)).is_none());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Windows always has them. A Linux without any can't show the names, and says so here.

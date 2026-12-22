@@ -2101,6 +2101,13 @@ impl AppCore {
         self.displayed_video().and_then(|b| b.position(self.now))
     }
 
+    /// The place in the file that's playing, on its own clock: where a new audio track joins.
+    /// [`video_position`](Self::video_position) counts from the start of the whole film.
+    pub fn video_clip_position(&self) -> Option<Duration> {
+        let session = self.displayed_video()?.as_session();
+        session.map(|v| v.clip_position(self.now))
+    }
+
     /// The displayed item when it is a **video** — by its own kind, or because a video
     /// session is showing for it. The audio picker's gate (owner, 2026-07-17): the track
     /// catalog belongs to the *item* (the details probe), so it must not require a

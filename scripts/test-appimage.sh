@@ -80,8 +80,9 @@ for MODE in x11 wayland; do
 	kill -0 $app 2>/dev/null || fail "$MODE: stopped early"
 	xdotool key Escape; for _ in $(seq 15); do kill -0 $app 2>/dev/null || break; sleep 1; done
 	kill -0 $app 2>/dev/null && fail "$MODE: didn't quit"
-	# On Wayland the app has always exited with 127 after closing normally, so only X11 is strict.
-	wait $app || [ $MODE = wayland ] || fail "$MODE: exit status $?"
+	code=0; wait $app || code=$?
+	# On Wayland the app has always exited with 127 after closing normally. Anything else is a crash.
+	[ $code = 0 ] || { [ $MODE = wayland ] && [ $code = 127 ]; } || fail "$MODE: exit status $code"
 done
 echo "PASS Ubuntu $VERSION_ID: $(./app --version 2>/dev/null | tail -1)"
 INSIDE

@@ -58,7 +58,7 @@ with any pre-release suffix carried only by the tag.
   right way up.
 - An image file that claims an enormous size now shows an error. It could close Blaze Viewer.
 - An SVG draws only what's inside the file. Pictures it links to elsewhere are left out.
-- Exporting an SVG, a CAD drawing or a 3D model writes the size shown in Export.
+- Exporting an SVG, a CAD drawing or a 3D model writes exactly the size shown in Export.
 - JPEGs more than 16,384 pixels wide or tall open on Linux and are no longer marked as
   damaged.
 - A damaged file inside an archive no longer stops other pictures from loading.
@@ -93,6 +93,8 @@ with any pre-release suffix carried only by the tag.
   longer show up as broken photos.
 - On Mac and Linux, choosing another audio track after a shorter one has ended keeps the picture
   going.
+- On Linux, a sound server that stops answering no longer freezes Blaze Viewer.
+- On Mac, Undo in a text box undoes your typing.
 - On Linux, Live Photos play with sound on Ubuntu 22.04, Ubuntu 24.04 and Debian 12 too.
 - On Windows and Linux, file and folder names in Korean, Japanese, Chinese, Thai and other
   scripts show their own letters in the panels, messages and questions. They were boxes.

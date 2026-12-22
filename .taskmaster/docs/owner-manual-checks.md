@@ -12,13 +12,6 @@ judge, and remove it when it's ticked or no longer applies. Say what is already 
 so JD never repeats a test. This replaces the subtasks of #168. Private file names
 and paths go in `.taskmaster/local/notes.md`, never here.
 
-## Needed before 0.9.1 can ship on the Mac
-
-- [ ] **0. Release Mac · let the new updater use your signing key.** Tell Rowan you're at the
-  Mac's screen (Screen Sharing is fine). Rowan runs one command, and macOS asks whether
-  `sign_update` may use the Sparkle key in your keychain. Choose **Always Allow**. It asks
-  again only when we update Sparkle. (Sparkle 2.11.0. Updates with it are already tested.)
-
 ## Start here: shipped, but never seen or heard by a person
 
 - [ ] **1. Windows PC · Live Photos with sound.** Open a real iPhone Live Photo, rest on it

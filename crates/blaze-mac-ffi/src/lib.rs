@@ -1546,6 +1546,11 @@ impl AppCoreHandle {
     fn video_session_elapsed_secs(&self) -> f64 {
         self.core.video_session_elapsed_secs()
     }
+    /// The place in the file that's playing, on its own clock (a disc's feature can be several).
+    fn video_clip_secs(&self) -> f64 {
+        let place = self.core.video_clip_position().unwrap_or_default();
+        place.as_secs_f64()
+    }
     fn video_session_duration_secs(&self) -> f64 {
         self.core.video_session_duration_secs()
     }
@@ -5628,6 +5633,7 @@ mod ffi {
         fn video_controls_session_id(&self) -> u64;
         fn media_session_id(&self) -> u64;
         fn video_session_elapsed_secs(&self) -> f64;
+        fn video_clip_secs(&self) -> f64;
         fn video_session_duration_secs(&self) -> f64;
         fn video_shows_pause(&self) -> bool;
         fn video_session_playing(&self) -> bool;
