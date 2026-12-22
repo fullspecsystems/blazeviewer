@@ -310,8 +310,7 @@ fn index_tar<R: Read + Seek>(
         max_total: limits.max_expanded,
     };
     let mut archive = tar::Archive::new(metered);
-    // Last-wins by name (tar append mode): a BTreeMap both dedups and hands
-    // back the same ascending name order ZIP's post-scan sort produces.
+    // Last-wins by name (tar append mode).
     let mut latest: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut walked = 0usize;
     let mut name_bytes = 0u64;
@@ -365,10 +364,11 @@ fn index_tar<R: Read + Seek>(
     if let Some(p) = progress {
         p.add_done(file_len.saturating_sub(prev_pos));
     }
-    let files: Vec<TarFile> = latest
+    let mut files: Vec<TarFile> = latest
         .into_iter()
         .map(|(name, (offset, size))| TarFile { name, size, offset })
         .collect();
+    files.sort_by(|a, b| crate::order::entry_cmp(&a.name, &b.name));
     let items = files
         .iter()
         .enumerate()
@@ -495,6 +495,8 @@ fn stream_tarball<R: Read + 'static>(
     }
     let mut files = Vec::with_capacity(latest.len());
     let mut store = Vec::with_capacity(latest.len());
+    let mut latest: Vec<(String, Vec<u8>)> = latest.into_iter().collect();
+    latest.sort_by(|a, b| crate::order::entry_cmp(&a.0, &b.0));
     for (name, bytes) in latest {
         files.push(TarFile {
             name,
@@ -1818,8 +1820,8 @@ mod tests {
         let full: Arc<dyn ItemSource> = Arc::new(open_tar(&path).unwrap());
         let scoped = ScopedSource::new(Arc::clone(&full), "a/b");
         let names: Vec<&str> = (0..scoped.len()).map(|i| scoped.name(i)).collect();
-        assert_eq!(names, vec!["a/b/c/two.jpg", "a/b/one.jpg"]);
-        assert_eq!(scoped.bytes(1).unwrap(), b"1");
+        assert_eq!(names, vec!["a/b/one.jpg", "a/b/c/two.jpg"]);
+        assert_eq!(scoped.bytes(0).unwrap(), b"1");
         let _ = std::fs::remove_file(&path);
     }
 }

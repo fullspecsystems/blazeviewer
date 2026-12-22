@@ -2393,12 +2393,42 @@
         "testStrategy": "Unit tests: at fit, Right advances and Left goes back, and holding either blazes. Zoomed in, both pan, and stop at the edge without changing photos. Fill with only vertical overflow changes photos on Left and Right and pans on Up and Down. Video still seeks and a 3D model still turns. The toast shows on the second dead press, never after a press that pans and never during a slideshow. The blank window, the Previous and Next tooltips and the shortcuts overlay mention holding, with the user's own key. By hand on Mac, Windows and Linux.",
         "subtasks": [],
         "updatedAt": "2026-12-22T19:30:00.000Z"
+      },
+      {
+        "id": 243,
+        "title": "Sort By: name, date taken, date modified, size",
+        "description": "Names already sort by number value (blaze_source::order, 2026-12-22). Finder and Explorer also let people choose the order, and photos from two devices only interleave by date taken.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Sorting by date taken needs each file's metadata, so a big or network folder can't have it before the first photo shows. Decide how the deck re-sorts without moving the photo on screen. The folder tree, archives and the deck must agree. Decide whether the choice is remembered per folder, which would be viewing history, or for the whole app.",
+        "testStrategy": "Order tests per key with ties and missing dates. A 10,000-photo folder shows its first photo as fast as today."
+      },
+      {
+        "id": 244,
+        "title": "Esc in full screen: ask first, with a setting",
+        "description": "Owner decision 2026-12-22, passed on by Dom, who says the owner wants it in 0.9.1. Waiting for the owner to schedule it. Esc in a window still quits.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "details": "Setting in Settings > General beside Window mode, same label on every platform: \"Esc in full screen\" with Quit Blaze, Ask first (the default) and Leave full screen. Caption: \"In a window, Esc always quits.\"\n\nPrompt when it's Ask first:\n- Title: \"Quit Blaze Viewer?\"\n- Body: \"To leave full screen instead, press F.\" In the Mac's native full screen, name Ctrl+Command+F.\n- Buttons: Leave Full Screen and Quit. Quit is the default, on Enter.\n- Checkbox: \"Remember my choice\". The button pressed then becomes the setting.\n- Esc in the prompt cancels and stays, so Esc twice never quits.\n- Optional toast after a remembered choice: \"Change this in Settings > General\".\n- Command-Q always quits without asking.\n\nCovers Quick Full Screen and the Mac's native full screen. The mock-ups show the idea, not the look: use each platform's own dialog style. Show the user's own key if they changed it. Quitting with Quick Sort files waiting still finishes them first.",
+        "testStrategy": "Core tests for each setting in a window, in Quick Full Screen and in native full screen, for Esc twice, and for a remembered choice. Try it in the real app on Mac and Windows."
+      },
+      {
+        "id": 245,
+        "title": "Keep pictures loaded ahead after a delete or a sort",
+        "description": "Deleting or sorting one photo keeps rotations and video places, but still drops the pictures already loaded for its neighbours, so the next few are decoded again.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Follow items by file across the rebuilt deck, as follow_items in app_core_impl/nav.rs does for rotations: the decode ring, the thumbnails and the metadata cache. A decode still running must land under its new index or be dropped.",
+        "testStrategy": "After a delete, the next photo is resident without a new decode request, and a late decode never shows under the wrong photo."
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 97,
+      "taskCount": 100,
       "completedCount": 3,
       "tags": [
         "master"

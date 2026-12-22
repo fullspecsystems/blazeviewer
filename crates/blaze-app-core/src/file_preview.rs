@@ -77,16 +77,13 @@ fn comic_rar(path: &Path, limits: &PreviewLimits) -> Result<PreviewImage, Previe
     first_page(&src, limits)
 }
 
-/// The first page that draws, in natural order (`p2` before `p10`, as a reader counts pages),
-/// skipping macOS's AppleDouble litter (`__MACOSX/`, `._name.jpg`), which carries page
+/// The first page that draws, in the archive's own order (`p2` before `p10`), skipping macOS's AppleDouble litter (`__MACOSX/`, `._name.jpg`), which carries page
 /// extensions but holds no picture. A page that can't be read is skipped (it may not be a
 /// picture at all); one that is too large ends the search, because it is still the cover.
 fn first_page(src: &dyn ItemSource, limits: &PreviewLimits) -> Result<PreviewImage, PreviewError> {
     let mut last = PreviewError::Empty;
-    // The archive source already excludes Finder metadata.
-    let mut pages: Vec<usize> = (0..src.len()).collect();
-    pages.sort_by(|&a, &b| natural_cmp(src.name(a), src.name(b)));
-    for i in pages.into_iter().take(PAGES_TRIED) {
+    // The archive source has sorted the pages and left out Finder's metadata.
+    for i in (0..src.len()).take(PAGES_TRIED) {
         if src
             .size_hint(i)
             .is_some_and(|n| n > limits.max_input_bytes as u64)
@@ -107,45 +104,6 @@ fn first_page(src: &dyn ItemSource, limits: &PreviewLimits) -> Result<PreviewIma
         }
     }
     Err(last)
-}
-
-/// Natural order: runs of digits compare by value, everything else case-insensitively, so
-/// `p2` < `p10` and `Page 9` < `page 10`. Equal values with different zero padding fall back to
-/// the plain comparison, which keeps the order total.
-fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let run = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
-                        s.push(c);
-                        it.next();
-                    }
-                    s
-                };
-                let (m, n) = (run(&mut x), run(&mut y));
-                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
-                let by_value = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
-                if by_value != Ordering::Equal {
-                    return by_value;
-                }
-            }
-            (Some(c), Some(d)) => {
-                let by_char = c.to_lowercase().cmp(d.to_lowercase());
-                if by_char != Ordering::Equal {
-                    return by_char;
-                }
-                x.next();
-                y.next();
-            }
-        }
-    }
 }
 
 fn open_error(e: OpenError) -> PreviewError {
@@ -315,16 +273,6 @@ mod tests {
         ]);
         let img = render_file(PreviewFormat::ComicZip, &path, &limits()).expect("a page");
         assert_eq!(img.width, 2, "p2, not p10");
-        use std::cmp::Ordering::*;
-        assert_eq!(natural_cmp("p2", "p10"), Less);
-        assert_eq!(natural_cmp("Page 9", "page 10"), Less);
-        assert_eq!(natural_cmp("a", "a1"), Less);
-        assert_eq!(
-            natural_cmp("x01", "x1"),
-            "x01".cmp("x1"),
-            "total: padding breaks the tie"
-        );
-        assert_eq!(natural_cmp("b", "B"), "b".cmp("B"));
     }
 
     #[test]

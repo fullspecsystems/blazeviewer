@@ -13,6 +13,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- Files and folders sort by number the way Finder and Explorer do, so photo2 comes before
+  photo10 and comics open in page order. Archives use the same order, with files before
+  folders.
 - Updated the video library, FFmpeg, to 8.1.4, a bug-fix release.
 - On Mac, updated Sparkle, which installs updates, to 2.11.0 with security fixes.
 - The Windows installer shows the current Blaze Viewer logo and artwork.

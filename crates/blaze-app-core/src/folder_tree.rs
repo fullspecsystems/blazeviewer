@@ -105,14 +105,9 @@ fn child_segment<'a>(dir: &'a str, base: &str) -> Option<&'a str> {
     rest.split('/').next()
 }
 
-/// Case-insensitive sort for display (folder names read alphabetically
-/// regardless of case; ties break case-sensitively so the order is total).
+/// The order everything else uses, so the tree and the deck agree.
 fn sort_names(mut v: Vec<String>) -> Vec<String> {
-    v.sort_unstable_by(|a, b| {
-        a.to_lowercase()
-            .cmp(&b.to_lowercase())
-            .then_with(|| a.cmp(b))
-    });
+    v.sort_unstable_by(|a, b| blaze_source::order::name_cmp(a, b));
     v
 }
 
@@ -396,12 +391,8 @@ pub(crate) fn dir_children(dir: &Path, show_archives: bool) -> Vec<DiskTarget> {
             }
         }
     }
-    // The same case-insensitive, total order as `sort_names`, over folders + archives together.
-    items.sort_unstable_by(|a, b| {
-        a.0.to_lowercase()
-            .cmp(&b.0.to_lowercase())
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    // The same order as `sort_names`, over folders + archives together.
+    items.sort_unstable_by(|a, b| blaze_source::order::name_cmp(&a.0, &b.0));
     items.into_iter().map(|(_, t)| t).collect()
 }
 

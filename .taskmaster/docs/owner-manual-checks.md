@@ -99,7 +99,11 @@ and paths go in `.taskmaster/local/notes.md`, never here.
 ## Linux, if you feel like it
 
 - [ ] **27. AppImage.** Open a folder, page through a PDF, copy its text into another app, and
-  delete and undo a photo. The AppImage does not play movies. (#168.12)
+  delete and undo a photo. (#168.12)
+- [ ] **31. Linux · movies.** On a real Linux PC, play an MKV and an MP4 with talking for a
+  minute, jump around with ← and →, and pause. *Expect* lips and voice together, also right
+  after a jump, smooth motion, and a screen that stays on. (Sound, pausing, 5.1 and the
+  screen request are tested in containers, where drawing is too slow to judge motion.)
 
 ## Low priority
 

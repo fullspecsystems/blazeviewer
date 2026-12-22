@@ -279,10 +279,11 @@ pub(crate) fn scan_and_load<R: Read + Seek>(
         )?;
     }
 
-    let entries: Vec<RarEntry> = latest
+    let mut entries: Vec<RarEntry> = latest
         .into_iter()
         .map(|(name, (unpack, crc, data))| RarEntry::new(name, unpack, crc, data))
         .collect();
+    entries.sort_by(|a, b| crate::order::entry_cmp(a.name(), b.name()));
     let items = entries
         .iter()
         .enumerate()

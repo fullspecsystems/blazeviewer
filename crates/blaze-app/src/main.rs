@@ -6484,10 +6484,9 @@ mod tests {
     }
 
     /// The streaming walk must yield images in the **exact** order the full-walk-then-
-    /// `sort_by(ci_path_cmp)` produces — so showing photos before the scan finishes never
+    /// `sort_by(path_cmp)` produces — so showing photos before the scan finishes never
     /// reorders the playlist. Pins the boundary cases: **files before subfolders** (a root
-    /// `a.jpg` / `z.jpg` before subfolder `a/b.jpg` / `a_subdir/x.jpg`), and `img2` vs `img10`
-    /// (stays byte-lexicographic, not natural — a deferred opt-in).
+    /// `a.jpg` / `z.jpg` before subfolder `a/b.jpg` / `a_subdir/x.jpg`), and `img2` before `img10`.
     #[test]
     fn streaming_walk_order_matches_paths_sort() {
         let dir = std::env::temp_dir().join(format!("blaze_stream_order_{}", std::process::id()));
@@ -6509,13 +6508,13 @@ mod tests {
 
         let got = sorted_image_walk(&dir, true);
 
-        // Expected = exactly the images, in the deck's canonical order (`ci_path_cmp`:
-        // files-before-folders, case-insensitive).
+        // Expected = exactly the images, in the deck's canonical order (`path_cmp`:
+        // files before folders, numbers by value).
         let mut expected: Vec<PathBuf> = images.iter().map(|r| dir.join(r)).collect();
-        expected.sort_by(|a, b| scan::ci_path_cmp(a, b));
+        expected.sort_by(|a, b| scan::path_cmp(a, b));
         assert_eq!(
             got, expected,
-            "streaming walk order must equal the deck sort (ci_path_cmp), skipping the .txt"
+            "streaming walk order must equal the deck sort (path_cmp), skipping the .txt"
         );
         // Spell out the load-bearing boundary: a folder's own photos come before anything in
         // its subfolders — so the root files `a.jpg` / `z.jpg` precede the subfolder photos.
@@ -6528,12 +6527,7 @@ mod tests {
             pos("z.jpg") < pos("a_subdir/x.jpg"),
             "root z.jpg before subfolder a_subdir/x.jpg"
         );
-        // Lexicographic, NOT natural: "img10" < "img2" because '1' < '2'. (Natural sort
-        // would flip these; it's a deferred opt-in, so we pin today's behavior.)
-        assert!(
-            pos("img10.jpg") < pos("img2.jpg"),
-            "img10 before img2 (lexicographic)"
-        );
+        assert!(pos("img2.jpg") < pos("img10.jpg"), "numbers by value");
 
         let _ = fs::remove_dir_all(&dir);
     }

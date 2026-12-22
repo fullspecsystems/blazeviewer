@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Files sort by number (all platforms)**
+
+- `photo2` comes before `photo10`, in folders, archives, the folder tree and
+  Thumbnails, as in Finder and Explorer. Capitals don't matter. An original
+  comes before its copies: `beach.jpg`, then `beach (2).jpg`.
+- Archives now show a folder's own files before its subfolders, as folders do.
+- Correct any guide that says files are in plain alphabetical order.
+
 **Unreleased · Rowan · Movies on Linux**
 
 - The Linux download now plays movies: MP4, MOV, MKV, WebM and the other

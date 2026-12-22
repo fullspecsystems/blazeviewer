@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(c.playlist.current(), Some(item));
         assert_eq!(
             show_entry(&mut c, "locked.pdf"),
-            2,
+            0,
             "a proven password reaches the archive's locked PDFs"
         );
         assert!(!c.locked_pdf_presented());

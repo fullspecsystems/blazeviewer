@@ -55,6 +55,7 @@ use zip::ZipArchive;
 pub mod bluray;
 pub use blaze_dvd as dvd;
 mod kind;
+pub mod order;
 mod rar;
 mod rar4;
 mod rar_crypt;
@@ -720,7 +721,7 @@ impl ZipSource {
                 size: entry.size(),
             });
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.sort_by(|a, b| order::entry_cmp(&a.name, &b.name));
 
         Ok(Self {
             path,
@@ -1266,7 +1267,7 @@ impl SevenZSource {
             return Err(OpenError::OutOfMemory);
         }
         let mut entries: Vec<SevenZEntry> = collected.into_iter().flatten().collect();
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.sort_by(|a, b| order::entry_cmp(&a.name, &b.name));
         Ok(Self {
             path,
             entries,
@@ -1727,8 +1728,8 @@ mod tests {
         );
         let src = ZipSource::open(&zip, None, is_img).unwrap();
         let names: Vec<&str> = (0..src.len()).map(|i| src.name(i)).collect();
-        assert_eq!(names, vec!["dir/photo.jpg", "top.png"]);
-        assert_eq!(src.bytes(0).unwrap(), b"A", "reads still go by index");
+        assert_eq!(names, vec!["top.png", "dir/photo.jpg"]);
+        assert_eq!(src.bytes(1).unwrap(), b"A", "reads still go by index");
     }
 
     /// A locked PDF inside an archive can try the session's passwords, like one in a folder:
@@ -1778,12 +1779,12 @@ mod tests {
         let names: Vec<&str> = (0..scoped.len()).map(|i| scoped.name(i)).collect();
         assert_eq!(
             names,
-            vec!["a/b/c/two.jpg", "a/b/one.jpg"],
+            vec!["a/b/one.jpg", "a/b/c/two.jpg"],
             "direct + nested entries, full archive-relative names, boundary-aware"
         );
         // Delegation: bytes by remapped index, container passthrough, no fs path.
-        assert_eq!(scoped.bytes(1).unwrap(), b"1");
-        assert_eq!(scoped.bytes(0).unwrap(), b"2");
+        assert_eq!(scoped.bytes(0).unwrap(), b"1");
+        assert_eq!(scoped.bytes(1).unwrap(), b"2");
         assert!(scoped.bytes(2).is_err(), "out-of-range read errors");
         assert_eq!(scoped.container(), Some(zip.as_path()));
         assert!(scoped.path(0).is_none());
@@ -1859,7 +1860,7 @@ mod tests {
             let names: Vec<_> = (0..src.len()).map(|i| src.name(i)).collect();
             assert_eq!(
                 names,
-                ["book/real._name.jpg", "book/real.jpg", "book/real.pdf"]
+                ["book/real.jpg", "book/real.pdf", "book/real._name.jpg"]
             );
         }
         assert_eq!(seven_z_projected_bytes(&z, None, all).unwrap(), 10);

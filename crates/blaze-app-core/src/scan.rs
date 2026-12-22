@@ -207,10 +207,9 @@ pub fn dedup_companions(mut paths: Vec<PathBuf>, exempt: Option<&Path>) -> Vec<P
 
 /// Streaming companion dedup for the incremental scan: batches must **never publish a
 /// companion and remove it later**, so a file is withheld until its same-stem run is
-/// complete. Correct because [`image_walker`] yields a directory's files sorted
-/// case-insensitively, which makes same-(dir, stem) files contiguous (`img_1.` sorts as
-/// a block: `.` orders below every alphanumeric) — so a run ends the moment a file with
-/// a different key arrives, and resolved entries publish in their original positions.
+/// complete. Correct because [`image_walker`]'s order compares names before extensions, which
+/// makes same-(dir, stem) files contiguous. So a run ends the moment a file with a different key
+/// arrives, and resolved entries publish in their original positions.
 pub struct CompanionFilter {
     exempt: Option<PathBuf>,
     run_key: Option<(PathBuf, String)>,
@@ -267,20 +266,15 @@ pub fn rel_display(path: &Path, root: &Path) -> String {
     }
 }
 
-/// Case-insensitive name comparison (lowercased, with a raw tiebreak for a total order),
-/// so folders/files order like Finder — and like the folder tree, which sorts the same way.
-/// Raw byte order (the old default) put every uppercase letter before every lowercase one,
-/// so `Screenshots` sorted before `onlinethumbnailcache` and the deck's first photo landed
-/// in a folder the tree listed much lower — disorienting, and it desynced ⌘←/→ from the tree.
-pub(crate) fn ci_name_cmp(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> std::cmp::Ordering {
-    let (al, bl) = (a.to_string_lossy(), b.to_string_lossy());
-    al.to_lowercase()
-        .cmp(&bl.to_lowercase())
-        .then_with(|| al.cmp(&bl))
+/// The order of names in one folder: [`blaze_source::order::name_cmp`], as in the folder tree.
+pub(crate) fn os_name_cmp(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> std::cmp::Ordering {
+    let order = blaze_source::order::name_cmp(&a.to_string_lossy(), &b.to_string_lossy());
+    // Two names that aren't text can look alike.
+    order.then_with(|| a.cmp(b))
 }
 
 /// The component-wise path order for the deck: **a folder's own photos come before anything
-/// in its subfolders** ("files before folders"), then case-insensitively by name. So the
+/// in its subfolders** ("files before folders"), then by name, numbers by value. So the
 /// deck reads like the tree — you finish a folder's photos, then descend into its subfolders,
 /// instead of interleaving a folder's files with its subfolders' files by raw name (which
 /// made ⌘←/→ bounce in and out of subfolders and the current-folder highlight thrash).
@@ -288,14 +282,14 @@ pub(crate) fn ci_name_cmp(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> std::cmp:
 /// At the first differing component, whichever path **terminates** there (a file directly in
 /// the shared parent) sorts before one that **descends** into a subfolder. This is the
 /// global-sort analog of [`image_walker`]'s per-directory "files before dirs" order, so the
-/// streaming walk reproduces exactly what a single `sort_by(ci_path_cmp)` would produce.
-pub fn ci_path_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
+/// streaming walk reproduces exactly what a single `sort_by(path_cmp)` would produce.
+pub fn path_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let (mut ac, mut bc) = (a.components().peekable(), b.components().peekable());
     loop {
         match (ac.next(), bc.next()) {
             (Some(x), Some(y)) => {
-                let c = ci_name_cmp(x.as_os_str(), y.as_os_str());
+                let c = os_name_cmp(x.as_os_str(), y.as_os_str());
                 if c != Ordering::Equal {
                     // A file here (no further components) sorts before a subfolder descent.
                     return match (ac.peek().is_none(), bc.peek().is_none()) {
@@ -313,9 +307,9 @@ pub fn ci_path_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
 }
 
 /// The configured directory walker shared by the streaming scan and its tests: depth-first,
-/// each directory's entries **files before subdirectories, then case-insensitively by name**
+/// each directory's entries **files before subdirectories, then by [`os_name_cmp`]**
 /// — so it yields a folder's photos, *then* recurses into its subfolders, reproducing
-/// `sort_by(ci_path_cmp)` order exactly. Symlinks are yielded but never followed, so the walk
+/// `sort_by(path_cmp)` order exactly. Symlinks are yielded but never followed, so the walk
 /// can't cycle. `recursive` sets the depth.
 pub fn image_walker(root: &Path, recursive: bool) -> walkdir::WalkDir {
     folder_walker(root, recursive, false)
@@ -342,7 +336,7 @@ fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> walkdir::Wal
             match (a.file_type().is_dir(), b.file_type().is_dir()) {
                 (false, true) => std::cmp::Ordering::Less,
                 (true, false) => std::cmp::Ordering::Greater,
-                _ => ci_name_cmp(a.file_name(), b.file_name()),
+                _ => os_name_cmp(a.file_name(), b.file_name()),
             }
         })
         .follow_links(false)
@@ -460,7 +454,7 @@ pub fn resolve_source(
             for r in roots {
                 collect_images(r, *recursive, show_archives, progress, &mut paths);
             }
-            paths.sort_by(|a, b| ci_path_cmp(a, b));
+            paths.sort_by(|a, b| path_cmp(a, b));
             let root = roots.first().cloned().unwrap_or_else(|| PathBuf::from("."));
             (paths, root, roots.first().cloned(), *recursive)
         }
@@ -1945,7 +1939,7 @@ mod stream_video_tests {
 
 #[cfg(test)]
 mod order_tests {
-    use super::{ci_name_cmp, ci_path_cmp};
+    use super::{os_name_cmp, path_cmp};
     use std::cmp::Ordering;
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
@@ -1955,7 +1949,7 @@ mod order_tests {
         // The reported case: lowercase "onlinethumbnailcache" (o) sorts BEFORE uppercase
         // "Screenshots" (S) — raw byte order (S=0x53 < o=0x6F) wrongly reverses them.
         assert_eq!(
-            ci_name_cmp(
+            os_name_cmp(
                 OsStr::new("onlinethumbnailcache"),
                 OsStr::new("Screenshots")
             ),
@@ -1963,19 +1957,37 @@ mod order_tests {
         );
         // Deterministic tiebreak on exact-but-for-case names (total order).
         assert_eq!(
-            ci_name_cmp(OsStr::new("Foo"), OsStr::new("foo")),
+            os_name_cmp(OsStr::new("Foo"), OsStr::new("foo")),
             Ordering::Less
         );
     }
 
+    /// The deck, the folder tree and archives must agree on what comes next.
     #[test]
-    fn ci_path_sort_orders_folders_like_finder() {
+    fn numbers_sort_by_value_in_folders_and_file_names() {
+        let sorted = [
+            "trip/photo2.jpg",
+            "trip/photo10.jpg",
+            "trip/Day 2/1.jpg",
+            "trip/Day 10/1.jpg",
+        ];
+        let mut v: Vec<PathBuf> = sorted.iter().rev().map(PathBuf::from).collect();
+        v.sort_by(|a, b| path_cmp(a, b));
+        assert_eq!(v, sorted.map(PathBuf::from));
+        let mut entries = sorted.map(String::from);
+        entries.sort_by(|a, b| blaze_source::order::entry_cmp(b, a));
+        entries.sort_by(|a, b| blaze_source::order::entry_cmp(a, b));
+        assert_eq!(entries, sorted);
+    }
+
+    #[test]
+    fn path_sort_orders_folders_like_finder() {
         let mut v = [
             PathBuf::from("d/Screenshots/1.jpg"),
             PathBuf::from("d/apple/2.jpg"),
             PathBuf::from("d/Banana/3.jpg"),
         ];
-        v.sort_by(|a, b| ci_path_cmp(a, b));
+        v.sort_by(|a, b| path_cmp(a, b));
         let names: Vec<&str> = v
             .iter()
             .map(|p| p.parent().unwrap().file_name().unwrap().to_str().unwrap())
@@ -1984,10 +1996,10 @@ mod order_tests {
     }
 
     #[test]
-    fn ci_path_cmp_is_component_wise_not_string() {
+    fn path_cmp_is_component_wise_not_string() {
         // A shallower path sorts before a deeper one sharing its prefix.
         assert_eq!(
-            ci_path_cmp(Path::new("a/b"), Path::new("a/b/c")),
+            path_cmp(Path::new("a/b"), Path::new("a/b/c")),
             Ordering::Less
         );
     }
@@ -2001,7 +2013,7 @@ mod order_tests {
             PathBuf::from("a/zebra.jpg"),
             PathBuf::from("a/apple.jpg"),
         ];
-        v.sort_by(|x, y| ci_path_cmp(x, y));
+        v.sort_by(|x, y| path_cmp(x, y));
         let got: Vec<&str> = v.iter().map(|p| p.to_str().unwrap()).collect();
         assert_eq!(got, ["a/apple.jpg", "a/zebra.jpg", "a/sub/1.jpg"]);
     }

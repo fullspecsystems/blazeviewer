@@ -338,15 +338,12 @@ impl FsTree {
     }
 
     /// Install a folder's navigable children (an off-thread `read_dir` result — subfolders,
-    /// plus archives when Show Archives is on). Sorted case-insensitively for stable display,
-    /// folders and archives interleaved by name; idempotent (a re-read just refreshes).
+    /// plus archives when Show Archives is on). Sorted like the deck, folders and archives
+    /// interleaved by name; idempotent (a re-read just refreshes).
     pub fn set_children(&mut self, path: &Path, mut children: Vec<DiskTarget>) {
         children.sort_by(|a, b| {
-            let (an, bn) = (
-                display_name(a.path()).to_lowercase(),
-                display_name(b.path()).to_lowercase(),
-            );
-            an.cmp(&bn).then_with(|| a.path().cmp(b.path()))
+            let (an, bn) = (display_name(a.path()), display_name(b.path()));
+            blaze_source::order::name_cmp(&an, &bn).then_with(|| a.path().cmp(b.path()))
         });
         self.nodes.entry(path.to_path_buf()).or_default().children = Some(children);
     }
