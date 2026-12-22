@@ -145,6 +145,11 @@ jobs:
           $decodeOff = @(Get-DecodeLibPinMismatches $env:VCPKG_ROOT x64-windows (Import-PowerShellDataFile scripts/decode-libs-windows.psd1))
           if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin) -or $decodeOff.Count) {
             Write-Host "native libs missing, FFmpeg $ff is not the pinned $pin, or decode libs differ ($($decodeOff -join '; ')), so running setup"
+            # The fixed tree belongs to the account that first built it, not the runner's, so git
+            # would refuse it for "dubious ownership" (task #233). Trust it for this command only.
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'safe.directory'
+            $env:GIT_CONFIG_VALUE_0 = $env:VCPKG_ROOT -replace '\\', '/'
             pwsh scripts/setup-libheif.ps1
           } else {
             Write-Host "libheif + dav1d + FFmpeg $ff (all at their pins) already present at $env:VCPKG_ROOT"
@@ -234,6 +239,11 @@ jobs:
           $decodeOff = @(Get-DecodeLibPinMismatches $env:VCPKG_ROOT arm64-windows (Import-PowerShellDataFile scripts/decode-libs-windows.psd1))
           if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin) -or $decodeOff.Count) {
             Write-Host "native libs missing, FFmpeg $ff is not the pinned $pin, or decode libs differ ($($decodeOff -join '; ')), so running setup"
+            # The fixed tree belongs to the account that first built it, not the runner's, so git
+            # would refuse it for "dubious ownership" (task #233). Trust it for this command only.
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'safe.directory'
+            $env:GIT_CONFIG_VALUE_0 = $env:VCPKG_ROOT -replace '\\', '/'
             pwsh scripts/setup-libheif.ps1 -Triplet arm64-windows
           } else {
             Write-Host "libheif + dav1d + FFmpeg $ff (all at their pins) already present at $env:VCPKG_ROOT"
