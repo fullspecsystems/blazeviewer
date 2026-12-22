@@ -241,11 +241,8 @@ pub const CAN_COPY_FILE: bool = cfg!(any(windows, target_os = "macos"));
 /// default, and "Complete Original File".
 pub const COPY_PROMPT: [&str; 2] = [
     "Include all info from the original photo?",
-    "Picture copied without location and some other details.
-
-\
-     If you want the complete, original file to be copied, you can change this in \
-     Settings \u{2192} General.",
+    "The picture was copied without its location and some other details.\n\n\
+     To always copy the complete original file, change this in Settings \u{2192} General.",
 ];
 
 /// `AppCore::frame_capture` — the one field this subsystem adds.
