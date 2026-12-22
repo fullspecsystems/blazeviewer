@@ -520,8 +520,16 @@ impl SortedFile {
 /// it keeps the flow uninterrupted (owner decision, 2026-08-02); a failure to create is
 /// reported rather than swallowed.
 ///
+/// `seen` is the photo as it was on screen. A Move never takes away another file that has its
+/// name by now. Copying whatever is there loses nothing.
+///
 /// **Runs on a worker, never the event loop** (see the module doc).
-pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
+pub(crate) fn file_photo(
+    src: &Path,
+    dest_dir: &Path,
+    mode: SortMode,
+    seen: Option<FileStamp>,
+) -> Result<SortOutcome, String> {
     let src_name = utf8_name(src)?;
     let src_dir = src
         .parent()
@@ -554,8 +562,12 @@ pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcom
     });
     let dest = dest_dir.join(&dest_name);
 
-    // An original that couldn't be removed is still in its folder, so its companions stay too.
+    // Checked now, because all of the above can take a while on a slow drive or in a big folder.
     let before = FileStamp::of(src);
+    if mode == SortMode::Move && (seen.is_none() || before != seen) {
+        return Err(format!("{} has changed since", src.display()));
+    }
+    // An original that couldn't be removed is still in its folder, so its companions stay too.
     let mode = transfer(src, &dest, mode)?;
 
     // Sidecars are best-effort from here: the image has already moved, and a stalled `.xmp`
@@ -583,6 +595,12 @@ pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcom
         }
     }
     Ok(outcome)
+}
+
+/// [`file_photo`] for a photo that hasn't changed.
+#[cfg(test)]
+pub(crate) fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcome, String> {
+    file_photo(src, dest_dir, mode, FileStamp::of(src))
 }
 
 /// Move or copy one file, per `mode`. Returns what really happened: a Move whose original
@@ -730,7 +748,8 @@ pub(crate) enum SortDone {
         from: PathBuf,
         name: String,
         mode: SortMode,
-        result: Result<(), UndoError>,
+        /// What really happened: a Move that came back as a `Copy` left the sorted file there.
+        result: Result<SortMode, UndoError>,
     },
 }
 
@@ -746,14 +765,7 @@ impl SortWork {
     fn run(self) -> SortDone {
         match self {
             Self::File(job) => {
-                // Copying whatever is there now loses nothing. Moving it takes away a file that
-                // wasn't the one on screen.
-                let result = if job.mode == SortMode::Move && FileStamp::changed(&job.src, job.seen)
-                {
-                    Err(format!("{} has changed since", job.src.display()))
-                } else {
-                    perform(&job.src, &job.dest_dir, job.mode)
-                };
+                let result = file_photo(&job.src, &job.dest_dir, job.mode, job.seen);
                 SortDone::Filed(job, result)
             }
             Self::Undo {
@@ -767,7 +779,7 @@ impl SortWork {
             } => {
                 let result = match mode {
                     SortMode::Move => undo_move(&from, &to, &sidecars, &files),
-                    SortMode::Copy => undo_copy(&files, to_trash),
+                    SortMode::Copy => undo_copy(&files, to_trash).map(|()| mode),
                 };
                 SortDone::Undone {
                     index,
@@ -939,14 +951,27 @@ fn undo_copy(
     if present.iter().any(|c| c.arrival_changed()) {
         return Err(UndoError::Changed);
     }
+    let mut kept = false;
     for copy in present {
+        // Looked at again: the Trash can take a while with the one before it.
+        if copy.arrival_changed() {
+            kept = true;
+            continue;
+        }
         let Err(e) = trash(&copy.to) else {
             continue;
         };
         if copy.original_changed() {
             return Err(UndoError::Failed(e));
         }
+        if copy.arrival_changed() {
+            kept = true;
+            continue;
+        }
         std::fs::remove_file(&copy.to).map_err(|e| UndoError::Failed(e.to_string()))?;
+    }
+    if kept {
+        return Err(UndoError::Changed);
     }
     Ok(())
 }
@@ -957,13 +982,14 @@ fn undo_copy(
 /// sorted location.
 ///
 /// Only what the sort put there comes back. A file that another program edited or replaced since
-/// stays where it is.
+/// stays where it is. A sorted file that can't be removed stays too, and so do its companions:
+/// the original's folder gets copies of them all, and the answer is `Copy`.
 fn undo_move(
     from: &Path,
     to: &Path,
     sidecars: &[(PathBuf, PathBuf)],
     files: &[SortedFile],
-) -> Result<(), UndoError> {
+) -> Result<SortMode, UndoError> {
     let changed = |at: &Path| {
         let ours = files.iter().find(|f| f.to == at);
         ours.is_none_or(|f| f.to.exists() && f.arrival_changed())
@@ -977,7 +1003,7 @@ fn undo_move(
     if changed(to) {
         return Err(UndoError::Changed);
     }
-    move_file(to, from).map_err(UndoError::Failed)?;
+    let mode = move_file(to, from).map_err(UndoError::Failed)?;
     // Sidecars are best-effort on the way back too: the image is the operation, and a stuck
     // `.xmp` must not leave the undo half-done and unreportable.
     for (orig, moved) in sidecars {
@@ -1000,14 +1026,14 @@ fn undo_move(
             );
             continue;
         }
-        if let Err(e) = move_file(moved, orig) {
+        if let Err(e) = transfer(moved, orig, mode) {
             eprintln!(
                 "quick sort undo: sidecar {} not restored: {e}",
                 moved.display()
             );
         }
     }
-    Ok(())
+    Ok(mode)
 }
 
 /// A path's file name as UTF-8. Refuses rather than going lossy: a lossy conversion would have
@@ -1898,6 +1924,21 @@ mod tests {
         assert!(t.path("out/a.jpg").exists(), "the last copy is kept");
     }
 
+    /// The label is edited while the Trash is still busy with the photo.
+    #[test]
+    fn undoing_a_copy_keeps_a_label_edited_meanwhile() {
+        let t = TempTree::new("undo_meanwhile");
+        let (_, outcome) = copied(&t);
+        let undone = undo_copy(&outcome.files, |path| {
+            assert!(path.ends_with("a.jpg"), "only the photo");
+            t.write("out/a.txt", "hours of retouching");
+            std::fs::remove_file(path).map_err(|e| e.to_string())
+        });
+        assert_eq!(undone, Err(UndoError::Changed));
+        let label = std::fs::read_to_string(t.path("out/a.txt")).unwrap();
+        assert_eq!(label, "hours of retouching");
+    }
+
     /// The original was saved over while a big file was on its way: it isn't what was copied, so
     /// it's no reason to remove the copy for good.
     #[test]
@@ -1957,6 +1998,8 @@ mod tests {
                 panic!("filed")
             };
             assert_eq!(result.is_ok(), sorted, "{mode:?} {replaced}");
+            // Refused at the last moment, with everything else ready.
+            assert!(t.path("out").is_dir());
             assert_eq!(src.exists(), mode == SortMode::Copy || !sorted);
         }
     }

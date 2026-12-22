@@ -31,9 +31,8 @@ impl AppCore {
                     return;
                 }
                 match crate::save_rotation::set_orientation(&path, prev) {
-                    Ok(()) => {
+                    Ok(now) => {
                         // An earlier save of the same photo finds the file it left, back again.
-                        let now = FileStamp::of(&path);
                         for earlier in self.undo_stack.iter_mut() {
                             match earlier {
                                 UndoAction::SaveRotation { path: p, saved, .. }
@@ -175,6 +174,7 @@ impl AppCore {
         let scan_root = self.scan_root.clone();
         let recursive = self.recursive;
         self.install_playlist(src, root, scan_root, recursive, at, false);
+        self.deck_reordered = self.scanning;
     }
 
     /// The current playlist index of the photo at `path`, if it's still in the deck. Undo entries
@@ -206,6 +206,7 @@ mod tests {
         core.displayed_item = Some(0);
         let turn = |core: &mut AppCore| {
             core.rotations.insert(0, Rotation::R90);
+            core.mark_resolved(0);
             core.save_rotation();
             facing()
         };
@@ -215,6 +216,14 @@ mod tests {
         let second = turn(&mut core);
         let third = turn(&mut core);
         assert!(first != second && second != third);
+        // After a delete the photo that left is still on screen while this one loads.
+        core.rotations.insert(0, Rotation::R90);
+        core.current = None;
+        core.presented_epoch = None;
+        assert!(!core.can_save_rotation());
+        core.save_rotation();
+        assert_eq!(facing(), third);
+        core.rotations.clear();
         core.undo();
         assert_eq!(facing(), second);
         core.undo();

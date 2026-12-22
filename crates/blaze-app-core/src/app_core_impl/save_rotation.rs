@@ -16,7 +16,7 @@ impl AppCore {
     /// rotation *and* its source is a writable-orientation file (JPEG on disk, not an archive
     /// entry). Drives the Edit-menu item's enabled state (`apply_menu_state`).
     pub fn can_save_rotation(&self) -> bool {
-        let Some(item) = self.displayed_item else {
+        let Some(item) = self.displayed_item_for_file_action() else {
             return false;
         };
         let rotated = self
@@ -37,7 +37,7 @@ impl AppCore {
     /// file — never the passive view path (privacy #2). The EXIF write is platform-neutral
     /// `std::fs` (`crate::save_rotation`), so this is a pure core arm.
     pub fn save_rotation(&mut self) {
-        let Some(item) = self.displayed_item else {
+        let Some(item) = self.displayed_item_for_file_action() else {
             return;
         };
         let rot = self.rotations.get(&item).copied().unwrap_or_default();
@@ -74,7 +74,7 @@ impl AppCore {
         let was = crate::file_stamp::FileStamp::of(&path);
         match crate::save_rotation::write_orientation(&path, rot) {
             // `prev` is the file's orientation before the write, so Edit ▸ Undo can restore it.
-            Ok(prev) => {
+            Ok((prev, saved)) => {
                 // The rotation is now baked into the file's EXIF: drop the RAM override and
                 // re-read from disk so the pixels are re-oriented from the file.
                 self.rotations.remove(&item);
@@ -95,7 +95,7 @@ impl AppCore {
                     path: path.clone(),
                     prev,
                     was,
-                    saved: crate::file_stamp::FileStamp::of(&path),
+                    saved,
                 });
                 self.show_toast_icon("Saved rotation", ToastIcon::Save);
             }

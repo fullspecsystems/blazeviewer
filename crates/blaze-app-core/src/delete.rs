@@ -281,11 +281,9 @@ pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
 /// `RestoreCollision` behavior — leaving the file safely in the Trash.
 #[cfg(target_os = "macos")]
 pub fn restore(handle: RestoreHandle) -> Result<(), String> {
-    if handle.original.exists() {
-        return Err(format!("{} already exists", handle.original.display()));
-    }
     // The Trash lives on the deleted file's own volume, so this is a same-volume atomic rename.
-    std::fs::rename(&handle.trashed, &handle.original).map_err(|e| e.to_string())
+    crate::rename::rename_no_replace(&handle.trashed, &handle.original)
+        .map_err(|e| format!("{}: {e}", handle.original.display()))
 }
 
 #[cfg(target_os = "macos")]
@@ -432,6 +430,27 @@ mod tests {
     #[cfg(windows)]
     use super::recycle_decision;
     use super::{pick_binned, pick_trashed, BinEntry};
+
+    /// Whatever has the photo's old name stays, even a link that leads nowhere.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn restoring_never_replaces_what_is_there() {
+        let dir = std::env::temp_dir().join(format!("blaze_restore_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [original, trashed] = ["a.jpg", "trashed.jpg"].map(|n| dir.join(n));
+        std::fs::write(&trashed, "photo").unwrap();
+        let undo = || {
+            let (original, trashed) = (original.clone(), trashed.clone());
+            super::restore(super::RestoreHandle { original, trashed })
+        };
+        std::os::unix::fs::symlink(dir.join("gone"), &original).unwrap();
+        assert!(undo().is_err());
+        assert!(original.is_symlink() && trashed.exists());
+        std::fs::remove_file(&original).unwrap();
+        undo().unwrap();
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "photo");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// End-to-end round trip against the **real** Recycle Bin / Trash: recycle throwaway temp
     /// files, confirm [`recycle`] reports each restorable, [`restore`] puts it back under its

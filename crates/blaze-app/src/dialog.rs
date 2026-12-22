@@ -1447,7 +1447,8 @@ fn bundled_libraries() -> Vec<(&'static str, &'static str)> {
             "libde265",
             "\u{a9} 2013-2014 struktur AG, Dirk Farin (GNU LGPL v3)",
         ),
-        #[cfg(feature = "dav1d")]
+        // Linux's libheif opens AVIF with it, so the AppImage carries it too.
+        #[cfg(any(feature = "dav1d", all(target_os = "linux", feature = "libheif")))]
         (
             "dav1d",
             "\u{a9} 2018-2025 VideoLAN and dav1d authors (BSD-2-Clause)",
@@ -4286,6 +4287,11 @@ mod about_layout_tests {
             notice.contains("Dirk Farin") && notice.contains("LGPL"),
             "the notice must carry the copyright holder and the license: got {notice:?}"
         );
+        // What scripts/release-linux.sh puts in the AppImage.
+        #[cfg(target_os = "linux")]
+        for name in ["libde265", "dav1d"] {
+            assert!(libs.iter().any(|(n, _)| *n == name), "{name}");
+        }
     }
 }
 

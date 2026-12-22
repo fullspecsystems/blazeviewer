@@ -38,7 +38,15 @@ pub(crate) fn salvage(text: &str) -> Option<Read> {
     let reads = |l: &&str| toml::from_str::<Table>(l).is_ok();
     let (lines, lost): (Vec<&str>, Vec<&str>) = text.lines().partition(reads);
     let mut table: Table = toml::from_str(&lines.join("\n")).ok()?;
-    if lost.iter().any(|l| l.trim_start().starts_with('[')) {
+    let header = |l: &&str| ["[[", "]]", "quick_sort"].iter().any(|h| l.contains(h));
+    let slot = |t: &Table| t.contains_key("folder") || t.contains_key("mode");
+    // A slot whose header is gone leaves its folder in whatever came before it.
+    let stray = slot(&table) || table.values().filter_map(Value::as_table).any(slot);
+    if stray
+        || lost
+            .iter()
+            .any(|l| header(l) || l.trim_start().starts_with('['))
+    {
         table.remove("quick_sort");
     }
     if let Some(Value::Array(slots)) = table.get_mut("quick_sort") {
@@ -175,11 +183,21 @@ folder = "/Rejects"
         }
         // A damaged header would make the second folder the first.
         let second = one.replace("Keepers", "Rejects").replace("copy", "move");
-        for header in ["[[quick_sort]", "[quick_sort]]", "  [[quick"] {
+        for header in [
+            "[[quick_sort]",
+            "[quick_sort]]",
+            "  [[quick",
+            "quick_sort]]",
+            "x[[quick_sort]]",
+            "quick",
+        ] {
             let text = one.replace("[[quick_sort]]", header);
             let kept = folders(&format!("{text}\n{second}"));
             assert!(kept.iter().all(Option::is_none), "{header}: {kept:?}");
         }
+        // Even when the damaged one was empty, and left nothing behind.
+        let empty_first = format!("x[[quick_sort]]\n{second}");
+        assert!(folders(&empty_first).iter().all(Option::is_none));
         let two = format!("start_speed = = 1\n{one}\n{}", one.replace("Keepers", "B"));
         assert_eq!(
             folders(&two),

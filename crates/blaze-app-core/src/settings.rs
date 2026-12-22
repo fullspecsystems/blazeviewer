@@ -480,6 +480,12 @@ impl Default for Settings {
     }
 }
 
+/// The settings this process last read from the file or wrote to it.
+fn lock_base() -> std::sync::MutexGuard<'static, Option<toml::Table>> {
+    static BASE: std::sync::Mutex<Option<toml::Table>> = std::sync::Mutex::new(None);
+    BASE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Settings {
     /// Clamp every field into a sane range (defends against a hand-edited or garbage
     /// file). Non-finite floats reset to their default. Idempotent.
@@ -516,7 +522,7 @@ impl Settings {
         // Reuse the slideshow's own bounds so this default and the `[`/`]` live adjust
         // share one clamp (`max(0.0)` guards `from_secs_f64` against a negative panic).
         self.slideshow_interval_secs = slideshow::clamp_interval(Duration::from_secs_f64(
-            self.slideshow_interval_secs.max(0.0),
+            self.slideshow_interval_secs.clamp(0.0, 86_400.0), // a day, which any `Duration` holds
         ))
         .as_secs_f64();
         // Pad/trim the quick-sort slots so every `Action::QuickSort(i)` has somewhere to look.
@@ -549,6 +555,12 @@ impl Settings {
     /// error — viewing must work with no config). A value that can't be used costs only itself,
     /// and sets [`load_notice`](Self::load_notice).
     pub fn load() -> Settings {
+        let settings = Self::load_file();
+        *lock_base() = toml::Table::try_from(&settings).ok();
+        settings
+    }
+
+    fn load_file() -> Settings {
         let Some((path, text)) =
             settings_path().and_then(|p| Some((p.clone(), text_at(&p).ok()??)))
         else {
@@ -595,17 +607,25 @@ impl Settings {
         {
             return false;
         }
-        match self.file_body(existing.as_deref()) {
+        let mut base = lock_base();
+        let saved = match self.merged_body(existing.as_deref(), base.as_ref()) {
             Some(body) => crate::config::write_atomic(&path, &body),
             None => true, // already says this
+        };
+        if saved {
+            *base = toml::Table::try_from(self).ok();
         }
+        saved
     }
 
     /// What to write for these settings over `existing` (the file's text, if any): `None`
     /// when the file already says exactly this. A value this version couldn't use stays in the
     /// file until the user sets that setting to something else. Text that isn't TOML gives a
     /// fresh file.
-    fn file_body(&self, existing: Option<&str>) -> Option<String> {
+    ///
+    /// Another Blaze window can have saved since. A setting that's still as it was in `base`,
+    /// what this window last read or wrote, stays the way the file has it.
+    fn merged_body(&self, existing: Option<&str>, base: Option<&toml::Table>) -> Option<String> {
         let clean;
         let settings = if self.picker_dir.is_some() && self.last_folder.is_some() {
             clean = Self {
@@ -622,6 +642,20 @@ impl Settings {
             loaded.clamp();
             let loaded = toml::Table::try_from(&loaded).ok()?;
             let mut now = toml::Table::try_from(settings).ok()?;
+            if let Some(base) = base {
+                let keys: Vec<String> = now.keys().chain(loaded.keys()).cloned().collect();
+                for key in keys {
+                    if now.get(&key) == base.get(&key) {
+                        match loaded.get(&key) {
+                            Some(theirs) => now.insert(key, theirs.clone()),
+                            None => now.remove(&key),
+                        };
+                    }
+                }
+                if now.contains_key("picker_dir") {
+                    now.remove("last_folder"); // pinned in the other window (ADR-022)
+                }
+            }
             let mut keep = unknown_keys(read.table);
             for path in read.unusable {
                 if value_at(&loaded, &path) == value_at(&now, &path) {
@@ -736,6 +770,12 @@ pub fn clamp_panel_pos(pos: (f32, f32), panel: (f32, f32), win: (f32, f32)) -> (
 mod tests {
     use super::*;
 
+    impl Settings {
+        fn file_body(&self, existing: Option<&str>) -> Option<String> {
+            self.merged_body(existing, None)
+        }
+    }
+
     /// A settings file a person has edited: comments, a key from a newer version, an unknown
     /// table and an unknown key inside a known table (task #231).
     fn hand_edited() -> String {
@@ -747,6 +787,44 @@ mod tests {
     }
 
     /// A short hand-made file stays short: a save adds only what differs from the defaults.
+    /// Two windows, each with its own copy of the settings.
+    #[test]
+    fn a_window_saves_only_what_it_changed() {
+        let before = Settings {
+            last_folder: Some("/Private".into()),
+            ..Settings::default()
+        };
+        let file = before.file_body(None).unwrap();
+        let base = toml::Table::try_from(&before).unwrap();
+        // The other window pins the picker, which forgets the folder.
+        let pinned = Settings {
+            picker_dir: Some("/Pinned".into()),
+            last_folder: None,
+            ..before.clone()
+        };
+        let file = pinned.merged_body(Some(&file), Some(&base)).unwrap();
+        // This one changes something else.
+        let mut ours = before.clone();
+        ours.describe_max_tokens = 1024;
+        let file = ours.merged_body(Some(&file), Some(&base)).unwrap();
+        let now: Settings = toml::from_str(&file).unwrap();
+        assert_eq!(now.picker_dir, Some("/Pinned".into()));
+        assert_eq!(now.last_folder, None);
+        assert_eq!(now.describe_max_tokens, 1024);
+        // Opening a folder here doesn't bring the history back either.
+        let base = toml::Table::try_from(&ours).unwrap();
+        ours.last_folder = Some("/Other".into());
+        assert_eq!(ours.merged_body(Some(&file), Some(&base)), None);
+        // Unpinning here is a change, and counts.
+        let base = toml::Table::try_from(&now).unwrap();
+        let unpinned = Settings {
+            picker_dir: None,
+            ..now
+        };
+        let file = unpinned.merged_body(Some(&file), Some(&base)).unwrap();
+        assert!(!file.contains("/Pinned"));
+    }
+
     #[test]
     fn a_short_file_gets_only_the_changed_key() {
         let text = "# mine\nstart_speed = 12.0 # quick\n";
@@ -1082,6 +1160,16 @@ mod tests {
         s.clamp();
         assert_eq!(s.slideshow_interval_secs, lo);
 
+        // More than any `Duration` holds.
+        let mut huge = Settings {
+            slideshow_interval_secs: 1e30,
+            ..Settings::default()
+        };
+        huge.clamp();
+        assert_eq!(
+            huge.slideshow_interval_secs,
+            slideshow::clamp_interval(Duration::MAX).as_secs_f64()
+        );
         // Non-finite resets to the default rather than panicking in `from_secs_f64`.
         let mut s = Settings {
             slideshow_interval_secs: f64::NAN,

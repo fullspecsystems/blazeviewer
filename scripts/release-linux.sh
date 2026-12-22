@@ -48,7 +48,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 # ── 1. Build the full-feature release binary ─────────────────────────────────────────
 # shellcheck source=scripts/setup-pdfium.sh
 source "$ROOT/scripts/setup-pdfium.sh"
-cargo build --release -p blaze-app --features ffvideo,livephoto,blaze-decode/libheif,linux-pdf
+cargo build --release -p blaze-app --features ffvideo,livephoto,libheif,linux-pdf
 # Gate 2 of 2: this build is what rewrites Cargo.lock after a version bump, so a tree that
 # passed the preflight can be dirty NOW — and build.rs already stamped that into the binary
 # above. Check before we spend minutes on linuxdeploy + AppImage packaging.

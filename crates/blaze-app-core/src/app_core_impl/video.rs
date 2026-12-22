@@ -1993,9 +1993,7 @@ impl AppCore {
         // Session backends only — on macOS the native `AVPlayer` is its own clock.
         let now = self.now;
         if let Some(v) = self.session_mut() {
-            let late = v.session.late_audio(&sample, now);
-            v.session.on_audio_clock(sample, now);
-            if let Some(position) = late {
+            if let Some(position) = v.session.on_audio_clock(sample, now) {
                 self.effects
                     .push(contract::CoreEffect::SeekVideoAudio { position });
             }

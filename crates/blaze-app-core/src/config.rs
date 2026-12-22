@@ -142,10 +142,18 @@ pub(crate) fn write_atomic(path: &std::path::Path, body: &str) -> bool {
         let _ = std::fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("toml.tmp");
-    if std::fs::write(&tmp, body).is_err() {
-        return false;
+    write_new(&tmp, body).is_ok() && std::fs::rename(&tmp, path).is_ok()
+}
+
+/// Write a file of our own under a fixed name. Whatever has that name goes first: writing into it
+/// would change another file too, if that name is a link to one.
+fn write_new(path: &std::path::Path, body: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    std::fs::rename(&tmp, path).is_ok()
+    std::fs::File::create_new(path)?.write_all(body.as_bytes())
 }
 
 /// Keep a copy of a file the app can't read as `<name>.bad`, so a new one can take its place.
@@ -157,15 +165,19 @@ pub(crate) fn set_aside(path: &std::path::Path) -> bool {
         return false;
     };
     let text = without_history(&String::from_utf8_lossy(&text));
-    std::fs::write(bad, text).is_ok()
+    write_new(std::path::Path::new(&bad), &text).is_ok()
 }
 
 /// The text without the folder last opened. The app forgets that folder when the picker is
 /// pinned, and a copy nothing cleans up mustn't remember it (ADR-022).
 fn without_history(text: &str) -> String {
-    let names_it = |l: &&str| {
-        let key = l.trim_start().trim_start_matches(['"', '\'']);
-        key.starts_with("last_folder")
+    let names_it = |l: &&str| match toml::from_str::<toml::Table>(l) {
+        Ok(line) => line.contains_key("last_folder"),
+        // Damaged. A key can also be spelled with escapes.
+        Err(_) => {
+            let keys = l.rsplit_once('=').map_or("", |(keys, _)| keys);
+            l.contains("last_folder") || keys.contains('\\')
+        }
     };
     // Written over several lines, there's no telling where it ends in a damaged file.
     let lines = || text.split_inclusive('\n');
@@ -195,6 +207,23 @@ mod tests {
         assert!(!set_aside(&dir.join("missing.toml")));
         assert_eq!(without_history("\"last_folder\" = \"/x\"\na = 1"), "a = 1");
         assert_eq!(without_history("'last_folder' = '/x'\na = 1"), "a = 1");
+        let escaped = "\"last\\u005ffolder\" = \"/x\"\na = 1";
+        assert_eq!(without_history(escaped), "a = 1");
+        let both = "\"last\\u005ffolder\" = = \"/x\"\na = 1"; // and damaged as well
+        assert_eq!(without_history(both), "a = 1");
+        let joined = "fullscreen = falselast_folder = \"/x\"\na = 1";
+        assert_eq!(without_history(joined), "a = 1");
+        let path = "folder = \"C:\\Users\"\n"; // what the copy is for
+        assert_eq!(without_history(path), path);
+
+        // A link that has the copy's name isn't written through.
+        let (other, bad) = (dir.join("other.txt"), dir.join("s.toml.bad"));
+        let _ = std::fs::remove_file(&bad);
+        std::fs::write(&other, "mine").unwrap();
+        std::fs::hard_link(&other, &bad).unwrap();
+        std::fs::write(dir.join("s.toml"), "a = = 1").unwrap();
+        assert!(set_aside(&dir.join("s.toml")));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
         assert_eq!(
             without_history("a = 1\nlast_folder = \"\"\"\n/x\"\"\"\n"),
             ""

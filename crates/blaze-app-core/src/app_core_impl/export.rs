@@ -820,6 +820,13 @@ mod tests {
         core.poll_export();
         assert!(!quits(&core));
         assert_eq!(core.poll_exit(), QuitWait::CalledOff);
+        // With others still being written, closing has to wait for those too.
+        let mut core = flying();
+        assert!(!core.may_quit());
+        core.stay_open();
+        assert_eq!(core.poll_exit(), QuitWait::CalledOff);
+        assert!(!core.may_quit());
+        assert_eq!(core.poll_exit(), QuitWait::Yes);
         // One that worked lets it go.
         let mut core = flying();
         assert!(!core.may_quit());

@@ -58,6 +58,8 @@ const MAX_AUDIO_CORRECTION: Duration = Duration::from_millis(50);
 /// An audio-vs-video clock gap past this is a discontinuity (audio started late,
 /// device hiccup): hard re-anchor to the audio position — never smooth across it.
 const AUDIO_HARD_REANCHOR: Duration = Duration::from_millis(500);
+/// After a seek, sound this near the target has landed.
+const AUDIO_SEEK_ACK: Duration = Duration::from_secs(1);
 
 /// Fallback inter-frame gap for a back-step before playback has taught us the real
 /// one (30 fps). Presented-frame PTS deltas replace it as soon as they're observed.
@@ -388,7 +390,11 @@ pub struct VideoSession {
     /// Ignore audio-clock corrections until a sample lands near this target: a
     /// straggler sample carrying the pre-seek position must not yank the clock
     /// back (the audio "ack" of the plan's seek step 6).
-    audio_seek_ack: Option<Duration>,
+    ///
+    /// With how near counts as there.
+    audio_seek_ack: Option<(Duration, Duration)>,
+    /// The sound has been ready to play at least once.
+    audio_joined: bool,
     /// The learned inter-frame gap (the last consecutive presented-PTS delta) —
     /// what a one-frame back-step subtracts. `None` until two frames have shown.
     frame_interval: Option<Duration>,
@@ -451,6 +457,7 @@ impl VideoSession {
             preview_pending: false,
             scrub_target: None,
             audio_seek_ack: None,
+            audio_joined: false,
             frame_interval: None,
             starved_since: None,
             dropped_frames: 0,
@@ -738,7 +745,7 @@ impl VideoSession {
         // the stale-sample guard. Waiting for the original target then
         // rejects every subsequent audio clock, even as playback continues.
         if let Some(landed) = update.seek_landed {
-            self.audio_seek_ack = Some(landed);
+            self.audio_seek_ack = Some((landed, AUDIO_SEEK_ACK));
         }
         self.grant_credits();
         update
@@ -844,7 +851,7 @@ impl VideoSession {
         }
         self.sync_pair = None;
         self.desired_seek = Some(target);
-        self.audio_seek_ack = Some(target);
+        self.audio_seek_ack = Some((target, AUDIO_SEEK_ACK));
         // Freeze the clock AT the target: the HUD shows where we're going while
         // the landing is in flight; the landing frame re-anchors precisely.
         self.clock.position = target;
@@ -1007,20 +1014,23 @@ impl VideoSession {
 
     /// The sound opened after the picture had given up waiting and started: where it has to join.
     /// It would start from the beginning, and the picture follows it.
-    pub fn late_audio(&mut self, sample: &AudioClockSample, now: Instant) -> Option<Duration> {
-        use AudioClockState::{Opening, Paused, Playing};
-        let first = self
-            .audio_last
-            .as_ref()
-            .is_none_or(|(s, _)| s.state == Opening);
+    fn late_audio(&mut self, sample: &AudioClockSample, now: Instant) -> Option<Duration> {
+        use AudioClockState::{Ended, Paused, Playing};
+        let ready = matches!(sample.state, Paused | Playing | Ended);
+        let first = ready && !self.audio_joined;
+        self.audio_joined |= ready;
         let picture = self.clock.position(now);
+        let behind = picture.saturating_sub(sample.position);
         let late = first
-            && sample.session_id == self.id
+            && sample.state != Ended
             && self.state == VideoSessionState::Playing
             && self.audio_seek_ack.is_none()
-            && matches!(sample.state, Paused | Playing)
-            && picture > sample.position + AUDIO_HARD_REANCHOR;
-        late.then(|| *self.audio_seek_ack.insert(picture))
+            && behind > AUDIO_HARD_REANCHOR;
+        // Until it lands it plays on from the beginning, which mustn't count as being there.
+        late.then(|| {
+            self.audio_seek_ack = Some((picture, (behind / 2).min(AUDIO_SEEK_ACK)));
+            picture
+        })
     }
 
     /// Shell → session: the platform audio player's latest clock sample. While
@@ -1028,9 +1038,11 @@ impl VideoSession {
     /// bounded corrections (never a visible jump); a large gap is a discontinuity
     /// and re-anchors hard. `Failed` flips to permanent silent fallback (the
     /// monotonic clock — playback never dies with the audio).
-    pub fn on_audio_clock(&mut self, sample: AudioClockSample, now: Instant) {
+    ///
+    /// Returns where the player has to seek, when its sound opened late.
+    pub fn on_audio_clock(&mut self, sample: AudioClockSample, now: Instant) -> Option<Duration> {
         if sample.session_id != self.id {
-            return; // a straggler from a replaced player must not re-anchor us
+            return None; // a straggler from a replaced player must not re-anchor us
         }
         let previous = self.audio_last.map(|(s, _)| s.state);
         if sample.state == AudioClockState::Buffering && previous == Some(AudioClockState::Playing)
@@ -1041,19 +1053,23 @@ impl VideoSession {
         if sample.state == AudioClockState::Failed {
             self.audio_failed = true;
             self.audio_last = None;
-            return;
+            return None;
+        }
+        if let Some(position) = self.late_audio(&sample, now) {
+            self.audio_last = Some((sample, now));
+            return Some(position);
         }
         // The audio "ack" after a seek (plan step 6): until a sample lands near
         // the target, its position is the stale pre-seek one — record readiness
         // but apply no correction (a stale sample must not yank the clock back).
         let waiting = self.audio_seek_ack.is_some();
-        if let Some(target) = self.audio_seek_ack {
+        if let Some((target, within)) = self.audio_seek_ack {
             let gap = sample.position.abs_diff(target);
-            if gap <= Duration::from_secs(1) {
+            if gap <= within {
                 self.audio_seek_ack = None; // acked — corrections resume below
             } else {
                 self.audio_last = Some((sample, now));
-                return;
+                return None;
             }
         }
         let mut discontinuity = false;
@@ -1090,6 +1106,7 @@ impl VideoSession {
         } else if sample.state == AudioClockState::Playing && previous != Some(sample.state) {
             self.trace_sync("audio-playing", now);
         }
+        None
     }
 
     fn trace_sync(&self, event: &str, now: Instant) {
@@ -2105,25 +2122,57 @@ mod tests {
         // It opens after all, at the beginning. It joins the picture instead of pulling it back.
         let late = t0 + AUDIO_READY_TIMEOUT + Duration::from_secs(3);
         s2.on_audio_clock(audio_sample(0, AudioClockState::Opening), late);
-        let picture = s2.position(late);
-        assert!(picture >= Duration::from_secs(2));
-        let first = audio_sample(0, AudioClockState::Playing);
-        assert_eq!(s2.late_audio(&first, late), Some(picture));
-        s2.on_audio_clock(first, late);
-        assert_eq!(s2.position(late), picture, "not pulled back");
-        assert_eq!(s2.late_audio(&first, late), None, "asked once");
-        let there = AudioClockSample {
-            position: picture,
-            ..first
-        };
-        s2.on_audio_clock(there, late);
-        assert!(s2.audio_seek_ack.is_none(), "it's there, and leads again");
+        assert!(s2.position(late) >= Duration::from_secs(2));
 
         // One that opened in time has nothing to catch up with.
-        assert_eq!(
-            s.late_audio(&audio_sample(0, AudioClockState::Playing), t0),
-            None
-        );
+        let sample = audio_sample(0, AudioClockState::Playing);
+        assert_eq!(s.on_audio_clock(sample, t0), None);
+    }
+
+    /// Sound that opens after the picture started joins it, however late it is and whatever it
+    /// reports first, and never pulls the picture back.
+    #[test]
+    fn late_sound_joins_the_picture() {
+        use AudioClockState::{Buffering, Opening, Paused, Playing};
+        let ms = Duration::from_millis;
+        for behind in [600, 750, 900, 3_000] {
+            for before in [&[Opening][..], &[Opening, Buffering], &[]] {
+                let (mut s, io) = VideoSession::new(SID, FRAME_BYTES);
+                let t0 = Instant::now();
+                opened_audio(&io, 10_000, true);
+                for pts in [0, 33] {
+                    let frame = VideoProducerEvent::Frame(frame(pts));
+                    io.events.send(frame).unwrap();
+                }
+                s.poll(t0);
+                let start = t0 + AUDIO_READY_TIMEOUT + ms(1);
+                s.poll(start);
+                assert_eq!(s.state(), VideoSessionState::Playing);
+                let late = start + ms(behind);
+                for state in before {
+                    assert_eq!(s.on_audio_clock(audio_sample(0, *state), late), None);
+                }
+                let picture = s.position(late);
+                let first = s.on_audio_clock(audio_sample(0, Playing), late);
+                assert_eq!(first, Some(picture), "{behind} {before:?}");
+                // Until the player gets there, it plays on from the beginning.
+                let next = s.on_audio_clock(audio_sample(20, Playing), late + ms(20));
+                assert_eq!(next, None, "asked once");
+                assert_eq!(s.position(late + ms(20)), picture + ms(20), "{behind}");
+                let there = AudioClockSample {
+                    position: picture + ms(20),
+                    ..audio_sample(0, Playing)
+                };
+                s.on_audio_clock(there, late + ms(40));
+                assert!(s.audio_seek_ack.is_none(), "it's there, and leads again");
+            }
+        }
+        // Ready before the picture, a stall much later is not a late start.
+        let (mut s, _io) = VideoSession::new(SID, FRAME_BYTES);
+        let t0 = Instant::now();
+        s.on_audio_clock(audio_sample(0, Paused), t0);
+        s.on_audio_clock(audio_sample(0, Buffering), t0);
+        assert!(s.audio_joined);
     }
 
     /// Phase 5: while both sides play, audio is master — small gaps converge via

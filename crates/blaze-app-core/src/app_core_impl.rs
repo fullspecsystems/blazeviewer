@@ -407,6 +407,7 @@ impl AppCore {
             pending_delete_retry: None,
             quick_sort_queue: None,
             quit_waits: Default::default(),
+            deck_reordered: false,
             export: Default::default(),
             video_pill_text: None,
             video_osd: None,

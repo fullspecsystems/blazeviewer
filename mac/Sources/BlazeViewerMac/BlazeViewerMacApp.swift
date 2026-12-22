@@ -78,20 +78,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             guard let quit = Self.quitHandlers, !quit.prepare() else { return .terminateNow }
+            var failures: [String] = []
             // `.common`, because AppKit runs a modal loop while it waits for the reply.
             let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
                 MainActor.assumeIsolated {
                     let answer = quit.poll()
                     guard answer != 1 else { return }
-                    timer.invalidate()
                     let viewer = NSApp.windows.contains { $0.canBecomeMain && $0.isVisible }
                     if answer == 2, viewer {
                         // A file failed, or the person opened another: the window says which.
+                        timer.invalidate()
                         NSApp.reply(toApplicationShouldTerminate: false)
                         return
                     }
-                    if answer == 2 { Self.tellAfterTheWindowClosed(quit.failure()) }
-                    _ = quit.prepare()
+                    if answer == 2 { failures.append(quit.failure()) }
+                    // One failed. The others still have to finish.
+                    guard quit.prepare() else { return }
+                    timer.invalidate()
+                    Self.tellAfterTheWindowClosed(failures)
                     NSApp.reply(toApplicationShouldTerminate: true)
                 }
             }
@@ -101,11 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The viewer's window is already closed, so there's nowhere else to say it.
-    @MainActor private static func tellAfterTheWindowClosed(_ message: String) {
-        guard !message.isEmpty else { return }
+    @MainActor private static func tellAfterTheWindowClosed(_ messages: [String]) {
+        let messages = messages.filter { !$0.isEmpty }
+        guard let first = messages.first else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = message
+        alert.messageText = first
+        alert.informativeText = messages.dropFirst().joined(separator: "\n")
         alert.runModal()
     }
 

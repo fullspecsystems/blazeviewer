@@ -48,6 +48,8 @@ with any pre-release suffix carried only by the tag.
 - Files that another program changes while Blaze Viewer is moving, exporting, rotating or undoing
   keep the newer version. That includes photos waiting their turn in Quick Sort.
 - Undoing a Quick Sort copy never removes the last copy of a photo.
+- Changing a setting in one Blaze Viewer window no longer undoes a change made in another.
+- A video whose sound opens late no longer jumps back when the sound starts.
 - On Mac, if a file can't be saved or sorted while Blaze Viewer is quitting, it says so.
 - On Linux, a video keeps playing when the sound stops responding.
 - Playing while the next photo is still loading waits for it. The video before it could start

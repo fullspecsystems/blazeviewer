@@ -189,6 +189,10 @@ impl PreparedImage {
 /// `Send + Sync` so it can be shared onto the describe worker thread.
 pub trait Describer: Send + Sync {
     fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError>;
+    /// What to say if nothing answers, while the person has set nothing up.
+    fn setup_hint(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// A describe backend **the host shell provides** — on macOS 27+, Apple's on-device
@@ -242,6 +246,10 @@ pub struct Untouched {
 }
 
 impl Describer for Untouched {
+    fn setup_hint(&self) -> Option<&str> {
+        Some(&self.setup)
+    }
+
     fn describe(&self, image: &PreparedImage, prompt: &str) -> Result<String, DescribeError> {
         self.server.describe(image, prompt).map_err(|e| match e {
             DescribeError::Unreachable => DescribeError::Backend(self.setup.clone()),

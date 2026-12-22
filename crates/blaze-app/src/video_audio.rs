@@ -370,6 +370,7 @@ mod imp {
             }
 
             // 2. One chunk of audio.
+            let (started, place) = (Instant::now(), anchor + sink.heard());
             match decoder.read(CHUNK_FRAMES) {
                 Ok(chunk) if chunk.is_empty() => {
                     sink.finish();
@@ -377,22 +378,30 @@ mod imp {
                     shared.ended.store(true, Ordering::Relaxed);
                 }
                 Ok(chunk) => {
-                    let writing = Instant::now();
                     if !sink.write(&shared.at_volume(chunk)) {
                         shared.failed.store(true, Ordering::Relaxed);
                     }
-                    let waited = writing.elapsed();
-                    let heard = anchor + sink.heard();
-                    if waited > STALLED && !shared.paused.load(Ordering::Relaxed) {
-                        // The picture went on meanwhile: join it where it is now.
-                        let target = heard + waited;
+                    // The disk or the sound server took too long, and the picture went on
+                    // meanwhile: join it where it is now. Getting there can be slow as well.
+                    let behind = |at: Duration| (place + started.elapsed()).saturating_sub(at);
+                    let mut at = anchor + sink.heard();
+                    let mut tries = 0;
+                    while started.elapsed() > STALLED
+                        && behind(at) > Duration::from_millis(100)
+                        && tries < 3
+                        && !shared.paused.load(Ordering::Relaxed)
+                    {
+                        tries += 1;
+                        at = place + started.elapsed();
                         sink.restart();
-                        let landed = decoder.seek(target).is_ok()
-                            && land(target, &mut decoder, &mut sink, &mut anchor, &shared);
-                        shared.failed.store(!landed, Ordering::Relaxed);
-                    } else {
-                        shared.measured(heard);
+                        if decoder.seek(at).is_err()
+                            || !land(at, &mut decoder, &mut sink, &mut anchor, &shared)
+                        {
+                            shared.failed.store(true, Ordering::Relaxed);
+                            break;
+                        }
                     }
+                    shared.measured(anchor + sink.heard());
                 }
                 Err(e) => {
                     eprintln!("video audio decode failed: {e}");

@@ -1072,6 +1072,9 @@ pub struct AppCore {
     pub quick_sort_queue: Option<crate::quick_sort::SortQueue>,
     /// Asked to quit while files were still being sorted or exported: quit when they're done.
     pub quit_waits: QuitWait,
+    /// A photo came back into the deck while the folder is still loading, perhaps not in its
+    /// place, so the next batch rebuilds the deck instead of adding to its end.
+    pub deck_reordered: bool,
     /// Image export (task #89): frozen requests, the write worker, in-flight exports and the
     /// pinned-session export folder. One field, so the winit struct literal changes once.
     pub export: crate::export::ExportState,

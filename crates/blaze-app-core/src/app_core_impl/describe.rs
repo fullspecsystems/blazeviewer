@@ -669,9 +669,11 @@ mod tests {
             core.settings.describe_endpoint = url.to_string();
             core.settings.describe_model = model.to_string();
             core.settings.describe_backend = backend;
+            let picked = core.describer_from_settings(&Default::default()).unwrap();
+            let hint = picked.setup_hint();
             assert_eq!(
-                core.nothing_set_up(),
-                untouched,
+                hint,
+                untouched.then_some(others),
                 "{url} {model} {backend:?}"
             );
         }

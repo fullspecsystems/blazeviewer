@@ -106,8 +106,8 @@ impl AppCore {
                     !FileStamp::changed(movie, *stamp)
                         && live_photo_movie(&path).as_ref() == Some(movie)
                 };
-                let movie = named.movie.filter(same).map(|(movie, _)| movie);
-                self.delete_files(item, &path, movie, true);
+                let movie = named.movie.filter(same);
+                self.delete_files(item, &path, named.stamp, movie, true);
             }
             None => self.show_toast("That file is no longer open. Nothing was deleted."),
         }
@@ -143,11 +143,20 @@ impl AppCore {
     /// I/O is cross-platform (`crate::delete`), so this is a pure core method.
     pub fn do_delete(&mut self, item: usize, path: &Path, permanent: bool) {
         // Found while both files are still there to compare.
-        let movie = live_photo_movie(path);
-        self.delete_files(item, path, movie, permanent);
+        let stamp = FileStamp::of(path);
+        let movie = live_photo_movie(path).map(|m| (m.clone(), FileStamp::of(&m)));
+        self.delete_files(item, path, stamp, movie, permanent);
     }
 
-    fn delete_files(&mut self, item: usize, path: &Path, movie: Option<PathBuf>, permanent: bool) {
+    /// Delete a photo and its movie, each only while it's still the file that was stamped.
+    fn delete_files(
+        &mut self,
+        item: usize,
+        path: &Path,
+        stamp: Option<FileStamp>,
+        movie: Option<(PathBuf, Option<FileStamp>)>,
+        permanent: bool,
+    ) {
         // Release media handles FIRST (task #79 action matrix): a playing video's
         // reader holds the file open; stopping starts its (async) retirement so
         // the delete — or its brief retry below — can succeed.
@@ -158,6 +167,11 @@ impl AppCore {
             } else {
                 self.stop_video();
             }
+        }
+        // Reading a Live Photo's pair from a slow share takes a while, so look again.
+        if FileStamp::changed(path, stamp) {
+            self.show_toast("That file has changed. Nothing was deleted.");
+            return;
         }
         match remove(path, permanent) {
             Ok(outcome) => {
@@ -180,7 +194,7 @@ impl AppCore {
                         permanent,
                         tries_left: DELETE_RETRY_MAX,
                         movie_of: None,
-                        stamp: FileStamp::of(path),
+                        stamp,
                     });
                     return;
                 }
@@ -252,7 +266,17 @@ impl AppCore {
     /// Delete a Live Photo's movie after its still, and let the still's Undo bring both back. The
     /// motion may have been playing, and its reader can hold the file for a moment, so a failure
     /// is tried again.
-    fn delete_movie_of(&mut self, still: &Path, movie: PathBuf, permanent: bool, tries_left: u32) {
+    fn delete_movie_of(
+        &mut self,
+        still: &Path,
+        (movie, stamp): (PathBuf, Option<FileStamp>),
+        permanent: bool,
+        tries_left: u32,
+    ) {
+        if FileStamp::changed(&movie, stamp) {
+            eprintln!("a Live Photo's movie has changed: {}", movie.display());
+            return;
+        }
         match remove(&movie, permanent) {
             Ok(Some(crate::delete::RecycleOutcome::Recycled(handle))) => {
                 let entry = self
@@ -275,7 +299,7 @@ impl AppCore {
             Err(_) => {
                 self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
                     at: self.now + DELETE_RETRY_INTERVAL,
-                    stamp: FileStamp::of(&movie),
+                    stamp,
                     path: movie,
                     permanent,
                     tries_left,
@@ -311,7 +335,8 @@ impl AppCore {
             return;
         }
         if let Some(still) = retry.movie_of {
-            return self.delete_movie_of(&still, retry.path, retry.permanent, retry.tries_left - 1);
+            let movie = (retry.path, retry.stamp);
+            return self.delete_movie_of(&still, movie, retry.permanent, retry.tries_left - 1);
         }
         match remove(&retry.path, retry.permanent) {
             Ok(outcome) => {
@@ -532,6 +557,19 @@ mod tests {
         std::fs::write(&a, b"another photo").unwrap();
         deck.answer_yes();
         assert_eq!(std::fs::read(&a).unwrap(), b"another photo");
+
+        // Or after the answer, while a Live Photo's pair was read from a slow share.
+        let mut deck = FolderDeck::new("rereading", &["a.jpg", "a.mov"]);
+        let [a, movie] = [0, 1].map(|i| deck.paths[i].clone());
+        let stamp = FileStamp::of(&a);
+        let named = Some((movie.clone(), FileStamp::of(&movie)));
+        std::fs::write(&a, b"another photo").unwrap();
+        deck.core.delete_files(0, &a, stamp, named.clone(), true);
+        assert!(a.exists() && movie.exists());
+        std::fs::write(&movie, b"another movie").unwrap();
+        deck.core
+            .delete_files(0, &a, FileStamp::of(&a), named, true);
+        assert!(!a.exists() && movie.exists());
     }
 
     /// Undo brings the photo back, so its movie, still waiting to follow it, stays too.
@@ -551,6 +589,35 @@ mod tests {
             deck.core.photo_restored(0, &still, "IMG_1.JPG");
             assert_eq!(deck.core.pending_delete_retry.is_none(), called_off);
         }
+    }
+
+    /// While a folder loads, a photo that comes back can land out of place. The next batch puts
+    /// everything in order, and every photo keeps its own number.
+    #[test]
+    fn a_photo_that_came_back_out_of_place_is_put_in_order_by_the_next_batch() {
+        let mut deck = FolderDeck::new("reordered", &["b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
+        let batch = deck.paths.clone();
+        let core = &mut deck.core;
+        core.scanning = true;
+        // B went to be sorted, and a photo before it was deleted. The sort failed, so B is back,
+        // under its old number.
+        core.source = Arc::new(FsSource::new(batch[1..3].to_vec()));
+        core.playlist = Playlist::new(2, 0);
+        core.reinsert_after_restore(1, &batch[0]);
+        assert_eq!(core.source.path(1), Some(&*batch[0]), "out of place");
+        core.compare_pin = Some(1);
+        core.compare_pin_id = Some(core.item_id(1));
+        core.mark_resolved(2); // on screen, and also the last one
+        core.extend_playlist(Arc::new(FsSource::new(batch.clone())));
+        assert_eq!(core.source.len(), 4);
+        assert_eq!(
+            core.source.path(core.compare_pin.unwrap()),
+            Some(&*batch[0])
+        );
+        assert_eq!(
+            core.source.path(core.displayed_item.unwrap()),
+            Some(&*batch[2])
+        );
     }
 
     /// Undo right after Delete, while the photo is still on its way out of the deck.

@@ -73,9 +73,9 @@ pub fn is_orientation_writable(path: &Path) -> bool {
 
 /// Persist the in-RAM rotation `rot` to `path`'s EXIF Orientation tag, losslessly.
 /// Composes the orientation the viewer applied with the quarter-turns, and writes the result.
-/// Returns the orientation from before, for Edit ▸ Undo. Caller must gate on
+/// Returns the orientation from before and the photo as saved, for Edit ▸ Undo. Caller must gate on
 /// [`is_orientation_writable`] (JPEG only).
-pub fn write_orientation(path: &Path, rot: Rotation) -> std::io::Result<u8> {
+pub fn write_orientation(path: &Path, rot: Rotation) -> std::io::Result<(u8, Option<FileStamp>)> {
     let stamp = FileStamp::of(path);
     let jpeg = std::fs::read(path)?;
     // The viewer's own reading, so the turns are added to the picture the user saw.
@@ -83,13 +83,13 @@ pub fn write_orientation(path: &Path, rot: Rotation) -> std::io::Result<u8> {
         .ok()
         .filter(|o| (1..=8).contains(o))
         .unwrap_or(1);
-    replace(path, &jpeg, stamp, compose_orientation(before, rot))?;
-    Ok(before)
+    let saved = replace(path, &jpeg, stamp, compose_orientation(before, rot))?;
+    Ok((before, saved))
 }
 
 /// Write an absolute EXIF **Orientation** value to `path` — the Edit ▸ Undo half of
 /// [`write_orientation`].
-pub fn set_orientation(path: &Path, orientation: u8) -> std::io::Result<()> {
+pub fn set_orientation(path: &Path, orientation: u8) -> std::io::Result<Option<FileStamp>> {
     let stamp = FileStamp::of(path);
     replace(path, &std::fs::read(path)?, stamp, orientation)
 }
@@ -98,13 +98,14 @@ pub fn set_orientation(path: &Path, orientation: u8) -> std::io::Result<()> {
 /// then renamed over the original (atomic on the same volume), so a crash can't leave part of a
 /// photo. Starting from a copy keeps the file's permissions and tags. Metadata that can't be
 /// followed is `InvalidData`, and the photo is left alone. So is one that another program has
-/// saved since `jpeg` was read, stamped `read`.
+/// saved since `jpeg` was read, stamped `read`. Returns the new photo's stamp, taken at once:
+/// the caller goes on to decode it, and another program can save its own meanwhile.
 fn replace(
     path: &Path,
     jpeg: &[u8],
     read: Option<FileStamp>,
     orientation: u8,
-) -> std::io::Result<()> {
+) -> std::io::Result<Option<FileStamp>> {
     let changed = with_orientation(jpeg, orientation)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
     let temp = temp_path(path, "rotate");
@@ -124,7 +125,7 @@ fn replace(
             true => Err(std::io::Error::other(
                 "the photo was saved by another program",
             )),
-            false => std::fs::rename(&temp, path),
+            false => std::fs::rename(&temp, path).map(|()| FileStamp::of(path)),
         });
     if written.is_err() {
         let _ = std::fs::remove_file(&temp);
@@ -167,7 +168,7 @@ mod tests {
         let base = read();
 
         // First save: base → compose(base, R90).
-        assert_eq!(write_orientation(&tmp, Rotation::R90).unwrap(), base);
+        assert_eq!(write_orientation(&tmp, Rotation::R90).unwrap().0, base);
         let w1 = read();
         assert_eq!(w1, compose_orientation(base, Rotation::R90));
         assert_eq!(
@@ -177,7 +178,7 @@ mod tests {
         );
 
         // Second save reads the just-written (non-default) orientation as its base.
-        assert_eq!(write_orientation(&tmp, Rotation::R90).unwrap(), w1);
+        assert_eq!(write_orientation(&tmp, Rotation::R90).unwrap().0, w1);
         assert_eq!(read(), compose_orientation(w1, Rotation::R90));
         assert_eq!(
             jpeg_scan(&orig),
@@ -200,7 +201,8 @@ mod tests {
 
         // Capture what undo will restore, then save a rotation (changes the tag).
         let read = || blaze_decode::exif_orientation(&std::fs::read(&tmp).unwrap()) as u8;
-        let prev = write_orientation(&tmp, Rotation::R90).unwrap();
+        let (prev, saved) = write_orientation(&tmp, Rotation::R90).unwrap();
+        assert!(saved.is_some() && saved == FileStamp::of(&tmp));
         assert_ne!(read(), prev, "the save must change the orientation");
 
         // Undo: write the captured value straight back.

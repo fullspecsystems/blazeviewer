@@ -115,6 +115,10 @@ impl AppCore {
                     mode,
                     result,
                 } => {
+                    // However it ends, a message that something stayed behind has to be read.
+                    if result.is_err() || result == Ok(SortMode::Copy) && mode == SortMode::Move {
+                        self.stay_open();
+                    }
                     if let Err(e) = result {
                         if e == UndoError::Changed {
                             self.show_toast(match mode {
@@ -129,7 +133,13 @@ impl AppCore {
                         if mode == SortMode::Move {
                             self.restore_sorted_photo(index, &from);
                         }
-                        self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
+                        if result == Ok(mode) {
+                            self.show_toast_icon(&format!("Returned {name}"), ToastIcon::Undo);
+                        } else {
+                            self.show_toast(&format!(
+                                "Returned {name}, but the sorted copy couldn't be removed"
+                            ));
+                        }
                     }
                 }
             }
@@ -157,9 +167,10 @@ impl AppCore {
         match result {
             Ok(outcome) => {
                 if outcome.sidecar_failures > 0 {
-                    // The image is filed — that is the operation — but a label file left
-                    // behind is exactly the silent corruption this feature must not cause,
-                    // so it is said out loud rather than buried in stderr.
+                    self.stay_open(); // so the message can be read
+                                      // The image is filed — that is the operation — but a label file left
+                                      // behind is exactly the silent corruption this feature must not cause,
+                                      // so it is said out loud rather than buried in stderr.
                     self.show_toast(&format!(
                         "Sorted, but {} sidecar file(s) stayed behind",
                         outcome.sidecar_failures
@@ -169,6 +180,7 @@ impl AppCore {
                 // here, so it goes back into the deck.
                 let original_left = job.mode == SortMode::Move && outcome.mode == SortMode::Copy;
                 if original_left {
+                    self.stay_open();
                     self.show_toast(&format!(
                         "Copied to {}, but the original couldn't be removed",
                         job.slot_label

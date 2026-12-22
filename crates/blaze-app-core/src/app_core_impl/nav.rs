@@ -418,9 +418,10 @@ impl AppCore {
         // Growing in place is only right if every photo keeps its index. A photo added or removed
         // before the end moves the last one, so check that one and the one on screen. If either
         // moved, rebuild around the photo on screen.
+        let reordered = std::mem::take(&mut self.deck_reordered);
         let shown = self.displayed_item.or(self.playlist.current()).unwrap_or(0);
         let moved = |i: usize| i < old_len && self.item_id(i) != item_id(source.as_ref(), i);
-        if moved(shown) || moved(old_len.wrapping_sub(1)) {
+        if reordered || moved(shown) || moved(old_len.wrapping_sub(1)) {
             let start = (shown < old_len)
                 .then(|| self.item_id(shown))
                 .and_then(|id| (0..new_len).find(|&i| item_id(source.as_ref(), i) == id))
