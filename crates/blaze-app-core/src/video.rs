@@ -223,7 +223,10 @@ pub fn is_companion_candidate(path: &Path) -> bool {
 /// matching is per-directory — recursive scans never pair across folders.
 pub fn companion_key(path: &Path) -> Option<(std::path::PathBuf, String)> {
     let parent = path.parent()?.to_path_buf();
-    let stem = path.file_stem()?.to_str()?.to_lowercase();
+    // Letter by letter, as the scan sorts (`blaze_source::order`). `str::to_lowercase` treats a
+    // Greek sigma at the end of a word differently, and a pair would come apart.
+    let stem = path.file_stem()?.to_str()?;
+    let stem = stem.chars().flat_map(char::to_lowercase).collect();
     Some((parent, stem))
 }
 
@@ -453,6 +456,15 @@ mod tests {
     use VideoSessionState::*;
 
     // --- item model -------------------------------------------------------
+
+    /// The scan pairs a Live Photo as names go by in order, so what sorts together must pair.
+    #[test]
+    fn names_that_sort_together_have_one_companion_key() {
+        let key = |n: &str| companion_key(std::path::Path::new(n)).unwrap().1;
+        for (still, movie) in [("AΣ1.jpg", "Aσ1.mov"), ("ΟΔΟΣ.heic", "οδοσ.mov")] {
+            assert_eq!(key(still), key(movie));
+        }
+    }
 
     #[test]
     fn container_classification_covers_the_locked_list_and_nothing_else() {

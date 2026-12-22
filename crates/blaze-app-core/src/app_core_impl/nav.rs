@@ -475,6 +475,28 @@ mod tests {
     use crate::contract::CoreEvent;
     use crate::BlazeKey;
 
+    /// While the next photo loads, the one on screen is the one being left. Playing it would put
+    /// its video over the photo that lands.
+    #[test]
+    fn play_waits_until_the_item_you_went_to_is_shown() {
+        let mut core = test_core();
+        core.source = photos_named(&["film.mp4", "big.jpg"]);
+        core.playlist = Playlist::new(2, 0).with_cursor(0);
+        core.mark_resolved(0);
+        core.target_item = Some(0);
+        core.nav_press(BlazeKey::Space, Action::Next);
+        assert_eq!((core.displayed_item, core.target_item), (Some(0), Some(1)));
+        core.effects.clear();
+        for key in [BlazeKey::Enter, BlazeKey::KeyP] {
+            core.handle(CoreEvent::KeyDown {
+                key,
+                mods: Default::default(),
+                repeat: false,
+            });
+            assert!(core.video.is_none() && core.effects.is_empty());
+        }
+    }
+
     /// X goes to a random photo, and Z or Shift+X steps back through the walk, end to end from
     /// the key name the Mac host sends through the keymap to the playlist.
     #[test]
@@ -585,6 +607,8 @@ mod tests {
         core.undo_stack.push(crate::undo::UndoAction::SaveRotation {
             path: dir.join("1.jpg"),
             prev: 1,
+            was: None,
+            saved: None,
         });
 
         // A same-root rebuild — e.g. the advance after deleting a *different* photo — keeps it,

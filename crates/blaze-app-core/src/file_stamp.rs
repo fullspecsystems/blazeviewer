@@ -1,0 +1,32 @@
+//! Whether the file at a path is still the one we looked at.
+//!
+//! A question, an undo or a long copy names a file by its path, and another program can put a
+//! different file there meanwhile. Anything that deletes, replaces or edits a file takes its stamp
+//! first and checks it again right before acting.
+
+use std::path::Path;
+
+/// A file's size and modified time. Enough to notice an edit or a replacement, on network drives
+/// too, where a file's number isn't reliable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+}
+
+impl FileStamp {
+    /// `None` when there's no file, or none we can look at.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    }
+
+    /// Whether `path` now holds a different file from the one stamped `before`. A file that has
+    /// gone is not a different file: acting on it fails by itself, and says so.
+    pub fn changed(path: &Path, before: Option<Self>) -> bool {
+        matches!((before, Self::of(path)), (Some(a), Some(b)) if a != b)
+    }
+}

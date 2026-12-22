@@ -24,6 +24,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::file_stamp::FileStamp;
+
 use serde::{Deserialize, Serialize};
 
 use crate::export_worker::{commit_no_clobber, temp_path};
@@ -503,23 +505,6 @@ impl CopyMade {
     }
 }
 
-/// A file's size and modified time: enough to notice that it was edited.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileStamp {
-    len: u64,
-    modified: std::time::SystemTime,
-}
-
-impl FileStamp {
-    fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        Some(Self {
-            len: meta.len(),
-            modified: meta.modified().ok()?,
-        })
-    }
-}
-
 /// File `src` into `dest_dir` per `mode`, taking its sidecars along.
 ///
 /// Creates `dest_dir` if it is missing — the folder was configured deliberately, so recreating
@@ -543,6 +528,8 @@ pub fn perform(src: &Path, dest_dir: &Path, mode: SortMode) -> Result<SortOutcom
     let siblings: Vec<String> = std::fs::read_dir(src_dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
+                // A folder called `IMG_1.txt` is not a label file, and nor is a link to one.
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .filter_map(|e| e.file_name().into_string().ok())
                 .collect()
         })
@@ -642,25 +629,27 @@ pub(crate) fn flush_unsupported(e: &std::io::Error) -> bool {
 
 /// Move a file, falling back to copy-then-remove when the rename cannot cross the boundary
 /// between `from` and `to` (`EXDEV` — a different volume, or an SMB/NFS mount). Returns
-/// `SortMode::Copy` if the file was copied but the original couldn't be removed. Never replaces
-/// a file at `to`: a plain rename would, without a word.
+/// `SortMode::Copy` if the file was copied but the original couldn't be removed, or was edited
+/// while it was being copied. Never replaces a file at `to`.
 pub fn move_file(from: &Path, to: &Path) -> Result<SortMode, String> {
     // Wrapped in a closure rather than passed as `std::fs::rename`: the generic fn item binds
     // its lifetimes early, so it doesn't satisfy the `for<'a>` bound `move_file_with` needs.
     move_file_with(
         from,
         to,
-        |a, b| std::fs::rename(a, b),
+        crate::rename::rename_no_replace,
+        copy_whole,
         |a| std::fs::remove_file(a),
     )
 }
 
-/// [`move_file`] with the rename and the removal of the original injected, so a test can force
-/// the cross-volume path without needing two real filesystems.
+/// [`move_file`] with its steps injected, so a test can force the cross-volume path without
+/// needing two real filesystems.
 fn move_file_with(
     from: &Path,
     to: &Path,
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    copy: impl Fn(&Path, &Path) -> Result<(), String>,
     remove: impl Fn(&Path) -> std::io::Result<()>,
 ) -> Result<SortMode, String> {
     if std::fs::symlink_metadata(to).is_ok() {
@@ -671,7 +660,15 @@ fn move_file_with(
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
         Err(e) => return Err(e.to_string()),
     }
-    copy_whole(from, to)?;
+    let before = FileStamp::of(from);
+    copy(from, to)?;
+    if FileStamp::changed(from, before) {
+        eprintln!(
+            "copied, but the original changed meanwhile: {}",
+            from.display()
+        );
+        return Ok(SortMode::Copy);
+    }
     if let Err(e) = remove(from) {
         eprintln!(
             "copied, but the original couldn't be removed: {}: {e}",
@@ -780,8 +777,6 @@ pub struct SortQueue {
     // the UI consumes their results, so the last result cannot sleep forever.
     pending: usize,
     deck: u64,
-    /// The app closes once everything here is done.
-    pub(crate) quitting: bool,
     /// Tells the worker to finish the file it is on and leave the rest.
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -809,7 +804,6 @@ impl SortQueue {
             done,
             pending: 0,
             deck: 0,
-            quitting: false,
             stop,
         }
     }
@@ -1640,6 +1634,7 @@ mod tests {
             &src,
             &dst,
             |_, _| Err(std::io::ErrorKind::PermissionDenied.into()),
+            copy_whole,
             |a| std::fs::remove_file(a),
         );
         assert!(result.is_err());
@@ -1658,12 +1653,47 @@ mod tests {
             &src,
             &dst,
             |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+            copy_whole,
             |a| std::fs::remove_file(a),
         );
 
         assert!(out.is_ok(), "the copy fallback carried it: {out:?}");
         assert!(!src.exists(), "the source was removed after a good copy");
         assert_eq!(std::fs::read_to_string(&dst).expect("read"), "bytes");
+    }
+
+    /// Edited while it was on its way to another disk: the newer version is the original.
+    #[test]
+    fn an_original_edited_during_the_copy_is_kept() {
+        let t = TempTree::new("edited");
+        let src = t.write("src/a.jpg", "old");
+        let dst = t.path("out/a.jpg");
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        let out = move_file_with(
+            &src,
+            &dst,
+            |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+            |from, to| {
+                copy_whole(from, to)?;
+                std::fs::write(from, "newer").map_err(|e| e.to_string())
+            },
+            |a| std::fs::remove_file(a),
+        );
+        assert_eq!(out, Ok(SortMode::Copy));
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "newer");
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "old");
+    }
+
+    /// Only files travel with a photo, never a folder that happens to be called `a.txt`.
+    #[test]
+    fn a_folder_is_not_a_companion() {
+        let t = TempTree::new("folder");
+        let src = t.write("src/a.jpg", "pixels");
+        let label = t.write("src/a.json", "label");
+        let inside = t.write("src/a.txt/other.jpg", "pixels");
+        let out = perform(&src, &t.path("out"), SortMode::Move).unwrap();
+        assert_eq!(out.sidecars.len(), 1);
+        assert!(!label.exists() && inside.exists());
     }
 
     #[test]
@@ -1677,6 +1707,7 @@ mod tests {
             &src,
             &dst,
             |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+            copy_whole,
             |a| std::fs::remove_file(a),
         );
 
@@ -1693,6 +1724,7 @@ mod tests {
             &src,
             &dst,
             |_, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+            copy_whole,
             |_| Err(std::io::ErrorKind::PermissionDenied.into()),
         );
         assert_eq!(out, Ok(SortMode::Copy));

@@ -18,6 +18,7 @@
 //!
 //! Nothing ever scans for or deletes stray temps: that would be a passive write.
 
+use crate::file_stamp::FileStamp;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,9 +46,9 @@ pub struct ExportJob {
     /// The file the preview already encoded with these settings (rung 3): written as is.
     pub encoded: Option<crate::export::PreEncoded>,
     pub dest: PathBuf,
-    /// `dest` is exactly the path the save dialog approved, so replacing a file there was
-    /// confirmed. False when an extension had to be appended: never replace then.
-    pub may_replace: bool,
+    /// The file the save dialog approved replacing, as it was then. `None` when there was none,
+    /// or when an extension had to be appended: never replace then.
+    pub replaces: Option<FileStamp>,
     pub queued_at: Instant,
 }
 
@@ -190,7 +191,7 @@ fn run_stages(job: &ExportJob, t: &mut ExportTimings) -> Result<ExportOutcome, S
             &job.dest,
             &pre.bytes,
             job.source_path.as_deref(),
-            job.may_replace,
+            job.replaces,
         )
         .map_err(|e| e.to_string())?;
         t.write = s.elapsed();
@@ -270,13 +271,8 @@ fn run_stages(job: &ExportJob, t: &mut ExportTimings) -> Result<ExportOutcome, S
     t.encode = s.elapsed();
 
     let s = Instant::now();
-    commit_file(
-        &job.dest,
-        &bytes,
-        job.source_path.as_deref(),
-        job.may_replace,
-    )
-    .map_err(|e| e.to_string())?;
+    commit_file(&job.dest, &bytes, job.source_path.as_deref(), job.replaces)
+        .map_err(|e| e.to_string())?;
     t.write = s.elapsed();
 
     Ok(ExportOutcome {
@@ -351,19 +347,24 @@ pub(crate) fn temp_path(dest: &Path, purpose: &str) -> PathBuf {
 }
 
 /// Write `data` to `dest` safely (see the module docs). `source` is the exported item's own
-/// file — never overwritten.
+/// file — never overwritten. A file at `dest` is replaced only if it is still the one `replaces`
+/// says was approved.
 pub fn commit_file(
     dest: &Path,
     data: &[u8],
     source: Option<&Path>,
-    may_replace: bool,
+    replaces: Option<FileStamp>,
 ) -> Result<(), WriteError> {
     if source.is_some_and(|s| same_file(s, dest)) {
         return Err(WriteError::SameAsSource);
     }
-    if !may_replace && dest.exists() {
-        return Err(WriteError::Exists);
-    }
+    // `Ok(true)` to replace the file that's there, `Ok(false)` when nothing is.
+    let replace = || match FileStamp::of(dest) {
+        now @ Some(_) if now == replaces => Ok(true),
+        None if !dest.exists() => Ok(false),
+        _ => Err(WriteError::Exists),
+    };
+    replace()?;
     let dir = dest
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -371,10 +372,6 @@ pub fn commit_file(
     if !dir.is_dir() {
         return Err(WriteError::NoFolder);
     }
-    // The save dialog confirmed an overwrite iff the target existed when it closed; nothing
-    // else can have created it since (pending destinations are refused before queuing).
-    let replace = dest.exists();
-
     let temp = temp_path(dest, "export");
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -382,8 +379,10 @@ pub fn commit_file(
         .open(&temp);
     let mut file = match file {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            return write_direct(dest, data, replace);
+        // No room for a temp here, but the folder may allow this one new file. A file that's
+        // already there isn't written over in place: a full disk would leave neither version.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !replace()? => {
+            return write_direct(dest, data);
         }
         Err(e) => return Err(WriteError::Io(e)),
     };
@@ -393,11 +392,10 @@ pub fn commit_file(
         let _ = std::fs::remove_file(&temp);
         return Err(WriteError::Io(e));
     }
-    let committed = if replace {
-        std::fs::rename(&temp, dest).map_err(WriteError::Io)
-    } else {
-        commit_no_clobber(&temp, dest)
-    };
+    let committed = replace().and_then(|replace| match replace {
+        true => std::fs::rename(&temp, dest).map_err(WriteError::Io),
+        false => commit_no_clobber(&temp, dest),
+    });
     if committed.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
@@ -434,26 +432,19 @@ pub(crate) fn commit_no_clobber(temp: &Path, dest: &Path) -> Result<(), WriteErr
     })
 }
 
-/// No temp allowed beside the target: write it directly (not atomic), removing a file we
-/// created if the write fails.
-fn write_direct(dest: &Path, data: &[u8], replace: bool) -> Result<(), WriteError> {
+/// No temp allowed beside the target: write the new file directly (not atomic), removing it if
+/// the write fails.
+fn write_direct(dest: &Path, data: &[u8]) -> Result<(), WriteError> {
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true);
-    if replace {
-        opts.create(true).truncate(true);
-    } else {
-        opts.create_new(true);
-    }
-    let mut f = opts.open(dest).map_err(|e| match e.kind() {
+    let opened = opts.write(true).create_new(true).open(dest);
+    let mut f = opened.map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => WriteError::Collision,
         _ => WriteError::Io(e),
     })?;
     let r = f.write_all(data).and_then(|_| f.sync_all());
     drop(f);
     r.map_err(|e| {
-        if !replace {
-            let _ = std::fs::remove_file(dest);
-        }
+        let _ = std::fs::remove_file(dest);
         WriteError::Io(e)
     })
 }
@@ -483,7 +474,7 @@ mod tests {
     fn a_new_file_is_written_and_no_temp_is_left() {
         let d = tmpdir("new");
         let dest = d.join("out.png");
-        commit_file(&dest, b"hello", None, true).unwrap();
+        commit_file(&dest, b"hello", None, None).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
         assert_eq!(entries(&d), vec!["out.png"]);
         let _ = std::fs::remove_dir_all(&d);
@@ -494,7 +485,7 @@ mod tests {
         let d = tmpdir("replace");
         let dest = d.join("out.png");
         std::fs::write(&dest, b"old").unwrap();
-        commit_file(&dest, b"new", None, true).unwrap();
+        commit_file(&dest, b"new", None, FileStamp::of(&dest)).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"new");
         assert_eq!(entries(&d), vec!["out.png"]);
         let _ = std::fs::remove_dir_all(&d);
@@ -507,13 +498,13 @@ mod tests {
         let dest = d.join("scan.tiff.tif");
         std::fs::write(&dest, b"someone else's").unwrap();
         assert!(matches!(
-            commit_file(&dest, b"export", None, false),
+            commit_file(&dest, b"export", None, None),
             Err(WriteError::Exists)
         ));
         assert_eq!(std::fs::read(&dest).unwrap(), b"someone else's");
         assert_eq!(entries(&d), vec!["scan.tiff.tif"], "no temp left");
         let fresh = d.join("new.tif");
-        commit_file(&fresh, b"export", None, false).unwrap();
+        commit_file(&fresh, b"export", None, None).unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"export");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -524,7 +515,7 @@ mod tests {
         let src = d.join("photo.png");
         std::fs::write(&src, b"original").unwrap();
         assert!(matches!(
-            commit_file(&src, b"x", Some(&src), true),
+            commit_file(&src, b"x", Some(&src), FileStamp::of(&src)),
             Err(WriteError::SameAsSource)
         ));
         #[cfg(unix)]
@@ -532,7 +523,7 @@ mod tests {
             let alias = d.join("alias.png");
             std::fs::hard_link(&src, &alias).unwrap();
             assert!(matches!(
-                commit_file(&alias, b"x", Some(&src), true),
+                commit_file(&alias, b"x", Some(&src), FileStamp::of(&src)),
                 Err(WriteError::SameAsSource)
             ));
         }
@@ -555,11 +546,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Where a temp can't be made, a file that's already there isn't written over in place: a
+    /// full disk would leave neither version.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_never_rewritten_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmpdir("locked-folder");
+        let dest = d.join("out.png");
+        std::fs::write(&dest, b"old").unwrap();
+        let lock = |mode| {
+            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o555);
+        let locked = std::fs::write(d.join("probe"), b"").is_err();
+        if locked {
+            let r = commit_file(&dest, b"new", None, FileStamp::of(&dest));
+            assert!(matches!(r, Err(WriteError::Io(_))));
+        } else {
+            eprintln!("running as root: skipped");
+        }
+        lock(0o755);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_missing_folder_is_reported() {
         let d = tmpdir("nofolder");
         assert!(matches!(
-            commit_file(&d.join("nope/out.png"), b"x", None, true),
+            commit_file(&d.join("nope/out.png"), b"x", None, None),
             Err(WriteError::NoFolder)
         ));
         let _ = std::fs::remove_dir_all(&d);

@@ -12,6 +12,7 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::file_stamp::FileStamp;
 use crate::live_pair::live_photo_movie;
 
 /// Trash `path`, or remove it for good (`None`: nothing to restore).
@@ -72,7 +73,11 @@ impl AppCore {
                 crate::engine::file_name_of(&movie.to_string_lossy())
             );
         }
-        self.pending_confirm_delete = Some(crate::app_core::PendingDelete { path, movie });
+        self.pending_confirm_delete = Some(crate::app_core::PendingDelete {
+            stamp: FileStamp::of(&path),
+            path,
+            movie,
+        });
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name });
     }
@@ -85,6 +90,10 @@ impl AppCore {
             return;
         };
         let path = named.path;
+        if FileStamp::changed(&path, named.stamp) {
+            self.show_toast("That file has changed. Nothing was deleted.");
+            return;
+        }
         match self.index_of_path(&path) {
             Some(item) => {
                 let movie = named
@@ -163,6 +172,7 @@ impl AppCore {
                         permanent,
                         tries_left: DELETE_RETRY_MAX,
                         movie_of: None,
+                        stamp: FileStamp::of(path),
                     });
                     return;
                 }
@@ -257,6 +267,7 @@ impl AppCore {
             Err(_) => {
                 self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
                     at: self.now + DELETE_RETRY_INTERVAL,
+                    stamp: FileStamp::of(&movie),
                     path: movie,
                     permanent,
                     tries_left,
@@ -264,6 +275,12 @@ impl AppCore {
                 });
             }
         }
+    }
+
+    /// `still` is back, so its movie stays: it may still be waiting for a player to let go of it.
+    pub(super) fn call_off_movie_of(&mut self, still: &Path) {
+        self.pending_delete_retry
+            .take_if(|r| r.movie_of.as_deref() == Some(still));
     }
 
     /// Drive a scheduled delete retry (a video whose reader was still retiring).
@@ -277,6 +294,14 @@ impl AppCore {
             return;
         }
         let mut retry = self.pending_delete_retry.take().expect("checked above");
+        if FileStamp::changed(&retry.path, retry.stamp) {
+            eprintln!(
+                "delete given up, another file is there: {}",
+                retry.path.display()
+            );
+            self.show_toast("Delete failed");
+            return;
+        }
         if let Some(still) = retry.movie_of {
             return self.delete_movie_of(&still, retry.path, retry.permanent, retry.tries_left - 1);
         }
@@ -438,6 +463,7 @@ mod tests {
             permanent: true,
             tries_left: 1,
             movie_of: None,
+            stamp: FileStamp::of(&film),
         });
         deck.core.source = Arc::new(FsSource::new(vec![film.clone(), deck.paths[0].clone()]));
         deck.core.poll_delete_retry();
@@ -469,6 +495,44 @@ mod tests {
             deck.answer_yes();
             assert!(!still.exists() && edits.exists());
             assert_eq!(movie.exists(), !goes);
+        }
+    }
+
+    /// Another program put a different photo there while the question was open.
+    #[test]
+    fn a_photo_replaced_during_the_question_stays() {
+        let mut deck = FolderDeck::new("replaced", &["a.jpg", "b.jpg"]);
+        let a = deck.paths[0].clone();
+        deck.core.native_toast = true;
+        deck.core.request_delete_confirm();
+        std::fs::write(&a, b"another photo").unwrap();
+        deck.answer_yes();
+        assert_eq!(std::fs::read(&a).unwrap(), b"another photo");
+        assert_eq!(deck.core.pending_delete, None);
+        let toast = deck.core.toast_native.as_ref().expect("a message");
+        assert!(toast.message.contains("Nothing was deleted"));
+        // Asked again, about the new one, it goes.
+        deck.core.request_delete_confirm();
+        deck.answer_yes();
+        assert!(!a.exists());
+    }
+
+    /// Undo brings the photo back, so its movie, still waiting to follow it, stays too.
+    #[test]
+    fn undoing_a_live_photo_delete_calls_off_its_movie() {
+        let mut deck = FolderDeck::new("calloff", &["IMG_1.JPG", "IMG_1.MOV", "c.mp4"]);
+        let [still, movie, other] = [0, 1, 2].map(|i| deck.paths[i].clone());
+        for (of, called_off) in [(&still, true), (&other, false)] {
+            deck.core.pending_delete_retry = Some(crate::app_core::DeleteRetry {
+                at: deck.core.now,
+                path: movie.clone(),
+                permanent: true,
+                tries_left: 1,
+                movie_of: Some(of.clone()),
+                stamp: None,
+            });
+            deck.core.call_off_movie_of(&still);
+            assert_eq!(deck.core.pending_delete_retry.is_none(), called_off);
         }
     }
 

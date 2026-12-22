@@ -406,6 +406,7 @@ impl AppCore {
             video_seek_last: None,
             pending_delete_retry: None,
             quick_sort_queue: None,
+            quit_waits: false,
             export: Default::default(),
             video_pill_text: None,
             video_osd: None,
@@ -6026,6 +6027,7 @@ mod tests {
         core.pending_confirm_delete = Some(crate::app_core::PendingDelete {
             path: "/tmp/a.jpg".into(),
             movie: None,
+            stamp: None,
         });
         core.password_archive = Some(std::path::PathBuf::from("/tmp/a.zip"));
         core.handle(CoreEvent::DialogResolved(
@@ -6072,6 +6074,7 @@ mod tests {
         core.pending_confirm_delete = Some(crate::app_core::PendingDelete {
             path: "/tmp/a.jpg".into(),
             movie: None,
+            stamp: None,
         });
         core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::ConfirmAnswered(false),

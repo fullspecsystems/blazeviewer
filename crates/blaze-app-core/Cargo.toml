@@ -146,6 +146,8 @@ windows = { version = "0.62", features = [
 # Real deletion dates in the Trash. Without them every entry looks equally old, and Undo can't
 # tell a file from an older one with the same path. (`chrono` is already in the Linux build.)
 trash = { version = "5", default-features = false, features = ["chrono"] }
+# A rename that refuses to replace a file (`rename.rs`). Already in the build.
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

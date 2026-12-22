@@ -13,6 +13,7 @@ use std::sync::mpsc::TryRecvError;
 use super::*;
 use crate::export::{self, ExportRequest, InFlight, Suggesting};
 use crate::export_worker::{ExportDone, ExportJob, ExportWorker};
+use crate::file_stamp::FileStamp;
 
 /// How often the loop wakes while export work is outstanding.
 pub(crate) const EXPORT_POLL: Duration = Duration::from_millis(50);
@@ -137,10 +138,9 @@ impl AppCore {
             return; // cancelled
         };
         let dest = export::ensure_extension(path.clone(), request.settings.extension());
-        // The dialog approved replacing what was at `path` as it closed. An appended extension
-        // makes a new path, and a file that arrives before the export is written wasn't asked
-        // about. (One `stat` in the folder the dialog was just showing.)
-        let may_replace = dest == path && dest.exists();
+        // The dialog approved replacing the file that was at `path` as it closed, and no other. An
+        // appended extension makes a new path. (One `stat` in the folder it was just showing.)
+        let replaces = (dest == path).then(|| FileStamp::of(&dest)).flatten();
         if self.export.pending_destinations().contains(&dest) {
             self.show_toast("Another export is already writing that file");
             return;
@@ -163,7 +163,7 @@ impl AppCore {
             settings: request.settings,
             encoded: request.encoded,
             dest: dest.clone(),
-            may_replace,
+            replaces,
             queued_at: std::time::Instant::now(),
         };
         let worker = self.export.worker.get_or_insert_with(ExportWorker::new);
@@ -224,6 +224,7 @@ impl AppCore {
         for d in done {
             self.finish_export(d);
         }
+        self.poll_quit();
     }
 
     fn finish_export(&mut self, done: ExportDone) {
@@ -267,6 +268,7 @@ impl AppCore {
             }
             Err(why) => {
                 eprintln!("export failed: {why}");
+                self.stay_open(); // so the message can be read
                 self.show_toast(&format!("Export failed: {why}"));
             }
         }
@@ -756,6 +758,59 @@ mod tests {
         assert!(core.export.notice.is_none());
     }
 
+    /// Quitting waits for exports, as it does for Quick Sort, and a second quit stops waiting.
+    #[test]
+    fn quitting_waits_for_an_export_being_written() {
+        let flying = || {
+            let mut core = test_core();
+            core.native_toast = true;
+            core.export.in_flight.insert(
+                1,
+                InFlight {
+                    dest: "/out/a.png".into(),
+                    file_name: "a.png".into(),
+                    source_folder: None,
+                },
+            );
+            core
+        };
+        let quits = |core: &AppCore| {
+            core.effects.iter().any(|e| {
+                matches!(
+                    e,
+                    contract::CoreEffect::ShellFlowAction(crate::Action::Quit)
+                )
+            })
+        };
+        let done = |result| ExportDone {
+            id: 1,
+            dest: "/out/a.png".into(),
+            result,
+            timings: Default::default(),
+        };
+        let mut core = flying();
+        assert!(!core.may_quit());
+        let toast = core.toast_native.as_ref().unwrap().message.clone();
+        assert_eq!(
+            toast,
+            "Finishing 1 file, then quitting. Quit again to stop."
+        );
+        core.poll_export();
+        assert!(!quits(&core));
+        core.export.in_flight.clear();
+        core.poll_export();
+        assert!(quits(&core));
+        // Asked twice, it goes.
+        let mut core = flying();
+        assert!(!core.may_quit() && core.may_quit());
+        // One that failed keeps it open, so the message can be read.
+        let mut core = flying();
+        assert!(!core.may_quit());
+        core.finish_export(done(Err("disk full".into())));
+        core.poll_export();
+        assert!(!quits(&core));
+    }
+
     /// The dialog asks before replacing a file that's there. One that arrives after it closes,
     /// while the export is still being made, was never asked about.
     #[test]
@@ -783,12 +838,11 @@ mod tests {
             }
             core.save_panel_resolved(id, Some(dest.clone()));
             let job = jobs.try_recv().expect("queued");
+            assert_eq!(job.replaces.is_some(), there_when_asked);
+            // Neither a new file nor one put in place of the old one was asked about.
             std::fs::write(&dest, b"new arrival").unwrap();
-            assert_eq!(job.may_replace, there_when_asked);
-            let written = commit_file(&job.dest, b"export", None, job.may_replace);
-            assert_eq!(written.is_ok(), there_when_asked);
-            let kept = std::fs::read(&dest).unwrap() == b"new arrival";
-            assert_eq!(kept, !there_when_asked);
+            assert!(commit_file(&job.dest, b"export", None, job.replaces).is_err());
+            assert_eq!(std::fs::read(&dest).unwrap(), b"new arrival");
         }
         let _ = std::fs::remove_dir_all(&lib);
     }

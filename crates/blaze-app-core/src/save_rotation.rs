@@ -18,6 +18,7 @@ use std::path::Path;
 use blaze_render::Rotation;
 
 use crate::export_worker::temp_path;
+use crate::file_stamp::FileStamp;
 use crate::jpeg_orientation::with_orientation;
 use crate::quick_sort::flush_unsupported;
 
@@ -75,27 +76,35 @@ pub fn is_orientation_writable(path: &Path) -> bool {
 /// Returns the orientation from before, for Edit ▸ Undo. Caller must gate on
 /// [`is_orientation_writable`] (JPEG only).
 pub fn write_orientation(path: &Path, rot: Rotation) -> std::io::Result<u8> {
+    let stamp = FileStamp::of(path);
     let jpeg = std::fs::read(path)?;
     // The viewer's own reading, so the turns are added to the picture the user saw.
     let before = u8::try_from(blaze_decode::exif_orientation(&jpeg))
         .ok()
         .filter(|o| (1..=8).contains(o))
         .unwrap_or(1);
-    replace(path, &jpeg, compose_orientation(before, rot))?;
+    replace(path, &jpeg, stamp, compose_orientation(before, rot))?;
     Ok(before)
 }
 
 /// Write an absolute EXIF **Orientation** value to `path` — the Edit ▸ Undo half of
 /// [`write_orientation`].
 pub fn set_orientation(path: &Path, orientation: u8) -> std::io::Result<()> {
-    replace(path, &std::fs::read(path)?, orientation)
+    let stamp = FileStamp::of(path);
+    replace(path, &std::fs::read(path)?, stamp, orientation)
 }
 
 /// Put `jpeg`, with its orientation changed, in place of `path`. A copy is changed, flushed and
 /// then renamed over the original (atomic on the same volume), so a crash can't leave part of a
 /// photo. Starting from a copy keeps the file's permissions and tags. Metadata that can't be
-/// followed is `InvalidData`, and the photo is left alone.
-fn replace(path: &Path, jpeg: &[u8], orientation: u8) -> std::io::Result<()> {
+/// followed is `InvalidData`, and the photo is left alone. So is one that another program has
+/// saved since `jpeg` was read, stamped `read`.
+fn replace(
+    path: &Path,
+    jpeg: &[u8],
+    read: Option<FileStamp>,
+    orientation: u8,
+) -> std::io::Result<()> {
     let changed = with_orientation(jpeg, orientation)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
     let temp = temp_path(path, "rotate");
@@ -111,7 +120,12 @@ fn replace(path: &Path, jpeg: &[u8], orientation: u8) -> std::io::Result<()> {
                 _ => Ok(()),
             }
         })
-        .and_then(|()| std::fs::rename(&temp, path));
+        .and_then(|()| match FileStamp::changed(path, read) {
+            true => Err(std::io::Error::other(
+                "the photo was saved by another program",
+            )),
+            false => std::fs::rename(&temp, path),
+        });
     if written.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
@@ -199,6 +213,22 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// An editor saved the photo after we read it: its version stays.
+    #[test]
+    fn a_photo_saved_by_another_program_meanwhile_is_left_alone() {
+        const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/orient6.jpg");
+        let dir = std::env::temp_dir().join(format!("blaze_meanwhile_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("a.jpg");
+        std::fs::write(&photo, FIXTURE).unwrap();
+        let read = FileStamp::of(&photo);
+        std::fs::write(&photo, b"edited").unwrap();
+        assert!(replace(&photo, FIXTURE, read, 6).is_err());
+        assert_eq!(std::fs::read(&photo).unwrap(), b"edited");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -148,17 +148,44 @@ pub(crate) fn write_atomic(path: &std::path::Path, body: &str) -> bool {
     std::fs::rename(&tmp, path).is_ok()
 }
 
-/// Keep a file the app can't read as `<name>.bad`, so a new one can take its place. `false` if
-/// that didn't work, and then the file must not be written over.
+/// Keep a copy of a file the app can't read as `<name>.bad`, so a new one can take its place.
+/// `false` if that didn't work, and then the file must not be written over.
 pub(crate) fn set_aside(path: &std::path::Path) -> bool {
     let mut bad = path.as_os_str().to_owned();
     bad.push(".bad");
-    !cfg!(test) && std::fs::rename(path, bad).is_ok()
+    let Ok(text) = std::fs::read(path) else {
+        return false;
+    };
+    let text = without_history(&String::from_utf8_lossy(&text));
+    std::fs::write(bad, text).is_ok()
+}
+
+/// The text without the folder last opened. The app forgets that folder when the picker is
+/// pinned, and a copy nothing cleans up mustn't remember it (ADR-022).
+fn without_history(text: &str) -> String {
+    let lines = text.split_inclusive('\n');
+    lines
+        .filter(|l| !l.trim_start().starts_with("last_folder"))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_file_is_kept_without_the_last_folder() {
+        let dir = std::env::temp_dir().join(format!("blaze_aside_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.toml");
+        let text = "start = = 1\n  last_folder = \"/private\"\npicker_dir = \"/Pinned\"\nlast_folder = \"/priv";
+        std::fs::write(&file, text).unwrap();
+        assert!(set_aside(&file));
+        let kept = std::fs::read_to_string(dir.join("settings.toml.bad")).unwrap();
+        assert_eq!(kept, "start = = 1\npicker_dir = \"/Pinned\"\n");
+        assert!(!set_aside(&dir.join("missing.toml")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     const HAND_EDITED: &str = r#"# My Blaze settings, tuned by hand
 start_speed = 12.0 # faster than the default

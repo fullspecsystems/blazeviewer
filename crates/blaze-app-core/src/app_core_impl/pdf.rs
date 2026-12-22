@@ -603,6 +603,7 @@ mod tests {
             .unwrap();
         c.playlist.jump_to(item);
         c.displayed_item = Some(item);
+        c.target_item = Some(item);
         c.failed.remove(&item);
         match decode_item(c.source.as_ref(), item, None, false) {
             Ok(img) => {

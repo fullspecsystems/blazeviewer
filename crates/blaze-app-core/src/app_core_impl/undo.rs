@@ -7,6 +7,7 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::file_stamp::FileStamp;
 use crate::quick_sort::SortWork;
 
 impl AppCore {
@@ -19,9 +20,30 @@ impl AppCore {
             return;
         };
         match action {
-            UndoAction::SaveRotation { path, prev } => {
+            UndoAction::SaveRotation {
+                path,
+                prev,
+                was,
+                saved,
+            } => {
+                if FileStamp::changed(&path, saved) {
+                    self.show_toast("That photo has changed since, so it was left alone");
+                    return;
+                }
                 match crate::save_rotation::set_orientation(&path, prev) {
                     Ok(()) => {
+                        // An earlier save of the same photo finds the file it left, back again.
+                        let now = FileStamp::of(&path);
+                        for earlier in self.undo_stack.iter_mut() {
+                            match earlier {
+                                UndoAction::SaveRotation { path: p, saved, .. }
+                                    if *p == path && *saved == was =>
+                                {
+                                    *saved = now;
+                                }
+                                _ => {}
+                            }
+                        }
                         // Re-resolve the photo's *current* index by path — an intervening delete
                         // may have reshaped the deck since the save — to drop its stale cached
                         // decode so it re-reads the reverted orientation.
@@ -61,8 +83,12 @@ impl AppCore {
                         // retry. But a *vanished* file (e.g. permanently deleted after the
                         // rotation) is unrecoverable — drop it rather than jam the stack.
                         if path.exists() {
-                            self.undo_stack
-                                .push(UndoAction::SaveRotation { path, prev });
+                            self.undo_stack.push(UndoAction::SaveRotation {
+                                path,
+                                prev,
+                                was,
+                                saved,
+                            });
                         }
                     }
                 }
@@ -78,6 +104,7 @@ impl AppCore {
                 movie,
             } => match crate::delete::restore(handle) {
                 Ok(()) => {
+                    self.call_off_movie_of(&path);
                     if let Some(Err(e)) = movie.map(crate::delete::restore) {
                         eprintln!("undo delete: a Live Photo's movie stayed in the bin: {e}");
                     }
@@ -145,5 +172,50 @@ impl AppCore {
     /// need at apply time, since a rebuild between record and undo reassigns indices.
     pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
         (0..self.source.len()).find(|&i| self.source.path(i) == Some(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::test_support::test_core;
+
+    const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/orient6.jpg");
+
+    /// Two saves of one photo undo in turn, and a photo put there by another program is never
+    /// given the old one's orientation.
+    #[test]
+    fn undoing_a_saved_rotation_only_touches_the_photo_it_saved() {
+        let dir = std::env::temp_dir().join(format!("blaze_undo_rot_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("a.jpg");
+        let facing = || blaze_decode::exif_orientation(&std::fs::read(&photo).unwrap());
+        let mut core = test_core();
+        core.native_toast = true;
+        core.source = Arc::new(FsSource::new(vec![photo.clone()]));
+        core.displayed_item = Some(0);
+        let turn = |core: &mut AppCore| {
+            core.rotations.insert(0, Rotation::R90);
+            core.save_rotation();
+            facing()
+        };
+
+        std::fs::write(&photo, FIXTURE).unwrap();
+        let first = facing();
+        let second = turn(&mut core);
+        let third = turn(&mut core);
+        assert!(first != second && second != third);
+        core.undo();
+        assert_eq!(facing(), second);
+        core.undo();
+        assert_eq!(facing(), first);
+
+        turn(&mut core);
+        let other = [FIXTURE, b"another photo"].concat();
+        std::fs::write(&photo, &other).unwrap();
+        core.undo();
+        assert_eq!(std::fs::read(&photo).unwrap(), other);
+        assert!(core.undo_stack.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

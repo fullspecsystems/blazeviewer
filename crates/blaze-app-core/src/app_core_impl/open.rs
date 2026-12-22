@@ -24,6 +24,8 @@ impl AppCore {
         cursor: blaze_core::open::Cursor,
     ) {
         use blaze_core::open::Source;
+        // Someone who opens something isn't leaving after all.
+        self.stay_open();
         // Perf (PB_PERF): start the open→first-photo clock now, *before* the archive/scan
         // worker — that wait (central-directory read, a networked ZIP, a big scan) is part of
         // what the user feels, so metric 1 has to include it.

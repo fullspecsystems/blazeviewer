@@ -118,6 +118,8 @@ pub struct PendingDelete {
     pub path: PathBuf,
     /// The Live Photo's movie, when the question named one.
     pub movie: Option<PathBuf>,
+    /// The photo as it was when the question was asked.
+    pub stamp: Option<crate::file_stamp::FileStamp>,
 }
 
 /// The platform-neutral orchestration state the shell drives. Grows as step 5 relocates
@@ -135,6 +137,8 @@ pub struct DeleteRetry {
     pub tries_left: u32,
     /// Set when `path` is the movie of this Live Photo, whose still is already deleted.
     pub movie_of: Option<std::path::PathBuf>,
+    /// The file as it was at the first try. Another one that turns up there stays.
+    pub stamp: Option<crate::file_stamp::FileStamp>,
 }
 
 /// What the shells draw over the letterbox when an **archive door** is presented
@@ -1055,6 +1059,8 @@ pub struct AppCore {
     /// RAM-only and dropped on exit like every other runtime cache (privacy #2): there is no
     /// on-disk queue, so an unfinished sort simply never happened.
     pub quick_sort_queue: Option<crate::quick_sort::SortQueue>,
+    /// Asked to quit while files were still being sorted or exported: quit when they're done.
+    pub quit_waits: bool,
     /// Image export (task #89): frozen requests, the write worker, in-flight exports and the
     /// pinned-session export folder. One field, so the winit struct literal changes once.
     pub export: crate::export::ExportState,

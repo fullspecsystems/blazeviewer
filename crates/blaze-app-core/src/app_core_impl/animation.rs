@@ -59,7 +59,13 @@ impl AppCore {
     /// instant playback when it's ready; otherwise (upgrading an in-flight eager prep,
     /// or kicking a fresh decode) it starts playing the moment frames land. On a 3D model it
     /// starts or stops the turntable. On a still, `P` does nothing.
+    ///
+    /// Nothing while the next item is still loading: what's on screen is the one being left, and
+    /// playing it would put its video over the photo that lands, which Delete then acts on.
     pub fn toggle_play_pause(&mut self) {
+        if self.target_item.is_some() && self.target_item != self.displayed_item {
+            return;
+        }
         self.disc_fallback = None;
         let muted = self.effective_mute();
         if let Some(pb) = self.playback.as_mut() {

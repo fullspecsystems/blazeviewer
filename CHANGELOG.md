@@ -41,8 +41,12 @@ with any pre-release suffix carried only by the tag.
 - Previous Random goes back to the photo you were on. After a single jump, it could show an
   unrelated one.
 - A permanent delete now always applies to the file named in the question, even if the
-  folder changes while the question is open. If that file is no longer open, nothing is
-  deleted.
+  folder changes while the question is open. If that file is no longer open, or another one
+  has taken its place, nothing is deleted.
+- Files that another program changes while Blaze Viewer is moving, exporting, rotating or undoing
+  keep the newer version.
+- Playing while the next photo is still loading waits for it. The video before it could start
+  again on top.
 - Deleting a Live Photo also deletes its movie, and Undo brings both back. A video that
   only has the same name is left alone.
 - Undoing a delete while a folder is still loading keeps the photo on screen and the
@@ -69,9 +73,11 @@ with any pre-release suffix carried only by the tag.
   locked card, Blaze Viewer says so and keeps the photo in the list.
 - Quick Sort never replaces a file that's already there, and where names can differ only in
   capitals, each photo keeps its own label files.
-- Opening a photo while Blaze Viewer finishes Quick Sort files before quitting keeps it open.
+- Opening a photo while Blaze Viewer finishes its last files before quitting keeps it open.
 - On Windows, a photo you open just as Blaze Viewer is closing opens. It could be lost.
 - An export never replaces a file that arrives after you choose its name.
+- On Windows and Linux, Esc does what you set it to in Settings → Shortcuts.
+- A damaged shortcuts file is kept as keymap.toml.bad. Changing a shortcut could erase it.
 - Changing a shortcut keeps an action's other keys. They were lost if Settings didn't show them.
 - Undoing a Quick Sort copy moves the copy to the Trash or Recycle Bin. If you've edited the
   copy since, it's kept.
@@ -80,7 +86,7 @@ with any pre-release suffix carried only by the tag.
 - On Mac, editing keys pressed in a text box, such as Command-Delete, edit the text. They
   could act on the photo behind it. Cut, Paste, Select All and Redo are in the Edit menu.
 - On Mac, MP4 videos that stayed at 0:00 now play, such as HEVC files labeled "hev1".
-- On Mac, quitting from the Dock or by closing the window waits for exports to finish.
+- Quitting waits for exports to finish, however long they take. Quit again to stop right away.
 - Deleting or sorting one photo no longer drops rotations you haven't saved on other photos,
   or your place in videos.
 - On cards and shared drives used with a Mac, the hidden files that start with "._" no

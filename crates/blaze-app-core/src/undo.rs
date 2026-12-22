@@ -22,7 +22,13 @@ pub enum UndoAction {
     /// held *before* the save. The photo's current playlist index (to refresh its cached decode
     /// after the restore) is re-resolved from `path` at apply time, so this stays valid across an
     /// intervening delete that reshaped the deck.
-    SaveRotation { path: PathBuf, prev: u8 },
+    SaveRotation {
+        path: PathBuf,
+        prev: u8,
+        /// The file just before the save, and as the save left it.
+        was: Option<crate::file_stamp::FileStamp>,
+        saved: Option<crate::file_stamp::FileStamp>,
+    },
     /// Undo a delete-to-Recycle-Bin: restore the file from the bin via `handle` and re-insert it
     /// into the playlist at `index` (its position when deleted, clamped to the current length).
     /// `name` is the file name, for the "Restored {name}" confirmation. Only recorded when the
@@ -109,6 +115,8 @@ mod tests {
         let a = UndoAction::SaveRotation {
             path: PathBuf::from("photos/a.jpg"),
             prev: 1,
+            was: None,
+            saved: None,
         };
         assert_eq!(a.menu_label(), "Undo Rotate a.jpg");
     }

@@ -519,13 +519,22 @@ impl Keymap {
     ///
     /// Merges into the file on disk (task #231): comments, other tables and bindings for
     /// actions this version doesn't have (a newer version's) survive, and a save that
-    /// changes nothing writes nothing.
+    /// changes nothing writes nothing. A damaged file, whose keys could not be loaded, is kept
+    /// as `keymap.toml.bad`, and one that can't be read is left alone.
     pub fn save(&self) -> bool {
         let Some(dir) = crate::config_dir() else {
             return false;
         };
         let path = dir.join("keymap.toml");
-        let existing = std::fs::read_to_string(&path).ok();
+        let Ok(existing) = crate::settings::text_at(&path) else {
+            return false;
+        };
+        let damaged = |old: &str| old.parse::<toml::Table>().is_err();
+        if existing.as_deref().is_some_and(damaged)
+            && (cfg!(test) || !crate::config::set_aside(&path))
+        {
+            return false;
+        }
         match self.file_body(existing.as_deref()) {
             Some(body) => crate::config::write_atomic(&path, &body),
             None => true,
@@ -880,7 +889,7 @@ fn quick_sort_bindings() -> Vec<(Action, Vec<KeyChord>)> {
 /// `None` (use defaults) on any failure — read-only, privacy-safe.
 fn read_config() -> Option<String> {
     let path = crate::config_dir()?.join("keymap.toml");
-    std::fs::read_to_string(path).ok()
+    crate::settings::text_at(&path).ok()?
 }
 
 /// The macOS menu bar's ⌘-accelerator for an action, as a [`KeyChord`], or `None` for a

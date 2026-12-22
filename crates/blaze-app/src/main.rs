@@ -1263,6 +1263,7 @@ impl App {
             video_seek_last: None,
             pending_delete_retry: None,
             quick_sort_queue: None,
+            quit_waits: false,
             export: Default::default(),
             video_pill_text: None,
             movie_volume: 100,
@@ -4889,7 +4890,13 @@ impl ApplicationHandler for App {
                         let quit = esc_quits(self.core.esc_guard_until, Instant::now());
                         self.core.esc_guard_until = None;
                         if quit {
-                            self.core.escape_pressed();
+                            // Through the keymap like any key, so a person who gave Esc to
+                            // something else gets that.
+                            self.core.handle(contract::CoreEvent::KeyDown {
+                                key: blaze_app_core::BlazeKey::Escape,
+                                mods: self.core.mods,
+                                repeat,
+                            });
                             self.drain_effects(event_loop);
                         }
                     } else if self.dialog.is_some() {

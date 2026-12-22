@@ -277,7 +277,7 @@ pub fn extension_aliases(ext: &str) -> &'static [&'static str] {
 /// Make sure the chosen path carries the format's extension or one of its
 /// [aliases](extension_aliases) (Linux's dialog doesn't enforce the filter). When it has to
 /// be appended, the result is a path the dialog never approved: the caller must not let the
-/// export replace a file there (`ExportJob::may_replace`).
+/// export replace a file there (`ExportJob::replaces`).
 pub fn ensure_extension(path: PathBuf, ext: &str) -> PathBuf {
     let ok = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         e.eq_ignore_ascii_case(ext)

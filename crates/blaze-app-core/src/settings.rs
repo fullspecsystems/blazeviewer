@@ -590,7 +590,9 @@ impl Settings {
             return false;
         };
         let damaged = |old: &str| settings_text::read(old).is_none();
-        if existing.as_deref().is_some_and(damaged) && !crate::config::set_aside(&path) {
+        if existing.as_deref().is_some_and(damaged)
+            && (cfg!(test) || !crate::config::set_aside(&path))
+        {
             return false;
         }
         match self.file_body(existing.as_deref()) {
@@ -672,7 +674,7 @@ fn remove_at(table: &mut toml::Table, path: &str) {
 
 /// The file's text, `None` if there is no file. Stray bytes that aren't UTF-8 are replaced, so
 /// they cost at most the line they are on.
-fn text_at(path: &Path) -> std::io::Result<Option<String>> {
+pub(crate) fn text_at(path: &Path) -> std::io::Result<Option<String>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

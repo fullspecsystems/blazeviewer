@@ -130,52 +130,7 @@ impl AppCore {
                 }
             }
         }
-        let Some(queue) = self.quick_sort_queue.as_mut().filter(|q| q.quitting) else {
-            return;
-        };
-        if !queue.busy() {
-            queue.quitting = false;
-            self.effects
-                .push(contract::CoreEffect::ShellFlowAction(Action::Quit));
-        } else if self.toast.is_none() && self.toast_native.is_none() {
-            self.show_sorts_left();
-        }
-    }
-
-    /// Whether the app may close now. While sorted files are still waiting it may not: this says
-    /// so on screen, and [`poll_quick_sort`](Self::poll_quick_sort) asks the host to quit once
-    /// they are done. Asking again gives up on the files still waiting, which stay where they are.
-    pub fn may_quit(&mut self) -> bool {
-        let Some(queue) = self.quick_sort_queue.as_mut().filter(|q| q.busy()) else {
-            return true;
-        };
-        if std::mem::replace(&mut queue.quitting, true) {
-            return true;
-        }
-        self.show_sorts_left();
-        false
-    }
-
-    /// Someone opened something while the last files were being sorted: finish them, and stay.
-    pub fn stay_open(&mut self) {
-        if let Some(queue) = self.quick_sort_queue.as_mut() {
-            queue.quitting = false;
-        }
-    }
-
-    /// For a host that is closing and no longer ticks: apply what has finished, and say whether
-    /// everything has.
-    pub fn sorting_done(&mut self) -> bool {
-        self.poll_quick_sort();
-        !self.quick_sort_queue.as_ref().is_some_and(SortQueue::busy)
-    }
-
-    fn show_sorts_left(&mut self) {
-        let left = self.quick_sort_queue.as_ref().map_or(0, SortQueue::pending);
-        let files = if left == 1 { "file" } else { "files" };
-        self.show_toast(&format!(
-            "Finishing {left} {files}, then quitting. Quit again to stop."
-        ));
+        self.poll_quit();
     }
 
     fn restore_sorted_photo(&mut self, index: usize, path: &Path) {
@@ -233,6 +188,7 @@ impl AppCore {
             }
             Err(e) => {
                 eprintln!("quick sort failed: {}: {e}", job.src.display());
+                self.stay_open(); // so the message can be read
                 self.show_toast(&format!("Couldn't sort into {}", job.slot_label));
                 // A Move already retired the item from the deck on the keypress. The file is
                 // still on disk, so put it back where it was rather than leaving the user with
@@ -446,7 +402,12 @@ mod tests {
         let t = TempTree::new("quit_stay");
         let (mut core, photos) = sort_ten(&t);
         core.handle(contract::CoreEvent::MenuAction(Action::Quit));
-        core.stay_open();
+        // The way a drop, the picker and a second launch all come in.
+        let photo = t.write("other/new.jpg", "pixels");
+        core.open_plan(
+            blaze_core::open::Source::Explicit(vec![photo]),
+            blaze_core::open::Cursor::First,
+        );
         drain_worker(&mut core);
         assert!(!asked_to_quit(&core));
         assert!(photos.iter().all(|p| !p.exists()), "the files still land");

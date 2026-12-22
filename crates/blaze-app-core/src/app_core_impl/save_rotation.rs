@@ -71,6 +71,7 @@ impl AppCore {
             self.show_toast("Save rotation: JPEG only");
             return;
         }
+        let was = crate::file_stamp::FileStamp::of(&path);
         match crate::save_rotation::write_orientation(&path, rot) {
             // `prev` is the file's orientation before the write, so Edit ▸ Undo can restore it.
             Ok(prev) => {
@@ -93,6 +94,8 @@ impl AppCore {
                 self.undo_stack.push(UndoAction::SaveRotation {
                     path: path.clone(),
                     prev,
+                    was,
+                    saved: crate::file_stamp::FileStamp::of(&path),
                 });
                 self.show_toast_icon("Saved rotation", ToastIcon::Save);
             }

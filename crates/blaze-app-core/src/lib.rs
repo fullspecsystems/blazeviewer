@@ -96,6 +96,7 @@ pub mod perf;
 // computer; this undoes the `â™ª`-for-`♪` transform when — and only when — it can prove
 // the text really was double-encoded. Pure.
 pub mod blaze_key;
+pub mod file_stamp;
 pub mod mojibake;
 pub mod nav_tip;
 pub mod overlay;
@@ -104,6 +105,7 @@ pub mod pdf_text;
 pub mod poster_select;
 pub mod prompt;
 pub mod quick_sort;
+mod rename;
 pub mod retry;
 pub mod save_rotation;
 pub mod scan;

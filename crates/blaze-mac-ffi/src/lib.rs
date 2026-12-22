@@ -1097,7 +1097,7 @@ impl AppCoreHandle {
     }
 
     /// The system wants the app to close: the Dock, a closed window or a logout, none of which
-    /// go through the core. `false` while Quick Sort still has files to finish. The host then
+    /// go through the core. `false` while files are still being sorted or exported. The host then
     /// waits for [`sorting_done`](Self::sorting_done) and asks again.
     fn prepare_to_quit(&mut self) -> bool {
         self.core.now = Instant::now();
@@ -1117,7 +1117,7 @@ impl AppCoreHandle {
 
     fn sorting_done(&mut self) -> bool {
         self.core.now = Instant::now();
-        self.core.sorting_done()
+        self.core.file_work_done()
     }
 
     /// Open the paths stashed by [`apply_launch_args`](Self::apply_launch_args) — called by

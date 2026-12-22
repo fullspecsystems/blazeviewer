@@ -432,7 +432,8 @@ mod tests {
             dir.join("album.zip"),
         ]));
         core.rebuild_playlist(src, dir.to_path_buf(), Some(dir.to_path_buf()), false, 0);
-        core.displayed_item = Some(1); // the door
+        core.displayed_item = Some(1);
+        core.target_item = Some(1); // the door
         core.presented_epoch = Some(core.epoch); // its frame is on screen (see `door_presented`)
         core
     }

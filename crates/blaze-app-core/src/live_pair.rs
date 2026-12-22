@@ -53,12 +53,16 @@ fn movie_identifier(movie: &[u8]) -> Option<&[u8]> {
     let mut found = None;
     let mut from = 0;
     while let Some(at) = find(&movie[from..], IDENTIFIER_KEY) {
-        from += at + IDENTIFIER_KEY.len();
-        let after = &movie[from..];
-        found = after
-            .windows(IDENTIFIER_LEN)
-            .find(|w| is_identifier(w))
-            .or(found);
+        let key_end = from + at + IDENTIFIER_KEY.len();
+        let mut after = movie[key_end..].windows(IDENTIFIER_LEN);
+        // None after this mention means none after a later one. Otherwise go on from the one
+        // found, so that each byte is looked at once however often the key is mentioned.
+        let Some(skipped) = after.position(is_identifier) else {
+            break;
+        };
+        let start = key_end + skipped;
+        found = Some(&movie[start..start + IDENTIFIER_LEN]);
+        from = start + IDENTIFIER_LEN;
     }
     found
 }
@@ -87,6 +91,22 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) const ID: &str = "01234567-89AB-CDEF-0123-456789ABCDEF";
+
+    /// However often a movie mentions the key, each byte is read once.
+    #[test]
+    fn a_movie_full_of_the_key_takes_no_longer() {
+        let many = IDENTIFIER_KEY.repeat(200_000);
+        let started = std::time::Instant::now();
+        assert_eq!(movie_identifier(&many), None);
+        let last = [many.as_slice(), b" ", ID.as_bytes(), b" tail"].concat();
+        assert_eq!(movie_identifier(&last), Some(ID.as_bytes()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // Of several, the last one after a mention counts, as before.
+        let other = "FFFFFFFF-89AB-CDEF-0123-456789ABCDEF";
+        let key = std::str::from_utf8(IDENTIFIER_KEY).unwrap();
+        let two = format!("{key} {other} {key} {ID}");
+        assert_eq!(movie_identifier(two.as_bytes()), Some(ID.as_bytes()));
+    }
 
     /// The parts of a still and a movie that say they are one Live Photo.
     pub(crate) fn pair(id: &str) -> (Vec<u8>, Vec<u8>) {

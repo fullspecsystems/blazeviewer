@@ -218,6 +218,20 @@ impl Playlist {
         }
     }
 
+    /// Whether the photo on screen is the one the random walk is at.
+    pub(crate) fn on_walk(&self) -> bool {
+        self.random_started && self.shuffle.at(self.shuffle_pos) == Some(self.cursor as u32)
+    }
+
+    /// This playlist as the next random step will find it: the photo on screen in its place.
+    pub(crate) fn seated(&self) -> Self {
+        let mut pl = self.clone();
+        if pl.len > 0 {
+            pl.seat();
+        }
+        pl
+    }
+
     /// Jump to the next item in the precomputed random order (X).
     pub fn random_next(&mut self) {
         if self.len == 0 {

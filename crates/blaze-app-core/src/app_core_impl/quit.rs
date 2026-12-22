@@ -9,9 +9,8 @@ use crate::settings::EscFullscreen;
 impl AppCore {
     /// Esc was pressed and nothing closer, such as a list or a dialog, wanted it.
     pub fn escape_pressed(&mut self) {
-        // Already quitting, and finishing sorted files. Asking again means stop waiting.
-        let quitting = self.quick_sort_queue.as_ref().is_some_and(|q| q.quitting);
-        if quitting || (self.windowed && self.native_fullscreen.is_none()) {
+        // Already quitting, and finishing files. Asking again means stop waiting.
+        if self.quit_waits || (self.windowed && self.native_fullscreen.is_none()) {
             return self.dispatch_action(Action::Quit);
         }
         match self.settings.esc_fullscreen {
@@ -29,6 +28,59 @@ impl AppCore {
                     .push(contract::CoreEffect::ShowQuitPrompt { message });
             }
         }
+    }
+
+    /// Whether the app may close now. While files are still being sorted or exported it may not:
+    /// this says so on screen, and [`poll_quit`](Self::poll_quit) asks the host to quit once they
+    /// are done. Asking again gives up on what's still waiting. Sorted files stay where they are.
+    pub fn may_quit(&mut self) -> bool {
+        if self.files_left() == 0 || std::mem::replace(&mut self.quit_waits, true) {
+            return true;
+        }
+        self.show_files_left();
+        false
+    }
+
+    /// Someone opened something while the last files were being finished, or one of them failed:
+    /// finish the rest, and stay.
+    pub fn stay_open(&mut self) {
+        self.quit_waits = false;
+    }
+
+    /// For a host that is closing and no longer ticks: apply what has finished, and say whether
+    /// everything has.
+    pub fn file_work_done(&mut self) -> bool {
+        self.poll_quick_sort();
+        self.poll_export();
+        self.files_left() == 0
+    }
+
+    /// Quit, if that was only waiting for files that are now done.
+    pub(super) fn poll_quit(&mut self) {
+        if !self.quit_waits {
+            return;
+        }
+        if self.files_left() == 0 {
+            self.quit_waits = false;
+            self.effects
+                .push(contract::CoreEffect::ShellFlowAction(Action::Quit));
+        } else if self.toast.is_none() && self.toast_native.is_none() {
+            self.show_files_left();
+        }
+    }
+
+    /// Files still being sorted, and exports still being written.
+    fn files_left(&self) -> usize {
+        let sorts = self.quick_sort_queue.as_ref().map_or(0, |q| q.pending());
+        sorts + self.export.in_flight.len()
+    }
+
+    fn show_files_left(&mut self) {
+        let left = self.files_left();
+        let files = if left == 1 { "file" } else { "files" };
+        self.show_toast(&format!(
+            "Finishing {left} {files}, then quitting. Quit again to stop."
+        ));
     }
 
     /// The answer to [`ShowQuitPrompt`](contract::CoreEffect::ShowQuitPrompt). `remember` makes

@@ -89,6 +89,10 @@ fn prefetch_targets_impl(pl: &Playlist, ahead: usize, behind: usize, scanning: b
             hedge_random(&mut out, &mut seen, pl);
         }
         Direction::Random => {
+            // Jumped away from the walk's last photo (a thumbnail, Compare): the next step puts
+            // this one in the walk first, so look around from there.
+            let seated = (!pl.on_walk()).then(|| pl.seated());
+            let pl = seated.as_ref().unwrap_or(pl);
             let pos = pl.shuffle_pos();
             // Steal a couple of slots from the random look-ahead for the
             // *sequential* neighbours of the current photo (cur±1), appended at
@@ -360,11 +364,16 @@ mod tests {
         #[test]
         fn random_prefetch_is_what_the_keys_show(
             len in 6usize..14, seed in 0u64..1000, start in 0usize..14,
-            steps in proptest::collection::vec(proptest::bool::weighted(0.75), 1..40),
+            steps in proptest::collection::vec((0u8..8, 0usize..14), 1..40),
         ) {
             let mut pl = Playlist::new(len, seed).with_cursor(start);
-            for forward in steps {
-                if forward { pl.random_next() } else { pl.random_prev() }
+            pl.random_next();
+            for (step, to) in steps {
+                match step {
+                    0 | 1 => pl.random_prev(),
+                    2 => pl.jump_to(to), // a thumbnail, or Compare
+                    _ => pl.random_next(),
+                }
                 let window = prefetch_targets(&pl, 5, 2);
                 let walk = |step: fn(&mut Playlist), n: usize| {
                     let mut pl = pl.clone();
