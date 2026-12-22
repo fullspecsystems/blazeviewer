@@ -2423,12 +2423,22 @@
         "dependencies": [],
         "details": "Follow items by file across the rebuilt deck, as follow_items in app_core_impl/nav.rs does for rotations: the decode ring, the thumbnails and the metadata cache. A decode still running must land under its new index or be dropped.",
         "testStrategy": "After a delete, the next photo is resident without a new decode request, and a late decode never shows under the wrong photo."
+      },
+      {
+        "id": 246,
+        "title": "Windows and Linux: a question should block the viewer's toolbar too",
+        "description": "While a question or Settings is open, the viewer ignores keys but its toolbar still takes clicks: Next moves on and Trash bins the photo on screen (seen on Windows ARM64, 2026-12-22). An answer always applies to the file it named, so this confuses rather than harms.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Ignore clicks on the toolbar, panels and photo while a modal dialog is open, and bring the dialog to the front. EnableWindow(false) on the owner is the Windows way. Settings and About can stay non-modal if the owner prefers. Also give the keyboard back to the dialog after a click on the viewer: today it stays with the viewer, which swallows it.",
+        "testStrategy": "With the delete question open, click Next, Trash and a thumbnail: nothing changes. Type in the password box after clicking the photo."
       }
     ],
     "metadata": {
       "version": "1.0.0",
       "lastModified": "2026-12-22T19:30:00.000Z",
-      "taskCount": 100,
+      "taskCount": 101,
       "completedCount": 3,
       "tags": [
         "master"

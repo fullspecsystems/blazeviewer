@@ -2937,6 +2937,8 @@ fn general_tab(
                 let cancel = pbui::secondary_button(ui, "Cancel");
                 if asked {
                     cancel.request_focus();
+                    // The question opens below the last row, out of view.
+                    cancel.scroll_to_me(Some(egui::Align::Center));
                 }
                 if cancel.clicked() {
                     step = Some(ResetStep::Cancel);
@@ -3843,6 +3845,68 @@ mod tests {
             0,
             "reset"
         );
+    }
+
+    /// Reset… is the last row of a long page, so its question opens below what's visible. The
+    /// page scrolls until both answers show.
+    #[test]
+    fn the_reset_question_scrolls_into_view() {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, true);
+        let p = blaze_ui::Palette::new(true);
+        let (mut d, mut confirming) = (customized_draft(), false);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 600.0));
+        let mut time = 0.0;
+        // Where a button's label is, once drawn inside the window.
+        let mut frame = |events: Vec<egui::Event>, label: &str| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| super::general_tab(ui, &p, &mut d, &mut confirming));
+                });
+            });
+            out.shapes.into_iter().find_map(|s| match s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    let at = t.pos + t.galley.rect.center().to_vec2();
+                    screen.shrink(8.0).contains(at).then_some(at)
+                }
+                _ => None,
+            })
+        };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -9000.0),
+            modifiers: Default::default(),
+        };
+        let over = egui::Event::PointerMoved(screen.center());
+        frame(vec![over, wheel], "");
+        for _ in 0..90 {
+            frame(vec![], "");
+        }
+        let at = frame(vec![], "Reset\u{2026}").expect("scrolled to the last row");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(at)], "");
+        frame(vec![press(true)], "");
+        frame(vec![press(false)], "");
+        for _ in 0..90 {
+            frame(vec![], "");
+        }
+        for answer in ["Cancel", "Reset"] {
+            assert!(frame(vec![], answer).is_some(), "{answer} is in view");
+        }
     }
 
     /// The question names the setup a reset would erase, and only what is actually set up.
