@@ -6,6 +6,16 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Logo in About, and a cleaner app icon (Windows and Linux)**
+
+- About shows the stacked logo (mark above wordmark) in place of the app icon
+  and a plain "Blaze Viewer" heading. It follows the light or dark theme.
+- The app icon lost a faint white tint inside its frame. It shows on dark
+  backgrounds, such as a dark taskbar. The Mac icon never had it.
+- The site's `public/brand/app-icon.png` is a copy of the old icon. Replace it
+  with `crates/blaze-app/icons/blazeviewer.png`.
+- Recapture any Windows screenshot of About.
+
 **Unreleased · Ember · Live Photos on Windows play like videos**
 
 - On Windows, a Live Photo's motion now plays through the same player as
@@ -252,8 +262,8 @@ the published manual. Use the Git history of this file for earlier releases.
   unencrypted, linear DVD titles. Leave out disc images, menus, menu
   commands, multi-angle playback and Play All compilations that jump
   between independent timelines.
-- A layer change in the middle of a chapter can play through on one
-  timeline. Playback may buffer briefly if the timestamps restart.
+- A layer change in the middle of a chapter plays through without a pause
+  when the disc supplies valid timing.
 - For PC extras, open the disc's `DVD-ROM` folder directly. Browsing
   the movie skips that folder even when Recursive is on.
 

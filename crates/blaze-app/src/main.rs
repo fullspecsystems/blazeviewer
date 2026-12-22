@@ -6067,7 +6067,7 @@ fn main() {
 
     // Hidden dev command: render a Settings tab headlessly to a PNG and exit — the Settings
     // equivalent of `--egui-shot`. `--settings-shot [out.png] [--light]
-    // [--tab=general|appearance|video|quicksort|shortcuts]`. See `egui_shot::write_settings_shot`.
+    // [--tab=general|appearance|video|quicksort|shortcuts|about]`. See `egui_shot::write_settings_shot`.
     if let Some(i) = args
         .iter()
         .position(|a| a == "--settings-shot" || a.starts_with("--settings-shot="))
@@ -6655,6 +6655,30 @@ mod tests {
         walk(root, &mut out);
         out.sort();
         out
+    }
+
+    /// The app icon is an outline: the desktop shows through the sky inside its frame. Up to
+    /// 0.9.0 it had a faint white fill there.
+    #[test]
+    fn the_app_icon_has_no_fill() {
+        const PNG: &[u8] = include_bytes!("../icons/blazeviewer.png");
+        const APPIMAGE_PNG: &[u8] =
+            include_bytes!("../../../icons/blazeviewer-icon-v3-windows.png");
+        const ICO: &[u8] = include_bytes!("../icons/blazeviewer.ico");
+        for (name, bytes) in [("window", PNG), ("AppImage", APPIMAGE_PNG), ("ico", ICO)] {
+            let icon = decode_bytes(bytes, None, false).expect("the icon decodes");
+            let alpha = |x: f32, y: f32| {
+                let at = |f: f32, len: u32| (f * len as f32) as usize;
+                let pixel = at(y, icon.height) * icon.width as usize + at(x, icon.width);
+                icon.pixels[pixel * 4 + 3]
+            };
+            assert_eq!(
+                alpha(0.50, 0.47),
+                0,
+                "sky inside the frame of the {name} icon"
+            );
+            assert_eq!(alpha(0.285, 0.54), 255, "sun of the {name} icon");
+        }
     }
 
     /// Privacy guarantee (task #2): viewing photos leaves **no trace on disk**. A

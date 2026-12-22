@@ -19,7 +19,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Theme, Window, WindowId};
 
 use blaze_app_core::prompt::{default_instruction, length_preset_index, LENGTH_PRESETS};
-use blaze_decode::{decode_bytes, FitBox};
+use blaze_decode::{decode_named_bytes, FitBox};
 use blaze_source::OpenProgress;
 
 use crate::action::Action;
@@ -431,9 +431,10 @@ pub struct DialogWindow {
     /// Whether this dialog renders in dark mode (resolved once from the OS theme at
     /// open). Reapplied to the design-system style every frame via `pbui::apply_style`.
     dark_ui: bool,
-    /// The About card's app icon (a PNG). Status icons (lock/warning/trash) are drawn
-    /// on demand via `blaze_ui::icon`, not stored here.
-    icon: Option<egui::TextureHandle>,
+    /// The About card's logo and the pixel width it was drawn at. `None` until the card is
+    /// first shown, so the other dialogs never pay for it. Status icons (lock/warning/trash)
+    /// are drawn on demand via `blaze_ui::icon`, not stored here.
+    about_logo: Option<(u32, egui::TextureHandle)>,
     draft: SettingsDraft,
     /// The live settings the draft folds onto — seeded at open, then advanced every
     /// time a live edit is applied, so the next fold diffs against the applied state
@@ -711,7 +712,6 @@ impl DialogWindow {
             None,
         );
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
-        let icon = load_icon_texture(&egui_ctx);
 
         // Seed the fold baseline from the *normalized* round-trip, not the raw settings:
         // `to_settings` trims/clamps, so a non-normalized stored value would otherwise make
@@ -732,7 +732,7 @@ impl DialogWindow {
             egui_state,
             egui_renderer,
             dark_ui,
-            icon,
+            about_logo: None,
             draft,
             settings_base,
             pending_settings_edit: None,
@@ -1031,7 +1031,8 @@ impl DialogWindow {
         let raw_input = self.egui_state.take_egui_input(&self.window);
         let ctx = self.egui_ctx.clone();
         let kind = self.kind;
-        let icon = self.icon.clone();
+        let dark_ui = self.dark_ui;
+        let about_logo = &mut self.about_logo;
         let msg = self.confirm_msg.clone();
         let pw_error = self.password_error.clone();
         let checking = self.checking;
@@ -1063,7 +1064,9 @@ impl DialogWindow {
         let mut confirm_click: Option<bool> = None;
         let full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
-                egui::CentralPanel::default().show(ctx, |ui| about_ui(ui, icon.as_ref()));
+                refresh_about_logo(ctx, dark_ui, about_logo);
+                let logo = about_logo.as_ref().map(|(_, texture)| texture);
+                egui::CentralPanel::default().show(ctx, |ui| about_ui(ui, logo));
             }
             DialogKind::Settings => {
                 // Pinned action bar at the bottom, then the scrolling settings page.
@@ -1266,19 +1269,74 @@ impl Drop for DialogWindow {
     }
 }
 
-/// Decode the embedded app icon into an egui texture (for the About card).
-fn load_icon_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    const PNG: &[u8] = include_bytes!("../icons/blazeviewer.png");
-    let fit = FitBox {
-        max_width: 256,
-        max_height: 256,
+/// The About card's logo, in points: the stacked logo at its own 8481 x 3499 proportions.
+const ABOUT_LOGO_SIZE: egui::Vec2 = egui::vec2(240.0, 99.0);
+
+/// Draw the stacked logo (mark above wordmark, as on the installer splash) `width` pixels wide.
+/// The files are copies of `public/brand/` in the site repo. The lettering comes in a light and
+/// a dark version, so the card needs the one that suits its background.
+///
+/// Drawn with hard edges, `OVERSAMPLE` times larger, and averaged down. Some of the mark's shapes
+/// only touch, and softening each shape's edges on its own leaves a hairline of background along
+/// the joins.
+fn about_logo_image(dark_ui: bool, width: u32) -> Option<egui::ColorImage> {
+    const OVERSAMPLE: usize = 6;
+    let svg = if dark_ui {
+        include_str!("../icons/blaze-viewer-stacked-on-dark.svg")
+    } else {
+        include_str!("../icons/blaze-viewer-stacked-on-light.svg")
     };
-    let img = decode_bytes(PNG, Some(fit), false).ok()?;
-    let color = egui::ColorImage::from_rgba_unmultiplied(
-        [img.width as usize, img.height as usize],
-        &img.pixels,
-    );
-    Some(ctx.load_texture("about-icon", color, egui::TextureOptions::LINEAR))
+    let svg = svg.replacen("<svg ", "<svg shape-rendering=\"crispEdges\" ", 1);
+    let height = (width as f32 * ABOUT_LOGO_SIZE.y / ABOUT_LOGO_SIZE.x).round() as u32;
+    let fit = FitBox {
+        max_width: width * OVERSAMPLE as u32,
+        max_height: height * OVERSAMPLE as u32,
+    };
+    let large = decode_named_bytes("logo.svg", svg.as_bytes(), Some(fit), false).ok()?;
+    let (large_w, large_h) = (large.width as usize, large.height as usize);
+    let size = [width as usize, height as usize];
+    let mut image = egui::ColorImage::new(size, egui::Color32::TRANSPARENT);
+    for (i, pixel) in image.pixels.iter_mut().enumerate() {
+        let (left, top) = (i % size[0] * OVERSAMPLE, i / size[0] * OVERSAMPLE);
+        let mut sum = [0u32; 4];
+        for y in top..top + OVERSAMPLE {
+            for x in left..left + OVERSAMPLE {
+                // Rounding can leave the large picture a pixel short of the full multiple.
+                let at = (y.min(large_h - 1) * large_w + x.min(large_w - 1)) * 4;
+                let [r, g, b, a] = [0, 1, 2, 3].map(|c| u32::from(large.pixels[at + c]));
+                // Weight colour by coverage, so clear pixels don't darken the edges.
+                sum[0] += r * a;
+                sum[1] += g * a;
+                sum[2] += b * a;
+                sum[3] += a;
+            }
+        }
+        if sum[3] > 0 {
+            let [r, g, b] = [0, 1, 2].map(|c| (sum[c] / sum[3]) as u8);
+            let a = (sum[3] / (OVERSAMPLE * OVERSAMPLE) as u32) as u8;
+            *pixel = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+        }
+    }
+    Some(image)
+}
+
+/// Keep the About card's logo drawn at the window's own pixel scale, so it stays sharp when the
+/// window moves to a display with another scale.
+fn refresh_about_logo(
+    ctx: &egui::Context,
+    dark_ui: bool,
+    logo: &mut Option<(u32, egui::TextureHandle)>,
+) {
+    let width = (ABOUT_LOGO_SIZE.x * ctx.pixels_per_point())
+        .round()
+        .max(1.0) as u32;
+    if logo.as_ref().is_some_and(|(drawn, _)| *drawn == width) {
+        return;
+    }
+    *logo = about_logo_image(dark_ui, width).map(|image| {
+        let texture = ctx.load_texture("about-logo", image, egui::TextureOptions::LINEAR);
+        (width, texture)
+    });
 }
 
 /// A friendly name for the CPU architecture this binary was built for, using each
@@ -1376,19 +1434,17 @@ const LICENSE_DIR_HINT: &str = if cfg!(target_os = "macos") {
     "Full license texts are in the licenses folder next to the app."
 };
 
-/// The About card: big centered icon, name, version, tagline, copyright, link.
-fn about_ui(ui: &mut egui::Ui, icon: Option<&egui::TextureHandle>) {
+/// The About card: the stacked logo (which carries the name), version, tagline, copyright, link.
+fn about_ui(ui: &mut egui::Ui, logo: Option<&egui::TextureHandle>) {
     ui.vertical_centered(|ui| {
         ui.add_space(20.0);
-        if let Some(tex) = icon {
-            ui.image(egui::load::SizedTexture::new(
-                tex.id(),
-                egui::vec2(100.0, 100.0),
-            ));
+        if let Some(tex) = logo {
+            ui.image(egui::load::SizedTexture::new(tex.id(), ABOUT_LOGO_SIZE));
+        } else {
+            // The logo says the name, so the card must still say it if the logo can't be drawn.
+            ui.heading(blaze_app_core::APP_NAME);
         }
-        ui.add_space(12.0);
-        ui.heading(blaze_app_core::APP_NAME);
-        ui.add_space(2.0);
+        ui.add_space(14.0);
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         // The build's git commit (set by build.rs) plus the CPU architecture this binary was
         // built for, so a local build can be traced to its exact commit *and* you can confirm at
@@ -1990,8 +2046,14 @@ fn settings_ui(
 /// stack) into `ui` for a headless PNG preview — screen capture is unreliable on this host
 /// (TCC + borderless Metal), so this is the Settings equivalent of `--egui-shot`. Mirrors
 /// [`settings_body`] with a default draft and no window chrome. Keep
-/// `--tab=subtitles` working for existing screenshot scripts.
+/// `--tab=subtitles` working for existing screenshot scripts. `--tab=about` draws the About card.
 pub(crate) fn settings_shot_body(ui: &mut egui::Ui, dark: bool, tab_name: &str) {
+    if tab_name == "about" {
+        let mut logo = None;
+        refresh_about_logo(ui.ctx(), dark, &mut logo);
+        about_ui(ui, logo.as_ref().map(|(_, texture)| texture));
+        return;
+    }
     let p = pbui::Palette::new(dark);
     let mut draft = SettingsDraft::from_settings(&settings::Settings::default(), 120);
     let mut tab = match tab_name {
@@ -3714,9 +3776,8 @@ mod about_layout_tests {
         let mut used = 0.0f32;
         let mut build = |ctx: &egui::Context| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                // No icon: the texture needs a GPU, and its size is a fixed 100px the layout
-                // reserves either way (`ui.image` of a SizedTexture), so its absence shifts
-                // the total by a constant the margin below absorbs.
+                // No logo: the texture needs a GPU. The name stands in for it, and the caller
+                // below adds the logo's fixed height.
                 //
                 // Measured through `scope`, not `ui.min_rect()`: a CentralPanel's Ui reports
                 // the whole panel, so min_rect here would just echo the screen_rect we passed
@@ -3734,9 +3795,9 @@ mod about_layout_tests {
     #[test]
     fn about_card_fits_its_window() {
         let used = about_card_height();
-        // Add back exactly the icon: the `add_space` around it runs either way, so the icon's
-        // own 100px is the whole difference between this layout and the real one.
-        let needed = f64::from(used) + 100.0;
+        // Add the logo's height. The heading that stands in for it here isn't in the real
+        // card, so this asks for a little more than it needs.
+        let needed = f64::from(used) + f64::from(ABOUT_LOGO_SIZE.y);
         assert!(
             needed <= ABOUT_SIZE.1,
             "the About card wants {needed:.0}px but its window is only {:.0}px tall, so the \
@@ -3744,6 +3805,63 @@ mod about_layout_tests {
              LGPL-3.0 §4(c) requires (task #77). Raise ABOUT_SIZE for this platform.",
             ABOUT_SIZE.1
         );
+    }
+
+    /// The pixel at `(x, y)` of the logo, as fractions of its size.
+    fn logo_pixel(image: &egui::ColorImage, x: f32, y: f32) -> egui::Color32 {
+        let [w, h] = image.size;
+        image[((x * w as f32) as usize, (y * h as f32) as usize)]
+    }
+
+    /// The logo is an outline: the window shows through the sky inside its frame. The card used
+    /// to show the app icon, which has a faint white fill there.
+    #[test]
+    fn the_about_logo_has_no_fill_inside_its_frame() {
+        for dark_ui in [true, false] {
+            let logo = about_logo_image(dark_ui, 720).expect("the logo draws");
+            assert_eq!(logo.size, [720, 297], "drawn at the logo's proportions");
+            assert_eq!(
+                logo_pixel(&logo, 0.5015, 0.2675).a(),
+                0,
+                "sky, dark {dark_ui}"
+            );
+            assert_eq!(
+                logo_pixel(&logo, 0.4534, 0.3073).a(),
+                255,
+                "sun, dark {dark_ui}"
+            );
+        }
+    }
+
+    /// The mountains, the frame and the flames only touch, so softening each shape's edges on its
+    /// own leaves a hairline of background along the joins.
+    #[test]
+    fn the_about_logo_has_no_hairline_between_its_shapes() {
+        for width in [240, 360, 600] {
+            let logo = about_logo_image(true, width).expect("the logo draws");
+            let down = (420..550).map(|y| (0.506, y as f32 / 1000.0)); // mountains to frame
+            let across = (593..606).map(|x| (x as f32 / 1000.0, 0.39)); // frame to flames
+            let faintest = down.chain(across).map(|(x, y)| logo_pixel(&logo, x, y).a());
+            assert_eq!(faintest.min(), Some(255), "at {width} px");
+        }
+    }
+
+    /// "Viewer" is light on a dark card and dark on a light one.
+    #[test]
+    fn the_about_logo_lettering_suits_the_theme() {
+        for dark_ui in [true, false] {
+            let logo = about_logo_image(dark_ui, 720).expect("the logo draws");
+            let [w, h] = logo.size;
+            let lettering: Vec<u32> = (h * 3 / 4..h)
+                .flat_map(|y| (w * 11 / 20..w).map(move |x| (x, y)))
+                .map(|at| logo[at])
+                .filter(|p| p.a() == 255)
+                .map(|p| u32::from(p.g()))
+                .collect();
+            assert!(lettering.len() > 1000, "found the lettering");
+            let mean = lettering.iter().sum::<u32>() / lettering.len() as u32;
+            assert_eq!(mean > 128, dark_ui, "mean green {mean}, dark {dark_ui}");
+        }
     }
 
     /// The notices are the point of the section, so assert they are actually rendered rather

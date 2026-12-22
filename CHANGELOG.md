@@ -12,6 +12,8 @@ with any pre-release suffix carried only by the tag.
 - Updated the video library, FFmpeg, to 8.1.4, a bug-fix release.
 - On Mac, updated Sparkle, which installs updates, to 2.11.0 with security fixes.
 - The Windows installer shows the current Blaze Viewer logo and artwork.
+- On Windows and Linux, About shows the full Blaze Viewer logo, and the app icon no
+  longer has a faint white tint inside its frame.
 - Blaze Viewer's source code is now under the PolyForm Perimeter License 1.0.1.
   You can use, change and share it, but not to offer a competing product.
   Version 0.9.0 and earlier keep their original license.
@@ -89,7 +91,7 @@ and copy text on Mac, Windows, and now the Linux AppImage.
   picture and sound continue through the cut without a pause.
   The time bar follows the playable title and skips
   empty navigation time at the end. Open `DVD-ROM` separately for PC extras.
-- Interlaced DVDs now play with smoother motion and fewer comb-like edges
+- Interlaced DVDs now play with cleaner edges and fewer comb-like lines
   on Mac and Windows. On Mac this also works for interlaced files
   played through FFmpeg, including MKV movies.
   Turn off automatic deinterlacing in Settings → Video and reopen

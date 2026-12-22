@@ -26,7 +26,10 @@ ARM64 staging directories separate. Verify the signatures and the
 
 ## The icon pipeline
 
-- Source art: `crates/blaze-app/icons/blazeviewer.png` (1024²).
+- Source art: `crates/blaze-app/icons/blazeviewer.png` (1024²). The sky inside the frame is
+  see-through (the unit test `the_app_icon_has_no_fill` checks all three files). Don't re-export
+  it from `icons/blazeviewer-icon-v3.svg`, whose flames differ slightly.
+  `icons/blazeviewer-icon-v3-windows.png` is a copy for the AppImage.
 - `crates/blaze-app/icons/blazeviewer.ico` is a committed multi-size icon
   (16–256 px) generated from the PNG. Regenerate it with any PNG→ICO tool if the
   art changes (the one used was a tiny `image` + `ico` Rust helper).
