@@ -16,6 +16,9 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- Comments and other hand edits in settings.toml and keymap.toml, including settings
+  from a newer version, are kept when Blaze Viewer saves. Starting Blaze Viewer no
+  longer rewrites settings.toml when nothing changed.
 - On Windows, opening a photo right after Blaze Viewer crashed or was force-closed
   could leave later photos opening in separate windows, or open nothing.
 

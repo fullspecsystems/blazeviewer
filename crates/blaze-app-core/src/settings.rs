@@ -9,7 +9,7 @@
 //! never break viewing). The file is TOML; an older `key = value` `fullscreen` file
 //! is a valid TOML subset, so it still loads (its other fields default).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -545,7 +545,7 @@ impl Settings {
         if settings.picker_dir.is_some() && settings.last_folder.is_some() {
             if let Ok(mut doc) = text.parse::<toml_edit::Document>() {
                 doc.remove("last_folder");
-                write_settings(&path, &doc.to_string());
+                crate::config::write_atomic(&path, &doc.to_string());
             }
         }
         settings.clamp();
@@ -554,10 +554,25 @@ impl Settings {
 
     /// Persist preferences atomically, best effort. Never serialize obsolete
     /// history, even if a caller constructed an unclamped settings value.
+    ///
+    /// Merges into the file on disk rather than replacing it (task #231): a person's
+    /// comments, keys this version doesn't know, and unchanged values survive, and a save
+    /// that changes nothing writes nothing.
     pub fn save(&self) -> bool {
         let Some(path) = settings_path() else {
             return false;
         };
+        let existing = std::fs::read_to_string(&path).ok();
+        match self.file_body(existing.as_deref()) {
+            Some(body) => crate::config::write_atomic(&path, &body),
+            None => true, // already says this
+        }
+    }
+
+    /// What to write for these settings over `existing` (the file's text, if any): `None`
+    /// when the file already says exactly this. A file that doesn't parse, or doesn't read
+    /// as settings, is replaced by a fresh one, as before.
+    fn file_body(&self, existing: Option<&str>) -> Option<String> {
         let clean;
         let settings = if self.picker_dir.is_some() && self.last_folder.is_some() {
             clean = Self {
@@ -568,31 +583,32 @@ impl Settings {
         } else {
             self
         };
-        let Ok(toml) = toml::to_string_pretty(settings) else {
-            return false;
-        };
-        let body = format!(
-            "# {} settings (preferences only, never viewing data)\n{toml}",
+        let fresh = toml::to_string_pretty(settings).ok()?;
+        if let Some(old) = existing {
+            if let Some(unknown) = unknown_keys(old) {
+                let keep = |path: &str| unknown.iter().any(|u| u == path);
+                let defaults = toml::to_string_pretty(&Settings::default()).ok();
+                if let Some(merged) =
+                    crate::config::merge_toml(old, &fresh, defaults.as_deref(), &keep)
+                {
+                    return (merged != old).then_some(merged);
+                }
+            }
+        }
+        Some(format!(
+            "# {} settings (preferences only, never viewing data)\n{fresh}",
             crate::APP_NAME
-        );
-        write_settings(&path, &body)
+        ))
     }
 }
 
-fn write_settings(path: &Path, body: &str) -> bool {
-    // A unit test must never replace the real settings.toml: tests run under the
-    // developer's own APPDATA/HOME, and a stray toggle once reset a user's file.
-    if cfg!(test) {
-        return false;
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("toml.tmp");
-    if std::fs::write(&tmp, body).is_err() {
-        return false;
-    }
-    std::fs::rename(&tmp, path).is_ok()
+/// The dotted paths of keys in a settings file that [`Settings`] doesn't read (a newer
+/// version's, or a person's own), or `None` when the text isn't valid settings at all.
+fn unknown_keys(text: &str) -> Option<Vec<String>> {
+    let mut unknown = Vec::new();
+    let de = toml::Deserializer::new(text);
+    serde_ignored::deserialize::<_, _, Settings>(de, |path| unknown.push(path.to_string())).ok()?;
+    Some(unknown)
 }
 
 fn settings_path() -> Option<PathBuf> {
@@ -648,6 +664,107 @@ pub fn clamp_panel_pos(pos: (f32, f32), panel: (f32, f32), win: (f32, f32)) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A settings file a person has edited: comments, a key from a newer version, an unknown
+    /// table and an unknown key inside a known table (task #231).
+    fn hand_edited() -> String {
+        let base = toml::to_string_pretty(&Settings::default()).unwrap();
+        format!(
+            "# my notes about these settings\nfuture_key = \"newer version\" # keep me\n{base}\n[unknown_table]\nanything = 1\n"
+        )
+        .replacen("[subtitle_style]\n", "[subtitle_style]\nexperimental = true\n", 1)
+    }
+
+    /// A short hand-made file stays short: a save adds only what differs from the defaults.
+    #[test]
+    fn a_short_file_gets_only_the_changed_key() {
+        let text = "# mine\nstart_speed = 12.0 # quick\n";
+        let mut s: Settings = toml::from_str(text).unwrap();
+        assert_eq!(s.file_body(Some(text)), None, "nothing changed");
+        s.show_toolbar = !Settings::default().show_toolbar;
+        let out = s.file_body(Some(text)).unwrap();
+        assert_eq!(
+            out,
+            format!("{text}show_toolbar = {}\n", s.show_toolbar),
+            "one line added"
+        );
+    }
+
+    /// Early 0.8 builds wrote `hide_playback_cursor = false`. A save moves the opt-out to
+    /// its current name and drops the old one: keeping both would make serde refuse the
+    /// file (a duplicate field) and every setting would fall back to its default.
+    #[test]
+    fn a_save_moves_the_old_cursor_key_to_its_new_name() {
+        let text = "# mine\nhide_playback_cursor = false\n";
+        let s: Settings = toml::from_str(text).unwrap();
+        assert_eq!(s.cursor_auto_hide, CursorAutoHide::Never);
+        let out = s.file_body(Some(text)).expect("the old name is replaced");
+        assert!(!out.contains("hide_playback_cursor"), "{out}");
+        assert!(out.contains("cursor_auto_hide = \"never\""), "{out}");
+        let back: Settings = toml::from_str(&out).expect("still loads");
+        assert_eq!(back.cursor_auto_hide, CursorAutoHide::Never);
+    }
+
+    #[test]
+    fn saving_unchanged_settings_writes_nothing() {
+        let text = hand_edited();
+        let loaded: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(
+            loaded.file_body(Some(&text)),
+            None,
+            "the file already says this"
+        );
+    }
+
+    #[test]
+    fn a_save_keeps_comments_and_unknown_keys_and_changes_only_the_value() {
+        let text = hand_edited();
+        let mut s: Settings = toml::from_str(&text).unwrap();
+        s.mute_live_audio = !s.mute_live_audio;
+        let out = s.file_body(Some(&text)).expect("a change is written");
+        assert!(
+            out.starts_with("# my notes about these settings\n"),
+            "{out}"
+        );
+        assert!(out.contains("future_key = \"newer version\" # keep me"));
+        assert!(out.contains("[unknown_table]\nanything = 1"));
+        assert!(out.contains("experimental = true"));
+        let back: Settings = toml::from_str(&out).unwrap();
+        assert_eq!(back, s, "and it reads back as the saved settings");
+        let changed: Vec<_> = text
+            .lines()
+            .zip(out.lines())
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(changed.len(), 1, "one line differs: {changed:?}");
+    }
+
+    #[test]
+    fn pinning_a_folder_removes_last_folder_from_the_file() {
+        let mut s = Settings {
+            last_folder: Some(PathBuf::from("C:/Photos")),
+            ..Settings::default()
+        };
+        let text = s.file_body(None).unwrap();
+        assert!(text.contains("last_folder"));
+        s.picker_dir = Some(PathBuf::from("D:/Pinned"));
+        let out = s.file_body(Some(&text)).unwrap();
+        assert!(!out.contains("last_folder"), "{out}");
+        assert!(out.contains("picker_dir"));
+    }
+
+    #[test]
+    fn a_first_run_or_a_damaged_file_gets_a_fresh_file() {
+        let s = Settings::default();
+        let fresh = s.file_body(None).unwrap();
+        assert!(fresh.starts_with("# "), "the header comment");
+        assert_eq!(s.file_body(Some("start_speed = = 1\n[")).unwrap(), fresh);
+        // Parses as TOML but isn't settings (a wrong type): also replaced, as before.
+        assert_eq!(
+            s.file_body(Some("start_speed = \"fast\"\n")).unwrap(),
+            fresh
+        );
+    }
 
     #[test]
     fn continuous_episodes_is_opt_in_and_survives_restart() {

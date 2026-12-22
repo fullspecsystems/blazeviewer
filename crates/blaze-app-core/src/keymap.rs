@@ -510,17 +510,32 @@ impl Keymap {
 
     /// Persist to `keymap.toml`, atomically (temp + rename). Best-effort; an explicit
     /// user action only (Settings ▸ Save) — privacy #2 (config, never photo data).
+    ///
+    /// Merges into the file on disk (task #231): comments, other tables and bindings for
+    /// actions this version doesn't have (a newer version's) survive, and a save that
+    /// changes nothing writes nothing.
     pub fn save(&self) -> bool {
         let Some(dir) = crate::config_dir() else {
             return false;
         };
-        let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("keymap.toml");
-        let tmp = path.with_extension("toml.tmp");
-        if std::fs::write(&tmp, self.to_toml()).is_err() {
-            return false;
+        let existing = std::fs::read_to_string(&path).ok();
+        match self.file_body(existing.as_deref()) {
+            Some(body) => crate::config::write_atomic(&path, &body),
+            None => true,
         }
-        std::fs::rename(&tmp, &path).is_ok()
+    }
+
+    /// What to write over `existing`: `None` when the file already says this. Every action
+    /// is written, so nothing the file has and this lacks is a known binding to remove.
+    fn file_body(&self, existing: Option<&str>) -> Option<String> {
+        let fresh = self.to_toml();
+        if let Some(old) = existing {
+            if let Some(merged) = crate::config::merge_toml(old, &fresh, None, &|_| true) {
+                return (merged != old).then_some(merged);
+            }
+        }
+        Some(fresh)
     }
 
     /// Merge a `keymap.toml` over the current bindings. Schema: a `[keys]` table
@@ -1308,6 +1323,33 @@ mod tests {
         km.clear_slot(Action::Random, 0);
         assert_eq!(km.slot(Action::Random, 0), Some(chord("NumpadEnter")));
         assert_eq!(km.action_for(&chord("Enter")), None);
+    }
+
+    #[test]
+    fn a_keymap_save_keeps_comments_and_a_newer_versions_actions() {
+        let km = Keymap::defaults();
+        let text = format!(
+            "# my keys\n{}\n[mine]\nnote = 1\n",
+            km.to_toml()
+                .replacen("[keys]\n", "[keys]\nfuture_action = [\"F13\"] # newer\n", 1)
+        );
+        assert_eq!(
+            km.file_body(Some(&text)),
+            None,
+            "unchanged: nothing to write"
+        );
+        let mut edited = km.clone();
+        edited.set_slot(Action::RotateCw, 0, KeyChord::parse("F6").unwrap());
+        let out = edited.file_body(Some(&text)).expect("a change is written");
+        assert!(out.starts_with("# my keys\n"));
+        assert!(out.contains("future_action = [\"F13\"] # newer"));
+        assert!(out.contains("[mine]\nnote = 1"));
+        let mut back = Keymap::defaults();
+        back.merge_toml(&out);
+        assert_eq!(
+            back.bindings_for(Action::RotateCw),
+            edited.bindings_for(Action::RotateCw)
+        );
     }
 
     #[test]

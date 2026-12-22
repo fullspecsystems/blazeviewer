@@ -36,9 +36,248 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// Merge `fresh` (a whole config as the app would write it) into `existing` (the file on disk),
+/// keeping what a person put there (task #231): comments, formatting and order, keys and
+/// tables the app doesn't know (written by a newer version, or by hand), and values that
+/// didn't change. A changed value is replaced in place, keeping its trailing comment. A key
+/// in `existing` that `fresh` lacks is removed only when `keep_missing` says no: callers keep
+/// unknown keys and drop known settings that are now unset (`last_folder` once a folder is
+/// pinned). Paths are dotted (`subtitle_style.size_pct`). Arrays are replaced whole.
+///
+/// `implied` is what a missing key means (the defaults, as TOML): a key the file leaves out
+/// is added only when its value differs from that, so a short hand-made file stays short and
+/// a save that changes nothing changes no text.
+///
+/// `None` when either side doesn't parse; the caller then writes `fresh` as a new file.
+pub(crate) fn merge_toml(
+    existing: &str,
+    fresh: &str,
+    implied: Option<&str>,
+    keep_missing: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let mut old = existing.parse::<toml_edit::Document>().ok()?;
+    let new = fresh.parse::<toml_edit::Document>().ok()?;
+    let implied = implied.and_then(|t| t.parse::<toml_edit::Document>().ok());
+    let implied = implied.as_ref().map(|d| d.as_table());
+    merge_table(
+        old.as_table_mut(),
+        new.as_table(),
+        implied,
+        "",
+        keep_missing,
+    );
+    Some(old.to_string())
+}
+
+fn merge_table(
+    old: &mut toml_edit::Table,
+    new: &toml_edit::Table,
+    implied: Option<&toml_edit::Table>,
+    path: &str,
+    keep_missing: &dyn Fn(&str) -> bool,
+) {
+    let join = |key: &str| {
+        if path.is_empty() {
+            key.to_string()
+        } else {
+            format!("{path}.{key}")
+        }
+    };
+    let stale: Vec<String> = old
+        .iter()
+        .map(|(key, _)| key.to_string())
+        .filter(|key| !new.contains_key(key) && !keep_missing(&join(key)))
+        .collect();
+    for key in stale {
+        old.remove(&key);
+    }
+    for (key, new_item) in new.iter() {
+        match old.get_mut(key) {
+            Some(toml_edit::Item::Table(old_table)) if new_item.is_table() => {
+                let new_table = new_item.as_table().expect("checked is_table");
+                let implied = implied.and_then(|t| t.get(key)).and_then(|i| i.as_table());
+                merge_table(old_table, new_table, implied, &join(key), keep_missing);
+            }
+            Some(old_item) if same_value(old_item, new_item) => {}
+            Some(old_item) => match (old_item.as_value(), new_item.as_value()) {
+                (Some(old_value), Some(new_value)) => {
+                    let mut value = new_value.clone();
+                    *value.decor_mut() = old_value.decor().clone();
+                    *old_item = toml_edit::Item::Value(value);
+                }
+                _ => *old_item = new_item.clone(),
+            },
+            None => {
+                let means_this = implied
+                    .and_then(|t| t.get(key))
+                    .is_some_and(|i| same_value(i, new_item));
+                if !means_this {
+                    old.insert(key, new_item.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Whether two items hold the same data, whatever their formatting.
+fn same_value(a: &toml_edit::Item, b: &toml_edit::Item) -> bool {
+    fn data(item: &toml_edit::Item) -> Option<toml::Value> {
+        let mut doc = toml_edit::Document::new();
+        doc["v"] = item.clone();
+        toml::from_str::<toml::Table>(&doc.to_string())
+            .ok()?
+            .remove("v")
+    }
+    matches!((data(a), data(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// Replace `path` with `body` atomically (a temp file, then rename), creating the folder.
+/// Never under `cfg(test)`: tests run under the developer's own APPDATA/HOME, and a stray
+/// toggle once reset a user's file.
+pub(crate) fn write_atomic(path: &std::path::Path, body: &str) -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("toml.tmp");
+    if std::fs::write(&tmp, body).is_err() {
+        return false;
+    }
+    std::fs::rename(&tmp, path).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HAND_EDITED: &str = r#"# My Blaze settings, tuned by hand
+start_speed = 12.0 # faster than the default
+mute_live_audio = false
+future_key = "from a newer version"
+
+# Paths I like
+last_folder = "C:/Photos"
+
+[subtitle_style]
+size_pct = 5 # big enough to read from the couch
+experimental = true
+
+[unknown_table]
+anything = 1
+"#;
+
+    /// A key the app knows, judged the way settings.rs does it: everything except the ones
+    /// serde ignored.
+    fn known(path: &str) -> bool {
+        !matches!(
+            path,
+            "future_key" | "unknown_table" | "subtitle_style.experimental"
+        )
+    }
+
+    #[test]
+    fn a_merge_keeps_comments_unknown_keys_and_unchanged_values() {
+        let fresh = r#"start_speed = 12.0
+mute_live_audio = true
+last_folder = "C:/Photos"
+
+[subtitle_style]
+size_pct = 5
+"#;
+        let out = merge_toml(HAND_EDITED, fresh, None, &|p| !known(p)).expect("both parse");
+        let expected = HAND_EDITED.replace("mute_live_audio = false", "mute_live_audio = true");
+        assert_eq!(out, expected, "only the changed value differs");
+    }
+
+    #[test]
+    fn a_changed_value_keeps_its_comment_and_an_unset_known_key_goes() {
+        // A pinned picker folder clears last_folder: fresh lacks it, and it is known.
+        let fresh = r#"start_speed = 20.0
+mute_live_audio = false
+
+[subtitle_style]
+size_pct = 5
+"#;
+        let out = merge_toml(HAND_EDITED, fresh, None, &|p| !known(p)).expect("both parse");
+        assert!(
+            out.contains("start_speed = 20.0 # faster than the default"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("last_folder"),
+            "an unset known key is removed: {out}"
+        );
+        assert!(out.contains(r#"future_key = "from a newer version""#));
+        assert!(out.contains(
+            "[unknown_table]
+anything = 1"
+        ));
+        assert!(out.contains("experimental = true"));
+        assert!(out.starts_with(
+            "# My Blaze settings, tuned by hand
+"
+        ));
+    }
+
+    #[test]
+    fn a_new_key_and_a_new_table_are_added() {
+        let fresh = r#"start_speed = 12.0
+mute_live_audio = false
+last_folder = "C:/Photos"
+show_toolbar = true
+
+[subtitle_style]
+size_pct = 5
+
+[export]
+format = "png"
+"#;
+        let out = merge_toml(HAND_EDITED, fresh, None, &|p| !known(p)).expect("both parse");
+        let back: toml::Table = toml::from_str(&out).expect("still valid TOML");
+        assert_eq!(back["show_toolbar"], toml::Value::Boolean(true));
+        assert_eq!(back["export"]["format"], toml::Value::String("png".into()));
+        assert_eq!(
+            back["future_key"],
+            toml::Value::String("from a newer version".into())
+        );
+    }
+
+    #[test]
+    fn nothing_changed_gives_back_the_file_byte_for_byte() {
+        let fresh = r#"start_speed = 12.0
+mute_live_audio = false
+last_folder = "C:/Photos"
+
+[subtitle_style]
+size_pct = 5
+"#;
+        let out = merge_toml(HAND_EDITED, fresh, None, &|p| !known(p)).unwrap();
+        assert_eq!(out, HAND_EDITED);
+    }
+
+    /// A key the file leaves out is added only when it differs from what leaving it out
+    /// already means, so a short hand-made file stays short.
+    #[test]
+    fn a_missing_key_at_its_default_is_not_added() {
+        let defaults = "start_speed = 8.0\nshow_toolbar = true\n\n[export]\nformat = \"png\"\n";
+        let short = "# short\nstart_speed = 12.0\n";
+        let fresh = "start_speed = 12.0\nshow_toolbar = true\n\n[export]\nformat = \"png\"\n";
+        assert_eq!(
+            merge_toml(short, fresh, Some(defaults), &|_| true).unwrap(),
+            short
+        );
+        let fresh = "start_speed = 12.0\nshow_toolbar = false\n\n[export]\nformat = \"png\"\n";
+        let out = merge_toml(short, fresh, Some(defaults), &|_| true).unwrap();
+        assert_eq!(out, "# short\nstart_speed = 12.0\nshow_toolbar = false\n");
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_merged() {
+        let damaged = "start_speed = = 3\n[";
+        assert_eq!(merge_toml(damaged, "a = 1\n", None, &|_| true), None);
+    }
 
     /// Keep the config directory in sync with the platform's app name constant.
     #[test]
