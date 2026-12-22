@@ -325,18 +325,18 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A unique, visible temp name beside `dest` (no leading dot — a crash leftover stays
 /// visible and recognizable, review F7).
-fn temp_path(dest: &Path) -> PathBuf {
+pub(crate) fn temp_path(dest: &Path, purpose: &str) -> PathBuf {
     let stem = dest
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "export".into());
+        .unwrap_or_else(|| purpose.into());
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tag = nanos ^ ((std::process::id() as u64) << 32) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    dest.with_file_name(format!("{stem}.blaze-export-{tag:016x}.tmp"))
+    dest.with_file_name(format!("{stem}.blaze-{purpose}-{tag:016x}.tmp"))
 }
 
 /// Write `data` to `dest` safely (see the module docs). `source` is the exported item's own
@@ -364,7 +364,7 @@ pub fn commit_file(
     // else can have created it since (pending destinations are refused before queuing).
     let replace = dest.exists();
 
-    let temp = temp_path(dest);
+    let temp = temp_path(dest, "export");
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -395,7 +395,7 @@ pub fn commit_file(
 
 /// Commit without ever replacing an existing file: a hard link (atomic), else a
 /// `create_new` placeholder we rename over (filesystems without links).
-fn commit_no_clobber(temp: &Path, dest: &Path) -> Result<(), WriteError> {
+pub(crate) fn commit_no_clobber(temp: &Path, dest: &Path) -> Result<(), WriteError> {
     match std::fs::hard_link(temp, dest) {
         Ok(()) => {
             let _ = std::fs::remove_file(temp);
@@ -556,8 +556,8 @@ mod tests {
 
     #[test]
     fn temp_names_are_unique_and_visible() {
-        let a = temp_path(Path::new("/o/beach.png"));
-        let b = temp_path(Path::new("/o/beach.png"));
+        let a = temp_path(Path::new("/o/beach.png"), "export");
+        let b = temp_path(Path::new("/o/beach.png"), "export");
         assert_ne!(a, b);
         let name = a.file_name().unwrap().to_string_lossy().into_owned();
         assert!(

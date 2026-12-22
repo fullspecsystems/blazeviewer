@@ -299,10 +299,13 @@ impl AppCore {
         self.export.tick_notice(now, displayed);
     }
 
-    /// At quit: give a confirmed export up to `timeout` to land rather than silently dropping
-    /// it (review F11). The window is already on its way down; nothing new is queued. Pending
-    /// dialogs and suggestions are simply abandoned.
-    pub fn finish_exports_for_exit(&mut self, timeout: Duration) {
+    /// At quit: give a confirmed export, and the file Quick Sort is on, up to `timeout` to land
+    /// rather than silently dropping them (review F11). The window is already on its way down;
+    /// nothing new is queued. Pending dialogs and suggestions are simply abandoned.
+    pub fn finish_file_work_for_exit(&mut self, timeout: Duration) {
+        if let Some(queue) = self.quick_sort_queue.take() {
+            queue.stop(timeout);
+        }
         // The panel's settings, if they changed and the mode is still open.
         self.save_export_prefs();
         self.export.suggesting.clear();

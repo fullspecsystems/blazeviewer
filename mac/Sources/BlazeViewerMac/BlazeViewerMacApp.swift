@@ -67,6 +67,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    /// Set by the model. `prepare` is false while Quick Sort still has files to finish, and
+    /// `sorted` says when it has.
+    @MainActor static var quitHandlers: (prepare: () -> Bool, sorted: () -> Bool)?
+
+    /// The Dock, a closed window and a logout end up here without passing through the core, so
+    /// this is where they finish sorted files and confirmed exports.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let quit = Self.quitHandlers, !quit.prepare() else { return .terminateNow }
+            // `.common`, because AppKit runs a modal loop while it waits for the reply.
+            let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
+                MainActor.assumeIsolated {
+                    guard quit.sorted() else { return }
+                    timer.invalidate()
+                    _ = quit.prepare()
+                    NSApp.reply(toApplicationShouldTerminate: true)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            return .terminateLater
+        }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             if let handler = Self.openHandler {

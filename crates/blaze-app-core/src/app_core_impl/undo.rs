@@ -7,6 +7,7 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::quick_sort::SortWork;
 
 impl AppCore {
     /// **Undo** (`Ctrl+Z` / Edit menu) the last reversible edit. Today that's a saved rotation:
@@ -88,15 +89,29 @@ impl AppCore {
                 }
             },
             // Undo a Quick Sort: return the file (and its sidecars) and put it back in the
-            // deck — or, for a Copy, delete the copy we made. See `undo_quick_sort`.
+            // deck — or, for a Copy, take back the copy we made. See `UndoAction::Sorted`.
             UndoAction::Sorted {
                 index,
                 from,
                 to,
                 sidecars,
+                copies,
                 name,
                 mode,
-            } => self.undo_quick_sort(index, from, to, sidecars, name, mode),
+            } => {
+                let undo = SortWork::Undo {
+                    index,
+                    from,
+                    to,
+                    sidecars,
+                    copies,
+                    name,
+                    mode,
+                };
+                if !self.quick_sort_queue().submit(undo) {
+                    self.show_toast("Couldn't undo the sort");
+                }
+            }
         }
     }
 

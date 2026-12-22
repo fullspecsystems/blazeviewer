@@ -1074,6 +1074,25 @@ impl AppCoreHandle {
         self.core.metrics.report()
     }
 
+    /// The system wants the app to close: the Dock, a closed window or a logout, none of which
+    /// go through the core. `false` while Quick Sort still has files to finish. The host then
+    /// waits for [`sorting_done`](Self::sorting_done) and asks again.
+    fn prepare_to_quit(&mut self) -> bool {
+        self.core.now = Instant::now();
+        if !self.core.may_quit() {
+            return false;
+        }
+        self.core.clear_archive_passwords();
+        self.core
+            .finish_file_work_for_exit(std::time::Duration::from_secs(4));
+        true
+    }
+
+    fn sorting_done(&mut self) -> bool {
+        self.core.now = Instant::now();
+        self.core.sorting_done()
+    }
+
     /// Open the paths stashed by [`apply_launch_args`](Self::apply_launch_args) — called by
     /// the host once the canvas exists (the winit shell defers its launch open into
     /// `resumed()` the same way). Consumed exactly once: a second call returns `false` and
@@ -3456,13 +3475,13 @@ impl AppCoreHandle {
                     self.core.clear_archive_passwords();
                     // Let a confirmed export land rather than vanish (task #89, review F11).
                     self.core
-                        .finish_exports_for_exit(std::time::Duration::from_secs(4));
+                        .finish_file_work_for_exit(std::time::Duration::from_secs(4));
                     return Some(map_effect(C::Quit));
                 }
                 C::ShellFlowAction(Action::Quit) => {
                     self.core.clear_archive_passwords();
                     self.core
-                        .finish_exports_for_exit(std::time::Duration::from_secs(4));
+                        .finish_file_work_for_exit(std::time::Duration::from_secs(4));
                     return Some(map_effect(C::ShellFlowAction(Action::Quit)));
                 }
                 other => return Some(map_effect(other)),
@@ -5944,6 +5963,9 @@ mod ffi {
         fn launch_path_at(&self, i: usize) -> String;
         // The --metrics end-of-run summary ("" when off) — printed by the host on quit.
         fn metrics_report(&self) -> String;
+        // Closing by a route the core doesn't see: false = wait for sorting_done, then ask again.
+        fn prepare_to_quit(&mut self) -> bool;
+        fn sorting_done(&mut self) -> bool;
 
         // The Shortcuts editor (NS2.6): a Rust-side draft keymap; rows by (group, index),
         // edits by stable action id; chords display as macOS glyphs.

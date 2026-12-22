@@ -25,6 +25,16 @@ with any pre-release suffix carried only by the tag.
   deleted.
 - Undoing a delete while a folder is still loading keeps the photo on screen and the
   file list in step.
+- Quitting with files still waiting in Quick Sort finishes them first, then quits. Quit
+  again to stop right away.
+- Quick Sort copies to another drive appear under their real name only when they're
+  complete, and keep their date on Linux. If the original can't be removed, such as on a
+  locked card, Blaze Viewer says so and keeps the photo in the list.
+- Undoing a Quick Sort copy moves the copy to the Trash or Recycle Bin. If you've edited the
+  copy since, it's kept.
+- Sorting a JPEG no longer takes along the edits of a RAW file with the same name, or the
+  movie of a Live Photo with the same name.
+- On Mac, quitting from the Dock or by closing the window waits for exports to finish.
 - Deleting or sorting one photo no longer drops rotations you haven't saved on other photos,
   or your place in videos.
 - On Linux, HDR photos in HEIC and AVIF format (PQ and HLG) now open. They used to

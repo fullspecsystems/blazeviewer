@@ -18,7 +18,7 @@
 //! synchronous shape.
 
 use super::*;
-use crate::quick_sort::{SortDone, SortJob, SortMode, SortQueue, SortWork};
+use crate::quick_sort::{SortDone, SortJob, SortMode, SortQueue, SortWork, UndoError};
 
 impl AppCore {
     /// **Quick Sort** (`1`–`7`, `Shift+1`–`Shift+7`): file the displayed photo into slot
@@ -95,7 +95,7 @@ impl AppCore {
 
     /// The worker, spawned on first use so a session that never sorts (and every headless
     /// test that only exercises the guards) starts no thread.
-    fn quick_sort_queue(&mut self) -> &mut SortQueue {
+    pub(super) fn quick_sort_queue(&mut self) -> &mut SortQueue {
         self.quick_sort_queue.get_or_insert_with(SortQueue::new)
     }
 
@@ -114,8 +114,13 @@ impl AppCore {
                     mode,
                     result,
                 } => {
-                    if result.is_err() {
-                        self.show_toast("Couldn't undo the sort");
+                    if let Err(e) = result {
+                        if e == UndoError::CopyChanged {
+                            self.show_toast("The copy has changed since, so it was kept");
+                        } else {
+                            eprintln!("quick sort undo failed: {}: {e:?}", from.display());
+                            self.show_toast("Couldn't undo the sort");
+                        }
                     } else if current {
                         if mode == SortMode::Move {
                             self.restore_sorted_photo(index, &from);
@@ -125,6 +130,45 @@ impl AppCore {
                 }
             }
         }
+        let Some(queue) = self.quick_sort_queue.as_mut().filter(|q| q.quitting) else {
+            return;
+        };
+        if !queue.busy() {
+            queue.quitting = false;
+            self.effects
+                .push(contract::CoreEffect::ShellFlowAction(Action::Quit));
+        } else if self.toast.is_none() && self.toast_native.is_none() {
+            self.show_sorts_left();
+        }
+    }
+
+    /// Whether the app may close now. While sorted files are still waiting it may not: this says
+    /// so on screen, and [`poll_quick_sort`](Self::poll_quick_sort) asks the host to quit once
+    /// they are done. Asking again gives up on the files still waiting, which stay where they are.
+    pub fn may_quit(&mut self) -> bool {
+        let Some(queue) = self.quick_sort_queue.as_mut().filter(|q| q.busy()) else {
+            return true;
+        };
+        if std::mem::replace(&mut queue.quitting, true) {
+            return true;
+        }
+        self.show_sorts_left();
+        false
+    }
+
+    /// For a host that is closing and no longer ticks: apply what has finished, and say whether
+    /// everything has.
+    pub fn sorting_done(&mut self) -> bool {
+        self.poll_quick_sort();
+        !self.quick_sort_queue.as_ref().is_some_and(SortQueue::busy)
+    }
+
+    fn show_sorts_left(&mut self) {
+        let left = self.quick_sort_queue.as_ref().map_or(0, SortQueue::pending);
+        let files = if left == 1 { "file" } else { "files" };
+        self.show_toast(&format!(
+            "Finishing {left} {files}, then quitting. Quit again to stop."
+        ));
     }
 
     fn restore_sorted_photo(&mut self, index: usize, path: &Path) {
@@ -155,16 +199,29 @@ impl AppCore {
                         outcome.sidecar_failures
                     ));
                 }
+                // A locked card or a file open elsewhere: the copy is safe, but the photo is still
+                // here, so it goes back into the deck.
+                let original_left = job.mode == SortMode::Move && outcome.mode == SortMode::Copy;
+                if original_left {
+                    self.show_toast(&format!(
+                        "Copied to {}, but the original couldn't be removed",
+                        job.slot_label
+                    ));
+                }
                 if !current {
                     return;
+                }
+                if original_left {
+                    self.restore_sorted_photo(job.index, &job.src);
                 }
                 self.undo_stack.push(UndoAction::Sorted {
                     index: job.index,
                     from: job.src,
                     to: outcome.dest,
                     sidecars: outcome.sidecars,
+                    copies: outcome.copies,
                     name,
-                    mode: job.mode,
+                    mode: outcome.mode,
                 });
             }
             Err(e) => {
@@ -177,29 +234,6 @@ impl AppCore {
                     self.restore_sorted_photo(job.index, &job.src);
                 }
             }
-        }
-    }
-
-    /// Undo a completed Quick Sort: return the file (and its sidecars) and put it back in the
-    /// deck. The `Copy` half deletes the copy instead — see [`UndoAction::Sorted`].
-    pub(super) fn undo_quick_sort(
-        &mut self,
-        index: usize,
-        from: PathBuf,
-        to: PathBuf,
-        sidecars: Vec<(PathBuf, PathBuf)>,
-        name: String,
-        mode: SortMode,
-    ) {
-        if !self.quick_sort_queue().submit(SortWork::Undo {
-            index,
-            from,
-            to,
-            sidecars,
-            name,
-            mode,
-        }) {
-            self.show_toast("Couldn't undo the sort");
         }
     }
 }
@@ -235,6 +269,38 @@ mod tests {
         fn path(&self, rel: &str) -> PathBuf {
             self.0.join(rel)
         }
+    }
+
+    /// A locked card: the copy landed but the original is still there, so the photo stays in the
+    /// deck, and Undo takes back the copy.
+    #[test]
+    fn a_move_that_leaves_the_original_keeps_the_photo_in_the_deck() {
+        let t = TempTree::new("left");
+        let [a, b] = ["a.jpg", "b.jpg"].map(|n| t.write(n, "x"));
+        let mut core = test_core();
+        core.native_toast = true;
+        core.source = Arc::new(FsSource::new(vec![a.clone(), b]));
+        core.playlist = Playlist::new(2, 0);
+        core.root.clone_from(&t.0);
+        core.mark_resolved(0);
+        core.pending_delete = Some((core.now, 0)); // the keypress retired it
+        let job = SortJob {
+            index: 0,
+            src: a.clone(),
+            dest_dir: t.path("out"),
+            mode: SortMode::Move,
+            slot_label: "Keepers".into(),
+        };
+        let outcome = crate::quick_sort::perform(&a, &job.dest_dir, SortMode::Copy);
+        core.finish_quick_sort(true, job, outcome);
+
+        assert_eq!(core.source.path(0), Some(a.as_path()));
+        assert_eq!(core.source.len(), 2);
+        assert!(toast_of(&core).is_some_and(|m| m.contains("couldn't be removed")));
+        assert!(matches!(
+            core.undo_stack.last(),
+            Some(UndoAction::Sorted { mode: SortMode::Copy, copies, .. }) if copies.len() == 1
+        ));
     }
 
     impl Drop for TempTree {
@@ -320,6 +386,67 @@ mod tests {
             assert!(core.undo_stack.is_empty());
             assert_eq!(core.source.len(), 1);
             assert_eq!(core.source.path(0), Some(other.as_path()));
+        }
+    }
+
+    fn asked_to_quit(core: &AppCore) -> bool {
+        core.effects
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::ShellFlowAction(Action::Quit)))
+    }
+
+    /// Ten photos, each already sorted from the deck's point of view.
+    fn sort_ten(t: &TempTree) -> (AppCore, Vec<PathBuf>) {
+        let mut core = test_core();
+        core.native_toast = true;
+        configure(&mut core, 0, &t.path("out"), SortMode::Move);
+        let photos: Vec<_> = (0..10)
+            .map(|i| t.write(&format!("src/{i}.jpg"), "pixels"))
+            .collect();
+        for photo in &photos {
+            core.source = Arc::new(FsSource::new(vec![photo.clone()]));
+            core.pending_delete = None;
+            core.mark_resolved(0);
+            core.quick_sort_to_slot(0);
+        }
+        (core, photos)
+    }
+
+    #[test]
+    fn quitting_waits_for_the_files_still_being_sorted() {
+        let t = TempTree::new("quit");
+        let (mut core, photos) = sort_ten(&t);
+        core.handle(contract::CoreEvent::MenuAction(Action::Quit));
+        assert!(!asked_to_quit(&core));
+        assert_eq!(
+            toast_of(&core).as_deref(),
+            Some("Finishing 10 files, then quitting. Quit again to stop.")
+        );
+        drain_worker(&mut core);
+        assert!(
+            asked_to_quit(&core),
+            "it closes by itself once they are done"
+        );
+        assert!(core.may_quit());
+        assert!(photos.iter().all(|p| !p.exists()));
+        assert_eq!(std::fs::read_dir(t.path("out")).unwrap().count(), 10);
+    }
+
+    #[test]
+    fn quitting_twice_leaves_the_rest_where_they_are() {
+        let t = TempTree::new("quit_twice");
+        let (mut core, photos) = sort_ten(&t);
+        core.handle(contract::CoreEvent::MenuAction(Action::Quit));
+        core.handle(contract::CoreEvent::MenuAction(Action::Quit));
+        assert!(asked_to_quit(&core));
+        core.finish_file_work_for_exit(Duration::from_secs(10));
+        // Every photo is in exactly one of the two folders, with nothing half done.
+        let kept = photos.iter().filter(|p| p.exists()).count();
+        let moved = std::fs::read_dir(t.path("out")).map_or(0, Iterator::count);
+        assert_eq!(kept + moved, 10);
+        for photo in photos {
+            let sorted = t.path("out").join(photo.file_name().unwrap());
+            assert!(photo.exists() != sorted.exists(), "{}", photo.display());
         }
     }
 

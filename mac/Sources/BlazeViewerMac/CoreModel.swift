@@ -610,6 +610,11 @@ final class CoreModel {
                 }
             })
 
+        AppDelegate.quitHandlers = (
+            prepare: { [weak self] in self?.core.prepare_to_quit() ?? true },
+            sorted: { [weak self] in self?.core.sorting_done() ?? true }
+        )
+
         // Finder / Dock / "Open with" URLs (application:open:) — route through the same
         // classify-and-open path as a drop. Buffered by AppDelegate if they arrive before
         // this handler is installed (a cold double-click launch).

@@ -3765,6 +3765,10 @@ impl App {
     /// 3. Exit the loop; `run_app` returns and `Drop` then frees the renderer
     ///    (VRAM) and joins the decode pool — all while the window is already gone.
     fn begin_exit(&mut self) {
+        // Files still being sorted are finished first. The core quits when they're done.
+        if !self.core.may_quit() {
+            return;
+        }
         if let Some(a) = self.window.as_ref() {
             a.set_visible(false);
         }
@@ -4239,7 +4243,7 @@ impl App {
         blaze_decode::forget_openscad_renders();
         // A confirmed export gets a bounded chance to land rather than vanish (task #89, F11).
         self.core
-            .finish_exports_for_exit(std::time::Duration::from_secs(4));
+            .finish_file_work_for_exit(std::time::Duration::from_secs(4));
         self.core.failed.clear();
         self.core.preview_resident.clear();
         self.core.preview_watchdog = None;
