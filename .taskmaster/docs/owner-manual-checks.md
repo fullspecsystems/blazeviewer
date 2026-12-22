@@ -12,6 +12,21 @@ judge, and remove it when it's ticked or no longer applies. Say what is already 
 so JD never repeats a test. This replaces the subtasks of #168. Private file names
 and paths go in `.taskmaster/local/notes.md`, never here.
 
+## Pinned by JD
+
+- [ ] **4. Night mode, with a variety of content.** Turn it on in Settings → Video, then
+  **reopen the video**: a change only counts from the next time it opens. Use the same volume
+  with it on and off. On the Mac use MKV files or discs, because MP4 and MOV play through
+  Apple's player and don't change. On Windows any video will do. (#211. Shipped in 0.9.0, off
+  by default. Levels are tested. Nobody has listened.)
+  - [ ] A film with quiet talk and loud action. *Expect* clearer talk, softer explosions.
+  - [ ] A quiet drama or documentary. Listen for hiss or room noise coming up in the pauses.
+  - [ ] A concert or music video. Listen for the volume breathing in and out with the beat.
+  - [ ] A long silence or fade to black, then something loud. *Expect* no jump or crackle.
+  - [ ] A TV episode, which is even already. *Expect* little difference.
+  - [ ] An old or home recording, in mono or plain stereo.
+  - [ ] Seek and pause a few times. *Expect* no burst of sound when it starts again.
+
 ## Start here: shipped, but never seen or heard by a person
 
 - [ ] **1. Windows PC · Live Photos with sound.** Open a real iPhone Live Photo, rest on it
@@ -27,9 +42,6 @@ and paths go in `.taskmaster/local/notes.md`, never here.
 - [ ] **3. Windows PC · HDR.** The same, with Windows HDR on. Then move Windows' **SDR
   content brightness** slider. *Expect* Blaze's white to follow it, highlights above it,
   and no crash when you drag the window to an SDR display.
-- [ ] **4. Mac and Windows · Night mode.** Settings → Video → Night mode, then reopen a movie
-  with quiet talk and loud action. *Expect* clearer dialogue, softer peaks and no pumping
-  or crackle. Turn it off and compare. (#211. Off by default.)
 - [ ] **5. Windows PC · film sound.** Play one movie with AC-3 and one with DTS for a minute.
   *Expect* dialogue at a normal level and in step. (#211, #168.6)
 
@@ -88,6 +100,10 @@ and paths go in `.taskmaster/local/notes.md`, never here.
   `--new-window`. *Expect* one deck in the right order. (#93, #168.10)
 - [ ] **26. AMD graphics, if you have access to one.** An AV1 or VP9 HDR video, smaller than
   full size, and one filmed in portrait. (#218)
+
+- [ ] **32. The Copy question at 100% and 150% scaling.** Copy a photo with Ask first set in
+  Settings → General. *Expect* all the text and both buttons to fit. (#107. Seen at 125% and
+  175%, in both themes.)
 
 ## Linux, if you feel like it
 
