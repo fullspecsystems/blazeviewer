@@ -2240,49 +2240,49 @@
         "id": 230,
         "title": "Opening one file scans subfolders only when Blaze was closed",
         "description": "A cold launch with a single file follows 'Open new folders recursively'. The same file sent to a running Blaze browses only its own folder.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "details": "Dowd, 2026-12-21, Windows x64, the same in 0.8.0: 470 items against 87 for one movie folder. The manual describes the second behaviour. A candidate for 0.9.1. Check the Mac and Linux too.",
+        "details": "Dowd, 2026-12-21, Windows x64, the same in 0.8.0: 470 items against 87 for one movie folder. The manual describes the second behaviour. A candidate for 0.9.1. Check the Mac and Linux too.\n\nDone 2026-12-21: 613271b5 and 02f22ca1 (shared, Windows, Linux) and the Mac bridge commit after them. Folders opened while Blaze runs now follow the setting too. With it off, Alt+Up onto a folder with no photos of its own shows a message and keeps the photos, and the next Alt+Up goes on to the grandparent. That is deliberate: otherwise a library of year and month folders would be a dead end.",
         "testStrategy": "Open one file cold and warm with the setting on and off, and compare the item counts.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T00:50:00.000Z"
+        "updatedAt": "2026-12-22T03:00:00.000Z"
       },
       {
         "id": 231,
         "title": "settings.toml loses comments and unknown keys on every launch",
         "description": "Hand edits and keys from a newer version are dropped, although Settings::load() says they are kept.",
-        "status": "pending",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
-        "details": "Dowd, 0.9.0 x64 portable. Put a comment, accent_source = \"brand\" and some_future_key = 1 in settings.toml, launch with a photo, change nothing, wait about 3 s: the file is rewritten with the full default key set, and the comment and unknown key are gone. The picker_dir/last_folder cleanup uses toml_edit correctly, then a startup save drops them anyway. The save that does it wasn't identified. Either preserve them or correct the comment in load().",
+        "details": "Dowd, 0.9.0 x64 portable. Put a comment, accent_source = \"brand\" and some_future_key = 1 in settings.toml, launch with a photo, change nothing, wait about 3 s: the file is rewritten with the full default key set, and the comment and unknown key are gone. The picker_dir/last_folder cleanup uses toml_edit correctly, then a startup save drops them anyway. The save that does it wasn't identified. Either preserve them or correct the comment in load().\n\nDone 2026-12-21: 5515a9a4. A save merges into the file, and an unchanged file isn't written.",
         "testStrategy": "A test that loads and saves a file with a comment and an unknown key.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T01:45:00.000Z"
+        "updatedAt": "2026-12-22T03:00:00.000Z"
       },
       {
         "id": 232,
         "title": "Windows: opening a file while a crashed copy is shutting down",
         "description": "The file can be lost, or the new copy can run without the forwarding server.",
-        "status": "pending",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
-        "details": "Dowd, 0.9.0 x64, single_instance.rs. (A) Reproducible: force-kill Blaze and launch it with a file at once. The second launch forwards to the dying copy and exits, and nothing opens. (B) Seen once: a copy launched about 1 s after a kill took the standalone fallback, with no mutex or server, so later double-clicks opened separate windows. Closing normally and reopening at 50, 300 and 1000 ms always worked. Idea: retry acquire() and serve() once the old mutex is released, or retry forward() briefly.",
+        "details": "Dowd, 0.9.0 x64, single_instance.rs. (A) Reproducible: force-kill Blaze and launch it with a file at once. The second launch forwards to the dying copy and exits, and nothing opens. (B) Seen once: a copy launched about 1 s after a kill took the standalone fallback, with no mutex or server, so later double-clicks opened separate windows. Closing normally and reopening at 50, 300 and 1000 ms always worked. Idea: retry acquire() and serve() once the old mutex is released, or retry forward() briefly.\n\nDone 2026-12-21: e5bcd2b0. One window in 6 of 6 kill-and-relaunch runs, where 0.9.0 failed 4 of 6.",
         "testStrategy": "Kill and relaunch at several delays, then check that a third launch forwards.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T01:45:00.000Z"
+        "updatedAt": "2026-12-22T03:00:00.000Z"
       },
       {
         "id": 233,
         "title": "Windows library setup and CI: check every pinned version",
         "description": "CI only compares the FFmpeg version, and setup-libheif.ps1 can delete vcpkg.exe when git can't read the tree.",
-        "status": "pending",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "details": "Ember owns this, and JD approved the ci.yml change on 2026-12-21. (1) Compare decode-libs-windows.psd1 in the x64 and ARM64 CI jobs. (2) When git refuses C:\\vcpkg-pb for dubious ownership, as on the ARM64 VM, rev-parse returns nothing and the script re-pins, deletes vcpkg.exe and bootstraps. Stop with a clear message instead.",
+        "details": "Ember owns this, and JD approved the ci.yml change on 2026-12-21. (1) Compare decode-libs-windows.psd1 in the x64 and ARM64 CI jobs. (2) When git refuses C:\\vcpkg-pb for dubious ownership, as on the ARM64 VM, rev-parse returns nothing and the script re-pins, deletes vcpkg.exe and bootstraps. Stop with a clear message instead.\n\nDone 2026-12-21: c527b66c.",
         "testStrategy": "Run setup against a tree owned by another account. Change a pin and check that CI rebuilds.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T01:45:00.000Z"
+        "updatedAt": "2026-12-22T03:00:00.000Z"
       },
       {
         "id": 234,
@@ -2338,13 +2338,13 @@
         "id": 238,
         "title": "Opening a bare file name shows only that file",
         "description": "'cd photos' then 'blazeviewer a.jpg' gives a deck of one. A path with a folder in it lists the neighbours.",
-        "status": "pending",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
-        "details": "Seen on Linux with 0.8.0 and 0.9.0: '1 image(s)' instead of 'scanning folder…'. A bare name has an empty parent. The winit shell shares this code, so check Windows too. blaze-cli already makes some paths absolute (lib.rs:195). Related: #230.",
+        "details": "Seen on Linux with 0.8.0 and 0.9.0: '1 image(s)' instead of 'scanning folder…'. A bare name has an empty parent. The winit shell shares this code, so check Windows too. blaze-cli already makes some paths absolute (lib.rs:195). Related: #230.\n\nDone 2026-12-21: 613271b5 and the Mac bridge commit after 02f22ca1.",
         "testStrategy": "Launch with a bare name, ./name and an absolute path, and compare the counts.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T02:30:00.000Z"
+        "updatedAt": "2026-12-22T03:00:00.000Z"
       },
       {
         "id": 239,
@@ -2361,7 +2361,7 @@
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T02:30:00.000Z",
+      "lastModified": "2026-12-22T03:00:00.000Z",
       "taskCount": 94,
       "completedCount": 3,
       "tags": [

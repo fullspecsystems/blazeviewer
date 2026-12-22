@@ -21,8 +21,8 @@ with any pre-release suffix carried only by the tag.
   recursively". Before, only a folder opened at startup did.
 - Opening one photo now shows just its own folder when Blaze Viewer starts, as it
   already did when Blaze Viewer was running. The "open new folders recursively" setting
-  still applies to folders. On Windows and Linux, `blazeviewer photo.jpg` typed in a
-  terminal now browses that folder instead of showing only the one photo.
+  still applies to folders. Opening a photo by
+  name in a terminal now browses that folder instead of showing only the one photo.
 - Comments and other hand edits in settings.toml and keymap.toml, including settings
   from a newer version, are kept when Blaze Viewer saves. Starting Blaze Viewer no
   longer rewrites settings.toml when nothing changed.
