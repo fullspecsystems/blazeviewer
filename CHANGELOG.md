@@ -7,18 +7,20 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-21
+
 ### Highlights
 
 **Movie night on Mac and Windows.** Open an unencrypted DVD or Blu-ray
 folder and press **P**, or jump straight to a chapter from the poster.
-Browse episodes, adjust picture subtitles and preview scenes as you scrub.
+Browse episodes, adjust picture subtitles, and preview scenes as you scrub.
 
 **HDR and iPhone video on Windows.** iPhone videos and most 4K movies play
-without Microsoft's paid HEVC extension. HDR photos and videos now show at
+without Microsoft’s paid HEVC extension. HDR photos and videos now show at
 the right brightness.
 
-**More ways to read PDFs.** Browse PDFs inside archives, jump to a page
-and copy text on Mac, Windows and now the Linux AppImage.
+**More ways to read PDFs.** Browse PDFs inside archives, jump to a page,
+and copy text on Mac, Windows, and now the Linux AppImage.
 
 **3D model details.** Check dimensions and estimated solid volume before printing.
 
@@ -2228,7 +2230,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.5.0...v0.6.0
