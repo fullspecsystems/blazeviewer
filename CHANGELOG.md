@@ -13,6 +13,11 @@ with any pre-release suffix carried only by the tag.
   You can use, change and share it, but not to offer a competing product.
   Version 0.9.0 and earlier keep their original license.
 
+### Fixed
+
+- On Windows, opening a photo right after Blaze Viewer crashed or was force-closed
+  could leave later photos opening in separate windows, or open nothing.
+
 ## [0.9.0] - 2026-12-21
 
 ### Highlights
@@ -165,8 +170,6 @@ and copy text on Mac, Windows, and now the Linux AppImage.
 
 ### Fixed
 
-- On Windows, opening a photo right after Blaze Viewer crashed or was force-closed
-  could leave later photos opening in separate windows, or open nothing.
 - On Windows, updated the libraries that read HEIC and AVIF photos to versions with
   security fixes. A specially crafted photo could otherwise exploit the older ones.
 - On Windows, **Ctrl+Z** brings back a deleted photo when Explorer hides file
