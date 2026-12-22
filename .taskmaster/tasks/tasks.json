@@ -1964,10 +1964,10 @@
         "status": "pending",
         "priority": "medium",
         "dependencies": [],
-        "details": "In the three-clip feature on 6a82e9b6, 7 of 8 marks were exact. Local time 536.410867 landed at 536.5777. A second positioning pass could add noticeable delay on SMB. Keep the corrected clock origin and PGS timing.",
+        "details": "In the three-clip feature on 6a82e9b6, 7 of 8 marks were exact. Local time 536.410867 landed at 536.5777. A second positioning pass could add noticeable delay on SMB. Keep the corrected clock origin and PGS timing.\n\n2026-12-21, Armin on ARM64, with FFmpeg 8.1.3 and 8.1.4 alike: an ordinary seek back in a Blu-ray folder also lands late. The picture was at 8.0 s while the player showed 0:07, and the log shows Media Foundation landing past the target. So this isn't only chapters, and it can be about a second. The folder was hand-made from a synthetic 1080p30 H.264 M2TS with a keyframe every 60 frames. Try a real disc before deciding how much it matters.",
         "testStrategy": "Compare first visible frame, A/V sync and p50/p95/p99 latency on local and SMB clips with and without a retry. Check a paused jump, a seek from the poster and rapid superseding seeks.",
         "subtasks": [],
-        "updatedAt": "2026-12-20T17:36:08.462Z"
+        "updatedAt": "2026-12-22T04:45:00.000Z"
       },
       {
         "id": 210,
@@ -2228,13 +2228,13 @@
         "id": 229,
         "title": "Update FFmpeg from 8.1.3 to 8.1.4",
         "description": "A bug-fix release from 2026-11-30 with many bounds and leak fixes.",
-        "status": "review",
+        "status": "done",
         "priority": "medium",
         "dependencies": [],
-        "details": "Planned for 0.9.1. Every 0.9.0 movie test ran on 8.1.3, and FFmpeg's security page listed no CVE against 8.1.3 on 2026-12-21. Re-pin with the checklist in scripts/ffmpeg-windows.psd1 and the Mac build script. Look at Sparkle 2.11.0 at the same time (we ship 2.9.4).\n\n2026-12-21: FFmpeg 8.1.4 landed in e16339fc for the Mac, Windows and Linux. 37 clips decode identically on the Mac. Ember compared films, a DVD and Dolby Vision on x64. Open: Armin's ARM64 pass and the first Windows CI rebuild. Sparkle 2.11.0 is in too: on the clean macOS VM the real 0.9.0 updated to a build with it, and that build updated itself again. JD must approve the new sign_update once (check 0 in owner-manual-checks.md).",
+        "details": "Planned for 0.9.1. Every 0.9.0 movie test ran on 8.1.3, and FFmpeg's security page listed no CVE against 8.1.3 on 2026-12-21. Re-pin with the checklist in scripts/ffmpeg-windows.psd1 and the Mac build script. Look at Sparkle 2.11.0 at the same time (we ship 2.9.4).\n\n2026-12-21: FFmpeg 8.1.4 landed in e16339fc for the Mac, Windows and Linux. 37 clips decode identically on the Mac. Ember compared films, a DVD and Dolby Vision on x64. Open: Armin's ARM64 pass and the first Windows CI rebuild. Sparkle 2.11.0 is in too: on the clean macOS VM the real 0.9.0 updated to a build with it, and that build updated itself again. JD must approve the new sign_update once (check 0 in owner-manual-checks.md).\n\nDone 2026-12-21. ARM64 (Armin, e16339fc): suites pass (decode 640, core 1483), and 54 samples give the same 793 result lines with the 8.1.3 and 8.1.4 DLLs. MKV, MP4, DVD and Blu-ray folders and Live Photos play and seek in the app. Synthetic files, software decoding, SDR. Windows CI rebuilt and passed. The Mac's sign_update approval is check 0 in owner-manual-checks.md.",
         "testStrategy": "The movie, disc, seek and sync checks on Mac and Windows.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T03:20:00.000Z"
+        "updatedAt": "2026-12-22T04:45:00.000Z"
       },
       {
         "id": 230,
@@ -2357,12 +2357,24 @@
         "testStrategy": "scripts/test-appimage.sh, made strict on Wayland's exit status.",
         "subtasks": [],
         "updatedAt": "2026-12-22T02:30:00.000Z"
+      },
+      {
+        "id": 240,
+        "title": "Windows: a Blu-ray's H.264 video is called just \"Video\"",
+        "description": "Details and the player show \"Video\" instead of the codec name for H.264 in a Blu-ray folder.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Armin on ARM64, 2026-12-21, with a BDMV folder hand-made from an H.264 M2TS. Not seen with a real disc yet, so check one first. The H.264 pictures come from Media Foundation there, and our Windows FFmpeg has no H.264 decoder, so the codec name may be missing from whichever probe Details uses.",
+        "testStrategy": "Open a real H.264 Blu-ray folder and compare its Details with the same clip as a loose .m2ts.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T04:45:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T03:45:00.000Z",
-      "taskCount": 94,
+      "lastModified": "2026-12-22T04:45:00.000Z",
+      "taskCount": 95,
       "completedCount": 3,
       "tags": [
         "master"
