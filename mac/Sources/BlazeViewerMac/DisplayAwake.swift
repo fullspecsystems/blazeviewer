@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keeps the screen on while a video plays. AVPlayer does this by itself, but the videos Blaze
+/// Keeps the screen on while a video or slideshow plays. AVPlayer does this by itself, but the videos Blaze
 /// plays through FFmpeg need it.
 @MainActor
 final class DisplayAwake {
@@ -15,7 +15,7 @@ final class DisplayAwake {
             self.activity = nil
         } else {
             activity = ProcessInfo.processInfo.beginActivity(
-                options: .idleDisplaySleepDisabled, reason: "Playing a video")
+                options: .idleDisplaySleepDisabled, reason: "Playing a video or slideshow")
         }
     }
 }

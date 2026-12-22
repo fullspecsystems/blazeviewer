@@ -155,6 +155,22 @@ mod tests {
             .expect("tick emits SetWake")
     }
 
+    /// The screen stays on while the photos change by themselves, and only then.
+    #[test]
+    fn the_display_stays_awake_while_a_slideshow_runs() {
+        let mut core = running_slideshow();
+        assert!(core.wants_display_awake());
+        core.dialog_open = true;
+        assert!(!core.wants_display_awake(), "a question pauses it");
+        core.dialog_open = false;
+        core.toggle_slideshow();
+        assert!(!core.wants_display_awake(), "stopped");
+        core.toggle_slideshow();
+        assert!(core.wants_display_awake());
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(Vec::new()));
+        assert!(!core.wants_display_awake(), "nothing to show");
+    }
+
     #[test]
     fn a_bracket_tap_is_one_tenth() {
         let mut core = core();

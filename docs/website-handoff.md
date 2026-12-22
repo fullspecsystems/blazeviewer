@@ -6,6 +6,12 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · The screen stays on during a slideshow (all platforms)**
+
+- A running slideshow keeps the screen on, like a video. It can sleep again when
+  the slideshow stops, or waits for an open window or a paused video.
+- This replaces "Photos and slideshows are unchanged" in Ember's note below.
+
 **Unreleased · Rowan · Esc in full screen asks first (all platforms)**
 
 - In Quick Full Screen, and in the Mac's own full screen, Esc now asks "Quit
@@ -14,6 +20,9 @@ the published manual. Use the Git history of this file for earlier releases.
   still quits at once, and so do ⌘Q, the menus and the close button.
 - Settings → General has **Esc in full screen**: Quit Blaze, Ask first (the
   default) or Leave full screen.
+- In the Mac's own full screen, the question names the shortcut the View menu
+  shows: 🌐F on a keyboard with a Globe key, ⌃⌘F on others. Both work with a
+  Globe key. In Quick Full Screen it names F, or the user's own key.
 - Update the General settings guide and the Quit row in Shortcuts. Recapture the
   General tab.
 - Tested on macOS 15 in both kinds of full screen, and on Linux. Windows still

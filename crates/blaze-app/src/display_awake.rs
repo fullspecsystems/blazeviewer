@@ -1,4 +1,4 @@
-//! Keep the screen on while a video plays, by asking the Linux desktop over D-Bus.
+//! Keep the screen on while a video or slideshow plays, by asking the Linux desktop over D-Bus.
 //!
 //! The answer can take a moment, so a thread of its own does the asking. The desktop drops the
 //! request by itself if Blaze closes or crashes.
@@ -19,7 +19,7 @@ struct Service {
 }
 
 const APP: &str = "Blaze Viewer";
-const REASON: &str = "Playing a video";
+const REASON: &str = "Playing a video or slideshow";
 const SERVICES: [Service; 2] = [
     Service {
         name: "org.freedesktop.ScreenSaver",

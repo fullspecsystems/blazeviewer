@@ -2144,11 +2144,18 @@ impl AppCore {
     /// while the video on screen is playing or means to (through a seek or a
     /// buffering stall, so the request doesn't flicker), and false once it is
     /// paused, stopped, ended, failed, closed, or no longer the item shown.
+    /// A slideshow holds it too, while the photos change by themselves: not
+    /// under a dialog or at a paused video, which both make it wait.
     /// Each host turns this into its own power request (Windows
     /// `SetThreadExecutionState`, macOS IOPMAssertion, Linux the idle inhibitor)
     /// and re-reads it after every event it handles.
     pub fn wants_display_awake(&self) -> bool {
-        self.video_shows_pause()
+        let paused = |v: &ActiveVideoBackend| v.state() == crate::video::VideoSessionState::Paused;
+        let slideshow = self.slideshow.on
+            && self.source.len() > 1
+            && !self.dialog_open
+            && !self.video.as_ref().is_some_and(paused);
+        self.video_shows_pause() || slideshow
     }
 
     /// Whether the playback clock is running. Drives timed repaints and
@@ -2287,6 +2294,14 @@ mod tests {
             assert_eq!(core.wants_display_awake(), awake, "{state:?}");
         }
 
+        let Some(ActiveVideoBackend::Native(p)) = core.video.as_mut() else {
+            unreachable!()
+        };
+        p.on_state_changed(blaze_decode::VideoSessionId(7), Paused);
+        core.source = super::super::test_support::five_photos();
+        core.slideshow.on = true;
+        assert!(!core.wants_display_awake(), "it waits for the video");
+        core.slideshow.on = false;
         let Some(ActiveVideoBackend::Native(p)) = core.video.as_mut() else {
             unreachable!()
         };

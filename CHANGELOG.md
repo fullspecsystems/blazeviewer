@@ -89,8 +89,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, Settings and Blaze Viewer's questions and messages stay in front of the
   viewer, including in full screen, even after you click the photo. When one closes,
   the viewer has the keyboard again.
-- The screen stays on while a video plays. It can go to sleep again once
-  the video is paused or stopped.
+- The screen stays on while a video or slideshow plays, and can go to sleep again once it's
+  paused or stopped.
 - On Windows and Linux, Reset in Settings asks before it restores the defaults, and
   names what it would clear: Quick Sort folders, AI setup and subtitle style.
 - On Windows, starting Blaze Viewer again while it's running brings its window to the
