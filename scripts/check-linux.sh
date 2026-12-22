@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The **Linux gate** (task #71): clippy `-D warnings` + tests + a release build over the whole
-# workspace, run inside the Ubuntu 26.04 appimage container — the only environment with the
-# FFmpeg 8 / libheif 1.21 the `livephoto`+`libheif` build links (a stock `ubuntu-latest` runner
+# workspace, run inside the Ubuntu 22.04 appimage container — the only environment with the
+# FFmpeg 8 / libheif 1.23 the `livephoto`+`libheif` build links (a stock `ubuntu-latest` runner
 # does NOT have them, which is why this can't be a plain hosted job).
 #
 # Reusable: run it locally on a Mac/Windows via OrbStack/Docker, or from the self-hosted CI
@@ -54,7 +54,7 @@ FEATURES="blaze-app/livephoto,blaze-app/libheif,blaze-app/linux-pdf"
 # cargo registry volume is read-mostly. APPIMAGE_EXTRACT_AND_RUN isn't needed (no packaging here).
 "$ENGINE" run --rm --platform "$PLATFORM" \
   -v "$PWD":/src -w /src \
-  -v "blazeviewer-target-$ARCH:/cargo-target" \
+  -v "blazeviewer-target-2204-$ARCH:/cargo-target" \
   -v "blazeviewer-cargo-registry:/opt/cargo/registry" \
   -e CARGO_TARGET_DIR=/cargo-target \
   "$IMAGE" bash -euo pipefail -c "

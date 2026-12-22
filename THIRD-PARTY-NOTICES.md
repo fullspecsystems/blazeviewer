@@ -33,8 +33,8 @@ missing rather than shipping a binary without them:
 | lopdf (PDF details on Windows and Linux, decryption on Windows) | 0.48.0 | exact pin (`=0.48.0`) in `crates/blaze-decode/Cargo.toml` |
 | pdftext (PDF text selection, Windows and Linux) | 0.3.0, modified | `crates/blaze-decode/vendor/pdftext` |
 
-Linux takes libheif/FFmpeg from the build distro and bundles the resulting shared objects, so
-its versions track that distro rather than the vcpkg pin.
+The Linux AppImage bundles libheif, libde265, dav1d and FFmpeg as shared objects.
+`scripts/build-linux-libs.sh` builds them from the same pinned versions as Windows and macOS.
 
 ## How the LGPL obligations are met
 
@@ -104,8 +104,8 @@ releases pinned in `scripts/decode-libs-windows.psd1`, whose patches apply uncha
 
 ## dav1d (AV1 decoder) — BSD-2-Clause
 
-Shipped as `dav1d.dll` on Windows (`--features dav1d`, task #76) for animated AVIF playback.
-Windows-only in effect: macOS uses Image I/O and Linux uses FFmpeg for that path. BSD-2-Clause
+Shipped as `dav1d.dll` on Windows (`--features dav1d`, task #76) for animated AVIF playback, and in
+the Linux AppImage, where FFmpeg and libheif use it. Not used on macOS, which has Image I/O. BSD-2-Clause
 is attribution-only — linkage is legally irrelevant here, and the DLL is simply a consequence of
 the shared vcpkg tree. Homepage: https://code.videolan.org/videolan/dav1d
 
@@ -293,8 +293,7 @@ Linux AppImage; **not used on macOS**, which decodes HEIC via Apple Image I/O �
 no libheif exposure at all. Homepage: https://github.com/strukturag/libheif
 
 Its plugin loader is compiled **off** (`-DENABLE_PLUGIN_LOADING=OFF` via the pinned portfile),
-so nothing is `dlopen`'d outside the shipped DLL set on Windows. The Linux AppImage is the
-exception and does use the dlopen'd plugins — see the AppImage section below.
+so nothing is `dlopen`'d outside the shipped libraries. The Linux AppImage is built the same way.
 
 Relink, license text, attribution and source: see *How the LGPL obligations are met* above.
 
@@ -343,12 +342,11 @@ map) lives in `.taskmaster/docs/ffmpeg-compliance.md`.
 
 ## Linux AppImage bundled libraries
 
-`scripts/release-linux.sh` bundles the specialized decode stack — FFmpeg (LGPL-2.1+ core),
-libheif + its dlopen'd codec plugins (libde265, libaom (BSD-2-Clause), …) — as *shared*
-libraries inside the AppImage, per the AppImage excludelist model. Because they are shared
-objects the user can replace, the LGPL relink condition is satisfied by construction. Their
-license texts ship in `usr/share/licenses`; a generated per-release manifest covering the
-plugins' full transitive set is a future improvement.
+The AppImage bundles FFmpeg, libheif, libde265 and dav1d as *shared* libraries, built from pinned
+sources by `scripts/build-linux-libs.sh`. That FFmpeg is LGPL and decode-only, and the script stops
+if a GPL or nonfree part is enabled. Because the libraries are shared files in `usr/lib`, a user can
+replace them, which satisfies the relink condition above. The GTK libraries come from the build
+distro, Ubuntu 22.04.
 
 ## Operating-system codecs (not bundled)
 
