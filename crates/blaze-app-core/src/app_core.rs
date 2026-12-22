@@ -112,6 +112,14 @@ pub struct Viewport {
     pub scale_factor: f32,
 }
 
+/// The files the open permanent-delete question names. Yes deletes these and nothing else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingDelete {
+    pub path: PathBuf,
+    /// The Live Photo's movie, when the question named one.
+    pub movie: Option<PathBuf>,
+}
+
 /// The platform-neutral orchestration state the shell drives. Grows as step 5 relocates
 /// field groups off the winit shell; the shell holds one `AppCore` and reaches its state
 /// through `self.core.*` (fields are `pub` during the incremental move — they collapse
@@ -743,7 +751,7 @@ pub struct AppCore {
     /// dialog opens, consumed when it answers Yes. The dialog itself stays shell-owned.
     /// A path, never an index: the deck can change while the question is on screen, and the
     /// answer is about the file it named.
-    pub pending_confirm_delete: Option<PathBuf>,
+    pub pending_confirm_delete: Option<PendingDelete>,
     /// The archive path awaiting a password (pure data): set when the password prompt opens,
     /// carried so a submit re-opens that archive and a cancel/dismiss forgets it. The prompt +
     /// the worker spawn stay shell-owned; this is just the pending target. NS0 5.6.

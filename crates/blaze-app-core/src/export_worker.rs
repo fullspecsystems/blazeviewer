@@ -105,6 +105,14 @@ impl ExportWorker {
         ExportWorker { jobs, done }
     }
 
+    /// A worker that writes nothing, and the jobs it's handed.
+    #[cfg(test)]
+    pub(crate) fn idle() -> (ExportWorker, Receiver<ExportJob>) {
+        let (jobs, queued) = std::sync::mpsc::channel();
+        let (_, done) = std::sync::mpsc::channel();
+        (ExportWorker { jobs, done }, queued)
+    }
+
     /// Queue a job. `false` if the worker is gone.
     pub fn submit(&self, job: ExportJob) -> bool {
         self.jobs.send(job).is_ok()

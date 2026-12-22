@@ -351,10 +351,24 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
         rivals.iter().any(|rival| claim(rival, ext) > mine)
     };
 
+    // On a disk where `A` and `a` are two files, a companion belongs to the picture spelled the
+    // way it is, if there is one.
+    let twins: Vec<&str> = siblings
+        .iter()
+        .filter(|sib| sib.eq_ignore_ascii_case(image_name) && *sib != image_name)
+        .map(String::as_str)
+        .collect();
+    let twins_file = |sib: &str| {
+        !sib.starts_with(stem) && twins.iter().any(|twin| sib.starts_with(split_name(twin).0))
+    };
+
     let mut out: Vec<SidecarCandidate> = Vec::new();
     for sib in siblings {
         if sib.eq_ignore_ascii_case(image_name) {
             continue; // a file is never its own companion
+        }
+        if twins_file(sib) {
+            continue;
         }
         let lower = sib.to_ascii_lowercase();
 
@@ -402,6 +416,12 @@ pub fn companions_in(image_name: &str, siblings: &[String]) -> Vec<SidecarCandid
     }
     // Stable order regardless of what `read_dir` returned, so an outcome (and its undo entry)
     // is reproducible.
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    // Two labels that differ only in case would land under one name. The one spelled like the
+    // picture goes, and the other stays.
+    out.sort_by_key(|c| !c.name.starts_with(stem));
+    let mut taken = std::collections::HashSet::new();
+    out.retain(|c| taken.insert(c.renamed_for(image_name)));
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
@@ -622,7 +642,8 @@ pub(crate) fn flush_unsupported(e: &std::io::Error) -> bool {
 
 /// Move a file, falling back to copy-then-remove when the rename cannot cross the boundary
 /// between `from` and `to` (`EXDEV` — a different volume, or an SMB/NFS mount). Returns
-/// `SortMode::Copy` if the file was copied but the original couldn't be removed.
+/// `SortMode::Copy` if the file was copied but the original couldn't be removed. Never replaces
+/// a file at `to`: a plain rename would, without a word.
 pub fn move_file(from: &Path, to: &Path) -> Result<SortMode, String> {
     // Wrapped in a closure rather than passed as `std::fs::rename`: the generic fn item binds
     // its lifetimes early, so it doesn't satisfy the `for<'a>` bound `move_file_with` needs.
@@ -642,6 +663,9 @@ fn move_file_with(
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
     remove: impl Fn(&Path) -> std::io::Result<()>,
 ) -> Result<SortMode, String> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(format!("{} already exists", to.display()));
+    }
     match rename(from, to) {
         Ok(()) => return Ok(SortMode::Move),
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
@@ -1156,6 +1180,34 @@ mod tests {
     #[test]
     fn a_video_does_not_claim_a_same_stem_mov() {
         assert!(found("movie.mkv", &["movie.mkv", "movie.mov"]).is_empty());
+    }
+
+    /// Where `A` and `a` are two files, each picture takes its own labels, and never two that
+    /// would land under one name.
+    #[test]
+    fn names_that_differ_only_in_case_keep_to_their_own_picture() {
+        let folder = ["A.jpg", "A.txt", "a.jpg", "a.txt", "a.xmp"];
+        assert_eq!(found("A.jpg", &folder), ["A.txt"]);
+        assert_eq!(found("a.jpg", &folder), ["a.txt", "a.xmp"]);
+        // Alone, a picture still takes a label whose case differs.
+        assert_eq!(found("A.jpg", &["A.jpg", "a.txt"]), ["a.txt"]);
+        assert_eq!(found("A.jpg", &["A.jpg", "a.txt", "A.txt"]), ["A.txt"]);
+        assert_eq!(found("Ab.jpg", &["Ab.jpg", "aB.txt", "AB.txt"]).len(), 1);
+    }
+
+    /// A move never replaces a file, even one that appeared after its name was found free.
+    #[test]
+    fn a_move_never_replaces_a_file() {
+        let dir = std::env::temp_dir().join(format!("blaze_no_replace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&from, b"mine").unwrap();
+        std::fs::write(&to, b"theirs").unwrap();
+        assert!(move_file(&from, &to).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Qualified subtitle names — the case a fixed candidate set can never express, since the

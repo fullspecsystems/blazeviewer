@@ -60,12 +60,18 @@ with any pre-release suffix carried only by the tag.
 - A damaged file inside an archive no longer stops other pictures from loading.
 - One setting that Blaze Viewer doesn't recognize, such as one from a newer version, no longer
   resets all your settings. It's kept in settings.toml. If the file is damaged, Blaze Viewer
-  keeps what it can read and saves the old file as settings.toml.bad.
+  keeps what it can read and saves the old file as settings.toml.bad. A Quick Sort folder that
+  no longer says whether to move or copy is turned off.
 - Quitting with files still waiting in Quick Sort finishes them first, then quits. Quit
   again to stop right away.
 - Quick Sort copies to another drive appear under their real name only when they're
   complete, and keep their date on Linux. If the original can't be removed, such as on a
   locked card, Blaze Viewer says so and keeps the photo in the list.
+- Quick Sort never replaces a file that's already there, and where names can differ only in
+  capitals, each photo keeps its own label files.
+- Opening a photo while Blaze Viewer finishes Quick Sort files before quitting keeps it open.
+- An export never replaces a file that arrives after you choose its name.
+- Changing a shortcut keeps an action's other keys. They were lost if Settings didn't show them.
 - Undoing a Quick Sort copy moves the copy to the Trash or Recycle Bin. If you've edited the
   copy since, it's kept.
 - Sorting a JPEG no longer takes along the edits of a RAW file with the same name, or the
@@ -78,6 +84,8 @@ with any pre-release suffix carried only by the tag.
   or your place in videos.
 - On cards and shared drives used with a Mac, the hidden files that start with "._" no
   longer show up as broken photos.
+- On Mac and Linux, choosing another audio track after a shorter one has ended keeps the picture
+  going.
 - On Linux, Live Photos play with sound on Ubuntu 22.04, Ubuntu 24.04 and Debian 12 too.
 - On Windows and Linux, file and folder names in Korean, Japanese, Chinese, Thai and other
   scripts show their own letters in the panels, messages and questions. They were boxes.

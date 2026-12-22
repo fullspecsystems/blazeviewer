@@ -156,6 +156,13 @@ impl AppCore {
         false
     }
 
+    /// Someone opened something while the last files were being sorted: finish them, and stay.
+    pub fn stay_open(&mut self) {
+        if let Some(queue) = self.quick_sort_queue.as_mut() {
+            queue.quitting = false;
+        }
+    }
+
     /// For a host that is closing and no longer ticks: apply what has finished, and say whether
     /// everything has.
     pub fn sorting_done(&mut self) -> bool {
@@ -431,6 +438,18 @@ mod tests {
         assert!(core.may_quit());
         assert!(photos.iter().all(|p| !p.exists()));
         assert_eq!(std::fs::read_dir(t.path("out")).unwrap().count(), 10);
+    }
+
+    /// Opening something while the last files are being sorted means Blaze is still wanted.
+    #[test]
+    fn opening_something_while_quitting_keeps_it_open() {
+        let t = TempTree::new("quit_stay");
+        let (mut core, photos) = sort_ten(&t);
+        core.handle(contract::CoreEvent::MenuAction(Action::Quit));
+        core.stay_open();
+        drain_worker(&mut core);
+        assert!(!asked_to_quit(&core));
+        assert!(photos.iter().all(|p| !p.exists()), "the files still land");
     }
 
     #[test]

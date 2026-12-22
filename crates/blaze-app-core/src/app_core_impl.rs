@@ -6023,7 +6023,10 @@ mod tests {
         // Dismissing the Scanning dialog cancels the scan (+ the always-safe archive cancel),
         // closes, and clears the pending confirm/password — the Esc-guard is armed too.
         let mut core = test_core();
-        core.pending_confirm_delete = Some("/tmp/a.jpg".into());
+        core.pending_confirm_delete = Some(crate::app_core::PendingDelete {
+            path: "/tmp/a.jpg".into(),
+            movie: None,
+        });
         core.password_archive = Some(std::path::PathBuf::from("/tmp/a.zip"));
         core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::Dismissed(Some(contract::DialogKind::Scanning)),
@@ -6066,7 +6069,10 @@ mod tests {
     fn confirm_answered_no_takes_pending_and_closes_without_delete() {
         // A "No"/cancel on the delete-confirm clears the pending item and closes — no delete.
         let mut core = test_core();
-        core.pending_confirm_delete = Some("/tmp/a.jpg".into());
+        core.pending_confirm_delete = Some(crate::app_core::PendingDelete {
+            path: "/tmp/a.jpg".into(),
+            movie: None,
+        });
         core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::ConfirmAnswered(false),
         ));

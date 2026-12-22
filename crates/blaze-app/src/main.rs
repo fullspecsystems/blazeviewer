@@ -3039,8 +3039,9 @@ impl App {
         // end-to-end and ignores `mf`).
         let ff = self.core.audio_row_ff_stream(row);
         let mf = self.core.audio_row_mf_stream(row);
+        let at = self.core.video_position().unwrap_or_default();
         let seq = match &self.video_audio {
-            Some(audio) if ff >= 0 || mf >= 0 => audio.set_track(ff, mf),
+            Some(audio) if ff >= 0 || mf >= 0 => audio.set_track(ff, mf, at),
             // The poster case was handled above. The engine can still be
             // opening or the current disc part may be silent.
             None => {
@@ -5466,6 +5467,7 @@ impl ApplicationHandler for App {
             let raise = single_instance::take_raise();
             let forwarded = single_instance::take_forwarded();
             if raise || !forwarded.is_empty() {
+                self.core.stay_open();
                 if let Some(w) = self.window.as_ref() {
                     w.set_minimized(false);
                     w.focus_window();

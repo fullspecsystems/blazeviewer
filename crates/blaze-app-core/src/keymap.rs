@@ -452,19 +452,25 @@ impl Keymap {
     /// bound elsewhere, so the editor can note "moved from …". Rebuilds the index.
     pub fn set_slot(&mut self, action: Action, slot: usize, chord: KeyChord) -> Option<Action> {
         let stolen_from = self.action_for(&chord).filter(|&a| a != action);
-        // Remove this chord wherever it currently lives (incl. the target), so it can't
-        // end up bound to two actions.
-        for chords in self.by_action.values_mut() {
+        // Remove this chord from every other action, so it can't end up bound to two.
+        for (_, chords) in self.by_action.iter_mut().filter(|(a, _)| **a != action) {
             chords.retain(|c| *c != chord);
         }
-        // Place it in the requested slot of the target's (now ≤2) list.
-        let cur = self.by_action.get(&action).cloned().unwrap_or_default();
-        let mut slots: [Option<KeyChord>; 2] = [cur.first().copied(), cur.get(1).copied()];
-        if slot < slots.len() {
-            slots[slot] = Some(chord);
+        // Place it in the requested slot. The editor shows two; any others stay as they are.
+        let chords = self.by_action.entry(action).or_default();
+        match chords.iter().position(|c| *c == chord) {
+            // Its other visible key: the two change places.
+            Some(at) if at < 2 && slot < chords.len() => chords.swap(at, slot),
+            hidden => {
+                match chords.get_mut(slot) {
+                    Some(old) => *old = chord,
+                    None => chords.push(chord),
+                }
+                if let Some(at) = hidden {
+                    chords.remove(at);
+                }
+            }
         }
-        self.by_action
-            .insert(action, slots.into_iter().flatten().collect());
         self.rebuild_index();
         stolen_from
     }
@@ -1331,6 +1337,39 @@ mod tests {
         km.clear_slot(Action::RandomPrev, 0);
         assert_eq!(km.slot(Action::RandomPrev, 0), Some(chord("Shift+X")));
         assert_eq!(km.action_for(&chord("Z")), None);
+    }
+
+    /// The editor shows two keys. Changing one of them keeps the others that still work.
+    #[test]
+    fn set_slot_keeps_the_keys_the_editor_does_not_show() {
+        let chord = |s: &str| KeyChord::parse(s).unwrap();
+        for slot in [0, 1] {
+            let mut km = Keymap::defaults();
+            km.set_slot(Action::PlayPause, slot, chord("F6"));
+            assert_eq!(km.slot(Action::PlayPause, slot), Some(chord("F6")));
+            for hidden in ["Cmd+Down", "Alt+Down", "NumpadEnter"] {
+                let action = km.action_for(&chord(hidden));
+                assert_eq!(action, Some(Action::PlayPause), "{hidden}, slot {slot}");
+            }
+            let replaced = ["P", "Enter"][slot];
+            assert_eq!(km.action_for(&chord(replaced)), None);
+        }
+        // Taking one of its own hidden keys moves it into view.
+        let mut km = Keymap::defaults();
+        km.set_slot(Action::PlayPause, 1, chord("Alt+Down"));
+        assert_eq!(km.slot(Action::PlayPause, 0), Some(chord("P")));
+        assert_eq!(km.slot(Action::PlayPause, 1), Some(chord("Alt+Down")));
+        assert_eq!(km.action_for(&chord("Enter")), None);
+        // Its two visible keys change places, and nothing is lost.
+        let mut km = Keymap::defaults();
+        km.set_slot(Action::PlayPause, 1, chord("P"));
+        assert_eq!(km.slot(Action::PlayPause, 0), Some(chord("Enter")));
+        assert_eq!(km.slot(Action::PlayPause, 1), Some(chord("P")));
+        assert_eq!(km.bindings_for(Action::PlayPause).len(), 5);
+        // A single key put in the empty second place stays a single key.
+        let mut km = Keymap::defaults();
+        km.set_slot(Action::Next, 1, chord("Space"));
+        assert_eq!(km.bindings_for(Action::Next), [chord("Space")]);
     }
 
     /// Task #241: Enter opens or plays, X is Random and Z goes back.

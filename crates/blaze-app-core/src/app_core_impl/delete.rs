@@ -64,26 +64,34 @@ impl AppCore {
             return;
         };
         let mut name = crate::engine::file_name_of(self.source.name(item));
-        if let Some(movie) = live_photo_movie(&path) {
+        let movie = live_photo_movie(&path);
+        if let Some(movie) = &movie {
             // Both files go, so the question names both.
             name = format!(
                 "{name} + {}",
                 crate::engine::file_name_of(&movie.to_string_lossy())
             );
         }
-        self.pending_confirm_delete = Some(path);
+        self.pending_confirm_delete = Some(crate::app_core::PendingDelete { path, movie });
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name });
     }
 
-    /// Yes or No to the permanent-delete question. Yes deletes the file the question named,
-    /// wherever it now sits in the deck. If it has left the deck, nothing is deleted.
+    /// Yes or No to the permanent-delete question. Yes deletes the files the question named,
+    /// wherever the photo now sits in the deck. If it has left the deck, nothing is deleted. A
+    /// movie that turned up since, or that no longer belongs to the photo, stays.
     pub(super) fn answer_delete_confirm(&mut self, confirmed: bool) {
-        let Some(path) = self.pending_confirm_delete.take().filter(|_| confirmed) else {
+        let Some(named) = self.pending_confirm_delete.take().filter(|_| confirmed) else {
             return;
         };
+        let path = named.path;
         match self.index_of_path(&path) {
-            Some(item) => self.do_delete(item, &path, true),
+            Some(item) => {
+                let movie = named
+                    .movie
+                    .filter(|m| live_photo_movie(&path).as_ref() == Some(m));
+                self.delete_files(item, &path, movie, true);
+            }
             None => self.show_toast("That file is no longer open. Nothing was deleted."),
         }
     }
@@ -117,6 +125,12 @@ impl AppCore {
     /// user-initiated file removal — never the passive view path (privacy #2). The trash / remove
     /// I/O is cross-platform (`crate::delete`), so this is a pure core method.
     pub fn do_delete(&mut self, item: usize, path: &Path, permanent: bool) {
+        // Found while both files are still there to compare.
+        let movie = live_photo_movie(path);
+        self.delete_files(item, path, movie, permanent);
+    }
+
+    fn delete_files(&mut self, item: usize, path: &Path, movie: Option<PathBuf>, permanent: bool) {
         // Release media handles FIRST (task #79 action matrix): a playing video's
         // reader holds the file open; stopping starts its (async) retirement so
         // the delete — or its brief retry below — can succeed.
@@ -128,8 +142,6 @@ impl AppCore {
                 self.stop_video();
             }
         }
-        // Found while both files are still there to compare.
-        let movie = live_photo_movie(path);
         match remove(path, permanent) {
             Ok(outcome) => {
                 self.finish_delete(Some(item), path, permanent, outcome);
@@ -460,6 +472,31 @@ mod tests {
         }
     }
 
+    /// Yes applies to what the question named. A movie that turns up while it's open, from a
+    /// sync say, wasn't in it and stays; so does one swapped for another.
+    #[test]
+    fn a_movie_that_arrives_during_the_question_stays() {
+        use crate::live_pair::tests::{pair, ID};
+        let mut deck = FolderDeck::new("late", &["IMG_1.JPG", "IMG_1.MOV"]);
+        let [still, movie] = [0, 1].map(|i| deck.paths[i].clone());
+        std::fs::write(&still, pair(ID).0).unwrap();
+        std::fs::remove_file(&movie).unwrap();
+        deck.core.request_delete_confirm();
+        std::fs::write(&movie, pair(ID).1).unwrap();
+        deck.answer_yes();
+        assert!(!still.exists(), "the file the question named goes");
+        assert!(movie.exists(), "the one it didn't name stays");
+
+        let mut deck = FolderDeck::new("swapped", &["IMG_1.JPG", "IMG_1.MOV"]);
+        let [still, movie] = [0, 1].map(|i| deck.paths[i].clone());
+        std::fs::write(&still, pair(ID).0).unwrap();
+        std::fs::write(&movie, pair(ID).1).unwrap();
+        deck.core.request_delete_confirm();
+        std::fs::write(&movie, pair("FFFFFFFF-89AB-CDEF-0123-456789ABCDEF").1).unwrap();
+        deck.answer_yes();
+        assert!(!still.exists() && movie.exists());
+    }
+
     /// Undo puts the photo back while its folder is still loading. The next batch must agree.
     #[test]
     fn undoing_a_delete_during_a_scan_keeps_the_deck_in_step() {
@@ -547,7 +584,9 @@ mod tests {
         core.request_delete_confirm();
 
         assert_eq!(
-            core.pending_confirm_delete.as_deref(),
+            core.pending_confirm_delete
+                .as_ref()
+                .map(|d| d.path.as_path()),
             core.source.path(0),
             "the file is armed for the Yes answer"
         );

@@ -31,10 +31,19 @@ pub(crate) fn read(text: &str) -> Option<Read> {
 }
 
 /// [`read`] for a damaged file: skip the lines that aren't TOML by themselves. Settings are one
-/// line each, so a typo costs that line.
+/// line each, so a typo costs that line. A Quick Sort folder that no longer says Move or Copy
+/// is emptied: it may have lost the line that said Copy, and Move is the default.
 pub(crate) fn salvage(text: &str) -> Option<Read> {
     let lines = text.lines().filter(|l| toml::from_str::<Table>(l).is_ok());
-    read(&lines.collect::<Vec<_>>().join("\n"))
+    let mut table: Table = toml::from_str(&lines.collect::<Vec<_>>().join("\n")).ok()?;
+    if let Some(Value::Array(slots)) = table.get_mut("quick_sort") {
+        for slot in slots.iter_mut().filter_map(Value::as_table_mut) {
+            if !slot.contains_key("mode") {
+                slot.clear();
+            }
+        }
+    }
+    read(&toml::to_string(&table).ok()?)
 }
 
 /// `table` without the values that `fits` refuses, noting where they were.
@@ -144,6 +153,30 @@ folder = "/Rejects"
         assert_eq!(r.settings.start_speed, Settings::default().start_speed);
         assert_eq!(r.settings.quick_sort.len(), 3);
         assert_eq!(salvage("\u{1}\u{2}").unwrap().settings, Settings::default());
+    }
+
+    /// Move is what a folder does when the file doesn't say, so losing the line that says Copy
+    /// must not leave a working key that removes the originals.
+    #[test]
+    fn a_folder_whose_mode_was_lost_does_nothing() {
+        let folders = |text: &str| {
+            let slots = salvage(text).unwrap().settings.quick_sort;
+            slots.into_iter().map(|s| s.folder).collect::<Vec<_>>()
+        };
+        let one = "[[quick_sort]]\nfolder = \"/Keepers\"\nmode = \"copy\"\n";
+        for lost in ["mode = = \"copy\"", "mode = \"co", "mo"] {
+            let text = one.replace("mode = \"copy\"", lost);
+            assert_eq!(folders(&text), [None], "{lost}");
+        }
+        let two = format!("start_speed = = 1\n{one}\n{}", one.replace("Keepers", "B"));
+        assert_eq!(
+            folders(&two),
+            [Some("/Keepers".into()), Some(PathBuf::from("/B"))]
+        );
+        // A file that reads cleanly still means Move when it doesn't say.
+        let short = "[[quick_sort]]\nfolder = \"/Rejects\"\n";
+        let slots = read(short).unwrap().settings.quick_sort;
+        assert_eq!(slots[0].folder, Some(PathBuf::from("/Rejects")));
     }
 
     #[test]

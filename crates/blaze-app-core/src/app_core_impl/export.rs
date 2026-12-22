@@ -137,8 +137,10 @@ impl AppCore {
             return; // cancelled
         };
         let dest = export::ensure_extension(path.clone(), request.settings.extension());
-        // The dialog approved replacing `path` only; an appended extension makes a new path.
-        let may_replace = dest == path;
+        // The dialog approved replacing what was at `path` as it closed. An appended extension
+        // makes a new path, and a file that arrives before the export is written wasn't asked
+        // about. (One `stat` in the folder the dialog was just showing.)
+        let may_replace = dest == path && dest.exists();
         if self.export.pending_destinations().contains(&dest) {
             self.show_toast("Another export is already writing that file");
             return;
@@ -406,6 +408,8 @@ mod tests {
         let mid = (image.height / 2 * image.width + image.width / 2) as usize * 4;
         assert!(image.pixels[mid + 1] > 200 && image.pixels[mid] < 150);
     }
+
+    use crate::export_worker::commit_file;
 
     fn sandbox(tag: &str) -> PathBuf {
         let d =
@@ -750,6 +754,43 @@ mod tests {
             .show_notice("Exported a.png".into(), p, None, now);
         core.dispatch_action(crate::action::Action::ScaleFit);
         assert!(core.export.notice.is_none());
+    }
+
+    /// The dialog asks before replacing a file that's there. One that arrives after it closes,
+    /// while the export is still being made, was never asked about.
+    #[test]
+    fn a_file_that_arrives_after_the_dialog_is_not_replaced() {
+        let lib = sandbox("arrives");
+        write_jpeg(&lib.join("c.jpg"), 4, 4);
+        for there_when_asked in [true, false] {
+            let dest = lib.join(format!("{there_when_asked}.png"));
+            let mut core = test_core();
+            core.persist_prefs = false;
+            core.native_toast = true;
+            core.source = Arc::new(blaze_source::FsSource::new(vec![lib.join("c.jpg")]));
+            core.displayed_item = Some(0);
+            core.export_cmd(png());
+            pump_until(&mut core, |c| {
+                c.effects
+                    .iter()
+                    .any(|e| matches!(e, contract::CoreEffect::ShowSavePanel { .. }))
+            });
+            let (id, ..) = take_save_panel(&mut core).unwrap();
+            let (worker, jobs) = ExportWorker::idle();
+            core.export.worker = Some(worker);
+            if there_when_asked {
+                std::fs::write(&dest, b"old").unwrap();
+            }
+            core.save_panel_resolved(id, Some(dest.clone()));
+            let job = jobs.try_recv().expect("queued");
+            std::fs::write(&dest, b"new arrival").unwrap();
+            assert_eq!(job.may_replace, there_when_asked);
+            let written = commit_file(&job.dest, b"export", None, job.may_replace);
+            assert_eq!(written.is_ok(), there_when_asked);
+            let kept = std::fs::read(&dest).unwrap() == b"new arrival";
+            assert_eq!(kept, !there_when_asked);
+        }
+        let _ = std::fs::remove_dir_all(&lib);
     }
 
     #[test]
