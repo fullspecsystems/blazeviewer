@@ -68,9 +68,10 @@ the published manual. Use the Git history of this file for earlier releases.
   already showed them.
 - Blaze uses the fonts the PC already has, so a Linux without any for a script
   still shows boxes. Ubuntu's desktop includes them.
-- Don't claim Arabic or Hebrew yet: letters aren't joined or ordered right to
-  left. Hindi letters show, but some that should combine don't.
-- Tested in the app on Linux, Windows x64 and Windows ARM64.
+- Arabic, Hebrew and Hindi names read correctly too since 51500388: letters join
+  and combine, and Arabic and Hebrew run right to left. Seen in the Linux app
+  only. The Windows check is still owed.
+- The other scripts were tested in the app on Linux, Windows x64 and Windows ARM64.
 
 **Unreleased · Rowan · The screen stays on during a slideshow (all platforms)**
 
