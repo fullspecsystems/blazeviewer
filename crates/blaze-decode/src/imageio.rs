@@ -264,9 +264,6 @@ fn orient_f32(floats: Vec<f32>, w: u32, h: u32, orientation: u32) -> (Vec<f32>, 
     (floats, ow, oh)
 }
 
-/// Sanity bound on a decoded dimension — rejects absurd sizes before allocating.
-const MAX_DIM: usize = 100_000;
-
 /// Draw a `CGImage` into a fresh **Display-P3 8-bit RGBA** bitmap (top-down, row 0 =
 /// top). Returns the buffer + dimensions, or `None` on any failure. The bytes are
 /// **premultiplied** (Quartz contexts require it); callers that need straight alpha
@@ -275,7 +272,7 @@ const MAX_DIM: usize = 100_000;
 pub(crate) unsafe fn draw_cgimage_p3(img: CGImageRef) -> Option<(Vec<u8>, u32, u32)> {
     let w = CGImageGetWidth(img);
     let h = CGImageGetHeight(img);
-    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+    if w == 0 || h == 0 || common::check_size(w as u64, h as u64, 4).is_err() {
         return None;
     }
     // No CTM flip: `CGContextDrawImage` into a freshly-created `CGBitmapContext`
@@ -345,7 +342,7 @@ unsafe fn imageio_decode_hdr(bytes: &[u8]) -> Option<(Vec<f32>, u32, u32, u32)> 
     let result = (|| {
         let w = CGImageGetWidth(img);
         let h = CGImageGetHeight(img);
-        if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+        if w == 0 || h == 0 || common::check_size(w as u64, h as u64, 16).is_err() {
             return None;
         }
         let count = w.checked_mul(h)?.checked_mul(4)?;
@@ -601,7 +598,7 @@ unsafe fn export_draw(bytes: &[u8]) -> Option<ExportDraw> {
     let result = (|| {
         let w = CGImageGetWidth(img);
         let h = CGImageGetHeight(img);
-        if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+        if w == 0 || h == 0 || common::check_size(w as u64, h as u64, 8).is_err() {
             return None;
         }
         let deep = CGImageGetBitsPerComponent(img) > 8;

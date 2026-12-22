@@ -38,6 +38,8 @@ pub struct ExportJob {
     pub rotation_cw: u8,
     /// A captured frame to export instead of re-decoding the file (task #81).
     pub frame: Option<crate::frame_capture::FrameSource>,
+    /// The size to draw a file that has none of its own: the size on screen.
+    pub drawn_at: Option<(u32, u32)>,
     /// Format, quality, size and Strip, frozen at command time (rung 2).
     pub settings: crate::export_panel::ExportSettings,
     /// The file the preview already encoded with these settings (rung 3): written as is.
@@ -212,9 +214,10 @@ fn run_stages(job: &ExportJob, t: &mut ExportTimings) -> Result<ExportOutcome, S
             t.read = s.elapsed();
 
             let s = Instant::now();
-            let src = blaze_decode::decode_named_bytes_for_export(
+            let src = blaze_decode::decode_named_bytes_for_export_at(
                 &crate::engine::decode_name(&job.name, job.source_path.as_deref()),
                 &bytes,
+                job.drawn_at,
             )
             .map_err(|e| match e {
                 blaze_decode::ExportDecodeError::Refused(why) => why.to_string(),

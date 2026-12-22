@@ -195,6 +195,13 @@ pub(crate) fn export_format(
     })
 }
 
+/// [`common::check_size`] for one of the crate's decoders, in the layout it will decode to.
+pub(crate) fn check_claim(d: &impl image::ImageDecoder) -> Result<(), DecodeError> {
+    let (w, h) = d.dimensions();
+    let decoded = u64::from(d.color_type().bytes_per_pixel());
+    common::check_size(w.into(), h.into(), decoded.max(4)) // it becomes RGBA8 next
+}
+
 /// Decode to a [`DynamicImage`], also returning the embedded ICC profile for the
 /// formats that carry one (PNG `iCCP`, TIFF ICC tag, WebP `ICCP`). The plain
 /// [`image::load_from_memory_with_format`] path drops the profile, so those three
@@ -203,29 +210,33 @@ fn load_with_icc(
     bytes: &[u8],
     fmt: ImageFormat,
 ) -> Result<(DynamicImage, Option<Vec<u8>>), DecodeError> {
-    use image::ImageDecoder as _;
+    use image::ImageDecoder;
     let corrupt = |e: image::ImageError| DecodeError::Corrupt(e.to_string());
+    fn decode(mut d: impl ImageDecoder) -> Result<(DynamicImage, Option<Vec<u8>>), DecodeError> {
+        check_claim(&d)?;
+        let icc = d.icc_profile().ok().flatten();
+        let img = DynamicImage::from_decoder(d);
+        Ok((img.map_err(|e| DecodeError::Corrupt(e.to_string()))?, icc))
+    }
     match fmt {
         ImageFormat::Png => {
-            let mut d = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
-            let icc = d.icc_profile().ok().flatten();
-            Ok((DynamicImage::from_decoder(d).map_err(corrupt)?, icc))
+            // The limit also covers a compressed profile or text that inflates without end.
+            let mut limits = image::Limits::no_limits();
+            limits.max_alloc = Some(common::MAX_DECODED_BYTES);
+            let d = image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits);
+            decode(d.map_err(corrupt)?)
         }
         ImageFormat::Tiff => {
-            let mut d =
-                image::codecs::tiff::TiffDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
-            let icc = d.icc_profile().ok().flatten();
-            Ok((DynamicImage::from_decoder(d).map_err(corrupt)?, icc))
+            decode(image::codecs::tiff::TiffDecoder::new(Cursor::new(bytes)).map_err(corrupt)?)
         }
         ImageFormat::WebP => {
-            let mut d =
-                image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
-            let icc = d.icc_profile().ok().flatten();
-            Ok((DynamicImage::from_decoder(d).map_err(corrupt)?, icc))
+            decode(image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(corrupt)?)
         }
         _ => {
-            let img = image::load_from_memory_with_format(bytes, fmt).map_err(corrupt)?;
-            Ok((img, None))
+            let d = image::ImageReader::with_format(Cursor::new(bytes), fmt).into_decoder();
+            let d = d.map_err(corrupt)?;
+            check_claim(&d)?;
+            Ok((DynamicImage::from_decoder(d).map_err(corrupt)?, None))
         }
     }
 }

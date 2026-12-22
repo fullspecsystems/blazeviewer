@@ -33,7 +33,7 @@ use blaze_encode::{
     AlphaMode, Channels, ColorDesc, ExportSource, Provenance, SampleEncoding, Samples,
 };
 
-use crate::{DecodeError, DecodeRequest, DecodedImage, ImageDecoder, PixelFormat};
+use crate::{DecodeError, DecodeRequest, DecodedImage, FitBox, ImageDecoder, PixelFormat};
 
 /// Export mode's live preview (task #89 rung 3): a prepared [`blaze_encode::ExportImage`] as the
 /// renderer draws it — RGBA8 plus the colour transform for its tag, exactly what decoding a
@@ -127,8 +127,18 @@ pub fn decode_named_bytes_for_export(
     name: &str,
     bytes: &[u8],
 ) -> Result<ExportSource, ExportDecodeError> {
+    decode_named_bytes_for_export_at(name, bytes, None)
+}
+
+/// [`decode_named_bytes_for_export`], with the size to draw a file that has none of its own
+/// ([`crate::is_drawn_to_fit`]). A photo always decodes at its full size.
+pub fn decode_named_bytes_for_export_at(
+    name: &str,
+    bytes: &[u8],
+    drawn_at: Option<(u32, u32)>,
+) -> Result<ExportSource, ExportDecodeError> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        export_named_inner(name, bytes)
+        export_named_inner(name, bytes, drawn_at)
     })) {
         Ok(r) => r,
         Err(_) => Err(ExportDecodeError::Decode(DecodeError::Corrupt(
@@ -145,7 +155,18 @@ fn full_res(bytes: &[u8]) -> DecodeRequest<'_> {
     }
 }
 
-fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDecodeError> {
+fn export_named_inner(
+    name: &str,
+    bytes: &[u8],
+    drawn_at: Option<(u32, u32)>,
+) -> Result<ExportSource, ExportDecodeError> {
+    let drawing = DecodeRequest {
+        fit: drawn_at.map(|(max_width, max_height)| FitBox {
+            max_width,
+            max_height,
+        }),
+        ..full_res(bytes)
+    };
     let ext = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -159,11 +180,11 @@ fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDe
         return Ok(from_decoded(crate::pdf::decode(bytes, None)?, "pdf"));
     }
     if matches!(ext.as_str(), "svg" | "svgz") {
-        let img = crate::SvgDecoder.decode(&full_res(bytes))?;
+        let img = crate::SvgDecoder.decode(&drawing)?;
         return Ok(from_decoded(img, "resvg"));
     }
     if let Some(format) = crate::dxf::Format::of(&ext) {
-        let img = crate::dxf::decode(&full_res(bytes), format)?;
+        let img = crate::dxf::decode(&drawing, format)?;
         let backend = match format {
             crate::dxf::Format::Dxf => "dxf",
             crate::dxf::Format::Dwg => "acadrust",
@@ -172,14 +193,14 @@ fn export_named_inner(name: &str, bytes: &[u8]) -> Result<ExportSource, ExportDe
     }
     // An OpenSCAD design the user hasn't turned: its still at the nominal size, as for a model.
     if ext == "scad" {
-        let img = crate::scad::decode(name, &full_res(bytes))?;
+        let img = crate::scad::decode(name, &drawing)?;
         return Ok(from_decoded(img, "openscad"));
     }
     // A 3D model the user hasn't turned: the still at its nominal size, as Copy takes it and
     // the panel sizes it, routed by name like the display decode. (A turned one never comes
     // here: its view is captured as a frame.)
     if let Some(format) = blaze_mesh::ModelFormat::from_extension(&ext) {
-        let img = crate::model::decode_model(format, &full_res(bytes))?;
+        let img = crate::model::decode_model(format, &drawing)?;
         return Ok(from_decoded(img, "blaze-mesh"));
     }
     if ext == "tga" {
@@ -483,6 +504,13 @@ mod tests {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#;
         let s = decode_named_bytes_for_export("v.svg", svg).unwrap();
         assert_eq!((s.width, s.height), (40, 20));
+        // Or at the size it is shown at, drawn sharp rather than enlarged.
+        let s = decode_named_bytes_for_export_at("v.svg", svg, Some((900, 450))).unwrap();
+        assert_eq!((s.width, s.height), (900, 450));
+        // A photo has its own size, whatever is asked.
+        let photo = blaze_encode::encode_jpeg_rgba8(&[90; 8 * 6 * 4], 8, 6, 92).unwrap();
+        let s = decode_named_bytes_for_export_at("a.jpg", &photo, Some((900, 450))).unwrap();
+        assert_eq!((s.width, s.height), (8, 6));
     }
 
     #[test]

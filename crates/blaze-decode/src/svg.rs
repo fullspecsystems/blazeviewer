@@ -20,6 +20,9 @@ use crate::{common, DecodeError, DecodeRequest, DecodedImage, ImageDecoder};
 /// display can't allocate an absurd pixmap.
 const MAX_SCALE: f32 = 64.0;
 
+/// The most pixels an SVG is drawn at when nothing asks for a size.
+const MAX_NATURAL_PIXELS: f64 = 100_000_000.0;
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SvgDecoder;
 
@@ -37,12 +40,12 @@ impl ImageDecoder for SvgDecoder {
         }
 
         // Rasterize at the display size (vector upscales crisply); natural size
-        // when no fit box is given.
+        // when no fit box is given. A drawing may say it is a kilometre wide.
         let scale = match req.fit {
             Some(f) => (f.max_width as f32 / sw).min(f.max_height as f32 / sh),
-            None => 1.0,
+            None => (MAX_NATURAL_PIXELS / (f64::from(sw) * f64::from(sh))).sqrt() as f32,
         }
-        .clamp(0.01, MAX_SCALE);
+        .min(if req.fit.is_some() { MAX_SCALE } else { 1.0 });
         let tw = (sw * scale).round().max(1.0) as u32;
         let th = (sh * scale).round().max(1.0) as u32;
 
@@ -60,8 +63,11 @@ impl ImageDecoder for SvgDecoder {
 /// Parse SVG or SVGZ `bytes`.
 pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, DecodeError> {
     let bytes = svg_bytes(bytes)?;
-    usvg::Tree::from_data(bytes.as_ref(), &usvg::Options::default())
-        .map_err(|e| DecodeError::Corrupt(e.to_string()))
+    let mut options = usvg::Options::default();
+    // An image inside the file is fine. One named by path is not: a picture must not make us
+    // open other files, or a share on someone else's server.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    usvg::Tree::from_data(bytes.as_ref(), &options).map_err(|e| DecodeError::Corrupt(e.to_string()))
 }
 
 /// The part `uv` (`[u0, v0, u1, v1]`) of the picture as drawn at `base` pixels, drawn at

@@ -91,11 +91,12 @@ pub(super) fn preview(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
             image::load_from_memory_with_format(&found.data, image::ImageFormat::Png).ok()?
         }
         // A Windows DIB: a BMP without its 14-byte file header.
-        PreviewFormat::Bmp => image::DynamicImage::from_decoder(
-            image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(&found.data))
-                .ok()?,
-        )
-        .ok()?,
+        PreviewFormat::Bmp => {
+            let data = Cursor::new(&found.data);
+            let bmp = image::codecs::bmp::BmpDecoder::new_without_file_header(data).ok()?;
+            crate::image_backend::check_claim(&bmp).ok()?;
+            image::DynamicImage::from_decoder(bmp).ok()?
+        }
         PreviewFormat::Wmf => return None,
     };
     let rgba = img.to_rgba8();

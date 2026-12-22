@@ -16,6 +16,8 @@
 //! `turbojpeg` vs `zune-jpeg` purely through this seam.
 
 pub mod animation;
+#[cfg(test)]
+mod claimed_sizes;
 mod color;
 mod common;
 pub mod export;
@@ -278,8 +280,8 @@ pub use ffmpeg::video_producer::run_ff_video_producer;
 // hvcC/avcC/DoVi config a CMVideoFormatDescription needs.
 pub use common::exif_orientation;
 pub use export::{
-    decode_named_bytes_for_export, export_source_from_decoded, read_export_metadata,
-    ExportDecodeError,
+    decode_named_bytes_for_export, decode_named_bytes_for_export_at, export_source_from_decoded,
+    read_export_metadata, ExportDecodeError,
 };
 #[cfg(feature = "ffvideo")]
 pub use ffmpeg::demux::{DemuxPacket, DemuxStreamInfo, DoviConfig, VideoCodec, VideoDemuxer};
@@ -760,6 +762,9 @@ fn recover_via_fallback(
     req: &DecodeRequest,
     primary_err: DecodeError,
 ) -> Result<DecodedImage, DecodeError> {
+    if common::is_too_large(&primary_err) {
+        return Err(primary_err);
+    }
     let reason = primary_err.to_string();
     let finish = |mut img: DecodedImage| -> DecodedImage {
         // A content sniff gives the true codec name — the OS decoders label
@@ -1003,6 +1008,12 @@ pub fn is_supported_extension(ext: &str) -> bool {
 /// to decode at full resolution — `AppCore::full_res_eligible` asks this.
 pub fn is_model_extension(ext: &str) -> bool {
     blaze_mesh::ModelFormat::from_extension(ext).is_some() || ext.eq_ignore_ascii_case("scad")
+}
+
+/// Whether a file extension is drawn to whatever size is asked: drawings and 3D models. (A PDF
+/// page has its paper size.)
+pub fn is_drawn_to_fit(ext: &str) -> bool {
+    is_vector_extension(ext) || is_model_extension(ext)
 }
 
 #[cfg(test)]

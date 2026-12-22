@@ -542,6 +542,7 @@ fn decode_with_image_crate(
     fit: Option<FitBox>,
     cancel: &AtomicBool,
 ) -> Result<Animation, DecodeError> {
+    use crate::image_backend::check_claim;
     use image::AnimationDecoder;
     use std::io::Cursor;
 
@@ -549,17 +550,20 @@ fn decode_with_image_crate(
     match kind {
         AnimationKind::Gif => {
             let dec = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
+            check_claim(&dec)?;
             let loops = loop_count_to_u32(dec.loop_count());
             collect_frames(kind, dec.into_frames(), loops, fit, cancel)
         }
         AnimationKind::Apng => {
             let dec = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
+            check_claim(&dec)?;
             let apng = dec.apng().map_err(corrupt)?;
             let loops = loop_count_to_u32(apng.loop_count());
             collect_frames(kind, apng.into_frames(), loops, fit, cancel)
         }
         AnimationKind::Webp => {
             let dec = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(corrupt)?;
+            check_claim(&dec)?;
             let loops = loop_count_to_u32(dec.loop_count());
             collect_frames(kind, dec.into_frames(), loops, fit, cancel)
         }

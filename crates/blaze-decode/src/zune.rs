@@ -93,13 +93,29 @@ pub(crate) fn decode_rgba_with_icc(
     }
 }
 
+/// zune refuses a side over 16,384 pixels by default, which stitched panoramas reach. The size
+/// check covers what that limit was for.
+fn any_side(opts: DecoderOptions) -> DecoderOptions {
+    let any = usize::from(u16::MAX);
+    opts.set_max_width(any).set_max_height(any)
+}
+
+fn check_claim(decoder: &mut JpegDecoder<&[u8]>) -> Result<(), DecodeError> {
+    decoder
+        .decode_headers()
+        .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
+    let (w, h) = decoder.dimensions().unwrap_or_default();
+    common::check_size(w as u64, h as u64, 4)
+}
+
 /// One zune decode pass under the given options → RGBA8 + dimensions + ICC.
 #[allow(clippy::type_complexity)]
 fn decode_rgba_with_opts(
     bytes: &[u8],
     opts: DecoderOptions,
 ) -> Result<(Vec<u8>, u32, u32, Option<Vec<u8>>), DecodeError> {
-    let mut decoder = JpegDecoder::new_with_options(bytes, opts);
+    let mut decoder = JpegDecoder::new_with_options(bytes, any_side(opts));
+    check_claim(&mut decoder)?;
     let out = decoder
         .decode()
         .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
@@ -131,10 +147,8 @@ fn export_pass(
     opts: DecoderOptions,
 ) -> Result<(Vec<u8>, u32, u32, Option<Vec<u8>>), crate::export::ExportDecodeError> {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
-    let mut decoder = JpegDecoder::new_with_options(bytes, opts);
-    decoder
-        .decode_headers()
-        .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
+    let mut decoder = JpegDecoder::new_with_options(bytes, any_side(opts));
+    check_claim(&mut decoder)?;
     if matches!(
         decoder.get_input_colorspace(),
         Some(ColorSpace::CMYK) | Some(ColorSpace::YCCK)

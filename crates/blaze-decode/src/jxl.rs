@@ -8,9 +8,12 @@
 
 use std::io::Cursor;
 
-use jxl_oxide::{EnumColourEncoding, JxlImage, JxlThreadPool, PixelFormat, RenderingIntent};
+use jxl_oxide::{
+    AllocTracker, EnumColourEncoding, JxlImage, JxlThreadPool, PixelFormat, RenderingIntent,
+};
 
 use crate::color::{has_srgb_gamut, SrgbLinearEncoder};
+use crate::common::MAX_DECODED_BYTES;
 use crate::{common, ColorTransform, DecodeError, DecodeRequest, DecodedImage, ImageDecoder};
 
 /// JXL signature box that opens a container-format `.jxl` file.
@@ -35,9 +38,13 @@ impl ImageDecoder for JxlDecoder {
     }
 
     fn decode(&self, req: &DecodeRequest) -> Result<DecodedImage, DecodeError> {
-        let mut image = JxlImage::read_with_defaults(Cursor::new(req.bytes))
+        // The limit covers the decoder's own buffers, several times the picture's size.
+        let mut image = JxlImage::builder()
+            .alloc_tracker(AllocTracker::with_limit(2 * MAX_DECODED_BYTES as usize))
+            .read(Cursor::new(req.bytes))
             .map_err(|e| DecodeError::Corrupt(e.to_string()))?;
         let (w, h) = (image.width(), image.height());
+        common::check_size(w.into(), h.into(), 16)?; // four floats a pixel
         let fmt = image.pixel_format();
         let wide = WideGamut::request(&mut image);
         let render = image

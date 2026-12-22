@@ -162,6 +162,8 @@ pub struct SourceKey {
     pub name: String,
     pub frame: FrameKey,
     pub content_gen: u64,
+    /// The size to draw a file that has none of its own: the size on screen.
+    pub drawn_at: Option<(u32, u32)>,
 }
 
 /// A preview's full identity: the source, the rotation baked in, and the settings.
@@ -671,15 +673,17 @@ fn decode_source(
                 .map_err(|e| format!("couldn't read the image ({e})"))?;
             let name =
                 crate::engine::decode_name(&req.key.source.name, req.key.source.path.as_deref());
-            let src =
-                blaze_decode::decode_named_bytes_for_export(&name, &bytes).map_err(
-                    |e| match e {
-                        blaze_decode::ExportDecodeError::Refused(why) => why.to_string(),
-                        blaze_decode::ExportDecodeError::Decode(e) => {
-                            format!("couldn't decode the image ({e})")
-                        }
-                    },
-                )?;
+            let src = blaze_decode::decode_named_bytes_for_export_at(
+                &name,
+                &bytes,
+                req.key.source.drawn_at,
+            )
+            .map_err(|e| match e {
+                blaze_decode::ExportDecodeError::Refused(why) => why.to_string(),
+                blaze_decode::ExportDecodeError::Decode(e) => {
+                    format!("couldn't decode the image ({e})")
+                }
+            })?;
             Ok((
                 src,
                 blaze_decode::read_export_metadata(&bytes),
@@ -806,6 +810,7 @@ mod tests {
                     name: "red.png".into(),
                     frame: FrameKey::Still,
                     content_gen: 0,
+                    drawn_at: None,
                 },
                 rotation_cw: 0,
                 settings,

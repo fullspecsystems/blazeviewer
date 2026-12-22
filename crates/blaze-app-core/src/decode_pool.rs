@@ -884,28 +884,32 @@ fn worker_loop(shared: Arc<Shared>) {
         // Dispatch by work kind: a poster selection runs the injected walk and
         // produces the typed payload; everything else is a plain image decode.
         let (result, selection, bytes) = if job.key.purpose == Purpose::PosterSelect {
-            let sel = (shared.select)(
-                job.source.as_ref(),
-                job.key.item,
-                job.fit,
-                !job.thumb_class,
-                job.replay,
-                &job.cancel,
-            );
+            let sel = no_panic(|| {
+                (shared.select)(
+                    job.source.as_ref(),
+                    job.key.item,
+                    job.fit,
+                    !job.thumb_class,
+                    job.replay,
+                    &job.cancel,
+                )
+            });
             let bytes = sel.as_ref().map(|s| s.pixel_bytes()).unwrap_or(0);
             // The placeholder no consumer may read (the drain matches
             // PosterSelect before touching `result` — pinned by test).
             let placeholder = Err(DecodeError::Corrupt("poster-selection payload".into()));
             (placeholder, Some(sel), bytes)
         } else {
-            let result = (shared.decode)(
-                job.source.as_ref(),
-                job.key.item,
-                job.fit,
-                job.preview,
-                job.key.purpose,
-                &job.cancel,
-            );
+            let result = no_panic(|| {
+                (shared.decode)(
+                    job.source.as_ref(),
+                    job.key.item,
+                    job.fit,
+                    job.preview,
+                    job.key.purpose,
+                    &job.cancel,
+                )
+            });
             let bytes = match &result {
                 Ok(img) => img.pixels.len(),
                 Err(_) => 0,
@@ -968,6 +972,13 @@ fn worker_loop(shared: Arc<Shared>) {
             shared.cv.notify_all();
         }
     }
+}
+
+/// The decoders catch their own panics, but a job also reads from its archive, disc or video. A
+/// panic there would end the worker and leave its item loading for ever.
+fn no_panic<T>(job: impl FnOnce() -> Result<T, DecodeError>) -> Result<T, DecodeError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+        .unwrap_or_else(|_| Err(DecodeError::Corrupt("this file couldn't be read".into())))
 }
 
 fn release_thumb_slot(inner: &mut Inner, took_thumb_slot: bool) {
@@ -1944,5 +1955,24 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("budget freed");
         drop(o2);
+    }
+
+    #[test]
+    fn a_panicking_read_fails_its_item_and_keeps_its_worker() {
+        let decode: Arc<DecodeFn> = Arc::new(|_s, item, _f, _p, _u, _c| {
+            assert_ne!(item, 0, "a damaged archive entry");
+            Ok(image(item, 4))
+        });
+        let (pool, rx) = DecodePool::new(1, 1 << 20, decode);
+        pool.set_targets(1, CG, &source(), &targets(&[0, 1]));
+        let mut results: Vec<_> = (0..2)
+            .map(|_| {
+                rx.recv_timeout(Duration::from_secs(10))
+                    .expect("both report")
+            })
+            .map(|o| (o.key.item, o.result.is_ok()))
+            .collect();
+        results.sort_unstable();
+        assert_eq!(results, [(0, false), (1, true)]);
     }
 }

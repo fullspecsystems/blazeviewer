@@ -71,6 +71,7 @@ fn main() {
                     name: name.clone(),
                     frame: FrameKey::Still,
                     content_gen: 0,
+                    drawn_at: None,
                 },
                 rotation_cw: 0,
                 settings: *s,

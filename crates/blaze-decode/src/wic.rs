@@ -14,9 +14,9 @@ use std::ptr;
 
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat128bppRGBAFloat, GUID_WICPixelFormat32bppRGBA,
-    IWICBitmapFrameDecode, IWICColorContext, IWICImagingFactory, WICBitmapDitherTypeNone,
-    WICBitmapPaletteTypeCustom, WICColorContextExifColorSpace, WICColorContextProfile,
-    WICDecodeMetadataCacheOnDemand,
+    IWICBitmapFrameDecode, IWICColorContext, IWICFormatConverter, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICColorContextExifColorSpace,
+    WICColorContextProfile, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -140,12 +140,23 @@ unsafe fn wic_decode_rgba(
         WICBitmapPaletteTypeCustom,
     )?;
 
-    let (mut w, mut h) = (0u32, 0u32);
-    converter.GetSize(&mut w, &mut h)?;
+    let (w, h) = checked_size(&converter, 4)?;
     let stride = w.saturating_mul(4);
     let mut buf = vec![0u8; stride as usize * h as usize];
     converter.CopyPixels(ptr::null(), stride, &mut buf)?;
     Ok((buf, w, h, color))
+}
+
+/// The picture's size, or an error if [`common::check_size`] refuses it.
+unsafe fn checked_size(
+    converter: &IWICFormatConverter,
+    bytes_per_pixel: u64,
+) -> windows::core::Result<(u32, u32)> {
+    let (mut w, mut h) = (0u32, 0u32);
+    converter.GetSize(&mut w, &mut h)?;
+    common::check_size(w.into(), h.into(), bytes_per_pixel)
+        .map_err(|_| windows::Win32::Foundation::E_OUTOFMEMORY)?;
+    Ok((w, h))
 }
 
 /// Decode the embedded thumbnail to RGBA8 via WIC (the fast preview path). Returns
@@ -178,8 +189,7 @@ unsafe fn wic_decode_thumbnail(
         0.0,
         WICBitmapPaletteTypeCustom,
     )?;
-    let (mut w, mut h) = (0u32, 0u32);
-    converter.GetSize(&mut w, &mut h)?;
+    let (w, h) = checked_size(&converter, 4)?;
     let stride = w.saturating_mul(4);
     let mut buf = vec![0u8; stride as usize * h as usize];
     converter.CopyPixels(ptr::null(), stride, &mut buf)?;
@@ -209,8 +219,7 @@ unsafe fn wic_decode_hdr(bytes: &[u8]) -> windows::core::Result<(Vec<f32>, u32, 
         0.0,
         WICBitmapPaletteTypeCustom,
     )?;
-    let (mut w, mut h) = (0u32, 0u32);
-    converter.GetSize(&mut w, &mut h)?;
+    let (w, h) = checked_size(&converter, 16)?;
     let stride = w.saturating_mul(16); // 4 channels * f32
     let mut floats = vec![0f32; (w as usize) * (h as usize) * 4];
     let byte_buf = std::slice::from_raw_parts_mut(floats.as_mut_ptr() as *mut u8, floats.len() * 4);

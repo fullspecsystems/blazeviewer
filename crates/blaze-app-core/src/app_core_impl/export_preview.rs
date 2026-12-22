@@ -245,6 +245,7 @@ impl AppCore {
                 name: self.source.name(item).to_string(),
                 frame: tk.frame,
                 content_gen: tk.content_gen,
+                drawn_at: self.export_drawn_at(item),
             },
             rotation_cw: tk.rotation_cw,
             settings: tk.settings,

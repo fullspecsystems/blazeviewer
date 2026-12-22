@@ -30,6 +30,12 @@ with any pre-release suffix carried only by the tag.
   so and leaves the photo alone.
 - Photos with one unusual metadata tag now show the rest of their details, and turn the
   right way up.
+- An image file that claims an enormous size now shows an error. It could close Blaze Viewer.
+- An SVG draws only what's inside the file. Pictures it links to elsewhere are left out.
+- Exporting an SVG, a CAD drawing or a 3D model writes the size shown in Export.
+- JPEGs more than 16,384 pixels wide or tall open on Linux and are no longer marked as
+  damaged.
+- A damaged file inside an archive no longer stops other pictures from loading.
 - One setting that Blaze Viewer doesn't recognize, such as one from a newer version, no longer
   resets all your settings. It's kept in settings.toml. If the file is damaged, Blaze Viewer
   keeps what it can read and saves the old file as settings.toml.bad.

@@ -183,6 +183,17 @@ impl AppCore {
         })
     }
 
+    /// The size an SVG, CAD drawing or 3D model is on screen (unrotated), which is the size the
+    /// panel promises. `None` for everything that has a size of its own.
+    pub(super) fn export_drawn_at(&self, item: usize) -> Option<(u32, u32)> {
+        let ext = Path::new(self.source.name(item)).extension()?.to_str()?;
+        if !blaze_decode::is_drawn_to_fit(ext) {
+            return None;
+        }
+        let meta = self.meta_cache.get(&item)?;
+        (meta.w > 0 && meta.h > 0).then_some((meta.w, meta.h))
+    }
+
     /// The cheap key the tick compares to decide whether the panel changed.
     pub(super) fn export_panel_key(&self) -> Option<PanelKey> {
         if !self.export_panel_visible() {

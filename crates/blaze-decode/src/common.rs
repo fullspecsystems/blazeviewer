@@ -11,6 +11,29 @@ use std::io::Cursor;
 use crate::orientation::apply_orientation;
 use crate::{ColorTransform, DecodeError, DecodedImage, FitBox, PixelFormat};
 
+/// The largest picture we decode: five times a 100-megapixel photo.
+const MAX_PIXELS: u64 = 1 << 29;
+/// The most memory one decoded picture may take.
+pub(crate) const MAX_DECODED_BYTES: u64 = 4 << 30;
+const TOO_LARGE: &str = "too large";
+
+/// Refuse a picture by the size it claims, before any memory is set aside for it. A header can
+/// claim anything, and Rust ends the process when an allocation fails: `catch_panics` can't help.
+pub(crate) fn check_size(w: u64, h: u64, bytes_per_pixel: u64) -> Result<(), DecodeError> {
+    let pixels = w.saturating_mul(h);
+    if pixels > MAX_PIXELS || pixels.saturating_mul(bytes_per_pixel) > MAX_DECODED_BYTES {
+        return Err(DecodeError::Corrupt(format!(
+            "{TOO_LARGE}: {w} × {h} pixels"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether [`check_size`] refused it. Another decoder would only be fooled by the same claim.
+pub(crate) fn is_too_large(e: &DecodeError) -> bool {
+    matches!(e, DecodeError::Corrupt(why) if why.starts_with(TOO_LARGE))
+}
+
 /// The EXIF in a container's bytes. A tag that breaks the rules costs only that tag: cameras
 /// write such tags, and the date and orientation beside them are still good.
 pub(crate) fn read_exif(bytes: &[u8]) -> Option<exif::Exif> {

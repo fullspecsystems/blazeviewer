@@ -94,6 +94,9 @@ impl ImageDecoder for PsdDecoder {
     }
 }
 
+/// The PSD format's limit on a side.
+const MAX_SIDE: usize = 30_000;
+
 /// The PSD file header we route on: dimensions, channel count, depth, color mode.
 struct PsdHeader {
     channels: usize,
@@ -278,6 +281,17 @@ fn decode_composite(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), DecodeError> {
             )))
         }
     };
+    if hdr.width > MAX_SIDE || hdr.height > MAX_SIDE {
+        return Err(DecodeError::Corrupt(format!(
+            "psd: {}x{} is more than the format allows",
+            hdr.width, hdr.height
+        )));
+    }
+    common::check_size(
+        hdr.width as u64,
+        hdr.height as u64,
+        (hdr.channels.min(4) * bps).max(4) as u64,
+    )?;
     let px = hdr
         .width
         .checked_mul(hdr.height)

@@ -45,6 +45,8 @@ pub struct ExportRequest {
     /// itself (a photo — full fidelity: its own profile, 16-bit); `Some` captures a video
     /// frame, a video's poster or an animation frame.
     pub frame: Option<crate::frame_capture::FrameSource>,
+    /// The size to draw a file that has none of its own: the size on screen.
+    pub drawn_at: Option<(u32, u32)>,
     /// The Export panel's settings at command time (format, quality, size, Strip).
     pub settings: crate::export_panel::ExportSettings,
     /// The file already encoded by the preview with exactly these settings (rung 3, F10):

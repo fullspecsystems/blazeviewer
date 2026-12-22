@@ -80,6 +80,7 @@ impl AppCore {
             container: container.clone(),
             rotation_cw: export::quarter_turns(rotation),
             frame,
+            drawn_at: self.export_drawn_at(item),
             settings,
             encoded,
         };
@@ -156,6 +157,7 @@ impl AppCore {
             source_path: request.source_path,
             rotation_cw: request.rotation_cw,
             frame: request.frame,
+            drawn_at: request.drawn_at,
             settings: request.settings,
             encoded: request.encoded,
             dest: dest.clone(),
@@ -598,6 +600,41 @@ mod tests {
             (1536, 2048),
             "rotated, then fitted to 2048 on the long edge"
         );
+        let _ = std::fs::remove_dir_all(&lib);
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    /// An SVG has no pixels of its own: the file is the size the panel promised, whatever size
+    /// the SVG says it is.
+    #[test]
+    fn an_svg_exports_at_the_size_the_panel_shows() {
+        let lib = sandbox("svg-lib");
+        let out = sandbox("svg-out");
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'><rect width='100' height='50'/></svg>";
+        std::fs::write(lib.join("a.svg"), svg).unwrap();
+        let mut core = test_core();
+        core.persist_prefs = false;
+        core.source = Arc::new(blaze_source::FsSource::new(vec![lib.join("a.svg")]));
+        core.displayed_item = Some(0);
+        let shown = blaze_decode::FitBox {
+            max_width: 900,
+            max_height: 900,
+        };
+        let shown = blaze_decode::decode_image_file(&lib.join("a.svg"), Some(shown), false);
+        let meta = crate::engine::meta_for(core.source.as_ref(), 0, &lib, &shown.unwrap());
+        core.meta_cache.insert(0, meta);
+        assert_eq!(core.export_source_dims(0), Some((900, 450)));
+        core.export_cmd(png());
+        pump_until(&mut core, |c| {
+            c.effects
+                .iter()
+                .any(|e| matches!(e, contract::CoreEffect::ShowSavePanel { .. }))
+        });
+        let (id, _, name) = take_save_panel(&mut core).unwrap();
+        core.save_panel_resolved(id, Some(out.join(&name)));
+        pump_until(&mut core, |c| !c.export.busy());
+        let img = blaze_decode::decode_image_file(&out.join(name), None, false).unwrap();
+        assert_eq!((img.width, img.height), (900, 450));
         let _ = std::fs::remove_dir_all(&lib);
         let _ = std::fs::remove_dir_all(&out);
     }
