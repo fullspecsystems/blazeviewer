@@ -7,6 +7,27 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-22
+
+### Highlights
+
+**Safer with your files.** Quitting waits for photos still being moved, copied
+or exported. Delete, Undo and Save Rotation change only what you asked them to.
+
+**More private copying.** Copy leaves out a photo’s location and camera details
+unless you ask for the complete original file.
+
+**Simpler keys.** The arrows change photos, Enter opens and plays, and X jumps
+to a random photo. Esc in full screen asks before it quits.
+
+**Folders of discs.** Open a folder of DVDs or Blu-rays and step from one to
+the next.
+
+**Movies on Linux,** with sound and subtitles.
+
+**File names in more languages.** Korean, Japanese, Chinese, Arabic, Hindi and
+others now read correctly on Windows and Linux.
+
 ### Added
 
 - Movies play on Linux, with sound, subtitles, chapters and audio tracks.
@@ -2369,7 +2390,8 @@ Initial beta — a fast, keyboard-driven Windows photo viewer.
 - Signed WiX/MSI installer with file associations and an "Open with PhotoBlaze"
   folder verb.
 
-[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/fullspecsystems/blazeviewer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fullspecsystems/blazeviewer/compare/v0.6.0...v0.7.0
