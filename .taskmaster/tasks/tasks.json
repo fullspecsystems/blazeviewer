@@ -2407,8 +2407,8 @@
       {
         "id": 244,
         "title": "Esc in full screen: ask first, with a setting",
-        "description": "Owner decision 2026-12-22, passed on by Dom, and confirmed for 0.9.1 by the owner the same day. Built and tried on Mac and Linux. Windows needs a look in the live app. Esc in a window still quits.",
-        "status": "review",
+        "description": "Owner decision 2026-12-22, passed on by Dom, and confirmed for 0.9.1 by the owner the same day. Built, and tried in the app on Mac, Windows and Linux. Esc in a window still quits.",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
         "details": "Setting in Settings > General beside Window mode, same label on every platform: \"Esc in full screen\" with Quit Blaze, Ask first (the default) and Leave full screen. Caption: \"In a window, Esc always quits.\"\n\nPrompt when it's Ask first:\n- Title: \"Quit Blaze Viewer?\"\n- Body: \"To leave full screen instead, press F.\" In the Mac's native full screen, name Ctrl+Command+F.\n- Buttons: Leave Full Screen and Quit. Quit is the default, on Enter.\n- Checkbox: \"Remember my choice\". The button pressed then becomes the setting.\n- Esc in the prompt cancels and stays, so Esc twice never quits.\n- Optional toast after a remembered choice: \"Change this in Settings > General\".\n- Command-Q always quits without asking.\n\nCovers Quick Full Screen and the Mac's native full screen. The mock-ups show the idea, not the look: use each platform's own dialog style. Show the user's own key if they changed it. Quitting with Quick Sort files waiting still finishes them first.",

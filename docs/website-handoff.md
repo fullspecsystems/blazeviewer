@@ -37,8 +37,8 @@ the published manual. Use the Git history of this file for earlier releases.
   Globe key. In Quick Full Screen it names F, or the user's own key.
 - Update the General settings guide and the Quit row in Shortcuts. Recapture the
   General tab.
-- Tested on macOS 15 in both kinds of full screen, and on Linux. Windows still
-  needs a look in the live app.
+- Tested in the app on macOS 15, in both kinds of full screen, on Windows x64
+  and on Linux.
 
 **Unreleased · Rowan · Files sort by number (all platforms)**
 
