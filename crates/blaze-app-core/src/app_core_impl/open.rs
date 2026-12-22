@@ -352,7 +352,7 @@ impl AppCore {
     }
 
     /// Whether the deck's photos span more than one folder (early-exits on the second).
-    fn deck_spans_multiple_folders(&self) -> bool {
+    pub(super) fn deck_spans_multiple_folders(&self) -> bool {
         let mut first: Option<&Path> = None;
         for i in 0..self.source.len() {
             if let Some(f) = self.item_folder(i) {

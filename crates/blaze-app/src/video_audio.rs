@@ -376,8 +376,11 @@ mod imp {
                         shared.failed.store(true, Ordering::Relaxed);
                         continue;
                     }
-                    let landed = land(target, &mut decoder, &mut sink, &mut anchor, &shared);
-                    shared.failed.store(!landed, Ordering::Relaxed);
+                    let landed = land(target, &mut decoder, &mut sink, &shared);
+                    shared.failed.store(landed.is_none(), Ordering::Relaxed);
+                    if let Some(landing) = landed {
+                        anchor = shared.landed(landing);
+                    }
                     continue;
                 }
                 Ok(Ctl::SetTrack { stream, at, seq }) => {
@@ -400,25 +403,24 @@ mod imp {
                         // opened, unless it was paused, so it joins further on.
                         .and_then(|(mut d, mut s)| {
                             let picture = || from + (played() - asked);
-                            let mut start = anchor;
+                            let mut tries = 0;
                             // Getting there takes time too, on a slow share.
-                            for tries in 0.. {
+                            loop {
                                 let target = picture();
                                 d.seek(target).ok()?;
-                                if !land(target, &mut d, &mut s, &mut start, &shared) {
-                                    return None;
-                                }
+                                let landing = land(target, &mut d, &mut s, &shared)?;
                                 let late = picture() - target;
                                 if late <= Duration::from_millis(100) || tries == 3 {
-                                    break;
+                                    return Some((d, s, landing));
                                 }
+                                tries += 1;
                                 s.restart();
                             }
-                            Some((d, s, start))
                         });
                     let ok = next.is_some();
-                    if let Some((d, s, start)) = next {
-                        (decoder, sink, anchor) = (d, s, start);
+                    if let Some((d, s, landing)) = next {
+                        (decoder, sink) = (d, s);
+                        anchor = shared.landed(landing);
                         shared.failed.store(false, Ordering::Relaxed);
                         shared
                             .active_track
@@ -457,12 +459,15 @@ mod imp {
                         tries += 1;
                         at = place + started.elapsed();
                         sink.restart();
-                        if decoder.seek(at).is_err()
-                            || !land(at, &mut decoder, &mut sink, &mut anchor, &shared)
-                        {
+                        let landed = match decoder.seek(at) {
+                            Ok(_) => land(at, &mut decoder, &mut sink, &shared),
+                            Err(_) => None,
+                        };
+                        let Some(landing) = landed else {
                             shared.failed.store(true, Ordering::Relaxed);
                             break;
-                        }
+                        };
+                        anchor = shared.landed(landing);
                     }
                     shared.measured(anchor + sink.heard());
                 }
@@ -478,33 +483,41 @@ mod imp {
         Sink::open(decoder.rate(), decoder.channels(), decoder.layout_mask())
     }
 
-    /// Start counting from where the decoder came down after a seek, and keep the frame it had
-    /// to read to find out. Past the end of the sound there's nothing to read: it has ended, at
-    /// the place asked for. Nothing changes if it fails.
+    /// Where the sound came down after a seek, and whether that is past its end.
+    struct Landing {
+        at: Duration,
+        ended: bool,
+    }
+
+    /// Find out where the decoder came down after a seek, and keep the frame it had to read for
+    /// that. Past the end of the sound there's nothing to read: it has ended, at the place asked
+    /// for. Nobody hears of it until [`Shared::landed`].
     fn land(
         target: Duration,
         decoder: &mut FfAudioDecoder,
         sink: &mut Sink,
-        anchor: &mut Duration,
         shared: &Shared,
-    ) -> bool {
-        let Ok(landing) = decoder.read(1) else {
-            return false;
-        };
-        let ended = landing.is_empty();
-        if !ended && !sink.write(&shared.at_volume(landing)) {
-            return false;
+    ) -> Option<Landing> {
+        let first = decoder.read(1).ok()?;
+        let ended = first.is_empty();
+        if !ended && !sink.write(&shared.at_volume(first)) {
+            return None;
         }
-        *anchor = if ended { target } else { decoder.position() };
-        shared.measured(*anchor);
-        shared.ended.store(ended, Ordering::Relaxed);
         if shared.paused.load(Ordering::Relaxed) {
             sink.pause();
         }
-        true
+        let at = if ended { target } else { decoder.position() };
+        Some(Landing { at, ended })
     }
 
     impl Shared {
+        /// The clock goes by this landing from here on. Returns where counting starts.
+        fn landed(&self, landing: Landing) -> Duration {
+            self.measured(landing.at);
+            self.ended.store(landing.ended, Ordering::Relaxed);
+            landing.at
+        }
+
         fn measured(&self, heard: Duration) {
             *self.heard.lock().unwrap() = (heard, Instant::now());
         }

@@ -263,6 +263,23 @@ mod tests {
         let opens =
             |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
         assert!(shelf.effects.iter().any(opens), "B opens");
+        // Unless a second disc turned up meanwhile, for that is the next one.
+        let discs = vec![named("Lost"), named("Fringe")];
+        let two = FsSource::with_disc_library(vec![], discs);
+        shelf.rebuild_playlist(Arc::new(two), "/".into(), None, true, 0);
+        shelf.mark_resolved(1);
+        shelf.effects.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let b = crate::folder_tree::DiskTarget::Directory(tmp.path().join("B"));
+        tx.send(crate::folder_tree::TreeIoResult::Sibling {
+            from_root: "/".into(),
+            target: Some(b),
+        })
+        .unwrap();
+        shelf.tree_io = Some(crate::folder_tree::tree_io_for_tests(rx));
+        let now = shelf.now;
+        shelf.handle(contract::CoreEvent::Tick(now));
+        assert!(shelf.tree_io.is_none() && !shelf.effects.iter().any(opens));
         // It stays one when a file around the discs goes.
         core.pending_delete = Some((core.now, 4));
         core.flush_pending_delete();

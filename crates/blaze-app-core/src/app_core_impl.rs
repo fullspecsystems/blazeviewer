@@ -1903,7 +1903,10 @@ impl AppCore {
                     // current photo's folder, or the deck root when there's none). If the
                     // user has since navigated to a different folder, the result is stale —
                     // it must not yank navigation somewhere they already left.
-                    if from_root != self.sibling_anchor() {
+                    // A folder that turned out to hold more discs is one to step through.
+                    let more_discs =
+                        self.source.is_disc_library() && self.deck_spans_multiple_folders();
+                    if from_root != self.sibling_anchor() || more_discs {
                         // Stale — the folder moved on while the probe ran.
                     } else if let Some(t) = target {
                         // A folder re-roots the deck; an archive opens as its own deck (task #108).

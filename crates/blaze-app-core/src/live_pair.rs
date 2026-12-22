@@ -55,10 +55,12 @@ fn another_may_have_it(still: &Path, id: &[u8]) -> bool {
         let Ok(other) = entry.map(|e| e.path()) else {
             return true;
         };
-        let a_photo = other
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(blaze_decode::is_supported_extension);
+        // A HEIC is one even in a build that can't open it.
+        let a_photo = can_be_live(&other)
+            || other
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(blaze_decode::is_supported_extension);
         if !a_photo
             || other.file_name() == still.file_name()
             || companion_key(&other).as_ref() != Some(&key)
