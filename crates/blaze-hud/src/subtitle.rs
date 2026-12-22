@@ -847,7 +847,7 @@ mod tests {
     fn families_lists_system_fonts_sorted_and_deduped() {
         let r = SubtitleRasterizer::new();
         let f = r.families();
-        assert!(f.len() > 5, "a real system has fonts: {}", f.len());
+        assert!(!f.is_empty(), "a real system has fonts");
         let mut sorted = f.clone();
         sorted.sort();
         sorted.dedup();

@@ -836,6 +836,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "flate2",
+ "gio",
  "half",
  "libc",
  "muda",
@@ -993,6 +994,7 @@ name = "blaze-hud"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "epaint_default_fonts",
  "fontdue",
  "resvg",
 ]

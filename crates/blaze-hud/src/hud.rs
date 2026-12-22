@@ -408,7 +408,15 @@ impl Hud {
                     })
             })
         };
-        let font = load_font(&regular_font_faces())?;
+        let font = load_font(&regular_font_faces());
+        // Messages have to show on every Linux, whatever fonts it has.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let font = font.or_else(|| {
+            let mut db = cosmic_text::fontdb::Database::new();
+            db.load_system_fonts();
+            any_font(&db)
+        });
+        let font = font?;
         let semibold = load_face(&semibold_font_faces());
         let bold = load_face(&bold_font_faces());
         Some(Hud {
@@ -2117,6 +2125,43 @@ fn fonts_dir() -> PathBuf {
     PathBuf::from(windir).join("Fonts")
 }
 
+/// A readable font from the ones installed, for a Linux without DejaVu Sans, or else the one that
+/// egui brings along for the panels.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn any_font(db: &cosmic_text::fontdb::Database) -> Option<fontdue::Font> {
+    use cosmic_text::fontdb::{Family, Query};
+    let families = [
+        Family::Name("DejaVu Sans"),
+        Family::Name("Noto Sans"),
+        Family::Name("Adwaita Sans"),
+        Family::Name("Cantarell"),
+        Family::Name("Ubuntu"),
+        Family::Name("Ubuntu Sans"),
+        Family::Name("Open Sans"),
+        Family::Name("Liberation Sans"),
+        Family::SansSerif,
+    ];
+    let parse = |bytes: &[u8], index: u32| {
+        let settings = fontdue::FontSettings {
+            collection_index: index,
+            ..Default::default()
+        };
+        let font = fontdue::Font::from_bytes(bytes, settings).ok()?;
+        "Az09".chars().all(|c| font.has_glyph(c)).then_some(font)
+    };
+    families
+        .iter()
+        .filter_map(|family| {
+            let query = Query {
+                families: std::slice::from_ref(family),
+                ..Default::default()
+            };
+            db.with_face_data(db.query(&query)?, parse).flatten()
+        })
+        .next()
+        .or_else(|| parse(epaint_default_fonts::UBUNTU_LIGHT, 0))
+}
+
 /// Regular-face candidates as `(path, faux-bold)` — always `0.0` for the body weight.
 fn regular_font_faces() -> Vec<(PathBuf, f32)> {
     let mut v = Vec::new();
@@ -2211,6 +2256,15 @@ fn bold_font_faces() -> Vec<(PathBuf, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Linux with no DejaVu Sans, or no fonts at all, still shows messages.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn messages_have_a_font_on_any_linux() {
+        let none = any_font(&cosmic_text::fontdb::Database::new()).expect("the bundled font");
+        assert!("Moved to Trash · 3 of 12".chars().all(|c| none.has_glyph(c)));
+        assert!(Hud::load().is_some());
+    }
 
     /// Task #79: the info line's playback row — the panel takes the top row's
     /// width (floored for a usable bar), stays a constant size across fractions

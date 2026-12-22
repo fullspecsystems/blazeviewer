@@ -61,6 +61,8 @@ mod clipboard;
 #[cfg(windows)]
 mod darkmode;
 mod default_app;
+#[cfg(target_os = "linux")]
+mod display_awake;
 mod dialog;
 mod egui_overlay;
 mod egui_shot;
@@ -3415,6 +3417,8 @@ impl App {
         self.display_awake = want;
         #[cfg(windows)]
         set_display_awake(want);
+        #[cfg(target_os = "linux")]
+        display_awake::set(want);
     }
 
     /// Open (or focus, if already open) one of our egui dialog windows. Only one

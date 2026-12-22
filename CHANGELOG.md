@@ -58,6 +58,8 @@ with any pre-release suffix carried only by the tag.
   or your place in videos.
 - On cards and shared drives used with a Mac, the hidden files that start with "._" no
   longer show up as broken photos.
+- On Linux, the Open File window lists photos whose names end in capitals, such as .JPG.
+- On Linux, on-screen messages and the info line show whatever fonts are installed.
 - On Linux, HDR photos in HEIC and AVIF format (PQ and HLG) now open. They used to
   show an "unsupported format" error.
 - A folder opened while Blaze Viewer is running (Open Folder, a dropped folder, the folder
@@ -75,7 +77,7 @@ with any pre-release suffix carried only by the tag.
 - On Windows, Settings and Blaze Viewer's questions and messages stay in front of the
   viewer, including in full screen, even after you click the photo. When one closes,
   the viewer has the keyboard again.
-- On Mac and Windows, the screen stays on while a video plays. It can go to sleep again once
+- The screen stays on while a video plays. It can go to sleep again once
   the video is paused or stopped.
 - On Windows and Linux, Reset in Settings asks before it restores the defaults, and
   names what it would clear: Quick Sort folders, AI setup and subtitle style.

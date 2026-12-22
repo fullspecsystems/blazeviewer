@@ -135,6 +135,8 @@ rfd = { version = "0.14", default-features = false, features = ["gtk3"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 ureq = { version = "3", features = ["json"] }
 sha2 = "0.10"
+# D-Bus, to keep the screen on during a video (src/display_awake.rs). GTK already brings it.
+gio = "0.18"
 
 # Win32 for: pointing the window icon at the exe's multi-size .ico (crisp small
 # title-bar icon, vs winit downscaling one big image), and the native menu later.

@@ -21,10 +21,30 @@ pub fn pick_files(start: &Path, extensions: &[&str]) -> Option<Vec<PathBuf>> {
     return native_open(Some(start), Some(extensions));
     #[cfg(not(windows))]
     rfd::FileDialog::new()
-        .add_filter("Images, videos & archives", extensions)
+        .add_filter(
+            "Images, videos & archives",
+            &extensions.iter().map(|e| any_case(e)).collect::<Vec<_>>(),
+        )
         .add_filter("All files", &["*"])
         .set_directory(start)
         .pick_files()
+}
+
+/// GTK compares names exactly, and most cameras write `.JPG`: `jpg` becomes `[jJ][pP][gG]`.
+#[cfg(not(windows))]
+fn any_case(extension: &str) -> String {
+    let letter = |c: char| match c.is_ascii_alphabetic() {
+        true => format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()),
+        false => c.to_string(),
+    };
+    extension.chars().map(letter).collect()
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn the_open_dialog_matches_extensions_in_any_case() {
+    assert_eq!(any_case("jpg"), "[jJ][pP][gG]");
+    assert_eq!(any_case("3mf"), "3[mM][fF]");
 }
 
 #[cfg(windows)]
