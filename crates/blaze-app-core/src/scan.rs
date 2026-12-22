@@ -2043,11 +2043,33 @@ mod stream_video_tests {
             assert_eq!(deck.source.len(), 1);
         }
         fs::write(bd.join("PLAYLIST/00002.mpls"), b"bad").unwrap();
-        // One that can't be played as a film hides nothing, and the next disc still counts.
+        // A damaged one is an ordinary folder.
         let deck = scan(&parent, true, open::Cursor::First);
         assert!(deck.source.feature(0).is_none());
         assert_eq!(deck.source.path(0), Some(cover.as_path()));
         assert!((0..deck.source.len()).any(|i| deck.source.path(i) == Some(clip.as_path())));
+        // One that can't be played as a film hides nothing, and the disc after it still counts.
+        fs::remove_file(bd.join("PLAYLIST/00002.mpls")).unwrap();
+        let next = parent.join("B. Film (2026)/BDMV");
+        for dir in ["STREAM", "PLAYLIST", "CLIPINF"] {
+            fs::create_dir_all(next.join(dir)).unwrap();
+        }
+        for file in [
+            "index.bdmv",
+            "STREAM/00011.m2ts",
+            "PLAYLIST/00001.mpls",
+            "CLIPINF/00011.clpi",
+        ] {
+            fs::copy(bd.join(file), next.join(file)).unwrap();
+        }
+        fs::remove_file(bd.join("CLIPINF/00011.clpi")).unwrap();
+        assert!(matches!(read_disc(&bd, || false), Disc::Unusable(_)));
+        let deck = scan(&parent, true, open::Cursor::First);
+        assert!(deck.source.name(0).starts_with("B. Film (2026)"));
+        assert_eq!(deck.source.path(1), Some(cover.as_path()));
+        assert!((0..deck.source.len()).any(|i| deck.source.path(i) == Some(clip.as_path())));
+        fs::remove_dir_all(parent.join("B. Film (2026)")).unwrap();
+        fs::write(bd.join("PLAYLIST/00002.mpls"), b"bad").unwrap();
         let deck = scan(&root, false, open::Cursor::First);
         assert_eq!(deck.source.path(0), Some(cover.as_path()));
         fs::remove_dir_all(parent).unwrap();
