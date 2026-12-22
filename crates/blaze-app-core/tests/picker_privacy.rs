@@ -39,6 +39,8 @@ fn finish_walk(core: &mut AppCore) {
 }
 
 /// Make saving `path` fail until this is dropped. False when nothing can, as for root on Linux.
+/// The folder is only needed on Unix, to give its permissions back; Windows holds the file.
+#[cfg_attr(windows, allow(dead_code))]
 struct Blocked<'a>(bool, &'a Path, Option<fs::File>);
 
 #[cfg(unix)]
