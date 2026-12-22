@@ -367,8 +367,9 @@ pub struct AppCore {
     /// Briefly guards Esc-to-quit after a modal (picker / dialog) closes, so its stray Esc
     /// leak can't also quit the app.
     pub esc_guard_until: Option<Instant>,
-    /// The Mac's own full screen, which only the host can see. Quick Full Screen is `!windowed`.
-    pub native_fullscreen: bool,
+    /// The Mac's own full screen, which only the host can see, with the shortcut that leaves it
+    /// as the View menu shows it. Quick Full Screen is `!windowed`.
+    pub native_fullscreen: Option<String>,
     /// Whether preference changes made as a side effect of normal use (the remembered
     /// `last_folder`) may be written to the real `settings.toml`. `true` on a live host
     /// (`new_host` / the winit shell), `false` in `headless` so unit tests that open

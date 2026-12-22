@@ -1733,9 +1733,10 @@ impl AppCoreHandle {
         ));
     }
 
-    /// Whether the window is in its own (Spaces) full screen, where Esc may ask before it quits.
-    fn set_native_fullscreen(&mut self, on: bool) {
-        self.core.native_fullscreen = on;
+    /// Whether the window is in its own (Spaces) full screen, where Esc may ask before it quits,
+    /// and the shortcut that leaves it.
+    fn set_native_fullscreen(&mut self, on: bool, shortcut: String) {
+        self.core.native_fullscreen = on.then_some(shortcut);
     }
 
     /// The password prompt submitted an entry: the core shows "Checking…" and re-opens the
@@ -5792,7 +5793,7 @@ mod ffi {
         fn dialog_closed(&mut self);
         fn dialog_confirm_answered(&mut self, confirmed: bool);
         fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
-        fn set_native_fullscreen(&mut self, on: bool);
+        fn set_native_fullscreen(&mut self, on: bool, shortcut: String);
         fn password_submitted(&mut self, password: String);
         fn password_cancelled(&mut self);
         fn ask_submitted(&mut self, question: String);

@@ -508,7 +508,9 @@ final class CoreModel {
                 if f.contains(.command), self.exportSizeEdit != nil { self.flushExportSizeEdit() }
                 // Only the window knows about its own full screen, where Esc may ask first.
                 if name == "Escape" {
-                    self.core.set_native_fullscreen(host.styleMask.contains(.fullScreen))
+                    self.core.set_native_fullscreen(
+                        host.styleMask.contains(.fullScreen),
+                        FullScreenShortcut.current(in: NSApp.mainMenu))
                 }
                 self.core.key_down(
                     name,

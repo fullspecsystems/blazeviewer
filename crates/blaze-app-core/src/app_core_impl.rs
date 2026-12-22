@@ -227,7 +227,7 @@ impl AppCore {
             slideshow: crate::slideshow::Slideshow::default(),
             mods: contract::Modifiers::NONE,
             esc_guard_until: None,
-            native_fullscreen: false,
+            native_fullscreen: None,
             persist_prefs: false, // headless/tests: never write the real settings.toml
             os_dark: true,        // dark until the shell reports the OS theme (#46)
             hud_dark: true,       // matches the Hud's default Theme::DARK

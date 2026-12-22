@@ -11,18 +11,15 @@ impl AppCore {
     pub fn escape_pressed(&mut self) {
         // Already quitting, and finishing sorted files. Asking again means stop waiting.
         let quitting = self.quick_sort_queue.as_ref().is_some_and(|q| q.quitting);
-        if quitting || (self.windowed && !self.native_fullscreen) {
+        if quitting || (self.windowed && self.native_fullscreen.is_none()) {
             return self.dispatch_action(Action::Quit);
         }
         match self.settings.esc_fullscreen {
             EscFullscreen::Quit => self.dispatch_action(Action::Quit),
             EscFullscreen::Leave => self.leave_fullscreen(),
             EscFullscreen::Ask => {
-                let key = if self.native_fullscreen {
-                    "⌃⌘F".to_string()
-                } else {
-                    self.keymap_shortcut(Action::Fullscreen)
-                };
+                let native = self.native_fullscreen.clone();
+                let key = native.unwrap_or_else(|| self.keymap_shortcut(Action::Fullscreen));
                 let message = if key.is_empty() {
                     "You can also leave full screen and keep browsing.".to_string()
                 } else {
@@ -58,7 +55,7 @@ impl AppCore {
     }
 
     fn leave_fullscreen(&mut self) {
-        if self.native_fullscreen {
+        if self.native_fullscreen.is_some() {
             self.effects
                 .push(contract::CoreEffect::LeaveNativeFullscreen);
         } else if !self.windowed {
@@ -77,7 +74,7 @@ mod tests {
         let mut core = test_core();
         core.settings.esc_fullscreen = setting;
         core.windowed = windowed;
-        core.native_fullscreen = native;
+        core.native_fullscreen = native.then(|| "🌐F".to_string());
         core.effects.clear();
         core
     }
@@ -134,7 +131,8 @@ mod tests {
             let mut c = core(EscFullscreen::Ask, native, native);
             press_esc(&mut c);
             assert!(!quits(&c));
-            let key = if native { "⌃⌘F" } else { "F" };
+            // The host names its own shortcut, which depends on the keyboard.
+            let key = if native { "🌐F" } else { "F" };
             assert_eq!(
                 prompt(&c),
                 Some(format!("To leave full screen instead, press {key}.").as_str())

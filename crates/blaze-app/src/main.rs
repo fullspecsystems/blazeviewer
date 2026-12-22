@@ -1049,7 +1049,7 @@ impl App {
             },
             mods: contract::Modifiers::NONE,
             esc_guard_until: None,
-            native_fullscreen: false,
+            native_fullscreen: None,
             persist_prefs: true, // a live shell persists the remembered last_folder
             os_dark: true,       // dark until `resumed` reads the real window theme (#46)
             hud_dark: true,      // matches the Hud's default Theme::DARK
