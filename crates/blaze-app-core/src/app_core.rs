@@ -122,7 +122,6 @@ pub struct Viewport {
 #[derive(Debug, Clone)]
 pub struct DeleteRetry {
     pub at: Instant,
-    pub item: usize,
     pub path: std::path::PathBuf,
     pub permanent: bool,
     pub tries_left: u32,
@@ -735,9 +734,11 @@ pub struct AppCore {
     /// photo stays on screen with its icon until `fire_at`, then the playlist drops the item and
     /// advances (`do_delete` sets it; `flush_pending_delete` fires it). RAM-only (privacy #2).
     pub pending_delete: Option<(Instant, usize)>,
-    /// The item awaiting a permanent-delete confirmation: set when the (themed egui) confirm
+    /// The file awaiting a permanent-delete confirmation: set when the (themed egui) confirm
     /// dialog opens, consumed when it answers Yes. The dialog itself stays shell-owned.
-    pub pending_confirm_delete: Option<usize>,
+    /// A path, never an index: the deck can change while the question is on screen, and the
+    /// answer is about the file it named.
+    pub pending_confirm_delete: Option<PathBuf>,
     /// The archive path awaiting a password (pure data): set when the password prompt opens,
     /// carried so a submit re-opens that archive and a cancel/dismiss forgets it. The prompt +
     /// the worker spawn stay shell-owned; this is just the pending target. NS0 5.6.

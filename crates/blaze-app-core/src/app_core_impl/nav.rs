@@ -11,7 +11,9 @@
 //!
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
+use super::compare::item_id;
 use super::*;
+use std::collections::HashMap;
 
 impl AppCore {
     /// Clear to the "no images" placeholder after the last photo is deleted. Mirrors
@@ -137,6 +139,15 @@ impl AppCore {
         }
         self.restore_pdf_pane();
         self.archive_passwords.attach(source.as_ref());
+        // What the user did to each photo stays with that photo when the deck is reshaped.
+        let (rotations, video_resume) = if same_root {
+            (
+                self.follow_items(&self.rotations, source.as_ref()),
+                self.follow_items(&self.video_resume, source.as_ref()),
+            )
+        } else {
+            Default::default()
+        };
         self.source = source;
         self.root = root;
         self.scan_root = scan_root;
@@ -167,14 +178,14 @@ impl AppCore {
         self.compare_pin = self
             .compare_pin_id
             .as_ref()
-            .and_then(|id| (0..self.source.len()).find(|&i| &self.compare_identity(i) == id));
+            .and_then(|id| (0..self.source.len()).find(|&i| &self.item_id(i) == id));
         if self.compare_pin.is_none() {
             self.compare_pin_id = None;
         }
         // Indices are reassigned — drop everything keyed by item index.
         self.anim_hint_shown_for = None; // or the new deck's item at that index loses its cue
-        self.rotations.clear();
-        self.video_resume.clear();
+        self.rotations = rotations;
+        self.video_resume = video_resume;
         self.poster_sel.reset(self.content_gen);
         self.retry.reset(); // task #114: index-keyed, deck-scoped
         self.meta_cache.clear();
@@ -252,6 +263,26 @@ impl AppCore {
         }
         self.request_prefetch();
         self.effects.push(contract::CoreEffect::RequestRender);
+    }
+
+    /// Re-key `by_index` from the current deck's positions to `next`'s. Items that `next` doesn't
+    /// have are dropped.
+    fn follow_items<T: Copy>(
+        &self,
+        by_index: &HashMap<usize, T>,
+        next: &dyn ItemSource,
+    ) -> HashMap<usize, T> {
+        if by_index.is_empty() {
+            return HashMap::new(); // the usual case: don't walk the deck
+        }
+        let by_id: HashMap<String, T> = by_index
+            .iter()
+            .filter(|(&i, _)| i < self.source.len())
+            .map(|(&i, &value)| (self.item_id(i), value))
+            .collect();
+        (0..next.len())
+            .filter_map(|i| Some((i, *by_id.get(&item_id(next, i))?)))
+            .collect()
     }
 
     /// Signal the empty-state open panel — used when there are no images to display. Both
@@ -374,7 +405,22 @@ impl AppCore {
     /// total ticks up. A no-op if the snapshot isn't actually larger.
     pub fn extend_playlist(&mut self, source: Arc<dyn ItemSource>) {
         let new_len = source.len();
-        if new_len <= self.source.len() {
+        let old_len = self.source.len();
+        if new_len <= old_len {
+            return;
+        }
+        // Growing in place is only right if every photo keeps its index. A photo added or removed
+        // before the end moves the last one, so check that one and the one on screen. If either
+        // moved, rebuild around the photo on screen.
+        let shown = self.displayed_item.or(self.playlist.current()).unwrap_or(0);
+        let moved = |i: usize| i < old_len && self.item_id(i) != item_id(source.as_ref(), i);
+        if moved(shown) || moved(old_len.wrapping_sub(1)) {
+            let start = (shown < old_len)
+                .then(|| self.item_id(shown))
+                .and_then(|id| (0..new_len).find(|&i| item_id(source.as_ref(), i) == id))
+                .unwrap_or(shown);
+            let (root, scan_root) = (self.root.clone(), self.scan_root.clone());
+            self.install_playlist(source, root, scan_root, self.recursive, start, false);
             return;
         }
         if door_diag() {

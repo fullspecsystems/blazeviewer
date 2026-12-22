@@ -49,14 +49,26 @@ impl AppCore {
         let Some(item) = self.displayed_item_for_file_action() else {
             return;
         };
-        if self.source.path(item).is_none() {
+        let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
             self.show_toast("Can't delete this"); // archive entry — no file
             return;
-        }
+        };
         let name = crate::engine::file_name_of(self.source.name(item));
-        self.pending_confirm_delete = Some(item);
+        self.pending_confirm_delete = Some(path);
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name });
+    }
+
+    /// Yes or No to the permanent-delete question. Yes deletes the file the question named,
+    /// wherever it now sits in the deck. If it has left the deck, nothing is deleted.
+    pub(super) fn answer_delete_confirm(&mut self, confirmed: bool) {
+        let Some(path) = self.pending_confirm_delete.take().filter(|_| confirmed) else {
+            return;
+        };
+        match self.index_of_path(&path) {
+            Some(item) => self.do_delete(item, &path, true),
+            None => self.show_toast("That file is no longer open. Nothing was deleted."),
+        }
     }
 
     /// **Delete to Trash** (`Del`): send the displayed photo to the OS Recycle Bin / Trash
@@ -105,7 +117,7 @@ impl AppCore {
             crate::delete::recycle(path).map(Some)
         };
         match res {
-            Ok(outcome) => self.finish_delete(item, path, permanent, outcome),
+            Ok(outcome) => self.finish_delete(Some(item), path, permanent, outcome),
             Err(e) => {
                 // A video's decoder can still be retiring (~1 s on HEVC) — the handle
                 // clears momentarily, so retry off the event loop instead of failing.
@@ -116,7 +128,6 @@ impl AppCore {
                     );
                     self.pending_delete_retry = Some(crate::app_core::DeleteRetry {
                         at: self.now + DELETE_RETRY_INTERVAL,
-                        item,
                         path: path.to_path_buf(),
                         permanent,
                         tries_left: DELETE_RETRY_MAX,
@@ -147,10 +158,10 @@ impl AppCore {
     /// for the recoverable path it carries whether the file actually reached a restorable Recycle
     /// Bin / Trash (from [`crate::delete::recycle`]) — captured at delete time because macOS can't
     /// re-derive the Trash location from the original path afterward. When restorable, records the
-    /// Edit ▸ Undo entry.
+    /// Edit ▸ Undo entry. `item` is the file's place in the deck, `None` if it has left the deck.
     fn finish_delete(
         &mut self,
-        item: usize,
+        item: Option<usize>,
         path: &Path,
         permanent: bool,
         outcome: Option<crate::delete::RecycleOutcome>,
@@ -172,7 +183,7 @@ impl AppCore {
             Some(crate::delete::RecycleOutcome::Recycled(handle)) => {
                 let name = crate::engine::file_name_of(&path.to_string_lossy());
                 self.undo_stack.push(UndoAction::Deletion {
-                    index: item,
+                    index: item.unwrap_or(0),
                     path: path.to_path_buf(),
                     name,
                     handle,
@@ -184,7 +195,7 @@ impl AppCore {
             Some(crate::delete::RecycleOutcome::Permanent) => ToastIcon::Delete,
         };
         self.show_toast_icon("", icon);
-        self.pending_delete = Some((self.now + DELETE_ADVANCE_DELAY, item));
+        self.pending_delete = item.map(|item| (self.now + DELETE_ADVANCE_DELAY, item));
     }
 
     /// Drive a scheduled delete retry (a video whose reader was still retiring).
@@ -204,7 +215,11 @@ impl AppCore {
             crate::delete::recycle(&retry.path).map(Some)
         };
         match res {
-            Ok(outcome) => self.finish_delete(retry.item, &retry.path, retry.permanent, outcome),
+            Ok(outcome) => {
+                // Looked up now: the deck can have changed while the retry waited.
+                let item = self.index_of_path(&retry.path);
+                self.finish_delete(item, &retry.path, retry.permanent, outcome);
+            }
             Err(e) => {
                 retry.tries_left = retry.tries_left.saturating_sub(1);
                 if retry.tries_left == 0 {
@@ -262,6 +277,160 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{photos_named, test_core, FakeArchive};
+    use std::collections::HashMap;
+
+    /// Real files in a folder of their own, open as a deck with the first one on screen.
+    struct FolderDeck {
+        core: AppCore,
+        paths: Vec<PathBuf>,
+        dir: PathBuf,
+    }
+
+    impl FolderDeck {
+        fn new(test: &str, names: &[&str]) -> Self {
+            let dir = std::env::temp_dir().join(format!("blaze_del_{test}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let paths: Vec<_> = names.iter().map(|n| dir.join(n)).collect();
+            for path in &paths {
+                std::fs::write(path, b"x").unwrap();
+            }
+            let mut core = test_core();
+            core.source = Arc::new(FsSource::new(paths.clone()));
+            core.playlist = Playlist::new(paths.len(), 0);
+            core.root.clone_from(&dir);
+            core.scan_root = Some(dir.clone());
+            core.mark_resolved(0);
+            Self { core, paths, dir }
+        }
+
+        fn answer_yes(&mut self) {
+            self.core.handle(contract::CoreEvent::DialogResolved(
+                contract::DialogResult::ConfirmAnswered(true),
+            ));
+        }
+    }
+
+    impl Drop for FolderDeck {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The question names a file, so the answer is about that file, wherever it is by then.
+    #[test]
+    fn a_confirmed_delete_follows_the_file_it_named() {
+        let mut deck = FolderDeck::new("follows", &["a.jpg", "b.jpg", "c.jpg"]);
+        let [a, b, c] = [0, 1, 2].map(|i| deck.paths[i].clone());
+        deck.core.mark_resolved(1);
+        deck.core.request_delete_confirm();
+        // Behind the question, another photo joins the deck in front of the named one.
+        let grown = vec![deck.dir.join("0.jpg"), a.clone(), b.clone(), c.clone()];
+        let root = deck.dir.clone();
+        deck.core.rebuild_playlist(
+            Arc::new(FsSource::new(grown)),
+            root.clone(),
+            Some(root),
+            false,
+            0,
+        );
+        deck.answer_yes();
+        assert_eq!((a.exists(), b.exists(), c.exists()), (true, false, true));
+        assert_eq!(deck.core.pending_delete.map(|(_, item)| item), Some(2));
+    }
+
+    #[test]
+    fn a_confirmed_delete_does_nothing_once_its_file_has_left_the_deck() {
+        let mut deck = FolderDeck::new("left", &["asked.jpg", "other.jpg"]);
+        let [asked, other] = [0, 1].map(|i| deck.paths[i].clone());
+        deck.core.native_toast = true;
+        deck.core.source = Arc::new(FsSource::new(vec![asked.clone()]));
+        deck.core.request_delete_confirm();
+        let root = deck.dir.clone();
+        deck.core.rebuild_playlist(
+            Arc::new(FsSource::new(vec![other.clone()])),
+            root,
+            None,
+            false,
+            0,
+        );
+        deck.answer_yes();
+        assert!(asked.exists() && other.exists());
+        assert_eq!(deck.core.pending_delete, None);
+        let toast = deck.core.toast_native.as_ref().expect("a message");
+        assert!(toast.message.contains("Nothing was deleted"));
+    }
+
+    /// A retry waits for a video's reader, and the deck can change while it does.
+    #[test]
+    fn a_retried_delete_retires_the_file_it_named() {
+        let mut deck = FolderDeck::new("retry", &["a.jpg", "film.mp4"]);
+        let film = deck.paths[1].clone();
+        deck.core.pending_delete_retry = Some(crate::app_core::DeleteRetry {
+            at: deck.core.now,
+            path: film.clone(),
+            permanent: true,
+            tries_left: 1,
+        });
+        deck.core.source = Arc::new(FsSource::new(vec![film.clone(), deck.paths[0].clone()]));
+        deck.core.poll_delete_retry();
+        assert!(!film.exists());
+        assert_eq!(deck.core.pending_delete.map(|(_, item)| item), Some(0));
+    }
+
+    /// Undo puts the photo back while its folder is still loading. The next batch must agree.
+    #[test]
+    fn undoing_a_delete_during_a_scan_keeps_the_deck_in_step() {
+        let mut deck = FolderDeck::new("scan", &["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]);
+        let paths = deck.paths.clone();
+        let core = &mut deck.core;
+        core.source = Arc::new(FsSource::new(paths[..3].to_vec()));
+        core.playlist = Playlist::new(3, 0).with_cursor(1);
+        core.scanning = true;
+        core.scan_bootstrapped = true;
+        core.mark_resolved(1);
+        core.pending_delete = Some((core.now, 1));
+        core.flush_pending_delete();
+        core.reinsert_after_restore(1, &paths[1]);
+        core.handle(contract::CoreEvent::ScanBatch(crate::scan::Resolved {
+            source: Arc::new(FsSource::new(paths.clone())),
+            root: core.root.clone(),
+            scan_root: core.scan_root.clone(),
+            recursive: core.recursive,
+            start: 0,
+        }));
+        assert_eq!(core.source.len(), 5);
+        assert_eq!(core.source.path(1), Some(paths[1].as_path()));
+    }
+
+    /// Rotations not yet saved, and places kept in videos, belong to files, not positions.
+    #[test]
+    fn deleting_one_photo_keeps_what_the_others_had() {
+        let mut deck = FolderDeck::new("others", &["a.jpg", "b.jpg", "c.mp4"]);
+        let paths = deck.paths.clone();
+        let core = &mut deck.core;
+        core.rotations.insert(0, Rotation::R180);
+        core.rotations.insert(1, Rotation::R90);
+        core.video_resume.insert(2, Duration::from_secs(40));
+        core.pending_delete = Some((core.now, 0));
+        core.flush_pending_delete();
+        assert_eq!(core.rotations, HashMap::from([(0, Rotation::R90)]));
+        assert_eq!(
+            core.video_resume,
+            HashMap::from([(1, Duration::from_secs(40))])
+        );
+        // Undo moves everything along again. The deleted photo's own rotation is gone.
+        core.reinsert_after_restore(0, &paths[0]);
+        assert_eq!(core.rotations, HashMap::from([(1, Rotation::R90)]));
+        assert_eq!(
+            core.video_resume,
+            HashMap::from([(2, Duration::from_secs(40))])
+        );
+        // Another folder starts clean.
+        let other = PathBuf::from("/elsewhere");
+        core.rebuild_playlist(Arc::new(FsSource::new(paths)), other, None, false, 0);
+        assert!(core.rotations.is_empty() && core.video_resume.is_empty());
+    }
 
     #[test]
     fn delete_after_a_move_waits_until_the_replacement_is_shown() {
@@ -296,9 +465,9 @@ mod tests {
         core.request_delete_confirm();
 
         assert_eq!(
-            core.pending_confirm_delete,
-            Some(0),
-            "the item is armed for the Yes answer"
+            core.pending_confirm_delete.as_deref(),
+            core.source.path(0),
+            "the file is armed for the Yes answer"
         );
         let name = core.effects.iter().find_map(|e| match e {
             contract::CoreEffect::ShowDeleteConfirm { name } => Some(name.clone()),

@@ -1037,17 +1037,10 @@ impl AppCore {
                 self.effects.push(E::CancelScan);
                 self.effects.push(E::CloseDialog);
             }
-            // Confirm drives a permanent delete on the pending item.
+            // Confirm drives a permanent delete of the file it named.
             R::ConfirmAnswered(confirmed) => {
                 self.effects.push(E::CloseDialog);
-                let item = self.pending_confirm_delete.take();
-                if confirmed {
-                    if let Some(item) = item {
-                        if let Some(path) = self.source.path(item).map(Path::to_path_buf) {
-                            self.do_delete(item, &path, true);
-                        }
-                    }
-                }
+                self.answer_delete_confirm(confirmed);
             }
             R::PageChosen { deck, page } => {
                 self.effects.push(E::CloseDialog);
@@ -6009,7 +6002,7 @@ mod tests {
         // Dismissing the Scanning dialog cancels the scan (+ the always-safe archive cancel),
         // closes, and clears the pending confirm/password — the Esc-guard is armed too.
         let mut core = test_core();
-        core.pending_confirm_delete = Some(3);
+        core.pending_confirm_delete = Some("/tmp/a.jpg".into());
         core.password_archive = Some(std::path::PathBuf::from("/tmp/a.zip"));
         core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::Dismissed(Some(contract::DialogKind::Scanning)),
@@ -6052,7 +6045,7 @@ mod tests {
     fn confirm_answered_no_takes_pending_and_closes_without_delete() {
         // A "No"/cancel on the delete-confirm clears the pending item and closes — no delete.
         let mut core = test_core();
-        core.pending_confirm_delete = Some(7);
+        core.pending_confirm_delete = Some("/tmp/a.jpg".into());
         core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::ConfirmAnswered(false),
         ));

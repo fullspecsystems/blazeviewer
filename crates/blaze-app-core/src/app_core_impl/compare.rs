@@ -9,6 +9,18 @@
 
 use super::*;
 
+/// What stays the same about an item when its deck is rebuilt: the full path where one exists,
+/// else the archive-entry name.
+pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
+    if let (Some(page), Some(path)) = (source.page(item), source.container()) {
+        return format!("{}\0{page}", path.display());
+    }
+    match source.path(item) {
+        Some(p) => p.to_string_lossy().into_owned(),
+        None => source.name(item).to_string(),
+    }
+}
+
 impl AppCore {
     /// `⇧Y` / Image ▸ Pin for Compare — pin the current photo, or unpin when it's
     /// already the pin. The whole pin-management surface.
@@ -51,7 +63,7 @@ impl AppCore {
 
     fn set_compare_pin(&mut self, item: usize) {
         self.compare_pin = Some(item);
-        self.compare_pin_id = Some(self.compare_identity(item));
+        self.compare_pin_id = Some(self.item_id(item));
         self.compare_return = None;
         self.show_toast_icon("Pinned for compare", ToastIcon::Pin);
         // Re-issue the want-list so the pin's eviction exemption takes effect now.
@@ -65,16 +77,9 @@ impl AppCore {
         self.compare_pin_id = None;
     }
 
-    /// The pinned item's rebuild-stable identity: the full path where one exists,
-    /// else the archive-entry name.
-    pub(super) fn compare_identity(&self, item: usize) -> String {
-        if let (Some(page), Some(path)) = (self.source.page(item), self.source.container()) {
-            return format!("{}\0{page}", path.display());
-        }
-        match self.source.path(item) {
-            Some(p) => p.to_string_lossy().into_owned(),
-            None => self.source.name(item).to_string(),
-        }
+    /// What stays the same about an item when the deck around it changes.
+    pub(super) fn item_id(&self, item: usize) -> String {
+        item_id(self.source.as_ref(), item)
     }
 
     /// Jump the cursor to an absolute index and present it — `advance`'s gated engine

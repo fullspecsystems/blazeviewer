@@ -105,6 +105,8 @@ impl AppCore {
     /// length), and navigate to it. A same-deck rebuild — the root is unchanged — so any *other*
     /// pending Deletion undo entries survive.
     pub(super) fn reinsert_after_restore(&mut self, index: usize, path: &Path) {
+        // A folder still loading must list it again, or its next batch would shift the deck.
+        self.deleted.remove(path);
         let mut paths: Vec<PathBuf> = (0..self.source.len())
             .filter_map(|i| self.source.path(i).map(Path::to_path_buf))
             .collect();
@@ -122,7 +124,7 @@ impl AppCore {
     /// The current playlist index of the photo at `path`, if it's still in the deck. Undo entries
     /// are keyed by stable path (see [`crate::undo`]); this re-resolves the transient index they
     /// need at apply time, since a rebuild between record and undo reassigns indices.
-    fn index_of_path(&self, path: &Path) -> Option<usize> {
+    pub(super) fn index_of_path(&self, path: &Path) -> Option<usize> {
         (0..self.source.len()).find(|&i| self.source.path(i) == Some(path))
     }
 }

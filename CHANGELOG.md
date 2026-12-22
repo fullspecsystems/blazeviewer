@@ -20,6 +20,13 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- A permanent delete now always applies to the file named in the question, even if the
+  folder changes while the question is open. If that file is no longer open, nothing is
+  deleted.
+- Undoing a delete while a folder is still loading keeps the photo on screen and the
+  file list in step.
+- Deleting or sorting one photo no longer drops rotations you haven't saved on other photos,
+  or your place in videos.
 - On Linux, HDR photos in HEIC and AVIF format (PQ and HLG) now open. They used to
   show an "unsupported format" error.
 - A folder opened while Blaze Viewer is running (Open Folder, a dropped folder, the folder

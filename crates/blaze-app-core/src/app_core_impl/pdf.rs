@@ -455,7 +455,7 @@ mod tests {
         assert!(c.thumbs_visible());
         assert_eq!(c.source.len(), 3);
         assert!(c.source.path(0).is_none());
-        assert_ne!(c.compare_identity(0), c.compare_identity(1));
+        assert_ne!(c.item_id(0), c.item_id(1));
         assert_ne!(c.frame_key(0), c.frame_key(1));
         assert_eq!(c.thumbnail_name(1), "Page 2");
         for purpose in [
