@@ -150,6 +150,13 @@ open "$PWD/target/swift-host/release/Blaze Viewer.app"
   claiming playback parity. Keep Linux support practical when changing shared behaviour.
 - Test on the target OS. Cross-compilation can catch type errors. Avoid temporary edits to
   tracked manifests for a cross-check. Distinguish ARM64 VM, native x64, GPU and software results.
+- The ARM64 VM is the owner's working desktop. From the Mac, start every console command in it
+  through `C:\Tools\runhidden.exe`: `prlctl exec "Windows 11" --current-user
+  C:\Tools\runhidden.exe pwsh.exe -NoProfile -EncodedCommand <base64>`, and detach long jobs with
+  `Start-Process C:\Tools\runhidden.exe -ArgumentList 'pwsh.exe ...'`. A bare `pwsh` or
+  `powershell` (or `Start-Process pwsh`) opens a Terminal window on the owner's screen that stays
+  until it exits. `runhidden` passes stdout, stderr and the exit code through, and GUI apps it
+  starts still show.
 
 ### Media checks
 
