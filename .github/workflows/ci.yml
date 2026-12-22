@@ -129,7 +129,7 @@ jobs:
       # re-runs, so after a pin bump this lane kept testing the old FFmpeg (the ARM64 lane was
       # still on 8.1.2 while 0.5.0 shipped 8.1.3). Same check release-windows.ps1 makes; setup
       # rebuilds the port on a mismatch.
-      - name: Ensure libheif + dav1d + ffmpeg (vcpkg; check FFmpeg pin and DVD support)
+      - name: Ensure libheif + dav1d + ffmpeg (vcpkg; check every pin and DVD support)
         id: native
         if: ${{ !cancelled() && steps.vs.outcome == 'success' }}
         shell: pwsh
@@ -140,11 +140,14 @@ jobs:
           $pin = (Import-PowerShellDataFile scripts/ffmpeg-windows.psd1).Version
           $ffh = "$env:VCPKG_ROOT\installed\x64-windows\include\libavutil\ffversion.h"
           $ff = if ((Test-Path $ffh) -and ((Get-Content $ffh -Raw) -match 'FFMPEG_VERSION "([^"]+)"')) { $Matches[1] } else { "none" }
-          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin)) {
-            Write-Host "native libs missing, or FFmpeg $ff is not the pinned $pin, so running setup"
+          # libheif, libde265 and dav1d have pins too (task #228/#233), with security fixes.
+          . ./scripts/native-pins.ps1
+          $decodeOff = @(Get-DecodeLibPinMismatches $env:VCPKG_ROOT x64-windows (Import-PowerShellDataFile scripts/decode-libs-windows.psd1))
+          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin) -or $decodeOff.Count) {
+            Write-Host "native libs missing, FFmpeg $ff is not the pinned $pin, or decode libs differ ($($decodeOff -join '; ')), so running setup"
             pwsh scripts/setup-libheif.ps1
           } else {
-            Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
+            Write-Host "libheif + dav1d + FFmpeg $ff (all at their pins) already present at $env:VCPKG_ROOT"
           }
       # (The Developer shell entered above also covers FFmpeg's bindgen, which runs its own clang
       # and reads INCLUDE to find stdint.h.)
@@ -215,7 +218,7 @@ jobs:
       # Use the shipping arm64-windows DLL triplet. A matching FFmpeg
       # version may still predate the DVD MPEG decoders.
       # Pinned-FFmpeg check: see the x64 lane's step.
-      - name: Ensure libheif + dav1d + ffmpeg (vcpkg arm64; check FFmpeg pin and DVD support)
+      - name: Ensure libheif + dav1d + ffmpeg (vcpkg arm64; check every pin and DVD support)
         id: native
         if: ${{ !cancelled() && steps.vs.outcome == 'success' }}
         shell: pwsh
@@ -226,11 +229,14 @@ jobs:
           $pin = (Import-PowerShellDataFile scripts/ffmpeg-windows.psd1).Version
           $ffh = "$env:VCPKG_ROOT\installed\arm64-windows\include\libavutil\ffversion.h"
           $ff = if ((Test-Path $ffh) -and ((Get-Content $ffh -Raw) -match 'FFMPEG_VERSION "([^"]+)"')) { $Matches[1] } else { "none" }
-          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin)) {
-            Write-Host "native libs missing, or FFmpeg $ff is not the pinned $pin, so running setup"
+          # libheif, libde265 and dav1d have pins too (task #228/#233), with security fixes.
+          . ./scripts/native-pins.ps1
+          $decodeOff = @(Get-DecodeLibPinMismatches $env:VCPKG_ROOT arm64-windows (Import-PowerShellDataFile scripts/decode-libs-windows.psd1))
+          if (-not ((Test-Path "$bin\heif.dll") -and (Test-Path "$bin\dav1d.dll") -and $haveFF -and $ff -eq $pin) -or $decodeOff.Count) {
+            Write-Host "native libs missing, FFmpeg $ff is not the pinned $pin, or decode libs differ ($($decodeOff -join '; ')), so running setup"
             pwsh scripts/setup-libheif.ps1 -Triplet arm64-windows
           } else {
-            Write-Host "libheif + dav1d + FFmpeg $ff (the pin) already present at $env:VCPKG_ROOT"
+            Write-Host "libheif + dav1d + FFmpeg $ff (all at their pins) already present at $env:VCPKG_ROOT"
           }
       - name: Test with libheif + dav1d + ffprobe (native arm64)
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}

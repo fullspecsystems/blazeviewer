@@ -64,7 +64,16 @@ if (-not (Test-Path "$VcpkgRoot\.git")) {
 # without this no ABI/version assumption is reproducible across boxes. `checkout -f` discards
 # the portfile patch; step 2 re-applies it. Drop vcpkg.exe on a ref change so the bootstrap
 # below rebuilds the tool version the tree expects.
-$head = git -C $VcpkgRoot rev-parse HEAD
+# Stop if git can't read the tree (task #233). On a tree owned by another account (CI's on the
+# ARM64 VM) git refuses it for "dubious ownership"; rev-parse then printed nothing, the script
+# took that for the wrong commit, re-pinned, deleted vcpkg.exe and bootstrapped again.
+$head = git -C $VcpkgRoot rev-parse HEAD 2>&1
+if ($LASTEXITCODE -ne 0 -or "$head" -notmatch '^[0-9a-f]{40}$') {
+    throw ("git can't read the vcpkg tree at $VcpkgRoot, so nothing was changed. git said: $head`n" +
+        "If it mentions dubious ownership, the tree belongs to another account. Run this script as " +
+        "that account, or trust the tree for this session only: " +
+        "`$env:GIT_CONFIG_COUNT=1; `$env:GIT_CONFIG_KEY_0='safe.directory'; `$env:GIT_CONFIG_VALUE_0='$($VcpkgRoot -replace '\\','/')'")
+}
 if ($head -ne $VcpkgRef) {
     Write-Host "Pinning vcpkg to $VcpkgRef (was $head) ..." -ForegroundColor Cyan
     git -C $VcpkgRoot fetch --depth 1 origin $VcpkgRef
