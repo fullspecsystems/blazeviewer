@@ -188,7 +188,7 @@ final class NativeVideoPlayer {
                 guard let self else { return }
                 switch item.status {
                 case .readyToPlay:
-                    self.reportOpened()
+                    Task { await self.openOrHandOver() }
                 case .failed:
                     let msg = item.error?.localizedDescription ?? "Video playback failed"
                     blazeTrace("native video \(self.sessionId): FAILED \(msg)")
@@ -345,6 +345,23 @@ final class NativeVideoPlayer {
     }
 
     /// Tell the core the clip opened (duration + audio presence), once.
+    /// AVPlayer calls a file ready when it can play only the sound, and then never shows a
+    /// picture. HEVC labelled `hev1` and VP9 in an MP4 do that. FFmpeg plays them.
+    private func openOrHandOver() async {
+        let tracks = item.tracks.compactMap(\.assetTrack)
+        let pictures = tracks.filter { $0.mediaType == .video }
+        for track in pictures where (try? await track.load(.isDecodable)) != false {
+            return reportOpened()
+        }
+        guard !tracks.isEmpty else { return reportOpened() }
+        blazeTrace("native video \(sessionId): no picture AVPlayer can show of \(pictures.count)")
+        model?.nativeVideoFailed(
+            sessionId,
+            error: pictures.isEmpty
+                ? "This file has sound but no picture" : "This video can't be played",
+            recoverable: !pictures.isEmpty)
+    }
+
     private func reportOpened() {
         guard !reportedOpened else { return }
         reportedOpened = true

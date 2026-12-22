@@ -125,7 +125,21 @@ final class MenuBar: NSObject {
 
     @objc private func fire(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
+        if let text = TextFocus.view {
+            let key = NSApp.currentEvent.flatMap { $0.type == .keyDown ? $0 : nil }
+            if TextFocus.take(id, event: key, in: text) { return }
+        }
         model?.menuAction(id)
+    }
+
+    /// A standard text command. It goes to whatever has the keyboard, so it only does something
+    /// in a text field.
+    private func textItem(
+        _ title: String, _ action: Selector, key: String, mods: NSEvent.ModifierFlags = [.command]
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = mods
+        return item
     }
 
     /// Apply a fresh `SetMenuState`: check marks, enabled flags, the Undo label.
@@ -400,9 +414,14 @@ final class MenuBar: NSObject {
         ]))
 
         main.addItem(submenu("Edit", [
-            item("undo", "Undo", key: "z", enabled: false),
+            item("undo", "Undo", key: "z"),
+            textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),
             sep(),
+            textItem("Cut", #selector(NSText.cut(_:)), key: "x"),
             item("copy", "Copy", key: "c"),
+            textItem("Paste", #selector(NSText.paste(_:)), key: "v"),
+            textItem("Select All", #selector(NSText.selectAll(_:)), key: "a"),
+            sep(),
             item("copy_path", "Copy File Path", key: "C", mods: [.command, .shift]),
             // Owner request: also reachable here, not just the photo context menu
             // (copies filename/dimensions/codec/size + all non-blob EXIF as text).

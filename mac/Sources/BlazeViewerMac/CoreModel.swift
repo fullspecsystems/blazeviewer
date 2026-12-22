@@ -173,6 +173,7 @@ final class CoreModel {
     /// Whether the displayed item plays through the core's `VideoSession` (the FFmpeg
     /// route) — edge-tracked in `pump()` to reset the scrubber on a fresh session.
     @ObservationIgnored private var sessionVideoActive = false
+    @ObservationIgnored private let displayAwake = DisplayAwake()
     @ObservationIgnored private lazy var mediaPlayback = MediaPlaybackControls { [weak self] id, command in
         guard let self, command.shouldToggle(
             session: id, current: core.media_session_id(), playing: core.video_session_playing()
@@ -495,6 +496,12 @@ final class CoreModel {
                     self.exportFocusRequest += 1
                     return nil
                 }
+            }
+            // ⌘ chords in a text field belong to the text (`TextFocus`). ⌘↩ and ⇧⌘E still export.
+            if event.type == .keyDown, f.contains(.command), name != "Enter", name != "E",
+                (host.firstResponder as? NSTextView)?.isEditable == true
+            {
+                return event
             }
             if event.type == .keyDown {
                 // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.
@@ -2465,6 +2472,7 @@ final class CoreModel {
             playing: sessionVideo ? videoPlaying : (hasVideo && core.video_session_playing())
         )
         #endif
+        displayAwake.set(core.wants_display_awake())
         if controls != videoControlsVisible {
             if !controls { core.set_movie_bar_bounds(0, 0, 0) }
             withAnimation(Layout.chromeFade) { videoControlsVisible = controls }

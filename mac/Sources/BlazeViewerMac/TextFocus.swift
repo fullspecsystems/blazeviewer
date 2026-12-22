@@ -1,0 +1,29 @@
+import AppKit
+
+/// Text that has the keyboard: a field being typed in, or text selected in a panel. The editing
+/// keys are its own then, and mustn't act on the photo behind it.
+@MainActor
+enum TextFocus {
+    static var view: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+
+    /// Let the text take the menu command `id` if it is one of the text's own. `event` is the key
+    /// that chose it, or nil for a click. Returns whether the text took it.
+    static func take(_ id: String, event: NSEvent?, in text: NSTextView) -> Bool {
+        switch id {
+        case "copy" where text.selectedRange().length > 0 || text.isEditable:
+            text.copy(nil)
+        case "undo" where text.isEditable:
+            text.undoManager?.undo()
+        default:
+            // ⌘⌫, ⌥⌘⌫ and ⌘ with an arrow edit or move in a field. A click means the photo.
+            guard text.isEditable, let event, isEditingKey(event.keyCode) else { return false }
+            text.keyDown(with: event)
+        }
+        return true
+    }
+
+    /// Backspace, Forward Delete and the arrows.
+    nonisolated static func isEditingKey(_ code: UInt16) -> Bool {
+        [0x33, 0x75, 0x7B, 0x7C, 0x7D, 0x7E].contains(code)
+    }
+}

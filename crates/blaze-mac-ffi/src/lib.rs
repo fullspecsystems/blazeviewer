@@ -1088,6 +1088,11 @@ impl AppCoreHandle {
         true
     }
 
+    /// A video is playing, so the screen should stay on.
+    fn wants_display_awake(&self) -> bool {
+        self.core.wants_display_awake()
+    }
+
     fn sorting_done(&mut self) -> bool {
         self.core.now = Instant::now();
         self.core.sorting_done()
@@ -5966,6 +5971,7 @@ mod ffi {
         // Closing by a route the core doesn't see: false = wait for sorting_done, then ask again.
         fn prepare_to_quit(&mut self) -> bool;
         fn sorting_done(&mut self) -> bool;
+        fn wants_display_awake(&self) -> bool;
 
         // The Shortcuts editor (NS2.6): a Rust-side draft keymap; rows by (group, index),
         // edits by stable action id; chords display as macOS glyphs.

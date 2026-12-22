@@ -50,6 +50,9 @@ with any pre-release suffix carried only by the tag.
   copy since, it's kept.
 - Sorting a JPEG no longer takes along the edits of a RAW file with the same name, or the
   movie of a Live Photo with the same name.
+- On Mac, editing keys pressed in a text box, such as Command-Delete, edit the text. They
+  could act on the photo behind it. Cut, Paste, Select All and Redo are in the Edit menu.
+- On Mac, MP4 videos that stayed at 0:00 now play, such as HEVC files labeled "hev1".
 - On Mac, quitting from the Dock or by closing the window waits for exports to finish.
 - Deleting or sorting one photo no longer drops rotations you haven't saved on other photos,
   or your place in videos.
@@ -72,8 +75,8 @@ with any pre-release suffix carried only by the tag.
 - On Windows, Settings and Blaze Viewer's questions and messages stay in front of the
   viewer, including in full screen, even after you click the photo. When one closes,
   the viewer has the keyboard again.
-- On Windows, the screen stays on while a video plays. It can go to sleep again once
-  the video is paused, stopped or finished, or you move to another file.
+- On Mac and Windows, the screen stays on while a video plays. It can go to sleep again once
+  the video is paused or stopped.
 - On Windows and Linux, Reset in Settings asks before it restores the defaults, and
   names what it would clear: Quick Sort folders, AI setup and subtitle style.
 - On Windows, starting Blaze Viewer again while it's running brings its window to the

@@ -29,10 +29,22 @@ fn movie_beside(still: &Path) -> Option<PathBuf> {
     if !matches!(ext.as_str(), "heic" | "heif" | "jpg" | "jpeg") {
         return None;
     }
-    ["MOV", "mov"]
+    let movie = ["MOV", "mov"]
         .map(|ext| still.with_extension(ext))
         .into_iter()
-        .find(|movie| movie.is_file())
+        .find(|movie| movie.is_file())?;
+    // Mac and Windows disks find `IMG_1.mov` as `IMG_1.MOV`. Undo gives the file back the name
+    // used here, so it has to be the real one.
+    let real = std::fs::canonicalize(&movie).ok();
+    let name = real.as_deref().and_then(Path::file_name);
+    match name.filter(|name| {
+        movie
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }) {
+        Some(name) => Some(still.with_file_name(name)),
+        None => Some(movie),
+    }
 }
 
 /// The identifier in a movie's metadata. The key's name comes first and its value later, both
@@ -107,6 +119,21 @@ pub(crate) mod tests {
         for (bytes, is_its_movie) in [(movie, true), (other, false), (b"a film".to_vec(), false)] {
             std::fs::write(&mov, bytes).unwrap();
             assert_eq!(live_photo_movie(&photo).is_some(), is_its_movie);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A disk that ignores case answers to either spelling. The real one has to come back.
+    #[test]
+    fn the_movie_keeps_its_own_spelling() {
+        let dir = std::env::temp_dir().join(format!("blaze_live_case_{}", std::process::id()));
+        for name in ["IMG_1.mov", "IMG_1.MOV"] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let photo = dir.join("IMG_1.JPG");
+            std::fs::write(&photo, b"").unwrap();
+            std::fs::write(dir.join(name), b"").unwrap();
+            assert_eq!(movie_beside(&photo), Some(dir.join(name)));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
