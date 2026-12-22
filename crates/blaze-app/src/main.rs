@@ -6138,18 +6138,14 @@ fn main() {
     let _single_instance = if cli.new_window {
         None
     } else {
-        match single_instance::acquire() {
-            single_instance::Instance::Secondary => {
-                if single_instance::forward(&single_instance::absolutize(&launch_paths)) {
-                    // Delivered to the running instance — nothing more to do.
-                    std::process::exit(0);
-                }
-                // The primary vanished (or never finished starting) before we could reach it: fall
-                // through and run standalone rather than lose the open. We don't hold the mutex, so
-                // we won't act as primary either.
-                None
-            }
-            single_instance::Instance::Primary(guard) => Some(guard),
+        match single_instance::elect(&single_instance::absolutize(&launch_paths)) {
+            // Delivered to the running instance — nothing more to do.
+            single_instance::Elected::Forwarded => std::process::exit(0),
+            single_instance::Elected::Primary(guard) => Some(guard),
+            // No primary could be reached and the mutex never came free (after retries, task
+            // #232): run standalone rather than lose the open. We don't hold the mutex, so we
+            // won't act as primary either.
+            single_instance::Elected::Standalone => None,
         }
     };
 

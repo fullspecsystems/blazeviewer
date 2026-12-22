@@ -165,6 +165,8 @@ and copy text on Mac, Windows, and now the Linux AppImage.
 
 ### Fixed
 
+- On Windows, opening a photo right after Blaze Viewer crashed or was force-closed
+  could leave later photos opening in separate windows, or open nothing.
 - On Windows, updated the libraries that read HEIC and AVIF photos to versions with
   security fixes. A specially crafted photo could otherwise exploit the older ones.
 - On Windows, **Ctrl+Z** brings back a deleted photo when Explorer hides file

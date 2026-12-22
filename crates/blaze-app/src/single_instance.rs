@@ -33,6 +33,14 @@
 //!
 //! Best-effort throughout: any failure (mutex, window, or send) degrades to the old
 //! behavior — the launch just runs as its own instance rather than being lost.
+//!
+//! **A primary that is dying (task #232).** A force-killed or crashed primary keeps its mutex
+//! and its window for a moment while the process is torn down. A launch in that moment could
+//! hand its paths to the dying window (accepted, then lost with the process), or find the mutex
+//! but no window and run standalone for good, with no mutex or server, so every later launch
+//! opened its own window. [`elect`] therefore confirms the primary outlives the hand-off, and
+//! when it doesn't, or no window answers, holds the election again: by then the dead primary's
+//! mutex is gone and this launch becomes the primary itself.
 
 use core::ffi::c_void;
 use std::path::PathBuf;
@@ -40,13 +48,16 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
     WPARAM,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW,
     GetMessageW, GetWindowThreadProcessId, RegisterClassW, SendMessageW, TranslateMessage,
@@ -82,13 +93,67 @@ static INBOX: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// so an idle primary would otherwise never notice). Set once by [`serve`].
 static WAKER: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-/// The outcome of the single-instance election.
-pub enum Instance {
+/// The outcome of the single-instance election ([`elect`]).
+pub enum Elected<G = Guard> {
     /// We hold the mutex — run normally and (via [`serve`]) receive forwards.
     /// The guard must be kept alive for the whole process.
-    Primary(Guard),
-    /// Another primary already exists — forward to it and exit.
-    Secondary,
+    Primary(G),
+    /// A running primary took the paths — exit.
+    Forwarded,
+    /// No primary could be reached and the mutex never came free: run as our own
+    /// instance rather than lose the open (no mutex, no server).
+    Standalone,
+}
+
+/// One hand-off attempt's result.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handoff {
+    /// The primary accepted the paths and is still running.
+    Delivered,
+    /// No primary window answered, it refused the paths, or its process ended right after
+    /// accepting them (a primary being torn down).
+    Lost,
+}
+
+/// Election rounds before giving up and running standalone.
+const ELECTION_ROUNDS: usize = 3;
+/// How long the first round looks for a primary window (a primary still starting up),
+/// and how long later rounds look (by then a live primary would long have one).
+const FIRST_LOOK: Duration = Duration::from_secs(5);
+const RETRY_LOOK: Duration = Duration::from_secs(1);
+/// How long a primary must outlive the hand-off for it to count. A primary killed or
+/// crashing as we send still runs its message pump for a moment; its process ends within
+/// milliseconds after. A secondary lingers this long invisibly; the open itself isn't delayed.
+const CONFIRM: Duration = Duration::from_millis(500);
+/// Pause between rounds, so a dead primary's handles (the mutex) are released.
+const BETWEEN_ROUNDS: Duration = Duration::from_millis(200);
+
+/// Decide primary or secondary, forwarding `paths` when another primary runs. See the
+/// module notes on a dying primary (task #232).
+pub fn elect(paths: &[PathBuf]) -> Elected {
+    elect_with(acquire, |round| {
+        if round > 0 {
+            std::thread::sleep(BETWEEN_ROUNDS);
+        }
+        forward(paths, if round == 0 { FIRST_LOOK } else { RETRY_LOOK })
+    })
+}
+
+/// The election's decisions, over injectable steps so they can be tested: `acquire` returns
+/// the guard when this process won the mutex, `hand_off(round)` tries to forward.
+fn elect_with<G>(
+    mut acquire: impl FnMut() -> Option<G>,
+    mut hand_off: impl FnMut(usize) -> Handoff,
+) -> Elected<G> {
+    for round in 0..ELECTION_ROUNDS {
+        if let Some(guard) = acquire() {
+            return Elected::Primary(guard);
+        }
+        if hand_off(round) == Handoff::Delivered {
+            return Elected::Forwarded;
+        }
+    }
+    Elected::Standalone
 }
 
 /// Owns the mutex handle; closing it on drop releases primacy (moot at process exit,
@@ -110,10 +175,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Create-or-open the named mutex to decide whether we are the primary or a
-/// secondary. A brand-new mutex → primary; an already-existing one → secondary.
+/// Create-or-open the named mutex to decide whether we are the primary (`Some`) or a
+/// secondary (`None`). A brand-new mutex → primary; an already-existing one → secondary.
 /// A create failure degrades to primary (no single-instance, but the app still runs).
-pub fn acquire() -> Instance {
+fn acquire() -> Option<Guard> {
     let name = wide(&mutex_name());
     unsafe {
         match CreateMutexW(None, false, PCWSTR(name.as_ptr())) {
@@ -122,13 +187,13 @@ pub fn acquire() -> Instance {
                 // mutex — someone else is primary. Close our reference and forward.
                 if GetLastError() == ERROR_ALREADY_EXISTS {
                     let _ = CloseHandle(handle);
-                    Instance::Secondary
+                    None
                 } else {
-                    Instance::Primary(Guard(handle))
+                    Some(Guard(handle))
                 }
             }
             // Can't create it at all: don't block the launch — run standalone.
-            Err(_) => Instance::Primary(Guard(HANDLE::default())),
+            Err(_) => Some(Guard(HANDLE::default())),
         }
     }
 }
@@ -146,16 +211,16 @@ pub fn absolutize(paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Secondary path: find the primary's message-only window and hand it `paths` via
-/// `WM_COPYDATA`, then let the primary take the foreground. Returns whether the
-/// paths were delivered — `false` means the caller should fall back to launching
-/// standalone (better than dropping the open).
+/// `WM_COPYDATA`, then let the primary take the foreground. `Lost` means the caller
+/// should hold the election again (and in the end run standalone rather than drop the open).
 ///
-/// Retries briefly: the primary can hold the mutex a moment before its IPC window
-/// exists (a cold start racing this launch), so we poll for it rather than give up.
-pub fn forward(paths: &[PathBuf]) -> bool {
+/// Polls for up to `look`: the primary can hold the mutex a moment before its IPC window
+/// exists (a cold start racing this launch). After a send it waits [`CONFIRM`] for the
+/// primary's process: one that ends right after accepting was being torn down (task #232).
+fn forward(paths: &[PathBuf], look: Duration) -> Handoff {
     let class = wide(&window_class());
-    // ~5 s of headroom for a primary that's still coming up; each miss sleeps 100 ms.
-    for _ in 0..50 {
+    let tries = (look.as_millis() / 100).max(1);
+    for _ in 0..tries {
         let hwnd = unsafe {
             FindWindowExW(
                 Some(HWND_MESSAGE),
@@ -166,12 +231,37 @@ pub fn forward(paths: &[PathBuf]) -> bool {
         };
         if let Ok(hwnd) = hwnd {
             if !hwnd.0.is_null() {
-                return unsafe { send_paths(hwnd, paths) };
+                return unsafe { send_and_confirm(hwnd, paths) };
             }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    false
+    Handoff::Lost
+}
+
+/// Send, then check the primary outlives it. Without a process handle (access refused) a
+/// delivered send counts, as before.
+unsafe fn send_and_confirm(hwnd: HWND, paths: &[PathBuf]) -> Handoff {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    let process = if pid != 0 {
+        OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok()
+    } else {
+        None
+    };
+    let mut result = if send_paths(hwnd, paths) {
+        Handoff::Delivered
+    } else {
+        Handoff::Lost
+    };
+    if let Some(process) = process {
+        let ended = WaitForSingleObject(process, CONFIRM.as_millis() as u32) == WAIT_OBJECT_0;
+        if ended {
+            result = Handoff::Lost;
+        }
+        let _ = CloseHandle(process);
+    }
+    result
 }
 
 /// Send `paths` to the primary window as a single `WM_COPYDATA` (newline-joined
@@ -330,6 +420,55 @@ mod tests {
         let abs = PathBuf::from("C:\\photos\\a.jpg");
         let out = absolutize(std::slice::from_ref(&abs));
         assert_eq!(out, vec![abs]);
+    }
+
+    /// A step script for [`elect_with`]: whether each round wins the mutex, and what each
+    /// hand-off returns. Returns the outcome and how many hand-offs ran.
+    fn run(acquired: &[bool], handoffs: &[Handoff]) -> (&'static str, usize) {
+        let mut a = acquired.iter().copied();
+        let mut h = handoffs.iter().copied();
+        let mut sent = 0;
+        let out = elect_with(
+            || a.next().unwrap_or(false).then_some(()),
+            |_| {
+                sent += 1;
+                h.next().unwrap_or(Handoff::Lost)
+            },
+        );
+        let name = match out {
+            Elected::Primary(()) => "primary",
+            Elected::Forwarded => "forwarded",
+            Elected::Standalone => "standalone",
+        };
+        (name, sent)
+    }
+
+    #[test]
+    fn the_first_launch_is_primary_and_a_second_forwards() {
+        assert_eq!(run(&[true], &[]), ("primary", 0));
+        assert_eq!(run(&[false], &[Handoff::Delivered]), ("forwarded", 1));
+    }
+
+    /// Task #232 (A): the paths went to a primary that then died. The next round finds the
+    /// mutex free and this launch opens the file itself.
+    #[test]
+    fn a_handoff_to_a_dying_primary_holds_the_election_again() {
+        assert_eq!(run(&[false, true], &[Handoff::Lost]), ("primary", 1));
+    }
+
+    /// Task #232 (B): the mutex outlived its window. Rather than run standalone for good, the
+    /// launch retries and becomes the primary once the mutex is released.
+    #[test]
+    fn a_mutex_without_a_window_is_retried_before_running_standalone() {
+        assert_eq!(
+            run(&[false, false, true], &[Handoff::Lost, Handoff::Lost]),
+            ("primary", 2)
+        );
+        assert_eq!(
+            run(&[false, false], &[Handoff::Lost, Handoff::Delivered]),
+            ("forwarded", 2)
+        );
+        assert_eq!(run(&[false; 3], &[Handoff::Lost; 3]), ("standalone", 3));
     }
 
     #[test]
