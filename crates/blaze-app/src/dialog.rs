@@ -2903,6 +2903,10 @@ fn general_tab(
                 }
             },
         );
+        // Reset… just asked: the keyboard moves to the question's Cancel, the safe answer.
+        // The button it was on is now disabled, and egui's Tab order would otherwise send it
+        // back round the whole page before it reached the question.
+        let mut asked = false;
         pbui::card_row(
             ui,
             p,
@@ -2913,6 +2917,7 @@ fn general_tab(
                 ui.add_enabled_ui(!*reset_confirm, |ui| {
                     if pbui::secondary_button(ui, "Reset\u{2026}").clicked() {
                         apply_reset_step(ResetStep::Ask, d, reset_confirm);
+                        asked = true;
                     }
                 });
             },
@@ -2924,16 +2929,21 @@ fn general_tab(
             ui.label(egui::RichText::new(reset_question(d)).color(p.text_secondary));
             ui.add_space(pbui::SPACE_3);
             let mut step = None;
-            // One row high (the outer `horizontal`), with the buttons at its right end.
+            // Right-aligned [Cancel] [Reset], laid out left to right so Tab goes from Cancel,
+            // where the keyboard lands, to Reset. Both buttons are `BUTTON_W` wide.
             ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if pbui::danger_button(ui, p, "Reset").clicked() {
-                        step = Some(ResetStep::Confirm);
-                    }
-                    if pbui::secondary_button(ui, "Cancel").clicked() {
-                        step = Some(ResetStep::Cancel);
-                    }
-                });
+                let gap = ui.spacing().item_spacing.x;
+                ui.add_space((ui.available_width() - 2.0 * pbui::BUTTON_W - gap).max(0.0));
+                let cancel = pbui::secondary_button(ui, "Cancel");
+                if asked {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    step = Some(ResetStep::Cancel);
+                }
+                if pbui::danger_button(ui, p, "Reset").clicked() {
+                    step = Some(ResetStep::Confirm);
+                }
             });
             if let Some(step) = step {
                 apply_reset_step(step, d, reset_confirm);
@@ -3752,6 +3762,87 @@ mod tests {
         let defaults = SettingsDraft::from_settings(&settings::Settings::default(), 120);
         assert_eq!(d.describe_model, defaults.describe_model);
         assert_eq!(d.subtitle_style(), defaults.subtitle_style());
+    }
+
+    /// From the keyboard: Space on Reset… asks, and a second Space answers Cancel, because
+    /// the question takes the focus. Nothing is erased. Drives the real General tab headless.
+    #[test]
+    fn the_reset_question_takes_the_keyboard_and_space_cancels() {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, true);
+        let p = blaze_ui::Palette::new(true);
+        let mut d = customized_draft();
+        let mut confirming = false;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 2600.0));
+        let frame = |events: Vec<egui::Event>, d: &mut SettingsDraft, c: &mut bool| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::general_tab(ui, &p, d, c));
+            });
+            out.shapes.into_iter().find_map(|s| match s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Reset\u{2026}" => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+        };
+        let at = frame(vec![], &mut d, &mut confirming).expect("Reset\u{2026} is drawn");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(at)], &mut d, &mut confirming);
+        frame(vec![press(true)], &mut d, &mut confirming);
+        frame(vec![press(false)], &mut d, &mut confirming);
+        assert!(confirming, "the click asks");
+        frame(vec![], &mut d, &mut confirming);
+        assert!(
+            ctx.memory(|m| m.focused().is_some()),
+            "the question has the focus"
+        );
+
+        let space = |pressed| egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(vec![space(true)], &mut d, &mut confirming);
+        frame(vec![space(false)], &mut d, &mut confirming);
+        assert!(!confirming, "Space answers Cancel");
+        assert_eq!(d.quick_sort.iter().filter(|s| s.is_configured()).count(), 3);
+        assert_eq!(d.describe_model, "llava");
+
+        // Ask again; Tab moves from Cancel to Reset, and Space there resets.
+        frame(vec![egui::Event::PointerMoved(at)], &mut d, &mut confirming);
+        frame(vec![press(true)], &mut d, &mut confirming);
+        frame(vec![press(false)], &mut d, &mut confirming);
+        frame(vec![], &mut d, &mut confirming);
+        let tab = |pressed| egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(vec![tab(true)], &mut d, &mut confirming);
+        frame(vec![tab(false)], &mut d, &mut confirming);
+        frame(vec![space(true)], &mut d, &mut confirming);
+        frame(vec![space(false)], &mut d, &mut confirming);
+        assert!(!confirming, "answered");
+        assert_eq!(
+            d.quick_sort.iter().filter(|s| s.is_configured()).count(),
+            0,
+            "reset"
+        );
     }
 
     /// The question names the setup a reset would erase, and only what is actually set up.

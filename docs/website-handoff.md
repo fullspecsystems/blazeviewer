@@ -78,9 +78,12 @@ the published manual. Use the Git history of this file for earlier releases.
   Shortcuts are still reset separately, on the Shortcuts tab.
 - A guide that describes Reset should mention the question. Recapture any
   screenshot of the bottom of the General tab.
-- Tested on Windows x64: unit tests for the two steps and the question's
-  wording, plus a rendered preview in both themes. The click in the live
-  dialog wasn't scripted.
+- From the keyboard, the question takes the focus on **Cancel**, so Space or
+  Enter cancels and Tab then Space resets.
+- Tested on Windows x64: unit tests for the two steps, the question's wording
+  and the keyboard path (headless egui), a rendered preview in both themes,
+  and the live dialog from the keyboard on a throwaway profile (Cancel keeps
+  settings.toml as it was; Reset clears the Quick Sort folders and AI model).
 
 **Unreleased · Ember · The screen stays on during a video (Windows)**
 
