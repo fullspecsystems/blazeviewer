@@ -134,6 +134,21 @@ pub fn plan(input: LaunchInput) -> OpenPlan {
     }
 }
 
+/// [`plan`] with the user's "include subfolders" choice for folders (task #230): a folder
+/// scans recursively iff `folder_recursive`; one file still scans just its own folder,
+/// whatever the choice, as the manual says. The shells' launch path uses this, so a cold
+/// launch with one file matches opening it while Blaze is already running.
+pub fn plan_with(input: LaunchInput, folder_recursive: bool) -> OpenPlan {
+    let folder = matches!(input, LaunchInput::Directory(_));
+    let mut plan = plan(input);
+    if folder {
+        if let Source::Scan { recursive, .. } = &mut plan.source {
+            *recursive = folder_recursive;
+        }
+    }
+    plan
+}
+
 /// Find the index the cursor should start at within the final, ordered playlist.
 ///
 /// The caller passes paths it has already normalized to a consistent form -- the
@@ -224,6 +239,34 @@ mod tests {
         let p = plan(LaunchInput::Archive(zip.clone()));
         assert_eq!(p.source, Source::Archive(zip));
         assert_eq!(p.cursor, Cursor::First);
+    }
+
+    /// Task #230: the folder setting reaches folders and never a single file's flat scan.
+    #[test]
+    fn the_subfolder_setting_applies_to_folders_only() {
+        let scan = |plan: OpenPlan| match plan.source {
+            Source::Scan { recursive, .. } => recursive,
+            other => panic!("expected a scan, got {other:?}"),
+        };
+        for setting in [true, false] {
+            let file = LaunchInput::Files(vec![PathBuf::from("/photos/trip/a.jpg")]);
+            assert!(
+                !scan(plan_with(file, setting)),
+                "one file: its own folder only"
+            );
+            let folder = LaunchInput::Directory(PathBuf::from("/photos/trip"));
+            assert_eq!(
+                scan(plan_with(folder, setting)),
+                setting,
+                "a folder follows it"
+            );
+        }
+        let two = LaunchInput::Files(vec![PathBuf::from("/a.jpg"), PathBuf::from("/b.jpg")]);
+        assert_eq!(
+            plan_with(two.clone(), true),
+            plan(two),
+            "a selection is unchanged"
+        );
     }
 
     #[test]

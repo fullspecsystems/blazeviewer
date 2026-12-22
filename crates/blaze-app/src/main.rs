@@ -5885,9 +5885,13 @@ fn is_archive(p: &Path) -> bool {
 /// becomes `Directory`, a lone `.zip` becomes `Archive`; anything else collects
 /// the files into `Files`.
 fn classify_inputs(paths: Vec<PathBuf>) -> LaunchInput {
+    // Absolute first (task #238): a bare `a.jpg` from a terminal has an empty parent, so the
+    // plan could only list that one file instead of browsing its folder. `absolute` is path
+    // math against the working directory, with no disk access and no symlink resolution.
     let paths: Vec<PathBuf> = paths
         .into_iter()
         .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
         .collect();
     if paths.is_empty() {
         return LaunchInput::Empty;
@@ -6153,9 +6157,15 @@ fn main() {
     // same pure plan: classify the paths, decide the source + cursor, then scan. A bare launch
     // opens the empty state (nothing is auto-opened). A folder opens recursively by default;
     // `--recursive` / `--no-recursive` override the saved preference.
-    let mut plan = open::plan(classify_inputs(launch_paths));
-    if let Source::Scan { recursive, .. } = &mut plan.source {
-        *recursive = overrides.recursive.unwrap_or(startup_settings.recursive);
+    // The saved choice applies to a folder only: one file opens just its own folder, as it does
+    // when Blaze is already running (task #230). A typed `--recursive` / `--no-recursive` is an
+    // explicit request, so it also reaches a single file's folder.
+    let mut plan = open::plan_with(
+        classify_inputs(launch_paths),
+        overrides.recursive.unwrap_or(startup_settings.recursive),
+    );
+    if let (Some(flag), Source::Scan { recursive, .. }) = (overrides.recursive, &mut plan.source) {
+        *recursive = flag;
     }
     // An archive **or folder** launch (CLI / double-click) is deferred until the window
     // exists, so the viewer shows immediately: an archive loads behind the spinner / dialogs,
@@ -6296,6 +6306,11 @@ mod tests {
         assert!(!is_exif_blob("Make", "Apple"));
     }
 
+    /// What `classify_inputs` makes of a path: absolute (task #238).
+    fn abs(p: &str) -> PathBuf {
+        std::path::absolute(p).unwrap()
+    }
+
     #[test]
     fn classify_empty_and_files() {
         assert_eq!(classify_inputs(vec![]), LaunchInput::Empty);
@@ -6303,7 +6318,26 @@ mod tests {
         assert_eq!(classify_inputs(vec![PathBuf::from("")]), LaunchInput::Empty);
         // Several paths (non-existent here, so treated as files) collect to Files.
         let files = vec![PathBuf::from("a.jpg"), PathBuf::from("b.png")];
-        assert_eq!(classify_inputs(files.clone()), LaunchInput::Files(files));
+        assert_eq!(
+            classify_inputs(files),
+            LaunchInput::Files(vec![abs("a.jpg"), abs("b.png")])
+        );
+    }
+
+    /// Task #238: `blazeviewer a.jpg` from a terminal browses the working folder with the
+    /// cursor on that file, instead of a one-item list (its parent used to come out empty).
+    #[test]
+    fn a_bare_file_name_opens_its_folder() {
+        let plan = open::plan(classify_inputs(vec![PathBuf::from("a.jpg")]));
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            plan.source,
+            Source::Scan {
+                roots: vec![cwd.clone()],
+                recursive: false
+            }
+        );
+        assert_eq!(plan.cursor, open::Cursor::At(cwd.join("a.jpg")));
     }
 
     #[test]
@@ -6312,15 +6346,21 @@ mod tests {
         // archive — case-insensitively — not as one file in its folder.
         let zip = PathBuf::from("/photos/trip.zip");
         assert_eq!(
-            classify_inputs(vec![zip.clone()]),
-            LaunchInput::Archive(zip)
+            classify_inputs(vec![zip]),
+            LaunchInput::Archive(abs("/photos/trip.zip"))
         );
         let up = PathBuf::from("ALBUM.ZIP");
-        assert_eq!(classify_inputs(vec![up.clone()]), LaunchInput::Archive(up));
+        assert_eq!(
+            classify_inputs(vec![up]),
+            LaunchInput::Archive(abs("ALBUM.ZIP"))
+        );
         // A zip among several files is just one of the files (multi-select stays a
         // file list; the non-image zip is dropped later when the list is resolved).
         let many = vec![PathBuf::from("a.jpg"), PathBuf::from("b.zip")];
-        assert_eq!(classify_inputs(many.clone()), LaunchInput::Files(many));
+        assert_eq!(
+            classify_inputs(many),
+            LaunchInput::Files(vec![abs("a.jpg"), abs("b.zip")])
+        );
     }
 
     #[test]
