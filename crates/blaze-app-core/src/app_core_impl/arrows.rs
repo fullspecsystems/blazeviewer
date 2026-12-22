@@ -44,11 +44,16 @@ impl AppCore {
     /// Whether a pan key has anything to do: ← and → seek a video, all four turn a model, and
     /// any picture bigger than the window on that side moves until it reaches its edge.
     fn arrow_does_something(&self, action: Action) -> bool {
-        let sideways = matches!(action, Action::PanLeft | Action::PanRight);
-        if self.arrows_turn_a_model()
-            || (sideways && self.displayed_movie().is_some() && !self.pannable_horizontally())
-        {
+        if self.arrows_turn_a_model() {
             return true;
+        }
+        let sideways = matches!(action, Action::PanLeft | Action::PanRight);
+        if let Some(movie) = self.displayed_movie() {
+            if sideways && !self.pannable_horizontally() {
+                // At the end there's nothing ahead, only behind.
+                return action == Action::PanLeft
+                    || movie.state() != crate::video::VideoSessionState::Ended;
+            }
         }
         // The signs `pan_held` gives the four directions.
         let (axis, sign) = match action {

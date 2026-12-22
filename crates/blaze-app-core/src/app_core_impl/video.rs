@@ -3259,6 +3259,36 @@ mod tests {
         }
     }
 
+    /// #242: at the end of a video there's nothing ahead to seek to, so a second → says which
+    /// key moves on. ← still goes back.
+    #[test]
+    fn right_at_the_end_of_a_video_names_the_next_key() {
+        use crate::blaze_key::BlazeKey;
+        use crate::video::VideoSessionState::*;
+        let tip_after = |state, key| {
+            let mut core = core_with_a_native_video();
+            core.source = crate::app_core_impl::test_support::five_photos();
+            core.native_toast = true;
+            if let Some(crate::video_native::ActiveVideoBackend::Native(p)) = core.video.as_mut() {
+                p.on_state_changed(blaze_decode::VideoSessionId(7), state);
+            }
+            for _ in 0..2 {
+                core.handle(contract::CoreEvent::KeyDown {
+                    key,
+                    mods: contract::Modifiers::NONE,
+                    repeat: false,
+                });
+                core.handle(contract::CoreEvent::KeyUp { key });
+            }
+            core.toast_native.map(|t| t.message)
+        };
+        let tip = tip_after(Ended, BlazeKey::ArrowRight).expect("the tip");
+        assert!(tip.starts_with("Space for next"), "{tip}");
+        assert_eq!(tip_after(Ended, BlazeKey::ArrowLeft), None);
+        assert_eq!(tip_after(Playing, BlazeKey::ArrowRight), None);
+        assert_eq!(tip_after(Paused, BlazeKey::ArrowRight), None);
+    }
+
     /// #94: once the clip has ENDED (or the session is gone), space is plain
     /// navigation again — it must not replay the video, and it arms
     /// hold-to-blaze exactly like before.
