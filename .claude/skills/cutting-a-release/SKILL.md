@@ -190,6 +190,9 @@ This worked with the owner away, and it kept unfinished releases private. Prefer
 - **Test the update from the real previous release on every platform.** Windows and Linux take
   `PB_UPDATE_FEED`. On the Mac, repoint `SUFeedURL` in a re-signed copy, or use the clean macOS VM
   against the live feed. After publishing, repeat it on the public feed.
+- **A new Sparkle version needs the owner once.** Its `sign_update` is a new program, so macOS asks
+  on the release Mac's screen whether it may use the update key. Get that answered before release
+  day, with Always Allow. Check with `sign_update <any file>`, which must return at once.
 - **Check the native libraries for security fixes** as well as Cargo.lock: libheif, libde265,
   dav1d and FFmpeg don't show up in a RustSec or OSV check of the lock file.
 

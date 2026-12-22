@@ -35,7 +35,13 @@ cd "$REPO_ROOT"
 SIGN="$(find mac/.build/artifacts -name sign_update -path '*bin*' 2>/dev/null | head -1)"
 [[ -x "$SIGN" ]] || { echo "error: sign_update not found under mac/.build/artifacts (build the swift host first)" >&2; exit 1; }
 
-SIG_ATTRS="$("$SIGN" "$DMG")"   # e.g. sparkle:edSignature="AbC…" length="10485760"
+# A new Sparkle version brings a new sign_update, and macOS asks once whether it may use the key.
+# With nobody at the screen that prompt waits forever, so give up after two minutes.
+SIG_ATTRS="$(perl -e 'alarm shift; exec @ARGV' 120 "$SIGN" "$DMG")" || {
+	echo "error: sign_update failed or timed out. If Sparkle was just updated, run it once at this" >&2
+	echo "       Mac and choose Always Allow: $SIGN <any file>" >&2
+	exit 1
+}   # e.g. sparkle:edSignature="AbC…" length="10485760"
 [[ "$SIG_ATTRS" == *edSignature* ]] || { echo "error: sign_update produced no signature (is the EdDSA private key in your keychain?)" >&2; exit 1; }
 
 DMG_NAME="$(basename "$DMG")"

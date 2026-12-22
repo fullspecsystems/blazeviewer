@@ -10,6 +10,7 @@ with any pre-release suffix carried only by the tag.
 ### Changed
 
 - Updated the video library, FFmpeg, to 8.1.4, a bug-fix release.
+- On Mac, updated Sparkle, which installs updates, to 2.11.0 with security fixes.
 - The Windows installer shows the current Blaze Viewer logo and artwork.
 - Blaze Viewer's source code is now under the PolyForm Perimeter License 1.0.1.
   You can use, change and share it, but not to offer a competing product.
