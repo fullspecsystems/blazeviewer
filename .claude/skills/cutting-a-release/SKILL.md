@@ -171,6 +171,27 @@ is for.
 > letting the Mac build from whatever `main` happens to be that evening, is how the ARM64 and
 > x64 packages silently diverge. Tag, push, then fan out.
 
+## Publishing from the Mac (0.9.0, 2026-12-21)
+
+This worked with the owner away, and it kept unfinished releases private. Prefer it.
+
+- **Build everywhere without uploading, test, then tag and publish.** Push the release commit and
+  freeze main, and have every machine build that exact commit. Add the tag once all packages pass,
+  so a problem found in testing doesn't leave a tag behind. This replaces tagging before the
+  build in step 2: check out the commit ID instead of the tag.
+- **Set `BLAZEVIEWER_SITE_DIR` to a path that doesn't exist for every build and upload.** Otherwise
+  the upload hook commits to the site checkout beside the repo and may push whatever is waiting
+  there. Publish the site once, by hand, after the downloads are live: `update-site-version.sh
+  --version <v> --no-push` on the site's `main`, review, push.
+- **Never upload a Windows `releases.*.json` as built.** `dist\feed` lists every version the build
+  box has packed, but old packages are pruned from the server. Publish the new entries plus the
+  ones still live. Upload packages first and the manifest last (#236 has the scripts).
+- **Test the update from the real previous release on every platform.** Windows and Linux take
+  `PB_UPDATE_FEED`. On the Mac, repoint `SUFeedURL` in a re-signed copy, or use the clean macOS VM
+  against the live feed. After publishing, repeat it on the public feed.
+- **Check the native libraries for security fixes** as well as Cargo.lock: libheif, libde265,
+  dav1d and FFmpeg don't show up in a RustSec or OSV check of the lock file.
+
 ## The procedure
 
 1. **Roll the `CHANGELOG.md`.** Move `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>`,

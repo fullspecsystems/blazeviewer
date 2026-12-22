@@ -2216,13 +2216,13 @@
         "id": 228,
         "title": "Windows: update libheif, libde265 and dav1d for security fixes",
         "description": "0.8.0 and main ship libheif 1.23.0 and libde265 1.1.1. A crafted HEIC can reach critical holes in them.",
-        "status": "in-progress",
+        "status": "done",
         "priority": "high",
         "dependencies": [],
-        "details": "Found 2026-12-21 when JD asked about updating dependencies before 0.9.0. libheif 1.23.2 and 1.23.3 fix issues rated critical, and the 1.23.2 notes confirm a working code-execution exploit (GHSA-2jg2-4ch7-h545). Target: libheif 1.23.7, libde265 1.1.3, dav1d 1.5.5. Ember has x64 and the pins, Armin has ARM64. Blocks 0.9.0. Not affected: the Mac (Image I/O), and Linux (Ubuntu's libheif 1.21.2-3ubuntu0.8 has the security patches, and the builder image already had the newest one). The Rust advisory check in #227 does not see these libraries, so include them in any future check.",
+        "details": "Found 2026-12-21 when JD asked about updating dependencies before 0.9.0. libheif 1.23.2 and 1.23.3 fix issues rated critical, and the 1.23.2 notes confirm a working code-execution exploit (GHSA-2jg2-4ch7-h545). Target: libheif 1.23.7, libde265 1.1.3, dav1d 1.5.5. Ember has x64 and the pins, Armin has ARM64. Blocks 0.9.0. Not affected: the Mac (Image I/O), and Linux (Ubuntu's libheif 1.21.2-3ubuntu0.8 has the security patches, and the builder image already had the newest one). The Rust advisory check in #227 does not see these libraries, so include them in any future check. Done in d2051db5 (its message and comments say #227) and shipped in 0.9.0. x64: 22 real stills had identical pixels and speed on the old and new DLLs. ARM64: 27 files identical, synthetic or from libheif. Windows CI passed on 02a39c63 with the new libraries (run 50943187802).",
         "testStrategy": "Decode suites on x64 and ARM64, then real grid, rotated, HDR and Live Photo HEICs and AVIFs compared with the old build.",
         "subtasks": [],
-        "updatedAt": "2026-12-22T00:50:00.000Z"
+        "updatedAt": "2026-12-22T01:45:00.000Z"
       },
       {
         "id": 229,
@@ -2247,12 +2247,86 @@
         "testStrategy": "Open one file cold and warm with the setting on and off, and compare the item counts.",
         "subtasks": [],
         "updatedAt": "2026-12-22T00:50:00.000Z"
+      },
+      {
+        "id": 231,
+        "title": "settings.toml loses comments and unknown keys on every launch",
+        "description": "Hand edits and keys from a newer version are dropped, although Settings::load() says they are kept.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Dowd, 0.9.0 x64 portable. Put a comment, accent_source = \"brand\" and some_future_key = 1 in settings.toml, launch with a photo, change nothing, wait about 3 s: the file is rewritten with the full default key set, and the comment and unknown key are gone. The picker_dir/last_folder cleanup uses toml_edit correctly, then a startup save drops them anyway. The save that does it wasn't identified. Either preserve them or correct the comment in load().",
+        "testStrategy": "A test that loads and saves a file with a comment and an unknown key.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
+      },
+      {
+        "id": 232,
+        "title": "Windows: opening a file while a crashed copy is shutting down",
+        "description": "The file can be lost, or the new copy can run without the forwarding server.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "details": "Dowd, 0.9.0 x64, single_instance.rs. (A) Reproducible: force-kill Blaze and launch it with a file at once. The second launch forwards to the dying copy and exits, and nothing opens. (B) Seen once: a copy launched about 1 s after a kill took the standalone fallback, with no mutex or server, so later double-clicks opened separate windows. Closing normally and reopening at 50, 300 and 1000 ms always worked. Idea: retry acquire() and serve() once the old mutex is released, or retry forward() briefly.",
+        "testStrategy": "Kill and relaunch at several delays, then check that a third launch forwards.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
+      },
+      {
+        "id": 233,
+        "title": "Windows library setup and CI: check every pinned version",
+        "description": "CI only compares the FFmpeg version, and setup-libheif.ps1 can delete vcpkg.exe when git can't read the tree.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Ember owns this, and JD approved the ci.yml change on 2026-12-21. (1) Compare decode-libs-windows.psd1 in the x64 and ARM64 CI jobs. (2) When git refuses C:\\vcpkg-pb for dubious ownership, as on the ARM64 VM, rev-parse returns nothing and the script re-pins, deletes vcpkg.exe and bootstraps. Stop with a clear message instead.",
+        "testStrategy": "Run setup against a tree owned by another account. Change a pin and check that CI rebuilds.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
+      },
+      {
+        "id": 234,
+        "title": "Windows updates always download the full package",
+        "description": "velopack 0.0.70 never uses the delta packages we build and upload.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          227
+        ],
+        "details": "Armin, 2026-12-21: download_updates in velopack's manager.rs only fetches the full package (25 to 29 MB, against 9 to 10 MB for a delta). Installed and portable copies behave the same. The 0.9.0 ARM64 delta is good: 0.8.0 plus the delta gives exactly the 0.9.0 files. Check a newer velopack together with the zip 0.6.6 advisories in #227.",
+        "testStrategy": "Update an installed copy from the previous release and look at what it downloads.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
+      },
+      {
+        "id": 235,
+        "title": "Linux AppImage needs glibc 2.43, so Ubuntu 24.04 can't run it",
+        "description": "It stops at launch with a message only a terminal shows. 0.8.0 is the same.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Measured on 2026-12-21 with the 0.8.0 and 0.9.0 packages: both arches run on Ubuntu 26.04 and fail on 24.04. The builder is ubuntu:26.04 because 24.04 ships FFmpeg 6. The site now states the requirement. Options: build against an older base with our own FFmpeg and libheif, or keep the limit. JD decides, given that Linux is second-class.",
+        "testStrategy": "Run both AppImages on Ubuntu 24.04 and 26.04.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
+      },
+      {
+        "id": 236,
+        "title": "Make the 0.9.0 publishing steps repeatable",
+        "description": "Windows packages were published from the Mac with one-off scripts.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "The scripts are in .taskmaster/local/release-0.9.0 on the release Mac: win-feed.py (checks hashes and the delta's base, and trims the manifest to files that are on the server), publish-win.sh (hidden staging folder, verify, manifest last) and two Linux update tests. Move them into scripts/ without the hardcoded version and paths. Also fix scripts/test-sparkle-update.sh, which quits any running Blaze and needs clicks: the silent update can be tested on the clean macOS VM. update-site-version.sh should drop older versions whose files return 404.",
+        "testStrategy": "Rehearse with a scratch feed folder.",
+        "subtasks": [],
+        "updatedAt": "2026-12-22T01:45:00.000Z"
       }
     ],
     "metadata": {
       "version": "1.0.0",
-      "lastModified": "2026-12-22T00:50:00.000Z",
-      "taskCount": 85,
+      "lastModified": "2026-12-22T01:45:00.000Z",
+      "taskCount": 91,
       "completedCount": 3,
       "tags": [
         "master"
