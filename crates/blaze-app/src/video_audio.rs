@@ -102,6 +102,8 @@ mod imp {
         /// The feeder is still opening the file and the sound server.
         opening: AtomicBool,
         paused: AtomicBool,
+        /// How long the movie has played, whatever the sound is doing.
+        played: Mutex<Stopwatch>,
         gain: AtomicU32,
         /// The decoder drained and the last of the sound has played.
         ended: AtomicBool,
@@ -112,6 +114,47 @@ mod imp {
         /// Last completed `SetTrack` sequence + outcome (see the Windows engine's twin).
         switch_done: AtomicU64,
         switch_ok: AtomicBool,
+    }
+
+    /// Runs while the movie does.
+    #[derive(Default)]
+    struct Stopwatch {
+        before: Duration,
+        since: Option<Instant>,
+    }
+
+    impl Stopwatch {
+        fn start(&mut self) {
+            self.since.get_or_insert_with(Instant::now);
+        }
+        fn stop(&mut self) {
+            self.before = self.total();
+            self.since = None;
+        }
+        fn total(&self) -> Duration {
+            self.before + self.since.map_or(Duration::ZERO, |s| s.elapsed())
+        }
+    }
+
+    /// A movie paused while a new track opens hasn't moved on, however long that takes.
+    #[test]
+    fn only_playing_time_counts() {
+        let nap = || std::thread::sleep(Duration::from_millis(30));
+        let mut watch = Stopwatch::default();
+        nap();
+        assert_eq!(watch.total(), Duration::ZERO);
+        watch.start();
+        nap();
+        watch.start(); // a second Resume doesn't begin again
+        watch.stop();
+        let played = watch.total();
+        assert!(played >= Duration::from_millis(30));
+        nap();
+        watch.stop();
+        assert_eq!(watch.total(), played);
+        watch.start();
+        nap();
+        assert!(watch.total() > played);
     }
 
     enum Ctl {
@@ -148,6 +191,7 @@ mod imp {
                 heard: Mutex::new((Duration::ZERO, Instant::now())),
                 opening: AtomicBool::new(true),
                 paused: AtomicBool::new(true),
+                played: Mutex::default(),
                 gain: AtomicU32::new(gain.to_bits()),
                 ended: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
@@ -189,11 +233,13 @@ mod imp {
 
         pub fn pause(&self) {
             self.shared.paused.store(true, Ordering::Relaxed);
+            self.shared.played.lock().unwrap().stop();
             let _ = self.ctl.send(Ctl::Pause);
         }
         pub fn resume(&self) {
             self.shared.heard.lock().unwrap().1 = Instant::now();
             self.shared.paused.store(false, Ordering::Relaxed);
+            self.shared.played.lock().unwrap().start();
             let _ = self.ctl.send(Ctl::Resume);
         }
         /// Mute = the feeder zeroes samples; the stream (and clock) keeps running.
@@ -344,20 +390,16 @@ mod imp {
                     } else {
                         anchor + sink.heard()
                     };
-                    let (asked, paused) = (Instant::now(), shared.paused.load(Ordering::Relaxed));
+                    let played = || shared.played.lock().unwrap().total();
+                    let asked = played();
                     let night = decoder.night_mode();
                     let next = FfAudioDecoder::open_movie(&input, u16::MAX, Some(stream), night)
                         .ok()
                         .and_then(|d| open_sink(&d).map(|sink| (d, sink)))
                         // Its first sound has to come out too. The picture went on while it
-                        // opened, so it joins further on.
+                        // opened, unless it was paused, so it joins further on.
                         .and_then(|(mut d, mut s)| {
-                            let waited = if paused {
-                                Duration::ZERO
-                            } else {
-                                asked.elapsed()
-                            };
-                            let target = from + waited;
+                            let target = from + (played() - asked);
                             d.seek(target).ok()?;
                             land(target, &mut d, &mut s, &mut anchor, &shared).then_some((d, s))
                         });

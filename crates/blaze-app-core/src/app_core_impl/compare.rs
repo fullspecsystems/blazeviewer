@@ -18,7 +18,14 @@ pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
     match source.path(item) {
         // Linux allows names that aren't text. Those have to stay apart too.
         Some(p) => p.to_str().map_or_else(|| format!("{p:?}"), str::to_string),
-        None => source.name(item).to_string(),
+        // Two discs in different folders can both be called "Disc 1".
+        None => match source.feature(item) {
+            Some(f) => {
+                let title = f.dvd.as_ref().map(|t| t.number);
+                format!("{:?}\0{:?}\0{title:?}", f.path, f.playlist)
+            }
+            None => source.name(item).to_string(),
+        },
     }
 }
 

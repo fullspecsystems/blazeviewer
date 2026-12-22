@@ -26,17 +26,39 @@ pub fn live_photo_movie(still: &Path) -> Option<(PathBuf, Option<FileStamp>)> {
     let stamp = FileStamp::of(&movie);
     let details = movie_details(&movie).ok()?;
     let id = movie_identifier(&details)?;
-    let mut file = std::fs::File::open(still).ok()?;
+    // Another photo with the same claim, such as a JPEG made from the HEIC, still needs it.
+    let ours = has_identifier(still, id).ok()? && !another_has_it(still, id)?;
+    ours.then_some((movie, stamp))
+}
+
+fn has_identifier(still: &Path, id: &[u8]) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(still)?;
     let mut bytes = Vec::new();
-    file.by_ref()
-        .take(STILL_HEAD)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    file.by_ref().take(STILL_HEAD).read_to_end(&mut bytes)?;
     if find(&bytes, id).is_none() {
-        file.read_to_end(&mut bytes).ok()?;
-        find(&bytes, id)?;
+        file.read_to_end(&mut bytes)?;
     }
-    Some((movie, stamp))
+    Ok(find(&bytes, id).is_some())
+}
+
+/// Whether another photo of the same name carries `id` too. One that can't be read might.
+fn another_has_it(still: &Path, id: &[u8]) -> Option<bool> {
+    let (name, stem) = (still.file_name()?, still.file_stem()?);
+    let others = std::fs::read_dir(still.parent()?).ok()?;
+    let mut others = others.filter_map(Result::ok).map(|e| e.path()).filter(|p| {
+        p.file_name() != Some(name)
+            && p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(stem))
+            && can_be_live(p)
+    });
+    Some(others.any(|other| has_identifier(&other, id).unwrap_or(true)))
+}
+
+fn can_be_live(still: &Path) -> bool {
+    still.extension().is_some_and(|ext| {
+        ["heic", "heif", "jpg", "jpeg"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    })
 }
 
 /// A movie's `moov` box, which holds everything but the pictures and the sound. The whole file
@@ -73,8 +95,7 @@ fn movie_details(movie: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 fn movie_beside(still: &Path) -> Option<PathBuf> {
-    let ext = still.extension()?.to_str()?.to_ascii_lowercase();
-    if !matches!(ext.as_str(), "heic" | "heif" | "jpg" | "jpeg") {
+    if !can_be_live(still) {
         return None;
     }
     let movie = ["MOV", "mov"]
@@ -206,6 +227,15 @@ pub(crate) mod tests {
         );
         std::fs::write(&mov, film(&details, b"nothing")).unwrap();
         assert_eq!(live_photo_movie(&photo), None);
+        // Another photo made from the same one keeps the movie, whichever goes first. The last of
+        // them takes it, and one that only shares the name doesn't count.
+        std::fs::write(&mov, film(b"", &details)).unwrap();
+        let heic = dir.join("img_1.HEIC");
+        for (other, goes) in [(pair(ID).0, false), (b"another photo".to_vec(), true)] {
+            std::fs::write(&heic, other).unwrap();
+            assert_eq!(live_photo_movie(&photo).is_some(), goes);
+        }
+        std::fs::remove_file(&heic).unwrap();
         // A photo with a lot in front of its camera details.
         std::fs::write(&mov, film(b"", &details)).unwrap();
         let padded = [vec![0; 600 << 10], pair(ID).0].concat();

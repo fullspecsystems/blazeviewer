@@ -16,7 +16,7 @@ impl AppCore {
     /// The worker captures the full-size source, including its colour when the
     /// clipboard supports it. Snapshots and PDF pages offer only the rendered image.
     pub fn copy_image(&mut self) {
-        if self.reject_locked_pdf() {
+        if self.reject_locked_pdf() || self.next_not_shown_yet() {
             return;
         }
         if let Some(item) = self.displayed_item {

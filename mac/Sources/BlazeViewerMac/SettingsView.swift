@@ -93,6 +93,13 @@ struct SettingsView: View {
         .onChange(of: draft) {
             scheduleApply()
         }
+        // "Remember my choice" in the viewer sets one of these while this window is open, which
+        // would otherwise put back what it had when it closes.
+        .onChange(of: model.answersGiven) {
+            let now = SettingsDraft(form: model.settingsForm())
+            draft.escFullscreen = now.escFullscreen
+            draft.copyPhoto = now.copyPhoto
+        }
         // Esc closes the window, like every other dialog here (DialogViews' Cancel
         // buttons) and Esc on Windows; edits are already applied, so it's just a close.
         // A cancel-action button rather than `.onExitCommand`: that one only fires while

@@ -7,7 +7,8 @@
 //! (seconds, worst case), and Copy used to run even a video's poster walk synchronously.
 
 use super::*;
-use crate::frame_capture::CopyJob;
+use crate::file_stamp::FileStamp;
+use crate::frame_capture::{copy_pixels, CopyJob, PHOTO_CHANGED};
 use crate::frame_capture::{FrameKey, FrameSource};
 
 /// Where the item is on screen right now — cheap (no pixel clones); the one decision both
@@ -170,6 +171,7 @@ impl AppCore {
             item,
             rot: self.capture_rotation(item, &frame),
             with_file: false,
+            seen: None,
         };
         self.start_copy(job, frame);
     }
@@ -177,13 +179,20 @@ impl AppCore {
     fn start_copy(&mut self, job: CopyJob, frame: FrameSource) {
         let still = frame.is_still();
         let (source, item, rot) = (Arc::clone(&job.source), job.item, job.rot);
+        let (with_file, seen) = (job.with_file, job.seen);
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("blaze-frame-copy".into())
             .spawn(move || {
                 crate::export_worker::lower_thread_priority();
-                let result = crate::frame_capture::copy_pixels(source.as_ref(), item, &frame, rot);
-                let _ = tx.send(result);
+                let stamp = || source.path(item).and_then(FileStamp::of);
+                let now = stamp();
+                let mut result = copy_pixels(source.as_ref(), item, &frame, rot);
+                // The question was about the photo that was copied, and it can stay open for long.
+                if with_file && (now != seen || stamp() != seen) {
+                    result = Err(PHOTO_CHANGED.into());
+                }
+                let _ = tx.send((result, now));
             });
         if spawned.is_err() {
             self.show_toast("Copy failed");
@@ -199,7 +208,7 @@ impl AppCore {
     /// Land a finished frame copy (called each tick).
     pub fn poll_frame_copy(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let Some(copy) = self.frame_capture.copy.take() else {
+        let Some(mut copy) = self.frame_capture.copy.take() else {
             return;
         };
         let result = match copy.rx.try_recv() {
@@ -207,15 +216,30 @@ impl AppCore {
                 self.frame_capture.copy = Some(copy);
                 return;
             }
-            Ok(r) => r,
+            Ok((result, stamp)) => {
+                copy.job.seen = stamp;
+                result
+            }
             Err(TryRecvError::Disconnected) => Err("the capture worker stopped".into()),
         };
         match result {
             Ok(payload) => {
                 self.write_photo(payload, copy.job, crate::frame_capture::CAN_COPY_FILE);
             }
-            Err(_) => self.show_toast("Copy failed"),
+            Err(why) if why == PHOTO_CHANGED => self.show_toast(PHOTO_CHANGED),
+            Err(_) => self.copy_failed(),
         }
+    }
+
+    /// Nothing reached the clipboard, so there is nothing to ask about either.
+    pub fn copy_failed(&mut self) {
+        self.frame_capture.asked = None;
+        self.show_toast("Copy failed");
+    }
+
+    /// Whether the question after a copy still has its photo.
+    pub fn copy_question_stands(&self) -> bool {
+        self.frame_capture.asked.is_some()
     }
 
     /// Put a copied photo on the clipboard. The original file goes along only if the person
@@ -284,7 +308,7 @@ mod tests {
     fn video_core(state: S, at: Duration) -> AppCore {
         let mut core = test_core();
         core.source = Arc::new(blaze_source::FsSource::new(vec![frame_index_clip()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         let id = VideoSessionId(7);
         let mut p = NativeVideoProxy::new(0, id, true);
         p.on_state_changed(id, state);
@@ -375,6 +399,7 @@ mod tests {
             item: 0,
             rot: Rotation::default(),
             with_file: false,
+            seen: None,
         }
     }
 
@@ -395,6 +420,34 @@ mod tests {
             remember,
         };
         let closed = |kind| Answer::Dismissed(Some(kind));
+        // The file has to be the one that was copied, however long the question stays open.
+        if crate::frame_capture::CAN_COPY_FILE {
+            let mut core = test_core();
+            core.persist_prefs = false;
+            core.source = Arc::new(blaze_source::FsSource::new(photos.to_vec()));
+            core.mark_resolved(0);
+            core.presented_epoch = None; // the deck was rebuilt, and this one isn't up yet
+            core.copy_image();
+            assert!(core.frame_capture.copy.is_none());
+            core.mark_resolved(0);
+            core.copy_image();
+            assert_eq!(copied(&mut core), (None, true));
+            let mut other = std::fs::read(&photos[0]).unwrap();
+            other.push(0);
+            std::fs::write(&photos[0], other).unwrap();
+            core.handle(contract::CoreEvent::DialogResolved(answer(true, false)));
+            pump(&mut core, |c| {
+                let nothing_copied = |e| !matches!(e, &contract::CoreEffect::WriteClipboard(_));
+                assert!(c.effects.iter().all(nothing_copied));
+                c.frame_capture.copy.is_none()
+            });
+            // And with no picture on the clipboard, there is no question.
+            core.copy_image();
+            assert_eq!(copied(&mut core), (None, true));
+            assert!(core.copy_question_stands());
+            core.copy_failed();
+            assert!(!core.copy_question_stands());
+        }
         for (result, setting, file) in [
             (answer(false, true), Picture, false),
             (answer(false, false), Ask, false),
@@ -405,7 +458,7 @@ mod tests {
             let mut core = test_core();
             core.persist_prefs = false;
             core.source = Arc::new(blaze_source::FsSource::new(photos.to_vec()));
-            core.displayed_item = Some(0);
+            core.mark_resolved(0);
             core.copy_image();
             let asks = crate::frame_capture::CAN_COPY_FILE;
             assert_eq!(copied(&mut core), (None, asks));
@@ -427,18 +480,21 @@ mod tests {
     fn clipboard_late_image_cannot_overwrite_a_newer_copy_path() {
         let mut core = test_core();
         core.source = Arc::new(FsSource::new(vec![PathBuf::from("newer.jpg")]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         let (tx, rx) = std::sync::mpsc::channel();
         let job = job(&core);
         core.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx, job });
         core.dispatch_action(Action::CopyPath);
-        let _ = tx.send(Ok(contract::ClipboardPayload::Image {
-            rgba: vec![0; 4],
-            w: 1,
-            h: 1,
-            file: None,
-            icc: None,
-        }));
+        let _ = tx.send((
+            Ok(contract::ClipboardPayload::Image {
+                rgba: vec![0; 4],
+                w: 1,
+                h: 1,
+                file: None,
+                icc: None,
+            }),
+            None,
+        ));
         core.poll_frame_copy();
         let writes: Vec<_> = core
             .effects
@@ -472,7 +528,7 @@ mod tests {
         let mut core = test_core();
         core.settings.copy_photo = crate::settings::CopyPhoto::WithFile;
         core.source = Arc::new(FsSource::new(vec![path.clone()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         core.rotations.insert(0, Rotation::R90);
         core.copy_image();
         assert!(
@@ -538,7 +594,7 @@ mod tests {
             frame_index_clip(),
             frame_index_clip(),
         ]));
-        core.displayed_item = Some(1);
+        core.mark_resolved(1);
         assert_eq!(core.frame_key(1), FrameKey::Still);
     }
 
@@ -548,7 +604,7 @@ mod tests {
     fn copy_on_a_video_captures_off_the_event_loop() {
         let mut core = test_core();
         core.source = Arc::new(blaze_source::FsSource::new(vec![frame_index_clip()]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         core.copy_image();
         assert!(core.frame_capture.copy.is_some(), "a capture is in flight");
         assert!(
@@ -643,7 +699,7 @@ mod tests {
         };
         let mut core = test_core();
         core.source = Arc::new(blaze_source::FsSource::new(vec![PathBuf::from("/x/a.gif")]));
-        core.displayed_item = Some(0);
+        core.mark_resolved(0);
         let mut pb = crate::animation::Playback::new(anim, false);
         pb.step(1);
         core.playback = Some(pb);

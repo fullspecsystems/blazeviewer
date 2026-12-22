@@ -1761,6 +1761,16 @@ impl AppCoreHandle {
         ));
     }
 
+    /// The clipboard refused the picture.
+    fn copy_failed(&mut self) {
+        self.core.copy_failed();
+    }
+
+    /// Whether there is still a copied photo to ask about.
+    fn copy_question_stands(&self) -> bool {
+        self.core.copy_question_stands()
+    }
+
     /// The question after copying a photo answered.
     fn dialog_copy_answered(&mut self, with_file: bool, remember: bool) {
         self.core.now = Instant::now();
@@ -5855,6 +5865,8 @@ mod ffi {
         fn dialog_closed(&mut self);
         fn dialog_confirm_answered(&mut self, confirmed: bool);
         fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
+        fn copy_failed(&mut self);
+        fn copy_question_stands(&self) -> bool;
         fn dialog_copy_answered(&mut self, with_file: bool, remember: bool);
         fn set_native_fullscreen(&mut self, on: bool, shortcut: String);
         fn password_submitted(&mut self, password: String);

@@ -210,6 +210,36 @@ mod tests {
         assert_eq!(core.next_at_end(), None);
         assert!(core.thumbnail_name(0).starts_with("TV · Playlist 00003"));
         assert_ne!(core.play_hint_kind(), 0, "P plays it");
+        // Discs of the same name are still different discs, each a folder to step between.
+        let named = |show: &str| {
+            Arc::new(MainFeature {
+                dvd: None,
+                playlist: None,
+                parts: vec![],
+                artwork: Default::default(),
+                title: None,
+                path: format!("/{show}/Disc 1/BDMV/STREAM/00001.m2ts").into(),
+                duration: Duration::from_secs(5400),
+                chapters: vec![],
+                stream_languages: Default::default(),
+            })
+        };
+        let two = FsSource::with_disc_library(vec![], vec![named("Lost"), named("Fringe")]);
+        assert_eq!(two.name(0), two.name(1));
+        assert_ne!(
+            crate::app_core_impl::compare::item_id(&two, 0),
+            crate::app_core_impl::compare::item_id(&two, 1)
+        );
+        let mut shelf = test_core();
+        shelf.rebuild_playlist(Arc::new(two), "/".into(), None, true, 0);
+        shelf.mark_resolved(0);
+        assert_eq!(
+            shelf.current_folder_abs(),
+            Some(PathBuf::from("/Lost/Disc 1"))
+        );
+        shelf.open_sibling_cmd(1);
+        assert_eq!(shelf.target_item, Some(1));
+        assert!(shelf.tree_io.is_none());
         // It stays one when a file around the discs goes.
         core.pending_delete = Some((core.now, 4));
         core.flush_pending_delete();

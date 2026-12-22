@@ -135,8 +135,10 @@ impl ShapedText {
     fn line(&mut self, ctx: &egui::Context, text: &str, px: f32, heavy: bool) -> Option<Line> {
         let key = (text.to_string(), (px * 64.0).round() as u32, heavy);
         let now = self.frame;
+        // A picture the graphics card can't hold would end the app. egui's own letters stay.
+        let max_side = ctx.input(|i| i.max_texture_side);
         let (line, used) = self.lines.entry(key).or_insert_with(|| {
-            let line = shaped::line(text, px, heavy).map(|line| {
+            let line = shaped::line(text, px, heavy, max_side).map(|line| {
                 // The curve egui gives its own letters, so both look equally heavy.
                 let alpha = |c: &u8| (f32::from(*c) / 255.0).powf(0.55) * 255.0;
                 let pixels = line.coverage.iter().map(alpha).map(|a| {

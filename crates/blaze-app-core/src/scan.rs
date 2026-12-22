@@ -452,8 +452,17 @@ pub fn dir_has_image(
         };
         // A disc, or a folder of them, opens as films. Files come first, so a folder of photos
         // is never searched for one.
-        if entry.file_type().is_dir() && disc_inside(entry.path()).is_some() {
-            return Probe::Found;
+        if entry.file_type().is_dir() {
+            if let Some(disc) = disc_inside(entry.path()) {
+                let stop = || cancel.load(Ordering::Relaxed) || Instant::now() > deadline;
+                // Its name isn't enough: opening half a copy shows nothing, and the next press
+                // would find it again.
+                match read_disc(&disc, stop) {
+                    Disc::Titles(titles, _) if !titles.is_empty() => return Probe::Found,
+                    _ if stop() => return Probe::Aborted,
+                    _ => {}
+                }
+            }
         }
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
@@ -801,8 +810,8 @@ pub fn stream_scan(
                             for title in for_the_shelf(titles) {
                                 progress.incr_found();
                                 features.push(title);
+                                shelf = true;
                             }
-                            shelf = true;
                         }
                     }
                     if recursive {
@@ -1852,6 +1861,15 @@ mod stream_video_tests {
         assert!(found(&tmp.path().join("A Film"), false) && found(tmp.path(), false));
         assert!(found(&tmp.path().join("Shows"), false));
         assert!(!found(&tmp.path().join("Empty"), true));
+        // Half a copy opens as nothing, so it's passed over and can't hold up the next press.
+        let half = tmp.path().join("Half");
+        fs::create_dir_all(half.join("VIDEO_TS")).unwrap();
+        fs::create_dir_all(tmp.path().join("Half 2/BDMV/STREAM")).unwrap();
+        for recursive in [false, true] {
+            assert!(!found(&half, recursive) && !found(&tmp.path().join("Half 2"), recursive));
+        }
+        fs::remove_dir_all(half).unwrap();
+        fs::remove_dir_all(tmp.path().join("Half 2")).unwrap();
         // A folder that starts with files of its own is an ordinary one.
         let loose = tmp.path().join("notes.png");
         fs::write(&loose, []).unwrap();

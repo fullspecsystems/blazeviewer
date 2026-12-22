@@ -1711,7 +1711,11 @@ final class CoreModel {
         case "quit":
             presentQuitPrompt(core.dialog_message().toString())
         case "copy":
-            presentCopyPrompt(core.dialog_message().toString())
+            if core.copy_question_stands() {
+                presentCopyPrompt(core.dialog_message().toString())
+            } else {
+                core.dialog_dismissed()
+            }
         case "password":
             dialogMessage = core.dialog_message().toString()
             passwordError = core.dialog_password_error().toString()
@@ -1843,6 +1847,7 @@ final class CoreModel {
             } else {
                 self.core.dialog_quit_answered(
                     response == .alertFirstButtonReturn, alert.suppressionButton?.state == .on)
+                self.answersGiven += 1
             }
             self.kick()
             self.drainEffects()
@@ -1867,11 +1872,15 @@ final class CoreModel {
             } else {
                 self.core.dialog_copy_answered(
                     response == .alertSecondButtonReturn, alert.suppressionButton?.state == .on)
+                self.answersGiven += 1
             }
             self.kick()
             self.drainEffects()
         }
     }
+
+    /// Counts the questions answered, for an open Settings window: an answer can be a setting.
+    private(set) var answersGiven = 0
 
     /// `presentAlert` for a question without a Cancel button. An alert gives Esc only to a
     /// button of that name, so here Esc answers `.cancel`. A held Esc, which may have opened the
@@ -4323,7 +4332,7 @@ final class CoreModel {
         guard w > 0, h > 0, rgba.len() == w * h * 4 else { return }
         let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
         guard let tiff = ClipboardImage.tiff(width: w, height: h, pixels: data, profile: profile) else {
-            toast("Copy failed")
+            core.copy_failed()
             return
         }
         let item = NSPasteboardItem()
@@ -4332,7 +4341,11 @@ final class CoreModel {
             item.setString(URL(fileURLWithPath: file).absoluteString, forType: .fileURL)
         }
         pb.clearContents()
-        toast(pb.writeObjects([item]) ? "Copied image" : "Copy failed")
+        if pb.writeObjects([item]) {
+            toast("Copied image")
+        } else {
+            core.copy_failed()
+        }
     }
 
     /// `CoreEffect::SetWindowMode` — the borderless fullscreen **speed mode** (F), NOT

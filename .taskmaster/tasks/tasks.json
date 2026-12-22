@@ -1834,7 +1834,7 @@
         "status": "deferred",
         "priority": "low",
         "dependencies": [],
-        "details": "Apply the same grouping to Thumbnails, Space, Backspace, held navigation and shuffle. Respect the normal recursion boundary. Recognize disc structure cheaply off the event thread and resolve playlists, titles and posters on demand. Skip disc internals such as BDMV, CERTIFICATE, VIDEO_TS, backups and bundled DVD-ROM assets only for recognized discs. Preserve unrelated sibling media. P plays a clear main feature. Offer a title list in authored order for TV, bonus or ambiguous discs, retaining access to extras and Browse Clips when needed. Never guess a movie or hide the only usable media on incomplete copies. An explicit open inside the disc (including BDMV, STREAM, VIDEO_TS or DVD-ROM) should browse supported files directly regardless of the preference, scoped to that open. Up to the grouped parent should return to that disc. Keep a deliberate way to play the authored disc when grouping is off. Today scan.rs promotes titles only on direct opens and treats BDMV and VIDEO_TS as disc aliases. Resolve that distinction for explicit folder opens. Standalone .m2ts is supported. Standalone .vob needs file recognition, picker and playback coverage beyond the existing DVD title path. PARTLY DONE in 0.9.1 (2026-12-22): a folder that starts with folders is a shelf, one item per film or episode (scan.rs, FsSource::with_disc_library). Left: the setting, discs in a folder that also has files of its own, and choosing a disc's other titles from the shelf.",
+        "details": "Apply the same grouping to Thumbnails, Space, Backspace, held navigation and shuffle. Respect the normal recursion boundary. Recognize disc structure cheaply off the event thread and resolve playlists, titles and posters on demand. Skip disc internals such as BDMV, CERTIFICATE, VIDEO_TS, backups and bundled DVD-ROM assets only for recognized discs. Preserve unrelated sibling media. P plays a clear main feature. Offer a title list in authored order for TV, bonus or ambiguous discs, retaining access to extras and Browse Clips when needed. Never guess a movie or hide the only usable media on incomplete copies. An explicit open inside the disc (including BDMV, STREAM, VIDEO_TS or DVD-ROM) should browse supported files directly regardless of the preference, scoped to that open. Up to the grouped parent should return to that disc. Keep a deliberate way to play the authored disc when grouping is off. Today scan.rs promotes titles only on direct opens and treats BDMV and VIDEO_TS as disc aliases. Resolve that distinction for explicit folder opens. Standalone .m2ts is supported. Standalone .vob needs file recognition, picker and playback coverage beyond the existing DVD title path. PARTLY DONE in 0.9.1 (2026-12-22): a folder that starts with folders is a shelf, one item per film or episode (scan.rs, FsSource::with_disc_library). Left: the setting, discs in a folder that also has files of its own, and choosing a disc's other titles from the shelf. With subfolders on, a folder of photos that sorts before the first disc also keeps the discs out: they go first in the deck, and photos can't wait for the whole walk.",
         "testStrategy": "Cover root, recursive parent, multi-root and direct file or subfolder opens with both setting values and recursion on and off. Check one library item per recognized disc, ordinary files alongside, all episodes on a TV disc, bonus and ambiguous discs, partial copies and unrelated folders named BDMV. Exercise Space, Backspace, held navigation, shuffle, Thumbnails, returning to the parent, and opening individual .m2ts and .vob files on each platform. Verify a large library scan reads no movie data for unvisited discs and cancels promptly.",
         "subtasks": [],
         "updatedAt": "2026-12-20T19:00:44.943Z"
@@ -2487,12 +2487,22 @@
       {
         "id": 252,
         "title": "Small leftovers from the 0.9.1 review",
-        "description": "Each is rare and loses nothing. (1) Two Live Photo movies that another program holds open: deleting the second gives up on the first, without saying so (one pending_delete_retry slot). (2) Mac: after a slow change of audio track the picture steps back to where the change began (SessionAudioPlayer.switchPlayhead). Linux joins further on since 0.9.1. (3) A text box shows Arabic and Hebrew correctly, but its cursor still moves left to right. (4) The info line keeps the width of the letters drawn one by one, so an Arabic name leaves a gap before the badge.",
+        "description": "Each is rare and loses nothing. (1) Two Live Photo movies that another program holds open: deleting the second gives up on the first, without saying so (one pending_delete_retry slot). (2) Mac: after a slow change of audio track the picture steps back to where the change began (SessionAudioPlayer.switchPlayhead). Linux joins further on since 0.9.1. (3) A text box shows Arabic and Hebrew correctly, but its cursor still moves left to right. (4) The info line keeps the width of the letters drawn one by one, so an Arabic name leaves a gap before the badge. (5) Two windows changing different shortcuts: the last one saved wins, because the keymap is written whole (settings.toml merges since 0.9.1). (6) Undoing a Quick Sort move leaves a companion file that was edited since where it is, and doesn't say so. (7) Export reads the photo when the save dialog closes, so a file another program replaces meanwhile is exported as it is then.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
         "details": "From the fourth review round and the shaping work, 2026-12-22.",
         "testStrategy": "One test per fix."
+      },
+      {
+        "id": 253,
+        "title": "Undo while a Quick Sort is still running",
+        "description": "Undo pressed before a slow sort finishes reverses the change before it, or says there's nothing to undo, while the sort carries on. The sort joins the undo list only when it's done. It should undo the sort, once it can.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "details": "Older than 0.9.0. Only noticeable on slow drives. Either keep a place in the undo list when the sort is submitted, or hold Undo until the queue's newest sort settles. See app_core_impl/undo.rs and quick_sort.rs.",
+        "subtasks": []
       }
     ],
     "metadata": {

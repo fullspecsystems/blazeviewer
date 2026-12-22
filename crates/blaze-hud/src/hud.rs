@@ -1603,7 +1603,9 @@ impl Hud {
     fn layout(&self, text: &str, px: f32, weight: Weight) -> (Vec<Glyph>, f32) {
         // Arabic, Hebrew and India's scripts: the whole line is one picture.
         if text.contains(crate::shaped::needs_shaping) {
-            if let Some(line) = crate::shaped::line(text, px, !matches!(weight, Weight::Regular)) {
+            if let Some(line) =
+                crate::shaped::line(text, px, !matches!(weight, Weight::Regular), 16_384)
+            {
                 let metrics = fontdue::Metrics {
                     width: line.width,
                     height: line.height,

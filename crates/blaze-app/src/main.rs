@@ -3886,7 +3886,7 @@ impl App {
                         .show_toast_icon("", blaze_app_core::ToastIcon::Copy),
                     Err(e) => {
                         eprintln!("copy: clipboard write failed: {e}");
-                        self.core.show_toast("Copy failed");
+                        self.core.copy_failed();
                     }
                 }
             }
@@ -3987,6 +3987,8 @@ impl App {
                     // Present a chrome dialog (About / Settings today; the payload-carrying kinds
                     // still open via their own flow paths). Maps the shell-neutral kind onto the
                     // shell's `dialog::DialogKind` and defers the actual window to `open_dialog`.
+                    contract::CoreEffect::ShowDialog(contract::DialogKind::CopyPrompt)
+                        if !self.core.copy_question_stands() => {}
                     contract::CoreEffect::ShowDialog(kind) => {
                         if let Some(kind) = shell_dialog_kind(kind) {
                             self.open_dialog(kind);

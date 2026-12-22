@@ -1657,11 +1657,8 @@ pub fn companion_motion(still: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let dir = still.parent()?;
-    let stem = still.file_stem()?;
     for ext in ["mov", "MOV", "qt", "QT"] {
-        let mut cand = dir.join(stem);
-        cand.set_extension(ext);
+        let cand = still.with_extension(ext); // only the last one: `Beach.2025.jpg` has two dots
         if cand != still && cand.is_file() {
             return Some(cand);
         }
@@ -2069,6 +2066,13 @@ mod tests {
 
         assert_eq!(companion_motion(&still), Some(motion));
         assert_eq!(companion_motion(&solo), None);
+        // Only what follows the last dot is the extension.
+        let dotted = dir.join("Beach.2025.jpg");
+        fs::write(&dotted, b"still").expect("seed");
+        fs::write(dir.join("Beach.mov"), b"another film").expect("seed");
+        assert_eq!(companion_motion(&dotted), None);
+        fs::write(dir.join("Beach.2025.mov"), b"motion").expect("seed");
+        assert_eq!(companion_motion(&dotted), Some(dir.join("Beach.2025.mov")));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -272,8 +272,10 @@ impl AppCore {
             self.show_toast("No more folders");
             return;
         }
+        // From a folder with one disc in it, the next folder is that folder's neighbour.
         let anchor = self
             .current_folder_abs()
+            .filter(|_| !self.source.is_disc_library())
             .unwrap_or_else(|| self.root.clone());
         if anchor.as_os_str().is_empty() {
             return;

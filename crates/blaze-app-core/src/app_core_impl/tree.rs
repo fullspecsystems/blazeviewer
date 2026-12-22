@@ -326,8 +326,10 @@ impl AppCore {
     }
 
     pub(super) fn item_folder(&self, item: usize) -> Option<&Path> {
-        if self.source.feature(item).is_some() {
-            return Some(&self.root);
+        if let Some(title) = self.source.feature(item) {
+            // Side by side, each disc is a folder of its own to step between.
+            let own = title.disc_root().filter(|_| self.source.is_disc_library());
+            return Some(own.unwrap_or(&self.root));
         }
         self.source.path(item)?.parent()
     }

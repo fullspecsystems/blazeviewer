@@ -509,6 +509,16 @@ impl SortedFile {
         self.to_stamp.is_none() || FileStamp::of(&self.to) != self.to_stamp
     }
 
+    /// The original is back in its place. A memory card keeps times to two seconds, so one that
+    /// comes back from there looks like another file until it has its own time again.
+    fn restore_time(&self) {
+        if let Some(before) = self.from_stamp {
+            if FileStamp::changed(&self.from, Some(before)) {
+                before.give_time_to(&self.from);
+            }
+        }
+    }
+
     fn original_changed(&self) -> bool {
         self.from_stamp.is_none() || FileStamp::of(&self.from) != self.from_stamp
     }
@@ -1026,7 +1036,13 @@ fn undo_move(
     if changed(to) {
         return Err(UndoError::Changed);
     }
+    let restore_time = |at: &Path| {
+        if let Some(file) = files.iter().find(|f| f.to == at) {
+            file.restore_time();
+        }
+    };
     let mode = move_file(to, from).map_err(UndoError::Failed)?;
+    restore_time(to);
     // Sidecars are best-effort on the way back too: the image is the operation, and a stuck
     // `.xmp` must not leave the undo half-done and unreportable.
     for (orig, moved) in sidecars {
@@ -1049,11 +1065,12 @@ fn undo_move(
             );
             continue;
         }
-        if let Err(e) = transfer(moved, orig, mode) {
-            eprintln!(
+        match transfer(moved, orig, mode) {
+            Ok(_) => restore_time(moved),
+            Err(e) => eprintln!(
                 "quick sort undo: sidecar {} not restored: {e}",
                 moved.display()
-            );
+            ),
         }
     }
     Ok(mode)
@@ -2000,6 +2017,27 @@ mod tests {
             assert_eq!(src.exists(), !photo);
             let left = std::fs::read_to_string(t.path(replaced)).unwrap();
             assert_eq!(left, "somebody else's");
+        }
+    }
+
+    /// A memory card keeps times to two seconds. A photo that comes back from one is still the
+    /// photo that left, so undoing an earlier change to it has to recognize it.
+    #[test]
+    fn a_photo_back_from_a_memory_card_has_its_own_time_again() {
+        let t = TempTree::new("card_time");
+        let src = t.write("src/a.jpg", "pixels");
+        t.write("src/a.xmp", "edits");
+        let before = [src.clone(), t.path("src/a.xmp")].map(|p| (p.clone(), FileStamp::of(&p)));
+        let mut out = perform(&src, &t.path("out"), SortMode::Move).unwrap();
+        let card_time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        for file in &mut out.files {
+            let arrived = std::fs::File::options().write(true).open(&file.to).unwrap();
+            arrived.set_modified(card_time).unwrap();
+            file.to_stamp = FileStamp::of(&file.to);
+        }
+        undo_move(&src, &out.dest, &out.sidecars, &out.files).unwrap();
+        for (path, stamp) in before {
+            assert_eq!(FileStamp::of(&path), stamp);
         }
     }
 

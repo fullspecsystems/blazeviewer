@@ -64,6 +64,7 @@ with any pre-release suffix carried only by the tag.
   again on top.
 - Deleting a Live Photo also deletes its movie, and Undo brings both back. A video that
   only has the same name is left alone.
+- A Live Photo with a dot in its name, such as `Beach.2025.jpg`, plays its own movie.
 - Undoing a delete while a folder is still loading keeps the photo on screen and the
   file list in step.
 - Save Rotation changes only the photo's orientation. The date, location and other camera

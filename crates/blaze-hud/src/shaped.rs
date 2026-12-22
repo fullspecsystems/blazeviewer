@@ -31,16 +31,17 @@ pub fn needs_shaping(c: char) -> bool {
         | '\u{FE70}'..='\u{FEFE}')
 }
 
-/// `text` as one line at `px` pixels to the em, `heavy` as headers are. `None` when a letter has no font here, or on the
-/// Mac, whose panels are native.
-pub fn line(text: &str, px: f32, heavy: bool) -> Option<ShapedLine> {
+/// `text` as one line at `px` pixels to the em, `heavy` as headers are. `None` when a letter has
+/// no font here, when the picture would be larger than `max_side` either way, or on the Mac,
+/// whose panels are native.
+pub fn line(text: &str, px: f32, heavy: bool, max_side: usize) -> Option<ShapedLine> {
     #[cfg(target_os = "macos")]
     {
-        let _ = (text, px, heavy);
+        let _ = (text, px, heavy, max_side);
         None
     }
     #[cfg(not(target_os = "macos"))]
-    imp::line(text, px, heavy)
+    imp::line(text, px, heavy, max_side)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -88,7 +89,11 @@ mod imp {
         }
     }
 
-    pub fn line(text: &str, px: f32, heavy: bool) -> Option<ShapedLine> {
+    pub fn line(text: &str, px: f32, heavy: bool, max_side: usize) -> Option<ShapedLine> {
+        // Someone can paste a book into a text box. No letter is this narrow, so don't shape it.
+        if text.chars().count() as f32 * px > max_side as f32 * 20.0 {
+            return None;
+        }
         static SHAPER: Mutex<Option<Shaper>> = Mutex::new(None);
         let mut shaper = SHAPER.lock().unwrap_or_else(|e| e.into_inner());
         let Shaper {
@@ -122,6 +127,10 @@ mod imp {
         let start = glyphs().map(|g| g.x).reduce(f32::min)?;
         let end = glyphs().map(|g| g.x + g.w).reduce(f32::max)?;
 
+        if end - start > max_side as f32 {
+            return None;
+        }
+
         let mut ink: Vec<(i32, i32, u8)> = Vec::new();
         for glyph in glyphs() {
             let at = glyph.physical((-start, 0.0), 1.0);
@@ -134,6 +143,9 @@ mod imp {
         let (left, right) = bounds(ink.iter().map(|p| p.0))?;
         let (up, down) = bounds(ink.iter().map(|p| p.1))?;
         let (width, height) = ((right - left + 1) as usize, (down - up + 1) as usize);
+        if width.max(height) > max_side {
+            return None;
+        }
         let mut coverage = vec![0; width * height];
         for (x, y, a) in ink {
             let at = &mut coverage[(y - up) as usize * width + (x - left) as usize];
@@ -172,42 +184,69 @@ mod tests {
         off * 5 < all
     }
 
+    /// A line the graphics card can't hold as one picture stays as separate letters.
+    #[test]
+    fn a_line_that_is_too_long_is_left_alone() {
+        if line("\u{05D0}", 16.0, false, 2048).is_none() {
+            eprintln!("no Hebrew font here: skipped");
+            return;
+        }
+        for letters in [1, 20, 200, 2_000, 200_000] {
+            let word = "\u{05D0}".repeat(letters);
+            let shaped = line(&word, 16.0, false, 2048);
+            assert!(shaped.iter().all(|l| l.width.max(l.height) <= 2048));
+            assert!(letters > 20 || shaped.is_some());
+            assert!(letters < 2_000 || shaped.is_none());
+        }
+        assert!(line("\u{05D0}", 40.0, false, 8).is_none(), "too tall");
+    }
+
     #[test]
     fn hebrew_runs_right_to_left_and_keeps_its_extension_on_the_right() {
-        let Some(word) = line("\u{05D0}\u{05D1}", 40.0, false) else {
+        let Some(word) = line("\u{05D0}\u{05D1}", 40.0, false, 2048) else {
             eprintln!("no Hebrew font here: skipped");
             return;
         };
         // Alef, then bet: bet is on the left.
-        assert!(starts_like(&word, &line("\u{05D1}", 40.0, false).unwrap()));
-        assert!(!starts_like(&word, &line("\u{05D0}", 40.0, false).unwrap()));
-        let name = line("\u{05D0}\u{05D1}.jpg", 40.0, false).unwrap();
+        assert!(starts_like(
+            &word,
+            &line("\u{05D1}", 40.0, false, 2048).unwrap()
+        ));
+        assert!(!starts_like(
+            &word,
+            &line("\u{05D0}", 40.0, false, 2048).unwrap()
+        ));
+        let name = line("\u{05D0}\u{05D1}.jpg", 40.0, false, 2048).unwrap();
         assert!(starts_like(&name, &word));
         assert!(name.advance > word.advance);
     }
 
     #[test]
     fn arabic_letters_join() {
-        let apart: f32 = match ["\u{0633}", "\u{0644}", "\u{0645}"].map(|c| line(c, 40.0, false)) {
-            [Some(a), Some(b), Some(c)] => a.advance + b.advance + c.advance,
-            _ => return eprintln!("no Arabic font here: skipped"),
-        };
-        let word = line("\u{0633}\u{0644}\u{0645}", 40.0, false).unwrap();
+        let apart: f32 =
+            match ["\u{0633}", "\u{0644}", "\u{0645}"].map(|c| line(c, 40.0, false, 2048)) {
+                [Some(a), Some(b), Some(c)] => a.advance + b.advance + c.advance,
+                _ => return eprintln!("no Arabic font here: skipped"),
+            };
+        let word = line("\u{0633}\u{0644}\u{0645}", 40.0, false, 2048).unwrap();
         assert!(word.advance < apart * 0.95, "{} {apart}", word.advance);
         // Headers and the selected folder are heavier.
         let ink = |l: &ShapedLine| l.coverage.iter().map(|c| u32::from(*c)).sum::<u32>();
-        let heavy = line("\u{0633}\u{0644}\u{0645}", 40.0, true).unwrap();
+        let heavy = line("\u{0633}\u{0644}\u{0645}", 40.0, true, 2048).unwrap();
         assert!(blaze_fonts::interface().len() < 2 || ink(&heavy) > ink(&word));
     }
 
     /// The short i is written before the letter it follows.
     #[test]
     fn a_hindi_vowel_goes_before_its_letter() {
-        let Some(ki) = line("\u{0915}\u{093F}", 40.0, false) else {
+        let Some(ki) = line("\u{0915}\u{093F}", 40.0, false, 2048) else {
             eprintln!("no Hindi font here: skipped");
             return;
         };
-        assert!(!starts_like(&ki, &line("\u{0915}", 40.0, false).unwrap()));
+        assert!(!starts_like(
+            &ki,
+            &line("\u{0915}", 40.0, false, 2048).unwrap()
+        ));
     }
 
     #[test]

@@ -24,6 +24,17 @@ impl FileStamp {
         })
     }
 
+    /// Give a file of this size its modified time back. A failure only costs the time.
+    pub fn give_time_to(self, path: &Path) {
+        let file = std::fs::OpenOptions::new().write(true).open(path);
+        if let Some(file) = file
+            .ok()
+            .filter(|f| f.metadata().is_ok_and(|m| m.len() == self.len))
+        {
+            let _ = file.set_modified(self.modified);
+        }
+    }
+
     /// Whether `path` now holds a different file from the one stamped `before`, or one that wasn't
     /// there then. No file at all is not a different one: acting on it fails by itself, and says so.
     pub fn changed(path: &Path, before: Option<Self>) -> bool {

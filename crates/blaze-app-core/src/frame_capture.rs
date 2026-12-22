@@ -21,6 +21,7 @@
 //! cached OCR or description of one frame is never served for another. On demand only —
 //! nothing captures while you merely watch.
 
+use crate::file_stamp::FileStamp;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -137,9 +138,18 @@ impl FrameSource {
 /// The worker owns the source and file reference from the instant of Copy.
 /// Never look up the original index in a potentially different playlist on delivery.
 pub struct CopyCapture {
-    pub rx: std::sync::mpsc::Receiver<Result<crate::contract::ClipboardPayload, String>>,
+    pub rx: std::sync::mpsc::Receiver<Copied>,
     pub job: CopyJob,
 }
+
+/// The picture, or why there is none, and the file it came from as it was then.
+pub type Copied = (
+    Result<crate::contract::ClipboardPayload, String>,
+    Option<FileStamp>,
+);
+
+/// Another photo has taken the place of the one that was copied.
+pub const PHOTO_CHANGED: &str = "That photo has changed, so its file wasn't copied";
 
 /// What was copied, kept so that the answer to [`COPY_PROMPT`] copies that same photo again.
 #[derive(Clone)]
@@ -149,6 +159,8 @@ pub struct CopyJob {
     pub rot: blaze_render::Rotation,
     /// Include the original file whatever the setting says: the person just asked for it.
     pub with_file: bool,
+    /// The photo's file when its picture was copied.
+    pub seen: Option<FileStamp>,
 }
 
 /// Preserve an RGB profile only on pasteboards with a way to carry it. Use
