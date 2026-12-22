@@ -34,6 +34,9 @@ with any pre-release suffix carried only by the tag.
   longer rewrites settings.toml when nothing changed.
 - On Windows, opening a photo right after Blaze Viewer crashed or was force-closed
   could leave later photos opening in separate windows, or open nothing.
+- On Windows, Settings and Blaze Viewer's questions and messages stay in front of the
+  viewer, including in full screen, even after you click the photo. When one closes,
+  the viewer has the keyboard again.
 
 ## [0.9.0] - 2026-12-21
 

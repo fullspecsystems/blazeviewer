@@ -6,6 +6,18 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Ember · Dialogs stay in front of the viewer (Windows)**
+
+- Settings, About and every question or message (Confirm Delete, Password
+  Required, Go to Page and the rest) now belong to the viewer window. They
+  stay in front of it, including in full screen, and close back to it with
+  the keyboard working. They no longer get their own taskbar button, and they
+  hide with the viewer when it is minimized.
+- No guide text changes, unless a guide says a dialog can end up behind the
+  viewer or tells readers to find it on the taskbar.
+- Tested on Windows x64 (release build, scripted): Settings and Confirm
+  Delete in full screen, the viewer raised over them, then closed with Esc.
+
 **Unreleased · Rowan · Logo in About, and a cleaner app icon (Windows and Linux)**
 
 - About shows the stacked logo (mark above wordmark) in place of the app icon

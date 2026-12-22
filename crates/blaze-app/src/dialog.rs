@@ -622,6 +622,16 @@ impl DialogWindow {
                 attrs = attrs.with_position(PhysicalPosition::new(x, y));
             }
         }
+        // The viewer owns its dialogs, as Windows dialogs normally are: an owned window
+        // always stays above its owner, so clicking the photo (even in full screen) can't
+        // bury Settings or a question behind it, and closing the dialog hands activation,
+        // and with it the keyboard, back to the viewer. It also leaves the dialog off the
+        // taskbar and hides it with the viewer when that is minimized.
+        #[cfg(windows)]
+        if let Some(owner) = parent.and_then(crate::hwnd_of) {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs = attrs.with_owner_window(owner);
+        }
         let window = Arc::new(event_loop.create_window(attrs).ok()?);
         // Match the viewer: point the title-bar / taskbar icon at the exe's multi-size
         // .ico so the small size is its purpose-rendered bitmap, not a crude downscale.
