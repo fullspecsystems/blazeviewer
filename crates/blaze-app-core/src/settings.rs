@@ -123,6 +123,16 @@ pub enum StartupMode {
     Remember,
 }
 
+/// What Esc does in full screen (task #244). In a window it always quits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EscFullscreen {
+    Quit,
+    #[default]
+    Ask,
+    Leave,
+}
+
 /// Which backend generates AI image descriptions (task #44). `Auto` (the default)
 /// prefers Apple's on-device Foundation Models when the host reports it available
 /// (macOS 27+, Apple Intelligence on), else falls back to a configured local endpoint;
@@ -184,6 +194,8 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Whether to start fullscreen, windowed, or restore the last mode (#22).
     pub startup_mode: StartupMode,
+    /// What Esc does in full screen.
+    pub esc_fullscreen: EscFullscreen,
     /// Open folders recursively by default (picker / drag-drop / association).
     pub recursive: bool,
     /// Show archives (`.zip`/`.7z`/tar/rar…) as "doors" while browsing a folder (task
@@ -404,6 +416,7 @@ impl Default for Settings {
         Self {
             fullscreen: false,
             startup_mode: StartupMode::Remember,
+            esc_fullscreen: EscFullscreen::Ask,
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze

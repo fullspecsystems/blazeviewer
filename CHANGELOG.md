@@ -10,9 +10,13 @@ with any pre-release suffix carried only by the tag.
 ### Added
 
 - Movies play on Linux, with sound, subtitles, chapters and audio tracks.
+- **Settings → General → Esc in full screen** chooses what Esc does there: quit, ask first,
+  or leave full screen.
 
 ### Changed
 
+- Esc in full screen asks before it quits, unless you choose otherwise. Press Esc again to
+  stay. In a window, Esc still quits.
 - Files and folders sort by number the way Finder and Explorer do, so photo2 comes before
   photo10 and comics open in page order. Archives use the same order, with files before
   folders.

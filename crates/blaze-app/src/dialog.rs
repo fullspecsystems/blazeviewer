@@ -43,6 +43,8 @@ pub enum DialogKind {
     ///
     /// [`take_confirm_result`]: DialogWindow::take_confirm_result
     Message,
+    /// Esc in full screen: quit, or leave full screen, with "Remember my choice".
+    QuitPrompt,
     /// An archive password prompt: a lock icon + the prompt, a masked text field,
     /// an optional inline error (after a wrong attempt), and an Unlock/Cancel bar.
     /// Unlock surfaces as [`take_confirm_result`] `Some(true)` with the entered text
@@ -145,6 +147,7 @@ struct SettingsDraft {
     model_spin_rpm: f32,      // `P`'s turntable, turns per minute
     info_opacity: u8,         // 0..100
     startup_mode: usize,      // 0 = Fullscreen, 1 = Windowed, 2 = Remember
+    esc_fullscreen: settings::EscFullscreen,
     deinterlace: bool,
     movie_night_mode: bool,
     continuous_episodes: bool,
@@ -249,6 +252,7 @@ impl SettingsDraft {
                 settings::StartupMode::Windowed => 1,
                 settings::StartupMode::Remember => 2,
             },
+            esc_fullscreen: s.esc_fullscreen,
             slideshow_interval: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
@@ -331,6 +335,7 @@ impl SettingsDraft {
             1 => settings::StartupMode::Windowed,
             _ => settings::StartupMode::Remember,
         };
+        s.esc_fullscreen = self.esc_fullscreen;
         s.slideshow_interval_secs = self.slideshow_interval;
         s.deinterlace = self.deinterlace;
         s.movie_night_mode = self.movie_night_mode;
@@ -553,6 +558,8 @@ pub struct DialogWindow {
     /// A Microsoft Store page for a missing video codec: the Message dialog then offers
     /// "Open Microsoft Store" beside "Not Now" instead of a lone OK. Windows only sets it.
     store_url: Option<String>,
+    /// "Remember my choice" on a [`DialogKind::QuitPrompt`].
+    pub remember: bool,
 }
 
 impl DialogWindow {
@@ -583,6 +590,7 @@ impl DialogWindow {
             ),
             DialogKind::Confirm => (450.0, 172.0, false, "Confirm Delete".to_string()),
             DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
+            DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
             DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
             DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
             DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
@@ -788,6 +796,7 @@ impl DialogWindow {
             next_repaint: None,
             progress: None,
             archive_optout: None,
+            remember: false,
             archive_optout_polled: false,
             store_url: None,
         };
@@ -1076,6 +1085,7 @@ impl DialogWindow {
         };
         let archive_optout = &mut self.archive_optout;
         let store_url = self.store_url.as_deref();
+        let remember = &mut self.remember;
         let mut confirm_click: Option<bool> = None;
         let full_output = ctx.run(raw_input, |ctx| match kind {
             DialogKind::About => {
@@ -1109,6 +1119,9 @@ impl DialogWindow {
             }
             DialogKind::Message => {
                 confirm_click = message_dialog(ctx, &msg, archive_optout, store_url);
+            }
+            DialogKind::QuitPrompt => {
+                confirm_click = quit_dialog(ctx, &msg, remember);
             }
             DialogKind::Password => {
                 confirm_click = password_dialog(
@@ -1596,6 +1609,40 @@ fn confirm_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
                     );
                 },
             );
+        });
+    result
+}
+
+/// Esc in full screen (task #244): `Some(true)` to quit, the default, or `Some(false)` to leave
+/// full screen. Esc closes the question, in the event router.
+fn quit_dialog(ctx: &egui::Context, message: &str, remember: &mut bool) -> Option<bool> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    // Right-to-left, like the other questions: [Quit] [Leave Full Screen].
+    button_bar(ctx, "quit_bar", |ui| {
+        if pbui::secondary_button(ui, "Leave Full Screen").clicked() {
+            result = Some(false);
+        }
+        let quit = pbui::primary_button(ui, &p, "Quit");
+        if quit.clicked() {
+            result = Some(true);
+        }
+        if ui.memory(|m| m.focused().is_none()) {
+            quit.request_focus();
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            let (icon, tone) = (pbui::icon::Icon::Help, pbui::icon::Tone::Accent);
+            pbui::icon::lead_row(ui, &p, icon, tone, |ui| {
+                let title = format!("Quit {}?", blaze_app_core::APP_NAME);
+                ui.label(egui::RichText::new(title).size(16.0));
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(message).wrap());
+                ui.add_space(pbui::GAP);
+                ui.checkbox(remember, "Remember my choice");
+            });
         });
     result
 }
@@ -2746,6 +2793,30 @@ fn general_tab(
                         ui.selectable_value(&mut d.startup_mode, 0, "Fullscreen");
                         ui.selectable_value(&mut d.startup_mode, 1, "Windowed");
                         ui.selectable_value(&mut d.startup_mode, 2, "Remember last");
+                    });
+            },
+        );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Esc in full screen",
+            Some("In a window, Esc always quits."),
+            |ui| {
+                use settings::EscFullscreen as Esc;
+                let label = |esc: Esc| match esc {
+                    Esc::Quit => "Quit Blaze",
+                    Esc::Ask => "Ask first",
+                    Esc::Leave => "Leave full screen",
+                };
+                egui::ComboBox::from_id_salt("esc_fullscreen")
+                    .width(150.0)
+                    .selected_text(label(d.esc_fullscreen))
+                    .show_ui(ui, |ui| {
+                        pbui::apply_to_ui(ui, p.dark);
+                        for esc in [Esc::Quit, Esc::Ask, Esc::Leave] {
+                            ui.selectable_value(&mut d.esc_fullscreen, esc, label(esc));
+                        }
                     });
             },
         );

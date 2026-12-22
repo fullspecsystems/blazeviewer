@@ -209,6 +209,15 @@ struct SettingsView: View {
                     Text("Remember last").tag(2)
                 }
                 .pickerStyle(.segmented)
+                Picker(selection: $draft.escFullscreen) {
+                    Text("Quit Blaze").tag(0)
+                    Text("Ask first").tag(1)
+                    Text("Leave full screen").tag(2)
+                } label: {
+                    Text("Esc in full screen")
+                    Text("In a window, Esc always quits.")
+                }
+                .pickerStyle(.menu)
                 Toggle("Include subfolders when opening a folder", isOn: $draft.recursive)
                 // "Current image's folder" is deliberately not "last used folder": the
                 // dialog follows what you're *viewing* (archive → its containing folder,
@@ -920,6 +929,7 @@ struct SettingsDraft: Equatable {
     var modelCutColor: Color = Color(red: 157 / 255, green: 203 / 255, blue: 81 / 255)
     var modelSpinRpm: Double = 5
     var startupMode = 2
+    var escFullscreen = 1
     var slideshowInterval: Double = 4
     var deinterlace = true
     var movieNightMode = false
@@ -981,6 +991,7 @@ struct SettingsDraft: Equatable {
         )
         modelSpinRpm = Double(form.model_spin_rpm)
         startupMode = Int(form.startup_mode)
+        escFullscreen = Int(form.esc_fullscreen)
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
         movieNightMode = form.movie_night_mode
@@ -1052,6 +1063,7 @@ struct SettingsDraft: Equatable {
             model_cut_color_b: UInt8((rgbCut.blueComponent * 255).rounded().clamped(0, 255)),
             model_spin_rpm: Float(modelSpinRpm.clamped(0.25, 20)),
             startup_mode: UInt8(startupMode),
+            esc_fullscreen: UInt8(escFullscreen),
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
             movie_night_mode: movieNightMode,

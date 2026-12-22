@@ -506,6 +506,10 @@ final class CoreModel {
             if event.type == .keyDown {
                 // ⌘↩ exports and ⇧⌘E may: a size typed into the Custom field goes first.
                 if f.contains(.command), self.exportSizeEdit != nil { self.flushExportSizeEdit() }
+                // Only the window knows about its own full screen, where Esc may ask first.
+                if name == "Escape" {
+                    self.core.set_native_fullscreen(host.styleMask.contains(.fullScreen))
+                }
                 self.core.key_down(
                     name,
                     f.contains(.control),
@@ -1695,6 +1699,8 @@ final class CoreModel {
             presentConfirmAlert(core.dialog_message().toString())
         case "message":
             presentMessageAlert(core.dialog_message().toString())
+        case "quit":
+            presentQuitPrompt(core.dialog_message().toString())
         case "password":
             dialogMessage = core.dialog_message().toString()
             passwordError = core.dialog_password_error().toString()
@@ -1805,6 +1811,37 @@ final class CoreModel {
             guard let self else { return }
             self.core.dialog_confirm_answered(response == .alertFirstButtonReturn)
             self.kick() // the delete-advance runs on the tick loop
+            self.drainEffects()
+        }
+    }
+
+    /// Esc in full screen (task #244). Return quits. Esc closes the question, so pressing it
+    /// twice never quits.
+    private func presentQuitPrompt(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Quit \(appName)?"
+        alert.informativeText = message
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Leave Full Screen")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Remember my choice"
+        // An alert gives Esc only to a button named Cancel, and this one has none. Keep a held
+        // Esc, which opened it, from closing it again.
+        let esc = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 0x35 else { return event }
+            if !event.isARepeat { self?.hostWindow?.endSheet(alert.window, returnCode: .cancel) }
+            return nil
+        }
+        presentAlert(alert) { [weak self] response in
+            if let esc { NSEvent.removeMonitor(esc) }
+            guard let self else { return }
+            if response == .cancel {
+                self.core.dialog_dismissed()
+            } else {
+                self.core.dialog_quit_answered(
+                    response == .alertFirstButtonReturn, alert.suppressionButton?.state == .on)
+            }
+            self.kick()
             self.drainEffects()
         }
     }
@@ -3111,6 +3148,10 @@ final class CoreModel {
             )
         case .ShowDialog(let kind):
             showDialog(kind.toString())
+        case .LeaveNativeFullscreen:
+            if let window = hostWindow, window.styleMask.contains(.fullScreen) {
+                window.toggleFullScreen(nil)
+            }
         case .Other:
             log("Other (not yet bridged)")
         }

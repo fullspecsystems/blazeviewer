@@ -6,6 +6,19 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Esc in full screen asks first (all platforms)**
+
+- In Quick Full Screen, and in the Mac's own full screen, Esc now asks "Quit
+  Blaze Viewer?" with **Quit** (the default, on Enter), **Leave Full Screen**
+  and **Remember my choice**. Esc on the question closes it. In a window, Esc
+  still quits at once, and so do ⌘Q, the menus and the close button.
+- Settings → General has **Esc in full screen**: Quit Blaze, Ask first (the
+  default) or Leave full screen.
+- Update the General settings guide and the Quit row in Shortcuts. Recapture the
+  General tab.
+- Tested on macOS 15 in both kinds of full screen, and on Linux. Windows still
+  needs a look in the live app.
+
 **Unreleased · Rowan · Files sort by number (all platforms)**
 
 - `photo2` comes before `photo10`, in folders, archives, the folder tree and

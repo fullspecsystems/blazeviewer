@@ -1,0 +1,185 @@
+//! Esc in full screen: quit, ask first, or only leave full screen.
+//!
+//! Blaze keeps no history, so quitting by mistake loses your place in the folder, and in full
+//! screen Esc usually means "let me out". In a window, Esc always quits.
+
+use super::*;
+use crate::settings::EscFullscreen;
+
+impl AppCore {
+    /// Esc was pressed and nothing closer, such as a list or a dialog, wanted it.
+    pub fn escape_pressed(&mut self) {
+        // Already quitting, and finishing sorted files. Asking again means stop waiting.
+        let quitting = self.quick_sort_queue.as_ref().is_some_and(|q| q.quitting);
+        if quitting || (self.windowed && !self.native_fullscreen) {
+            return self.dispatch_action(Action::Quit);
+        }
+        match self.settings.esc_fullscreen {
+            EscFullscreen::Quit => self.dispatch_action(Action::Quit),
+            EscFullscreen::Leave => self.leave_fullscreen(),
+            EscFullscreen::Ask => {
+                let key = if self.native_fullscreen {
+                    "⌃⌘F".to_string()
+                } else {
+                    self.keymap_shortcut(Action::Fullscreen)
+                };
+                let message = if key.is_empty() {
+                    "You can also leave full screen and keep browsing.".to_string()
+                } else {
+                    format!("To leave full screen instead, press {key}.")
+                };
+                self.effects
+                    .push(contract::CoreEffect::ShowQuitPrompt { message });
+            }
+        }
+    }
+
+    /// The answer to [`ShowQuitPrompt`](contract::CoreEffect::ShowQuitPrompt). `remember` makes
+    /// the button that was pressed the setting.
+    pub(super) fn answer_quit_prompt(&mut self, quit: bool, remember: bool) {
+        self.effects.push(contract::CoreEffect::CloseDialog);
+        if remember {
+            self.settings.esc_fullscreen = if quit {
+                EscFullscreen::Quit
+            } else {
+                EscFullscreen::Leave
+            };
+            if self.persist_prefs {
+                self.settings.save();
+            }
+        }
+        if quit {
+            return self.dispatch_action(Action::Quit);
+        }
+        self.leave_fullscreen();
+        if remember {
+            self.show_toast("Change this in Settings → General");
+        }
+    }
+
+    fn leave_fullscreen(&mut self) {
+        if self.native_fullscreen {
+            self.effects
+                .push(contract::CoreEffect::LeaveNativeFullscreen);
+        } else if !self.windowed {
+            self.dispatch_action(Action::Fullscreen);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::test_core;
+    use super::*;
+    use contract::{CoreEffect as E, CoreEvent, DialogKind, DialogResult, Modifiers};
+
+    fn core(setting: EscFullscreen, windowed: bool, native: bool) -> AppCore {
+        let mut core = test_core();
+        core.settings.esc_fullscreen = setting;
+        core.windowed = windowed;
+        core.native_fullscreen = native;
+        core.effects.clear();
+        core
+    }
+
+    fn press_esc(core: &mut AppCore) {
+        let (key, mods) = (crate::BlazeKey::Escape, Modifiers::NONE);
+        let repeat = false;
+        core.handle(CoreEvent::KeyDown { key, mods, repeat });
+        core.handle(CoreEvent::KeyUp { key });
+    }
+
+    fn quits(core: &AppCore) -> bool {
+        let quit = |e: &E| matches!(e, E::ShellFlowAction(Action::Quit));
+        core.effects.iter().any(quit)
+    }
+
+    fn prompt(core: &AppCore) -> Option<&str> {
+        core.effects.iter().find_map(|e| match e {
+            E::ShowQuitPrompt { message } => Some(message.as_str()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn esc_in_a_window_always_quits() {
+        for setting in [
+            EscFullscreen::Quit,
+            EscFullscreen::Ask,
+            EscFullscreen::Leave,
+        ] {
+            let mut core = core(setting, true, false);
+            press_esc(&mut core);
+            assert!(quits(&core) && prompt(&core).is_none(), "{setting:?}");
+        }
+    }
+
+    #[test]
+    fn esc_in_full_screen_follows_the_setting() {
+        assert_eq!(
+            crate::settings::Settings::default().esc_fullscreen,
+            EscFullscreen::Ask
+        );
+        for native in [false, true] {
+            let mut c = core(EscFullscreen::Quit, native, native);
+            press_esc(&mut c);
+            assert!(quits(&c));
+
+            let mut c = core(EscFullscreen::Leave, native, native);
+            press_esc(&mut c);
+            assert!(!quits(&c) && prompt(&c).is_none() && c.windowed);
+            let asked = |e: &E| matches!(e, E::LeaveNativeFullscreen);
+            assert_eq!(c.effects.iter().any(asked), native);
+
+            let mut c = core(EscFullscreen::Ask, native, native);
+            press_esc(&mut c);
+            assert!(!quits(&c));
+            let key = if native { "⌃⌘F" } else { "F" };
+            assert_eq!(
+                prompt(&c),
+                Some(format!("To leave full screen instead, press {key}.").as_str())
+            );
+        }
+    }
+
+    /// ⌘Q, the menu and the close button mean it.
+    #[test]
+    fn other_ways_to_quit_never_ask() {
+        let mut core = core(EscFullscreen::Ask, false, false);
+        core.handle(CoreEvent::MenuAction(Action::Quit));
+        assert!(quits(&core) && prompt(&core).is_none());
+    }
+
+    #[test]
+    fn the_answer_acts_and_is_remembered_only_when_asked() {
+        for (quit, remember, setting) in [
+            (true, false, EscFullscreen::Ask),
+            (false, false, EscFullscreen::Ask),
+            (true, true, EscFullscreen::Quit),
+            (false, true, EscFullscreen::Leave),
+        ] {
+            let mut core = core(EscFullscreen::Ask, false, false);
+            press_esc(&mut core);
+            core.effects.clear();
+            core.handle(CoreEvent::DialogResolved(DialogResult::QuitAnswered {
+                quit,
+                remember,
+            }));
+            assert!(matches!(core.effects[0], E::CloseDialog));
+            assert_eq!((quits(&core), core.windowed), (quit, !quit));
+            assert_eq!(core.settings.esc_fullscreen, setting);
+        }
+    }
+
+    /// Esc on the question means no to both, so Esc twice never quits.
+    #[test]
+    fn esc_twice_stays_in_full_screen() {
+        let mut core = core(EscFullscreen::Ask, false, false);
+        press_esc(&mut core);
+        core.handle(CoreEvent::DialogResolved(DialogResult::Dismissed(Some(
+            DialogKind::QuitPrompt,
+        ))));
+        assert!(!quits(&core) && !core.windowed);
+        assert_eq!(core.settings.esc_fullscreen, EscFullscreen::Ask);
+    }
+}

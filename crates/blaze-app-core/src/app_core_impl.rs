@@ -40,6 +40,7 @@ mod pdf;
 mod pdf_text;
 mod prefs;
 mod quick_sort;
+mod quit;
 mod save_rotation;
 mod scad_watch;
 mod secret;
@@ -226,6 +227,7 @@ impl AppCore {
             slideshow: crate::slideshow::Slideshow::default(),
             mods: contract::Modifiers::NONE,
             esc_guard_until: None,
+            native_fullscreen: false,
             persist_prefs: false, // headless/tests: never write the real settings.toml
             os_dark: true,        // dark until the shell reports the OS theme (#46)
             hud_dark: true,       // matches the Hud's default Theme::DARK
@@ -856,6 +858,9 @@ impl AppCore {
                 }
                 match res {
                     KeyResolution::Ignore => {}
+                    KeyResolution::OneShot(Action::Quit) if key == BlazeKey::Escape => {
+                        self.escape_pressed()
+                    }
                     KeyResolution::OneShot(act) => self.dispatch_action(act),
                     KeyResolution::NavStart(act) => self.nav_press(key, act),
                     KeyResolution::HeldStart(act) => {
@@ -1043,6 +1048,7 @@ impl AppCore {
                 self.effects.push(E::CloseDialog);
                 self.answer_delete_confirm(confirmed);
             }
+            R::QuitAnswered { quit, remember } => self.answer_quit_prompt(quit, remember),
             R::PageChosen { deck, page } => {
                 self.effects.push(E::CloseDialog);
                 if deck == self.content_gen && (1..=self.pdf_page_count()).contains(&page) {

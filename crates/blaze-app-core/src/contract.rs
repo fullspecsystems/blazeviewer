@@ -126,6 +126,8 @@ pub enum DialogKind {
     /// and answers [`DialogResult::ExportSizeChosen`].
     ExportSize,
     GoToPage,
+    /// Esc in full screen asks before it quits (task #244).
+    QuitPrompt,
 }
 
 /// The runtime, app-driven state of the native menu — everything `main.rs` mirrors
@@ -352,6 +354,12 @@ pub enum DialogResult {
     ScanningCancelled,
     /// A Confirm dialog answered (`true` = the destructive action was confirmed).
     ConfirmAnswered(bool),
+    /// The [`CoreEffect::ShowQuitPrompt`] question answered: quit, or leave full screen.
+    /// `remember` makes that what Esc does from now on.
+    QuitAnswered {
+        quit: bool,
+        remember: bool,
+    },
     /// The Custom… size dialog's OK (task #89): the size to export at.
     ExportSizeChosen(crate::export_panel::SizeChoice),
     PageChosen {
@@ -511,6 +519,12 @@ pub enum CoreEffect {
     /// re-read. The core has already armed `pending_confirm_delete`; the shell's Yes answer
     /// routes back through `ConfirmAnswered(true)` to the core `do_delete(.., true)` as before.
     ShowDeleteConfirm { name: String },
+    /// Esc in full screen: ask "Quit Blaze Viewer?" with `message` under it, a "Remember my
+    /// choice" checkbox, and the buttons Leave Full Screen and Quit, the default. Esc on the
+    /// question closes it and changes nothing.
+    ShowQuitPrompt { message: String },
+    /// Leave the Mac's own full screen, which the host controls.
+    LeaveNativeFullscreen,
     /// A video failed because Windows lacks the codec, and a Microsoft Store extension
     /// adds it. The shell explains `message` and offers a button that opens `store_url`
     /// (an `ms-windows-store:` link). Only the Windows Media Foundation route emits it.

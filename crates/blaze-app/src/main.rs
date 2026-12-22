@@ -954,6 +954,11 @@ enum DialogOutcome {
     LoadingCancelled,
     /// A Confirm dialog answered (`true` = the destructive action was confirmed).
     ConfirmAnswered(bool),
+    /// Esc in full screen: quit (or leave full screen), and whether to remember it.
+    QuitAnswered {
+        quit: bool,
+        remember: bool,
+    },
     /// A Message (or any other) dialog's OK / close.
     Closed,
 }
@@ -1044,6 +1049,7 @@ impl App {
             },
             mods: contract::Modifiers::NONE,
             esc_guard_until: None,
+            native_fullscreen: false,
             persist_prefs: true, // a live shell persists the remembered last_folder
             os_dark: true,       // dark until `resumed` reads the real window theme (#46)
             hud_dark: true,      // matches the Hud's default Theme::DARK
@@ -3514,6 +3520,8 @@ impl App {
                     event: KeyEvent {
                         physical_key: PhysicalKey::Code(KeyCode::Escape),
                         state: ElementState::Pressed,
+                        // Held, it's the press that opened this dialog.
+                        repeat: false,
                         ..
                     },
                     ..
@@ -3614,6 +3622,10 @@ impl App {
                 Some(dialog::DialogKind::Settings) => DialogOutcome::SettingsCancelled,
                 Some(dialog::DialogKind::Loading) => DialogOutcome::LoadingCancelled,
                 Some(dialog::DialogKind::Confirm) => DialogOutcome::ConfirmAnswered(confirmed),
+                Some(dialog::DialogKind::QuitPrompt) => DialogOutcome::QuitAnswered {
+                    quit: confirmed,
+                    remember: self.dialog.as_ref().is_some_and(|d| d.remember),
+                },
                 _ => DialogOutcome::Closed,
             };
             self.route_dialog_outcome(outcome);
@@ -3641,6 +3653,9 @@ impl App {
             DialogOutcome::SettingsCancelled => contract::DialogResult::SettingsCancelled,
             DialogOutcome::LoadingCancelled => contract::DialogResult::LoadingCancelled,
             DialogOutcome::ConfirmAnswered(c) => contract::DialogResult::ConfirmAnswered(c),
+            DialogOutcome::QuitAnswered { quit, remember } => {
+                contract::DialogResult::QuitAnswered { quit, remember }
+            }
             DialogOutcome::PageChosen(deck, page) => {
                 contract::DialogResult::PageChosen { deck, page }
             }
@@ -3942,6 +3957,17 @@ impl App {
                     contract::CoreEffect::ShowDeleteConfirm { name } => {
                         self.open_confirm_delete(&name);
                     }
+                    contract::CoreEffect::ShowQuitPrompt { message } => {
+                        self.pending_dialog = Some(DialogRequest::Simple {
+                            kind: dialog::DialogKind::QuitPrompt,
+                            message,
+                            password_error: String::new(),
+                            archive_optout: false,
+                            store_url: None,
+                        });
+                    }
+                    // Only the Mac has a second kind of full screen.
+                    contract::CoreEffect::LeaveNativeFullscreen => {}
                     contract::CoreEffect::OfferCodecExtension { message, store_url } => {
                         self.open_codec_offer(&message, &store_url);
                     }
@@ -4842,7 +4868,8 @@ impl ApplicationHandler for App {
                         let quit = esc_quits(self.core.esc_guard_until, Instant::now());
                         self.core.esc_guard_until = None;
                         if quit {
-                            self.begin_exit();
+                            self.core.escape_pressed();
+                            self.drain_effects(event_loop);
                         }
                     } else if self.dialog.is_some() {
                         // A dialog is open but the main window kept keyboard focus — Windows
@@ -4858,15 +4885,22 @@ impl ApplicationHandler for App {
                         // which reaches them only when the dialog window actually has focus.)
                         // This only covers the main window keeping focus. When the dialog had it,
                         // the same keypress returns as a replay: see `is_focus_replay_press`.
-                        let is_message = self.dialog.as_ref().map(|d| d.kind())
-                            == Some(dialog::DialogKind::Message);
-                        if is_message
-                            && matches!(
-                                code,
-                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space
-                            )
+                        let kind = self.dialog.as_ref().map(|d| d.kind());
+                        let enter = matches!(code, KeyCode::Enter | KeyCode::NumpadEnter);
+                        if kind == Some(dialog::DialogKind::Message)
+                            && (enter || code == KeyCode::Space)
                         {
                             self.dialog = None;
+                        }
+                        // Enter is Quit there too, the default button.
+                        if kind == Some(dialog::DialogKind::QuitPrompt) && enter && !repeat {
+                            let remember = self.dialog.as_ref().is_some_and(|d| d.remember);
+                            let quit = true;
+                            self.route_dialog_outcome(DialogOutcome::QuitAnswered {
+                                quit,
+                                remember,
+                            });
+                            self.drain_effects(event_loop);
                         }
                         // Anything else: swallow. A modal dialog never drives the viewer.
                     } else if blaze_key_winit::media_toggle(code, repeat) {
@@ -5701,6 +5735,7 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         // here rather than silently opening the wrong window.
         contract::DialogKind::Scanning => None,
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
+        contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
     }
 }
 
@@ -5720,6 +5755,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::GoToPage => contract::DialogKind::GoToPage,
         dialog::DialogKind::Loading => contract::DialogKind::Loading,
         dialog::DialogKind::ExportSize => contract::DialogKind::ExportSize,
+        dialog::DialogKind::QuitPrompt => contract::DialogKind::QuitPrompt,
     }
 }
 

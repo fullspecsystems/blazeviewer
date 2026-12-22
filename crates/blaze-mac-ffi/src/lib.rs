@@ -1725,6 +1725,19 @@ impl AppCoreHandle {
         ));
     }
 
+    /// "Quit Blaze Viewer?" answered: quit, or leave full screen.
+    fn dialog_quit_answered(&mut self, quit: bool, remember: bool) {
+        self.core.now = Instant::now();
+        self.core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::QuitAnswered { quit, remember },
+        ));
+    }
+
+    /// Whether the window is in its own (Spaces) full screen, where Esc may ask before it quits.
+    fn set_native_fullscreen(&mut self, on: bool) {
+        self.core.native_fullscreen = on;
+    }
+
     /// The password prompt submitted an entry: the core shows "Checking…" and re-opens the
     /// pending archive with it (`BeginArchiveOpen` — intercepted onto this crate's worker).
     fn password_submitted(&mut self, password: String) {
@@ -2562,8 +2575,8 @@ impl AppCoreHandle {
     /// `refresh_hz` rides along as the max-speed slider's ceiling (out-only).
     fn settings_form(&self) -> ffi::SettingsFormFfi {
         use blaze_app_core::settings::{
-            AppearanceMode, CursorAutoHide, DescribeBackend, InfoLineAlign, ScaleModePref,
-            ScrollAction, StartupMode,
+            AppearanceMode, CursorAutoHide, DescribeBackend, EscFullscreen, InfoLineAlign,
+            ScaleModePref, ScrollAction, StartupMode,
         };
         let s = &self.core.settings;
         let hz = self.core.refresh_hz().max(1);
@@ -2624,6 +2637,11 @@ impl AppCoreHandle {
                 StartupMode::Fullscreen => 0,
                 StartupMode::Windowed => 1,
                 StartupMode::Remember => 2,
+            },
+            esc_fullscreen: match s.esc_fullscreen {
+                EscFullscreen::Quit => 0,
+                EscFullscreen::Ask => 1,
+                EscFullscreen::Leave => 2,
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
@@ -3375,6 +3393,12 @@ impl AppCoreHandle {
                     self.core.dialog_open = true;
                     return Some(map_effect(C::ShowDialog(contract::DialogKind::Confirm)));
                 }
+                C::ShowQuitPrompt { message } => {
+                    self.dialog_message = message;
+                    self.shown_dialog = Some(contract::DialogKind::QuitPrompt);
+                    self.core.dialog_open = true;
+                    return Some(map_effect(C::ShowDialog(contract::DialogKind::QuitPrompt)));
+                }
                 // Track what's shown (the winit shell's `self.dialog.kind()` mirror) and
                 // keep the core's `dialog_open` in sync — it pauses the slideshow while a
                 // dialog is up. About is the standalone NSApp panel, not tracked.
@@ -3842,8 +3866,8 @@ fn fold_settings_form(
     refresh_hz: u32,
 ) -> blaze_app_core::settings::Settings {
     use blaze_app_core::settings::{
-        AppearanceMode, CursorAutoHide, DescribeBackend, InfoLineAlign, ScaleModePref,
-        ScrollAction, StartupMode,
+        AppearanceMode, CursorAutoHide, DescribeBackend, EscFullscreen, InfoLineAlign,
+        ScaleModePref, ScrollAction, StartupMode,
     };
     let mut s = base.clone();
     s.start_speed = form.start_speed;
@@ -3900,6 +3924,11 @@ fn fold_settings_form(
         0 => StartupMode::Fullscreen,
         1 => StartupMode::Windowed,
         _ => StartupMode::Remember,
+    };
+    s.esc_fullscreen = match form.esc_fullscreen {
+        0 => EscFullscreen::Quit,
+        2 => EscFullscreen::Leave,
+        _ => EscFullscreen::Ask,
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
@@ -4150,6 +4179,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
         C::SetWindowMode(mode) => {
             E::SetWindowMode(matches!(mode, contract::WindowMode::Fullscreen))
         }
+        C::LeaveNativeFullscreen => E::LeaveNativeFullscreen,
         // Esc-teardown step 1: hide before quitting so nothing flashes.
         C::HideWindow => E::HideWindow,
         // A chrome dialog, by kind name. "about" maps to the standard NSApplication
@@ -4168,6 +4198,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::Loading => "loading",
                     D::Scanning => "scanning",
                     D::ExportSize => "export_size",
+                    D::QuitPrompt => "quit",
                 }
                 .to_string(),
             )
@@ -5165,6 +5196,8 @@ mod ffi {
         SetVideoAudioMuted(bool),
         // true = enter the borderless fullscreen speed mode; false = restore windowed.
         SetWindowMode(bool),
+        // Leave the window's own (Spaces) full screen.
+        LeaveNativeFullscreen,
         // Hide the window (the Esc-teardown step before Quit).
         HideWindow,
         // The menu check/enabled state changed — pull the new one via menu_state().
@@ -5292,6 +5325,8 @@ mod ffi {
         model_cut_color_b: u8,
         model_spin_rpm: f32,
         startup_mode: u8,
+        // 0 quit / 1 ask first / 2 leave full screen (task #244).
+        esc_fullscreen: u8,
         slideshow_interval_secs: f64,
         deinterlace: bool,
         movie_night_mode: bool,
@@ -5756,6 +5791,8 @@ mod ffi {
         fn dialog_dismissed(&mut self);
         fn dialog_closed(&mut self);
         fn dialog_confirm_answered(&mut self, confirmed: bool);
+        fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
+        fn set_native_fullscreen(&mut self, on: bool);
         fn password_submitted(&mut self, password: String);
         fn password_cancelled(&mut self);
         fn ask_submitted(&mut self, question: String);
