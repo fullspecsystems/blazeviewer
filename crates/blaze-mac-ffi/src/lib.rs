@@ -1079,26 +1079,19 @@ impl AppCoreHandle {
     /// `resumed()` the same way). Consumed exactly once: a second call returns `false` and
     /// opens nothing (the idempotence guard the double-delivery arbitration leans on).
     ///
-    /// A directory launch honors `--recursive` / `--no-recursive`, else the saved
-    /// preference — the winit shell's exact startup logic (its `main()` mutates
-    /// `Source::Scan.recursive` the same way). Non-launch opens (drop, panel, Finder)
-    /// keep `open::plan`'s own policy, matching Windows.
+    /// A launch honors `--recursive` / `--no-recursive`. Without one, a folder follows the saved
+    /// preference and a file opens just its own folder.
     fn open_launch_paths(&mut self) -> bool {
         if self.pending_launch_paths.is_empty() {
             return false;
         }
         let paths = std::mem::take(&mut self.pending_launch_paths);
-        let recursive = self
-            .core
-            .launch
-            .recursive
-            .unwrap_or(self.core.settings.recursive);
-        self.open_paths_inner(paths, Some(recursive));
+        self.open_paths_inner(paths, self.core.launch.recursive);
         true
     }
 
     /// Open launch/drop/panel paths — the winit shell's `classify_inputs` mirrored (ADR-019):
-    /// a lone directory scans recursively, a lone `.zip`/`.7z` opens to its contents, files
+    /// a lone directory follows the subfolder setting, a lone `.zip`/`.7z` opens to its contents, files
     /// scan/list per the launch policy (a single file → its folder flat, cursor on it). Routed
     /// through the core's `open_plan`, whose `Begin*` effects this crate executes on its
     /// worker threads. Empty / all-empty input is ignored (never blanks the current photo).
@@ -1113,39 +1106,13 @@ impl AppCoreHandle {
         self.core.save_panel_resolved(request_id, path);
     }
 
-    /// The shared open-plan body: `recursive_override = Some(r)` forces a directory scan's
-    /// recursion (the CLI launch, where a flag or the saved preference decides — see
-    /// [`open_launch_paths`](Self::open_launch_paths)); `None` keeps `open::plan`'s own
-    /// policy (every non-launch entry point).
-    fn open_paths_inner(&mut self, paths: Vec<String>, recursive_override: Option<bool>) {
+    /// The shared open body. `typed` is the launch's `--recursive` / `--no-recursive`, and `None`
+    /// for anything opened later.
+    fn open_paths_inner(&mut self, paths: Vec<String>, typed: Option<bool>) {
         self.core.now = Instant::now();
-        let paths: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .collect();
-        if paths.is_empty() {
-            return;
+        if let Some(plan) = plan_paths(paths, self.core.settings.recursive, typed) {
+            self.core.open_plan(plan.source, plan.cursor);
         }
-        let input = if paths.len() == 1 && paths[0].is_dir() {
-            LaunchInput::Directory(paths.into_iter().next().expect("len == 1"))
-        } else if paths.len() == 1 && is_archive(&paths[0]) {
-            LaunchInput::Archive(paths.into_iter().next().expect("len == 1"))
-        } else {
-            // One or more files (a directory inside a multi-selection is uncommon and is
-            // ignored). If somehow every path is a directory, open the first.
-            let files: Vec<PathBuf> = paths.iter().filter(|p| !p.is_dir()).cloned().collect();
-            if files.is_empty() {
-                LaunchInput::Directory(paths.into_iter().next().expect("non-empty"))
-            } else {
-                LaunchInput::Files(files)
-            }
-        };
-        let mut plan = open::plan(input);
-        if let (Some(r), Source::Scan { recursive, .. }) = (recursive_override, &mut plan.source) {
-            *recursive = r;
-        }
-        self.core.open_plan(plan.source, plan.cursor);
     }
 
     /// Restart the idle interval after AppKit returns control to the viewer.
@@ -6024,6 +5991,43 @@ mod ffi {
     }
 }
 
+/// What to open for paths handed over by the launch, Finder, a drop or the picker, or `None` for
+/// no path. The winit shell's `classify_inputs` and launch policy mirrored: `folder_recursive`
+/// applies to a folder, and one file opens just its own folder (task #230) unless `typed`, the
+/// `--recursive` / `--no-recursive` of this launch, says otherwise.
+fn plan_paths(
+    paths: Vec<String>,
+    folder_recursive: bool,
+    typed: Option<bool>,
+) -> Option<open::OpenPlan> {
+    let paths: Vec<PathBuf> = paths
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        // Absolute first: a bare `a.jpg` from a terminal has no parent to browse (task #238).
+        .map(|p| std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(p)))
+        .collect();
+    let first = paths.first()?.clone();
+    let input = if paths.len() == 1 && first.is_dir() {
+        LaunchInput::Directory(first)
+    } else if paths.len() == 1 && is_archive(&first) {
+        LaunchInput::Archive(first)
+    } else {
+        // One or more files (a directory inside a multi-selection is uncommon and is
+        // ignored). If somehow every path is a directory, open the first.
+        let files: Vec<PathBuf> = paths.into_iter().filter(|p| !p.is_dir()).collect();
+        if files.is_empty() {
+            LaunchInput::Directory(first)
+        } else {
+            LaunchInput::Files(files)
+        }
+    };
+    let mut plan = open::plan_with(input, typed.unwrap_or(folder_recursive));
+    if let (Some(flag), Source::Scan { recursive, .. }) = (typed, &mut plan.source) {
+        *recursive = flag;
+    }
+    Some(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6280,6 +6284,49 @@ mod tests {
             snapshot.pdf_bytes(),
             include_bytes!("../../blaze-decode/tests/fixtures/pages.pdf")
         );
+    }
+
+    /// Task #230: the subfolder setting reaches a folder at launch, never one file's folder.
+    /// A typed `--recursive` / `--no-recursive` reaches both.
+    #[test]
+    fn a_launch_with_one_file_opens_just_its_folder() {
+        let dir = std::env::temp_dir().join(format!("blaze-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.jpg").to_string_lossy().into_owned();
+        let folder = dir.to_string_lossy().into_owned();
+        let scan = |path: &str, setting, typed| match plan_paths(vec![path.into()], setting, typed)
+        {
+            Some(open::OpenPlan {
+                source: Source::Scan { recursive, .. },
+                ..
+            }) => recursive,
+            other => panic!("expected a scan, got {other:?}"),
+        };
+        for setting in [true, false] {
+            assert!(!scan(&file, setting, None), "one file, setting {setting}");
+            assert_eq!(scan(&folder, setting, None), setting, "a folder");
+            for typed in [true, false] {
+                assert_eq!(scan(&file, setting, Some(typed)), typed, "typed, one file");
+                assert_eq!(scan(&folder, setting, Some(typed)), typed, "typed, folder");
+            }
+        }
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    /// Task #238: `blaze a.jpg` from a terminal browses the working folder.
+    #[test]
+    fn a_bare_file_name_opens_its_folder() {
+        let cwd = std::env::current_dir().unwrap();
+        let plan = plan_paths(vec!["a.jpg".into()], true, None).unwrap();
+        assert_eq!(
+            plan.source,
+            Source::Scan {
+                roots: vec![cwd.clone()],
+                recursive: false
+            }
+        );
+        assert_eq!(plan.cursor, open::Cursor::At(cwd.join("a.jpg")));
+        assert!(plan_paths(vec![String::new()], true, None).is_none());
     }
 
     /// The breadcrumb FFI (task #129) queues the SAME recursive folder-scan the Folders tree
