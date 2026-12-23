@@ -132,7 +132,8 @@ research of 2026-12-22. Details are in task #88.
 ### Moving around
 
 First release: **All Photos, Favorites, Albums** (folders and albums, as arranged in Photos).
-Then: Years ▸ Months, media types, shared albums.
+Media Types comes last, closed, so that Next Album goes through
+someone's own albums first. Then: Years ▸ Months, shared albums.
 
 - Each album opens as its own deck. A photo can be in several. Next and Previous Folder go to the
   neighbouring album, Open Parent goes up, and from the top back to the library's card.
@@ -504,3 +505,7 @@ from these tests, not from the code.
     the photo. A library on Windows or Linux would get it for free.
   - Owed before a release: the changelog and the website handoff for the library itself, and the Fixed entry that
     says libraries aren't supported.
+  - **Media types are built** (`MediaKind`): the library's own albums, in Photos' order and with its names, and only the
+    ones that hold something. Newest first, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
+    Owed on a real one: how long looking for the empty ones takes (up to 15 small requests when the tree is read),
+    and whether each holds what Photos shows.

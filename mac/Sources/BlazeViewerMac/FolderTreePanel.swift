@@ -160,6 +160,13 @@ struct FolderTreePanelView: View {
         }
     }
 
+    /// A photo library's media types, in the core's order (`MediaKind::ALL`).
+    static let mediaIcons = [
+        "video", "person.crop.square", "livephoto", "f.cursive", "view.3d", "plusminus.circle", "pano",
+        "timelapse", "slowmo", "film", "square.stack.3d.down.right", "camera.viewfinder", "record.circle",
+        "square.stack.3d.forward.dottedline", "r.square.on.square",
+    ]
+
     private func icon(_ row: FolderTreeRow) -> String {
         if row.isUp { return "arrow.up.left" }
         switch row.album {
@@ -167,6 +174,7 @@ struct FolderTreePanelView: View {
         case 2: return "heart"
         case 3: return "rectangle.stack"
         case 4: return "folder"
+        case 10...: return Self.mediaIcons[min(row.album - 10, Self.mediaIcons.count - 1)]
         default: break
         }
         if row.isArchive { return "doc.zipper" }  // task #108: archives as zipper leaves

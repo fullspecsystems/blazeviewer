@@ -48,11 +48,76 @@ pub enum CollectionId {
     Album(Arc<str>),
     /// Holds albums and other folders, no photos of its own.
     Folder(Arc<str>),
+    /// Holds the library's own albums by [`MediaKind`].
+    MediaTypes,
+    Media(MediaKind),
+}
+
+/// The albums a library fills by itself, by what kind of photo or video it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    Videos,
+    Selfies,
+    LivePhotos,
+    Portrait,
+    Spatial,
+    LongExposure,
+    Panoramas,
+    TimeLapse,
+    SloMo,
+    Cinematic,
+    Bursts,
+    Screenshots,
+    ScreenRecordings,
+    Animated,
+    Raw,
+}
+
+impl MediaKind {
+    /// In the order Apple's Photos has them.
+    pub const ALL: [Self; 15] = [
+        Self::Videos,
+        Self::Selfies,
+        Self::LivePhotos,
+        Self::Portrait,
+        Self::Spatial,
+        Self::LongExposure,
+        Self::Panoramas,
+        Self::TimeLapse,
+        Self::SloMo,
+        Self::Cinematic,
+        Self::Bursts,
+        Self::Screenshots,
+        Self::ScreenRecordings,
+        Self::Animated,
+        Self::Raw,
+    ];
+
+    /// What Apple's Photos calls it. US English.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Videos => "Videos",
+            Self::Selfies => "Selfies",
+            Self::LivePhotos => "Live Photos",
+            Self::Portrait => "Portrait",
+            Self::Spatial => "Spatial",
+            Self::LongExposure => "Long Exposure",
+            Self::Panoramas => "Panoramas",
+            Self::TimeLapse => "Time-lapse",
+            Self::SloMo => "Slo-mo",
+            Self::Cinematic => "Cinematic",
+            Self::Bursts => "Bursts",
+            Self::Screenshots => "Screenshots",
+            Self::ScreenRecordings => "Screen Recordings",
+            Self::Animated => "Animated",
+            Self::Raw => "RAW",
+        }
+    }
 }
 
 impl CollectionId {
     pub fn holds_photos(&self) -> bool {
-        !matches!(self, CollectionId::Folder(_))
+        !matches!(self, CollectionId::Folder(_) | CollectionId::MediaTypes)
     }
 }
 

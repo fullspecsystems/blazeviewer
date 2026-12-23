@@ -153,12 +153,14 @@ impl LibraryTree {
     }
 }
 
-/// What a place is called. The library's own two have no name of theirs, and an album's can be
+/// What a place is called. The library's own have no name of theirs, and an album's can be
 /// empty.
 pub fn title(c: &Collection) -> String {
     match &c.id {
         CollectionId::All => "All Photos".into(),
         CollectionId::Favorites => "Favorites".into(),
+        CollectionId::MediaTypes => "Media Types".into(),
+        CollectionId::Media(kind) => kind.title().into(),
         CollectionId::Album(_) if c.title.trim().is_empty() => "Untitled Album".into(),
         CollectionId::Folder(_) if c.title.trim().is_empty() => "Untitled Folder".into(),
         _ => c.title.clone(),
@@ -237,6 +239,28 @@ mod tests {
         assert_eq!(t.step(&CollectionId::All, -1), None);
         // From an album that has gone, there's no next one.
         assert_eq!(t.step(&a("gone"), 1), None);
+    }
+
+    /// One closed line at the end. Next Album goes on into it, as into any folder.
+    #[test]
+    fn media_types_are_a_folder_of_the_librarys_own_albums() {
+        use blaze_source::library::MediaKind;
+        let videos = CollectionId::Media(MediaKind::Videos);
+        let raw = CollectionId::Media(MediaKind::Raw);
+        let mut t = LibraryTree::read(|parent| match parent {
+            None => vec![plain(CollectionId::All), plain(CollectionId::MediaTypes)],
+            Some(CollectionId::MediaTypes) => vec![plain(videos.clone()), plain(raw.clone())],
+            _ => panic!("asked what's in {parent:?}"),
+        });
+        let titles = |t: &LibraryTree| {
+            let rows = t.rows(None);
+            rows.into_iter().map(|r| r.title).collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&t), ["All Photos", "Media Types"]);
+        assert_eq!(t.step(&CollectionId::All, 1), Some(&videos));
+        assert_eq!(t.parent(&raw), Some(&CollectionId::MediaTypes));
+        t.reveal(&videos);
+        assert_eq!(titles(&t), ["All Photos", "Media Types", "Videos", "RAW"]);
     }
 
     #[test]

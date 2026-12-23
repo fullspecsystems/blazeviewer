@@ -8,7 +8,7 @@ use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::FitBox;
 use blaze_source::library::{
-    Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder,
+    Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder, MediaKind,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,6 +114,11 @@ impl PhotoLibrary for PretendLibrary {
         let dir = match parent {
             None => self.0.clone(),
             Some(CollectionId::Folder(dir)) => PathBuf::from(&**dir),
+            Some(CollectionId::MediaTypes) => {
+                return [MediaKind::Videos, MediaKind::LivePhotos]
+                    .map(|kind| own(CollectionId::Media(kind)))
+                    .into()
+            }
             Some(_) => return Vec::new(),
         };
         let mut all = match parent {
@@ -133,6 +138,9 @@ impl PhotoLibrary for PretendLibrary {
                 title,
             }
         }));
+        if parent.is_none() {
+            all.push(own(CollectionId::MediaTypes));
+        }
         all
     }
 
@@ -175,6 +183,13 @@ impl PhotoLibrary for PretendLibrary {
                 })
             })
             .collect();
+        items.retain(|item| match which {
+            CollectionId::Media(MediaKind::Videos) => {
+                matches!(item.kind, LibraryKind::Video { .. })
+            }
+            CollectionId::Media(_) => item.kind == LibraryKind::LivePhoto,
+            _ => true,
+        });
         if !matches!(which, CollectionId::Album(_)) {
             blaze_source::library::sort_by_date(&mut items, order);
         }

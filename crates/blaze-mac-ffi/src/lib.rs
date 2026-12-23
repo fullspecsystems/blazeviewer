@@ -656,15 +656,19 @@ impl AppCoreHandle {
     }
 
     /// What kind of place an album row is: 0 none, 1 all photos, 2 favorites, 3 an album, 4 a folder
-    /// of albums.
+    /// of albums, and from 10 on the media types, in the order of `MediaKind::ALL`.
     fn tree_row_album(&self, i: usize) -> u8 {
-        use blaze_source::library::CollectionId as C;
+        use blaze_source::library::{CollectionId as C, MediaKind};
         match self.tree_snapshot.get(i).and_then(|r| r.album.as_ref()) {
             None => 0,
             Some(C::All) => 1,
             Some(C::Favorites) => 2,
             Some(C::Album(_)) => 3,
-            Some(C::Folder(_)) => 4,
+            Some(C::Folder(_) | C::MediaTypes) => 4,
+            Some(C::Media(kind)) => {
+                let at = MediaKind::ALL.iter().position(|k| k == kind);
+                10 + at.unwrap_or_default() as u8
+            }
         }
     }
 

@@ -20,11 +20,12 @@ use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
     sort_by_date, Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder,
+    MediaKind,
 };
 use block2::RcBlock;
-use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2::{available, msg_send};
 use objc2_app_kit::NSImage;
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
@@ -36,10 +37,10 @@ use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
     PHAssetMediaSubtype, PHAssetMediaType, PHAssetResource, PHAssetResourceType,
-    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchResult, PHImageContentMode,
-    PHImageManager, PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
-    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
-    PHPhotoLibrary,
+    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchOptions, PHFetchResult,
+    PHImageContentMode, PHImageManager, PHImageRequestID, PHImageRequestOptions,
+    PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
+    PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -211,6 +212,10 @@ impl PhotoLibrary for PhotosLibrary {
                 // SAFETY: a class method that takes nil options.
                 let top = unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) };
                 all.extend(listed(&top).iter().filter_map(|c| describe(c)));
+                // Last, so that Next Album goes through someone's own albums first.
+                if MediaKind::ALL.into_iter().any(has_any) {
+                    all.push(plain(CollectionId::MediaTypes));
+                }
                 all
             }
             Some(CollectionId::Folder(id)) => {
@@ -223,6 +228,15 @@ impl PhotoLibrary for PhotosLibrary {
                 };
                 listed(&inside).iter().filter_map(|c| describe(c)).collect()
             }
+            Some(CollectionId::MediaTypes) => MediaKind::ALL
+                .into_iter()
+                .filter(|&kind| has_any(kind))
+                .map(|kind| Collection {
+                    id: CollectionId::Media(kind),
+                    title: String::new(),
+                    count: None,
+                })
+                .collect(),
             Some(_) => Vec::new(),
         })
     }
@@ -237,11 +251,13 @@ impl PhotoLibrary for PhotosLibrary {
                 self.watch.reading(which, || unsafe {
                     match which {
                         CollectionId::All => Some(PHAsset::fetchAssetsWithOptions(None)),
+                        CollectionId::Media(kind) => smart_album(subtype(*kind))
+                            .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
                         CollectionId::Favorites => favorites()
                             .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
                         CollectionId::Album(id) => album(id)
                             .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
-                        CollectionId::Folder(_) => None,
+                        CollectionId::Folder(_) | CollectionId::MediaTypes => None,
                     }
                 });
             let mut assets = HashMap::new();
@@ -386,15 +402,56 @@ fn folder(id: &str) -> Option<Retained<PHCollectionList>> {
 }
 
 fn favorites() -> Option<Retained<PHAssetCollection>> {
-    // SAFETY: a class method with constants.
+    smart_album(PHAssetCollectionSubtype::SmartAlbumFavorites)
+}
+
+fn smart_album(which: PHAssetCollectionSubtype) -> Option<Retained<PHAssetCollection>> {
+    // Every other one is older than the oldest macOS that Blaze runs on.
+    if which == PHAssetCollectionSubtype::SmartAlbumSpatial && !available!(macos = 15.0) {
+        return None;
+    }
+    // SAFETY: a class method with constants that this macOS knows.
     let r = unsafe {
         PHAssetCollection::fetchAssetCollectionsWithType_subtype_options(
             PHAssetCollectionType::SmartAlbum,
-            PHAssetCollectionSubtype::SmartAlbumFavorites,
+            which,
             None,
         )
     };
     listed(&r).into_iter().next()
+}
+
+/// Whether the library has any of these. Photos hides the ones that are empty too.
+fn has_any(kind: MediaKind) -> bool {
+    smart_album(subtype(kind)).is_some_and(|c| {
+        // SAFETY: a limit is the one option PhotoKit takes from anyone, and `c` is from PhotoKit.
+        unsafe {
+            let one = PHFetchOptions::new();
+            one.setFetchLimit(1);
+            PHAsset::fetchAssetsInAssetCollection_options(&c, Some(&one)).count() > 0
+        }
+    })
+}
+
+fn subtype(kind: MediaKind) -> PHAssetCollectionSubtype {
+    use PHAssetCollectionSubtype as S;
+    match kind {
+        MediaKind::Videos => S::SmartAlbumVideos,
+        MediaKind::Selfies => S::SmartAlbumSelfPortraits,
+        MediaKind::LivePhotos => S::SmartAlbumLivePhotos,
+        MediaKind::Portrait => S::SmartAlbumDepthEffect,
+        MediaKind::Spatial => S::SmartAlbumSpatial,
+        MediaKind::LongExposure => S::SmartAlbumLongExposures,
+        MediaKind::Panoramas => S::SmartAlbumPanoramas,
+        MediaKind::TimeLapse => S::SmartAlbumTimelapses,
+        MediaKind::SloMo => S::SmartAlbumSlomoVideos,
+        MediaKind::Cinematic => S::SmartAlbumCinematic,
+        MediaKind::Bursts => S::SmartAlbumBursts,
+        MediaKind::Screenshots => S::SmartAlbumScreenshots,
+        MediaKind::ScreenRecordings => S::SmartAlbumScreenRecordings,
+        MediaKind::Animated => S::SmartAlbumAnimated,
+        MediaKind::Raw => S::SmartAlbumRAW,
+    }
 }
 
 impl PhotoProvider for PhotosLibrary {
