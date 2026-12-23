@@ -3,6 +3,7 @@
 
 use crate::changes::Lists;
 use crate::kit::{listed, Shared};
+use crate::workers::lock;
 use blaze_source::library::CollectionId;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
@@ -12,6 +13,7 @@ use objc2_photos::{
     PHPhotoLibraryChangeObserver,
 };
 use std::collections::HashSet;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -46,7 +48,9 @@ define_class!(
         #[unsafe(method(photoLibraryDidChange:))]
         unsafe fn photo_library_did_change(&self, change: &PHChange) {
             if let Some(watch) = self.ivars().upgrade() {
-                autoreleasepool(|_| watch.note(change));
+                // Photos called this, and a panic may not go through its code.
+                let note = AssertUnwindSafe(|| autoreleasepool(|_| watch.note(change)));
+                let _ = catch_unwind(note);
             }
         }
     }
@@ -56,8 +60,8 @@ impl Watch {
     /// Have Photos tell us from now on. Only the first call does that. The later ones only change
     /// who's woken.
     pub fn start(me: &Arc<Self>, wake: Arc<dyn Fn() + Send + Sync>) {
-        *me.wake.lock().unwrap() = Some(wake);
-        let mut observer = me.observer.lock().unwrap();
+        *lock(&me.wake) = Some(wake);
+        let mut observer = lock(&me.observer);
         if observer.is_some() {
             return;
         }
@@ -74,7 +78,7 @@ impl Watch {
 
     /// What it takes to stop. To be run by someone who can wait.
     pub fn stop(&self) -> Option<impl FnOnce() + Send + 'static> {
-        let observer = self.observer.lock().unwrap().take()?;
+        let observer = lock(&self.observer).take()?;
         Some(move || {
             let observer = observer;
             // SAFETY: the observer that was registered, still alive.
@@ -98,29 +102,30 @@ impl Watch {
     }
 
     pub fn gone(&self, of: &CollectionId) -> Vec<Arc<str>> {
-        self.lists.lock().unwrap().gone(of)
+        lock(&self.lists).gone(of)
     }
 
-    /// Ask Photos for the list of `of` with `fetch`, and watch it from there.
+    /// Ask Photos for the list of `of` with `fetch`, and watch it from there. Comes with the number
+    /// for [`read`](Self::read).
     pub fn reading(
         &self,
         of: &CollectionId,
         fetch: impl FnOnce() -> Option<Retained<PHFetchResult<PHAsset>>>,
-    ) -> Option<Arc<Photos>> {
-        let _turn = self.turn.lock().unwrap();
+    ) -> Option<(u64, Arc<Photos>)> {
+        let _turn = lock(&self.turn);
         let found = Arc::new(Shared(fetch()?));
-        self.lists.lock().unwrap().reading(of, found.clone());
-        Some(found)
+        let number = lock(&self.lists).reading(of, found.clone());
+        Some((number, found))
     }
 
-    pub fn read(&self, of: &CollectionId, holds: impl Fn(&str) -> bool) {
-        self.lists.lock().unwrap().read(of, holds);
+    pub fn read(&self, number: u64, holds: impl Fn(&str) -> bool) {
+        lock(&self.lists).read(number, holds);
     }
 
     fn note(&self, change: &PHChange) {
         let t = Instant::now();
-        let turn = self.turn.lock().unwrap();
-        let watched = self.lists.lock().unwrap().watched();
+        let turn = lock(&self.turn);
+        let watched = lock(&self.lists).watched();
         let mut news = false;
         for (of, now) in watched {
             // SAFETY: a list of photos goes in, so photos come out.
@@ -133,7 +138,7 @@ impl Watch {
                 continue; // nothing about this one
             };
             let (after, left) = what_left(&now.0, &details);
-            let mut lists = self.lists.lock().unwrap();
+            let mut lists = lock(&self.lists);
             news |= lists.changed(&of, Arc::new(Shared(after)), left);
         }
         drop(turn);
@@ -142,7 +147,7 @@ impl Watch {
         self.slowest_us.fetch_max(took, Ordering::Relaxed);
         if news {
             self.changes.fetch_add(1, Ordering::Release);
-            let wake = self.wake.lock().unwrap().clone();
+            let wake = lock(&self.wake).clone();
             if let Some(wake) = wake {
                 wake();
             }
@@ -159,7 +164,9 @@ fn what_left(before: &PHFetchResult<PHAsset>, d: &PHFetchResultChangeDetails<PHA
         let after = d.fetchResultAfterChanges();
         if !d.hasIncrementalChanges() {
             // Too much at once to say what. Compare them ourselves.
-            let still: HashSet<_> = listed(&after).iter().map(|a| id(a)).collect();
+            let after_all = listed(&after);
+            let still = after_all.iter().filter(|a| !a.isHidden());
+            let still: HashSet<_> = still.map(|a| id(a)).collect();
             let all = listed(before);
             let mut left: Vec<_> = all.iter().map(|a| id(a)).collect();
             left.retain(|id| !still.contains(id));

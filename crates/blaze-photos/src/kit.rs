@@ -235,7 +235,7 @@ impl PhotoLibrary for PhotosLibrary {
                 });
             let mut assets = HashMap::new();
             let mut items = Vec::new();
-            for asset in found.iter().flat_map(|f| listed(&f.0)) {
+            for asset in found.iter().flat_map(|f| listed(&f.1 .0)) {
                 // SAFETY: plain property reads.
                 unsafe {
                     if asset.isHidden() {
@@ -267,7 +267,9 @@ impl PhotoLibrary for PhotosLibrary {
                     assets.insert(id, Arc::new(Shared(asset)));
                 }
             }
-            self.watch.read(which, |id| assets.contains_key(id));
+            if let Some((number, _)) = found {
+                self.watch.read(number, |id| assets.contains_key(id));
+            }
             // An album's own order is how someone arranged it.
             if !matches!(which, CollectionId::Album(_)) {
                 sort_by_date(&mut items, order);

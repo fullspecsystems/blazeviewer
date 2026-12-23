@@ -625,7 +625,16 @@ fn a_photo_that_goes_elsewhere_leaves_the_one_on_screen_alone() {
     assert_eq!(r.at().1.as_deref(), Some("a"));
     assert_eq!(r.core.content_gen, deck, "nothing started over");
     assert_eq!(r.seen.lock().unwrap().bound, up);
+    // Another window size needs every picture again.
+    r.core.fit = Some(FitBox {
+        max_width: 1280,
+        max_height: 800,
+    });
+    r.core.invalidate_geometry();
+    r.core.request_prefetch();
+    r.pass(500);
     let whose = r.fake.whose.lock().unwrap().concat();
+    assert!(whose.contains('c'), "asked for {whose}");
     assert!(!whose.contains(['b', 'f']), "asked for {whose}");
     // The next step passes it, and the count is right again.
     r.forward();
@@ -724,6 +733,7 @@ fn a_thumbnail_of_a_photo_thats_gone_goes_too() {
     r.fake.lose("d");
     r.pass(3000);
     assert!(r.core.thumbs.cache.get(3).is_none(), "its picture is gone");
+    assert!(r.core.thumbs.failed.contains(&3), "and it isn't loading");
     assert!(r.core.thumbs.cache.get(4).is_some(), "the others stay");
     let whose = r.fake.whose.lock().unwrap().concat();
     assert!(!whose.contains('d'), "and nobody asks for another");
@@ -795,4 +805,45 @@ fn a_change_elsewhere_doesnt_touch_the_deck() {
     r.forward();
     assert_eq!(r.core.content_gen, deck);
     assert_eq!(r.core.source.len(), 6);
+}
+
+/// Its tile was on its way, and is here when the photo goes.
+#[test]
+fn a_thumbnail_thats_already_here_goes_with_its_photo() {
+    let mut r = opened();
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    r.core.thumbs.viewport = Some(((0, 5), (0, 5)));
+    r.core.thumbs.plan_again(6, true, |_| false);
+    r.pass(8);
+    let tiles = r.fake.pictures.lock().unwrap();
+    assert!(tiles.iter().any(|p| p.1 == Want::Tile), "it was asked for");
+    drop(tiles);
+    r.fake.lose("d");
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.core.thumbs.cache.len() < 5 {
+        r.pass(8);
+        std::thread::sleep(Duration::from_micros(200));
+        assert!(Instant::now() < end, "the others came");
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    r.pass(100);
+    assert!(r.core.thumbs.cache.get(3).is_none());
+}
+
+#[test]
+fn comparing_goes_back_and_forth_while_another_photo_goes() {
+    let mut r = opened();
+    r.core.compare_pin = Some(1);
+    r.core.compare_pin_id = Some(r.core.item_id(1));
+    r.core.thumb_jump(4);
+    r.pass(50);
+    r.fake.lose("ac");
+    r.pass(50);
+    for photo in ["b", "e", "b", "e"] {
+        r.core.dispatch_action(Action::CompareToggle);
+        r.pass(50);
+        assert_eq!(r.at().1.as_deref(), Some(photo));
+    }
 }

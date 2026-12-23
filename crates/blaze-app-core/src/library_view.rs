@@ -33,8 +33,9 @@ pub trait PhotoLibrary: PhotoProvider {
     /// Goes up when [`gone`](Self::gone) has something new. Asked on every tick.
     fn changes(&self) -> u64;
     /// The photos that were in `which` when it was read, and aren't any more: deleted, hidden, or
-    /// taken out of the album. All of them since then, not only the latest. Asked on the main
-    /// thread, so it's only what the library has already said.
+    /// taken out of the album. All of them since then, not only the latest. `which` is the one on
+    /// screen now, so the library goes on watching that one. Asked on the main thread: it's only what
+    /// the library has already said.
     fn gone(&self, which: &CollectionId) -> Vec<Arc<str>>;
 }
 

@@ -8,12 +8,13 @@ use blaze_source::library::CollectionId;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// The collections we go on watching. The one on screen and the ones being read are always among
-/// the last few.
+/// The collections we go on watching: the last few that were read, and the one on screen.
 const KEPT: usize = 6;
 
 struct List<T> {
     of: CollectionId,
+    /// Which reading this is from.
+    number: u64,
     now: Arc<T>,
     /// Left since this list was read.
     gone: HashSet<Arc<str>>,
@@ -21,49 +22,67 @@ struct List<T> {
     before: HashSet<Arc<str>>,
 }
 
-pub(crate) struct Lists<T>(Vec<List<T>>);
+pub(crate) struct Lists<T> {
+    /// The latest reading first.
+    lists: Vec<List<T>>,
+    on_screen: Option<CollectionId>,
+    readings: u64,
+}
 
 impl<T> Default for Lists<T> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self {
+            lists: Vec::new(),
+            on_screen: None,
+            readings: 0,
+        }
     }
 }
 
 impl<T> Lists<T> {
     /// `of` is being read, and this is what PhotoKit found. To be called before anything else can
-    /// change, or a photo could leave unnoticed.
-    pub fn reading(&mut self, of: &CollectionId, now: Arc<T>) {
-        let old = self.0.iter().position(|l| l.of == *of);
+    /// change, or a photo could leave unnoticed. Returns the number of this reading.
+    pub fn reading(&mut self, of: &CollectionId, now: Arc<T>) -> u64 {
+        let old = self.lists.iter().position(|l| l.of == *of);
         let mut before = HashSet::new();
-        if let Some(old) = old.map(|i| self.0.remove(i)) {
+        if let Some(old) = old.map(|i| self.lists.remove(i)) {
             before = old.before;
             before.extend(old.gone);
         }
+        self.readings += 1;
         let list = List {
             of: of.clone(),
+            number: self.readings,
             now,
             gone: HashSet::new(),
             before,
         };
-        self.0.insert(0, list);
-        self.0.truncate(KEPT);
+        self.lists.insert(0, list);
+        let mut n = 0;
+        let on_screen = &self.on_screen;
+        self.lists.retain(|l| {
+            n += 1;
+            n <= KEPT || Some(&l.of) == on_screen.as_ref()
+        });
+        self.readings
     }
 
-    /// `of` has been read, and holds these. Some may have been gone for a while and come back.
-    pub fn read(&mut self, of: &CollectionId, holds: impl Fn(&str) -> bool) {
-        if let Some(l) = self.0.iter_mut().find(|l| l.of == *of) {
+    /// That reading is done, and holds these. Some may have been gone for a while and come back. A
+    /// reading that another one has overtaken knows nothing about that.
+    pub fn read(&mut self, number: u64, holds: impl Fn(&str) -> bool) {
+        if let Some(l) = self.lists.iter_mut().find(|l| l.number == number) {
             l.before.retain(|id| !holds(id));
         }
     }
 
     pub fn watched(&self) -> Vec<(CollectionId, Arc<T>)> {
-        let each = self.0.iter();
+        let each = self.lists.iter();
         each.map(|l| (l.of.clone(), l.now.clone())).collect()
     }
 
     /// `of` is now `now`, without `left`. Returns whether that's news.
     pub fn changed(&mut self, of: &CollectionId, now: Arc<T>, left: Vec<Arc<str>>) -> bool {
-        let Some(l) = self.0.iter_mut().find(|l| l.of == *of) else {
+        let Some(l) = self.lists.iter_mut().find(|l| l.of == *of) else {
             return false;
         };
         l.now = now;
@@ -72,8 +91,12 @@ impl<T> Lists<T> {
         l.gone.len() > known
     }
 
-    pub fn gone(&self, of: &CollectionId) -> Vec<Arc<str>> {
-        let list = self.0.iter().find(|l| l.of == *of);
+    /// What has left `of`, which is on screen now.
+    pub fn gone(&mut self, of: &CollectionId) -> Vec<Arc<str>> {
+        if self.on_screen.as_ref() != Some(of) {
+            self.on_screen = Some(of.clone());
+        }
+        let list = self.lists.iter().find(|l| l.of == *of);
         list.map_or_else(Vec::new, |l| l.gone.union(&l.before).cloned().collect())
     }
 }
@@ -86,7 +109,7 @@ mod tests {
         CollectionId::Album(n.to_string().into())
     }
 
-    fn gone(l: &Lists<u32>, of: &CollectionId) -> String {
+    fn gone(l: &mut Lists<u32>, of: &CollectionId) -> String {
         let mut ids: Vec<_> = l.gone(of).iter().map(|i| i.to_string()).collect();
         ids.sort();
         ids.concat()
@@ -96,27 +119,34 @@ mod tests {
     fn what_leaves_is_told_until_its_back() {
         let mut l = Lists::default();
         let all = CollectionId::All;
-        l.reading(&all, Arc::new(1));
-        l.read(&all, |_| true);
+        let n = l.reading(&all, Arc::new(1));
+        l.read(n, |_| true);
         assert!(l.changed(&all, Arc::new(2), vec!["b".into()]));
         assert!(!l.changed(&all, Arc::new(3), vec!["b".into()]), "old news");
         assert!(!l.changed(&all, Arc::new(4), vec![]));
         assert!(l.changed(&all, Arc::new(5), vec!["c".into()]));
-        assert_eq!(gone(&l, &all), "bc");
+        assert_eq!(gone(&mut l, &all), "bc");
         assert_eq!(
             *l.watched()[0].1,
             5,
             "the next change is against the latest"
         );
-        assert_eq!(gone(&l, &album(1)), "", "nobody read that one");
+        assert_eq!(gone(&mut l, &album(1)), "", "nobody read that one");
         assert!(!l.changed(&album(1), Arc::new(1), vec!["b".into()]));
         // It's read again. Until that's done, the old deck is on screen.
-        l.reading(&all, Arc::new(6));
-        assert_eq!(gone(&l, &all), "bc");
+        let n = l.reading(&all, Arc::new(6));
+        assert_eq!(gone(&mut l, &all), "bc");
         // While it was being read, "d" left as well. The reading still has it.
         assert!(l.changed(&all, Arc::new(7), vec!["d".into()]));
-        l.read(&all, |id| "abd".contains(id));
-        assert_eq!(gone(&l, &all), "cd", "b is back, and c isn't");
+        l.read(n, |id| "abd".contains(id));
+        assert_eq!(gone(&mut l, &all), "cd", "b is back, and c isn't");
+        // Two readings at once. The first one has an old list, and is done last.
+        let old = l.reading(&all, Arc::new(8));
+        l.changed(&all, Arc::new(9), vec!["x".into()]);
+        let new = l.reading(&all, Arc::new(10));
+        l.read(new, |id| "ab".contains(id));
+        l.read(old, |id| "abxcd".contains(id));
+        assert_eq!(gone(&mut l, &all), "cdx");
     }
 
     #[test]
@@ -128,5 +158,18 @@ mod tests {
         }
         let watched: Vec<_> = l.watched().into_iter().map(|w| w.0).collect();
         assert_eq!(watched, (14..20).rev().map(album).collect::<Vec<_>>());
+        // The one on screen stays, however many are opened and left again before they come.
+        l.changed(&album(17), Arc::new(0), vec!["b".into()]);
+        assert_eq!(gone(&mut l, &album(17)), "b");
+        for n in 30..50 {
+            l.reading(&album(n), Arc::new(n as u32));
+        }
+        assert_eq!(gone(&mut l, &album(17)), "b");
+        assert_eq!(l.watched().len(), KEPT + 1);
+        assert!(l.changed(&album(17), Arc::new(0), vec!["c".into()]));
+        // Until another one is.
+        gone(&mut l, &album(49));
+        l.reading(&album(50), Arc::new(50));
+        assert_eq!(l.watched().len(), KEPT);
     }
 }

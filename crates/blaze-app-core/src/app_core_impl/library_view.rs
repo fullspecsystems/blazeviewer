@@ -260,11 +260,15 @@ impl AppCore {
             near.find(|&i| !is_gone(Some(i)))
         });
         let mut lost = 0;
+        if let Some(lib) = &mut self.library {
+            lost = new.iter().map(|&i| lib.errands_for(i).len()).sum();
+            // Its pictures may be here already, unread. They'd come up in the Thumbnails panel.
+            lib.cancel_unless(|r| !view.gone.contains(&r.item));
+        }
+        self.pending_uploads
+            .retain(|o| !view.gone.contains(&o.key.item));
         for &item in &new {
             self.thumbs.forget(item);
-            if let Some(lib) = &mut self.library {
-                lost += lib.errands_for(item).len();
-            }
         }
         if self.compare_pin.is_some_and(|pin| new.contains(&pin)) {
             self.clear_compare_pin();
@@ -329,7 +333,10 @@ impl AppCore {
         let errands = errands.into_iter().flatten();
         let errands = errands.map(|(i, e)| (place(i), e)).collect();
         let start = to.map_or(0, place);
+        // The photo that comparing goes back to. The pinned one is found again by its id.
+        let back = self.compare_return.filter(stays).map(place);
         self.show_album(view, items, start, errands);
+        self.compare_return = back.filter(|_| self.compare_pin.is_some());
         if self.thumbs_visible() {
             let at = self.playlist.current();
             if let Some(cmd) = at.and_then(|at| self.thumbs.follow.panel_opened(at)) {
