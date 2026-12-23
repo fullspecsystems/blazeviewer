@@ -9,7 +9,7 @@
 //!   doesn't know, and that ends the app.
 //! - A size that isn't on the Mac fails, or comes back tiny. PhotoKit doesn't step down by itself.
 
-use crate::workers::Workers;
+use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
 use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
 use blaze_app_core::library_view::PhotoLibrary;
@@ -37,9 +37,37 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, Weak};
 
-/// Requests at a time that PhotoKit still answers quickly. Measured: 8 give about 6,000 small
-/// pictures a second, 16 hardly more.
-const THREADS: usize = 8;
+/// PhotoKit's synchronous requests, for pictures that are on this Mac. Measured: 8 threads get about
+/// 6,000 small pictures a second, 16 hardly more. One of these can't be cancelled, so if the
+/// system's photo service hangs, all 8 can be stuck. That stops the small pictures and nothing else.
+const LOCAL_THREADS: usize = 8;
+/// For starting a download. PhotoKit does the waiting for it.
+const ASKING_THREADS: usize = 2;
+/// Only arithmetic: these never get stuck.
+const CONVERT_THREADS: usize = 2;
+
+struct Pools {
+    local: Workers,
+    asking: Workers,
+    convert: Workers,
+    stopping: Workers,
+}
+
+impl Pools {
+    fn new() -> Self {
+        Self {
+            local: Workers::new(LOCAL_THREADS, OnClose::Drop),
+            asking: Workers::new(ASKING_THREADS, OnClose::Drop),
+            convert: Workers::new(CONVERT_THREADS, OnClose::Drop),
+            stopping: Workers::new(1, OnClose::Finish),
+        }
+    }
+
+    /// Have PhotoKit stop a request. Even telling it can stall, so that has a thread to itself.
+    fn stop(&self, token: u64, number: PHImageRequestID) {
+        self.stopping.run(token, move || stop(number));
+    }
+}
 
 /// What PhotoKit says about access right now. Never brings up the system's question.
 pub fn access() -> Access {
@@ -97,7 +125,7 @@ struct State {
 
 /// The Mac's Photos library, open for looking.
 pub struct PhotosLibrary {
-    workers: Arc<Workers>,
+    pools: Arc<Pools>,
     state: Arc<Mutex<State>>,
 }
 
@@ -106,7 +134,7 @@ impl PhotosLibrary {
     /// asks its question.
     pub fn open() -> Option<Self> {
         (access() == Access::Allowed).then(|| Self {
-            workers: Arc::new(Workers::new(THREADS)),
+            pools: Arc::new(Pools::new()),
             state: Arc::default(),
         })
     }
@@ -276,34 +304,39 @@ impl PhotoProvider for PhotosLibrary {
             token,
             sink: sink.clone(),
             state: Arc::downgrade(&self.state),
-            workers: Arc::downgrade(&self.workers),
+            pools: Arc::downgrade(&self.pools),
         };
-        self.workers.run(move || {
+        let on_this_mac = matches!(want, Want::Quick | Want::Tile) || !network;
+        let pool = match on_this_mac && want != Want::Full {
+            true => &self.pools.local,
+            false => &self.pools.asking,
+        };
+        pool.run(token, move || {
             if !request.wanted() {
                 return;
             }
-            autoreleasepool(|_| {
-                let Some(asset) = known.or_else(|| photo(&id)) else {
-                    return request.finish(Event::Failed);
-                };
-                match want {
-                    Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
-                    Want::Middle if !network => {
-                        request.local(&asset, &[MIDDLE_EDGE, 512.0, QUICK_EDGE]);
-                    }
-                    Want::Middle => request.picture(&asset),
-                    Want::Full => request.file(&asset, network),
+            let Some(asset) = known.or_else(|| photo(&id)) else {
+                return request.finish(Event::Failed);
+            };
+            match want {
+                Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
+                Want::Middle if !network => {
+                    request.local(&asset, &[MIDDLE_EDGE, 512.0, QUICK_EDGE]);
                 }
-            });
+                Want::Middle => request.picture(&asset),
+                Want::Full => request.file(&asset, network),
+            }
         });
     }
 
     fn cancel(&self, token: u64) {
         let known = self.state.lock().unwrap().running.remove(&token);
+        for pool in [&self.pools.local, &self.pools.asking, &self.pools.convert] {
+            pool.forget(token);
+        }
         // One that's still starting finds its place gone, and cancels itself.
         if let Some(Running::Asked(number)) = known {
-            // Telling PhotoKit can stall too.
-            self.workers.run(move || stop(number));
+            self.pools.stop(token, number);
         }
     }
 }
@@ -319,7 +352,7 @@ struct Request {
     token: u64,
     sink: Sink,
     state: Weak<Mutex<State>>,
-    workers: Weak<Workers>,
+    pools: Weak<Pools>,
 }
 
 impl Request {
@@ -341,7 +374,10 @@ impl Request {
             }
         });
         if !still {
-            stop(number);
+            match self.pools.upgrade() {
+                Some(pools) => pools.stop(self.token, number),
+                None => stop(number),
+            }
         }
     }
 
@@ -407,12 +443,12 @@ impl Request {
             // This may be the main thread. The image is ours to keep, and drawing it can wait
             // for a worker.
             let (request, img) = (me.clone(), Shared(img));
-            let Some(workers) = me.workers.upgrade() else {
+            let Some(pools) = me.pools.upgrade() else {
                 return;
             };
-            workers.run(move || {
+            pools.convert.run(me.token, move || {
                 let img = img;
-                autoreleasepool(|_| match convert(&img.0, full) {
+                match convert(&img.0, full) {
                     Some(p) if rough => {
                         if request.wanted() {
                             request.sink.send(request.token, Event::Rough(Box::new(p)));
@@ -421,11 +457,15 @@ impl Request {
                     Some(p) => request.finish(Event::Picture(Box::new(p))),
                     None if rough => {}
                     None => request.finish(Event::Failed),
-                });
+                }
             });
         });
         let options = options(true);
         self.report_progress(&options);
+        // Looking the photo up may have taken a while, and from here on it's a download.
+        if !self.wanted() {
+            return;
+        }
         // SAFETY: the block and options are copied by the call.
         let number = unsafe { request_image(&asset.0, MIDDLE_EDGE, &options, &answer) };
         self.asked(number);
@@ -446,8 +486,8 @@ impl Request {
                 };
                 // Copying tens of megabytes is a worker's job as well.
                 let (request, data) = (me.clone(), Shared(data));
-                if let Some(workers) = me.workers.upgrade() {
-                    workers.run(move || {
+                if let Some(pools) = me.pools.upgrade() {
+                    pools.convert.run(me.token, move || {
                         let data = data;
                         let ext = extension_of(&uti)
                             .map(Arc::from)
@@ -463,6 +503,9 @@ impl Request {
         );
         let options = options(network);
         self.report_progress(&options);
+        if !self.wanted() {
+            return;
+        }
         // SAFETY: the block and options are copied by the call.
         let number = unsafe {
             PHImageManager::defaultManager()
