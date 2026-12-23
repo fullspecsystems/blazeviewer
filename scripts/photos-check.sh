@@ -8,6 +8,9 @@
 # macOS ends a program that asks for photos without saying why, so this puts it in a small app
 # (target/photos-check/) with that sentence. To take the access away again:
 #   tccutil reset Photos com.fullspecsystems.blazeviewer.photoscheck
+#
+# macOS asks again after every rebuild, unless BLAZE_SIGN_IDENTITY names a certificate to sign with
+# (see build-swift-host.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname)" == Darwin ]] || { echo "Mac only" >&2; exit 1; }
@@ -29,7 +32,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <string>To check that Blaze Viewer can show your photos. Nothing in your library is changed.</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app"
+codesign --force --sign "${BLAZE_SIGN_IDENTITY:--}" "$app"
 
 out="$PWD/target/photos-check/result.txt"
 : > "$out"

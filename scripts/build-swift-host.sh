@@ -41,6 +41,10 @@
 #
 # This is the only macOS build now — the old egui/winit "strangler-fig" bundle was retired
 # in task #70 (blaze-app no longer compiles on macOS; the guard lives in crates/blaze-app/build.rs).
+# BLAZE_SIGN_IDENTITY: sign with this certificate (a name or hash from `security find-identity -v
+# -p codesigning`, such as "Apple Development") instead of ad-hoc. macOS ties permissions, such as
+# access to Photos, to the signature: an ad-hoc build is asked again after every rebuild.
+#
 # `--run` quits any running instance first: `open` never relaunches a live app
 # (LaunchServices activates the existing instance by bundle id — even an installed
 # /Applications copy), which otherwise silently tests a stale build.
@@ -406,13 +410,14 @@ if [[ "$STATIC_CORE" != "1" ]]; then
 		exit 1
 	fi
 
-	# Ad-hoc signing, inside-out (release-macos.sh re-signs with the Developer ID): an app
+	# Signing, inside-out, ad-hoc by default (release-macos.sh re-signs with the Developer ID): an app
 	# extension only registers sandboxed, and the sandbox is an entitlement, which needs a
 	# signature. The core first, then the extension, then the app around both.
-	echo "==> Ad-hoc signing (core, extension with its sandbox, app)"
-	codesign --force --sign - "$CORE_IN_APP"
-	codesign --force --sign - --entitlements packaging/macos/BlazeQuickLook.entitlements "$APPEX_DIR"
-	codesign --force --sign - "$APP_DIR"
+	SIGN_IDENTITY="${BLAZE_SIGN_IDENTITY:--}"
+	echo "==> Signing (core, extension with its sandbox, app), $([[ "$SIGN_IDENTITY" == - ]] && echo ad-hoc || echo "with BLAZE_SIGN_IDENTITY")"
+	codesign --force --sign "$SIGN_IDENTITY" "$CORE_IN_APP"
+	codesign --force --sign "$SIGN_IDENTITY" --entitlements packaging/macos/BlazeQuickLook.entitlements "$APPEX_DIR"
+	codesign --force --sign "$SIGN_IDENTITY" "$APP_DIR"
 	codesign --verify --deep --strict "$APP_DIR"
 fi
 
