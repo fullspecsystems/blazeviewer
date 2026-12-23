@@ -114,9 +114,9 @@ fn album(n: usize, files: &Arc<HeldFiles>) -> Arc<dyn ItemSource> {
             id: format!("{a}-{i}").into(),
             width: PHOTO.0,
             height: PHOTO.1,
-            taken: None,
             // All alike on purpose: nothing may go by a photo's name.
             name: Some("IMG_0001.HEIC".into()),
+            ..Default::default()
         })
         .collect();
     Arc::new(LibrarySource::new(items, files.clone()))

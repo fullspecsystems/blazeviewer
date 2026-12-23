@@ -15,7 +15,7 @@ use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
-    sort_by_date, Collection, CollectionId, HeldFile, LibraryItem, LibraryOrder,
+    sort_by_date, Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder,
 };
 use block2::RcBlock;
 use objc2::msg_send;
@@ -24,14 +24,17 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_app_kit::NSImage;
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString};
+use objc2_foundation::{
+    NSArray, NSData, NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSError,
+    NSNumber, NSString,
+};
 use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
-    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchResult, PHImageContentMode,
-    PHImageManager, PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
-    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
-    PHPhotoLibrary,
+    PHAssetMediaSubtype, PHAssetMediaType, PHAuthorizationStatus, PHCollection, PHCollectionList,
+    PHFetchResult, PHImageContentMode, PHImageManager, PHImageRequestID, PHImageRequestOptions,
+    PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
+    PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -144,6 +147,16 @@ impl PhotosLibrary {
 }
 
 impl PhotoLibrary for PhotosLibrary {
+    fn date_text(&self, taken: i64) -> Option<String> {
+        let date = NSDate::dateWithTimeIntervalSince1970(taken as f64);
+        let text = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+            &date,
+            NSDateFormatterStyle::LongStyle,
+            NSDateFormatterStyle::ShortStyle,
+        );
+        Some(text.to_string())
+    }
+
     /// In the order Photos shows them. Takes milliseconds, but asks the system's photo service.
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
         autoreleasepool(|_| match parent {
@@ -206,6 +219,19 @@ impl PhotoLibrary for PhotosLibrary {
                         taken: asset
                             .creationDate()
                             .map(|d| d.timeIntervalSince1970().floor() as i64),
+                        kind: match asset.mediaType() {
+                            PHAssetMediaType::Video => LibraryKind::Video {
+                                seconds: asset.duration().round() as u32,
+                            },
+                            _ if asset
+                                .mediaSubtypes()
+                                .contains(PHAssetMediaSubtype::PhotoLive) =>
+                            {
+                                LibraryKind::LivePhoto
+                            }
+                            _ => LibraryKind::Photo,
+                        },
+                        favorite: asset.isFavorite(),
                         name: None,
                     });
                     assets.insert(id, Arc::new(Shared(asset)));
@@ -610,7 +636,7 @@ fn convert(img: &NSImage, full: (u32, u32)) -> Option<DecodedImage> {
         blaze_decode::picture_from_cgimage(
             Retained::as_ptr(&cg).cast::<std::ffi::c_void>(),
             full,
-            "Photo",
+            blaze_decode::LIBRARY_PICTURE,
         )
     }
 }

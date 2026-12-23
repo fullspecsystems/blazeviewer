@@ -25,6 +25,8 @@ pub trait PhotoLibrary: PhotoProvider {
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection>;
     /// The photos in `which`. `order` is for the library's own collections. Albums have theirs.
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem>;
+    /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
+    fn date_text(&self, taken: i64) -> Option<String>;
 }
 
 /// What someone chose for their library. Kept by the host, and good for every album.

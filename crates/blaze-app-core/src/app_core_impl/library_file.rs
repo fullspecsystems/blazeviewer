@@ -7,7 +7,7 @@
 use super::*;
 use crate::frame_capture::{CopyJob, FrameSource};
 use crate::library_fetch::{Errand, Want};
-use blaze_source::library::{HeldFile, LibrarySource};
+use blaze_source::library::{HeldFile, LibraryKind, LibrarySource};
 
 const NO_FILE: &str = "Couldn't get the original photo";
 pub(super) const NO_DESCRIPTIONS: &str = "Descriptions don't work in photo libraries yet.";
@@ -19,6 +19,42 @@ impl AppCore {
     /// Whether `item` is a library's photo whose file isn't in memory.
     pub(super) fn file_not_here(&self, item: usize) -> bool {
         self.source.remote() && self.source.size_hint(item).is_none()
+    }
+
+    pub(super) fn library_video(&self, item: usize) -> bool {
+        let known = self.source.library_item(item);
+        known.is_some_and(|i| matches!(i.kind, LibraryKind::Video { .. }))
+    }
+
+    /// What the library itself says about the photo, for Details. Nothing here needs its file.
+    pub(super) fn library_rows(&self, item: usize) -> Vec<DetailRow> {
+        let Some(known) = self.source.library_item(item) else {
+            return Vec::new();
+        };
+        let pair = |label: &str, value: String| DetailRow::Pair {
+            label: label.into(),
+            value,
+        };
+        let mut rows = Vec::new();
+        let kind = match known.kind {
+            LibraryKind::Photo => "Photo",
+            LibraryKind::LivePhoto => "Live Photo",
+            LibraryKind::Video { .. } => "Video",
+        };
+        rows.push(pair("Kind", kind.into()));
+        let when = known.taken.and_then(|t| {
+            let view = self.library_view.as_ref()?;
+            view.library.date_text(t)
+        });
+        rows.extend(when.map(|when| pair("Taken", when)));
+        if let LibraryKind::Video { seconds } = known.kind {
+            let length = crate::export_panel::clock_label(seconds.into());
+            rows.push(pair("Length", length));
+        }
+        if known.favorite {
+            rows.push(pair("Favorite", "Yes".into()));
+        }
+        rows
     }
 
     /// The deck a worker should read `item` from, and where in it. For a library that's one with just
@@ -54,6 +90,10 @@ impl AppCore {
     pub(super) fn run_errand(&mut self, item: usize, errand: Errand) -> bool {
         if !self.source.remote() {
             return false;
+        }
+        if self.library_video(item) {
+            self.show_toast("Copying from a library's videos isn't supported yet");
+            return true;
         }
         let Some(lib) = self.library.as_mut() else {
             self.show_toast(NO_FILE);

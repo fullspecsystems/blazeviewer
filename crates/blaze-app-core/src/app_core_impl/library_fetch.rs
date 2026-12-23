@@ -335,7 +335,9 @@ impl AppCore {
             let soft = |core: &AppCore, lib: &LibraryFetch, i| {
                 lib.fit(i) < Some(Size::Middle) && !sharp(core, i) && !full(core, lib, i)
             };
-            if lib.visit.used && !full(self, &lib, c) && self.library_has_room(c) {
+            // A video's file is no picture, and it can be huge.
+            let photo = !self.library_video(c);
+            if photo && lib.visit.used && !full(self, &lib, c) && self.library_has_room(c) {
                 wants.push((c, Want::Full));
             }
             if soft(self, &lib, c) {
@@ -384,7 +386,7 @@ impl AppCore {
         if waiting <= MAX_WAITING_BYTES {
             for (item, want) in wants {
                 if let Some(id) = self.source.stable_id(item) {
-                    lib.start(item, id, want, now);
+                    lib.start(item, id, want, !self.library_video(item), now);
                 }
             }
         }

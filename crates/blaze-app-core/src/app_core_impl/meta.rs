@@ -100,10 +100,13 @@ impl AppCore {
         let mut rows = Vec::new();
         // Identity header: filename (bold) over its folder (the filename is already
         // shown above, so the path row is the parent directory only).
-        rows.push(DetailRow::Span {
-            text: file_name_of(name),
-            bold: true,
-        });
+        // A library's photo often has none.
+        if !name.is_empty() {
+            rows.push(DetailRow::Span {
+                text: file_name_of(name),
+                bold: true,
+            });
+        }
         // Location row. A real file shows its on-disk folder. An archive entry
         // shows the archive's path, with the in-archive folder appended (after a
         // `›`) when the entry lives in a subfolder — so a zip's photos report
@@ -159,6 +162,7 @@ impl AppCore {
                 }
             });
         }
+        rows.extend(self.library_rows(item));
         if let Some(meta) = &self.current {
             if let Some(model) = &meta.model {
                 rows.extend(self.model_fields(item, meta, model).into_iter().map(
@@ -186,10 +190,13 @@ impl AppCore {
                     value: format!("{w} × {h}"),
                 });
             }
-            rows.push(DetailRow::Pair {
-                label: "Codec".to_string(),
-                value: codec.to_uppercase(),
-            });
+            // A library's stand-in says nothing about the photo's own file.
+            if !(self.source.remote() && codec == blaze_decode::LIBRARY_PICTURE) {
+                rows.push(DetailRow::Pair {
+                    label: "Codec".to_string(),
+                    value: codec.to_uppercase(),
+                });
+            }
             // Recovery notice (task #127): this file was malformed but the decode
             // ladder salvaged it. Surface it right under the codec so anyone digging
             // into the details learns the file is non-conforming — and why it may

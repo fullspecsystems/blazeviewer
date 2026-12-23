@@ -260,7 +260,8 @@ impl LibraryFetch {
         }
     }
 
-    pub(crate) fn start(&mut self, item: usize, id: &str, want: Want, now: Instant) {
+    /// `away` = whether it may come from the internet, if browsing may use that at all.
+    pub(crate) fn start(&mut self, item: usize, id: &str, want: Want, away: bool, now: Instant) {
         let running = self
             .running
             .values()
@@ -281,7 +282,7 @@ impl LibraryFetch {
             },
         );
         self.sink.open.lock().unwrap().insert(token, false);
-        let network = want == Want::Full || (want == Want::Middle && self.downloads);
+        let network = want == Want::Full || (want == Want::Middle && self.downloads && away);
         self.provider.start(token, id, want, network, &self.sink);
     }
 

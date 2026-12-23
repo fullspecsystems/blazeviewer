@@ -126,6 +126,11 @@ pub trait ItemSource: Send + Sync {
         false
     }
 
+    /// What a photo library says about item `i`. `None` everywhere else.
+    fn library_item(&self, _i: usize) -> Option<&library::LibraryItem> {
+        None
+    }
+
     /// What names item `i` for as long as the source is open, when that isn't its path or name.
     /// Two photos in a library can both be `IMG_0001.HEIC`.
     fn stable_id(&self, _i: usize) -> Option<&str> {

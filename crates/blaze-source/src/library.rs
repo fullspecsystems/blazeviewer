@@ -11,8 +11,19 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryKind {
+    #[default]
+    Photo,
+    /// A photo with a moment of video around it.
+    LivePhoto,
+    Video {
+        seconds: u32,
+    },
+}
+
 /// One photo or video, as the library lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LibraryItem {
     /// The library's own name for it, good for as long as the library is open.
     pub id: Arc<str>,
@@ -21,6 +32,8 @@ pub struct LibraryItem {
     pub height: u32,
     /// When it was taken, in seconds since 1970. The library may not know.
     pub taken: Option<i64>,
+    pub kind: LibraryKind,
+    pub favorite: bool,
     /// Its file name, when the library gives it for free. It's only for people to read: nothing
     /// may tell what an item is, or which one, by its name.
     pub name: Option<Arc<str>>,
@@ -121,20 +134,9 @@ impl LibrarySource {
 
     /// A deck of one photo that brings its own file.
     pub fn just(file: HeldFile) -> Self {
-        let item = LibraryItem {
-            id: "".into(),
-            width: 0,
-            height: 0,
-            taken: None,
-            name: None,
-        };
         let files = HeldFiles::default();
         files.put(0, file);
-        Self::new(vec![item], Arc::new(files))
-    }
-
-    pub fn item(&self, i: usize) -> Option<&LibraryItem> {
-        self.items.get(i)
+        Self::new(vec![LibraryItem::default()], Arc::new(files))
     }
 
     fn file(&self, i: usize) -> io::Result<HeldFile> {
@@ -150,6 +152,10 @@ impl LibrarySource {
 impl ItemSource for LibrarySource {
     fn remote(&self) -> bool {
         true
+    }
+
+    fn library_item(&self, i: usize) -> Option<&LibraryItem> {
+        self.items.get(i)
     }
 
     fn stable_id(&self, i: usize) -> Option<&str> {
@@ -207,6 +213,7 @@ mod tests {
             height: 3024,
             taken: Some(0),
             name: Some("IMG_0001.HEIC".into()),
+            ..Default::default()
         }
     }
 

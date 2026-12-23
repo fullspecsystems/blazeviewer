@@ -25,7 +25,7 @@ mod mac {
     use blaze_app_core::library_view::PhotoLibrary;
     use blaze_decode::DecodedImage;
     use blaze_photos::{access, ask_for_access, Access, PhotosLibrary};
-    use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder};
+    use blaze_source::library::{CollectionId, LibraryItem, LibraryKind, LibraryOrder};
     use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::sync::{mpsc, Arc, Mutex};
@@ -182,7 +182,19 @@ mod mac {
         println!("albums, one after the other: {}", spread(times));
 
         // Newest ones and some from everywhere, without the videos: their file isn't a picture.
-        let items = library.items(&CollectionId::All, LibraryOrder::NewestFirst);
+        let mut items = library.items(&CollectionId::All, LibraryOrder::NewestFirst);
+        let all = items.len().max(1);
+        items.retain(|i| !matches!(i.kind, LibraryKind::Video { .. }));
+        let live = items
+            .iter()
+            .filter(|i| i.kind == LibraryKind::LivePhoto)
+            .count();
+        println!(
+            "of 100 items, {} are photos, {} of them Live Photos; a date reads {:?} long",
+            items.len() * 100 / all,
+            live * 100 / all,
+            library.date_text(0).map(|d| d.chars().count())
+        );
         let count = number("--photos").unwrap_or(60);
         let step = (items.len() / count.max(1)).max(1);
         let sample: Vec<_> = items

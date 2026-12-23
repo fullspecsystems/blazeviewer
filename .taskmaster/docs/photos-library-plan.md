@@ -352,8 +352,11 @@ from these tests, not from the code.
     replace a newer one.
   - **Speed in ordinary folders is the same**, on the Mac (3 runs each, with everything in) and on
     Windows x64 (Ember, 5 runs each, 89e75271 against 575262ab, before the change to the pool).
-  - Still owed for stage 1: removing one photo in place, kinds for videos (they're listed, but only their still is handled), Details rows
-    (date, kind), both apps' windows, which nobody has seen with a library.
+  - Items have a kind (photo, Live Photo, video). A video shows its still, only from what's on the
+    Mac, and never has its file fetched. Details shows kind, date, length and favorite without the
+    file.
+  - Still owed for stage 1: removing one photo in place, and both apps' windows, which nobody has
+    seen with a library.
   - Two rules that aren't obvious. Albums share one provider, so request tokens come from one count
     for the whole app. And what a library decides, a test can't see from `displayed_item`: it names
     the photo before its picture is up, so ask the recording renderer.

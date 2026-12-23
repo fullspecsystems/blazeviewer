@@ -6,7 +6,7 @@ use super::*;
 use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
 use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
-use blaze_source::library::{Collection, LibraryItem};
+use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
 use std::sync::{Condvar, Mutex};
 
@@ -55,6 +55,10 @@ impl PhotoProvider for Fake {
 }
 
 impl PhotoLibrary for Fake {
+    fn date_text(&self, taken: i64) -> Option<String> {
+        Some(format!("day {taken}"))
+    }
+
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
         let c = |id, title: &str| Collection {
             id,
@@ -89,7 +93,13 @@ impl PhotoLibrary for Fake {
             id: c.to_string().into(),
             width: 4032,
             height: 3024,
-            taken: None,
+            taken: (c == 'b').then_some(5),
+            kind: match c {
+                'b' => LibraryKind::LivePhoto,
+                'c' => LibraryKind::Video { seconds: 75 },
+                _ => LibraryKind::Photo,
+            },
+            favorite: c == 'b',
             name: None,
         };
         ids.chars().map(photo).collect()
@@ -507,4 +517,42 @@ fn turning_downloads_off_stops_the_one_under_way() {
     assert!(!after.last().unwrap().2, "asked again, on the Mac only");
     let cancelled = r.fake.cancelled.lock().unwrap();
     assert!(cancelled.contains(&before.last().unwrap().0));
+}
+
+#[test]
+fn details_say_what_the_library_knows_without_the_file() {
+    let mut r = opened();
+    let rows = |r: &Rig| {
+        let rows = r.core.exif_rows();
+        let text = |row| match row {
+            DetailRow::Pair { label, value } => format!("{label}: {value}"),
+            DetailRow::Span { text, .. } => text,
+            _ => "?".into(),
+        };
+        rows.into_iter().map(text).collect::<Vec<_>>()
+    };
+    r.forward();
+    let live = ["Kind: Live Photo", "Taken: day 5", "Favorite: Yes"];
+    assert_eq!(rows(&r)[..3], live);
+    assert!(rows(&r).contains(&"Dimensions: 4032 × 3024".into()));
+    r.forward();
+    assert_eq!(rows(&r)[..2], ["Kind: Video", "Length: 1:15"]);
+}
+
+/// Its file is no picture, and fetching it could mean gigabytes. Until videos play, their still has
+/// to do, and only from what's on the computer.
+#[test]
+fn a_video_brings_nothing_from_the_internet() {
+    let mut r = opened();
+    r.forward();
+    r.forward();
+    r.fake.pictures.lock().unwrap().clear();
+    r.pass(400);
+    r.core.view.zoom = 2.0;
+    r.pass(400);
+    r.core.copy_image();
+    r.pass(400);
+    let pictures = r.fake.pictures.lock().unwrap();
+    assert!(pictures.iter().any(|p| p.1 == Want::Middle), "{pictures:?}");
+    assert!(!pictures.iter().any(|p| p.2), "{pictures:?}");
 }

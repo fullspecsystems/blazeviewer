@@ -288,6 +288,11 @@ pub use ffmpeg::demux::{DemuxPacket, DemuxStreamInfo, DoviConfig, VideoCodec, Vi
 pub use image_backend::ImageCrateDecoder;
 #[cfg(target_os = "macos")]
 pub use imageio::{picture_from_cgimage, ImageIoDecoder};
+
+/// The `codec` of a picture that a photo library made for us (task #88). The photo's own file can be
+/// anything.
+pub const LIBRARY_PICTURE: &str = "Photo";
+
 pub use jxl::JxlDecoder;
 #[cfg(heic_libheif)]
 pub use libheif::LibHeifDecoder;
