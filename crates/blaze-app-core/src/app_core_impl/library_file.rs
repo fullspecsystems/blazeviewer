@@ -152,6 +152,11 @@ mod tests {
         assert_eq!(copied(&mut r), Some(30));
         assert_eq!(r.core.displayed_item, before);
         assert!(!r.files.has(0), "it isn't kept for a photo that's gone");
+        let decoded = r.core.pool.enqueued();
+        assert!(
+            decoded.is_empty(),
+            "nor decoded for the screen: {decoded:?}"
+        );
         r.pass(1000);
         assert_eq!(r.started(Want::Full), vec![0]);
     }
@@ -183,10 +188,18 @@ mod tests {
         assert_eq!(toast(&r), NO_FILE);
         r.pass(120_000);
         assert_eq!(r.started(Want::Full).len(), 1, "nobody asked again");
+        // Asking again is asked at once, however often it failed.
+        for n in 2..8 {
+            r.core.copy_image();
+            r.pass(50);
+            assert_eq!(r.started(Want::Full).len(), n);
+            r.send(*r.tokens(Want::Full).last().unwrap(), Event::Failed);
+            r.pass(50);
+        }
         // Silence is a failure too, also for a photo that's gone.
         r.core.copy_image();
         r.pass(50);
-        assert_eq!(r.started(Want::Full).len(), 2);
+        assert_eq!(r.started(Want::Full).len(), 8);
         r.core.advance(Nav::Forward);
         let said = (0..30).any(|_| {
             r.pass(1000);
@@ -226,6 +239,8 @@ mod tests {
         r.send(r.tokens(Want::Full)[0], file(30));
         r.pass(50);
         assert_eq!(copied(&mut r), None);
+        // Its photo 0 is another photo.
+        assert_eq!(r.started(Want::Full).len(), 1);
     }
 
     /// Copying is asking for this one photo, so the setting for browsing doesn't matter.
@@ -243,12 +258,12 @@ mod tests {
         let mut r = browsing();
         r.core.settings.describe_auto = true;
         for _ in 0..5 {
-            r.core.ensure_text_scan();
-            r.core.ensure_describe_scan(None);
             r.core.advance(Nav::Forward);
             r.pass(400);
+            r.core.ensure_text_scan();
+            r.core.ensure_describe_scan(None);
+            assert!(r.core.text_scan.is_none() && r.core.describe_scan.is_none());
         }
-        assert!(r.core.text_scan.is_none() && r.core.describe_scan.is_none());
         assert!(r.started(Want::Full).is_empty());
         let TextBody::Ready { ocr_error, .. } = r.core.text_panel().body else {
             panic!("it would say \"Reading text…\" for good");

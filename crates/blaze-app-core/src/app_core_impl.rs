@@ -2926,6 +2926,13 @@ impl AppCore {
             .map(|o| (o.key.item, o.key.rep_kind))
             .collect();
         let pending_items: HashSet<usize> = pending_reps.iter().map(|&(i, _)| i).collect();
+        // The same for tiles, on their own: a finished one still in line for the thumb cache.
+        let pending_tiles: HashSet<usize> = self
+            .pending_uploads
+            .iter()
+            .filter(|o| o.key.purpose == crate::decode_pool::Purpose::Thumb)
+            .map(|o| o.key.item)
+            .collect();
         let sharpen = self.sharpen_now();
         // `ring_order` IS the fulls decode priority (nearest-first when parked) — the job list
         // below must be built from THIS order, not from `self.targets` (Codex caught the sort
@@ -3329,6 +3336,7 @@ impl AppCore {
                         self.failed.contains(&it)
                             || self.thumbs.failed.contains(&it)
                             || self.thumbs.pending_now(it)
+                            || pending_tiles.contains(&it)
                     },
                 ) {
                     if self.failed.contains(&it)
