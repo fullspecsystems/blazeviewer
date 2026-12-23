@@ -2544,10 +2544,10 @@
       },
       {
         "id": 258,
-        "title": "Apple Photos: add to albums, delete, save rotations (Mac)",
-        "description": "Asked for by the owner on 2026-12-23, after the viewing part (#88). Which release is open. Details are in stage 7 of .taskmaster/docs/photos-library-plan.md. These are the first changes Blaze would make to someone's library, so each one happens only on an explicit command. || 2026-12-23: the owner asked how albums are chosen. Proposal (not decided): Settings > Quick Sort gets Folders and Apple Photos side by side, with an album list with search and New Album in place of the Finder panel. Pressing a number key that has no album yet, with a library open, brings up the same list right there. Deleting many at once needs marking (#259).",
+        "title": "Apple Photos: add to albums, take out, favorite, delete, save rotations (Mac)",
+        "description": "Asked for by the owner on 2026-12-23, after the viewing part (#88). Which release is open. Details are in stage 7 of .taskmaster/docs/photos-library-plan.md. These are the first changes Blaze would make to someone's library, so each one happens only on an explicit command. || 2026-12-23: the owner asked how albums are chosen. Proposal (not decided): Settings > Quick Sort gets Folders and Apple Photos side by side, with an album list with search and New Album in place of the Finder panel. Pressing a number key that has no album yet, with a library open, brings up the same list right there. Deleting many at once needs marking (#259). || THE OWNER WANTS IT TO MOVE FORWARD (2026-12-23, through Giz): photos can be checked off, but there's nothing to do with them, \"a bit of a glaring omission\". Delete, Add to Album, and probably Remove from Album. Which release is still open. PLAN (Rowan's and Giz's suggestions): 1. Add to Album, New Album, Remove from Album and Favorite, all with Undo, as in this morning's mockup (number keys, a list with search and New Album). 2. Delete from Library last, for Blaze can't undo it: one batch, words of our own beside macOS's question (every device with iCloud Photos; Recently Deleted is the way back), and never offered under the same name as taking a photo out of an album. 3. Select All with a clear count; exporting many is #161. The rule of #259 stays: a command acts on the photo on screen, and on the selection only where it says so. A photo leaves the deck when the library says it's gone (`gone`), not when we asked: developers report that deleteAssets sometimes never answers, so nothing waits for that. Ask canPerformEditOperation for the album and each photo first, for PhotoKit raises an exception otherwise. NSPhotoLibraryUsageDescription and the view-only promise in blaze-photos change in the same release, not before. Built and tested against the pretend library. Nothing may change the owner's own library until they say so.",
         "status": "pending",
-        "priority": "medium",
+        "priority": "high",
         "dependencies": [
           88,
           259
@@ -2575,6 +2575,30 @@
             "id": 4,
             "title": "Find out which changes macOS asks about",
             "description": "On a test library, never on the owner's own without their go.",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "Changes in the library's interface and in the pretend library, with Undo and random tests",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "Take out of an album, and mark as favorite",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 7,
+            "title": "Select All, with its count",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 8,
+            "title": "The text of macOS's question and the view-only promise, in the same release",
+            "description": "",
             "status": "pending"
           }
         ]
