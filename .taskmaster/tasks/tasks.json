@@ -2625,8 +2625,8 @@
       {
         "id": 261,
         "title": "A Live Photo flashes black when it starts to play",
-        "description": "The owner, 2026-12-23, in the Photos library: P on a Live Photo shows a black flash before the motion. Not noticed before, and perhaps only in the library. From the code, untested: the library's motion plays in an AVPlayerLayer inside an opaque container (MetalCanvas.attachVideoLayer), while a Live Photo in a folder plays through Blaze's own session, which keeps the still up until the first frame. To check: a Live Photo in a folder, one in the library, and an ordinary video in the library. The still should stay until a frame is really on screen, both when it starts and when it turns back into the photo.",
-        "status": "pending",
+        "description": "The owner, 2026-12-23, in the Photos library: P on a Live Photo shows a black flash before the motion. Not noticed before, and perhaps only in the library. From the code, untested: the library's motion plays in an AVPlayerLayer inside an opaque container (MetalCanvas.attachVideoLayer), while a Live Photo in a folder plays through Blaze's own session, which keeps the still up until the first frame. To check: a Live Photo in a folder, one in the library, and an ordinary video in the library. The still should stay until a frame is really on screen, both when it starts and when it turns back into the photo. || FIXED 2026-12-23, waiting for the owner's look: Core Animation faded the video in over 0.25 s (seen on the test Mac as a CATransition), while its black backing was there at once. MetalCanvas.revealVideoLayer now shows both in one step, without the fade. It was every video in AVPlayer or the sample-buffer layer, not only Live Photos in the library. A Live Photo in a folder plays through Blaze's own session and never had it.",
+        "status": "review",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []

@@ -120,4 +120,31 @@ final class MetalCanvasTests: XCTestCase {
         canvas.mouseDown(with: try mouse(.leftMouseDown, in: window, y: window.frame.height - 1))
         XCTAssertTrue(canvas.canvasPressActive)
     }
+
+    /// Notes whether it was shown without Core Animation's own fade.
+    private final class ShownLayer: CALayer {
+        var shownAtOnce: Bool?
+        override var isHidden: Bool {
+            didSet { if !isHidden { shownAtOnce = CATransaction.disableActions() } }
+        }
+    }
+
+    /// Owner report (task #261): the backing was there at once and the video faded in over it, so a
+    /// Live Photo flashed black.
+    @MainActor
+    func testAVideoAppearsTogetherWithItsBacking() {
+        let canvas = MetalCanvasNSView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        let video = ShownLayer()
+        canvas.attachVideoSublayer(video)
+        let backing = video.superlayer
+        XCTAssertEqual(backing?.isHidden, true, "the photo stays until there's a frame")
+        XCTAssertTrue(video.isHidden)
+        video.shownAtOnce = nil
+        canvas.revealVideoLayer()
+        XCTAssertEqual(backing?.isHidden, false)
+        XCTAssertFalse(video.isHidden)
+        XCTAssertEqual(video.shownAtOnce, true)
+        canvas.detachVideoLayer()
+        XCTAssertNil(backing?.superlayer)
+    }
 }

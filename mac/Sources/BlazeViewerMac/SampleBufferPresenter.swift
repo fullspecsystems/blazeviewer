@@ -256,13 +256,7 @@ final class SampleBufferPresenter {
         }
         if !revealed {
             revealed = true
-            // Unhide BOTH the display layer and its container: attachVideoSublayer
-            // hides the inner layer too (belt-and-suspenders), and revealVideoLayer
-            // only unhides the container — so without this the container shows its
-            // opaque black over a still-hidden display layer (black, no video). This
-            // mirrors NativeVideoPlayer.revealAndPlay's `layer.isHidden = false`.
-            displayLayer.isHidden = false
-            canvas?.revealVideoLayer()
+            canvas?.revealVideoLayer() // the display layer and its container
             // The display's refresh vs the content fps decides whether 24 fps judders/drops:
             // 24-on-60 is a 2.5×/frame cadence (drop-prone); 120 Hz ProMotion is ~exact.
             let hz = canvas?.window?.screen?.maximumFramesPerSecond ?? -1

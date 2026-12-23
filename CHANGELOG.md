@@ -31,6 +31,7 @@ with any pre-release suffix carried only by the tag.
   gets a card saying it isn't supported yet, and nothing in Blaze can move, change or delete a
   file inside one.
 - On the Mac, the slideshow time in the toolbar counts along while you hold [ or ].
+- On the Mac, videos no longer flash black for a moment when they start.
 - The Text tab no longer says "Reading text…" forever for a file that can't be shown.
 - A screenful of photos that can't be read no longer keeps the other thumbnails from showing.
 - The Thumbnails panel always fills completely. With more than 24 thumbnails in view, some

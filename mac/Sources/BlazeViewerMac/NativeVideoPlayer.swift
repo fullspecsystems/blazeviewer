@@ -157,20 +157,15 @@ final class NativeVideoPlayer {
                 // shows the right frame — the wgpu poster holds until then, so there's no
                 // jump. A remembered position may use a nearby keyframe. Both
                 // chapter choices and correcting a late first frame need exact seeks.
-                // `self.playerLayer` in the completions, not the `layer` the KVO handed us:
-                // the same object, but `seek`'s completion is @Sendable and escaping, so
-                // capturing a bare AVPlayerLayer there crosses a concurrency boundary with
-                // a non-Sendable type (a hard error in Swift 6). Reaching it through `self`
-                // keeps the crossing to the one thing that is already isolated.
                 switch action {
                 case .revealNow:
-                    self.revealAndPlay(layer)
+                    self.revealAndPlay()
                 case .seekExactlyToStart:
                     self.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) {
                         [weak self] _ in
                         MainActor.assumeIsolated {
                             guard let self else { return }
-                            self.revealAndPlay(self.playerLayer)
+                            self.revealAndPlay()
                         }
                     }
                 case .seekToResume(let secs), .seekToChapter(let secs):
@@ -182,7 +177,7 @@ final class NativeVideoPlayer {
                     ) { [weak self] _ in
                         MainActor.assumeIsolated {
                             guard let self else { return }
-                            self.revealAndPlay(self.playerLayer)
+                            self.revealAndPlay()
                         }
                     }
                 }
@@ -248,8 +243,7 @@ final class NativeVideoPlayer {
 
     /// Unhide the layer (poster → video, no black flash) and start playback. Called
     /// once, from the first-frame reveal — directly, or after the resume seek lands.
-    private func revealAndPlay(_ layer: AVPlayerLayer) {
-        layer.isHidden = false
+    private func revealAndPlay() {
         canvas?.revealVideoLayer()
         player.play()
         blazeTrace("native video \(sessionId): revealed + playing from "

@@ -510,7 +510,14 @@ final class MetalCanvasNSView: NSView {
     /// shows through the hidden container — this is the poster→video swap with no black flash.
     func revealVideoLayer() {
         videoRevealed = true
+        // The video and its backing in one step, and without Core Animation's own fade: that
+        // brought the video in over a quarter of a second, with the backing already there. A
+        // Live Photo flashed black (task #261).
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoContainer?.sublayers?.forEach { $0.isHidden = false }
         applyVideoVisibility()
+        CATransaction.commit()
     }
 
     /// Export mode's preview (task #89 rung 3) is drawn into the Metal layer, which the video
