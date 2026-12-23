@@ -1245,6 +1245,7 @@ impl App {
             vector_detail: Default::default(),
             scad_watch: Default::default(),
             library: None,
+            library_view: None,
             anim_stream: None,
             video: None,
             video_seq: 0,

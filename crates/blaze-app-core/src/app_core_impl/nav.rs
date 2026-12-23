@@ -24,6 +24,7 @@ impl AppCore {
         self.restore_pdf_pane();
         self.source = Arc::new(FsSource::new(Vec::new()));
         self.archive_scope = None; // the empty deck is not an archive
+        self.library_view = None; // nor a library's (an empty album puts it back)
         if self.archive_pdf.as_ref().is_some_and(|a| a.entered) {
             self.archive_pdf = None;
         }
@@ -120,6 +121,8 @@ impl AppCore {
         if source.is_empty() {
             return;
         }
+        // Whatever else is opened ends the library. Its own albums put it back.
+        self.library_view = None;
         self.disc_fallback = None;
         let start = start.min(source.len() - 1);
         // Whether this is the *same* deck reshaped (a delete-advance, recursive toggle, or the

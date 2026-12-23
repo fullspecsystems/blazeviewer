@@ -85,6 +85,8 @@ mod jpeg_orientation;
 pub mod keymap;
 pub mod launch;
 pub mod library_fetch;
+pub mod library_tree;
+pub mod library_view;
 pub mod live_model;
 mod live_pair;
 // The off-thread video Details probe (task #98): opening a container is an unbounded

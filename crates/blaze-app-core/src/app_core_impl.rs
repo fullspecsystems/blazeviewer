@@ -31,6 +31,7 @@ mod frame_capture;
 mod image_text;
 mod item_kind;
 mod library_fetch;
+mod library_view;
 mod live_model;
 mod live_photo;
 mod menu;
@@ -395,6 +396,7 @@ impl AppCore {
             vector_detail: Default::default(),
             scad_watch: Default::default(),
             library: None,
+            library_view: None,
             anim_stream: None,
             video: None,
             movie_volume: 100,
@@ -1519,6 +1521,7 @@ impl AppCore {
         self.tick_export_prefs();
         // 1. Absorb finished decodes (uploads; presents the target if it arrived). A photo
         // library's pictures join them, and what's still missing is asked for after.
+        self.poll_library_view();
         self.poll_library(now);
         self.drain_results();
         self.request_library();

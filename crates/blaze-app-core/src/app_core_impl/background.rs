@@ -29,6 +29,7 @@ impl AppCore {
                 }
                 self.forget_pending_archive_pdf(None);
             }
+            Some((_, crate::background::OpKind::Library)) => self.drop_library_load(),
             None => {}
         }
     }

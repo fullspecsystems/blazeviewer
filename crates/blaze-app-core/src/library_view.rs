@@ -1,0 +1,88 @@
+//! An open photo library: which album is on screen, the tree around it, and the photo to come back
+//! to in each (task #88). The `AppCore` half is `app_core_impl/library_view.rs`; the pictures are
+//! [`library_fetch`](crate::library_fetch)'s job.
+//!
+//! **In memory only, and gone when the library closes.** No album, photo or place in one is ever
+//! written down.
+
+use crate::background::OpId;
+use crate::library_fetch::PhotoProvider;
+use crate::library_tree::LibraryTree;
+use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Albums being read at a time. More means the library has stopped answering, and every key press
+/// would leave one more thread waiting.
+pub(crate) const MAX_READERS: usize = 4;
+
+/// A photo library to look at: what's in it, and (as a [`PhotoProvider`]) its pictures. Asked from
+/// a worker, because the answers can take a moment, or not come.
+pub trait PhotoLibrary: PhotoProvider {
+    /// What's directly in `parent`, in the library's own order. `None` = the top.
+    fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection>;
+    /// The photos in `which`. `order` is for the library's own collections. Albums have theirs.
+    fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem>;
+}
+
+/// An album a worker is reading.
+pub(crate) struct Loading {
+    pub id: OpId,
+    pub what: CollectionId,
+    /// The photo to start at, when it's there.
+    pub at: Option<Arc<str>>,
+    pub answer: Receiver<Loaded>,
+    pub since: Instant,
+    /// Someone has been told it's taking long.
+    pub said: bool,
+}
+
+pub(crate) struct Loaded {
+    /// With the first album comes the whole tree.
+    pub tree: Option<LibraryTree>,
+    pub items: Vec<LibraryItem>,
+}
+
+pub struct LibraryView {
+    pub(crate) library: Arc<dyn PhotoLibrary>,
+    pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
+    pub tree: LibraryTree,
+    /// The album on screen. `None` until the first one is read: the last deck is still up.
+    pub current: Option<CollectionId>,
+    pub order: LibraryOrder,
+    /// The photo someone left each album at.
+    pub(crate) places: HashMap<CollectionId, Arc<str>>,
+    pub(crate) loading: Option<Loading>,
+    /// Every worker that's still reading holds one of these.
+    pub(crate) readers: Arc<()>,
+}
+
+impl LibraryView {
+    pub fn new(
+        library: Arc<dyn PhotoLibrary>,
+        order: LibraryOrder,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            library,
+            wake,
+            tree: LibraryTree::default(),
+            current: None,
+            order,
+            places: HashMap::new(),
+            loading: None,
+            readers: Arc::default(),
+        }
+    }
+
+    /// What Next Folder counts from: the album that's coming, if one is. Pressing it twice quickly
+    /// goes two albums on.
+    pub(crate) fn heading_for(&self) -> Option<&CollectionId> {
+        self.loading
+            .as_ref()
+            .map(|l| &l.what)
+            .or(self.current.as_ref())
+    }
+}

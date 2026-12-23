@@ -193,6 +193,7 @@ impl AppCore {
         // still, though: a model redrawn in a new colour shows it there already.
         let not_ready = self.target_pending()
             || self.library_loading(now)
+            || self.album_loading(now)
             || (self.sharpen_now().is_some() && !self.live_model.active);
         if not_ready {
             self.pie_finish = None;

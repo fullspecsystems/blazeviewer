@@ -12,6 +12,7 @@
 use crate::workers::Workers;
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
 use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
+use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
     sort_by_date, Collection, CollectionId, HeldFile, LibraryItem, LibraryOrder,
@@ -88,8 +89,8 @@ enum Running {
 
 #[derive(Default)]
 struct State {
-    /// The photos of the last two collections that were listed. The deck on screen is the older one
-    /// until the window has switched.
+    /// The photos of the last two collections that were listed, so most requests needn't look theirs
+    /// up again.
     assets: [HashMap<Arc<str>, Arc<Shared<PHAsset>>>; 2],
     running: HashMap<u64, Running>,
 }
@@ -109,10 +110,11 @@ impl PhotosLibrary {
             state: Arc::default(),
         })
     }
+}
 
-    /// What's directly in `parent`, in the order Photos shows it. `None` = the top of the tree.
-    /// Takes milliseconds, but asks the system's photo service: not for the main thread.
-    pub fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
+impl PhotoLibrary for PhotosLibrary {
+    /// In the order Photos shows them. Takes milliseconds, but asks the system's photo service.
+    fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
         autoreleasepool(|_| match parent {
             None => {
                 let plain = |id| Collection {
@@ -140,10 +142,9 @@ impl PhotosLibrary {
         })
     }
 
-    /// The photos and videos in `which`, and from here on the ones [`PhotoProvider::start`] knows.
-    /// Not for the main thread: a tenth of a second for a large library, and more when the service
-    /// is busy.
-    pub fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+    /// The photos and videos in `which`. A tenth of a second for a large library, and more when
+    /// the service is busy.
+    fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         autoreleasepool(|_| {
             // SAFETY: class methods with nil options, and collections PhotoKit just gave us. Nil
             // options leave hidden photos out, and all but the chosen photo of a burst.
@@ -227,6 +228,14 @@ fn describe(c: &PHCollection) -> Option<Collection> {
     }
 }
 
+fn photo(id: &str) -> Option<Arc<Shared<PHAsset>>> {
+    let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
+    // SAFETY: a class method with a list of strings.
+    let r = unsafe { PHAsset::fetchAssetsWithLocalIdentifiers_options(&ids, None) };
+    let found = listed(&r).into_iter().next()?;
+    Some(Arc::new(Shared(found)))
+}
+
 fn album(id: &str) -> Option<Retained<PHAssetCollection>> {
     let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
     // SAFETY: a class method with a list of strings.
@@ -257,32 +266,34 @@ fn favorites() -> Option<Retained<PHAssetCollection>> {
 
 impl PhotoProvider for PhotosLibrary {
     fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
-        let asset = {
+        let known = {
             let mut s = self.state.lock().unwrap();
-            let asset = s.assets.iter().find_map(|a| a.get(id)).cloned();
-            if asset.is_some() {
-                s.running.insert(token, Running::Starting);
-            }
-            asset
+            s.running.insert(token, Running::Starting);
+            s.assets.iter().find_map(|a| a.get(id)).cloned()
         };
+        let id = id.to_owned();
         let request = Request {
             token,
             sink: sink.clone(),
             state: Arc::downgrade(&self.state),
             workers: Arc::downgrade(&self.workers),
         };
-        let Some(asset) = asset else {
-            request.sink.send(token, Event::Failed);
-            return;
-        };
         self.workers.run(move || {
-            autoreleasepool(|_| match want {
-                Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
-                Want::Middle if !network => {
-                    request.local(&asset, &[MIDDLE_EDGE, 512.0, QUICK_EDGE]);
+            if !request.wanted() {
+                return;
+            }
+            autoreleasepool(|_| {
+                let Some(asset) = known.or_else(|| photo(&id)) else {
+                    return request.finish(Event::Failed);
+                };
+                match want {
+                    Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
+                    Want::Middle if !network => {
+                        request.local(&asset, &[MIDDLE_EDGE, 512.0, QUICK_EDGE]);
+                    }
+                    Want::Middle => request.picture(&asset),
+                    Want::Full => request.file(&asset, network),
                 }
-                Want::Middle => request.picture(&asset),
-                Want::Full => request.file(&asset, network),
             });
         });
     }

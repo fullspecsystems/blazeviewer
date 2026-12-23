@@ -148,7 +148,7 @@ impl AppCore {
     /// folder on disk containing the archive file. Silent no-op with nothing
     /// open or at a filesystem root.
     pub fn open_parent_cmd(&mut self) {
-        if self.return_to_archive() {
+        if self.return_to_archive() || self.climb_collection() {
             return;
         }
         if let Some(scope) = &self.archive_scope {
@@ -212,6 +212,9 @@ impl AppCore {
         // Stepping to a sibling folder ends an Open-Parent (⌘↑) climb — the next ⌘↑ restarts
         // from the folder you land on, not the stale climb rung.
         self.climb_anchor = None;
+        if self.step_collection(dir) {
+            return;
+        }
         if let Some(scope) = &self.archive_scope {
             // Scoped into an internal folder: step the archive's internal sibling folders
             // (in-RAM over the entry names), exactly as before.

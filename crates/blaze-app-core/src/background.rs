@@ -44,6 +44,8 @@ pub enum OpKind {
     DirScan,
     /// A one-shot archive open, possibly retrying after a password prompt.
     ArchiveOpen,
+    /// Reading an album of a photo library (task #88).
+    Library,
 }
 
 /// One in-flight operation.

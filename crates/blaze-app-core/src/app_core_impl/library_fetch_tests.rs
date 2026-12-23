@@ -124,13 +124,13 @@ fn album(n: usize, files: &Arc<HeldFiles>) -> Arc<dyn ItemSource> {
 
 /// Remembers what is really on screen, and can refuse.
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
     slots: std::collections::HashMap<usize, (blaze_core::SlotIdentity, u32, u32)>,
     bound: Option<(blaze_core::SlotIdentity, u32, u32)>,
     refuse_uploads: bool,
     refuse_derives: bool,
 }
-struct Recorder(Arc<Mutex<Seen>>);
+pub(crate) struct Recorder(pub(crate) Arc<Mutex<Seen>>);
 
 impl blaze_render::Renderer for Recorder {
     fn resize(&mut self, _: u32, _: u32) {}

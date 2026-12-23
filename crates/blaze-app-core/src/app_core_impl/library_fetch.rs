@@ -396,4 +396,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "library_fetch_tests.rs"]
-mod tests;
+pub(super) mod tests;

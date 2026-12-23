@@ -988,6 +988,8 @@ pub struct AppCore {
     pub scad_watch: crate::scad_watch::WatchState,
     /// The open photo library's fetcher (task #88). `None` for every other deck.
     pub library: Option<crate::library_fetch::LibraryFetch>,
+    /// The open photo library: its albums, and which one is on screen. `None` for every other deck.
+    pub library_view: Option<crate::library_view::LibraryView>,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.
