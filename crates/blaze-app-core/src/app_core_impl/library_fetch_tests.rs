@@ -933,7 +933,7 @@ fn a_video_is_never_fetched_ahead() {
         .install_playlist(Arc::new(deck), "x".into(), None, false, 0, false);
     r.fetch().downloads = Downloads::Full;
     r.pass(3000);
-    assert!(r.core.library_video(1) && r.core.library_next() == Some(1));
+    assert!(r.core.library_video(1) && r.fetch().after.first() == Some(&1));
     let here = r.started(Want::Here);
     assert!(!here.contains(&1) && here.contains(&2), "{here:?}");
     assert!(!r.started(Want::Full).contains(&1));
@@ -1225,6 +1225,84 @@ fn a_fast_run_downloads_nothing() {
         assert!(r.started(Want::Middle).is_empty());
         r.pass(1000);
         assert!(r.started(Want::Full).contains(&8), "that was the pause");
+    }
+}
+
+/// The rig with the app's own limits: every place in memory is taken, and there's 1.5 GB for all.
+/// With a `share` of 4 there's a quarter of that, which is what 48-megapixel photos feel like.
+fn as_in_the_app(n: usize, on_mac: bool, fit: (u32, u32), share: u64) -> Rig {
+    use crate::engine::{ring_capacity, window_for_capacity, RING_BUDGET_BYTES};
+    let mut r = rig(n, Does::Answers, Does::Answers, Does::Answers, fit);
+    r.fake.on_mac.store(on_mac, Ordering::Relaxed);
+    let cap = ring_capacity(u64::from(fit.0) * u64::from(fit.1) * 4);
+    r.core.ring = ResidentRing::new_with_budget(cap, RING_BUDGET_BYTES / share);
+    (r.core.ahead, r.core.behind) = window_for_capacity(cap);
+    r.core.request_prefetch();
+    r
+}
+
+/// Owner report (2026-12-23): black until the whole photo was there, most of all with X. The whole
+/// photos that come ahead had pushed out the small ones, and the ring's "no" was remembered.
+#[test]
+fn there_is_always_a_small_picture_to_go_to() {
+    let all = |on_mac, share| {
+        for fit in [LAPTOP, BIG] {
+            for downloads in [Downloads::Conserve, Downloads::Automatic, Downloads::Full] {
+                go_everywhere(fit, downloads, on_mac, share);
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for (on_mac, share) in [(false, 1), (true, 1), (false, 4), (true, 4)] {
+            s.spawn(move || all(on_mac, share));
+        }
+    });
+}
+
+/// The ring had no room for it while it was far away. That says nothing any more once someone clicks
+/// its thumbnail.
+#[test]
+fn a_photo_that_was_refused_before_still_gets_its_small_picture() {
+    let mut r = as_in_the_app(5000, false, LAPTOP, 1);
+    r.fetch().downloads = Downloads::Full;
+    *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+    let mut tried = 0;
+    for _ in 0..12 {
+        r.pass(1200);
+        let c = &r.core;
+        let refused = |i: &&usize| c.ring.denied(**i, RepKind::Fit);
+        let Some(&to) = c.targets.iter().find(refused) else {
+            r.core.advance(Nav::Forward);
+            continue;
+        };
+        tried += 1;
+        r.core.thumb_jump(to);
+        r.pass(8);
+        assert_eq!(r.on_screen().map(|s| s.0), Some(to));
+    }
+    assert!(tried > 0, "nothing was refused, so this shows nothing");
+}
+
+fn go_everywhere(fit: (u32, u32), downloads: Downloads, on_mac: bool, share: u64) {
+    let story = format!("{fit:?} {downloads:?} on_mac={on_mac} share={share}");
+    let mut r = as_in_the_app(5000, on_mac, fit, share);
+    r.fetch().downloads = downloads;
+    *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+    for i in 0..24 {
+        r.pass(1200);
+        let c = &r.core;
+        let none = |i: &usize| c.ring.slot_for_rep(*i, RepKind::Fit).is_none();
+        let near: Vec<_> = c.one_press_away().filter(none).collect();
+        assert!(near.is_empty(), "{story}, {i}: nothing for {near:?}");
+        // A whole photo from before may still have the place of one far away.
+        let nearby = &c.targets[..c.targets.len().div_ceil(2)];
+        let missing = nearby.iter().filter(|i| none(i)).count();
+        assert_eq!(missing, 0, "{story}, {i}: of {}", nearby.len());
+        let nav = [Nav::Random, Nav::Forward, Nav::Random, Nav::Backward][i % 4];
+        r.core.advance(nav);
+        r.pass(8);
+        let shown = r.on_screen().map(|s| s.0);
+        assert_eq!(shown, r.core.target_item, "{story}, {i}: {nav:?}");
     }
 }
 

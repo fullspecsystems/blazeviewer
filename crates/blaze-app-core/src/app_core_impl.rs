@@ -2889,6 +2889,9 @@ impl AppCore {
                 self.targets.insert(1.min(self.targets.len()), pin);
             }
         }
+        if self.source.remote() {
+            self.rank_library_targets();
+        }
         // Phase-4 bounded retry: a failed item RE-ENTERING a domain's demand
         // (after leaving it) gets one second chance — the gate lifts and the
         // normal machinery re-requests it. Transient SMB hiccups heal; corrupt

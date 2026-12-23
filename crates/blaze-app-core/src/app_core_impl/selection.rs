@@ -231,7 +231,7 @@ impl AppCore {
 
     /// Whether Next and Previous go through the selected photos only. While the panel shows that:
     /// otherwise photos would be skipped for no visible reason.
-    fn among_selected(&self) -> bool {
+    pub(super) fn among_selected(&self) -> bool {
         self.selection.only && !self.selection.is_empty() && self.thumbs_visible()
     }
 

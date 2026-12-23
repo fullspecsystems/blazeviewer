@@ -342,6 +342,8 @@ pub struct LibraryFetch {
     /// The deck all of this is about ([`content_gen`](crate::AppCore::content_gen)).
     pub(crate) deck: Option<u64>,
     pub(crate) visit: Visit,
+    /// The photos that come after the one on screen, in the direction someone is going.
+    pub(crate) after: Vec<usize>,
     pub downloads: Downloads,
     /// Whether anything of the next photo but its quick picture comes ahead of time.
     pub look_ahead: bool,
@@ -381,6 +383,7 @@ impl LibraryFetch {
             waits: HashMap::new(),
             deck: None,
             visit: Visit::default(),
+            after: Vec::new(),
             downloads: Downloads::default(),
             look_ahead: true,
             looks: 0,

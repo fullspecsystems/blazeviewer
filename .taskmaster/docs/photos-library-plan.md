@@ -519,9 +519,15 @@ from these tests, not from the code.
     ones that hold something. Newest first, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
     On the owner's library the numbers seem to match Photos. Reading the whole
     tree with them takes 45 to 55 ms there (Giz, three runs), so the photos can go on waiting for it.
-  - **Opening is too slow:** listing All Photos took 469 ms on the owner's library, and the first photo waits for it.
-    Giz measures which step takes the time. Two ways out: read the photos' properties on several threads, or show the
-    newest 100 first and the rest when they're there, the way a folder scan grows.
+  - **Opening:** listing all of the owner's library took 330 to 650 ms, and the first photo waited for it. Nearly all
+    of that is taking the photos out of PhotoKit's result one at a time (Giz, 2026-12-23). A sorted request for the
+    newest 100 takes 3 ms. So an album opens with its first 400 photos, the others follow behind them in place, and
+    the album list comes last. Nothing on screen moves, unless something changed in between: then the deck starts over
+    at the photo on screen.
+  - **Black until the whole photo was there** (the owner, 2026-12-23, most of all with X): in a library a whole photo
+    comes beside the small one, and pushed out whatever ranked last in the ring. After paging that was the photo X leads
+    to, and the refusal to take it back was remembered. While someone rests, whatever is one key press away now ranks
+    first, and the photo on screen is never held to an old refusal.
   - **Slides keep their pace** (Giz found a stutter at 0.1 s a slide: every slide waited for 250 ms before anything was
     prepared, and up to 3 s for a better picture). Measured by Giz: a 1024 px picture that's on the Mac takes 1.0 ms
     at the median and 4.9 ms at most. 24 of 100 photos that are only in iCloud have one too.

@@ -7,7 +7,7 @@ use crate::library_fetch::{
     Event, LibraryFetch, Size, Trouble, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES,
     QUICK_EDGE, REST, SETTLE, SLIDE_LOOK, SLIDE_RUSH, SLOW,
 };
-use blaze_core::RepKind;
+use blaze_core::{Direction, RepKind};
 
 /// How far ahead pictures are ready for slides in a rush.
 const RUSH_AHEAD: Duration = Duration::from_secs(1);
@@ -240,22 +240,10 @@ impl AppCore {
         }
     }
 
-    /// The photo likely to come after this one. The compare pin sits second in the list of
-    /// targets, but isn't it.
-    fn library_next(&self) -> Option<usize> {
-        self.library_after().next()
-    }
-
-    /// And the ones after that, nearest first.
-    fn library_after(&self) -> impl Iterator<Item = usize> + '_ {
-        let other = |&t: &usize| Some(t) != self.target_item && Some(t) != self.compare_pin;
-        self.targets.iter().copied().filter(other)
-    }
-
     /// When the library needs a look, if nothing else happens first.
     pub(super) fn library_wake(&self, now: Instant) -> Option<Instant> {
         let lib = self.library.as_ref()?;
-        lib.wake(now, self.library_next())
+        lib.wake(now, lib.after.first().copied())
     }
 
     /// Whether the photo on screen is waiting for something better that's really on its way.
@@ -351,7 +339,8 @@ impl AppCore {
         for &t in &self.targets {
             if !sharp(self, t)
                 && lib.fit(t) < Some(Size::Quick)
-                && !self.ring.denied(t, RepKind::Fit)
+                // A refusal from when it ranked lower says nothing about the photo on screen.
+                && (Some(t) == cur || !self.ring.denied(t, RepKind::Fit))
             {
                 wants.push((t, Want::Quick));
             }
@@ -368,10 +357,11 @@ impl AppCore {
             None if generous => (SETTLE, SETTLE),
             None => (SETTLE, REST),
         };
+        let after = lib.after.clone();
         let rush = slide.filter(|&t| t < SLIDE_RUSH && parked);
         if let Some(slide) = rush {
             let ahead = RUSH_AHEAD.as_secs_f64() / slide.as_secs_f64().max(0.01);
-            let near = cur.into_iter().chain(self.library_after());
+            let near = cur.into_iter().chain(after.iter().copied());
             for t in near.take(1 + (ahead.ceil() as usize).min(MOST_RUSHED)) {
                 let soft = lib.fit(t) < Some(Size::Middle) && !sharp(self, t);
                 if soft && self.ring.original_slot(t).is_none() {
@@ -431,7 +421,7 @@ impl AppCore {
                 // Slides too short for whole photos look ahead for the picture in between.
                 let middle = may || slide.is_some();
                 let mut free = MAX_NETWORK;
-                for next in self.library_after().take(lib.how_far()) {
+                for next in after.iter().copied().take(lib.how_far()) {
                     let could = !self.library_video(next)
                         && !full(self, &lib, next)
                         && !sharp(self, next)
@@ -457,7 +447,7 @@ impl AppCore {
         }
         if parked_here {
             // What's coming for the next few goes on when someone gets to the first of them.
-            for next in self.library_after().take(lib.how_far()) {
+            for next in after.iter().copied().take(lib.how_far()) {
                 let goes_on = lib.is_running(next, Want::Full) && lib.may_download();
                 if goes_on && !wants.contains(&(next, Want::Full)) {
                     wants.push((next, Want::Full));
@@ -546,6 +536,64 @@ impl AppCore {
         let job = item.map(|i| crate::decode_pool::Want::display(i, None, false));
         self.pool
             .set_targets(self.epoch, self.content_gen, &self.source, job.as_slice());
+    }
+
+    /// The photos a single key press leads to, likeliest first.
+    fn one_press_away(&self) -> impl Iterator<Item = usize> {
+        let cur = self.playlist.current();
+        let next = cur.map(|c| {
+            let (len, gen) = (self.playlist.len(), self.content_gen);
+            let (forward, back, random, random_back) = if self.among_selected() {
+                let s = &self.selection;
+                let random = |back| s.random(c, back, gen);
+                (
+                    s.step(c, false),
+                    s.step(c, true),
+                    random(false),
+                    random(true),
+                )
+            } else {
+                let wraps = self.playlist.wraps();
+                (
+                    (c + 1 < len).then_some(c + 1).or(wraps.then_some(0)),
+                    c.checked_sub(1).or(wraps.then(|| len - 1)),
+                    self.playlist.peek_random_next(),
+                    self.playlist.peek_random_prev(),
+                )
+            };
+            match self.playlist.last_direction() {
+                Direction::Forward => [forward, random, back, random_back],
+                Direction::Backward => [back, random, forward, random_back],
+                Direction::Random => [random, forward, random_back, back],
+            }
+        });
+        let next = next.into_iter().flatten().flatten();
+        next.filter(move |&i| Some(i) != cur)
+    }
+
+    /// In a folder each photo nearby has one picture, and together they fill the ring. In a library a
+    /// whole photo comes beside the small one, and pushes out whatever ranks last. After paging that
+    /// was the photo X leads to, which stayed black until all of it was there. So while someone
+    /// rests, whatever is one key press away ranks first.
+    pub(super) fn rank_library_targets(&mut self) {
+        let (cur, pin) = (self.playlist.current(), self.compare_pin);
+        if let Some(lib) = &mut self.library {
+            let others = self.targets.iter().copied();
+            let others = others.filter(|&t| Some(t) != cur && Some(t) != pin);
+            lib.after = others.take(MOST_RUSHED).collect();
+        }
+        if self.held_nav().is_none() {
+            let first = 1 + usize::from(self.compare_pin.is_some());
+            let mut at = first.min(self.targets.len());
+            for i in self.one_press_away().collect::<Vec<_>>() {
+                if self.targets[..at].contains(&i) {
+                    continue;
+                }
+                self.targets.retain(|&t| t != i);
+                self.targets.insert(at, i);
+                at += 1;
+            }
+        }
     }
 
     /// Don't fetch a full picture the ring couldn't keep. Counted as if it were HDR, at twice the
