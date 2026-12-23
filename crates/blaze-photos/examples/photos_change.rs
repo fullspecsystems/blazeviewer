@@ -93,6 +93,25 @@ mod mac {
             true
         }
 
+        /// What Photos says is in this album, until it's right.
+        fn number(&mut self, what: &str, of: &CollectionId, should: usize) {
+            let start = std::time::Instant::now();
+            let mut said = Vec::new();
+            loop {
+                let all = self.library.collections(Some(&CollectionId::Albums));
+                let now = all.iter().find(|a| a.id == *of).and_then(|a| a.count);
+                let ms = start.elapsed().as_millis();
+                if said.last().is_none_or(|(_, n)| *n != now) {
+                    said.push((ms, now));
+                }
+                if now == Some(should) || ms > 3000 {
+                    println!("      {what}: {should} in it, Photos said (ms, number) {said:?}");
+                    return self.is("the number is right", now, Some(should));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+
         /// A change that has to work. What it did.
         fn done(&mut self, what: &str, change: &Change) -> Changed {
             match self.ask(change, 20) {
@@ -219,6 +238,7 @@ mod mac {
             to: id.clone(),
         };
         let added = c.done("add three, one of them known", &add);
+        c.number("after adding", &album, 5);
         c.is("two were new", added.photos.clone(), of(&[1, 3]));
         let whole = [4, 0, 2, 1, 3];
         c.is("they're at the end", c.ids(&album), of(&whole));
@@ -234,11 +254,13 @@ mod mac {
         let told = c.told_gone(&album, &all[0]);
         c.is("it's told to have gone", told, true);
         let second = c.done("take out the third", &out(2));
+        c.number("after taking out", &album, 3);
         c.is("three are left", c.ids(&album), of(&[4, 1, 3]));
         for (what, change, did) in [("third", out(2), second), ("second", out(0), first)] {
             let back = change.undone_by(&did).expect("that can be undone");
             c.done(&format!("put the {what} back"), &back);
         }
+        c.number("after putting back", &album, 5);
         c.is("everything is where it was", c.ids(&album), of(&whole));
         let both = Change::TakeOut {
             photos: of(&[0, 3]),

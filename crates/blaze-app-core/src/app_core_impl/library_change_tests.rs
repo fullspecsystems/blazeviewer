@@ -9,6 +9,7 @@ use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
 use crate::library_model::{Album, LibraryModel};
 use crate::library_view::LibraryOptions;
 use blaze_source::library::{Collection, LibraryItem, LibraryOrder};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -24,7 +25,19 @@ enum Mood {
     ReadOnly,
 }
 
-struct Lib(Mutex<(LibraryModel, Mood)>, Mutex<Vec<(Answer, Reply)>>);
+struct Lib(
+    Mutex<(LibraryModel, Mood)>,
+    Mutex<Vec<(Answer, Reply)>>,
+    /// Lists of albums that were read, and what holds them up on their way.
+    (AtomicUsize, Mutex<()>),
+);
+
+impl Lib {
+    fn on_its_way(&self) {
+        self.2 .0.fetch_add(1, Ordering::SeqCst);
+        drop(self.2 .1.lock().unwrap());
+    }
+}
 
 impl PhotoProvider for Lib {
     fn start(&self, token: u64, _: &str, want: Want, _: bool, sink: &Sink) {
@@ -38,26 +51,33 @@ impl PhotoProvider for Lib {
 
 impl PhotoLibrary for Lib {
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
-        let c = |id, title: &str, takes_photos| Collection {
+        let c = |id, title: &str, count, takes_photos| Collection {
             id,
             title: title.into(),
-            count: None,
+            count,
             takes_photos,
         };
         if parent.is_some() {
             return Vec::new();
         }
         let mut all = vec![
-            c(CollectionId::All, "", false),
-            c(CollectionId::Favorites, "", false),
+            c(CollectionId::All, "", None, false),
+            c(CollectionId::Favorites, "", None, false),
         ];
-        let model = &self.0.lock().unwrap().0;
-        let albums = model.albums.iter();
-        all.extend(albums.map(|a| c(CollectionId::Album(a.id.clone()), &a.title, !a.locked)));
+        let held = self.0.lock().unwrap();
+        let albums = held.0.albums.iter();
+        all.extend(albums.map(|a| {
+            let id = CollectionId::Album(a.id.clone());
+            c(id, &a.title, Some(a.photos.len()), !a.locked)
+        }));
+        drop(held);
+        self.on_its_way();
         all
     }
     fn items(&self, which: &CollectionId, _: LibraryOrder) -> Vec<LibraryItem> {
-        self.0.lock().unwrap().0.read(which)
+        let items = self.0.lock().unwrap().0.read(which);
+        self.on_its_way();
+        items
     }
     fn date_text(&self, _: i64, _: Option<&str>) -> Option<String> {
         None
@@ -126,7 +146,8 @@ fn rig() -> Rig {
             make("s", "Shared", "a", true),
         ],
     );
-    let lib = Arc::new(Lib(Mutex::new((model, Mood::Willing)), Mutex::default()));
+    let model = Mutex::new((model, Mood::Willing));
+    let lib = Arc::new(Lib(model, Mutex::default(), Default::default()));
     let mut core = test_core();
     core.native_toast = true;
     core.ring = ResidentRing::new(24);
@@ -416,6 +437,58 @@ fn a_no_changes_nothing() {
         r.lib.0.lock().unwrap().0.apply(&delete);
         assert_eq!(r.said(), "That photo is no longer here");
     }
+}
+
+/// The number beside the album in the panel, also when the album on screen is read again.
+#[test]
+fn the_number_beside_an_album_follows_every_change() {
+    let mut r = rig();
+    r.open(album("p"));
+    let number = |r: &Rig| {
+        let view = r.core.library_view.as_ref().unwrap();
+        view.tree.get(&album("p")).unwrap().count
+    };
+    for left in [2, 1, 0] {
+        r.core.dispatch_action(Action::Delete);
+        r.settle();
+        assert_eq!(number(&r), Some(left));
+    }
+    for back in [1, 2, 3] {
+        r.core.dispatch_action(Action::Undo);
+        r.settle();
+        assert_eq!(number(&r), Some(back));
+    }
+}
+
+/// Filing quickly: the second photo is in the album before the list with the first has come.
+#[test]
+fn a_change_while_the_list_is_being_read_counts_too() {
+    let mut r = rig();
+    r.open(album("p"));
+    // Twice the same, the second one while the first is being read.
+    let twice = |r: &mut Rig, action: Action| {
+        let lib = r.lib.clone();
+        let slow = lib.2 .1.lock().unwrap();
+        let read = lib.2 .0.load(Ordering::SeqCst);
+        r.core.dispatch_action(action);
+        r.pass(8);
+        while lib.2 .0.load(Ordering::SeqCst) == read {
+            std::thread::yield_now();
+        }
+        r.core.dispatch_action(action);
+        r.pass(8);
+        drop(slow);
+        r.settle();
+    };
+    let number = |r: &Rig| {
+        let view = r.core.library_view.as_ref().unwrap();
+        view.tree.get(&album("p")).unwrap().count
+    };
+    twice(&mut r, Action::Delete);
+    assert_eq!((r.deck(), number(&r)), ("f".into(), Some(1)));
+    // The album is read again for each photo that comes back.
+    twice(&mut r, Action::Undo);
+    assert_eq!((r.deck(), number(&r)), ("bdf".into(), Some(3)));
 }
 
 /// The owner's decision, 2026-12-23.

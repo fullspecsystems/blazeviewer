@@ -45,6 +45,7 @@ use objc2_photos::{
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// PhotoKit's synchronous requests, for pictures that are on this Mac. Measured: 8 threads get about
@@ -145,6 +146,8 @@ pub struct PhotosLibrary {
     watch: Arc<Watch>,
     disk: Arc<Mutex<DiskSpace>>,
     connection: Watching,
+    /// See [`count_exactly`](PhotosLibrary::count_exactly).
+    exact: AtomicBool,
 }
 
 impl PhotosLibrary {
@@ -157,7 +160,15 @@ impl PhotosLibrary {
             watch: Arc::default(),
             disk: Arc::new(Mutex::new(crate::space::left())),
             connection: Watching::start(),
+            exact: AtomicBool::new(false),
         })
+    }
+
+    /// From now on, count what's in each album. Photos' own number comes with the list and costs
+    /// nothing, but it's an estimate. On a test library it was still wrong three seconds after a photo
+    /// was added, so it's no use once we change albums.
+    pub fn count_exactly(&self) {
+        self.exact.store(true, Ordering::Relaxed);
     }
 
     /// How many changes Photos has told us about, and how long the slowest took to go through. For
@@ -281,6 +292,7 @@ impl PhotoLibrary for PhotosLibrary {
         if !crate::changes_offered() {
             return reply(Answer::NotAllowed);
         }
+        self.count_exactly();
         // Rare enough for a thread of its own. One that PhotoKit keeps waiting stops nothing else.
         std::thread::spawn(move || crate::edit::change(&change, reply));
     }
@@ -317,6 +329,7 @@ impl PhotoLibrary for PhotosLibrary {
 
     /// In the order Photos shows them. Takes milliseconds, but asks the system's photo service.
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
+        let exact = self.exact.load(Ordering::Relaxed);
         autoreleasepool(|_| match parent {
             None => {
                 let plain = |id| Collection {
@@ -326,7 +339,7 @@ impl PhotoLibrary for PhotosLibrary {
                     takes_photos: false,
                 };
                 let mut all = vec![plain(CollectionId::All), plain(CollectionId::Favorites)];
-                if !own_collections().is_empty() {
+                if !own_collections(false).is_empty() {
                     all.push(plain(CollectionId::Albums));
                 }
                 // Last, so that Next Album goes through someone's own albums first.
@@ -335,7 +348,7 @@ impl PhotoLibrary for PhotosLibrary {
                 }
                 all
             }
-            Some(CollectionId::Albums) => own_collections(),
+            Some(CollectionId::Albums) => own_collections(exact),
             Some(CollectionId::Folder(id)) => {
                 let Some(folder) = folder(id) else {
                     return Vec::new();
@@ -344,7 +357,10 @@ impl PhotoLibrary for PhotosLibrary {
                 let inside = unsafe {
                     PHCollection::fetchCollectionsInCollectionList_options(&folder, None)
                 };
-                listed(&inside).iter().filter_map(|c| describe(c)).collect()
+                listed(&inside)
+                    .iter()
+                    .filter_map(|c| describe(c, exact))
+                    .collect()
             }
             Some(CollectionId::MediaTypes) => MediaKind::ALL
                 .into_iter()
@@ -451,7 +467,7 @@ pub(crate) fn listed<T: objc2::Message>(r: &PHFetchResult<T>) -> Vec<Retained<T>
 
 /// An album or a folder. `None` for a kind we don't know: macOS returns some that aren't documented,
 /// and leaving one out beats showing something odd.
-fn describe(c: &PHCollection) -> Option<Collection> {
+fn describe(c: &PHCollection, exact: bool) -> Option<Collection> {
     // SAFETY: plain property reads.
     unsafe {
         let id: Arc<str> = c.localIdentifier().to_string().into();
@@ -463,7 +479,10 @@ fn describe(c: &PHCollection) -> Option<Collection> {
                 return None;
             }
             // `NSNotFound` when it would have to count.
-            let count = album.estimatedAssetCount();
+            let count = match exact {
+                true => PHAsset::fetchAssetsInAssetCollection_options(album, None).count(),
+                false => album.estimatedAssetCount(),
+            };
             return Some(Collection {
                 id: CollectionId::Album(id),
                 title,
@@ -507,10 +526,13 @@ fn folder(id: &str) -> Option<Retained<PHCollectionList>> {
 }
 
 /// The albums and folders someone has made, in their own order.
-fn own_collections() -> Vec<Collection> {
+fn own_collections(exact: bool) -> Vec<Collection> {
     // SAFETY: a class method that takes nil options.
     let top = unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) };
-    listed(&top).iter().filter_map(|c| describe(c)).collect()
+    listed(&top)
+        .iter()
+        .filter_map(|c| describe(c, exact))
+        .collect()
 }
 
 fn favorites() -> Option<Retained<PHAssetCollection>> {

@@ -171,6 +171,21 @@ mod mac {
             ms(took),
             rows.len()
         );
+        // Only once Blaze has changed something: then it counts the albums itself.
+        doing("counting every album");
+        library.count_exactly();
+        let t = Instant::now();
+        let exact = LibraryTree::read(|p| library.collections(p));
+        let took = t.elapsed();
+        let other = exact.all().filter(|(c, _)| {
+            let before = tree.get(&c.id).and_then(|c| c.count);
+            before.is_some() && before != c.count
+        });
+        println!(
+            "every album counted: {took:.1?}, {} of {} differ from Photos' estimate",
+            other.count(),
+            exact.all().count()
+        );
 
         doing("listing photos");
         for (name, which) in [

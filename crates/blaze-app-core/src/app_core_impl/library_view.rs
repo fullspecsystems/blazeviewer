@@ -352,7 +352,7 @@ impl AppCore {
                 Ok(Loaded::Tree(mut tree)) => {
                     tree.keep_open(&view.tree);
                     view.tree = tree;
-                    view.tree_due = false;
+                    view.tree_due = view.again.is_some();
                     if let Some(current) = view.current.clone() {
                         view.tree.reveal(&current);
                     }
@@ -376,7 +376,7 @@ impl AppCore {
                     if lost {
                         self.show_toast("Couldn't list the whole album");
                     }
-                    return;
+                    return self.read_once_more();
                 }
             }
         }

@@ -143,12 +143,22 @@ pub(crate) enum Going {
 /// 3 ms, all of them some 500.
 pub(crate) const FIRST: usize = 400;
 
+/// What [`LibraryView::again`] is about.
+pub(crate) enum Again {
+    /// The names and numbers of the albums.
+    Tree,
+    /// This album, to open at that photo. The tree comes with it.
+    Album(CollectionId, Option<Arc<str>>),
+}
+
 pub struct LibraryView {
     pub(crate) library: Arc<dyn PhotoLibrary>,
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     pub tree: LibraryTree,
     /// The tree is still to be read, or read again.
     pub(crate) tree_due: bool,
+    /// Something changed while a list was on its way, so it may not be in there. To be read once more.
+    pub(crate) again: Option<Again>,
     /// Someone has been told why pictures stay small.
     pub(crate) said_low_space: bool,
     pub(crate) said_low_data: bool,
@@ -211,6 +221,7 @@ impl LibraryView {
                 Some(_) => Vec::new(),
             }),
             tree_due: true,
+            again: None,
             said_low_space: false,
             said_low_data: false,
             said_trouble: None,

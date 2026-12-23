@@ -7,7 +7,7 @@
 use super::*;
 use crate::library_change::{AlbumChoice, AlbumChosen, Answer, Change, Changed, Choosing, PhotoId};
 use crate::library_tree::{title, LibraryTree};
-use crate::library_view::{Asked, Loaded, PhotoLibrary, Rest};
+use crate::library_view::{Again, Asked, Loaded, PhotoLibrary, Rest};
 use blaze_source::library::CollectionId;
 use std::collections::HashSet;
 
@@ -474,12 +474,27 @@ impl AppCore {
         let Some(mut view) = self.library_view.take() else {
             return;
         };
-        if view.loading.is_some() || view.rest.as_ref().is_some_and(|r| r.items_due) {
-            self.library_view = Some(view); // it's being read as it is
+        if view.loading.is_some() || view.rest.is_some() {
+            view.again = Some(Again::Album(what, at));
+            self.library_view = Some(view);
             return;
         }
         self.remember_place(&mut view);
         self.load_collection(view, what, at);
+    }
+
+    /// A list has come. If something changed while it was on its way, there's another to read.
+    pub(super) fn read_once_more(&mut self) {
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        match view.again.take() {
+            Some(Again::Album(what, at)) if view.current.as_ref() == Some(&what) => {
+                self.read_album_again(what, at);
+            }
+            Some(_) => self.read_tree_again(),
+            None => {}
+        }
     }
 
     /// The names and numbers in the Albums panel.
@@ -488,7 +503,8 @@ impl AppCore {
             return;
         };
         if view.rest.is_some() || view.loading.is_some() {
-            return; // the next album brings it along
+            view.again.get_or_insert(Again::Tree);
+            return;
         }
         let (tx, answer) = std::sync::mpsc::channel();
         let (library, wake) = (view.library.clone(), view.wake.clone());
