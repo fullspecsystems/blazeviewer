@@ -18,6 +18,7 @@ struct Fake {
     asked: Mutex<Vec<(CollectionId, LibraryOrder)>>,
     /// Every request for a picture: its token, and whether it may use the internet.
     pictures: Mutex<Vec<(u64, Want, bool)>>,
+    cancelled: Mutex<Vec<u64>>,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -48,7 +49,9 @@ impl PhotoProvider for Fake {
         }
     }
 
-    fn cancel(&self, _: u64) {}
+    fn cancel(&self, token: u64) {
+        self.cancelled.lock().unwrap().push(token);
+    }
 }
 
 impl PhotoLibrary for Fake {
@@ -462,14 +465,46 @@ fn turning_the_library_around_counts_when_going_back_to_it() {
 fn a_photo_without_a_name_goes_by_its_album() {
     let mut r = opened();
     let title = |r: &mut Rig| {
-        let titles = r.core.effects.drain(..).filter_map(|e| match e {
+        let mut titles = r.core.effects.drain(..).filter_map(|e| match e {
             contract::CoreEffect::SetTitle(t) => Some(t),
             _ => None,
         });
-        titles.last()
+        titles.next_back()
     };
     r.forward();
     assert_eq!(title(&mut r).as_deref(), Some("All Photos (2/6)"));
     r.step(1);
     assert_eq!(title(&mut r).as_deref(), Some("2025/26 (1/2)"));
+}
+
+#[test]
+fn a_copy_that_another_album_calls_off_is_said() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    r.core.copy_image();
+    r.pass(50);
+    r.step(1);
+    let toast = r.core.toast_native.as_ref().map(|t| t.message.as_str());
+    assert_eq!(toast, Some("Couldn't get the original photo"));
+}
+
+/// The request that's under way was made when downloads were still allowed.
+#[test]
+fn turning_downloads_off_stops_the_one_under_way() {
+    let mut r = opened();
+    r.pass(400);
+    let middles = |r: &Rig| {
+        let all = r.fake.pictures.lock().unwrap();
+        let of = |p: &&(u64, Want, bool)| p.1 == Want::Middle;
+        all.iter().filter(of).copied().collect::<Vec<_>>()
+    };
+    let before = middles(&r);
+    assert!(before.last().is_some_and(|p| p.2), "{before:?}");
+    r.core.set_library_downloads(false);
+    r.pass(400);
+    let after = middles(&r);
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(!after.last().unwrap().2, "asked again, on the Mac only");
+    let cancelled = r.fake.cancelled.lock().unwrap();
+    assert!(cancelled.contains(&before.last().unwrap().0));
 }

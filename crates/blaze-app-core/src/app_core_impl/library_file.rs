@@ -21,6 +21,34 @@ impl AppCore {
         self.source.remote() && self.source.size_hint(item).is_none()
     }
 
+    /// The deck a worker should read `item` from, and where in it. For a library that's one with just
+    /// this photo: its file leaves the real deck as soon as someone moves on.
+    pub(super) fn deck_to_read(&self, item: usize) -> (Arc<dyn ItemSource>, usize) {
+        let held = self.library.as_ref().filter(|_| self.source.remote());
+        match held.and_then(|l| l.files.get(item)) {
+            Some(file) => (Arc::new(LibrarySource::just(file)), 0),
+            None => (Arc::clone(&self.source), item),
+        }
+    }
+
+    /// Someone copied something else: a copy that's still on its way must not replace it.
+    pub(super) fn drop_copies_under_way(&mut self) {
+        if let Some(lib) = &mut self.library {
+            lib.errands.clear();
+        }
+        // The same for what's still being read. It's worth finishing for the panel, not for the
+        // clipboard.
+        if let Some(scan) = &mut self.text_scan {
+            scan.copy_when_done = false;
+        }
+        if let Some(scan) = &mut self.describe_scan {
+            scan.copy_when_done = false;
+        }
+        if let Some(probe) = &mut self.details_probe {
+            probe.copy_when_done = false;
+        }
+    }
+
     /// Do `errand` for the photo `item`, now if its file is here. Returns false outside a library.
     /// A newer one of the same kind takes the place of one that's still waiting.
     pub(super) fn run_errand(&mut self, item: usize, errand: Errand) -> bool {
@@ -81,6 +109,7 @@ impl AppCore {
 mod tests {
     use super::*;
     use crate::app_core_impl::library_fetch::tests::{rig, Does, Rig, LAPTOP};
+    use crate::app_core_impl::test_support::{clipboard_text_effects, text_result};
     use crate::library_fetch::Event;
 
     fn file(width: u32) -> Event {
@@ -321,5 +350,39 @@ mod tests {
         assert_eq!(toast(&r), "Photos in a library don't have a file path");
         let wrote = |e: &_| matches!(e, contract::CoreEffect::WriteClipboard(_));
         assert!(!r.core.effects.iter().any(wrote));
+    }
+
+    /// Someone has copied something newer in the meantime.
+    #[test]
+    fn an_older_copy_never_replaces_a_newer_one() {
+        let mut r = browsing();
+        r.core.dispatch_action(Action::Copy);
+        r.pass(50);
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        r.core
+            .recognized_text
+            .insert(1, text_result(&[], &["newer"]));
+        r.core.dispatch_action(Action::CopyImageText);
+        assert_eq!(clipboard_text_effects(&r.core).len(), 1);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.pass(50);
+        assert_eq!(copied(&mut r), None);
+    }
+
+    /// The file leaves the deck as soon as someone moves on, and the worker may not have read it yet.
+    #[test]
+    fn text_is_read_from_a_file_that_stays() {
+        let mut r = browsing();
+        r.core.view.zoom = 2.0;
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.pass(100);
+        assert!(r.files.has(0));
+        let (deck, at) = r.core.deck_to_read(0);
+        r.core.advance(Nav::Forward);
+        r.pass(100);
+        assert!(!r.files.has(0));
+        assert!(deck.bytes(at).is_ok());
     }
 }

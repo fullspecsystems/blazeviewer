@@ -53,6 +53,19 @@ impl AppCore {
     /// Clear the drawn tree's visuals without closing the pane (a tab switch to
     /// Thumbnails): the CPU tree quad / panel state drops; `folder_tree_open`
     /// stays true because the pane is still open — on the Thumbnails tab.
+    /// Go on filling the strip while a tile in view is missing. While someone moves through the
+    /// photos, each step makes a plan anyway.
+    pub(super) fn fill_the_strip(&mut self) {
+        if !self.thumbs_visible() || self.held_nav().is_some() {
+            return;
+        }
+        let failed = &self.failed;
+        let len = self.playlist.len();
+        if self.thumbs.plan_again(len, |i| failed.contains(&i)) {
+            self.request_prefetch();
+        }
+    }
+
     fn hide_folder_tree_visuals_for_tab_switch(&mut self) {
         let was_open = self.folder_tree_open;
         self.hide_folder_tree();
@@ -884,11 +897,8 @@ mod tests {
             assert!(std::time::Instant::now() < end, "the tiles never came");
             core.now += Duration::from_millis(8);
             core.tick();
-            // The panel asks for the rest as tiles come in.
-            let changed = |e: &_| matches!(e, contract::CoreEffect::PanelsChanged);
-            if core.effects.drain(..).any(|e| changed(&e)) {
-                core.request_prefetch();
-            }
+            // Neither app's panel asks again on its own: the core has to go on by itself.
+            core.effects.clear();
             std::thread::sleep(Duration::from_millis(1));
         }
         let twice: Vec<_> = (100..160)

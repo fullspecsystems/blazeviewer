@@ -622,6 +622,7 @@ impl AppCore {
                 | Action::CopyDescription
         ) {
             self.frame_capture.copy = None;
+            self.drop_copies_under_way();
         }
         // Any command moves past an export notice (task #89) — except the one that acts on it.
         if action != Action::RevealLastExport {
@@ -1548,6 +1549,7 @@ impl AppCore {
         if self.thumbs.poll(self.playlist.current().unwrap_or(0)) && self.thumbs_visible() {
             self.emit_panels_changed();
         }
+        self.fill_the_strip();
 
         // 1a. Bound the regenerable per-item caches so browsing tens of thousands of photos
         // can't grow them without limit. Cheap when under the high-water mark (length checks).

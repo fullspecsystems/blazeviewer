@@ -57,6 +57,11 @@ impl Workers {
         ready.notify_one();
     }
 
+    /// How many jobs are still in line.
+    pub fn waiting(&self) -> usize {
+        lock(&self.shared.0).jobs.len()
+    }
+
     /// Take what's still in line for a request out of it.
     pub fn forget(&self, token: u64) {
         let (queue, _) = &*self.shared;
@@ -181,7 +186,9 @@ mod tests {
     fn a_cancelled_request_leaves_the_line() {
         let (workers, gate) = busy(OnClose::Drop);
         let rx = reports(&workers, &[1, 2, 1, 3]);
+        assert_eq!(workers.waiting(), 4);
         workers.forget(1);
+        assert_eq!(workers.waiting(), 2);
         drop(gate);
         assert_eq!(rx.recv_timeout(SOON), Ok(2));
         assert_eq!(rx.recv_timeout(SOON), Ok(3));

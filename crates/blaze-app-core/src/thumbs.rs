@@ -104,6 +104,8 @@ pub struct Thumbs {
     in_flight: usize,
     /// Pictures for tiles that the derive queue had no room for.
     waiting: VecDeque<(usize, DecodedImage)>,
+    /// The viewport of the last [`plan_again`](Self::plan_again), and how much was left then.
+    planned: Option<((usize, usize), usize)>,
     /// Items with an accepted offer whose derived tile has not yet landed in
     /// the cache (task #114, review f8): without this, a `Chosen` selection
     /// whose tile is still in the derive queue reads as EVICTED to the fill
@@ -141,6 +143,7 @@ impl Default for Thumbs {
             rx: None,
             in_flight: 0,
             waiting: VecDeque::new(),
+            planned: None,
             pending: HashSet::new(),
             next_seq: 0,
             fence: HashMap::new(),
@@ -249,6 +252,27 @@ impl Thumbs {
     /// How many more tiles to plan for. Fewer while some wait, so their pictures can't pile up.
     pub fn room(&self) -> usize {
         THUMB_MAX_FILL_JOBS.saturating_sub(self.waiting.len())
+    }
+
+    /// Whether it's time to plan the next tiles: one plan covers [`THUMB_MAX_FILL_JOBS`] at most, and
+    /// the panels only speak up when they're scrolled. `lost` names photos that can't be shown at all.
+    ///
+    /// Each yes needs less left than the one before, so this comes to an end, also when the cache
+    /// can't hold all the tiles in view.
+    pub fn plan_again(&mut self, len: usize, lost: impl Fn(usize) -> bool) -> bool {
+        let Some((visible, _)) = self.viewport.filter(|_| self.enabled && len > 0) else {
+            return false;
+        };
+        let missing = (visible.0..=visible.1.min(len - 1))
+            .filter(|&i| self.cache.get(i).is_none() && !self.failed.contains(&i) && !lost(i))
+            .count();
+        let left = missing + self.waiting.len() + self.in_flight;
+        let before = self.planned.filter(|p| p.0 == visible).map(|p| p.1);
+        if missing == 0 || before.is_some_and(|b| left >= b) {
+            return false;
+        }
+        self.planned = Some((visible, left));
+        true
     }
 
     /// Like [`offer`](Self::offer), but hands the picture back when the queue is full.
@@ -390,6 +414,7 @@ impl Thumbs {
         self.failed.clear();
         self.pending.clear();
         self.waiting.clear();
+        self.planned = None;
         self.fence.clear(); // the generation bump fences everything in flight now
     }
 
@@ -410,6 +435,7 @@ impl Thumbs {
         }
         self.pending.retain(|&(_, item)| !pred(item));
         self.waiting.retain(|w| !pred(w.0));
+        self.planned = None;
     }
 }
 
@@ -623,5 +649,51 @@ mod tests {
         t.offer(2, img(1024, 768));
         assert!(poll_until(&mut t, 2));
         assert_eq!(t.cache.tier(2), Some(ThumbTier::Full));
+    }
+
+    /// Tiles from the last place someone scrolled to are still waiting when they stop at a new one,
+    /// so there's no room to plan for it yet.
+    #[test]
+    fn filling_goes_on_when_there_is_room_again() {
+        let mut t = Thumbs::default();
+        t.enable();
+        t.viewport = Some(((100, 140), (100, 140)));
+        assert!(t.plan_again(500, |_| false), "a new place");
+        assert!(!t.plan_again(500, |_| false), "nothing has moved");
+        for i in 0..20 {
+            t.waiting.push_back((i, img(8, 8)));
+        }
+        assert!(
+            !t.plan_again(500, |_| false),
+            "there's more to do, not less"
+        );
+        t.waiting.clear();
+        t.failed.extend(100..110);
+        assert!(t.plan_again(500, |_| false), "ten are never coming");
+        assert!(t.plan_again(500, |i| i < 120), "nor are these");
+        assert!(!t.plan_again(500, |_| true), "nothing left to do");
+        t.viewport = Some(((100, 900), (100, 900)));
+        assert!(t.plan_again(500, |_| false), "and past the end is no photo");
+        t.enabled = false;
+        t.viewport = Some(((0, 5), (0, 5)));
+        assert!(!t.plan_again(500, |_| false), "the strip was never opened");
+    }
+
+    /// A cache that can't hold the tiles in view must not have them made for ever.
+    #[test]
+    fn filling_ends_when_the_cache_is_too_small() {
+        let mut t = Thumbs::default();
+        t.enable();
+        t.cache = ThumbCache::new(1);
+        t.viewport = Some(((0, 40), (0, 40)));
+        let mut plans = 0;
+        for round in 0..1000 {
+            plans += usize::from(t.plan_again(500, |_| false));
+            t.offer_tile(round % 41, img(8, 8));
+            while t.working() {
+                t.poll(0);
+            }
+        }
+        assert!(plans < 50, "{plans}");
     }
 }

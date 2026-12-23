@@ -166,9 +166,10 @@ impl AppCore {
             self.show_toast("Copying video frames isn't supported in this build");
             return;
         }
+        let (source, at) = self.deck_to_read(item);
         let job = CopyJob {
-            source: Arc::clone(&self.source),
-            item,
+            source,
+            item: at,
             rot: self.capture_rotation(item, &frame),
             with_file: false,
             seen: None,

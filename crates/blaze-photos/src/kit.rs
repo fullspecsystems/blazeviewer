@@ -43,6 +43,9 @@ use std::sync::{Arc, Mutex, Weak};
 const LOCAL_THREADS: usize = 8;
 /// For starting a download. PhotoKit does the waiting for it.
 const ASKING_THREADS: usize = 2;
+/// Cancels in line. More means Photos doesn't even take those any more, and a download that nobody
+/// could stop isn't started.
+const MAX_STOPPING: usize = 8;
 /// Only arithmetic: these never get stuck.
 const CONVERT_THREADS: usize = 2;
 
@@ -307,7 +310,11 @@ impl PhotoProvider for PhotosLibrary {
             pools: Arc::downgrade(&self.pools),
         };
         let on_this_mac = matches!(want, Want::Quick | Want::Tile) || !network;
-        let pool = match on_this_mac && want != Want::Full {
+        let local = on_this_mac && want != Want::Full;
+        if !local && self.pools.stopping.waiting() >= MAX_STOPPING {
+            return request.finish(Event::Failed);
+        }
+        let pool = match local {
             true => &self.pools.local,
             false => &self.pools.asking,
         };

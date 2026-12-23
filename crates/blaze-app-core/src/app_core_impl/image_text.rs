@@ -104,7 +104,8 @@ impl AppCore {
     fn start_text_scan(&mut self, item: usize, frame: crate::frame_capture::FrameSource) {
         // Bake the in-RAM rotation override: OCR wants the pixels upright as shown.
         let rot = self.capture_rotation(item, &frame);
-        self.scan_text_in(Arc::clone(&self.source), item, item, frame, rot);
+        let (deck, at) = self.deck_to_read(item);
+        self.scan_text_in(deck, at, item, frame, rot);
     }
 
     /// Read photo `at` of `source`, for `item` of the deck on screen.
@@ -216,6 +217,24 @@ mod tests {
             copy_when_done: copy,
             rx,
         });
+    }
+
+    /// Reading takes a while, and someone copies something else meanwhile.
+    #[test]
+    fn slow_text_never_replaces_a_newer_copy() {
+        let mut core = test_core();
+        core.source = crate::app_core_impl::test_support::five_photos();
+        core.displayed_item = Some(0);
+        feed_scan(&mut core, 0, true, text_result(&[], &["older"]));
+        core.dispatch_action(Action::CopyPath);
+        assert_eq!(clipboard_text_effects(&core).len(), 1);
+        core.poll_text_scan();
+        assert_eq!(clipboard_text_effects(&core).len(), 1, "the path stays");
+        assert_eq!(
+            core.recognized_text[&0].lines,
+            vec!["older"],
+            "for the panel"
+        );
     }
 
     #[test]

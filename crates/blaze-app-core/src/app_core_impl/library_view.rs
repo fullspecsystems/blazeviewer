@@ -52,7 +52,7 @@ impl AppCore {
             view.options.downloads = on;
         }
         if let Some(fetch) = &mut self.library {
-            fetch.downloads = on;
+            fetch.set_downloads(on);
         }
     }
 
@@ -190,7 +190,8 @@ impl AppCore {
             let deck = Arc::new(LibrarySource::new(loaded.items, Arc::clone(&files)));
             let mut fetch = LibraryFetch::new(view.library.clone(), files, view.wake.clone());
             fetch.downloads = view.options.downloads;
-            self.library = Some(fetch);
+            let waiting = self.library.replace(fetch).map_or(0, |l| l.errands.len());
+            self.give_up_errands(waiting);
             // Not under a folder, and nothing to remember: a library leaves no trace.
             self.install_playlist(deck, PathBuf::new(), None, false, start, false);
         }

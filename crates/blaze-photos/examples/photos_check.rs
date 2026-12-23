@@ -28,8 +28,28 @@ mod mac {
     use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder};
     use std::cell::Cell;
     use std::collections::BTreeMap;
-    use std::sync::{mpsc, Arc};
+    use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
+
+    /// What it's doing, for the watchdog.
+    static DOING: Mutex<&str> = Mutex::new("starting");
+
+    fn doing(what: &'static str) {
+        *DOING.lock().unwrap() = what;
+    }
+
+    /// Photos can stop answering altogether, also calls without a time limit. Say where, and end.
+    fn watch() {
+        let minutes = number("--minutes").unwrap_or(10) as u64;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(minutes * 60));
+            println!(
+                "STUCK for {minutes} minutes or just slow (--minutes N), while {}",
+                DOING.lock().unwrap()
+            );
+            std::process::exit(2);
+        });
+    }
 
     /// How long to wait for one answer. The app gives up sooner.
     const PATIENCE: Duration = Duration::from_secs(60);
@@ -104,7 +124,9 @@ mod mac {
     }
 
     pub fn run() {
+        watch();
         println!("access: {:?}", access());
+        doing("waiting for someone to answer macOS's question");
         if access() == Access::NotAsked {
             let (tx, rx) = mpsc::channel();
             ask_for_access(move |a| {
@@ -117,6 +139,7 @@ mod mac {
             return;
         };
 
+        doing("reading the albums' names");
         let t = Instant::now();
         let tree = LibraryTree::read(|p| library.collections(p));
         let took = t.elapsed();
@@ -128,6 +151,7 @@ mod mac {
             rows.len()
         );
 
+        doing("listing photos");
         for (name, which) in [
             ("all", CollectionId::All),
             ("favorites", CollectionId::Favorites),
@@ -171,8 +195,11 @@ mod mac {
             library,
             next: Cell::new(1),
         };
+        doing("getting pictures that are on this Mac");
         without_downloads(&asker, &sample);
+        doing("asking for many and cancelling half");
         stuck_and_cancelled(&asker, &sample);
+        doing("downloading");
         if let Some(n) = number("--download") {
             with_downloads(&asker, &items, n);
         } else {
@@ -300,15 +327,21 @@ mod mac {
 
     /// Photos that aren't on this Mac, at most `n` of them, newest first.
     fn with_downloads(asker: &Asker, items: &[LibraryItem], n: usize) {
+        // Only photos whose original isn't here, or the answer below would mean nothing. Nor does a
+        // request that ran out of time say that it's away.
         let away = |i: &&LibraryItem| {
-            let got = asker.ask(i, Want::Middle, false);
-            picture(&got).is_none_or(|p| p.width.max(p.height) < 600)
+            let large = i.width.max(i.height) > 2500;
+            large && matches!(asker.ask(i, Want::Full, false).end, Some(Event::Failed))
         };
         for item in items.iter().take(5000).filter(away).take(n) {
             let got = asker.ask(item, Want::Middle, true);
             let edge = picture(&got).map(|p| p.width.max(p.height));
-            // If the original is here now, Photos fetched all of it for a middle picture.
-            let whole = matches!(asker.ask(item, Want::Full, false).end, Some(Event::File(_)));
+            // It wasn't before. If it's here now, Photos fetched all of it for a middle picture.
+            let whole = match asker.ask(item, Want::Full, false).end {
+                Some(Event::File(_)) => "yes",
+                Some(_) => "no",
+                None => "no answer",
+            };
             println!(
                 "middle from iCloud: {:.0} ms, longer edge {edge:?}, {} rough before it, {} signs of progress, original here afterwards: {whole}",
                 ms(got.took), got.rough, got.progress

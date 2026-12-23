@@ -332,6 +332,15 @@ impl LibraryFetch {
         stuck
     }
 
+    /// Whether browsing may use the internet, from now on. What's already under way was asked for
+    /// with the old answer.
+    pub(crate) fn set_downloads(&mut self, on: bool) {
+        if std::mem::replace(&mut self.downloads, on) != on {
+            self.cancel_unless(|r| r.want != Want::Middle);
+            self.waits.retain(|(_, want), _| *want != Want::Middle);
+        }
+    }
+
     /// Take out the errands for one photo.
     pub(crate) fn errands_for(&mut self, item: usize) -> Vec<Errand> {
         let mine = |e: &(usize, Errand)| (e.0 == item).then_some(e.1);
