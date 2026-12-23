@@ -139,6 +139,15 @@ pub struct Sink {
 }
 
 impl Sink {
+    /// A sink with no window behind it that waits for these tokens, and what comes out of it. For
+    /// trying a provider by hand.
+    pub fn listening(tokens: std::ops::Range<u64>) -> (Self, Receiver<(u64, Event)>) {
+        let (tx, answers) = channel();
+        let open = Arc::new(Mutex::new(tokens.map(|t| (t, false)).collect()));
+        let wake = Arc::new(|| {});
+        (Self { tx, wake, open }, answers)
+    }
+
     /// Never waits. Wakes the window: it may be asleep, with nothing else to wake it.
     ///
     /// What nobody waits for any more is dropped here, and so is a second stopgap for one request.
