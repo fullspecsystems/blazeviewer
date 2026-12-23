@@ -990,6 +990,8 @@ pub struct AppCore {
     pub library: Option<crate::library_fetch::LibraryFetch>,
     /// The open photo library: its albums, and which one is on screen. `None` for every other deck.
     pub library_view: Option<crate::library_view::LibraryView>,
+    /// Every worker that's still reading an album holds one of these.
+    pub library_readers: Arc<()>,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.

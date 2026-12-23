@@ -10,8 +10,8 @@
 //! channel drops the offer — thumbs are best-effort; the warm-window fill
 //! regenerates misses once parked.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender, TrySendError};
 use std::time::Instant;
 
 use blaze_core::{InsertOutcome, ThumbCache, ThumbDemand, ThumbTier};
@@ -102,6 +102,8 @@ pub struct Thumbs {
     /// Offers sent minus results received — keeps the host pump polling while a
     /// derive is in flight.
     in_flight: usize,
+    /// Pictures for tiles that the derive queue had no room for, with their deck generation.
+    waiting: VecDeque<(u64, usize, DecodedImage)>,
     /// Items with an accepted offer whose derived tile has not yet landed in
     /// the cache (task #114, review f8): without this, a `Chosen` selection
     /// whose tile is still in the derive queue reads as EVICTED to the fill
@@ -138,6 +140,7 @@ impl Default for Thumbs {
             tx: None,
             rx: None,
             in_flight: 0,
+            waiting: VecDeque::new(),
             pending: HashSet::new(),
             next_seq: 0,
             fence: HashMap::new(),
@@ -201,7 +204,7 @@ impl Thumbs {
 
     /// Whether a derive is in flight (keeps the host pump polling).
     pub fn working(&self) -> bool {
-        self.in_flight > 0
+        self.in_flight > 0 || !self.waiting.is_empty()
     }
 
     /// The current demand window: the shell-reported viewport when it has
@@ -223,12 +226,42 @@ impl Thumbs {
     /// small; the derive thread's resize is then a no-op and only the color
     /// bake runs). O(1) on the caller: a bounded `try_send`; full ⇒ dropped.
     pub fn offer(&mut self, item: usize, img: DecodedImage) {
+        let _ = self.try_offer(item, img);
+    }
+
+    /// Offer a picture that was decoded or fetched only to become a tile. When the queue is full it
+    /// waits its turn, because dropping it would mean doing that work again.
+    pub fn offer_tile(&mut self, item: usize, img: DecodedImage) {
+        let gen = self.cache.deck_gen();
+        self.waiting.push_back((gen, item, img));
+        self.offer_waiting();
+    }
+
+    fn offer_waiting(&mut self) {
+        while let Some((gen, item, img)) = self.waiting.pop_front() {
+            if gen != self.cache.deck_gen() {
+                continue;
+            }
+            if let Some(img) = self.try_offer(item, img) {
+                self.waiting.push_front((gen, item, img));
+                return;
+            }
+        }
+    }
+
+    /// How many more tiles to plan for. Fewer while some wait, so their pictures can't pile up.
+    pub fn room(&self) -> usize {
+        THUMB_MAX_FILL_JOBS.saturating_sub(self.waiting.len())
+    }
+
+    /// Like [`offer`](Self::offer), but hands the picture back when the queue is full.
+    fn try_offer(&mut self, item: usize, img: DecodedImage) -> Option<DecodedImage> {
         // Gated on CAPTURE, not `enabled`: a poster selection's tile is retained
         // even before the panel is opened. The callers that would cost real work
         // for an unopened strip (the photo byproduct hook, fill scheduling) check
         // `enabled` themselves.
         if !self.capture {
-            return;
+            return None;
         }
         // A resident Full-tier thumb never regresses; skip the queue slot. A
         // preview-tier entry is worth upgrading when a real decode comes through.
@@ -239,12 +272,12 @@ impl Thumbs {
             // Re-deriving an identical full is wasted work UNLESS pixels changed
             // (rotation-save re-decode) — those arrive after a cache clear, or mark
             // the tile stale (a new model colour), so the tier check is safe here.
-            return;
+            return None;
         }
         if img.format == PixelFormat::Nv12 {
-            return;
+            return None;
         }
-        let Some(tx) = &self.tx else { return };
+        let tx = self.tx.as_ref()?;
         let gen = self.cache.deck_gen();
         let seq = self.next_seq;
         let job = DeriveJob {
@@ -253,10 +286,15 @@ impl Thumbs {
             item,
             img,
         };
-        if tx.try_send(job).is_ok() {
-            self.next_seq += 1;
-            self.in_flight += 1;
-            self.pending.insert((gen, item));
+        match tx.try_send(job) {
+            Ok(()) => {
+                self.next_seq += 1;
+                self.in_flight += 1;
+                self.pending.insert((gen, item));
+                None
+            }
+            Err(TrySendError::Full(job)) => Some(job.img),
+            Err(TrySendError::Disconnected(_)) => None,
         }
     }
 
@@ -264,7 +302,9 @@ impl Thumbs {
     /// generation** — the fill planner's "already on its way" check. A stale
     /// generation's marker never counts (its result will be rejected on landing).
     pub fn pending_now(&self, item: usize) -> bool {
-        self.pending.contains(&(self.cache.deck_gen(), item))
+        let gen = self.cache.deck_gen();
+        self.pending.contains(&(gen, item))
+            || self.waiting.iter().any(|w| (w.0, w.1) == (gen, item))
     }
 
     /// Drain finished derives into the cache. Returns true when anything landed
@@ -287,6 +327,7 @@ impl Thumbs {
             self.pending.remove(&(r.deck_gen, r.item));
             landed.push(r);
         }
+        self.offer_waiting();
         let demand = self.demand(current);
         for r in landed {
             if r.deck_gen != self.cache.deck_gen() {
@@ -352,6 +393,7 @@ impl Thumbs {
         self.cache.clear();
         self.failed.clear();
         self.pending.clear();
+        self.waiting.clear();
         self.fence.clear(); // the generation bump fences everything in flight now
     }
 
@@ -371,6 +413,7 @@ impl Thumbs {
             self.fence.insert(item, self.next_seq);
         }
         self.pending.retain(|&(_, item)| !pred(item));
+        self.waiting.retain(|w| !pred(w.1));
     }
 }
 

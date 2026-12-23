@@ -3,7 +3,7 @@
 //! guessing at times.
 
 use super::*;
-use crate::app_core_impl::library_fetch::tests::Recorder;
+use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
 use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
 use blaze_source::library::{Collection, LibraryItem};
@@ -16,6 +16,8 @@ struct Fake {
     shut: Mutex<HashSet<CollectionId>>,
     opened: Condvar,
     asked: Mutex<Vec<(CollectionId, LibraryOrder)>>,
+    /// Every request for a picture: its token, and whether it may use the internet.
+    pictures: Mutex<Vec<(u64, Want, bool)>>,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -38,7 +40,8 @@ impl Fake {
 }
 
 impl PhotoProvider for Fake {
-    fn start(&self, token: u64, _: &str, want: Want, _: bool, sink: &Sink) {
+    fn start(&self, token: u64, _: &str, want: Want, network: bool, sink: &Sink) {
+        self.pictures.lock().unwrap().push((token, want, network));
         if matches!(want, Want::Quick | Want::Tile) {
             let picture = rgba_full(256, 192, 4032, 3024);
             sink.send(token, Event::Picture(Box::new(picture)));
@@ -93,6 +96,7 @@ impl PhotoLibrary for Fake {
 struct Rig {
     core: AppCore,
     fake: Arc<Fake>,
+    seen: Arc<Mutex<Seen>>,
 }
 
 /// A folder is on screen, and the library is being opened over it.
@@ -107,9 +111,10 @@ fn opening() -> Rig {
         max_width: 2560,
         max_height: 1664,
     });
-    core.renderer = Some(Box::new(Recorder(Arc::default())));
-    core.open_library(fake.clone(), LibraryOrder::default(), Arc::new(|| {}));
-    Rig { core, fake }
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    core.renderer = Some(Box::new(Recorder(seen.clone())));
+    core.open_library(fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    Rig { core, fake, seen }
 }
 
 fn opened() -> Rig {
@@ -143,9 +148,16 @@ impl Rig {
         }
     }
 
-    /// The album that's open, and the photo on screen.
+    /// The album that's open, and the photo on screen: whose picture is really there.
     fn at(&self) -> (Option<CollectionId>, Option<String>) {
-        let photo = self.core.displayed_item;
+        let photo = self.seen.lock().unwrap().bound.map(|(id, _, _)| {
+            assert_eq!(
+                id.content_gen, self.core.content_gen,
+                "another album's picture"
+            );
+            id.item
+        });
+        assert_eq!(photo, self.core.displayed_item);
         (
             self.core
                 .library_view
@@ -279,7 +291,7 @@ fn a_library_that_never_opens_leaves_the_folder_alone() {
     r.fake.shut(CollectionId::All);
     // The first read may have got through before the gate shut: start over.
     r.core
-        .open_library(r.fake.clone(), LibraryOrder::default(), Arc::new(|| {}));
+        .open_library(r.fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
     r.pass(20_000);
     assert!(r.reading());
     assert!(!r.core.source.remote());
@@ -307,8 +319,16 @@ fn a_stuck_library_gets_no_more_than_a_few_threads() {
         r.core.open_collection(album("3"));
         r.pass(16);
     }
-    let v = r.core.library_view.as_ref().unwrap();
-    assert!(Arc::strong_count(&v.readers) <= MAX_READERS + 1);
+    assert!(Arc::strong_count(&r.core.library_readers) <= MAX_READERS + 1);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    // Opening the library once more is no way around it.
+    for _ in 0..20 {
+        r.core
+            .open_library(r.fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+        r.core.open_collection(album("1"));
+        r.pass(16);
+    }
+    assert!(Arc::strong_count(&r.core.library_readers) <= MAX_READERS + 1);
     assert_eq!(r.at().1.as_deref(), Some("a"));
     for a in ["1", "2", "3"] {
         r.fake.open(&album(a));
@@ -335,4 +355,84 @@ fn turning_the_library_around_keeps_the_photo() {
     r.core.set_library_order(LibraryOrder::NewestFirst);
     r.settle();
     assert_eq!(r.fake.times_asked(), asked);
+}
+
+#[test]
+fn turning_back_before_the_next_album_came_changes_nothing() {
+    let mut r = opened();
+    r.forward();
+    r.forward();
+    let (asked, deck) = (r.fake.times_asked(), r.core.content_gen);
+    r.fake.shut(album("1"));
+    r.core.open_sibling_cmd(1);
+    r.core.open_sibling_cmd(-1);
+    assert!(!r.reading());
+    r.settle();
+    r.fake.open(&album("1"));
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("c".into())));
+    assert_eq!(r.core.content_gen, deck);
+    assert!(r.fake.times_asked() <= asked + 1);
+    // The same with Open Parent, and the next album still opens.
+    r.fake.shut(album("1"));
+    r.core.open_sibling_cmd(1);
+    r.core.open_parent_cmd();
+    r.settle();
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("c".into())));
+    r.fake.open(&album("1"));
+    r.step(1);
+    assert_eq!(r.at().0, Some(album("1")));
+}
+
+/// Albums share one provider, which knows a request by its token alone.
+#[test]
+fn no_two_requests_share_a_token() {
+    let mut r = opened();
+    for dir in [1, -1, 1, 1, 1] {
+        r.step(dir);
+        r.pass(400);
+    }
+    let pictures = r.fake.pictures.lock().unwrap();
+    let tokens: HashSet<u64> = pictures.iter().map(|p| p.0).collect();
+    assert!(pictures.len() > 10);
+    assert_eq!(tokens.len(), pictures.len());
+}
+
+#[test]
+fn no_downloads_means_none_in_any_album() {
+    let mut r = opened();
+    r.core.set_library_downloads(false);
+    r.fake.pictures.lock().unwrap().clear();
+    for dir in [1, 1, 1, -1, -1] {
+        r.step(dir);
+        r.pass(400);
+    }
+    r.core.open_parent_cmd();
+    r.settle();
+    r.pass(400);
+    let pictures = r.fake.pictures.lock().unwrap();
+    assert!(
+        pictures.iter().any(|p| p.1 == Want::Middle),
+        "it looks on the Mac"
+    );
+    assert!(!pictures.iter().any(|p| p.2), "and nowhere else");
+}
+
+#[test]
+fn a_photo_just_deleted_doesnt_call_off_opening_the_library() {
+    let mut r = opened();
+    r.core
+        .rebuild_playlist(five_photos(), PathBuf::from("folder"), None, false, 0);
+    r.fake.shut(CollectionId::All);
+    r.core.pending_delete = Some((r.core.now + Duration::from_millis(300), 0));
+    r.core
+        .open_library(r.fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    r.pass(1000);
+    assert_eq!(
+        r.core.source.len(),
+        4,
+        "the deleted photo is gone from its folder"
+    );
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("a".into())));
 }

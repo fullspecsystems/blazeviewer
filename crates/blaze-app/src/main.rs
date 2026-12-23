@@ -1246,6 +1246,7 @@ impl App {
             scad_watch: Default::default(),
             library: None,
             library_view: None,
+            library_readers: Default::default(),
             anim_stream: None,
             video: None,
             video_seq: 0,

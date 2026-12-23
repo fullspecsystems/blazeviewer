@@ -397,6 +397,7 @@ impl AppCore {
             scad_watch: Default::default(),
             library: None,
             library_view: None,
+            library_readers: Arc::default(),
             anim_stream: None,
             video: None,
             movie_volume: 100,
@@ -3322,8 +3323,12 @@ impl AppCore {
                 for it in self.thumbs.cache.fill_plan(
                     &demand,
                     self.playlist.len(),
-                    crate::thumbs::THUMB_MAX_FILL_JOBS,
-                    |it| self.failed.contains(&it) || self.thumbs.failed.contains(&it),
+                    self.thumbs.room(),
+                    |it| {
+                        self.failed.contains(&it)
+                            || self.thumbs.failed.contains(&it)
+                            || self.thumbs.pending_now(it)
+                    },
                 ) {
                     if self.failed.contains(&it)
                         || self.thumbs.failed.contains(&it)
@@ -4537,7 +4542,7 @@ impl AppCore {
                 match o.into_image() {
                     Some(img) => {
                         self.retry_recover(item);
-                        self.thumbs.offer(item, img);
+                        self.thumbs.offer_tile(item, img);
                     }
                     // A failed thumb fill gates the strip — with ONE bounded
                     // demand-re-entry second chance (phase 4).

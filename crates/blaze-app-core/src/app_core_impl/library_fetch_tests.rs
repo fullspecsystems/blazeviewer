@@ -126,7 +126,7 @@ fn album(n: usize, files: &Arc<HeldFiles>) -> Arc<dyn ItemSource> {
 #[derive(Default)]
 pub(crate) struct Seen {
     slots: std::collections::HashMap<usize, (blaze_core::SlotIdentity, u32, u32)>,
-    bound: Option<(blaze_core::SlotIdentity, u32, u32)>,
+    pub(crate) bound: Option<(blaze_core::SlotIdentity, u32, u32)>,
     refuse_uploads: bool,
     refuse_derives: bool,
 }
@@ -337,7 +337,7 @@ impl Rig {
             assert!(lib.running_count(|w| w.uses_network()) <= MAX_NETWORK);
             assert!(lib.running_count(|w| w == Want::Quick) <= MAX_QUICK);
             assert!(lib.running_count(|w| w == Want::Tile) <= MAX_TILES);
-            if self.core.pool.has_work() {
+            if self.core.pool.has_work() || self.core.thumbs.working() {
                 // Real workers, made-up time: let them finish before it moves on.
                 std::thread::sleep(Duration::from_micros(50));
                 continue;
@@ -508,6 +508,34 @@ fn holding_a_key_never_uses_the_internet_and_keeps_moving() {
     assert!(there > 200, "only {there} photos in 4 s");
     let l = r.fake.started.lock().unwrap();
     assert!(l.iter().all(|s| s.want == Want::Quick && !s.network));
+    drop(l);
+    // Slowly as well, with each photo up for longer than a stop takes.
+    let mut r = rig(2000, Does::Answers, Does::Never, Does::Never, BIG);
+    r.core.settings.ramp_secs = 1e6;
+    r.core.settings.start_speed = 2.0;
+    r.hold(Action::Next);
+    r.pass(4000);
+    assert!((4..12).contains(&r.core.displayed_item.unwrap()));
+    assert!(r.started(Want::Middle).is_empty());
+}
+
+/// A window that can't keep up with the GPU's share of the work gets no more of it.
+#[test]
+fn nothing_is_asked_for_while_too_many_pictures_wait() {
+    let mut r = rig(500, Does::Never, Does::Never, Does::Never, LAPTOP);
+    let quicks = r.started(Want::Quick).len();
+    let huge = rgba_full(6000, 6000, 6000, 6000);
+    let (epoch, gen) = (r.core.epoch, r.core.content_gen);
+    let waiting = Outcome::synthetic(400, epoch, gen, RepKind::Fit, Ok(huge));
+    r.core.pending_uploads.push(waiting);
+    r.core.playlist.jump_to(200);
+    r.core.target_item = Some(200);
+    r.core.request_prefetch();
+    r.core.request_library();
+    assert_eq!(r.started(Want::Quick).len(), quicks);
+    r.core.pending_uploads.clear();
+    r.core.request_library();
+    assert!(r.started(Want::Quick).contains(&200));
 }
 
 #[test]
@@ -831,6 +859,21 @@ fn browsing_stays_off_the_internet_when_asked_to() {
     assert_eq!(nets, vec![Want::Full], "only for the photo someone used");
 }
 
+/// Making a tile from its picture takes a moment on another thread, longer on a busy computer.
+#[test]
+fn a_tile_thats_being_made_isnt_asked_for_again() {
+    let mut r = rig(500, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    r.core.thumbs.viewport = Some(((300, 310), (300, 310)));
+    let gen = r.core.thumbs.cache.deck_gen();
+    r.core.thumbs.pending.insert((gen, 305));
+    r.pass(3000);
+    let tiles = r.started(Want::Tile);
+    assert!(tiles.contains(&304) && !tiles.contains(&305), "{tiles:?}");
+}
+
 /// The Thumbnails panel looks far beyond the photos in reach.
 #[test]
 fn thumbnails_get_their_tiles_and_never_an_original() {
@@ -841,9 +884,13 @@ fn thumbnails_get_their_tiles_and_never_an_original() {
     r.core.thumbs.viewport = Some(((300, 310), (290, 320)));
     assert!(r.core.thumbs_visible(), "the panel is open");
     r.pass(3000);
-    let tiles = r.started(Want::Tile);
+    let mut tiles = r.started(Want::Tile);
     assert!((300..310).all(|i| tiles.contains(&i)), "{tiles:?}");
     assert!(r.started(Want::Full).is_empty());
+    let asked = tiles.len();
+    tiles.sort_unstable();
+    tiles.dedup();
+    assert_eq!(tiles.len(), asked, "once each");
     // The panel opened on photos that were already here: they need tiles as well.
     let mut r = rig(50, Does::Answers, Does::Answers, Does::Never, LAPTOP);
     r.pass(3000);

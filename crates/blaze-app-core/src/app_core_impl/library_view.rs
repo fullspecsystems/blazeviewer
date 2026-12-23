@@ -9,7 +9,9 @@ use super::*;
 use crate::background::OpKind;
 use crate::library_fetch::{LibraryFetch, PIE_FOR};
 use crate::library_tree::LibraryTree;
-use crate::library_view::{LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS};
+use crate::library_view::{
+    LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS,
+};
 use blaze_source::library::{CollectionId, LibraryOrder, LibrarySource};
 
 impl AppCore {
@@ -18,26 +20,50 @@ impl AppCore {
     pub fn open_library(
         &mut self,
         library: Arc<dyn PhotoLibrary>,
-        order: LibraryOrder,
+        options: LibraryOptions,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) {
+        if self.library_stuck() {
+            return;
+        }
         self.stay_open();
         self.climb_anchor = None;
-        let view = LibraryView::new(library, order, wake);
+        let view = LibraryView::new(library, options, wake);
         self.load_collection(view, CollectionId::All, None);
     }
 
     /// Open one of the open library's albums, at the photo it was left at.
     pub fn open_collection(&mut self, what: CollectionId) {
-        let Some(view) = self.library_view.take() else {
+        let Some(mut view) = self.library_view.take() else {
             return;
         };
         if !what.holds_photos() || view.heading_for() == Some(&what) {
             self.library_view = Some(view);
             return;
         }
+        self.remember_place(&mut view);
         let at = view.places.get(&what).cloned();
         self.load_collection(view, what, at);
+    }
+
+    /// Whether browsing the open library may use the internet, from now on and in every album.
+    pub fn set_library_downloads(&mut self, on: bool) {
+        if let Some(view) = &mut self.library_view {
+            view.options.downloads = on;
+        }
+        if let Some(fetch) = &mut self.library {
+            fetch.downloads = on;
+        }
+    }
+
+    /// Whether so many albums are still being read that asking for one more is pointless. Counted
+    /// for the app, not for each opened library: the threads outlive it.
+    fn library_stuck(&mut self) -> bool {
+        let stuck = Arc::strong_count(&self.library_readers) > MAX_READERS;
+        if stuck {
+            self.show_toast("The photo library isn't answering");
+        }
+        stuck
     }
 
     /// Which end of the whole library comes first. The photo on screen stays.
@@ -45,7 +71,7 @@ impl AppCore {
         let Some(mut view) = self.library_view.take() else {
             return;
         };
-        let changed = std::mem::replace(&mut view.order, order) != order;
+        let changed = std::mem::replace(&mut view.options.order, order) != order;
         let Some(what) = view.heading_for().filter(|_| changed).cloned() else {
             self.library_view = Some(view);
             return;
@@ -63,18 +89,26 @@ impl AppCore {
     /// Read `what` on a worker. `view` moves back in, so a library that's being opened over another
     /// one takes its place at once.
     fn load_collection(&mut self, mut view: LibraryView, what: CollectionId, at: Option<Arc<str>>) {
-        if Arc::strong_count(&view.readers) > MAX_READERS {
+        let on_screen = view.current.as_ref() == Some(&what) && view.read_as == view.options.order;
+        if let Some(loading) = view.loading.take_if(|_| on_screen) {
+            // Back before the next album came: this one never left.
+            self.bg.finish(loading.id);
             self.library_view = Some(view);
-            self.show_toast("The photo library isn't answering");
             return;
         }
+        if self.library_stuck() {
+            self.library_view = Some(view);
+            return;
+        }
+        // A deleted photo's deck is rebuilt a moment later, and that would count as opening it.
+        self.flush_pending_delete();
         self.perf.open_begin(self.now);
         let (id, superseded) = self.bg.begin(OpKind::Library, self.now);
         self.supersede(superseded);
         let (tx, answer) = std::sync::mpsc::channel();
-        let (library, order, wake) = (view.library.clone(), view.order, view.wake.clone());
+        let (library, order, wake) = (view.library.clone(), view.options.order, view.wake.clone());
         let (want_tree, asked) = (view.current.is_none(), what.clone());
-        let reader = view.readers.clone();
+        let reader = self.library_readers.clone();
         std::thread::spawn(move || {
             let _reader = reader;
             let items = library.items(&asked, order);
@@ -86,6 +120,7 @@ impl AppCore {
         view.loading = Some(Loading {
             id,
             what,
+            order,
             at,
             answer,
             since: self.now,
@@ -126,9 +161,10 @@ impl AppCore {
         let Some(mut view) = self.library_view.take() else {
             return;
         };
-        let Some(Loading { id, what, at, .. }) = view.loading.take() else {
+        let Some(loading) = view.loading.take() else {
             return;
         };
+        let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
         self.bg.finish(id);
         if let Some(tree) = loaded.tree {
             view.tree = tree;
@@ -140,6 +176,7 @@ impl AppCore {
             _ => "No photos in this album",
         };
         view.current = Some(what);
+        view.read_as = read_as;
 
         let start = at
             .and_then(|at| loaded.items.iter().position(|i| i.id == at))
@@ -151,11 +188,9 @@ impl AppCore {
         } else {
             let files = Arc::default();
             let deck = Arc::new(LibrarySource::new(loaded.items, Arc::clone(&files)));
-            self.library = Some(LibraryFetch::new(
-                view.library.clone(),
-                files,
-                view.wake.clone(),
-            ));
+            let mut fetch = LibraryFetch::new(view.library.clone(), files, view.wake.clone());
+            fetch.downloads = view.options.downloads;
+            self.library = Some(fetch);
             // Not under a folder, and nothing to remember: a library leaves no trace.
             self.install_playlist(deck, PathBuf::new(), None, false, start, false);
         }

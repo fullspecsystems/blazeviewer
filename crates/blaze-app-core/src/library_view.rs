@@ -27,10 +27,28 @@ pub trait PhotoLibrary: PhotoProvider {
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem>;
 }
 
+/// What someone chose for their library. Kept by the host, and good for every album.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LibraryOptions {
+    pub order: LibraryOrder,
+    /// Whether browsing may fetch sharper pictures from the internet.
+    pub downloads: bool,
+}
+
+impl Default for LibraryOptions {
+    fn default() -> Self {
+        Self {
+            order: LibraryOrder::default(),
+            downloads: true,
+        }
+    }
+}
+
 /// An album a worker is reading.
 pub(crate) struct Loading {
     pub id: OpId,
     pub what: CollectionId,
+    pub order: LibraryOrder,
     /// The photo to start at, when it's there.
     pub at: Option<Arc<str>>,
     pub answer: Receiver<Loaded>,
@@ -51,18 +69,18 @@ pub struct LibraryView {
     pub tree: LibraryTree,
     /// The album on screen. `None` until the first one is read: the last deck is still up.
     pub current: Option<CollectionId>,
-    pub order: LibraryOrder,
+    pub options: LibraryOptions,
+    /// The order the deck on screen was read in.
+    pub(crate) read_as: LibraryOrder,
     /// The photo someone left each album at.
     pub(crate) places: HashMap<CollectionId, Arc<str>>,
     pub(crate) loading: Option<Loading>,
-    /// Every worker that's still reading holds one of these.
-    pub(crate) readers: Arc<()>,
 }
 
 impl LibraryView {
     pub fn new(
         library: Arc<dyn PhotoLibrary>,
-        order: LibraryOrder,
+        options: LibraryOptions,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         Self {
@@ -70,10 +88,10 @@ impl LibraryView {
             wake,
             tree: LibraryTree::default(),
             current: None,
-            order,
+            options,
+            read_as: options.order,
             places: HashMap::new(),
             loading: None,
-            readers: Arc::default(),
         }
     }
 

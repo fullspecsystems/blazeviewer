@@ -20,6 +20,8 @@ with any pre-release suffix carried only by the tag.
   file inside one.
 - The Text tab no longer says "Reading text…" forever for a file that can't be shown.
 - A screenful of photos that can't be read no longer keeps the other thumbnails from showing.
+- The Thumbnails panel fills with less work. Some photos were decoded twice when many tiles
+  were ready at once.
 
 ## [0.9.1] - 2026-12-22
 

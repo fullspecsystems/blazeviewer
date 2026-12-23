@@ -816,4 +816,52 @@ mod tests {
         assert!(tile(300) && tile(340), "{asked:?}");
         assert!(!tile(320));
     }
+
+    /// Decoding a photo for its tile is the expensive part, so it happens once, however slowly the
+    /// strip takes the tiles.
+    #[test]
+    fn filling_the_strip_decodes_each_photo_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let decodes: std::sync::Arc<Vec<AtomicUsize>> =
+            std::sync::Arc::new((0..200).map(|_| AtomicUsize::new(0)).collect());
+        let mut core = crate::app_core_impl::test_support::test_core();
+        let count = decodes.clone();
+        let (pool, results) = crate::decode_pool::DecodePool::new(
+            8,
+            1 << 30,
+            std::sync::Arc::new(move |_, item, _, _, _, _| {
+                count[item].fetch_add(1, Ordering::Relaxed);
+                Ok(crate::app_core_impl::test_support::rgba_full(
+                    512, 384, 4032, 3024,
+                ))
+            }),
+        );
+        (core.pool, core.results) = (pool, results);
+        let names = (0..200).map(|i| std::path::PathBuf::from(format!("p/{i}.jpg")));
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(names.collect()));
+        core.playlist = blaze_core::Playlist::new(200, 0).with_cursor(0);
+        core.fit = Some(crate::thumbs::thumb_fit());
+        core.thumbs.enable();
+        core.folder_tree_open = true;
+        core.left_tab = crate::overlay::LeftTab::Thumbnails;
+        core.thumbs.viewport = Some(((100, 160), (100, 160)));
+        core.request_prefetch();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while (100..160).any(|i| core.thumbs.cache.get(i).is_none()) {
+            assert!(std::time::Instant::now() < end, "the tiles never came");
+            core.now += Duration::from_millis(8);
+            core.tick();
+            // The panel asks for the rest as tiles come in.
+            let changed = |e: &_| matches!(e, contract::CoreEffect::PanelsChanged);
+            if core.effects.drain(..).any(|e| changed(&e)) {
+                core.request_prefetch();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let twice: Vec<_> = (100..160)
+            .map(|i| (i, decodes[i].load(Ordering::Relaxed)))
+            .filter(|x| x.1 != 1)
+            .collect();
+        assert!(twice.is_empty(), "{twice:?}");
+    }
 }

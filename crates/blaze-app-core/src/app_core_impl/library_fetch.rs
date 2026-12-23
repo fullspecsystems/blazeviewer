@@ -89,7 +89,7 @@ impl AppCore {
                     let size = match want {
                         Want::Tile => {
                             lib.worked(item, want);
-                            self.thumbs.offer(item, *img);
+                            self.thumbs.offer_tile(item, *img);
                             continue;
                         }
                         Want::Quick => Size::Quick,
@@ -331,10 +331,11 @@ impl AppCore {
                         .fill_plan(
                             &demand,
                             self.playlist.len(),
-                            crate::thumbs::THUMB_MAX_FILL_JOBS,
+                            self.thumbs.room(),
                             // A picture on its way brings its own tile.
                             |t| {
                                 self.thumbs.failed.contains(&t)
+                                    || self.thumbs.pending_now(t)
                                     || (self.targets.contains(&t) && !fit(self, t))
                             },
                         )

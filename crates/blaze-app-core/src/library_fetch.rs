@@ -21,6 +21,7 @@ use blaze_decode::DecodedImage;
 use blaze_render::ScaleMode;
 use blaze_source::library::{HeldFile, HeldFiles};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -95,6 +96,8 @@ pub trait PhotoProvider: Send + Sync {
     /// Get a picture of the photo called `id`. Answers go to `sink` under `token`: any number of
     /// [`Event::Progress`] and [`Event::Rough`], then one of the others. With `network` off, only
     /// what's on this computer.
+    ///
+    /// No two requests ever get the same token, whichever album or fetcher they're from.
     fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink);
     /// Nobody wants this one any more. An answer that still comes is ignored.
     fn cancel(&self, token: u64);
@@ -173,13 +176,16 @@ impl Visit {
     }
 }
 
+/// One count for every fetcher: albums share a provider, and an old album's request may still be
+/// with it when the next one starts asking.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
 /// An open library's requests, and what they've brought.
 pub struct LibraryFetch {
     provider: Arc<dyn PhotoProvider>,
     pub(crate) sink: Sink,
     pub(crate) answers: Receiver<(u64, Event)>,
     pub(crate) files: Arc<HeldFiles>,
-    next_token: u64,
     running: HashMap<u64, Request>,
     /// The best fitted picture in the ring, per photo.
     pub(crate) best: HashMap<usize, Size>,
@@ -216,7 +222,6 @@ impl LibraryFetch {
             },
             answers,
             files,
-            next_token: 1,
             running: HashMap::new(),
             best: HashMap::new(),
             staged: HashMap::new(),
@@ -240,8 +245,7 @@ impl LibraryFetch {
         {
             return;
         }
-        let token = self.next_token;
-        self.next_token += 1;
+        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
         self.running.insert(
             token,
             Request {
