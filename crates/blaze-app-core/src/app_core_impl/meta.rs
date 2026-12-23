@@ -362,6 +362,16 @@ impl AppCore {
                     ),
                 );
             }
+            // Its size would take reading all of it.
+            LibraryItemKind::PhotoLibrary => {
+                self.exif_cache.insert(
+                    item,
+                    crate::app_core::ItemDetails::ready(
+                        0,
+                        vec![("Format".to_string(), "Apple photo library".to_string())],
+                    ),
+                );
+            }
             LibraryItemKind::Image => {
                 if let Ok(bytes) = self.source.bytes(item) {
                     let fields = read_exif_fields(&bytes);

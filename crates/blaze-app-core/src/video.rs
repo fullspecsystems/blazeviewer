@@ -47,6 +47,9 @@ pub enum LibraryItemKind {
     /// (nesting is a non-goal). An entry has no path, so a nested archive cannot
     /// be represented as a door at all.
     Archive(blaze_source::ArchiveKind),
+    /// A photo library on disk, such as Photos' (task #256). It shows a card saying Blaze
+    /// doesn't support it yet. Nothing in it is read, and nothing changes it.
+    PhotoLibrary,
 }
 
 /// The **one cross-platform recognition list** of video containers (locked decision:
@@ -157,6 +160,9 @@ pub fn classify_library_file(path: &Path) -> Option<LibraryItemKind> {
     // extension above, because `archive_kind` is the one classifier that knows
     // `.tar.gz` is not a `.gz`. Must agree with `item_kind`'s archive arm — a
     // file admitted here as a door has to decode as one.
+    if blaze_source::is_photo_library(path) {
+        return Some(LibraryItemKind::PhotoLibrary);
+    }
     blaze_source::archive_kind(path).map(LibraryItemKind::Archive)
 }
 
@@ -205,6 +211,12 @@ pub fn item_kind(source: &dyn ItemSource, item: usize) -> LibraryItemKind {
     // Still O(1) and off the event loop — `item_kind` runs on decode workers.
     if let Some(kind) = source.path(item).and_then(blaze_source::archive_kind) {
         return LibraryItemKind::Archive(kind);
+    }
+    if source
+        .path(item)
+        .is_some_and(blaze_source::is_photo_library)
+    {
+        return LibraryItemKind::PhotoLibrary;
     }
     LibraryItemKind::Image
 }

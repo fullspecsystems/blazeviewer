@@ -106,6 +106,7 @@ fn replace(
     read: Option<FileStamp>,
     orientation: u8,
 ) -> std::io::Result<Option<FileStamp>> {
+    crate::delete::not_in_a_photo_library(path).map_err(std::io::Error::other)?;
     let changed = with_orientation(jpeg, orientation)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
     let temp = temp_path(path, "rotate");

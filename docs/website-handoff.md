@@ -6,6 +6,17 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Apple photo libraries stay closed (all platforms)**
+
+- A `.photoslibrary` (or an iPhoto or Aperture library) shows as one item with a card:
+  "Blaze Viewer doesn't support Apple photo libraries yet." Before, a folder scan went
+  inside, showed the library's internal files, and on the Mac made macOS ask for access
+  to every photo.
+- Opened directly, the library shows in its folder, like a file. It isn't in the folder list.
+- Delete, Quick Sort moves and Save Rotation refuse for a file inside a library, however
+  it was opened. Copying one out with Quick Sort still works.
+- Guides: Opening files could say this in a sentence. No screenshot needed.
+
 **Unreleased · Rowan · Blank window (all platforms)**
 
 - The keys for **Next** and **Previous** moved to the bottom of the blank window, under a

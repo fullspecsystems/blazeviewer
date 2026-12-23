@@ -24,10 +24,10 @@ impl AppCore {
             .get(&item)
             .is_some_and(|r| *r != Rotation::default());
         rotated
-            && self
-                .source
-                .path(item)
-                .is_some_and(crate::save_rotation::is_orientation_writable)
+            && self.source.path(item).is_some_and(|p| {
+                crate::save_rotation::is_orientation_writable(p)
+                    && blaze_source::photo_library_of(p).is_none()
+            })
     }
 
     /// **Save Rotation** (`Ctrl+S` / Edit menu): bake the displayed photo's pending in-RAM
@@ -50,6 +50,9 @@ impl AppCore {
             self.show_toast("Can't save rotation here");
             return;
         };
+        if self.keeps_photo_library(&path) {
+            return;
+        }
         // Videos never persist a rotation (task #79 action matrix): footage can rotate
         // mid-clip, so there is no single correct value to write. The in-memory display
         // rotation stays available (and stays live during playback).
@@ -63,6 +66,8 @@ impl AppCore {
                 self.show_toast("Can't save rotation for an archive");
                 return;
             }
+            // Refused above, like everything in one.
+            crate::video::LibraryItemKind::PhotoLibrary => return,
             // Exhaustive so a new kind states its own answer: what follows assumes a
             // rotatable image file on disk.
             crate::video::LibraryItemKind::Image => {}

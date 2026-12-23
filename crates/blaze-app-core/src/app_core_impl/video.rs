@@ -922,7 +922,8 @@ impl AppCore {
                 // A Live Photo keeps its still as the item. Only the session has
                 // the companion input. AVPlayer would try to open the HEIC/JPEG.
                 crate::video::LibraryItemKind::Image => false,
-                crate::video::LibraryItemKind::Archive(_) => true,
+                crate::video::LibraryItemKind::Archive(_)
+                | crate::video::LibraryItemKind::PhotoLibrary => true,
             }
         }
     }
@@ -950,9 +951,9 @@ impl AppCore {
                 crate::video::VideoContainer::Mkv | crate::video::VideoContainer::Webm
             ),
             // Neither is a video, so neither uses the presenter.
-            crate::video::LibraryItemKind::Image | crate::video::LibraryItemKind::Archive(_) => {
-                false
-            }
+            crate::video::LibraryItemKind::Image
+            | crate::video::LibraryItemKind::Archive(_)
+            | crate::video::LibraryItemKind::PhotoLibrary => false,
         }
     }
 

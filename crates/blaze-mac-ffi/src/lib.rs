@@ -2417,6 +2417,11 @@ impl AppCoreHandle {
         self.core.current_nothing_to_show()
     }
 
+    /// The title of that note.
+    fn current_note_title(&self) -> String {
+        self.core.current_note_title().to_string()
+    }
+
     /// The displayed item's bare file name — the "can't display this image" placeholder
     /// names the file (task #127).
     fn current_file_name(&self) -> String {
@@ -5955,6 +5960,7 @@ mod ffi {
         fn info_line_codec(&self) -> String;
         fn current_decode_error(&self) -> String;
         fn current_nothing_to_show(&self) -> bool;
+        fn current_note_title(&self) -> String;
         fn current_file_name(&self) -> String;
         fn info_line_is_live(&self) -> bool;
         fn info_line_is_animated(&self) -> bool;
@@ -6149,14 +6155,17 @@ fn plan_paths(
         .map(|p| std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(p)))
         .collect();
     let first = paths.first()?.clone();
-    let input = if paths.len() == 1 && first.is_dir() {
+    let input = if paths.len() == 1 && blaze_app_core::scan::opens_as_folder(&first) {
         LaunchInput::Directory(first)
     } else if paths.len() == 1 && is_archive(&first) {
         LaunchInput::Archive(first)
     } else {
         // One or more files (a directory inside a multi-selection is uncommon and is
         // ignored). If somehow every path is a directory, open the first.
-        let files: Vec<PathBuf> = paths.into_iter().filter(|p| !p.is_dir()).collect();
+        let files: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|p| !blaze_app_core::scan::opens_as_folder(p))
+            .collect();
         if files.is_empty() {
             LaunchInput::Directory(first)
         } else {
@@ -6469,6 +6478,28 @@ mod tests {
         );
         assert_eq!(plan.cursor, open::Cursor::At(cwd.join("a.jpg")));
         assert!(plan_paths(vec![String::new()], true, None).is_none());
+    }
+
+    /// Task #256: a photo library is a folder on disk, but opens like a file, alone or in a drop.
+    #[test]
+    fn a_photo_library_opens_like_a_file() {
+        let dir = std::env::temp_dir().join(format!("blaze-plan-library-{}", std::process::id()));
+        let library = dir.join("Photos Library.photoslibrary");
+        std::fs::create_dir_all(library.join("originals")).unwrap();
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let plan = plan_paths(vec![text(&library)], true, None).unwrap();
+        assert_eq!(plan.cursor, open::Cursor::At(library.clone()));
+        assert_eq!(
+            plan.source,
+            Source::Scan {
+                roots: vec![dir.clone()],
+                recursive: false
+            }
+        );
+        let photo = dir.join("a.jpg");
+        let plan = plan_paths(vec![text(&photo), text(&library)], true, None).unwrap();
+        assert_eq!(plan.source, Source::Explicit(vec![photo, library]));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The breadcrumb FFI (task #129) queues the SAME recursive folder-scan the Folders tree

@@ -1,0 +1,263 @@
+//! The folder walk behind every scan: depth-first, one sorted folder at a time.
+//!
+//! It never opens a photo library ([`blaze_source::is_photo_library`]). The library comes back
+//! as one item, like a file. That is why this isn't `walkdir`, which opens every folder it comes
+//! to, even one the caller then skips: on a Mac, opening a Photos library is enough to bring up
+//! the question about access to every photo.
+
+use std::cmp::Ordering;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Folder,
+    File,
+    Library,
+    /// A link, which is never followed, or a device.
+    Other,
+}
+
+/// Something found in a folder, or the folder the walk started from (depth 0).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Entry {
+    path: PathBuf,
+    depth: usize,
+    kind: Kind,
+}
+
+impl Entry {
+    fn new(path: PathBuf, depth: usize, file_type: std::fs::FileType) -> Self {
+        let kind = if file_type.is_file() {
+            Kind::File
+        } else if !file_type.is_dir() {
+            Kind::Other
+        } else if blaze_source::is_photo_library(&path) {
+            Kind::Library
+        } else {
+            Kind::Folder
+        };
+        Entry { path, depth, kind }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn into_path(self) -> PathBuf {
+        self.path
+    }
+
+    pub fn file_name(&self) -> &OsStr {
+        self.path.file_name().unwrap_or(self.path.as_os_str())
+    }
+
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// A folder to look inside. A photo library isn't one.
+    pub fn is_folder(&self) -> bool {
+        self.kind == Kind::Folder
+    }
+
+    /// Something that can be an item: a file, or a photo library.
+    pub fn is_item(&self) -> bool {
+        matches!(self.kind, Kind::File | Kind::Library)
+    }
+}
+
+/// The order of two entries of the same folder.
+type Order = Box<dyn Fn(&Entry, &Entry) -> Ordering>;
+
+/// See the module notes. It doesn't recurse, so a tree thousands of levels deep can't overflow
+/// the stack, and links aren't followed, so it can't go round in circles. The folder it starts
+/// from may be a link. A folder that can't be read is passed over.
+pub struct Walk {
+    /// What's left of each folder on the way down, next entry last.
+    open: Vec<Vec<Entry>>,
+    /// The folder just returned, to go into next.
+    enter: Option<(PathBuf, usize)>,
+    max_depth: usize,
+    order: Order,
+}
+
+impl Walk {
+    pub fn new(root: &Path, recursive: bool, order: Order) -> Self {
+        let root = std::fs::metadata(root)
+            .map(|m| Entry::new(root.to_owned(), 0, m.file_type()))
+            .ok();
+        Walk {
+            open: vec![root.into_iter().collect()],
+            enter: None,
+            max_depth: if recursive { usize::MAX } else { 1 },
+            order,
+        }
+    }
+
+    /// Don't go into the folder just returned.
+    pub fn skip_folder(&mut self) {
+        self.enter = None;
+    }
+
+    fn read(&self, folder: &Path, depth: usize) -> Vec<Entry> {
+        #[cfg(test)]
+        OPENED.with(|o| o.borrow_mut().push(folder.to_owned()));
+        let Ok(dir) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut entries: Vec<Entry> = dir
+            .flatten()
+            .filter_map(|e| Some(Entry::new(e.path(), depth, e.file_type().ok()?)))
+            .collect();
+        entries.sort_by(|a, b| (self.order)(b, a));
+        entries
+    }
+}
+
+#[cfg(test)]
+thread_local!(pub(crate) static OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) });
+
+impl Iterator for Walk {
+    type Item = Entry;
+
+    fn next(&mut self) -> Option<Entry> {
+        if let Some((folder, depth)) = self.enter.take() {
+            let entries = self.read(&folder, depth);
+            self.open.push(entries);
+        }
+        loop {
+            match self.open.last_mut()?.pop() {
+                Some(entry) => {
+                    if entry.is_folder() && entry.depth < self.max_depth {
+                        self.enter = Some((entry.path.clone(), entry.depth + 1));
+                    }
+                    return Some(entry);
+                }
+                None => {
+                    self.open.pop();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(tag: &str, files: &[&str]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("blaze_walk_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for f in files {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        root
+    }
+
+    fn walk(root: &Path, recursive: bool) -> Walk {
+        Walk::new(
+            root,
+            recursive,
+            Box::new(|a, b| a.file_name().cmp(b.file_name())),
+        )
+    }
+
+    fn names(walk: impl Iterator<Item = Entry>, root: &Path) -> Vec<String> {
+        walk.map(|e| {
+            let p = e.path().strip_prefix(root).unwrap();
+            p.to_string_lossy().replace('\\', "/")
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_photo_library_is_one_item_and_is_never_opened() {
+        let root = tree(
+            "library",
+            &[
+                "a.jpg",
+                "Photos Library.photoslibrary/originals/3/3F2A.jpeg",
+                "Photos Library.photoslibrary/VIDEO_TS/VIDEO_TS.IFO",
+                "z/b.jpg",
+            ],
+        );
+        let library = root.join("Photos Library.photoslibrary");
+        for recursive in [true, false] {
+            OPENED.with(|o| o.borrow_mut().clear());
+            let found: Vec<Entry> = walk(&root, recursive).collect();
+            let entry = found.iter().find(|e| e.path() == library).unwrap();
+            assert!(entry.is_item() && !entry.is_folder());
+            assert!(!found
+                .iter()
+                .any(|e| e.path().starts_with(library.join("originals"))));
+            let opened = OPENED.with(|o| o.borrow().clone());
+            assert!(!opened.contains(&library), "{opened:?}");
+            assert_eq!(opened.contains(&root.join("z")), recursive, "{opened:?}");
+        }
+        // Starting from the library is the same: one item.
+        OPENED.with(|o| o.borrow_mut().clear());
+        assert_eq!(
+            names(walk(&library, true), &root),
+            ["Photos Library.photoslibrary"]
+        );
+        assert!(OPENED.with(|o| o.borrow().is_empty()));
+        // A folder inside one can still be looked at.
+        assert_eq!(
+            names(walk(&library.join("originals"), true), &library),
+            ["originals", "originals/3", "originals/3/3F2A.jpeg"]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn it_goes_depth_first_in_order_and_can_skip_a_folder() {
+        let root = tree("order", &["b/2.jpg", "b/c/3.jpg", "a.jpg", "d/4.jpg"]);
+        assert_eq!(
+            names(walk(&root, true), &root),
+            [
+                "",
+                "a.jpg",
+                "b",
+                "b/2.jpg",
+                "b/c",
+                "b/c/3.jpg",
+                "d",
+                "d/4.jpg"
+            ]
+        );
+        assert_eq!(names(walk(&root, false), &root), ["", "a.jpg", "b", "d"]);
+        let mut w = walk(&root, true);
+        let mut seen = Vec::new();
+        while let Some(e) = w.next() {
+            if e.file_name() == "b" {
+                w.skip_folder();
+            }
+            seen.push(e);
+        }
+        assert_eq!(
+            names(seen.into_iter(), &root),
+            ["", "a.jpg", "b", "d", "d/4.jpg"]
+        );
+        assert_eq!(walk(&root.join("missing"), true).count(), 0);
+        assert_eq!(walk(&root.join("a.jpg"), true).count(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_followed_but_the_start_may_be_one() {
+        let root = tree("links", &["real/a.jpg"]);
+        std::os::unix::fs::symlink(&root, root.join("real/loop")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("way in")).unwrap();
+        let found: Vec<Entry> = walk(&root.join("way in"), true).collect();
+        assert_eq!(
+            names(found.iter().cloned(), &root),
+            ["way in", "way in/a.jpg", "way in/loop"]
+        );
+        assert!(!found[2].is_folder() && !found[2].is_item());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

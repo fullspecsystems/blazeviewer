@@ -1019,6 +1019,9 @@ pub fn decode_item_cancellable(
         // so scrubbing past a folder of 2 GB archives touches none of them. The
         // archive is read only when the viewer presses `P` to enter it.
         crate::video::LibraryItemKind::Archive(kind) => return Ok(archive_placeholder(kind)),
+        crate::video::LibraryItemKind::PhotoLibrary => {
+            return Err(DecodeError::NothingToShow(PHOTO_LIBRARY_NOTE.into()))
+        }
         // Exhaustive on purpose: everything below this match reads the item's whole
         // encoded bytes, so only a kind we know is an image may fall through to it.
         // A new kind gets a compile error here rather than a silent full read.
@@ -1407,6 +1410,9 @@ pub fn clean_decode_reason(e: &DecodeError) -> String {
     };
     s.trim().trim_matches('"').trim().to_string()
 }
+
+/// What the card for a photo library says (task #256). US English.
+pub const PHOTO_LIBRARY_NOTE: &str = "Blaze Viewer doesn't support Apple photo libraries yet.";
 
 /// Why an item couldn't be shown (task #127), and whether that is only information: a valid
 /// file with nothing to show, such as an OpenSCAD file of values for other designs (task #171),
@@ -2247,6 +2253,24 @@ mod tests {
                     "{file} via {entry} should be the door tile"
                 );
             }
+        }
+    }
+
+    /// A photo library says why it shows nothing, whoever asks, and is never read (task #256).
+    #[test]
+    fn a_photo_library_is_never_read_through_any_entry_point() {
+        use crate::decode_pool::Purpose;
+        let cancel = AtomicBool::new(false);
+        let src = ExplodingSource(PathBuf::from("Pictures/Photos Library.photoslibrary"));
+        for got in [
+            decode_item(&src, 0, None, true),
+            decode_item_cancellable(&src, 0, None, true, &cancel),
+            decode_item_for(&src, 0, None, true, Purpose::Display, &cancel),
+            decode_item_for(&src, 0, None, true, Purpose::Thumb, &cancel),
+        ] {
+            let reason = fail_reason(&got.expect_err("nothing to show"));
+            assert!(reason.nothing_to_show);
+            assert_eq!(reason.text, PHOTO_LIBRARY_NOTE);
         }
     }
 

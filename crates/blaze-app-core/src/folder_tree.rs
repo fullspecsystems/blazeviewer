@@ -323,7 +323,7 @@ pub(crate) fn subdirs(dir: &Path) -> Vec<String> {
         .map(|rd| {
             rd.filter_map(|e| {
                 let e = e.ok()?;
-                if !e.file_type().ok()?.is_dir() {
+                if !e.file_type().ok()?.is_dir() || blaze_source::is_photo_library(&e.path()) {
                     return None;
                 }
                 if entry_hidden(&e) {
@@ -382,6 +382,9 @@ pub(crate) fn dir_children(dir: &Path, show_archives: bool) -> Vec<DiskTarget> {
             continue;
         }
         let Ok(ft) = e.file_type() else { continue };
+        if blaze_source::is_photo_library(&e.path()) {
+            continue; // an item in this folder, not a folder to go into
+        }
         if ft.is_dir() {
             items.push((name, DiskTarget::Directory(e.path())));
         } else if show_archives && ft.is_file() {

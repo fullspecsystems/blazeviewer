@@ -4,7 +4,7 @@
 //! so the macOS host reuses it; the winit shell keeps only the thread + progress-dialog plumbing.
 //!
 //! Step 2a lands the `Resolved` currency, its pure builders, and the `ScanUpdate` stream message.
-//! The walkdir-driven resolvers + `ScanProgress` (Step 2b) and the archive resolvers (Step 2c)
+//! The folder-walk resolvers + `ScanProgress` (Step 2b) and the archive resolvers (Step 2c)
 //! follow — they relocate here too, keeping only the `std::thread::spawn` + `mpsc` in the shell.
 
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ use blaze_source::{
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+use crate::walk::{Entry, Walk};
 
 /// A resolved playlist: the concrete [`ItemSource`] plus the framing the app needs (display
 /// root, the scan root for `Ctrl+R`, recursive flag, start index). `Clone` is a cheap `Arc`
@@ -314,14 +316,14 @@ pub fn path_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
 /// — so it yields a folder's photos, *then* recurses into its subfolders, reproducing
 /// `sort_by(path_cmp)` order exactly. Symlinks are yielded but never followed, so the walk
 /// can't cycle. `recursive` sets the depth.
-pub fn image_walker(root: &Path, recursive: bool) -> walkdir::WalkDir {
+pub fn image_walker(root: &Path, recursive: bool) -> Walk {
     folder_walker(root, recursive, false)
 }
 
-// Use the directory entries WalkDir already sorted for us. Put a potential
+// Use the entries the walk already sorted for us. Put a potential
 // disc before the first published batch, even in a large folder of artwork.
-fn disc_dir(e: &walkdir::DirEntry) -> bool {
-    e.file_type().is_dir()
+fn disc_dir(e: &Entry) -> bool {
+    e.is_folder()
         && e.depth() == 1
         && (e.file_name() == "BDMV" || e.file_name().eq_ignore_ascii_case("VIDEO_TS"))
 }
@@ -404,23 +406,21 @@ fn for_the_shelf(mut titles: Titles) -> Titles {
     titles
 }
 
-fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> walkdir::WalkDir {
-    walkdir::WalkDir::new(root)
-        .max_depth(if recursive { usize::MAX } else { 1 })
-        .sort_by(move |a, b| {
-            if disc_first && a.depth() == 1 && (a.file_type().is_dir() || b.file_type().is_dir()) {
-                let order = disc_dir(b).cmp(&disc_dir(a));
-                if !order.is_eq() {
-                    return order;
-                }
+fn folder_walker(root: &Path, recursive: bool, disc_first: bool) -> Walk {
+    let order = move |a: &Entry, b: &Entry| {
+        if disc_first && a.depth() == 1 && (a.is_folder() || b.is_folder()) {
+            let order = disc_dir(b).cmp(&disc_dir(a));
+            if !order.is_eq() {
+                return order;
             }
-            match (a.file_type().is_dir(), b.file_type().is_dir()) {
-                (false, true) => std::cmp::Ordering::Less,
-                (true, false) => std::cmp::Ordering::Greater,
-                _ => os_name_cmp(a.file_name(), b.file_name()),
-            }
-        })
-        .follow_links(false)
+        }
+        match (a.is_folder(), b.is_folder()) {
+            (false, true) => std::cmp::Ordering::Less,
+            (true, false) => std::cmp::Ordering::Greater,
+            _ => os_name_cmp(a.file_name(), b.file_name()),
+        }
+    };
+    Walk::new(root, recursive, Box::new(order))
 }
 
 /// What [`dir_has_image`] concluded — `Aborted` is distinct from `Empty` so a
@@ -430,6 +430,12 @@ pub enum Probe {
     Found,
     Empty,
     Aborted,
+}
+
+/// Whether opening `path` means looking through a folder. A photo library is a folder on disk,
+/// but it opens like a file: the folder it's in, with the library on screen.
+pub fn opens_as_folder(path: &Path) -> bool {
+    !blaze_source::is_photo_library(path) && path.is_dir()
 }
 
 /// Early-exit "does this folder contain at least one supported image anywhere
@@ -468,10 +474,7 @@ pub fn dir_has_image(
         if cancel.load(Ordering::Relaxed) || Instant::now() > deadline {
             return Probe::Aborted;
         }
-        let Ok(entry) = entry else {
-            continue; // permission-denied / vanished mid-walk — skip, don't abort
-        };
-        if entry.file_type().is_dir() {
+        if entry.is_folder() {
             if folder.take().is_some_and(opens) {
                 return Probe::Found;
             }
@@ -480,7 +483,7 @@ pub fn dir_has_image(
         // Honors Show Archives (task #104): with archives hidden, a folder of only
         // archives reads as empty here too, so ⌘←/→ skips it instead of dead-ending
         // on a deck that would show nothing.
-        if entry.file_type().is_file() && admits_library_file(entry.path(), show_archives) {
+        if entry.is_item() && admits_library_file(entry.path(), show_archives) {
             return Probe::Found;
         }
     }
@@ -499,10 +502,10 @@ pub fn dir_has_image(
 ///
 /// This is deliberately **crash-proof on hostile trees**, the bug that made opening a
 /// large nested folder (e.g. macOS's `~/Library`) beachball then die:
-/// * **iterative** (walkdir, not recursion) — a tree thousands of levels deep can't
+/// * **iterative** ([`crate::walk`], not recursion) — a tree thousands of levels deep can't
 ///   overflow the stack the old recursive walk did, and open directory handles stay
 ///   bounded instead of one-per-level;
-/// * **never follows symlinks** (walkdir's default) — a directory symlink/alias that
+/// * **never follows symlinks** — a directory symlink/alias that
 ///   points back at an ancestor can't send it into an infinite loop;
 /// * **error-tolerant** — a permission-denied folder (macOS TCC guards much of
 ///   `~/Library`) or a file that vanished mid-walk is skipped, not fatal.
@@ -516,30 +519,17 @@ pub fn collect_images(
     progress: Option<&ScanProgress>,
     out: &mut Vec<PathBuf>,
 ) {
-    let max_depth = if recursive { usize::MAX } else { 1 };
-    // follow_links(false) is the default, but state it: symlinked dirs are yielded yet
-    // never descended, so the walk stays inside the intended tree and can't cycle.
-    let walker = walkdir::WalkDir::new(dir)
-        .max_depth(max_depth)
-        .follow_links(false);
-    for entry in walker {
+    for entry in image_walker(dir, recursive) {
         if progress.is_some_and(|p| p.is_cancelled()) {
             return;
         }
-        // Skip unreadable entries (permissions, races) rather than aborting the scan.
-        let Ok(entry) = entry else {
-            continue;
-        };
-        // file_type() here does not traverse symlinks (matches follow_links(false)), so
-        // a symlinked file/dir is not mistaken for a real one.
-        let ft = entry.file_type();
-        if ft.is_dir() {
+        if entry.is_folder() {
             // Publish the directory now being walked so the Scanning dialog shows real
             // motion. Cheap: once per directory (a mutex write), not per file.
             if let Some(p) = progress {
                 p.set_current(rel_display(entry.path(), dir));
             }
-        } else if ft.is_file() && admits_library_file(entry.path(), show_archives) {
+        } else if entry.is_item() && admits_library_file(entry.path(), show_archives) {
             if let Some(p) = progress {
                 p.incr_found();
             }
@@ -753,8 +743,7 @@ pub fn stream_scan(
             && r.file_name().is_some_and(|n| {
                 n.eq_ignore_ascii_case("BDMV") || n.eq_ignore_ascii_case("VIDEO_TS")
             });
-        let mut walk =
-            folder_walker(&r, recursive || assets, discover && !inside && !assets).into_iter();
+        let mut walk = folder_walker(&r, recursive || assets, discover && !inside && !assets);
         while let Some(entry) = walk.next() {
             if progress.is_cancelled() {
                 break 'outer;
@@ -763,11 +752,7 @@ pub fn stream_scan(
             // another disc may turn up, only discs are published.
             let more_discs =
                 discover && !inside && !assets && (shelf || (features.is_empty() && !has_files));
-            let Ok(entry) = entry else {
-                continue; // skip unreadable entries (permissions, races) — don't abort
-            };
-            let ft = entry.file_type();
-            if ft.is_dir() {
+            if entry.is_folder() {
                 progress.set_current(rel_display(entry.path(), &r));
                 // Disc discovery visits VIDEO_TS first. Keep the bundled
                 // PC site's buttons and manuals out of the DVD deck. An
@@ -777,12 +762,12 @@ pub fn stream_scan(
                     && features.first().is_some_and(|f| f.dvd.is_some())
                     && entry.file_name().eq_ignore_ascii_case("DVD-ROM")
                 {
-                    walk.skip_current_dir();
+                    walk.skip_folder();
                     continue;
                 }
                 if assets {
                     if entry.depth() == 1 && entry.file_name() == "BACKUP" {
-                        walk.skip_current_dir();
+                        walk.skip_folder();
                     }
                     continue;
                 }
@@ -812,7 +797,7 @@ pub fn stream_scan(
                             break; // restart the disc directory in asset mode
                         }
                         if recursive {
-                            walk.skip_current_dir();
+                            walk.skip_folder();
                         }
                     }
                 } else if more_discs && entry.depth() > 0 {
@@ -834,7 +819,7 @@ pub fn stream_scan(
                         }
                     }
                     if recursive {
-                        walk.skip_current_dir(); // the disc's files belong to it
+                        walk.skip_folder(); // the disc's files belong to it
                     }
                     if progress.is_cancelled() {
                         break 'outer;
@@ -852,7 +837,7 @@ pub fn stream_scan(
                         last_emit = Instant::now();
                     }
                 }
-            } else if ft.is_file() && admits_library_file(entry.path(), show_archives) {
+            } else if entry.is_item() && admits_library_file(entry.path(), show_archives) {
                 // Leave an explicitly requested stream accessible.
                 if (assets
                     || r.file_name()
@@ -1353,6 +1338,79 @@ pub(crate) mod archive_video_tests {
     /// Show Archives (task #104): the `show_archives` flag gates only the archive
     /// "doors" — images and videos are admitted either way, junk never is, and with
     /// the flag on `admits_library_file` is exactly `is_supported_library_file`.
+    /// A photo library is one item among the files of its folder, and nothing opens it (task #256).
+    #[test]
+    fn a_photo_library_is_an_item_and_no_scan_looks_inside() {
+        use crate::walk::OPENED;
+        let root = std::env::temp_dir().join(format!("blaze_library_scan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let library = root.join("Photos Library.photoslibrary");
+        for f in [
+            "a.jpg",
+            "z.jpg",
+            "Trip/b.jpg",
+            "Photos Library.photoslibrary/originals/3/3F2A.jpeg",
+            "Photos Library.photoslibrary/resources/derivatives/3/3F2A_1_105_c.jpeg",
+        ] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        OPENED.with(|o| o.borrow_mut().clear());
+        let never = || OPENED.with(|o| !o.borrow().iter().any(|p| p.starts_with(&library)));
+        let want = [
+            "a.jpg",
+            "Photos Library.photoslibrary",
+            "z.jpg",
+            "Trip/b.jpg",
+        ]
+        .map(|f| root.join(f));
+        for (recursive, want) in [(true, &want[..]), (false, &want[..3])] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            stream_scan(
+                vec![root.clone()],
+                recursive,
+                true,
+                open::Cursor::First,
+                root.clone(),
+                Some(root.clone()),
+                1,
+                ScanProgress::new(),
+                tx,
+            );
+            let last = rx
+                .into_iter()
+                .filter_map(|(_, u)| match u {
+                    ScanUpdate::Batch(r) => Some(r),
+                    _ => None,
+                })
+                .last()
+                .unwrap();
+            let found: Vec<_> = (0..last.source.len())
+                .map(|i| last.source.path(i).unwrap().to_owned())
+                .collect();
+            assert_eq!(found, want, "subfolders: {recursive}");
+            let source = Source::Scan {
+                roots: vec![root.clone()],
+                recursive,
+            };
+            assert_eq!(resolve_source(&source, true, None).0, want);
+        }
+        // Next Folder stops at a folder with only a library in it: its card is something to show.
+        for f in ["a.jpg", "z.jpg", "Trip/b.jpg"] {
+            std::fs::remove_file(root.join(f)).unwrap();
+        }
+        let soon = Instant::now() + Duration::from_secs(20);
+        let found = dir_has_image(&root, true, true, &AtomicBool::new(false), soon);
+        assert_eq!(found, Probe::Found);
+        // The folder list has it neither as a folder nor as an archive.
+        assert_eq!(crate::folder_tree::subdirs(&root), ["Trip"]);
+        let children = crate::folder_tree::dir_children(&root, true);
+        assert_eq!(children.len(), 1, "{children:?}");
+        assert!(never(), "something looked inside the library");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn mac_side_files_are_not_photos() {
         for name in ["._IMG_1.CR3", "._a.jpg", "._film.mov", "._album.zip"] {
@@ -2348,16 +2406,15 @@ mod scan_timing {
         let mut count = 0usize;
         let mut dirs = 0usize;
         for entry in image_walker(root, true) {
-            let Ok(e) = entry else { continue };
-            if e.file_type().is_dir() {
+            if entry.is_folder() {
                 dirs += 1;
-            } else if e.file_type().is_file() && is_supported_library_file(e.path()) {
+            } else if entry.is_item() && is_supported_library_file(entry.path()) {
                 if first.is_none() {
                     first = Some(t.elapsed());
                     eprintln!(
                         "[scan] FIRST file after {:?}: {}",
                         first.unwrap(),
-                        e.path().display()
+                        entry.path().display()
                     );
                 }
                 count += 1;
@@ -2386,16 +2443,12 @@ mod scan_timing {
         };
         let root = std::path::PathBuf::from(&dir);
         // First supported video in the tree.
-        let first_vid = image_walker(&root, true)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .map(|e| e.into_path())
-            .find(|p| {
-                let s = p.to_string_lossy().to_lowercase();
-                [".mkv", ".mp4", ".mov", ".m4v", ".avi", ".webm"]
-                    .iter()
-                    .any(|e| s.ends_with(e))
-            });
+        let first_vid = image_walker(&root, true).map(|e| e.into_path()).find(|p| {
+            let s = p.to_string_lossy().to_lowercase();
+            [".mkv", ".mp4", ".mov", ".m4v", ".avi", ".webm"]
+                .iter()
+                .any(|e| s.ends_with(e))
+        });
         let Some(vid) = first_vid else {
             eprintln!("no video found under {dir}");
             return;
@@ -2423,7 +2476,7 @@ mod scan_timing {
                     if s2.load(Ordering::Relaxed) {
                         break;
                     }
-                    let _ = e.map(|e| e.file_type()); // readdir+stat, like the scan
+                    let _ = e.is_folder(); // the walk has read its type, like the scan
                 }
             }
         });

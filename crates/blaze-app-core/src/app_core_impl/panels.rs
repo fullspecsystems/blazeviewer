@@ -361,7 +361,7 @@ impl AppCore {
     pub fn text_panel(&self) -> TextPanel {
         let body = match self.displayed_item {
             None => TextBody::NoPhoto,
-            Some(_) if self.locked_pdf_presented() => TextBody::Ready {
+            Some(_) if self.current_nothing_to_show() => TextBody::Ready {
                 qr: Vec::new(),
                 paragraphs: Vec::new(),
                 ocr_error: Some(self.current_decode_error()),
@@ -371,6 +371,12 @@ impl AppCore {
                     qr: r.qr.clone(),
                     paragraphs: r.lines.clone(),
                     ocr_error: r.ocr_error.clone(),
+                },
+                // Nothing is read until there's a picture, so don't wait for it.
+                None if self.failure_presented() => TextBody::Ready {
+                    qr: Vec::new(),
+                    paragraphs: Vec::new(),
+                    ocr_error: Some(self.current_decode_error()),
                 },
                 None => TextBody::Scanning,
             },
@@ -388,7 +394,7 @@ impl AppCore {
     pub fn describe_panel(&self) -> DescribePanel {
         let body = match self.displayed_item {
             None => DescribeBody::NoPhoto,
-            Some(_) if self.locked_pdf_presented() => {
+            Some(_) if self.current_nothing_to_show() => {
                 DescribeBody::Error(self.current_decode_error())
             }
             Some(item) => match self.descriptions.get(&item) {
@@ -748,6 +754,19 @@ impl AppCore {
     pub fn current_nothing_to_show(&self) -> bool {
         self.current_fail_reason()
             .is_some_and(|r| r.nothing_to_show)
+    }
+
+    /// The title of that note: what the file is, when Blaze doesn't support it yet.
+    pub fn current_note_title(&self) -> &'static str {
+        let library = self.displayed_item.is_some_and(|item| {
+            crate::video::item_kind(self.source.as_ref(), item)
+                == crate::video::LibraryItemKind::PhotoLibrary
+        });
+        if library {
+            "Apple Photo Library"
+        } else {
+            "Nothing to Show"
+        }
     }
 
     /// The Microsoft Store extension the displayed video needs, when its failure is a codec

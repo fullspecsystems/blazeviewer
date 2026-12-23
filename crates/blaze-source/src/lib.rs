@@ -61,7 +61,7 @@ mod rar4;
 mod rar_crypt;
 mod tar_source;
 
-pub use kind::{archive_kind, ArchiveKind};
+pub use kind::{archive_kind, is_photo_library, photo_library_of, ArchiveKind};
 #[cfg(feature = "fuzz-internals")]
 pub use rar::fuzz as rar_fuzz;
 pub use rar::RarSource;
@@ -269,6 +269,18 @@ impl FsSource {
         Self::with_feature(paths, None)
     }
 
+    /// Item `i`'s file. A photo library isn't one, and on a Mac just opening it brings up the
+    /// question about access to every photo.
+    fn readable(&self, i: usize) -> io::Result<&Path> {
+        match self.path(i) {
+            Some(path) if kind::is_photo_library(path) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a photo library, not a file",
+            )),
+            path => path.ok_or_else(out_of_range),
+        }
+    }
+
     // A feature has no editable path. Its subtitles live beside BDMV.
     fn sidecar_dir(&self, i: usize) -> Option<&Path> {
         self.path(i)
@@ -423,8 +435,7 @@ impl ItemSource for FsSource {
     }
 
     fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
-        let path = self.path(i).ok_or_else(out_of_range)?;
-        std::fs::read(path)
+        std::fs::read(self.readable(i)?)
     }
 
     /// A genuinely bounded read: open the file and pull at most `max` bytes from the
@@ -432,9 +443,8 @@ impl ItemSource for FsSource {
     /// 39 MB entry (#106.5).
     fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
         use io::Read;
-        let path = self.path(i).ok_or_else(out_of_range)?;
         let mut buf = Vec::new();
-        std::fs::File::open(path)?
+        std::fs::File::open(self.readable(i)?)?
             .take(max as u64)
             .read_to_end(&mut buf)?;
         Ok(buf)

@@ -28,9 +28,21 @@ use std::path::Path;
 #[cfg(any(not(target_os = "macos"), test))]
 use std::path::PathBuf;
 
+/// Why nothing in a photo library is deleted, moved or changed (task #256). US English.
+pub const IN_PHOTO_LIBRARY: &str = "Blaze doesn't change files in an Apple photo library";
+
+/// The last check before a file is changed or leaves its folder, however it was asked for.
+pub(crate) fn not_in_a_photo_library(path: &Path) -> Result<(), String> {
+    match blaze_source::photo_library_of(path) {
+        Some(_) => Err(IN_PHOTO_LIBRARY.into()),
+        None => Ok(()),
+    }
+}
+
 /// Permanently delete `path` (irreversible). Reached only after the egui confirm
 /// dialog answers Yes, mirroring Explorer's `Shift+Del`.
 pub fn delete_permanently(path: &Path) -> Result<(), String> {
+    not_in_a_photo_library(path)?;
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
@@ -91,6 +103,7 @@ pub struct RestoreHandle(trash::TrashItem);
 /// `Err` when the OS refused the trash operation (the caller then offers permanent delete).
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    not_in_a_photo_library(path)?;
     #[cfg(windows)]
     let started = unix_now();
     // Before the delete: a link may not resolve once the file is gone.
@@ -269,6 +282,7 @@ pub struct RestoreHandle {
 /// permanent delete with confirmation.
 #[cfg(target_os = "macos")]
 pub fn recycle(path: &Path) -> Result<RecycleOutcome, String> {
+    not_in_a_photo_library(path)?;
     let trashed = macos::trash_item(path)?;
     Ok(RecycleOutcome::Recycled(RestoreHandle {
         original: path.to_path_buf(),

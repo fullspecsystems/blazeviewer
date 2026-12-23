@@ -12,6 +12,14 @@ with any pre-release suffix carried only by the tag.
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
   Navigation heading.
 
+### Fixed
+
+- Blaze leaves Apple photo libraries alone. Opening your Pictures folder no longer looks inside
+  Photos Library, shows its internal copies or asks for access to all your photos. The library
+  gets a card saying it isn't supported yet, and nothing in Blaze can move, change or delete a
+  file inside one.
+- The Text tab no longer says "Reading text…" forever for a file that can't be shown.
+
 ## [0.9.1] - 2026-12-22
 
 ### Highlights

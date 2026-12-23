@@ -110,6 +110,9 @@ impl AppCore {
             crate::video::LibraryItemKind::Archive(_) => {
                 Some("Open the archive to export its images".to_string())
             }
+            crate::video::LibraryItemKind::PhotoLibrary => {
+                Some(crate::engine::PHOTO_LIBRARY_NOTE.to_string())
+            }
         }
     }
 
@@ -169,7 +172,7 @@ impl AppCore {
         }
         if matches!(
             crate::video::item_kind(self.source.as_ref(), item),
-            crate::video::LibraryItemKind::Archive(_)
+            crate::video::LibraryItemKind::Archive(_) | crate::video::LibraryItemKind::PhotoLibrary
         ) {
             return None; // a door's frame is a sentinel, not a size
         }

@@ -356,6 +356,7 @@ struct ContentView: View {
                         name: model.decodeErrorName,
                         reason: model.decodeError,
                         isInfo: model.decodeIsInfo,
+                        noteTitle: model.decodeNoteTitle,
                         artwork: model.decodeIsInfo ? nil : model.fireArtwork(),
                         opacity: model.panelOpacity,
                         unlock: model.pdfLocked ? { model.triggerPlay() } : nil

@@ -40,6 +40,16 @@ impl AppCore {
         self.displayed_item
     }
 
+    /// Whether `path` is a photo library or a file in one, which Blaze never changes (task #256).
+    /// Its app keeps a database of those files, and would lose track of the photo. Says so.
+    pub(super) fn keeps_photo_library(&mut self, path: &Path) -> bool {
+        let kept = blaze_source::photo_library_of(path).is_some();
+        if kept {
+            self.show_toast(crate::delete::IN_PHOTO_LIBRARY);
+        }
+        kept
+    }
+
     /// The deck was rebuilt, as after a delete, and nothing of it has been shown: the picture on
     /// screen is still the one that left. (A rebuild clears both. The synchronous launch image
     /// has metadata before the ring first presents it.)
@@ -70,6 +80,9 @@ impl AppCore {
             self.show_toast("Can't delete this"); // archive entry — no file
             return;
         };
+        if self.keeps_photo_library(&path) {
+            return;
+        }
         let mut name = crate::engine::file_name_of(self.source.name(item));
         let stamp = FileStamp::of(&path);
         let movie = live_photo_movie(&path);
@@ -121,6 +134,9 @@ impl AppCore {
             self.show_toast("Can't delete this"); // archive entry — no file
             return;
         };
+        if self.keeps_photo_library(&path) {
+            return;
+        }
         // On a drive configured to bypass the Recycle Bin, a "recycle" would silently permanently
         // delete (the shell honors the per-volume NukeOnDelete policy) — no undo, and (via the
         // trash crate's FOF_NO_UI) no warning. Route Del through the permanent-delete confirmation

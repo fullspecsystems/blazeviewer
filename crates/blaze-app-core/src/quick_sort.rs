@@ -28,6 +28,7 @@ use crate::file_stamp::FileStamp;
 
 use serde::{Deserialize, Serialize};
 
+use crate::delete::{not_in_a_photo_library, IN_PHOTO_LIBRARY};
 use crate::export_worker::{commit_no_clobber, temp_path};
 
 /// How many quick-sort slots exist.
@@ -525,7 +526,7 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 4] = [DISK_FULL, CHANGED, GONE, NO_FOLDER];
+const REASONS: [&str; 5] = [DISK_FULL, CHANGED, GONE, NO_FOLDER, IN_PHOTO_LIBRARY];
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 const GONE: &str = "It's no longer there.";
@@ -559,6 +560,10 @@ pub(crate) fn file_photo(
     mode: SortMode,
     seen: Option<FileStamp>,
 ) -> Result<SortOutcome, String> {
+    if mode == SortMode::Move {
+        not_in_a_photo_library(src)?;
+    }
+    not_in_a_photo_library(dest_dir)?;
     let src_name = utf8_name(src)?;
     let src_dir = src
         .parent()

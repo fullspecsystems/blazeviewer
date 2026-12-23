@@ -96,6 +96,28 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
     })
 }
 
+/// Whether `path` is named like a photo library: Photos', iPhoto's or Aperture's. It's a folder on
+/// disk, but it belongs to its app. Its files have made-up names, sit beside smaller copies of
+/// themselves and are listed in a database that goes wrong when one is moved.
+pub fn is_photo_library(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        [
+            "photoslibrary",
+            "photolibrary",
+            "migratedphotolibrary",
+            "aplibrary",
+            "migratedaplibrary",
+        ]
+        .iter()
+        .any(|library| e.eq_ignore_ascii_case(library))
+    })
+}
+
+/// The photo library that `path` is, or is in. Blaze never changes anything there.
+pub fn photo_library_of(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|p| is_photo_library(p))
+}
+
 /// Whether the path minus its final extension ends in `.tar` (so `a.tar.gz`
 /// matches but `photo.jpg.gz` does not), case-insensitively.
 fn stem_is_tar(path: &Path) -> bool {
@@ -135,6 +157,32 @@ mod tests {
             ("a.txz", TarXz),
         ] {
             assert_eq!(kind(path), Some(want), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_photo_library_is_known_by_name_and_so_is_everything_in_it() {
+        for name in [
+            "Photos Library.photoslibrary",
+            "OLD.PhotosLibrary",
+            "iPhoto Library.photolibrary",
+            "iPhoto Library.migratedphotolibrary",
+            "Aperture Library.aplibrary",
+        ] {
+            let library = Path::new("Pictures").join(name);
+            assert!(is_photo_library(&library), "{name}");
+            assert_eq!(photo_library_of(&library), Some(library.as_path()));
+            let inside = library.join("originals/3/3F2A.jpeg");
+            assert!(!is_photo_library(&inside));
+            assert_eq!(photo_library_of(&inside), Some(library.as_path()));
+        }
+        for path in [
+            "Pictures",
+            "Pictures/a.jpg",
+            "photoslibrary",
+            "x.photoslibrary.zip",
+        ] {
+            assert_eq!(photo_library_of(Path::new(path)), None, "{path}");
         }
     }
 

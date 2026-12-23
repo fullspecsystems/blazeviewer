@@ -242,6 +242,8 @@ final class CoreModel {
     /// The failure is only information (#171): a valid file with nothing to show, such as an
     /// OpenSCAD file of values for other designs. The placeholder reads as a note then.
     private(set) var decodeIsInfo = false
+    /// The title of that note ("Nothing to Show", or what the file is).
+    private(set) var decodeNoteTitle = ""
     private(set) var pdfLocked = false
     var decodeFailed: Bool { !decodeError.isEmpty }
 
@@ -2645,6 +2647,7 @@ final class CoreModel {
                 decodeError = decodeErr
                 decodeErrorName = name
                 decodeIsInfo = info
+                decodeNoteTitle = info ? core.current_note_title().toString() : ""
                 pdfLocked = locked
             }
         }

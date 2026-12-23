@@ -12,7 +12,8 @@
 //
 // A file that is valid but has nothing to show (#171: an OpenSCAD file of values or modules
 // for other designs) gets the same card as a note: "Nothing to Show" over an info glyph, no
-// burning photo, since nothing is wrong with it.
+// burning photo, since nothing is wrong with it. So does a photo library, which Blaze doesn't
+// support yet (#256).
 
 import AppKit
 import SwiftUI
@@ -24,6 +25,8 @@ struct DecodeErrorView: View {
     let reason: String
     /// Not an error: a valid file with nothing to show. Titled and drawn as a note.
     let isInfo: Bool
+    /// The note's title.
+    let noteTitle: String
     /// The burning-Polaroid artwork (task #127); `nil` falls back to the SF-symbol glyph.
     let artwork: NSImage?
     let opacity: Double
@@ -42,12 +45,14 @@ struct DecodeErrorView: View {
     private static let infoSize: CGFloat = 88
 
     init(
-        name: String, reason: String, isInfo: Bool = false, artwork: NSImage? = nil,
+        name: String, reason: String, isInfo: Bool = false,
+        noteTitle: String = "Nothing to Show", artwork: NSImage? = nil,
         opacity: Double = 1, unlock: (() -> Void)? = nil
     ) {
         self.name = name
         self.reason = reason
         self.isInfo = isInfo
+        self.noteTitle = noteTitle
         self.artwork = artwork
         self.opacity = opacity
         self.unlock = unlock
@@ -55,7 +60,7 @@ struct DecodeErrorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(unlock != nil ? "Locked PDF" : (isInfo ? "Nothing to Show" : "Error Displaying Image"))
+            Text(unlock != nil ? "Locked PDF" : (isInfo ? noteTitle : "Error Displaying Image"))
                 .font(.headline)
                 .frame(height: PanelMetrics.headerHeight)
             PanelDivider()

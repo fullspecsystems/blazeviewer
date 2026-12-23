@@ -48,6 +48,11 @@ impl AppCore {
             self.show_toast("Can't sort this"); // archive entry — no file on disk
             return;
         };
+        // A copy of one photo leaves its library as it was. The library itself isn't a photo.
+        let copies_a_photo = slot.mode == SortMode::Copy && !blaze_source::is_photo_library(&src);
+        if !copies_a_photo && self.keeps_photo_library(&src) {
+            return;
+        }
 
         let label = slot.display_label();
         // Already there: a no-op that must not remove the item from the deck, and must not

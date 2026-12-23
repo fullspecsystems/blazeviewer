@@ -67,7 +67,7 @@ impl AppCore {
     /// The automatic run (the `T` panel open): on a video or animation it reads the frame on
     /// screen once it **stops** — a playing one isn't chased frame by frame (task #81).
     pub(super) fn ensure_text_scan(&mut self) {
-        if self.locked_pdf_presented() {
+        if self.current_nothing_to_show() {
             return;
         }
         let Some(item) = self.displayed_item else {

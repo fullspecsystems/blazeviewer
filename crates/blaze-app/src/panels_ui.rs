@@ -390,8 +390,8 @@ pub struct FailureCard {
     pub name: String,
     /// The cleaned reason, shown under the name.
     pub reason: String,
-    /// Not an error: a valid file with nothing to show. Drawn as a note.
-    pub note: bool,
+    /// Not an error: a valid file with nothing to show. Drawn as a note, with this title.
+    pub note: Option<&'static str>,
     /// A locked PDF, in a folder or an archive: the Unlock button, with this shortcut hint.
     pub unlock: Option<String>,
     /// A video Windows can't decode without a Microsoft Store extension: the Store page
@@ -404,7 +404,9 @@ impl FailureCard {
         core.failure_presented().then(|| FailureCard {
             name: core.current_file_name(),
             reason: core.current_decode_error(),
-            note: core.current_nothing_to_show(),
+            note: core
+                .current_nothing_to_show()
+                .then(|| core.current_note_title()),
             unlock: (core.locked_pdf_presented() && core.play_hint_kind() == 3)
                 .then(|| core.shortcut_for(Action::PlayPause)),
             store: core
@@ -419,8 +421,8 @@ impl FailureCard {
         }
         match (&self.unlock, self.note) {
             (Some(_), _) => "Locked PDF",
-            (None, true) => "Nothing to Show",
-            (None, false) => "Error Displaying Image",
+            (None, Some(title)) => title,
+            (None, None) => "Error Displaying Image",
         }
     }
 }
@@ -2236,7 +2238,7 @@ fn failure_card(
     };
     let chrome_h = HEADER_H + 1.0 + 2.0 * BODY_PAD + name_h + NAME_GAP + reason.size().y + button_h;
     // The burning photo means a damaged file; a missing codec isn't one.
-    let art = (!card.note && card.store.is_none())
+    let art = (card.note.is_none() && card.store.is_none())
         .then(|| fire_art_texture(ctx))
         .flatten();
     let art_pt = if art.is_some() { ART_PT } else { GLYPH_PT }
@@ -2288,8 +2290,8 @@ fn failure_card(
                                 let icon = match (&card.unlock, card.note) {
                                     _ if card.store.is_some() => Icon::Film,
                                     (Some(_), _) => Icon::Lock,
-                                    (None, true) => Icon::Info,
-                                    (None, false) => Icon::Warning,
+                                    (None, Some(_)) => Icon::Info,
+                                    (None, None) => Icon::Warning,
                                 };
                                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                                 blaze_ui::icon::paint_tinted(ui, rect, icon, panel_secondary(p));

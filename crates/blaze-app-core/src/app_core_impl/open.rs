@@ -72,10 +72,13 @@ impl AppCore {
     /// archive is only surfaced when `show_archives` is on), or the streaming scanner would gate
     /// its first batch on an unreachable target and show nothing — the caller gates that.
     pub fn open_dir_at(&mut self, dir: PathBuf, at: Option<PathBuf>) {
-        let plan = blaze_core::open::plan_with(
-            blaze_core::open::LaunchInput::Directory(dir),
-            self.settings.recursive,
-        );
+        use blaze_core::open::LaunchInput;
+        let input = if blaze_source::is_photo_library(&dir) {
+            LaunchInput::Files(vec![dir])
+        } else {
+            LaunchInput::Directory(dir)
+        };
+        let plan = blaze_core::open::plan_with(input, self.settings.recursive);
         let cursor = match at {
             Some(p) => blaze_core::open::Cursor::At(p),
             None => plan.cursor,

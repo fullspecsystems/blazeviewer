@@ -75,10 +75,12 @@ impl AppCore {
         self.reveal_path().is_some()
     }
 
-    /// Quick Sort and Delete require an individual file.
+    /// Quick Sort and Delete require an individual file. For one in a photo library they stay
+    /// on, so that using them says why nothing happens (and Quick Sort may only be copying).
     pub fn can_modify_file(&self) -> bool {
         self.displayed_item
-            .is_some_and(|item| self.source.path(item).is_some())
+            .and_then(|item| self.source.path(item))
+            .is_some_and(|p| !blaze_source::is_photo_library(p))
     }
 
     /// Ask the shell to select the file or disc folder in its parent.

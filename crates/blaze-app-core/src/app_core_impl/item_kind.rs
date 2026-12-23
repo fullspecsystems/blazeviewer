@@ -147,7 +147,9 @@ impl AppCore {
     pub fn item_archive_kind(&self, item: usize) -> Option<blaze_source::ArchiveKind> {
         match crate::video::item_kind(self.source.as_ref(), item) {
             crate::video::LibraryItemKind::Archive(kind) => Some(kind),
-            crate::video::LibraryItemKind::Image | crate::video::LibraryItemKind::Video(_) => None,
+            crate::video::LibraryItemKind::Image
+            | crate::video::LibraryItemKind::Video(_)
+            | crate::video::LibraryItemKind::PhotoLibrary => None,
         }
     }
 }
@@ -696,5 +698,163 @@ mod tests {
         core.presented_epoch = Some(core.epoch);
         assert!(core.door_presented());
         assert!(core.door_card().is_some());
+    }
+
+    /// A real folder holding a photo, a photo library with a photo in it, and a sort folder.
+    fn pictures(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("blaze_library_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let library = root.join("Photos Library.photoslibrary");
+        let inside = library.join("originals/3/3F2A.jpg");
+        std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(root.join("Sorted")).unwrap();
+        std::fs::write(&inside, b"photo").unwrap();
+        (root, library, inside)
+    }
+
+    fn core_showing(path: &Path) -> AppCore {
+        let mut core = test_core();
+        core.persist_prefs = false;
+        core.native_toast = true;
+        core.source = Arc::new(blaze_source::FsSource::new(vec![path.to_owned()]));
+        core.displayed_item = Some(0);
+        core.presented_epoch = Some(core.epoch);
+        core
+    }
+
+    /// Everything that could move, delete or rewrite a file, tried on a photo library and on a
+    /// photo in one (task #256). Trashing the first would take every photo along.
+    #[test]
+    fn nothing_changes_a_photo_library_or_a_photo_in_one() {
+        use crate::quick_sort::{QuickSortSlot, SortMode};
+        let (root, library, inside) = pictures("changes");
+        for path in [&library, &inside] {
+            type Act = fn(&mut AppCore);
+            let actions: [(&str, Act); 4] = [
+                ("delete", |c| c.delete_to_trash()),
+                ("delete for good", |c| c.request_delete_confirm()),
+                ("sort", |c| c.quick_sort_to_slot(0)),
+                ("save rotation", |c| {
+                    c.rotations.insert(0, Rotation::R90);
+                    assert!(!c.can_save_rotation());
+                    c.save_rotation();
+                }),
+            ];
+            for (name, act) in actions {
+                let mut core = core_showing(path);
+                core.settings.quick_sort = vec![QuickSortSlot {
+                    folder: Some(root.join("Sorted")),
+                    mode: SortMode::Move,
+                    ..Default::default()
+                }];
+                act(&mut core);
+                let said = core.toast_native.as_ref().map(|t| t.message.clone());
+                assert_eq!(
+                    said.as_deref(),
+                    Some(crate::delete::IN_PHOTO_LIBRARY),
+                    "{name} {}",
+                    path.display()
+                );
+                assert!(core.pending_confirm_delete.is_none() && core.pending_delete.is_none());
+                assert_eq!(std::fs::read(&inside).unwrap(), b"photo", "{name}");
+            }
+        }
+        // The menu can't offer them for the library. For a photo in it, using one says why not.
+        assert!(!core_showing(&library).can_modify_file());
+        assert!(core_showing(&inside).can_modify_file());
+        // Below all that, the steps that touch the disk refuse as well.
+        for path in [&library, &inside] {
+            assert!(crate::delete::recycle(path).is_err());
+            assert!(crate::delete::delete_permanently(path).is_err());
+            assert!(crate::save_rotation::set_orientation(path, 6).is_err());
+            let sorted = root.join("Sorted");
+            assert!(crate::quick_sort::perform(path, &sorted, SortMode::Move).is_err());
+        }
+        let loose = root.join("a.jpg");
+        std::fs::write(&loose, b"loose").unwrap();
+        let into = inside.parent().unwrap();
+        for mode in [SortMode::Move, SortMode::Copy] {
+            assert!(crate::quick_sort::perform(&loose, into, mode).is_err());
+        }
+        assert_eq!(std::fs::read_dir(into).unwrap().count(), 1);
+        // Copying a photo out leaves the library as it was.
+        crate::quick_sort::perform(&inside, &root.join("Sorted"), SortMode::Copy).unwrap();
+        assert!(inside.exists() && root.join("Sorted/3F2A.jpg").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_photo_library_gets_a_card_that_says_what_it_is() {
+        let (root, library, _) = pictures("card");
+        let mut core = core_showing(&library);
+        assert_eq!(
+            crate::video::item_kind(core.source.as_ref(), 0),
+            crate::video::LibraryItemKind::PhotoLibrary
+        );
+        let why = core.source.bytes(0).expect_err("it isn't a file");
+        assert_eq!(why.kind(), std::io::ErrorKind::Unsupported);
+        assert!(core.source.bytes_prefix(0, 16).is_err());
+        let error =
+            blaze_decode::DecodeError::NothingToShow(crate::engine::PHOTO_LIBRARY_NOTE.to_string());
+        core.failed.insert(0);
+        core.failed_reason
+            .insert(0, crate::engine::fail_reason(&error));
+        assert!(core.failure_presented() && core.current_nothing_to_show());
+        assert_eq!(core.current_note_title(), "Apple Photo Library");
+        assert_eq!(
+            core.current_decode_error(),
+            "Blaze Viewer doesn't support Apple photo libraries yet."
+        );
+        assert!(core.export_blocked(0).is_some());
+        assert!(!core.door_presented() && core.play_hint_kind() == 0);
+        // Text and Describe say the same, and don't try.
+        core.ensure_text_scan();
+        core.ensure_describe_scan(None);
+        assert!(core.text_scan.is_none() && core.describe_scan.is_none());
+        assert!(
+            matches!(core.text_panel().body, crate::panels::TextBody::Ready {
+            ocr_error: Some(why), ..
+        } if why == crate::engine::PHOTO_LIBRARY_NOTE)
+        );
+        assert!(matches!(core.describe_panel().body,
+            crate::panels::DescribeBody::Error(why) if why == crate::engine::PHOTO_LIBRARY_NOTE));
+        // A damaged photo isn't read either, so Text gives its reason instead of waiting.
+        core.failed_reason.insert(0, "No more bytes".into());
+        assert!(
+            matches!(core.text_panel().body, crate::panels::TextBody::Ready {
+            ocr_error: Some(why), ..
+        } if why == "No more bytes")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// However it's opened, a library is shown in its folder, like a file.
+    #[test]
+    fn opening_a_photo_library_opens_the_folder_it_is_in() {
+        use blaze_core::open::{Cursor, Source};
+        let (root, library, inside) = pictures("open");
+        assert!(!crate::scan::opens_as_folder(&library));
+        assert!(crate::scan::opens_as_folder(&root));
+        assert!(crate::scan::opens_as_folder(inside.parent().unwrap()));
+        let mut core = test_core();
+        core.settings.recursive = true;
+        core.open_dir(library.clone());
+        let opened = core.effects.iter().find_map(|e| match e {
+            contract::CoreEffect::BeginDirScan { source, cursor, .. } => {
+                Some((source.clone(), cursor.clone()))
+            }
+            _ => None,
+        });
+        assert_eq!(
+            opened,
+            Some((
+                Source::Scan {
+                    roots: vec![root.clone()],
+                    recursive: false
+                },
+                Cursor::At(library)
+            ))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

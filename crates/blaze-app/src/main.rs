@@ -37,7 +37,6 @@
 // cascade from the (intentionally) macOS-incomplete source here.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -6059,7 +6058,7 @@ fn classify_inputs(paths: Vec<PathBuf>) -> LaunchInput {
     if paths.is_empty() {
         return LaunchInput::Empty;
     }
-    if paths.len() == 1 && fs::metadata(&paths[0]).map(|m| m.is_dir()).unwrap_or(false) {
+    if paths.len() == 1 && scan::opens_as_folder(&paths[0]) {
         return LaunchInput::Directory(paths.into_iter().next().expect("len == 1"));
     }
     // A single archive opens to its contents rather than scanning its folder.
@@ -6070,7 +6069,7 @@ fn classify_inputs(paths: Vec<PathBuf>) -> LaunchInput {
     // ignored here). If somehow every path is a directory, open the first.
     let files: Vec<PathBuf> = paths
         .iter()
-        .filter(|p| !fs::metadata(p).map(|m| m.is_dir()).unwrap_or(false))
+        .filter(|p| !scan::opens_as_folder(p))
         .cloned()
         .collect();
     if files.is_empty() {
@@ -6084,10 +6083,8 @@ fn classify_inputs(paths: Vec<PathBuf>) -> LaunchInput {
 #[cfg(test)]
 fn sorted_image_walk(root: &Path, recursive: bool) -> Vec<PathBuf> {
     scan::image_walker(root, recursive)
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_file() && scan::is_supported_image(e.path()))
-        .map(walkdir::DirEntry::into_path)
+        .filter(|e| e.is_item() && scan::is_supported_image(e.path()))
+        .map(|e| e.into_path())
         .collect()
 }
 
@@ -6445,6 +6442,7 @@ fn overlay_tracks(event: &WindowEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn focus_changes_reach_the_egui_overlay() {
@@ -6504,6 +6502,27 @@ mod tests {
             }
         );
         assert_eq!(plan.cursor, open::Cursor::At(cwd.join("a.jpg")));
+    }
+
+    #[test]
+    fn a_photo_library_opens_like_a_file() {
+        let dir = std::env::temp_dir().join(format!("blaze-open-library-{}", std::process::id()));
+        let library = dir.join("Photos Library.photoslibrary");
+        fs::create_dir_all(library.join("originals")).unwrap();
+        assert_eq!(
+            classify_inputs(vec![library.clone()]),
+            LaunchInput::Files(vec![library.clone()])
+        );
+        let photo = dir.join("a.jpg");
+        assert_eq!(
+            classify_inputs(vec![photo.clone(), library.clone()]),
+            LaunchInput::Files(vec![photo, library])
+        );
+        assert_eq!(
+            classify_inputs(vec![dir.clone()]),
+            LaunchInput::Directory(dir.clone())
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -6906,6 +6925,7 @@ mod tests {
                 // nothing, so a door that read its bytes would still pass here. The
                 // read guarantee is pinned by `engine`'s panicking-source tests.
                 blaze_app_core::video::LibraryItemKind::Archive(_) => {}
+                blaze_app_core::video::LibraryItemKind::PhotoLibrary => {}
             }
             if let Some(p) = source.path(i) {
                 let _ = fs::metadata(p).expect("stat");
