@@ -26,7 +26,7 @@
 //!   job would wait behind them. Thumb-purpose jobs are capped at
 //!   `max(1, workers - 2)` concurrent, so a display job always finds a free worker.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -474,6 +474,10 @@ struct Inner {
     /// (the dedup set). Purpose-keyed so consumers can't cancel each other (task #83);
     /// rep_kind-keyed so a Fit and an Original want for the same item coexist (#106.7).
     tracked: HashMap<(usize, Purpose, blaze_core::RepKind), TrackedEntry>,
+    /// Finished, and the main thread hasn't received the result yet ([`DecodePool::received`]).
+    /// Still as good as under way: ordering these again would do the work twice. Selections stay
+    /// `tracked` until they're sent instead.
+    landed: HashSet<DecodeKey>,
     /// Decoded-but-not-yet-drained bytes (the backpressure counter).
     inflight_bytes: usize,
     /// Thumb-purpose jobs currently decoding (the occupancy guard's counter).
@@ -574,6 +578,7 @@ impl DecodePool {
             inner: Mutex::new(Inner {
                 queue: Vec::new(),
                 tracked: HashMap::new(),
+                landed: HashSet::new(),
                 inflight_bytes: 0,
                 thumb_inflight: 0,
                 native_inflight: 0,
@@ -730,6 +735,14 @@ impl DecodePool {
             {
                 continue;
             }
+            let landed = |k: &DecodeKey| {
+                (k.item, k.purpose, k.rep_kind) == key
+                    && k.content_gen == content_gen
+                    && (k.epoch == epoch || validity(k.purpose, k.rep_kind) == Validity::Content)
+            };
+            if inner.landed.iter().any(landed) {
+                continue;
+            }
             let flag = Arc::new(AtomicBool::new(false));
             inner.tracked.insert(
                 key,
@@ -795,6 +808,12 @@ impl DecodePool {
             }
             !stop
         });
+        inner.landed.retain(|k| !pred(k.item));
+    }
+
+    /// The main thread has this result now. From here on it knows itself what it still needs.
+    pub fn received(&self, o: &Outcome) {
+        self.shared.inner.lock().unwrap().landed.remove(&o.key);
     }
 
     /// Whether the pool holds ANY live work the host pump must stay awake for:
@@ -942,6 +961,7 @@ fn worker_loop(shared: Arc<Shared>) {
             inner.inflight_bytes += bytes;
             if !is_selection {
                 untrack(&mut inner, &job);
+                inner.landed.insert(job.key);
             }
             budget
         };
@@ -1116,6 +1136,7 @@ mod tests {
         let mut inner = Inner {
             queue: Vec::new(),
             tracked: HashMap::new(),
+            landed: HashSet::new(),
             inflight_bytes: 0,
             thumb_inflight: 0,
             native_inflight: 0,
@@ -1288,6 +1309,57 @@ mod tests {
         release_tx.send(()).unwrap();
         drain_n(&rx, 3);
         assert_eq!(*count.lock().unwrap(), 3, "each item decoded exactly once");
+    }
+
+    /// A plan can be made between a decode finishing and its result being picked up. Longer than it
+    /// sounds: with every core decoding, the main thread may have to wait its turn.
+    #[test]
+    fn a_finished_decode_counts_as_under_way_until_its_received() {
+        let count = Arc::new(StdMutex::new(Vec::new()));
+        let c = count.clone();
+        let decode: Arc<DecodeFn> = Arc::new(move |_s, item, fit, _, purpose, _| {
+            c.lock().unwrap().push((item, fit.is_some(), purpose));
+            Ok(image(item, 16))
+        });
+        let (pool, rx) = DecodePool::new(1, 1 << 20, decode);
+        let src = source();
+        let fit = crate::thumbs::thumb_fit();
+        let wants = [Want::display(0, Some(fit), false), Want::thumb(1, fit)];
+        let all_done = |n: usize| {
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while count.lock().unwrap().len() < n
+                || !pool.shared.inner.lock().unwrap().tracked.is_empty()
+            {
+                assert!(std::time::Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        pool.set_targets(1, CG, &src, &wants);
+        all_done(2);
+        pool.set_targets(1, CG, &src, &wants);
+        assert_eq!(
+            pool.enqueued().len(),
+            2,
+            "both are done, and nobody has looked yet"
+        );
+        // Another window size: the fitted picture is for the old one, the tile is as good as ever.
+        pool.set_targets(2, CG, &src, &wants);
+        assert_eq!(pool.enqueued().len(), 3);
+        all_done(3);
+        // What has been received may be wanted again: it could have been refused, or evicted.
+        for _ in 0..3 {
+            pool.received(&rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        pool.set_targets(2, CG, &src, &wants);
+        assert_eq!(pool.enqueued().len(), 5);
+        all_done(5);
+        // Another deck's photo 1 is another photo, and a new colour makes a new picture.
+        pool.set_targets(2, CG + 1, &src, &wants);
+        assert_eq!(pool.enqueued().len(), 7);
+        all_done(7);
+        pool.cancel_where(|item| item == 1);
+        pool.set_targets(2, CG + 1, &src, &wants);
+        assert_eq!(pool.enqueued().len(), 8);
     }
 
     #[test]

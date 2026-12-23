@@ -2536,8 +2536,8 @@
       {
         "id": 257,
         "title": "Decode pool: a decode that finishes while a plan is being made is ordered again",
-        "description": "request_prefetch first takes in finished results (absorb_results), then plans, then calls DecodePool::set_targets. A job that finishes in between is no longer tracked and not yet taken in, so set_targets orders the same decode again. The result is right, the work is wasted, also for full-size photos. Poster selections avoid it by staying tracked until their result is sent. How often: only in a gap well under a millisecond, not measured in real use. A possible fix: note a finished job's key under the pool's lock when it is untracked, forget the notes when results are taken in, and skip noted keys in set_targets. Found 2026-12-22 while fixing tiles that were decoded twice (#88). filling_the_strip_decodes_each_photo_once tolerates a few because of it: make it strict again with the fix.",
-        "status": "pending",
+        "description": "A job that finished after request_prefetch took in the results, and before set_targets, was ordered again. Rare with a free computer, common with a busy one: in a test that fills the thumbnail strip under heavy load, 37 of 300 runs decoded photos twice, up to 24 at once. Fixed 2026-12-23: a finished job counts as under way (`Inner::landed`) until the main thread has received its result (`DecodePool::received`). After the fix, 0 of 300. Speed in an ordinary folder is unchanged on the Mac.",
+        "status": "done",
         "priority": "low",
         "dependencies": [],
         "subtasks": []

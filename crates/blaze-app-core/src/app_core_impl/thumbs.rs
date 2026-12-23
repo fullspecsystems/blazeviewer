@@ -863,7 +863,7 @@ mod tests {
         assert!(!tile(105), "{ordered:?}");
     }
 
-    /// Decoding a photo for its tile is the expensive part, so it happens once (nearly always),
+    /// Decoding a photo for its tile is the expensive part, so it happens once,
     /// however slowly the strip takes the tiles.
     #[test]
     fn filling_the_strip_decodes_each_photo_once() {
@@ -905,7 +905,6 @@ mod tests {
             .map(|i| (i, decodes[i].load(Ordering::Relaxed)))
             .filter(|x| x.1 != 1)
             .collect();
-        // A decode that finishes just while a plan is being made is still ordered twice (#257).
-        assert!(twice.len() < 7, "{twice:?}");
+        assert!(twice.is_empty(), "{twice:?}");
     }
 }

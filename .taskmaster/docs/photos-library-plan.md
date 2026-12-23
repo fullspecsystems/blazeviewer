@@ -344,12 +344,15 @@ from these tests, not from the code.
     the recheck.
   - `app_core_impl/library_file.rs`: Copy and Copy Text fetch the original and finish for their own
     photo. Text, Describe and Export say what they can't do yet.
-  - Three Codex reviews of the code. About 50 deliberate faults were each caught by a test, some
+  - Three Codex reviews of the code. About 60 deliberate faults were each caught by a test, some
     only after a new test.
-  - Found on the way, in every deck: thumbnails decoded some photos twice (fixed, one small gap is
-    #257), and a screenful of broken photos kept the other tiles away (fixed).
-  - Still owed for stage 1: the speed comparison on Windows (asked Ember), removing one photo in
-    place, kinds for videos (they're listed, but only their still is handled), Details rows
+  - Found on the way and fixed, in every deck: photos were decoded twice when a plan was made between
+    a decode finishing and its result being received (#257), the strip stopped after 24 tiles until
+    someone scrolled, a screenful of broken photos kept the other tiles away, and a slow copy could
+    replace a newer one.
+  - **Speed in ordinary folders is the same**, on the Mac (3 runs each, with everything in) and on
+    Windows x64 (Ember, 5 runs each, 89e75271 against 575262ab, before the change to the pool).
+  - Still owed for stage 1: removing one photo in place, kinds for videos (they're listed, but only their still is handled), Details rows
     (date, kind), both apps' windows, which nobody has seen with a library.
   - Two rules that aren't obvious. Albums share one provider, so request tokens come from one count
     for the whole app. And what a library decides, a test can't see from `displayed_item`: it names

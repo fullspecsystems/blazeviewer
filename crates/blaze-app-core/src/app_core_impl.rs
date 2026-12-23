@@ -2810,6 +2810,7 @@ impl AppCore {
     /// `pending_uploads` for the normal drain, exactly as before.
     fn absorb_results(&mut self) {
         while let Ok(o) = self.results.try_recv() {
+            self.pool.received(&o);
             // #119: staleness is judged AT INGESTION, by the job's validity domain —
             // a stale outcome staged into `pending_uploads` would suppress the very
             // want that replaces it (`pending_reps` in `request_prefetch`). The same
@@ -4515,6 +4516,7 @@ impl AppCore {
         // would never judge them at all.
         let mut ready: Vec<Outcome> = std::mem::take(&mut self.pending_uploads);
         while let Ok(o) = self.results.try_recv() {
+            self.pool.received(&o);
             ready.push(o);
         }
         ready.retain(|o| {

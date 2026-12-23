@@ -22,7 +22,8 @@ with any pre-release suffix carried only by the tag.
 - A screenful of photos that can't be read no longer keeps the other thumbnails from showing.
 - The Thumbnails panel always fills completely. With more than 24 thumbnails in view, some
   could stay blank until you scrolled.
-- Filling it takes less work: some photos were decoded twice when many were ready at once.
+- Blaze no longer decodes some photos twice, which happened when the computer was busy or many
+  thumbnails were ready at once.
 - A slow copy, such as text from a large photo, no longer replaces something you copied after it.
 
 ## [0.9.1] - 2026-12-22
