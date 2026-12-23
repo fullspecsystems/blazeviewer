@@ -284,7 +284,15 @@ struct SettingsView: View {
                     Text(libraryDownloadsNote)
                 }
                 .pickerStyle(.menu)
-                Toggle("Show dates while moving fast", isOn: $draft.dateWhileMoving)
+                Picker("Dates while moving fast", selection: $draft.passingDate) {
+                    Text("Off").tag(PassingDateFormat.Style.off.rawValue)
+                    Text("System format (\(PassingDateFormat(.system).example))")
+                        .tag(PassingDateFormat.Style.system.rawValue)
+                    ForEach([PassingDateFormat.Style.iso, .monthFirst, .dayFirst], id: \.rawValue) {
+                        Text(PassingDateFormat($0).example).tag($0.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
             }
             // "Set as default" — the one affordance that spares the user a manual
             // Get Info ▸ "Change All…" per file type. One click sets Blaze Viewer as the
@@ -970,7 +978,7 @@ struct SettingsDraft: Equatable {
     var escFullscreen = 1
     var copyPhoto = 0
     var libraryDownloads = 1
-    var dateWhileMoving = true
+    var passingDate = 1  // PassingDateFormat.Style
     var slideshowInterval: Double = 4
     var deinterlace = true
     var movieNightMode = false
@@ -1035,7 +1043,7 @@ struct SettingsDraft: Equatable {
         escFullscreen = Int(form.esc_fullscreen)
         copyPhoto = Int(form.copy_photo)
         libraryDownloads = Int(form.library_downloads)
-        dateWhileMoving = form.date_while_moving
+        passingDate = Int(form.passing_date)
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
         movieNightMode = form.movie_night_mode
@@ -1110,7 +1118,7 @@ struct SettingsDraft: Equatable {
             esc_fullscreen: UInt8(escFullscreen),
             copy_photo: UInt8(copyPhoto),
             library_downloads: UInt8(libraryDownloads),
-            date_while_moving: dateWhileMoving,
+            passing_date: UInt8(passingDate),
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
             movie_night_mode: movieNightMode,

@@ -110,7 +110,9 @@ final class CoreModel {
     private(set) var infoLineVisible = false
     /// The date of the photo going by while someone moves fast through a photo library. It keeps the
     /// last one while it fades.
-    private(set) var datePassing = ""
+    private(set) var datePassing = PassingDateFormat.Written()
+    @ObservationIgnored private var datePassingStamp = ""
+    @ObservationIgnored private var datePassingFormat = PassingDateFormat(.iso, date: "", time: "")
     private(set) var datePassingVisible = false
     private(set) var infoLineText = ""
     private(set) var infoLineCodec = ""
@@ -2677,9 +2679,18 @@ final class CoreModel {
             infoLineAlign = Int(core.info_line_align())
         }
         let passing = core.date_passing().toString()
-        if !passing.isEmpty && passing != datePassing {
-            datePassing = passing
-            infoLineAlign = Int(core.info_line_align())
+        if !passing.isEmpty {
+            if !datePassingVisible {
+                // It's just coming up. That's when the settings of the Mac and of Blaze are looked at.
+                let style = PassingDateFormat.Style(rawValue: Int(core.date_passing_style()))
+                datePassingFormat = PassingDateFormat(style ?? .system)
+                datePassingStamp = ""
+                infoLineAlign = Int(core.info_line_align())
+            }
+            if passing != datePassingStamp, let written = datePassingFormat.write(passing) {
+                datePassingStamp = passing
+                datePassing = written
+            }
         }
         if passing.isEmpty == datePassingVisible {
             withAnimation(Layout.chromeFade) { datePassingVisible = !passing.isEmpty }

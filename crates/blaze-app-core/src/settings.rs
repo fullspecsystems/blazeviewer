@@ -135,6 +135,23 @@ pub enum EscFullscreen {
     Leave,
 }
 
+/// The dates going by while someone moves fast through a photo library (tasks #268 and #273). The time
+/// is under the date in all of them. The host writes them, because it knows the system's format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PassingDate {
+    Off,
+    /// As the system writes a short date, with every part at a fixed width.
+    #[default]
+    System,
+    /// 2019-08-24
+    Iso,
+    /// Aug 24, 2019
+    MonthFirst,
+    /// 24 Aug 2019
+    DayFirst,
+}
+
 /// What Copy puts on the clipboard for a photo (task #107). The original file carries its
 /// location, camera details and other metadata, and an app can paste it instead of the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -214,8 +231,8 @@ pub struct Settings {
     pub copy_photo: CopyPhoto,
     /// How much of the Mac's Photos library browsing downloads from iCloud (task #88).
     pub library_downloads: Downloads,
-    /// Show the dates going by while someone moves fast through that library (task #268).
-    pub date_while_moving: bool,
+    /// How the dates going by are written while someone moves fast through that library.
+    pub passing_date: PassingDate,
     /// Open folders recursively by default (picker / drag-drop / association).
     pub recursive: bool,
     /// Show archives (`.zip`/`.7z`/tar/rar…) as "doors" while browsing a folder (task
@@ -439,7 +456,7 @@ impl Default for Settings {
             esc_fullscreen: EscFullscreen::Ask,
             copy_photo: CopyPhoto::Ask,
             library_downloads: Downloads::Automatic,
-            date_while_moving: true,
+            passing_date: PassingDate::System,
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze

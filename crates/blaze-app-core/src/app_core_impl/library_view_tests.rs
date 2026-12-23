@@ -1264,6 +1264,7 @@ fn thumbnails_say_when_a_photo_was_taken() {
 /// The owner's idea (task #268): the dates go by in one place while someone moves fast.
 #[test]
 fn the_date_goes_by_while_a_key_is_held() {
+    use crate::settings::PassingDate;
     let held = |r: &mut Rig, ms: u64| {
         r.core.held.insert(crate::BlazeKey::Space, Action::Next);
         r.core.hold_start = Some(r.core.now);
@@ -1285,9 +1286,9 @@ fn the_date_goes_by_while_a_key_is_held() {
     let here = r.core.displayed_item.unwrap();
     let date = r.core.date_passing().unwrap();
     assert_eq!((date.len(), Some(date)), (16, r.core.library_stamp(here)));
-    r.core.settings.date_while_moving = false;
+    r.core.settings.passing_date = PassingDate::Off;
     assert_eq!(r.core.date_passing(), None, "switched off");
-    r.core.settings.date_while_moving = true;
+    r.core.settings.passing_date = PassingDate::Iso;
     r.core.panels.hidden = true;
     assert_eq!(r.core.date_passing(), None, "everything is hidden");
     r.core.panels.hidden = false;

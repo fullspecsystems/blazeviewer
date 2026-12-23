@@ -2638,6 +2638,11 @@ impl AppCoreHandle {
         self.core.date_passing().unwrap_or_default()
     }
 
+    /// How to write it, as in the settings form.
+    fn date_passing_style(&self) -> u8 {
+        passing_date_code(self.core.settings.passing_date)
+    }
+
     /// The readout's main text: `rel · W×H[· Live]` (the codec is a separate pill).
     fn info_line_text(&self) -> String {
         self.core.info_line_main().unwrap_or_default()
@@ -2958,7 +2963,7 @@ impl AppCoreHandle {
                 Downloads::Automatic => 1,
                 Downloads::Full => 2,
             },
-            date_while_moving: s.date_while_moving,
+            passing_date: passing_date_code(s.passing_date),
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
@@ -4188,6 +4193,18 @@ fn fold_subtitle_style_form(
     }
 }
 
+/// The style of the dates going by, as the settings form has it.
+fn passing_date_code(style: blaze_app_core::settings::PassingDate) -> u8 {
+    use blaze_app_core::settings::PassingDate;
+    match style {
+        PassingDate::Off => 0,
+        PassingDate::System => 1,
+        PassingDate::Iso => 2,
+        PassingDate::MonthFirst => 3,
+        PassingDate::DayFirst => 4,
+    }
+}
+
 /// Fold an edited Settings form back onto `base`, preserving the fields the form doesn't
 /// expose (the remembered fullscreen state, window geometry), clamped to valid ranges —
 /// the egui `SettingsDraft::to_settings` mirrored. Pure (no I/O), so it's unit-testable
@@ -4200,7 +4217,7 @@ fn fold_settings_form(
 ) -> blaze_app_core::settings::Settings {
     use blaze_app_core::settings::{
         AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, Downloads, EscFullscreen,
-        InfoLineAlign, ScaleModePref, ScrollAction, StartupMode,
+        InfoLineAlign, PassingDate, ScaleModePref, ScrollAction, StartupMode,
     };
     let mut s = base.clone();
     s.start_speed = form.start_speed;
@@ -4273,7 +4290,13 @@ fn fold_settings_form(
         2 => Downloads::Full,
         _ => Downloads::Automatic,
     };
-    s.date_while_moving = form.date_while_moving;
+    s.passing_date = match form.passing_date {
+        0 => PassingDate::Off,
+        2 => PassingDate::Iso,
+        3 => PassingDate::MonthFirst,
+        4 => PassingDate::DayFirst,
+        _ => PassingDate::System,
+    };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
     s.movie_night_mode = form.movie_night_mode;
@@ -5695,8 +5718,9 @@ mod ffi {
         copy_photo: u8,
         // 0 conserve disk space / 1 automatic / 2 full quality (task #88).
         library_downloads: u8,
-        // The dates going by while someone moves fast (task #268).
-        date_while_moving: bool,
+        // The dates going by while someone moves fast: 0 off / 1 system / 2 ISO / 3 month first /
+        // 4 day first (tasks #268 and #273).
+        passing_date: u8,
         slideshow_interval_secs: f64,
         deinterlace: bool,
         movie_night_mode: bool,
@@ -6278,6 +6302,7 @@ mod ffi {
         fn export_commit(&mut self);
         fn info_line_visible(&self) -> bool;
         fn date_passing(&self) -> String;
+        fn date_passing_style(&self) -> u8;
         fn info_line_text(&self) -> String;
         fn info_line_codec(&self) -> String;
         fn current_decode_error(&self) -> String;
@@ -7784,11 +7809,29 @@ mod tests {
 
     #[test]
     fn settings_form_carries_the_date_while_moving() {
-        let h = test_handle(800, 600, 1.0);
-        let mut form = h.settings_form();
-        assert!(form.date_while_moving, "on at first");
-        form.date_while_moving = false;
-        assert!(!fold_settings_form(&h.core.settings, &form, form.refresh_hz).date_while_moving);
+        use blaze_app_core::settings::PassingDate;
+        let mut h = test_handle(800, 600, 1.0);
+        assert_eq!(
+            h.settings_form().passing_date,
+            1,
+            "as the system writes it at first"
+        );
+        for (n, to) in [
+            (0, PassingDate::Off),
+            (1, PassingDate::System),
+            (2, PassingDate::Iso),
+            (3, PassingDate::MonthFirst),
+            (4, PassingDate::DayFirst),
+        ] {
+            let mut form = h.settings_form();
+            form.passing_date = n;
+            h.core.settings = fold_settings_form(&h.core.settings, &form, form.refresh_hz);
+            assert_eq!(h.core.settings.passing_date, to);
+            assert_eq!(
+                (h.settings_form().passing_date, h.date_passing_style()),
+                (n, n)
+            );
+        }
     }
 
     #[test]

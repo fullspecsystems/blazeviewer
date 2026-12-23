@@ -4,6 +4,7 @@ use super::*;
 use crate::dates::{find, month_number, near_an_edge, newest, step_month, Found, When};
 use crate::library_fetch::SLIDE_RUSH;
 use crate::library_view::Going;
+use crate::settings::PassingDate;
 use blaze_core::Direction;
 use blaze_source::library::{CollectionId, LibraryOrder};
 
@@ -131,11 +132,11 @@ impl AppCore {
     }
 
     /// The date of the photo going by, "2019-08-24 14:05", while someone moves fast through a list
-    /// that's sorted by date. It takes the place of the info line, whether that's open or not. The
-    /// digits all stay where they are, so the year and month can be read at any speed.
+    /// that's sorted by date. It takes the place of the info line, whether that's open or not. The host
+    /// writes it as `settings.passing_date` says, so that every part stays where it is.
     pub fn date_passing(&self) -> Option<String> {
         let up = self.library_view.as_ref()?.passing.is_up(self.now)
-            && self.settings.date_while_moving
+            && self.settings.passing_date != PassingDate::Off
             && !self.panels.hidden
             && self.video_osd.is_none()
             && self.album_order() != 2
