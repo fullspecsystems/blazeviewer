@@ -11,7 +11,8 @@ use blaze_source::library::{HeldFile, LibraryKind, LibrarySource};
 
 const NO_FILE: &str = "Couldn't get the original photo";
 pub(super) const NO_DESCRIPTIONS: &str = "Descriptions don't work in photo libraries yet.";
-pub(super) const NO_EXPORT: &str = "Exporting from a photo library isn't supported yet";
+pub(super) const NO_VIDEO_EXPORT: &str = "Exporting from a library's videos isn't supported yet";
+const LOADING: &str = "Loading the original photo…";
 pub(super) const TEXT_NEEDS_FILE: &str =
     "Text is read from the original photo. Zoom in to load it.";
 
@@ -35,8 +36,8 @@ impl AppCore {
     /// not be here.
     pub(super) fn library_format(&self) -> Option<std::borrow::Cow<'static, str>> {
         let lib = self.library.as_ref().filter(|_| self.source.remote())?;
-        let ext = lib.formats.get(&self.displayed_item?)?;
-        Some(match &**ext {
+        let known = lib.formats.get(&self.displayed_item?)?;
+        Some(match &*known.ext {
             "heic" | "heif" => "HEIC".into(),
             "jpg" | "jpeg" => "JPEG".into(),
             "tif" | "tiff" => "TIFF".into(),
@@ -76,6 +77,60 @@ impl AppCore {
             rows.push(pair("Favorite", "Yes".into()));
         }
         rows
+    }
+
+    /// Why something that reads `item`'s own file has to wait, or can't. `None` = the file is here,
+    /// or this isn't a library.
+    pub(super) fn waits_for_file(&self, item: usize) -> Option<&'static str> {
+        if !self.file_not_here(item) {
+            return None;
+        }
+        let lib = self.library.as_ref();
+        let failed = lib.is_none_or(|l| l.has_failed(item, Want::Full));
+        Some(if failed { NO_FILE } else { LOADING })
+    }
+
+    /// What the Text tab says while there's no file to read.
+    pub(super) fn no_text_yet(&self) -> &'static str {
+        let lib = self.library.as_ref();
+        let coming = lib
+            .is_some_and(|l| l.visit.wants_full && Some(l.visit.item) == Some(self.displayed_item));
+        match self.displayed_item.and_then(|i| self.waits_for_file(i)) {
+            Some(why) if coming => why,
+            _ => TEXT_NEEDS_FILE,
+        }
+    }
+
+    /// Whether the Text tab is on screen.
+    pub(super) fn text_tab_open(&self) -> bool {
+        !self.panels.hidden && self.panels.inspector == Some(InspectorTab::Text)
+    }
+
+    /// The name an export of `item` goes by, with the extension its file is decoded as. A library's
+    /// photo has one too, also while its file is still on its way.
+    pub(super) fn export_name(&self, item: usize) -> String {
+        let name = self.source.name(item);
+        let Some(lib) = self.library.as_ref().filter(|_| self.source.remote()) else {
+            return name.to_string();
+        };
+        let known = lib.formats.get(&item);
+        let name = known.and_then(|k| k.name.as_deref()).unwrap_or(name);
+        let stem = Path::new(name).file_stem().and_then(|s| s.to_str());
+        let stem = stem.filter(|s| !s.is_empty()).unwrap_or("Photo");
+        let file = lib.files.get(item).map(|f| f.ext);
+        match file.or_else(|| known.map(|k| k.ext.clone())) {
+            Some(ext) => format!("{stem}.{ext}"),
+            None => stem.to_string(),
+        }
+    }
+
+    /// What tells `item` from another photo of the same name, where there's no path that does: a
+    /// camera calls thousands of them IMG_0001.
+    pub(super) fn export_identity(&self, item: usize) -> Option<PathBuf> {
+        let photo = self.source.stable_id(item).filter(|_| self.source.remote());
+        photo
+            .map(PathBuf::from)
+            .or_else(|| self.source.container().map(Path::to_path_buf))
     }
 
     /// The deck a worker should read `item` from, and where in it. For a library that's one with just
@@ -133,7 +188,7 @@ impl AppCore {
                 // Someone asked, so earlier failures don't count.
                 lib.worked(item, Want::Full);
                 lib.errands.push((item, errand));
-                self.show_toast("Loading the original photo…");
+                self.show_toast(LOADING);
             }
         }
         true
@@ -392,7 +447,7 @@ mod tests {
         };
         assert_eq!(why, NO_DESCRIPTIONS);
         let item = r.core.displayed_item.unwrap();
-        assert_eq!(r.core.export_blocked(item).as_deref(), Some(NO_EXPORT));
+        assert!(r.core.export_blocked(item).is_some(), "nor for Export");
     }
 
     #[test]
@@ -451,5 +506,118 @@ mod tests {
         r.pass(100);
         assert!(!r.files.has(0));
         assert!(deck.bytes(at).is_ok());
+    }
+
+    /// Opening Export is asking for this one photo, and the export goes on without the deck.
+    #[test]
+    fn export_waits_for_the_photo_and_then_has_all_it_needs() {
+        let mut r = browsing();
+        r.fetch().downloads = false;
+        let item = r.core.displayed_item.unwrap();
+        assert!(r.core.can_export(), "it can be asked for");
+        r.core.export_enter_or_commit();
+        r.pass(50);
+        assert_eq!(r.core.export_blocked(item).as_deref(), Some(LOADING));
+        assert!(
+            r.core.preview_tick_key().is_none(),
+            "nothing to preview yet"
+        );
+        let named = r.core.export_panel().source.unwrap().name;
+        assert_eq!(named, "IMG_1234.heic");
+        r.fetch().formats.clear();
+        assert!(!r.core.export_name(item).is_empty(), "it always has a name");
+        r.pass(50);
+        assert_eq!(r.started(Want::Full), vec![item]);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.pass(100);
+        assert_eq!(r.core.export_blocked(item), None);
+        r.core.export_commit();
+        let asked = &r
+            .core
+            .export
+            .suggesting
+            .last()
+            .expect("a save dialog")
+            .request;
+        // The original's name, and the format that's really in the file.
+        assert_eq!(asked.name, "IMG_1234.png");
+        assert_eq!((&asked.source_path, &asked.container), (&None, &None));
+        let (deck, at) = (asked.source.clone(), asked.item);
+        let identity = r.core.export_identity(item);
+        r.core.advance(Nav::Forward);
+        r.pass(100);
+        assert!(deck.bytes(at).is_ok(), "someone has moved on");
+        // The next photo has the same name.
+        assert_ne!(r.core.export_identity(item + 1), identity);
+        r.pass(400);
+        assert_eq!(
+            r.started(Want::Full),
+            vec![item, item + 1],
+            "the panel is still open"
+        );
+    }
+
+    /// Its picture is still in memory, but its file isn't.
+    #[test]
+    fn a_photo_seen_again_can_be_exported_too() {
+        let mut r = browsing();
+        r.core.view.zoom = 2.0;
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.pass(100);
+        r.core.advance(Nav::Forward);
+        r.pass(100);
+        r.core.advance(Nav::Backward);
+        r.pass(400);
+        assert!(r.core.ring.original_slot(0).is_some() && !r.files.has(0));
+        r.core.view.zoom = 2.0;
+        r.pass(50);
+        let decoded = r.core.pool.enqueued().len();
+        r.core.export_enter_or_commit();
+        r.pass(50);
+        r.send(*r.tokens(Want::Full).last().unwrap(), file(30));
+        r.pass(100);
+        assert_eq!(r.core.export_blocked(0), None);
+        assert_eq!(
+            r.core.pool.enqueued().len(),
+            decoded,
+            "it's on screen already"
+        );
+    }
+
+    #[test]
+    fn a_photo_that_wont_come_cant_be_exported_and_that_is_said() {
+        let mut r = browsing();
+        r.core.export_enter_or_commit();
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], Event::Failed);
+        r.pass(50);
+        assert_eq!(r.core.export_blocked(0).as_deref(), Some(NO_FILE));
+        r.core.export_commit();
+        assert_eq!(toast(&r), NO_FILE);
+        assert!(r.core.export.suggesting.is_empty());
+    }
+
+    /// With the picture still in memory nothing else would bring the file back. Looking for it on
+    /// this computer costs nothing, so the tab does, and downloads nothing.
+    #[test]
+    fn the_text_tab_looks_for_a_photo_seen_before() {
+        for open in [false, true] {
+            let mut r = browsing();
+            r.core.view.zoom = 2.0;
+            r.pass(50);
+            r.send(r.tokens(Want::Full)[0], file(30));
+            r.pass(100);
+            r.core.advance(Nav::Forward);
+            r.pass(100);
+            r.core.advance(Nav::Backward);
+            r.pass(100);
+            let looked = |r: &Rig| r.started(Want::Here).iter().filter(|&&i| i == 0).count();
+            let before = looked(&r);
+            r.core.panels.inspector = open.then_some(InspectorTab::Text);
+            r.pass(3000);
+            assert_eq!(looked(&r) - before, usize::from(open));
+            assert_eq!(r.started(Want::Full).len(), 1);
+        }
     }
 }

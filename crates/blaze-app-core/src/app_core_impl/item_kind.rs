@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(core.current_note_title(), "Apple Photo Library");
         assert_eq!(
             core.current_decode_error(),
-            "Blaze Viewer doesn't support Apple photo libraries yet."
+            crate::engine::PHOTO_LIBRARY_NOTE
         );
         assert!(core.export_blocked(0).is_some());
         assert!(!core.door_presented() && core.play_hint_kind() == 0);

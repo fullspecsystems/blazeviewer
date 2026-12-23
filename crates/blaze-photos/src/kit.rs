@@ -12,7 +12,7 @@
 use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
-use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
+use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
@@ -294,7 +294,7 @@ impl PhotoLibrary for PhotosLibrary {
 /// The kind of file a photo is as it's shown: its edited version if it has one. Photos knows without
 /// the file.
 #[allow(deprecated)] // what replaces it isn't in macOS 14
-fn format(asset: &PHAsset) -> Option<Arc<str>> {
+fn format(asset: &PHAsset) -> Option<Known> {
     use PHAssetResourceType as T;
     autoreleasepool(|_| {
         // SAFETY: plain reads of a list that is ours.
@@ -305,14 +305,18 @@ fn format(asset: &PHAsset) -> Option<Arc<str>> {
                     .into_iter()
                     .find_map(|kind| all.iter().find(|r| r.r#type() == kind))
             };
-            let r = match asset.mediaType() {
-                PHAssetMediaType::Video => of([T::FullSizeVideo, T::Video]),
-                _ => of([T::FullSizePhoto, T::Photo]),
-            }?;
-            let uti = r.uniformTypeIdentifier().to_string();
-            extension_of(&uti)
-                .map(Arc::from)
-                .or_else(|| system_extension(&uti))
+            let kinds = match asset.mediaType() {
+                PHAssetMediaType::Video => [T::FullSizeVideo, T::Video],
+                _ => [T::FullSizePhoto, T::Photo],
+            };
+            let uti = of(kinds)?.uniformTypeIdentifier().to_string();
+            let ext = extension_of(&uti).map(Arc::from);
+            // Every edited version is called FullSizeRender. The original has the photo's name.
+            let name = of([kinds[1], kinds[0]]).map(|r| r.originalFilename().to_string());
+            Some(Known {
+                ext: ext.or_else(|| system_extension(&uti))?,
+                name: name.map(Arc::from),
+            })
         }
     })
 }
@@ -443,7 +447,7 @@ impl PhotoProvider for PhotosLibrary {
                 }
                 Want::Full | Want::Here => request.file(&asset, network),
                 Want::Format => request.finish(match format(&asset.0) {
-                    Some(ext) => Event::Format(ext),
+                    Some(known) => Event::Format(known),
                     None => Event::Failed,
                 }),
             }

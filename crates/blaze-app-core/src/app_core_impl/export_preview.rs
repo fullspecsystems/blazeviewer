@@ -46,7 +46,7 @@ impl AppCore {
             crate::video::LibraryItemKind::Video(_) if crate::frame_capture::CAN_CAPTURE_VIDEO => {}
             _ => return None, // a door, or a video this build can't capture
         }
-        if self.frame_is_moving(item) {
+        if self.frame_is_moving(item) || self.file_not_here(item) {
             return None;
         }
         let (w, h) = self.export_source_dims(item)?;
@@ -241,8 +241,8 @@ impl AppCore {
         let key = PreviewKey {
             source: SourceKey {
                 path: self.source.path(item).map(Path::to_path_buf),
-                container: self.source.container().map(Path::to_path_buf),
-                name: self.source.name(item).to_string(),
+                container: self.export_identity(item),
+                name: self.export_name(item),
                 frame: tk.frame,
                 content_gen: tk.content_gen,
                 drawn_at: self.export_drawn_at(item),
@@ -250,6 +250,7 @@ impl AppCore {
             rotation_cw: tk.rotation_cw,
             settings: tk.settings,
         };
+        let (source, at) = self.deck_to_read(item);
         let st = &mut self.export.preview;
         let need_original = st
             .original
@@ -261,8 +262,8 @@ impl AppCore {
         let submitted = worker.submit(PreviewRequest {
             gen,
             key,
-            source: Arc::clone(&self.source),
-            item,
+            source,
+            item: at,
             frame,
             need_original,
             display_turns: tk.display_turns,

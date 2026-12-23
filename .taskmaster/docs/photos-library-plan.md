@@ -469,4 +469,9 @@ from these tests, not from the code.
   - Tried on the test Mac with a pretend library: a video plays and pauses, a Live Photo plays once and is a photo
     again. The request to Photos itself (`LibraryFilm.swift`) has only been compiled.
   - The Mac's menus say Previous Album, Next Album, All Photos and Show Albums in a library, and grey out what makes no
-    sense or doesn't work there yet (`MenuBar.syncPlace`). Export… still says it can't: that's next.
+    sense or doesn't work there yet (`MenuBar.syncPlace`).
+  - **Export and Text work on library photos.** Both read the file that resting on a photo brings. The Export panel
+    fetches it at once if it isn't here, also with downloads off: opening the panel is asking for that photo. The
+    Text tab only looks on this Mac, because it can stay open for a whole evening of browsing. An export is named
+    after the photo's original file (`Known`, from `PHAssetResource`), and previews tell photos apart by their id,
+    not by name. **Not yet:** frames of a library's videos, Describe.

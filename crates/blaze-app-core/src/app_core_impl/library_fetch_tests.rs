@@ -67,7 +67,10 @@ fn answer(want: Want) -> Event {
             bytes: Arc::new(b"photo".to_vec()),
             ext: "heic".into(),
         }),
-        Want::Format => Event::Format("heic".into()),
+        Want::Format => Event::Format(crate::library_fetch::Known {
+            ext: "heic".into(),
+            name: Some("IMG_1234.DNG".into()),
+        }),
     }
 }
 

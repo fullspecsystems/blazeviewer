@@ -1415,7 +1415,12 @@ pub fn clean_decode_reason(e: &DecodeError) -> String {
 }
 
 /// What the card for a photo library says (task #256). US English.
+#[cfg(not(target_os = "macos"))]
 pub const PHOTO_LIBRARY_NOTE: &str = "Blaze Viewer doesn't support Apple photo libraries yet.";
+/// It may or may not be the Mac's own library: nothing says which file that is.
+#[cfg(target_os = "macos")]
+pub const PHOTO_LIBRARY_NOTE: &str = "To see your Photos library, choose File > Open Photos \
+     Library. Blaze Viewer can't open other photo libraries yet.";
 
 /// Why an item couldn't be shown (task #127), and whether that is only information: a valid
 /// file with nothing to show, such as an OpenSCAD file of values for other designs (task #171),

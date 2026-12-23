@@ -22,8 +22,11 @@ impl AppCore {
     /// Whether the item on screen can be exported: a still or a video frame (task #81, when
     /// this build can decode one) — not an archive door, not the empty deck.
     pub fn can_export(&self) -> bool {
-        self.displayed_item
-            .is_some_and(|item| self.export_blocked(item).is_none())
+        self.displayed_item.is_some_and(|item| {
+            // A library's photo comes as soon as the panel is open.
+            let waits = self.file_not_here(item) && !self.library_video(item);
+            waits || self.export_blocked(item).is_none()
+        })
     }
 
     /// Export the item on screen with `settings`: freeze the request and ask the shell for a
@@ -72,11 +75,13 @@ impl AppCore {
         let id = self.export.next_id();
         let source_path = self.source.path(item).map(Path::to_path_buf);
         let container = self.disk_container().map(Path::to_path_buf);
+        // A library's file leaves the deck as soon as someone moves on.
+        let (source, at) = self.deck_to_read(item);
         let request = ExportRequest {
             id,
-            source: Arc::clone(&self.source),
-            item,
-            name: self.source.name(item).to_string(),
+            source,
+            item: at,
+            name: self.export_name(item),
             source_path: source_path.clone(),
             container: container.clone(),
             rotation_cw: export::quarter_turns(rotation),

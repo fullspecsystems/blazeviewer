@@ -145,9 +145,18 @@ pub enum Event {
     Picture(Box<DecodedImage>),
     /// The whole file ([`Want::Full`]), for the ordinary decoders.
     File(HeldFile),
-    /// The extension the photo's file goes by, for [`Want::Format`].
-    Format(Arc<str>),
+    /// For [`Want::Format`].
+    Format(Known),
     Failed,
+}
+
+/// What a library says about a photo's file without fetching it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    /// The extension its format goes by, as edited.
+    pub ext: Arc<str>,
+    /// What the file was called when it came into the library.
+    pub name: Option<Arc<str>>,
 }
 
 /// Where a provider leaves its answers, from any thread.
@@ -238,7 +247,7 @@ pub struct LibraryFetch {
     /// On its way into the ring: handed to the drain, or (a full file) to the decode pool.
     pub(crate) staged: HashMap<(usize, RepKind), Size>,
     /// What kind of file each photo is, as far as someone has looked.
-    pub(crate) formats: HashMap<usize, Arc<str>>,
+    pub(crate) formats: HashMap<usize, Known>,
     /// The photo whose full file is with the decode pool.
     pub(crate) decoding: Option<usize>,
     /// Waiting for their photo's file, first come, first served.

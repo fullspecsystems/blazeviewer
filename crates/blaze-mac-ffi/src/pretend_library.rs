@@ -4,7 +4,7 @@
 //! a `.mov` of the same name is a Live Photo. Pictures take
 //! `BLAZE_PRETEND_MS` to come from "iCloud" (300).
 
-use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
+use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::FitBox;
 use blaze_source::library::{
@@ -73,8 +73,11 @@ impl PhotoProvider for PretendLibrary {
                 Want::Here => return sink.send(token, Event::Failed),
                 Want::Format => {
                     let ext = path.extension().and_then(|e| e.to_str());
-                    let ext = ext.map(|e| Event::Format(e.to_lowercase().into()));
-                    return sink.send(token, ext.unwrap_or(Event::Failed));
+                    let known = ext.map(|e| Known {
+                        ext: e.to_lowercase().into(),
+                        name: path.file_name().and_then(|n| n.to_str()).map(Into::into),
+                    });
+                    return sink.send(token, known.map_or(Event::Failed, Event::Format));
                 }
             };
             if want.uses_network() {

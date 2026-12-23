@@ -113,17 +113,21 @@ impl AppCore {
                     }
                     // It came for the photo on screen, or only for an errand. Either way that one
                     // may as well be sharp now.
-                    if lib.visit.item == Some(item)
-                        && (lib.visit.used || self.library_has_room(item))
-                    {
+                    if lib.visit.item == Some(item) {
                         lib.files.put(item, file);
-                        lib.staged.insert((item, RepKind::Original), Size::Full);
+                        // It may have come for a panel, with the picture here already.
+                        if self.ring.original_slot(item).is_none()
+                            && (lib.visit.used || self.library_has_room(item))
+                        {
+                            lib.staged.insert((item, RepKind::Original), Size::Full);
+                        }
+                        self.emit_panels_changed();
                     }
                     continue;
                 }
-                Event::Format(ext) => {
+                Event::Format(known) => {
                     lib.finish(token);
-                    lib.formats.insert(item, ext);
+                    lib.formats.insert(item, known);
                     if self.displayed_item == Some(item) {
                         self.emit_panels_changed();
                     }
@@ -364,13 +368,18 @@ impl AppCore {
                 && self.library_has_room(c);
             // A slideshow goes on for hours with nobody there, so it downloads no whole files.
             let may = lib.downloads && lib.originals && !lib.low_space() && !self.slideshow.on;
-            let here = could && !lib.has_failed(c, Want::Here);
-            lib.visit.wants_full = could && (lib.visit.used || may);
+            // Export takes the file itself, whatever is on screen. The Text tab does too, but only
+            // looks for it on this computer: it can be open for a whole evening of browsing.
+            let reads = !lib.files.has(c) && !self.library_video(c);
+            let export = reads && self.panels.export;
+            let here = (could || export || (reads && self.text_tab_open()))
+                && !lib.has_failed(c, Want::Here);
+            lib.visit.wants_full = export || (could && (lib.visit.used || may));
             let rested = lib.visit.lasted(now);
             if here {
                 wants.push((c, Want::Here));
             }
-            if lib.visit.wants_full && (lib.visit.used || rested >= REST) {
+            if lib.visit.wants_full && (lib.visit.used || export || rested >= REST) {
                 wants.push((c, Want::Full));
             }
             let coming = here || (lib.visit.wants_full && !lib.has_failed(c, Want::Full));

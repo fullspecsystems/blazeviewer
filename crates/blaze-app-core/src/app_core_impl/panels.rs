@@ -390,7 +390,7 @@ impl AppCore {
                 None if self.file_not_here(item) => TextBody::Ready {
                     qr: Vec::new(),
                     paragraphs: Vec::new(),
-                    ocr_error: Some(super::library_file::TEXT_NEEDS_FILE.into()),
+                    ocr_error: Some(self.no_text_yet().into()),
                 },
                 None => TextBody::Scanning,
             },
