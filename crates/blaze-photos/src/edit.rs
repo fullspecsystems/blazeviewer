@@ -8,12 +8,12 @@
 //!   sometimes never calls back. So nothing here waits either.
 
 use crate::kit::{album, listed};
-use blaze_app_core::library_change::{place_back, Answer, Change, Changed, PhotoId, Reply};
+use blaze_app_core::library_change::{places_back, Answer, Change, Changed, PhotoId, Reply};
 use block2::RcBlock;
 use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{Bool, ProtocolObject};
-use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSIndexSet, NSString};
+use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSMutableIndexSet, NSString};
 use objc2_photos::{
     PHAsset, PHAssetChangeRequest, PHAssetCollection, PHAssetCollectionChangeRequest,
     PHAssetEditOperation, PHCollectionEditOperation, PHPhotoLibrary,
@@ -29,7 +29,7 @@ type Photo = Retained<PHAsset>;
 /// A change that's allowed, with everything it's about.
 enum Step {
     Add(Retained<PHAssetCollection>, Vec<Photo>),
-    /// Each with its place, one after the other.
+    /// Each with its place in the finished album, from the start to the end.
     Insert(Retained<PHAssetCollection>, Vec<(usize, Photo)>),
     TakeOut(Retained<PHAssetCollection>, Vec<Photo>),
     New(String, Vec<Photo>),
@@ -117,17 +117,13 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
             order,
         } => {
             let album = album_for(to, Op::AddContent)?;
-            let mut there = inside(&album);
-            let mut places = Vec::new();
-            for (id, photo) in photos(ids) {
-                if !there.contains(&id) {
-                    let at = place_back(&there, order, &id);
-                    there.insert(at, id.clone());
-                    did.photos.push(id);
-                    places.push((at, photo));
-                }
-            }
-            Step::Insert(album, places)
+            let mut found: HashMap<_, _> = photos(ids).into_iter().collect();
+            let known = ids.iter().filter(|id| found.contains_key(*id));
+            let known: Vec<_> = known.cloned().collect();
+            let places = places_back(&inside(&album), order, &known);
+            did.photos = places.iter().map(|(_, id)| id.clone()).collect();
+            let photo = |(at, id)| Some((at, found.remove(&id)?));
+            Step::Insert(album, places.into_iter().filter_map(photo).collect())
         }
         Change::TakeOut { photos: ids, from } => {
             let album = album_for(from, Op::RemoveContent)?;
@@ -236,10 +232,11 @@ unsafe fn request(step: &Step, made: &Mutex<Option<Arc<str>>>) {
         }
         Step::Insert(album, photos) => {
             if let Some(edit) = edit(album) {
-                for (at, photo) in photos {
-                    let one = list(std::slice::from_ref(photo));
-                    edit.insertAssets_atIndexes(all(&one), &NSIndexSet::indexSetWithIndex(*at));
-                }
+                // The places are those in the finished album, as Apple wants them for several.
+                let places = NSMutableIndexSet::new();
+                photos.iter().for_each(|(at, _)| places.addIndex(*at));
+                let photos: Vec<_> = photos.iter().map(|(_, p)| p.clone()).collect();
+                edit.insertAssets_atIndexes(all(&list(&photos)), &places);
             }
         }
         Step::TakeOut(album, photos) => {

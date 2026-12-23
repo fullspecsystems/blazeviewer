@@ -6,6 +6,7 @@
 //! when we asked.
 
 use crate::batch::count;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub type PhotoId = Arc<str>;
@@ -44,7 +45,7 @@ pub enum Change {
         photos: Vec<PhotoId>,
         to: Arc<str>,
     },
-    /// Back into an album, each to where it was among the others ([`place_back`]). `order` = the whole
+    /// Back into an album, each to where it was among the others ([`places_back`]). `order` = the whole
     /// album as it was then.
     PutBack {
         photos: Vec<PhotoId>,
@@ -100,13 +101,38 @@ pub struct Changed {
     pub album: Option<Arc<str>>,
 }
 
-/// Where a photo goes back into an album: behind the nearest one before it in `order` that's still
-/// there. Numbers wouldn't do, for others may have left or come since.
-pub fn place_back(album: &[PhotoId], order: &[PhotoId], photo: &PhotoId) -> usize {
-    let was = order.iter().position(|id| id == photo).unwrap_or(0);
-    let before = order[..was].iter().rev();
-    let place = |id: &PhotoId| album.iter().position(|there| there == id);
-    before.filter_map(place).next().map_or(0, |at| at + 1)
+/// Where photos go back into an album: each behind the nearest one before it in `order` that's there.
+/// Numbers wouldn't do, for others may have left or come since. In the order to insert them, each with
+/// its place in the finished album. One that's in the album already is left out.
+pub fn places_back(
+    album: &[PhotoId],
+    order: &[PhotoId],
+    photos: &[PhotoId],
+) -> Vec<(usize, PhotoId)> {
+    let there: HashSet<&PhotoId> = album.iter().collect();
+    let missing: HashSet<&PhotoId> = photos.iter().filter(|id| !there.contains(id)).collect();
+    // The ones that come right behind each photo of the album. `None` = at the start.
+    let mut behind: HashMap<Option<&PhotoId>, Vec<&PhotoId>> = HashMap::new();
+    let known: HashSet<&PhotoId> = order.iter().collect();
+    let strangers = photos.iter().filter(|id| !known.contains(id));
+    let mut last = None;
+    for id in strangers.chain(order) {
+        if there.contains(id) {
+            last = Some(id);
+        } else if missing.contains(id) {
+            behind.entry(last).or_default().push(id);
+        }
+    }
+    let mut places = Vec::new();
+    let mut at = 0;
+    for id in std::iter::once(None).chain(album.iter().map(Some)) {
+        at += usize::from(id.is_some());
+        for back in behind.remove(&id).into_iter().flatten() {
+            places.push((at, back.clone()));
+            at += 1;
+        }
+    }
+    places
 }
 
 /// Called once, on any thread.
@@ -232,6 +258,79 @@ impl Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One photo, the plain way to say it.
+    fn place_back(album: &[PhotoId], order: &[PhotoId], photo: &PhotoId) -> usize {
+        let was = order.iter().position(|id| id == photo).unwrap_or(0);
+        let before = order[..was].iter().rev();
+        let place = |id: &PhotoId| album.iter().position(|there| there == id);
+        before.filter_map(place).next().map_or(0, |at| at + 1)
+    }
+
+    fn put_back(album: &[PhotoId], order: &[PhotoId], photos: &[PhotoId]) -> Vec<PhotoId> {
+        let mut album = album.to_vec();
+        for (at, id) in places_back(&album.clone(), order, photos) {
+            album.insert(at, id);
+        }
+        album
+    }
+
+    #[test]
+    fn many_go_back_as_they_would_one_by_one() {
+        let mut dice = 7u64;
+        let mut roll = |n: usize| {
+            dice ^= dice << 13;
+            dice ^= dice >> 7;
+            dice ^= dice << 17;
+            (dice % n as u64) as usize
+        };
+        for _ in 0..3000 {
+            // Some were taken out, and then others left, came and moved.
+            let mut order: Vec<char> = ('a'..='l').collect();
+            for i in (1..order.len()).rev() {
+                order.swap(i, roll(i + 1));
+            }
+            let order = ids(&order.iter().collect::<String>());
+            let (mut album, mut photos) = (Vec::new(), Vec::new());
+            for id in &order {
+                match roll(5) {
+                    0 | 1 => photos.insert(roll(photos.len() + 1), id.clone()),
+                    2 => {}
+                    _ => album.push(id.clone()),
+                }
+            }
+            for new in ids("xyz") {
+                album.insert(roll(album.len() + 1), new);
+            }
+            if album.len() > 1 {
+                let (a, b) = (roll(album.len()), roll(album.len()));
+                album.swap(a, b);
+            }
+            let mut one_by_one = album.clone();
+            for id in &photos {
+                one_by_one.insert(place_back(&one_by_one, &order, id), id.clone());
+            }
+            assert_eq!(put_back(&album, &order, &photos), one_by_one);
+        }
+        // One that nobody knows the place of goes to the start, and one that's there stays.
+        assert_eq!(put_back(&ids("ab"), &ids("ab"), &ids("qa")), ids("qab"));
+    }
+
+    /// It was a search for each photo before: two seconds for 2,000, and eight times that for twice
+    /// as many.
+    #[test]
+    fn a_whole_album_goes_back_at_once() {
+        let name = |i| format!("{i:036}/L0/001").into();
+        let order: Vec<PhotoId> = (0..20_000).map(name).collect();
+        let photos: Vec<_> = order.iter().rev().cloned().collect();
+        let t = std::time::Instant::now();
+        let places = places_back(&[], &order, &photos);
+        assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
+        assert!(places
+            .iter()
+            .enumerate()
+            .all(|(i, (at, id))| i == *at && *id == order[i]));
+    }
 
     fn ids(names: &str) -> Vec<PhotoId> {
         names.chars().map(|c| c.to_string().into()).collect()

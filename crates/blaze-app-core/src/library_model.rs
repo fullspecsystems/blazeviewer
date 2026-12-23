@@ -1,7 +1,7 @@
 //! A photo library in memory that behaves like Apple's when it's changed (task #258): for tests, and for
 //! the pretend library that people can click through. Nobody's real photos are ever in here.
 
-use crate::library_change::{place_back, Answer, Change, Changed, PhotoId};
+use crate::library_change::{places_back, Answer, Change, Changed, PhotoId};
 use blaze_source::library::{CollectionId, LibraryItem};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -98,12 +98,11 @@ impl LibraryModel {
                 let Some(album) = self.albums.iter_mut().find(|a| a.id == *to) else {
                     return Answer::Failed("no such album".into());
                 };
-                for id in photos {
-                    if known.contains(id) && !album.photos.contains(id) {
-                        let at = place_back(&album.photos, order, id);
-                        album.photos.insert(at, id.clone());
-                        did.photos.push(id.clone());
-                    }
+                let mut back = photos.clone();
+                back.retain(|id| known.contains(id));
+                for (at, id) in places_back(&album.photos, order, &back) {
+                    album.photos.insert(at, id.clone());
+                    did.photos.push(id);
                 }
             }
             Change::TakeOut { photos, from } => {

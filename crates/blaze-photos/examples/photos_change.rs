@@ -6,7 +6,7 @@
 //!
 //! It needs an app around it with a `NSPhotoLibraryUsageDescription`, like `scripts/photos-check.sh`
 //! makes one, and a folder of pictures to put into an empty library:
-//! `photos_change FOLDER [--delete N]`.
+//! `photos_change FOLDER [--many | --delete | --delete-many]`. `--many` wants a folder with 2,000.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -128,14 +128,9 @@ mod mac {
         }
     }
 
-    /// Photos of this folder, into the library.
-    fn import(folder: &str) {
-        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        let mut files: Vec<_> = files.map(|f| f.path()).collect();
-        files.retain(|f| f.extension().is_some_and(|e| e == "jpg"));
-        files.sort();
-        files.truncate(8);
+    fn put_in(files: Vec<std::path::PathBuf>) {
         let (tx, rx) = mpsc::channel();
+        let n = files.len();
         let all = RcBlock::new(move || {
             for file in &files {
                 let path = NSString::from_str(&file.to_string_lossy());
@@ -150,8 +145,10 @@ mod mac {
                 }
             }
         });
-        let done = RcBlock::new(move |ok: Bool, _: *mut NSError| {
-            let _ = tx.send(ok.as_bool());
+        let done = RcBlock::new(move |ok: Bool, error: *mut NSError| {
+            // SAFETY: PhotoKit passes an error or nil.
+            let why = unsafe { error.as_ref() }.map(|e| format!("{} {}", e.domain(), e.code()));
+            let _ = tx.send((ok.as_bool(), why));
         });
         // SAFETY: the documented method with its two blocks.
         unsafe {
@@ -159,10 +156,20 @@ mod mac {
                 msg_send![class!(PHPhotoLibrary), sharedPhotoLibrary];
             let () = msg_send![&*library, performChanges: &*all, completionHandler: &*done];
         }
-        println!(
-            "pictures put in: {:?}",
-            rx.recv_timeout(Duration::from_secs(60))
-        );
+        let answer = rx.recv_timeout(Duration::from_secs(120));
+        println!("{n} pictures put in: {answer:?}");
+    }
+
+    /// Photos of this folder, into the library.
+    fn import(folder: &str, most: usize) {
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut files: Vec<_> = files.map(|f| f.path()).collect();
+        files.retain(|f| f.extension().is_some_and(|e| e == "jpg"));
+        files.sort();
+        files.truncate(most);
+        for some in files.chunks(250) {
+            put_in(some.to_vec());
+        }
     }
 
     pub fn run() -> i32 {
@@ -187,16 +194,27 @@ mod mac {
         // As Blaze does when it opens one. Without it, Photos tells us nothing.
         library.watch(std::sync::Arc::new(|| {}));
         let mut c = Check { library, failed: 0 };
-        if c.ids(&CollectionId::All).len() < 8 {
-            import(args.first().map_or("", String::as_str));
+        let has = |what: &str| args.iter().any(|a| a == what);
+        let least = if has("--many") { 1500 } else { 8 };
+        if c.ids(&CollectionId::All).len() < least {
+            let most = if has("--many") { 2000 } else { 8 };
+            import(args.first().map_or("", String::as_str), most);
         }
         let photos = c.ids(&CollectionId::All);
         println!("{} photos", photos.len());
         if photos.len() < 8 {
             return 4;
         }
-        if args.iter().any(|a| a == "--delete") {
-            return delete(&mut c, &photos);
+        if has("--delete") {
+            return delete(&mut c, &photos[..2]);
+        }
+        if has("--delete-many") {
+            return delete(&mut c, &photos[..photos.len() / 2]);
+        }
+        if has("--many") {
+            many(&mut c, &photos);
+            println!("{} wrong", c.failed);
+            return i32::from(c.failed > 0);
         }
         albums(&mut c, &photos);
         favorites(&mut c, &photos);
@@ -324,16 +342,59 @@ mod mac {
         );
     }
 
+    /// All of a large album at once.
+    fn many(c: &mut Check, all: &[PhotoId]) {
+        // In an order of its own, unlike the library's.
+        let mut photos = all.to_vec();
+        photos.sort_by_key(|id| id.chars().rev().collect::<String>());
+        photos.rotate_left(all.len() / 3);
+        let new = Change::NewAlbum {
+            title: "Blaze trial of many".into(),
+            photos: photos.clone(),
+        };
+        let made = c.done("a new album with all of them", &new);
+        let Some(id) = made.album.clone() else {
+            return c.is("the new album has an id", false, true);
+        };
+        let album = CollectionId::Album(id.clone());
+        c.is("in the order given", c.ids(&album) == photos, true);
+        let some = |every: usize| photos.iter().rev().step_by(every).cloned().collect();
+        for (what, every) in [("every third", 3), ("all", 1)] {
+            let out = Change::TakeOut {
+                photos: some(every),
+                from: id.clone(),
+            };
+            let did = c.done(&format!("take out {what}"), &out);
+            let left = photos.len() - did.photos.len();
+            c.is("the others are left", c.ids(&album).len(), left);
+            let back = out.undone_by(&did).expect("that can be undone");
+            c.done("put them back", &back);
+            c.is("all is where it was", c.ids(&album) == photos, true);
+        }
+        for on in [true, false] {
+            let photos = photos.clone();
+            c.done("favorites", &Change::Favorite { photos, on });
+        }
+        c.is(
+            "none is a favorite",
+            c.ids(&CollectionId::Favorites).len(),
+            0,
+        );
+    }
+
     /// Someone has to answer macOS's question for this one.
-    fn delete(c: &mut Check, all: &[PhotoId]) -> i32 {
-        let gone = all[..2].to_vec();
-        let photos = gone.clone();
-        println!("deleting two photos: macOS should ask now");
-        let answer = c.ask(&Change::Delete { photos }, 300);
-        println!("answer: {answer:?}");
+    fn delete(c: &mut Check, gone: &[PhotoId]) -> i32 {
+        println!("deleting {} photos: macOS should ask now", gone.len());
+        let photos = gone.to_vec();
+        match c.ask(&Change::Delete { photos }, 300) {
+            Some(Answer::Done(did)) => println!("answer: {} deleted", did.photos.len()),
+            other => println!("answer: {other:?}"),
+        }
         c.told_gone(&CollectionId::All, &gone[0]);
-        let left = c.library.gone(&CollectionId::All);
-        println!("told to have gone: {}", left.len());
+        println!(
+            "told to have gone: {}",
+            c.library.gone(&CollectionId::All).len()
+        );
         println!("photos now: {}", c.ids(&CollectionId::All).len());
         0
     }
