@@ -2616,7 +2616,7 @@
       {
         "id": 260,
         "title": "Overview: thumbnails across the whole window",
-        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md. Grid, Mosaic and List are in the mockups. || 2026-12-23: the owner wants the review sheet of the mockups to be this view, not a sheet of its own.",
+        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md. Grid, Mosaic and List are in the mockups. || 2026-12-23: the owner wants the review sheet of the mockups to be this view, not a sheet of its own. || The owner, 2026-12-23: Photos shows an album's own picture as its symbol. Too small to help in the Albums panel, but here albums could have their covers.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
