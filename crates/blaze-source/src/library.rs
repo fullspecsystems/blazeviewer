@@ -48,6 +48,8 @@ pub enum CollectionId {
     Album(Arc<str>),
     /// Holds albums and other folders, no photos of its own.
     Folder(Arc<str>),
+    /// Holds what someone has made: albums, and folders of them.
+    Albums,
     /// Holds the library's own albums by [`MediaKind`].
     MediaTypes,
     Media(MediaKind),
@@ -117,7 +119,12 @@ impl MediaKind {
 
 impl CollectionId {
     pub fn holds_photos(&self) -> bool {
-        !matches!(self, CollectionId::Folder(_) | CollectionId::MediaTypes)
+        !matches!(self, CollectionId::Folder(_)) && !self.is_heading()
+    }
+
+    /// A part of the library with a heading over it, not a place someone made.
+    pub fn is_heading(&self) -> bool {
+        matches!(self, CollectionId::Albums | CollectionId::MediaTypes)
     }
 }
 

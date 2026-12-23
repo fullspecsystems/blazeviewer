@@ -138,8 +138,10 @@ research of 2026-12-22. Details are in task #88.
 ### Moving around
 
 First release: **All Photos, Favorites, Albums** (folders and albums, as arranged in Photos).
-Media Types comes last, closed, so that Next Album goes through
-someone's own albums first. Then: Years ▸ Months, shared albums.
+As in Photos, someone's own come under
+an **Albums** heading, which starts open, and the library's own under **Media Types**, which starts closed (the owner
+chose this from four drawings, 2026-12-23). A click anywhere on a heading folds it up, and it stays that way. Each media
+type shows how many there are. Media Types comes last, so that Next Album goes through someone's own albums first. Then: Years ▸ Months, shared albums.
 
 - Each album opens as its own deck. A photo can be in several. Next and Previous Folder go to the
   neighbouring album, Open Parent goes up, and from the top back to the library's card.
@@ -515,8 +517,8 @@ from these tests, not from the code.
     says libraries aren't supported.
   - **Media types are built** (`MediaKind`): the library's own albums, in Photos' order and with its names, and only the
     ones that hold something. Newest first, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
-    Owed on a real one: how long looking for the empty ones takes (up to 15 small requests when the tree is read),
-    and whether each holds what Photos shows.
+    On the owner's library the numbers seem to match Photos. Owed: how long counting them takes (15 requests when the
+    tree is read, and the photos wait for it). `photos_check` prints it as "tree".
   - **Slides keep their pace** (Giz found a stutter at 0.1 s a slide: every slide waited for 250 ms before anything was
     prepared, and up to 3 s for a better picture). Measured by Giz: a 1024 px picture that's on the Mac takes 1.0 ms
     at the median and 4.9 ms at most. 24 of 100 photos that are only in iCloud have one too.

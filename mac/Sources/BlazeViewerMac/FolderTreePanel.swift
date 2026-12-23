@@ -100,6 +100,35 @@ struct FolderTreePanelView: View {
 
     @ViewBuilder
     private func rowView(_ row: FolderTreeRow) -> some View {
+        if row.album == 5 { heading(row) } else { placeRow(row) }
+    }
+
+    /// Albums and Media Types in a photo library, as in Photos: a click anywhere folds it up.
+    private func heading(_ row: FolderTreeRow) -> some View {
+        Button(action: { model.toggleTreeRow(row.id) }) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .rotationEffect(.degrees(row.expanded ? 90 : 0))
+                    .frame(width: 16, height: 16)
+                Text(row.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+            }
+            .foregroundStyle(Color.panelSecondary)
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(row.expanded ? "Expanded" : "Collapsed")
+    }
+
+    private func placeRow(_ row: FolderTreeRow) -> some View {
         HStack(spacing: 4) {
             // Disclosure chevron (Finder tree) — expand/collapse, no photo load.
             if model.treeUsesFs {
@@ -113,18 +142,19 @@ struct FolderTreePanelView: View {
                     Image(systemName: icon(row))
                         .foregroundStyle(row.isCurrent ? Color.accentColor : Color.panelSecondary)
                         .frame(width: 16)
-                    Text(row.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .fontWeight(row.isCurrent ? .semibold : .regular)
-                    Spacer(minLength: 6)
-                    if row.count >= 0 {
-                        Text("\(row.count)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(.quaternary, in: Capsule())
+                    if row.count >= 0 && model.treeWidth < Self.roomy {
+                        // The name matters more than the number: whole beside it, then at a
+                        // readable length, then alone.
+                        ViewThatFits(in: .horizontal) {
+                            nameAndCount(row, name: name(row).fixedSize())
+                            nameAndCount(
+                                row,
+                                name: name(row).frame(
+                                    idealWidth: 72, maxWidth: .infinity, alignment: .leading))
+                            name(row).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        nameAndCount(row, name: name(row))
                     }
                 }
                 .contentShape(Rectangle())
@@ -136,6 +166,33 @@ struct FolderTreePanelView: View {
         .padding(.trailing, 12)
         .padding(.vertical, 3)
         .background(row.isCurrent ? Color.accentColor.opacity(0.14) : Color.clear)
+    }
+
+    /// From this width on a name and its number have room side by side.
+    private static let roomy: CGFloat = 240
+
+    private func name(_ row: FolderTreeRow) -> some View {
+        Text(row.name)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .fontWeight(row.isCurrent ? .semibold : .regular)
+    }
+
+    private func nameAndCount(_ row: FolderTreeRow, name: some View) -> some View {
+        HStack(spacing: 6) {
+            name
+            Spacer(minLength: 6)
+            if row.count >= 0 {
+                Text("\(row.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(.quaternary, in: Capsule())
+            }
+        }
     }
 
     @ViewBuilder
@@ -173,7 +230,8 @@ struct FolderTreePanelView: View {
         case 1: return "photo.on.rectangle"
         case 2: return "heart"
         case 3: return "rectangle.stack"
-        case 4: return "folder"
+        // Filled, because an outline looks too much like an album's.
+        case 4: return "folder.fill"
         case 10...: return Self.mediaIcons[min(row.album - 10, Self.mediaIcons.count - 1)]
         default: break
         }

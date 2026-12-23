@@ -39,7 +39,8 @@ pub struct LibraryTree {
 
 impl LibraryTree {
     /// Ask `inside` for everything, from the top down: `None` = the top. It may take a moment, so
-    /// this belongs on a worker. Folders start closed.
+    /// this belongs on a worker. Folders start closed, and so does everything but someone's own
+    /// albums.
     pub fn read(mut inside: impl FnMut(Option<&CollectionId>) -> Vec<Collection>) -> Self {
         let mut tree = Self::default();
         let mut seen = HashSet::new();
@@ -48,7 +49,7 @@ impl LibraryTree {
             .entries
             .iter()
             .map(|e| e.collection.id.clone())
-            .filter(|id| !id.holds_photos())
+            .filter(|id| !id.holds_photos() && *id != CollectionId::Albums)
             .collect();
         tree
     }
@@ -111,11 +112,14 @@ impl LibraryTree {
         }
     }
 
-    /// Folders that were open in `before`, an earlier reading, stay open.
+    /// What was open in `before`, an earlier reading, stays open, and what was closed stays closed.
     pub fn keep_open(&mut self, before: &Self) {
         for e in &before.entries {
-            if !before.closed.contains(&e.collection.id) {
-                self.closed.remove(&e.collection.id);
+            let id = &e.collection.id;
+            if !before.closed.contains(id) {
+                self.closed.remove(id);
+            } else {
+                self.closed.insert(id.clone());
             }
         }
     }
@@ -133,7 +137,11 @@ impl LibraryTree {
     pub fn rows(&self, current: Option<&CollectionId>) -> Vec<LibraryRow> {
         let mut rows = Vec::new();
         let mut hidden_below: Option<usize> = None;
+        let mut under_heading = false;
         for Entry { collection, depth } in &self.entries {
+            if *depth == 0 {
+                under_heading = collection.id.is_heading();
+            }
             if hidden_below.is_some_and(|d| *depth > d) {
                 continue;
             }
@@ -143,7 +151,8 @@ impl LibraryTree {
             rows.push(LibraryRow {
                 id: collection.id.clone(),
                 title: title(collection),
-                depth: *depth,
+                // What's under a heading lines up with what's above it.
+                depth: depth.saturating_sub(usize::from(under_heading)),
                 count: collection.count,
                 current: current == Some(&collection.id),
                 expanded: folder.then_some(open),
@@ -159,6 +168,7 @@ pub fn title(c: &Collection) -> String {
     match &c.id {
         CollectionId::All => "All Photos".into(),
         CollectionId::Favorites => "Favorites".into(),
+        CollectionId::Albums => "Albums".into(),
         CollectionId::MediaTypes => "Media Types".into(),
         CollectionId::Media(kind) => kind.title().into(),
         CollectionId::Album(_) if c.title.trim().is_empty() => "Untitled Album".into(),
@@ -239,6 +249,54 @@ mod tests {
         assert_eq!(t.step(&CollectionId::All, -1), None);
         // From an album that has gone, there's no next one.
         assert_eq!(t.step(&a("gone"), 1), None);
+    }
+
+    /// As in Photos: someone's own albums under a heading that starts open, and all of it at the
+    /// same depth as what's above. What they fold up stays that way after a Refresh.
+    #[test]
+    fn headings_dont_indent_and_remember_being_folded_up() {
+        let read = || {
+            LibraryTree::read(|parent| match parent {
+                None => vec![
+                    plain(CollectionId::All),
+                    plain(CollectionId::Albums),
+                    plain(CollectionId::MediaTypes),
+                ],
+                Some(CollectionId::Albums) => {
+                    vec![album("a1", "Garden", Some(3)), folder("f1", "Trips")]
+                }
+                Some(CollectionId::Folder(_)) => vec![album("a2", "Rome", None)],
+                Some(CollectionId::MediaTypes) => vec![],
+                _ => panic!("asked what's in {parent:?}"),
+            })
+        };
+        let lines = |t: &LibraryTree| {
+            let rows = t.rows(None).into_iter();
+            rows.map(|r| (r.depth, r.title)).collect::<Vec<_>>()
+        };
+        let line = |depth, title: &str| (depth, title.to_string());
+        let mut t = read();
+        let mut open = vec![
+            line(0, "All Photos"),
+            line(0, "Albums"),
+            line(0, "Garden"),
+            line(0, "Trips"),
+            line(0, "Media Types"),
+        ];
+        assert_eq!(lines(&t), open);
+        t.reveal(&a("a2"));
+        open.insert(4, line(1, "Rome"));
+        assert_eq!(lines(&t), open);
+        t.toggle(&CollectionId::Albums);
+        let folded = [open[0].clone(), open[1].clone(), open[5].clone()];
+        assert_eq!(lines(&t), folded);
+        let mut again = read();
+        again.keep_open(&t);
+        assert_eq!(lines(&again), folded);
+        // Going to an album opens it again.
+        again.reveal(&a("a1"));
+        assert_eq!(lines(&again), open);
+        assert_eq!(again.step(&CollectionId::All, 1), Some(&a("a1")));
     }
 
     /// One closed line at the end. Next Album goes on into it, as into any folder.

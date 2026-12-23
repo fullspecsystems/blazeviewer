@@ -113,18 +113,33 @@ impl PhotoLibrary for PretendLibrary {
         };
         let dir = match parent {
             None => self.0.clone(),
+            Some(CollectionId::Albums) => self.0.clone(),
             Some(CollectionId::Folder(dir)) => PathBuf::from(&**dir),
             Some(CollectionId::MediaTypes) => {
-                return [MediaKind::Videos, MediaKind::LivePhotos]
-                    .map(|kind| own(CollectionId::Media(kind)))
-                    .into()
+                let count = |kind| {
+                    let id = CollectionId::Media(kind);
+                    let count = self.items(&id, LibraryOrder::default()).len();
+                    Collection {
+                        count: Some(count),
+                        ..own(id)
+                    }
+                };
+                let mut kinds = [MediaKind::Videos, MediaKind::LivePhotos]
+                    .map(count)
+                    .to_vec();
+                kinds.retain(|c| c.count != Some(0));
+                return kinds;
             }
             Some(_) => return Vec::new(),
         };
-        let mut all = match parent {
-            None => vec![own(CollectionId::All), own(CollectionId::Favorites)],
-            Some(_) => Vec::new(),
-        };
+        if parent.is_none() {
+            let albums = !inside(&dir, true).is_empty();
+            let mut top = vec![CollectionId::All, CollectionId::Favorites];
+            top.extend(albums.then_some(CollectionId::Albums));
+            top.push(CollectionId::MediaTypes);
+            return top.into_iter().map(own).collect();
+        }
+        let mut all = Vec::new();
         all.extend(inside(&dir, true).into_iter().map(|dir| {
             let id: Arc<str> = dir.to_string_lossy().into();
             let folder = !inside(&dir, true).is_empty();
@@ -138,9 +153,6 @@ impl PhotoLibrary for PretendLibrary {
                 title,
             }
         }));
-        if parent.is_none() {
-            all.push(own(CollectionId::MediaTypes));
-        }
         all
     }
 

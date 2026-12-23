@@ -37,10 +37,10 @@ use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
     PHAssetMediaSubtype, PHAssetMediaType, PHAssetResource, PHAssetResourceType,
-    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchOptions, PHFetchResult,
-    PHImageContentMode, PHImageManager, PHImageRequestID, PHImageRequestOptions,
-    PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
-    PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
+    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchResult, PHImageContentMode,
+    PHImageManager, PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
+    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
+    PHPhotoLibrary,
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -209,15 +209,16 @@ impl PhotoLibrary for PhotosLibrary {
                     count: None,
                 };
                 let mut all = vec![plain(CollectionId::All), plain(CollectionId::Favorites)];
-                // SAFETY: a class method that takes nil options.
-                let top = unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) };
-                all.extend(listed(&top).iter().filter_map(|c| describe(c)));
+                if !own_collections().is_empty() {
+                    all.push(plain(CollectionId::Albums));
+                }
                 // Last, so that Next Album goes through someone's own albums first.
-                if MediaKind::ALL.into_iter().any(has_any) {
+                if MediaKind::ALL.into_iter().any(|kind| how_many(kind) > 0) {
                     all.push(plain(CollectionId::MediaTypes));
                 }
                 all
             }
+            Some(CollectionId::Albums) => own_collections(),
             Some(CollectionId::Folder(id)) => {
                 let Some(folder) = folder(id) else {
                     return Vec::new();
@@ -230,12 +231,12 @@ impl PhotoLibrary for PhotosLibrary {
             }
             Some(CollectionId::MediaTypes) => MediaKind::ALL
                 .into_iter()
-                .filter(|&kind| has_any(kind))
                 .map(|kind| Collection {
                     id: CollectionId::Media(kind),
                     title: String::new(),
-                    count: None,
+                    count: Some(how_many(kind)),
                 })
+                .filter(|c| c.count != Some(0)) // Photos doesn't list the empty ones either
                 .collect(),
             Some(_) => Vec::new(),
         })
@@ -257,7 +258,9 @@ impl PhotoLibrary for PhotosLibrary {
                             .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
                         CollectionId::Album(id) => album(id)
                             .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
-                        CollectionId::Folder(_) | CollectionId::MediaTypes => None,
+                        CollectionId::Folder(_)
+                        | CollectionId::Albums
+                        | CollectionId::MediaTypes => None,
                     }
                 });
             let mut assets = HashMap::new();
@@ -401,6 +404,13 @@ fn folder(id: &str) -> Option<Retained<PHCollectionList>> {
     listed(&r).into_iter().next()
 }
 
+/// The albums and folders someone has made, in their own order.
+fn own_collections() -> Vec<Collection> {
+    // SAFETY: a class method that takes nil options.
+    let top = unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) };
+    listed(&top).iter().filter_map(|c| describe(c)).collect()
+}
+
 fn favorites() -> Option<Retained<PHAssetCollection>> {
     smart_album(PHAssetCollectionSubtype::SmartAlbumFavorites)
 }
@@ -421,15 +431,12 @@ fn smart_album(which: PHAssetCollectionSubtype) -> Option<Retained<PHAssetCollec
     listed(&r).into_iter().next()
 }
 
-/// Whether the library has any of these. Photos hides the ones that are empty too.
-fn has_any(kind: MediaKind) -> bool {
-    smart_album(subtype(kind)).is_some_and(|c| {
-        // SAFETY: a limit is the one option PhotoKit takes from anyone, and `c` is from PhotoKit.
-        unsafe {
-            let one = PHFetchOptions::new();
-            one.setFetchLimit(1);
-            PHAsset::fetchAssetsInAssetCollection_options(&c, Some(&one)).count() > 0
-        }
+/// How many the library has. It has to be asked for each: the estimate that ordinary albums give is
+/// missing here.
+fn how_many(kind: MediaKind) -> usize {
+    smart_album(subtype(kind)).map_or(0, |c| {
+        // SAFETY: nil options, and a collection PhotoKit just gave us.
+        unsafe { PHAsset::fetchAssetsInAssetCollection_options(&c, None).count() }
     })
 }
 
