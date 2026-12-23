@@ -37,9 +37,10 @@ pub trait PhotoLibrary: PhotoProvider {
         None
     }
     /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
-    fn date_text(&self, taken: i64) -> Option<String>;
-    /// How many seconds this computer's clock was ahead of UTC at that time. Asked on the main thread.
-    fn utc_offset(&self, _at: i64) -> i64 {
+    /// `zone` is a name like `Europe/Rome`, for the clock there. `None` is this computer's.
+    fn date_text(&self, taken: i64, zone: Option<&str>) -> Option<String>;
+    /// How many seconds that clock was ahead of UTC at that time. Asked on the main thread.
+    fn utc_offset(&self, _at: i64, _zone: Option<&str>) -> i64 {
         0
     }
     /// Where a photo was taken: latitude and longitude, in degrees. Asked on the main thread.
@@ -95,6 +96,13 @@ pub(crate) struct Rest {
     pub items_due: bool,
 }
 
+/// A photo's date as it's written, with the clock that was used.
+pub(crate) struct Written {
+    pub id: Arc<str>,
+    pub zone: Option<&'static str>,
+    pub text: Option<String>,
+}
+
 /// A photo to go to that isn't here yet.
 pub(crate) enum Going {
     To(crate::dates::When),
@@ -136,6 +144,12 @@ pub struct LibraryView {
     pub(crate) gone: HashSet<usize>,
     /// The name of the spot the last photo was taken at. The window asks several times a second.
     pub(crate) spot: RefCell<Option<(Arc<str>, Option<String>)>>,
+    /// And its date.
+    pub(crate) date: RefCell<Option<Written>>,
+    /// The time zones of the photos someone has seen, by their ids.
+    pub(crate) zones: RefCell<HashMap<Arc<str>, Option<&'static str>>>,
+    /// And of each spot of a kilometer or so. Many photos share one.
+    pub(crate) spots: RefCell<HashMap<(i32, i32), Option<&'static str>>>,
 }
 
 fn own(id: CollectionId) -> Collection {
@@ -173,6 +187,9 @@ impl LibraryView {
             going_to: None,
             up_since: None,
             spot: RefCell::default(),
+            date: RefCell::default(),
+            zones: RefCell::default(),
+            spots: RefCell::default(),
             changes_seen: None,
             gone: HashSet::new(),
         }

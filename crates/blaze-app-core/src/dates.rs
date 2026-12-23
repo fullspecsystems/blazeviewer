@@ -434,24 +434,52 @@ pub fn newest(taken: impl Iterator<Item = Option<i64>>, newest_first: bool) -> O
 }
 
 /// The first photo of the next month in the list, or of the one before. A month without photos isn't
-/// in the list. Photos without a date are passed over.
+/// in the list, and photos without a date are passed over.
+///
+/// `month` numbers the month each photo is from. `newest_first` is how the list is sorted, if it is.
+/// Even then the days needn't run in order: someone who flies west has the same evening twice.
 pub fn step_month(
     len: usize,
     at: usize,
     forward: bool,
-    taken: impl Fn(usize) -> Option<i64>,
-    month: impl Fn(i64) -> Span,
+    newest_first: Option<bool>,
+    month: impl Fn(usize) -> Option<i64>,
 ) -> Option<usize> {
-    let within = |i: usize, (from, to): Span| taken(i).is_some_and(|t| (from..to).contains(&t));
-    let here = taken(at).map(&month);
-    let other = |&i: &usize| taken(i).is_some() && !here.is_some_and(|m| within(i, m));
+    let here = month(at);
+    let beyond = |&i: &usize| match (month(i), here, newest_first) {
+        (Some(m), Some(h), Some(newest_first)) if forward == newest_first => m < h,
+        (Some(m), Some(h), Some(_)) => m > h,
+        (Some(m), Some(h), None) => m != h,
+        (m, _, _) => m.is_some(),
+    };
     if forward {
-        return (at + 1..len).find(other);
+        return (at + 1..len).find(beyond);
     }
-    let last = (0..at).rev().find(other)?;
-    let theirs = month(taken(last)?);
-    let before = (0..last).rev().take_while(|&i| within(i, theirs)).last();
-    Some(before.unwrap_or(last))
+    let last = (0..at).rev().find(beyond)?;
+    let theirs = |&i: &usize| month(i) == month(last);
+    match newest_first {
+        Some(_) => (0..=last).find(theirs),
+        None => (0..=last).rev().take_while(theirs).last(),
+    }
+}
+
+/// A number for the month a local time is in. The next month's is one more.
+pub fn month_number(local: i64) -> i64 {
+    let (y, m, _) = civil(local.div_euclid(DAY));
+    12 * y + m - 1
+}
+
+/// Whether two clocks can disagree about which side of an edge of `span` a time is on.
+pub fn near_an_edge(local: i64, (from, to): Span) -> bool {
+    // The clocks of the world are at most 26 hours apart, and summer time comes on top.
+    let near = |edge: i64| (local - edge).abs() <= 30 * 3600;
+    near(from) || near(to)
+}
+
+/// "Rome time", for `Europe/Rome`.
+pub fn clock_name(zone: &str) -> String {
+    let city = zone.rsplit('/').next().unwrap_or(zone);
+    format!("{} time", city.replace('_', " "))
 }
 
 #[cfg(test)]
@@ -719,24 +747,46 @@ mod tests {
     #[test]
     fn months_go_by_one_at_a_time() {
         // Two in May, none in April, three in March, one without a date, one in January.
-        let list = [
-            Some(at("2024-05-30")),
-            Some(at("2024-05-01")),
-            Some(at("2024-03-31")),
-            Some(at("2024-03-12")),
-            Some(at("2024-03-01")),
-            None,
-            Some(at("2024-01-09")),
-        ];
-        let month = |t| When::month_of(t).span();
-        let step = |at, forward| step_month(list.len(), at, forward, |i| list[i], month);
+        let list = [Some(5), Some(5), Some(3), Some(3), Some(3), None, Some(1)];
+        for sorted in [Some(true), None] {
+            let step = |at, forward| step_month(list.len(), at, forward, sorted, |i| list[i]);
+            let next = [0, 1, 2, 4, 5, 6].map(|i| step(i, true));
+            assert_eq!(next, [Some(2), Some(2), Some(6), Some(6), Some(6), None]);
+            let before = [0, 1, 2, 4, 6].map(|i| step(i, false));
+            assert_eq!(before, [None, None, Some(0), Some(0), Some(2)]);
+        }
+        // Oldest first. Someone flew from Sydney to Los Angeles on the first of August.
+        let list = [7, 7, 8, 7, 7, 8, 8, 9];
+        let step = |at, forward| step_month(8, at, forward, Some(false), |i| Some(list[i]));
         assert_eq!(
-            [0, 1, 2, 4, 5, 6].map(|i| step(i, true)),
-            [Some(2), Some(2), Some(6), Some(6), Some(6), None]
+            [0, 2, 3, 5].map(|i| step(i, true)),
+            [Some(2), Some(7), Some(5), Some(7)]
         );
         assert_eq!(
-            [0, 1, 2, 4, 6].map(|i| step(i, false)),
-            [None, None, Some(0), Some(0), Some(2)]
+            [7, 6, 2].map(|i| step(i, false)),
+            [Some(2), Some(0), Some(0)]
+        );
+        // An album in its own order: from one stretch to the next.
+        let list = [3, 9, 9, 3, 3];
+        let step = |at, forward| step_month(5, at, forward, None, |i| Some(list[i]));
+        assert_eq!([step(0, true), step(1, true)], [Some(1), Some(3)]);
+        assert_eq!([step(4, false), step(2, false)], [Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn months_have_numbers_and_clocks_have_names() {
+        assert_eq!(month_number(at("2025-01")) - month_number(at("2024-12")), 1);
+        assert_eq!(
+            month_number(at("1969-12")) - month_number(at("1970-01")),
+            -1
+        );
+        let span = when("2024-08").span();
+        assert!(near_an_edge(at("2024-08-02"), span) && near_an_edge(at("2024-09-02"), span));
+        assert!(!near_an_edge(at("2024-08-15"), span) && !near_an_edge(at("2024-10-01"), span));
+        assert_eq!(clock_name("Europe/Rome"), "Rome time");
+        assert_eq!(
+            clock_name("America/Argentina/Buenos_Aires"),
+            "Buenos Aires time"
         );
     }
 }

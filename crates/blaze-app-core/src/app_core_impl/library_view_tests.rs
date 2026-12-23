@@ -127,11 +127,11 @@ impl Fake {
 }
 
 impl PhotoLibrary for Fake {
-    fn date_text(&self, taken: i64) -> Option<String> {
+    fn date_text(&self, taken: i64, _: Option<&str>) -> Option<String> {
         Some(format!("day {taken}"))
     }
 
-    fn utc_offset(&self, _: i64) -> i64 {
+    fn utc_offset(&self, _: i64, _: Option<&str>) -> i64 {
         -7 * 3600
     }
 

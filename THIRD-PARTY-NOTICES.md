@@ -363,7 +363,7 @@ files that Blaze Viewer modified say so. The remaining icons there were drawn fo
 
 ## GeoNames (names of places)
 
-The names shown for where a photo was taken come from [GeoNames](https://www.geonames.org), used under
+The names and time zones for where a photo was taken come from [GeoNames](https://www.geonames.org), used under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/blaze-app-core/assets/places.bin` is made from
 its `cities500`, `admin1CodesASCII` and `countryInfo` files of 2026-12-23 by `scripts/build-places.py`, which leaves
 out abandoned places and shortens the names of some city districts.

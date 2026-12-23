@@ -1,7 +1,7 @@
 //! Going to a date in a photo library (task #267): the `AppCore` half of [`crate::dates`].
 
 use super::*;
-use crate::dates::{find, newest, step_month, Found, Span, When};
+use crate::dates::{find, month_number, near_an_edge, newest, step_month, Found, When};
 use crate::library_view::Going;
 use blaze_source::library::{CollectionId, LibraryOrder};
 
@@ -15,25 +15,29 @@ impl AppCore {
         (0..self.source.len()).map(|i| self.source.library_item(i)?.taken)
     }
 
-    /// The local clock at `at`.
-    fn local(&self, at: i64) -> i64 {
-        let offset = |v: &crate::library_view::LibraryView| v.library.utc_offset(at);
-        at + self.library_view.as_ref().map_or(0, offset)
+    /// How far this computer's clock is ahead of UTC. Only roughly: that depends on the day.
+    fn rough_offset(&self) -> i64 {
+        self.offset_here(0)
     }
 
-    /// The real times of a span on the local clock. Each end has the offset of its own day: there may
-    /// be a change to summer time in between.
-    fn real(&self, (from, to): Span) -> Span {
-        let real = |local: i64| {
-            let guess = local - (self.local(local) - local);
-            local - (self.local(guess) - guess)
-        };
-        (real(from), real(to))
+    fn offset_here(&self, at: i64) -> i64 {
+        let view = self.library_view.as_ref();
+        view.map_or(0, |v| v.library.utc_offset(at, None))
+    }
+
+    /// When a photo was taken on the clock where that was, as exactly as it takes to say on which side
+    /// of the edges it is. Finding out where every photo was taken would take seconds.
+    fn local_for(&self, item: usize, rough: i64, edges: impl Fn(i64) -> bool) -> Option<i64> {
+        let about = self.source.library_item(item)?.taken? + rough;
+        match edges(about) {
+            true => self.library_local(item).or(Some(about)),
+            false => Some(about),
+        }
     }
 
     /// What someone typed, at the time `now`.
     pub fn date_typed(&self, text: &str, now: i64) -> Option<When> {
-        When::parse(text, self.local(now))
+        When::parse(text, now + self.offset_here(now))
     }
 
     /// Whether only the first photos of the album are here so far.
@@ -44,11 +48,11 @@ impl AppCore {
 
     /// The years of the photos here, for someone who doesn't know where to begin.
     pub fn dates_here(&self) -> String {
-        let years = || self.taken().flatten();
-        let (Some(first), Some(last)) = (years().min(), years().max()) else {
+        let dated = || self.taken().enumerate().filter_map(|(i, t)| Some((t?, i)));
+        let (Some(first), Some(last)) = (dated().min(), dated().max()) else {
             return String::new();
         };
-        let year = |at| crate::dates::year_of(self.local(at));
+        let year = |(t, i)| crate::dates::year_of(self.library_local(i).unwrap_or(t));
         match (year(first), year(last)) {
             (a, b) if a == b => format!("Photos from {a}"),
             (a, b) => format!("Photos from {a} to {b}"),
@@ -61,7 +65,10 @@ impl AppCore {
         if deck != self.content_gen || !self.source.remote() {
             return;
         }
-        let found = find(self.taken(), self.real(when.span()));
+        let (span, rough) = (when.span(), self.rough_offset());
+        let edges = |t| near_an_edge(t, span);
+        let local = |i| self.local_for(i, rough, edges);
+        let found = find((0..self.source.len()).map(local), span);
         if !matches!(found, Some(Found::Here(_))) && self.more_coming() {
             // It's probably among those still being read.
             if let Some(view) = &mut self.library_view {
@@ -114,14 +121,20 @@ impl AppCore {
         let Some(at) = self.playlist.current() else {
             return;
         };
-        let taken = |i: usize| self.source.library_item(i)?.taken;
-        let month = |t: i64| self.real(When::month_of(self.local(t)).span());
-        match step_month(self.source.len(), at, forward, taken, month) {
+        let rough = self.rough_offset();
+        let edges = |t| near_an_edge(t, When::month_of(t).span());
+        let month = |i| self.local_for(i, rough, edges).map(month_number);
+        let newest_first = match self.album_order() {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        };
+        match step_month(self.source.len(), at, forward, newest_first, month) {
             Some(i) => {
-                let there = taken(i).map(|t| When::month_of(self.local(t)).text);
+                let there = self.local_for(i, rough, |_| true);
                 self.thumb_jump(i);
                 if let Some(there) = there {
-                    self.show_toast(&there);
+                    self.show_toast(&When::month_of(there).text);
                 }
             }
             None if self.more_coming() => self.show_toast("Still reading the library"),
@@ -254,10 +267,21 @@ mod tests {
         }
     }
 
-    /// A library where the clock is this many hours ahead in summer time, which lasts from and to
-    /// these moments, and one less for the rest of the year.
-    struct In(i64, std::ops::Range<i64>);
-    impl crate::library_fetch::PhotoProvider for In {
+    const VANCOUVER: Option<(f64, f64)> = Some((49.2844, -123.1089));
+    const SEATTLE: Option<(f64, f64)> = Some((47.6205, -122.3493));
+    const ROME: Option<(f64, f64)> = Some((41.8893, 12.4696));
+
+    /// Someone from Vancouver, with a photo for each time (in UTC) and place.
+    struct World(Vec<(&'static str, Option<(f64, f64)>)>);
+
+    fn utc(text: &str) -> i64 {
+        let (day, time) = text.split_once(' ').unwrap();
+        let (hours, minutes) = time.split_once(':').unwrap();
+        let clock = hours.parse::<i64>().unwrap() * 60 + minutes.parse::<i64>().unwrap();
+        When::parse(day, NOW).unwrap().span().0 + 60 * clock
+    }
+
+    impl crate::library_fetch::PhotoProvider for World {
         fn start(
             &self,
             _: u64,
@@ -269,18 +293,45 @@ mod tests {
         }
         fn cancel(&self, _: u64) {}
     }
-    impl crate::library_view::PhotoLibrary for In {
+    impl crate::library_view::PhotoLibrary for World {
         fn collections(&self, _: Option<&CollectionId>) -> Vec<blaze_source::library::Collection> {
             Vec::new()
         }
-        fn items(&self, _: &CollectionId, _: LibraryOrder) -> Vec<LibraryItem> {
-            Vec::new()
+        fn items(&self, _: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+            let item = |(i, (taken, _)): (usize, &(&str, _))| LibraryItem {
+                id: i.to_string().into(),
+                width: 4032,
+                height: 3024,
+                taken: Some(utc(taken)),
+                ..Default::default()
+            };
+            let mut items = self.0.iter().enumerate().map(item).collect::<Vec<_>>();
+            blaze_source::library::sort_by_date(&mut items, order);
+            items
         }
-        fn date_text(&self, _: i64) -> Option<String> {
-            None
+        fn date_text(&self, taken: i64, zone: Option<&str>) -> Option<String> {
+            Some(crate::dates::stamp(taken + self.utc_offset(taken, zone)))
         }
-        fn utc_offset(&self, at: i64) -> i64 {
-            (self.0 - i64::from(!self.1.contains(&at))) * 3600
+        fn utc_offset(&self, at: i64, zone: Option<&str>) -> i64 {
+            let within = |from, to| (utc(from)..utc(to)).contains(&at);
+            let hours = match zone.unwrap_or("America/Vancouver") {
+                "Europe/Rome" if within("2019-03-31 01:00", "2019-10-27 01:00") => 2,
+                "Europe/Rome" => 1,
+                // The last time it changed was in 2026.
+                "America/Vancouver" if at >= utc("2026-03-08 10:00") => -7,
+                "America/Vancouver" | "America/Los_Angeles"
+                    if within("2019-03-10 10:00", "2019-11-03 09:00")
+                        || within("2026-03-08 10:00", "2026-11-01 09:00") =>
+                {
+                    -7
+                }
+                "America/Vancouver" | "America/Los_Angeles" => -8,
+                other => panic!("{other}"),
+            };
+            hours * 3600
+        }
+        fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
+            self.0[id.parse::<usize>().unwrap()].1
         }
         fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
         fn changes(&self) -> u64 {
@@ -291,22 +342,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_day_begins_at_midnight_where_the_computer_is() {
-        // In 2025. The days with a change are 23 and 25 hours long.
-        let vancouver = || In(-7, 1_741_514_400..1_762_074_000);
-        let sydney = || In(11, 1_759_593_600..i64::MAX);
-        for (place, day, from, to) in [
-            (vancouver(), "2025-01-01", 1_735_718_400, 1_735_804_800),
-            (vancouver(), "2025-07-01", 1_751_353_200, 1_751_439_600),
-            (vancouver(), "2025-03-09", 1_741_507_200, 1_741_590_000),
-            (vancouver(), "2025-11-02", 1_762_066_800, 1_762_156_800),
-            (sydney(), "2025-10-05", 1_759_586_400, 1_759_669_200),
-        ] {
-            let mut core = super::super::test_support::test_core();
-            core.open_library(Arc::new(place), LibraryOptions::default(), Arc::new(|| {}));
-            let when = When::parse(day, NOW).unwrap();
-            assert_eq!(core.real(when.span()), (from, to), "{day}");
+    /// Newest first.
+    fn around(photos: &[(&'static str, Option<(f64, f64)>)]) -> AppCore {
+        crate::places::load();
+        let mut core = super::super::test_support::test_core();
+        core.native_toast = true;
+        let library = Arc::new(World(photos.to_vec()));
+        core.open_library(library, LibraryOptions::default(), Arc::new(|| {}));
+        let start = std::time::Instant::now();
+        while core
+            .library_view
+            .as_ref()
+            .is_none_or(|v| v.current.is_none() || v.rest.is_some())
+        {
+            core.tick();
+            assert!(start.elapsed().as_secs() < 10, "it never opened");
+            std::thread::sleep(Duration::from_millis(1));
         }
+        core
+    }
+
+    #[test]
+    fn a_photo_says_the_time_where_it_was_taken() {
+        let core = around(&[
+            ("2026-12-20 20:00", SEATTLE),
+            ("2026-12-19 20:00", VANCOUVER),
+            ("2025-12-20 20:00", SEATTLE),
+            ("2019-08-24 17:12", ROME),
+            ("2019-08-23 17:12", None),
+        ]);
+        let said: Vec<_> = (0..5)
+            .map(|i| core.library_date_and_zone(i).unwrap())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                // Vancouver doesn't change its clocks any more, and Seattle does.
+                "2026-12-20 12:00 (Los Angeles time)",
+                "2026-12-19 13:00",
+                "2025-12-20 12:00",
+                "2019-08-24 19:12 (Rome time)",
+                "2019-08-23 10:12",
+            ]
+        );
+        assert_eq!(core.thumbnail_name(3), "2019-08-24 19:12");
+        assert_eq!(core.dates_here(), "Photos from 2019 to 2026");
+    }
+
+    #[test]
+    #[ignore = "a measurement: cargo test --release -p blaze-app-core big_library -- --ignored --nocapture"]
+    fn how_long_a_big_library_takes() {
+        // 20,000 photos of one New Year's Eve, and 80,000 from before.
+        let party = ("2019-12-31 23:30", ROME);
+        let mut photos = vec![party; 20_000];
+        photos.extend(vec![("2019-06-15 12:00", VANCOUVER); 80_000]);
+        let mut core = around(&photos);
+        for text in ["2019-12-31", "2019-12-31", "2019-06", "2010"] {
+            let when = core.date_typed(text, NOW).unwrap();
+            let start = std::time::Instant::now();
+            core.go_to_date(core.content_gen, when);
+            println!("{text}: {:?}", start.elapsed());
+        }
+        core.playlist.jump_to(99_999);
+        let start = std::time::Instant::now();
+        core.step_month(false);
+        println!("a month back: {:?}", start.elapsed());
+    }
+
+    /// New Year in Rome: half past midnight there, and still the afternoon before in Vancouver.
+    #[test]
+    fn a_day_is_the_day_it_was_there() {
+        let mut core = around(&[
+            ("2020-01-02 20:00", VANCOUVER),
+            ("2019-12-31 23:30", ROME),
+            ("2019-12-31 22:30", ROME),
+            ("2019-12-30 23:30", None),
+        ]);
+        let mut go = |text: &str| {
+            let when = core.date_typed(text, NOW).unwrap();
+            core.go_to_date(core.content_gen, when);
+            core.displayed_item = core.playlist.current(); // there's no screen here
+            core.displayed_item.unwrap()
+        };
+        assert_eq!(go("2020-01-01"), 1);
+        assert_eq!(go("2019-12-31"), 2);
+        assert_eq!(go("2019"), 2);
+        assert_eq!(go("2020"), 0);
+        assert_eq!(go("2019-12-30"), 3);
+        // And a month at a time.
+        core.step_month(false);
+        assert_eq!(core.playlist.current(), Some(0));
+        let toast = core.toast_native.as_ref().map(|t| t.message.as_str());
+        assert_eq!(toast, Some("January 2020"));
+        core.displayed_item = Some(0);
+        core.step_month(true);
+        assert_eq!(core.playlist.current(), Some(2));
     }
 }

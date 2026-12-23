@@ -189,6 +189,13 @@ impl PhotosLibrary {
     }
 }
 
+/// The clock of a time zone, by the system's own knowledge of when those changed. This computer's when
+/// the system doesn't know the zone.
+fn clock(zone: Option<&str>) -> Retained<NSTimeZone> {
+    let known = zone.and_then(|z| NSTimeZone::timeZoneWithName(&NSString::from_str(z)));
+    known.unwrap_or_else(NSTimeZone::localTimeZone)
+}
+
 /// An album's own order is how someone arranged it. Everything else goes by date.
 fn by_date(which: &CollectionId) -> bool {
     !matches!(which, CollectionId::Album(_))
@@ -265,19 +272,18 @@ impl PhotoLibrary for PhotosLibrary {
         self.watch.gone(which)
     }
 
-    fn date_text(&self, taken: i64) -> Option<String> {
+    fn date_text(&self, taken: i64, zone: Option<&str>) -> Option<String> {
         let date = NSDate::dateWithTimeIntervalSince1970(taken as f64);
-        let text = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
-            &date,
-            NSDateFormatterStyle::LongStyle,
-            NSDateFormatterStyle::ShortStyle,
-        );
-        Some(text.to_string())
+        let formatter = NSDateFormatter::new();
+        formatter.setDateStyle(NSDateFormatterStyle::LongStyle);
+        formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
+        formatter.setTimeZone(Some(&clock(zone)));
+        Some(formatter.stringFromDate(&date).to_string())
     }
 
-    fn utc_offset(&self, at: i64) -> i64 {
+    fn utc_offset(&self, at: i64, zone: Option<&str>) -> i64 {
         let date = NSDate::dateWithTimeIntervalSince1970(at as f64);
-        NSTimeZone::localTimeZone().secondsFromGMTForDate(&date) as i64
+        clock(zone).secondsFromGMTForDate(&date) as i64
     }
 
     /// Photos knows the names as well, but only has the coordinates for a Mac app.
@@ -893,5 +899,24 @@ fn system_extension(uti: &str) -> Option<Arc<str>> {
             msg_send![class, typeWithIdentifier: &*NSString::from_str(uti)];
         let ext: Option<Retained<NSString>> = msg_send![&*t?, preferredFilenameExtension];
         Some(ext?.to_string().into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the system knows about clocks. Nothing here opens a photo library.
+    #[test]
+    fn the_system_knows_the_clocks_of_the_world() {
+        let hours = |zone, at: f64| {
+            let date = NSDate::dateWithTimeIntervalSince1970(at);
+            clock(zone).secondsFromGMTForDate(&date) as f64 / 3600.0
+        };
+        let (summer, winter) = (1_566_666_720.0, 1_577_835_000.0); // 2019-08-24, 2019-12-31
+        assert_eq!(hours(Some("Europe/Rome"), summer), 2.0);
+        assert_eq!(hours(Some("Europe/Rome"), winter), 1.0);
+        assert_eq!(hours(Some("Asia/Kathmandu"), winter), 5.75);
+        assert_eq!(hours(Some("Nowhere/Atlantis"), summer), hours(None, summer));
     }
 }

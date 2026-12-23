@@ -3,7 +3,9 @@
 //! **Nothing leaves the computer.** Photos gives an app the coordinates and no names, and Apple's
 //! service for names wants to be sent the coordinates. So Blaze brings a list of its own: every
 //! place in the world with 500 people or more, from [GeoNames](https://www.geonames.org) (CC BY
-//! 4.0), 2.1 MB in the app. `scripts/build-places.py` makes it and describes the format.
+//! 4.0), 2.2 MB in the app. `scripts/build-places.py` makes it and describes the format.
+//!
+//! Each place has its time zone as well (task #270).
 
 use std::sync::OnceLock;
 
@@ -27,14 +29,17 @@ pub struct Places {
     raw: Vec<u8>,
     places: usize,
     regions: usize,
+    countries: usize,
     /// Where every 64th name starts.
     names: Vec<u32>,
 }
 
-const HEAD: usize = 12;
+const HEAD: usize = 16;
 const STEP: usize = 64;
 /// How far around the photo to look, in degrees of latitude: 78 km.
 const AROUND: f64 = 0.7;
+/// And for a time zone where nobody lives: 445 km.
+const FAR_AROUND: f64 = 4.0;
 /// Countries where people name the province or state rather than the country.
 const BY_REGION: [&str; 3] = ["Canada", "United States", "Australia"];
 
@@ -45,14 +50,19 @@ struct Near {
     part: bool,
 }
 
+fn closest(a: &&Near, b: &&Near) -> std::cmp::Ordering {
+    a.km.total_cmp(&b.km)
+}
+
 impl Places {
     fn new(raw: Vec<u8>) -> Self {
         let head = |i: usize| u32::from_le_bytes(raw[i * 4..][..4].try_into().unwrap()) as usize;
-        let (places, regions) = (head(0), head(1));
+        let (places, regions, countries) = (head(0), head(1), head(2));
         let mut all = Self {
             raw,
             places,
             regions,
+            countries,
             names: Vec::new(),
         };
         let mut start = all.text();
@@ -66,9 +76,9 @@ impl Places {
         all
     }
 
-    /// Where the names begin, after the seven bytes each place has and the one of each region.
+    /// Where the names begin, after the nine bytes each place has and the one of each region.
     fn text(&self) -> usize {
-        HEAD + 7 * self.places + self.regions
+        HEAD + 9 * self.places + self.regions
     }
 
     fn number(&self, start: usize, i: usize) -> u16 {
@@ -94,24 +104,28 @@ impl Places {
     /// The names of the region and the country a place is in.
     fn region(&self, place: usize) -> (&str, &str) {
         let region = usize::from(self.number(HEAD + 5 * self.places, place));
-        let country = usize::from(self.raw[HEAD + 7 * self.places + region]);
+        let country = usize::from(self.raw[HEAD + 9 * self.places + region]);
         (
             self.line(self.places + region),
             self.line(self.places + self.regions + country),
         )
     }
 
-    fn near(&self, lat: f64, lon: f64) -> Vec<Near> {
+    fn near(&self, lat: f64, lon: f64, around: f64) -> Vec<Near> {
+        // Some cameras write zeros when they don't know.
+        if !(lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat, lon) != (0.0, 0.0)) {
+            return Vec::new();
+        }
         let narrower = lat.to_radians().cos().max(0.05);
-        let start = self.first_from(lat - AROUND);
+        let start = self.first_from(lat - around);
         let mut near = Vec::new();
         for at in start..self.places {
             let up = self.row(at) - lat;
-            if up > AROUND {
+            if up > around {
                 break;
             }
             let across = (self.column(at) - lon + 540.0).rem_euclid(360.0) - 180.0;
-            if across.abs() * narrower > AROUND {
+            if across.abs() * narrower > around {
                 continue;
             }
             let size = self.raw[HEAD + 4 * self.places + at];
@@ -142,17 +156,28 @@ impl Places {
         from
     }
 
+    /// The time zone of the nearest place, such as `Europe/Rome`. Right beside a border that can be the
+    /// other side's: of 20,000 towns, the nearest other town had another clock for 0.4% (2026-12-23).
+    /// `None` at sea and in the Antarctic.
+    ///
+    /// Only ever a name. What the clock there says on some day is for the system to know: Alberta and
+    /// British Columbia gave up changing theirs in 2026.
+    pub fn zone(&self, lat: f64, lon: f64) -> Option<&str> {
+        let nearest = |around| {
+            self.near(lat, lon, around)
+                .iter()
+                .min_by(closest)
+                .map(|n| n.at)
+        };
+        let place = nearest(AROUND).or_else(|| nearest(FAR_AROUND))?;
+        let zone = usize::from(self.number(HEAD + 7 * self.places, place));
+        Some(self.line(self.places + self.regions + self.countries + zone))
+    }
+
     /// "Coal Harbour, Vancouver" in a large town, "Banff, Alberta" or "Venice, Italy" elsewhere,
     /// "Møre og Romsdal, Norway" far from any place, and nothing at sea.
     pub fn name(&self, lat: f64, lon: f64) -> Option<String> {
-        // Some cameras write zeros when they don't know.
-        let known = lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat, lon) != (0.0, 0.0);
-        let near = if known {
-            self.near(lat, lon)
-        } else {
-            Vec::new()
-        };
-        let closest = |a: &&Near, b: &&Near| a.km.total_cmp(&b.km);
+        let near = self.near(lat, lon, AROUND);
         let nearest = near.iter().min_by(closest)?;
         // A large town reaches further than a small one, and right beside a small one it doesn't.
         let reaches = |n: &&Near| n.km <= 2.0 + (0.015 * n.people.sqrt()).min(25.0);
@@ -220,6 +245,26 @@ mod tests {
     }
 
     #[test]
+    fn places_know_their_time_zone() {
+        let places = load();
+        for (lat, lon, zone) in [
+            (41.8893, 12.4696, "Europe/Rome"),
+            (49.3017, -123.1417, "America/Vancouver"),
+            (51.3217, -116.1860, "America/Edmonton"),
+            (47.6205, -122.3493, "America/Los_Angeles"),
+            (53.2783, -110.0050, "America/Edmonton"), // Saskatchewan's side keeps Alberta's time.
+            (36.0544, -112.1401, "America/Phoenix"),
+            (-28.0167, 153.4000, "Australia/Brisbane"),
+            (-28.1833, 153.5500, "Australia/Sydney"),
+            (27.7172, 85.3240, "Asia/Kathmandu"),
+            // 150 km from anyone, in the Sahara.
+            (22.5000, 1.0000, "Africa/Algiers"),
+        ] {
+            assert_eq!(places.zone(lat, lon), Some(zone), "{lat} {lon}");
+        }
+    }
+
+    #[test]
     fn nowhere_has_no_name() {
         let places = load();
         for (lat, lon) in [
@@ -230,6 +275,7 @@ mod tests {
             (5.0, f64::INFINITY),
         ] {
             assert_eq!(places.name(lat, lon), None, "{lat} {lon}");
+            assert_eq!(places.zone(lat, lon), None, "{lat} {lon}");
         }
     }
 

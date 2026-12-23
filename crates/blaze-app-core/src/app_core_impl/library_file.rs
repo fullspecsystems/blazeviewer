@@ -7,6 +7,7 @@
 use super::*;
 use crate::frame_capture::{CopyJob, FrameSource};
 use crate::library_fetch::{Errand, Want};
+use crate::library_view::Written;
 use blaze_source::library::{HeldFile, LibraryKind, LibrarySource};
 
 const NO_FILE: &str = "Couldn't get the original photo";
@@ -46,17 +47,66 @@ impl AppCore {
         })
     }
 
-    /// When the photo was taken, as people here write it.
-    pub(super) fn library_date(&self, item: usize) -> Option<String> {
-        let taken = self.source.library_item(item)?.taken?;
-        self.library_view.as_ref()?.library.date_text(taken)
+    /// The time zone a photo was taken in, from the nearest place. `None` when that's not known: then
+    /// this computer's has to do.
+    ///
+    /// Photos itself knows it from macOS 27.3 on (`PHAssetExtendedMetadata.timeZone`), also for photos
+    /// without a location. That should come first, as soon as there's a Mac to try it on (task #270).
+    fn library_zone(&self, item: usize) -> Option<&'static str> {
+        let id = &self.source.library_item(item)?.id;
+        let (view, places) = (self.library_view.as_ref()?, crate::places::ready()?);
+        if let Some(zone) = view.zones.borrow().get(id) {
+            return *zone;
+        }
+        let zone = view.library.taken_at(id).and_then(|(lat, lon)| {
+            let spot = ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32);
+            let mut spots = view.spots.borrow_mut();
+            *spots.entry(spot).or_insert_with(|| places.zone(lat, lon))
+        });
+        view.zones.borrow_mut().insert(id.clone(), zone);
+        zone
     }
 
-    /// The same in short, for its thumbnail.
-    pub(super) fn library_stamp(&self, item: usize) -> Option<String> {
+    /// When the photo was taken, in seconds since 1970 on the clock where that was.
+    pub(super) fn library_local(&self, item: usize) -> Option<i64> {
         let taken = self.source.library_item(item)?.taken?;
-        let offset = self.library_view.as_ref()?.library.utc_offset(taken);
-        Some(crate::dates::stamp(taken + offset))
+        let library = &self.library_view.as_ref()?.library;
+        Some(taken + library.utc_offset(taken, self.library_zone(item)))
+    }
+
+    /// The same, as people here write it.
+    pub(super) fn library_date(&self, item: usize) -> Option<String> {
+        let known = self.source.library_item(item)?;
+        let (taken, zone) = (known.taken?, self.library_zone(item));
+        let view = self.library_view.as_ref()?;
+        let mut date = view.date.borrow_mut();
+        let same = |d: &Written| d.id == known.id && d.zone == zone;
+        if !date.as_ref().is_some_and(same) {
+            *date = Some(Written {
+                id: known.id.clone(),
+                zone,
+                text: view.library.date_text(taken, zone),
+            });
+        }
+        date.as_ref()?.text.clone()
+    }
+
+    /// With the name of the clock, when it said something else than this computer's: "(Rome time)".
+    pub(super) fn library_date_and_zone(&self, item: usize) -> Option<String> {
+        let date = self.library_date(item)?;
+        let taken = self.source.library_item(item)?.taken?;
+        let library = &self.library_view.as_ref()?.library;
+        let differs =
+            |zone: &&str| library.utc_offset(taken, Some(zone)) != library.utc_offset(taken, None);
+        Some(match self.library_zone(item).filter(differs) {
+            Some(zone) => format!("{date} ({})", crate::dates::clock_name(zone)),
+            None => date,
+        })
+    }
+
+    /// And in short, for its thumbnail.
+    pub(super) fn library_stamp(&self, item: usize) -> Option<String> {
+        self.library_local(item).map(crate::dates::stamp)
     }
 
     /// Only the day, for a thumbnail too narrow for [`thumbnail_name`](Self::thumbnail_name) when
@@ -95,7 +145,8 @@ impl AppCore {
             LibraryKind::Video { .. } => "Video",
         };
         rows.push(pair("Kind", kind.into()));
-        rows.extend(self.library_date(item).map(|when| pair("Taken", when)));
+        let taken = self.library_date_and_zone(item);
+        rows.extend(taken.map(|when| pair("Taken", when)));
         rows.extend(self.library_spot(item).map(|name| pair("Place", name)));
         if let LibraryKind::Video { seconds } = known.kind {
             let length = crate::export_panel::clock_label(seconds.into());

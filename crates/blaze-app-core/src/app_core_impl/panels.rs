@@ -651,7 +651,7 @@ impl AppCore {
             // A library's photos have no names worth showing. When and where they were taken says
             // more.
             if self.settings.info_show_filename {
-                parts.extend(self.library_date(item));
+                parts.extend(self.library_date_and_zone(item));
                 parts.extend(self.library_spot(item));
             }
         }

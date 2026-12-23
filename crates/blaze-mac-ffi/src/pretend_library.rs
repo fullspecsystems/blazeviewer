@@ -233,12 +233,18 @@ impl PhotoLibrary for PretendLibrary {
         self.list(which, order)
     }
 
-    fn date_text(&self, taken: i64) -> Option<String> {
+    fn date_text(&self, taken: i64, _: Option<&str>) -> Option<String> {
         Some(format!("Day {}", (taken - 1_752_000_000) / 90_000 + 1))
     }
 
-    fn utc_offset(&self, _: i64) -> i64 {
-        -7 * 3600
+    /// Whoever pretends is from Vancouver, and it's always summer.
+    fn utc_offset(&self, _: i64, zone: Option<&str>) -> i64 {
+        let hours = match zone {
+            Some("Europe/Paris" | "Europe/Oslo") => 2,
+            Some("America/Edmonton") => -6,
+            _ => -7,
+        };
+        hours * 3600
     }
 
     /// A trip around the world. Every fifth photo doesn't know.

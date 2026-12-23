@@ -214,7 +214,9 @@ mod mac {
             "of 100 items, {} are photos, {} of them Live Photos; a date reads {:?} long",
             items.len() * 100 / all,
             live * 100 / all,
-            library.date_text(0).map(|d| d.chars().count())
+            library
+                .date_text(0, Some("Europe/Rome"))
+                .map(|d| d.chars().count())
         );
         let count = number("--photos").unwrap_or(60);
         let step = (items.len() / count.max(1)).max(1);

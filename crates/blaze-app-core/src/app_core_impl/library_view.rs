@@ -39,6 +39,8 @@ impl AppCore {
             let at = view.places.get(&CollectionId::All).cloned();
             return self.load_collection(view, CollectionId::All, at);
         }
+        // The first photos already say when they were taken, on the clock where that was.
+        std::thread::spawn(crate::places::load);
         let view = LibraryView::new(library, options, wake);
         self.load_collection(view, CollectionId::All, None);
     }
