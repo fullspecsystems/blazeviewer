@@ -91,17 +91,36 @@ impl AppCore {
         date.as_ref()?.text.clone()
     }
 
-    /// With the name of the clock, when it said something else than this computer's: "(Rome time)".
-    pub(super) fn library_date_and_zone(&self, item: usize) -> Option<String> {
-        let date = self.library_date(item)?;
+    /// The clock a photo was taken by, when it said something else than this computer's, and when that
+    /// was.
+    fn other_clock(&self, item: usize) -> Option<(i64, &'static str)> {
         let taken = self.source.library_item(item)?.taken?;
+        let zone = self.library_zone(item)?;
         let library = &self.library_view.as_ref()?.library;
-        let differs =
-            |zone: &&str| library.utc_offset(taken, Some(zone)) != library.utc_offset(taken, None);
-        Some(match self.library_zone(item).filter(differs) {
-            Some(zone) => format!("{date} ({})", crate::dates::clock_name(zone)),
+        let differs = library.utc_offset(taken, Some(zone)) != library.utc_offset(taken, None);
+        differs.then_some((taken, zone))
+    }
+
+    /// The date for Details, where there's room for the name of the clock: "(Edmonton time)".
+    pub(super) fn library_date_in_full(&self, item: usize) -> Option<String> {
+        let date = self.library_date(item)?;
+        Some(match self.other_clock(item) {
+            Some((_, zone)) => format!("{date} ({})", crate::dates::clock_name(zone)),
             None => date,
         })
+    }
+
+    /// The date for the info line, where there isn't: "MDT".
+    pub(super) fn library_date_in_line(&self, item: usize) -> Option<String> {
+        let date = self.library_date(item)?;
+        let library = &self.library_view.as_ref()?.library;
+        let clock = self.other_clock(item);
+        Some(
+            match clock.and_then(|(at, zone)| library.clock_code(at, zone)) {
+                Some(code) => format!("{date} {code}"),
+                None => date,
+            },
+        )
     }
 
     /// And in short, for its thumbnail.
@@ -145,7 +164,7 @@ impl AppCore {
             LibraryKind::Video { .. } => "Video",
         };
         rows.push(pair("Kind", kind.into()));
-        let taken = self.library_date_and_zone(item);
+        let taken = self.library_date_in_full(item);
         rows.extend(taken.map(|when| pair("Taken", when)));
         rows.extend(self.library_spot(item).map(|name| pair("Place", name)));
         if let LibraryKind::Video { seconds } = known.kind {

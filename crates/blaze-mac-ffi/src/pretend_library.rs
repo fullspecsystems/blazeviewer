@@ -247,6 +247,11 @@ impl PhotoLibrary for PretendLibrary {
         hours * 3600
     }
 
+    fn clock_code(&self, _: i64, zone: &str) -> Option<String> {
+        let canada = zone == "America/Edmonton";
+        Some(if canada { "MDT" } else { "GMT+2" }.into())
+    }
+
     /// A trip around the world. Every fifth photo doesn't know.
     fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
         let sights = [

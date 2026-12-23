@@ -340,6 +340,12 @@ mod tests {
             };
             hours * 3600
         }
+        fn clock_code(&self, at: i64, zone: &str) -> Option<String> {
+            Some(match (zone, self.utc_offset(at, Some(zone)) / 3600) {
+                ("America/Los_Angeles", -8) => "PST".into(),
+                (_, hours) => format!("GMT{hours:+}"),
+            })
+        }
         fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
             self.0[id.parse::<usize>().unwrap()].1
         }
@@ -382,7 +388,7 @@ mod tests {
             ("2019-08-23 17:12", None),
         ]);
         let said: Vec<_> = (0..5)
-            .map(|i| core.library_date_and_zone(i).unwrap())
+            .map(|i| core.library_date_in_full(i).unwrap())
             .collect();
         assert_eq!(
             said,
@@ -392,6 +398,20 @@ mod tests {
                 "2026-12-19 13:00",
                 "2025-12-20 12:00",
                 "2019-08-24 19:12 (Rome time)",
+                "2019-08-23 10:12",
+            ]
+        );
+        // The info line has less room.
+        let said: Vec<_> = (0..5)
+            .map(|i| core.library_date_in_line(i).unwrap())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "2026-12-20 12:00 PST",
+                "2026-12-19 13:00",
+                "2025-12-20 12:00",
+                "2019-08-24 19:12 GMT+2",
                 "2019-08-23 10:12",
             ]
         );

@@ -43,6 +43,10 @@ pub trait PhotoLibrary: PhotoProvider {
     fn utc_offset(&self, _at: i64, _zone: Option<&str>) -> i64 {
         0
     }
+    /// What that clock is called in short at that time: `MDT` or `GMT+9`.
+    fn clock_code(&self, _at: i64, _zone: &str) -> Option<String> {
+        None
+    }
     /// Where a photo was taken: latitude and longitude, in degrees. Asked on the main thread.
     fn taken_at(&self, _id: &str) -> Option<(f64, f64)> {
         None

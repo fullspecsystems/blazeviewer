@@ -286,6 +286,12 @@ impl PhotoLibrary for PhotosLibrary {
         clock(zone).secondsFromGMTForDate(&date) as i64
     }
 
+    fn clock_code(&self, at: i64, zone: &str) -> Option<String> {
+        let date = NSDate::dateWithTimeIntervalSince1970(at as f64);
+        let code = clock(Some(zone)).abbreviationForDate(&date)?;
+        Some(code.to_string())
+    }
+
     /// Photos knows the names as well, but only has the coordinates for a Mac app.
     fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
         let s = self.state.lock().unwrap();
