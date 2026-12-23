@@ -216,12 +216,22 @@ if [[ -n "$IDENTITY" ]]; then
 	# Sign the executable, then the bundle (inside-out; the app holds the one app binary plus
 	# non-code resources — Assets.car / .icns — Sparkle.framework, the FFmpeg dylibs, the core
 	# and the Quick Look extension, all signed above).
-	# No `--entitlements`: a non-sandboxed Rust app needs no hardened-runtime exceptions, so
-	# `--options runtime` alone is correct (an empty entitlements file is a no-op and AMFI's
-	# XML parser is fussy about it).
-	codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/$BIN_NAME"
-	codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+	# The entitlements (task #88): with the hardened runtime, an app that doesn't declare that it
+	# opens the Photos library, or sends Apple events (Show in Apple Photos), is refused without
+	# the person ever being asked. Keep comments out of that file: AMFI's XML parser is fussy.
+	ENTITLEMENTS=packaging/macos/BlazeViewer.entitlements
+	codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+		--sign "$IDENTITY" "$APP/Contents/MacOS/$BIN_NAME"
+	codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+		--sign "$IDENTITY" "$APP"
 	codesign --verify --deep --strict --verbose=2 "$APP"
+	DECLARED="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)"
+	for right in automation.apple-events personal-information.photos-library; do
+		if [[ "$DECLARED" != *"com.apple.security.$right"* ]]; then
+			echo "ERROR: the signed app doesn't declare $right" >&2
+			exit 1
+		fi
+	done
 	SIGNED=1
 fi
 

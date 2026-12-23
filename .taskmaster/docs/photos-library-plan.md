@@ -475,3 +475,6 @@ from these tests, not from the code.
     Text tab only looks on this Mac, because it can stay open for a whole evening of browsing. An export is named
     after the photo's original file (`Known`, from `PHAssetResource`), and previews tell photos apart by their id,
     not by name. **Not yet:** frames of a library's videos, Describe.
+  - `packaging/macos/BlazeViewer.entitlements` declares both rights, and `release-macos.sh` signs with it and checks
+    that they're there. **Owed before the release: a trial of signing and notarizing**, and whether macOS asks its
+    two questions in the signed app.
