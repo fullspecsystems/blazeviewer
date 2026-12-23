@@ -1550,7 +1550,7 @@ fn at_rest_the_window_sleeps() {
     }
 }
 
-/// Made-up days: keys, holds, zooms, resizes, other albums, refusals, and answers that are late,
+/// Made-up days: keys, holds, slideshows, zooms, resizes, other albums, refusals, and answers that are late,
 /// rough, tiny, double, foreign or missing. The rules hold after every step, and once the library
 /// is well again the next visit gets the picture it should.
 #[test]
@@ -1625,6 +1625,10 @@ fn random_day(seed: u64) {
             12 => r.seen.lock().unwrap().refuse_derives = rnd(2) == 0,
             13 => r.core.compare_pin = (rnd(2) == 0).then(|| rnd(n)),
             14 => *r.fake.connection.lock().unwrap() = connections[rnd(3)],
+            15 => {
+                r.core.slideshow.on = rnd(2) == 0;
+                r.core.slideshow.interval = Duration::from_millis([100, 700, 1000, 4000][rnd(4)]);
+            }
             _ => {
                 // Any request ever made, running or not, may answer now.
                 for _ in 0..3 {
@@ -1656,6 +1660,7 @@ fn random_day(seed: u64) {
     let story = format!("seed {seed}, {n} photos, {q:?} {m:?} {f:?}, whole {whole}, {story:?}");
     // A key always works after a moment.
     r.core.held.clear();
+    r.core.slideshow.on = false;
     for nav in [Nav::Forward, Nav::Backward, Nav::Forward] {
         r.pass(200);
         let before = r.core.target_item;
