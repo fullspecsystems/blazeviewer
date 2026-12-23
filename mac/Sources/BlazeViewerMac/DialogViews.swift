@@ -181,7 +181,7 @@ struct DateSheetView: View {
         let meant = model.dateMeant(input)
         VStack(alignment: .leading, spacing: 12) {
             Text("Go to Date").font(.headline)
-            TextField("2019, Aug 2019, or 2019-08-24", text: $input)
+            TextField("Enter any date", text: $input)
                 .focused($focused)
                 .onAppear { focused = true }
             // Always one line, so the sheet doesn't jump while someone types.
@@ -189,7 +189,7 @@ struct DateSheetView: View {
                 if input.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text(model.datesHere)
                 } else if meant.isEmpty {
-                    Text("Type a year, a month, or a day.")
+                    Text("Try a year, month, or day")
                 } else {
                     Label(meant, systemImage: "calendar").foregroundStyle(.primary)
                 }

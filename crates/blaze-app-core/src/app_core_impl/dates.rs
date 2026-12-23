@@ -50,8 +50,8 @@ impl AppCore {
         };
         let year = |at| crate::dates::year_of(self.local(at));
         match (year(first), year(last)) {
-            (a, b) if a == b => format!("The photos here are from {a}."),
-            (a, b) => format!("The photos here are from {a} to {b}."),
+            (a, b) if a == b => format!("Photos from {a}"),
+            (a, b) => format!("Photos from {a} to {b}"),
         }
     }
 
@@ -194,10 +194,7 @@ mod tests {
     #[test]
     fn a_date_leads_to_the_first_photo_in_the_list_from_then() {
         let mut r = dated(&LIST);
-        assert_eq!(
-            r.core.dates_here(),
-            "The photos here are from 2017 to 2024."
-        );
+        assert_eq!(r.core.dates_here(), "Photos from 2017 to 2024");
         assert_eq!(go(&mut r, "2019"), Some(2));
         assert_eq!(go(&mut r, "aug 2 2019"), Some(3));
         assert_eq!(go(&mut r, "canada day 2017"), Some(5));
