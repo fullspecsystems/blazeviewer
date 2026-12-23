@@ -76,7 +76,7 @@ research of 2026-12-22. Details are in task #88.
 | Full is here, and the next one is likely to be looked at (below) | The next photo's Full, ahead of time | Yes |
 | Full isn't here after 2 s, or failed | Middle, until Full comes | Yes |
 | Conserve disk space | Middle, and Full only on use | Yes |
-| Less than 9 GB free | The largest that's on this Mac | Never |
+| Less than 16 GB free | The largest that's on this Mac | Never |
 | Zoom in, change Fit/Fill/100%, Copy, Export, Text | Full | Yes, with progress |
 | Stopped in the 100% view | Full | Yes |
 | Play a Live Photo | Its video, then Full | Yes, with progress |
@@ -93,7 +93,7 @@ research of 2026-12-22. Details are in task #88.
     2 s or more on two of the last three photos, so one skipped photo doesn't stop it (`LibraryFetch::careful`). In
     a slideshow of 3 s or more a slide too, but below 50 GB only for an hour after the last key, click or movement.
   - *Full quality*: always the next three.
-  - Below 9 GB free none of them downloads anything by itself.
+  - Below 16 GB free none of them downloads anything by itself.
   - A file that's on this Mac already comes ahead in every mode: it costs a read of some 4 ms.
   - Only once the photo on screen has its place in memory, and never at the cost of the nearest photos' pictures
     (`library_room_ahead`). Never a video. A download that's under way when someone arrives goes on.
@@ -186,14 +186,14 @@ asks for access.
 - Full for each photo someone rests on: about 4 GB for 1,000 photos that are only in iCloud. Photos keeps
   every one that arrives, also when it's streamed through `PHAssetResourceManager` (4 of 4, Giz). The one
   that was cancelled wasn't kept.
-- Nothing by itself with less than 9 GB free on the disk with the home folder (`blaze-photos/src/space.rs`).
+- Nothing by itself with less than 16 GB free on the disk with the home folder (`blaze-photos/src/space.rs`).
   A library on another disk isn't covered until Q1 is solved. Counting the fullest disk would stop everyone
   with a Time Machine disk, which is nearly full by design.
 - At 4 s a slide and 4 MB a photo, a slideshow downloads some 4 GB an hour. Hence the hour.
 - **What macOS does with these files:** [icloud-photos-storage.md](icloud-photos-storage.md) (researched 2026-12-23, not
   tried on a full disk). In short: with Optimize Mac Storage on they can be cleared, but only once the disk is
-  nearly full. macOS starts at about 12.3 GB free and stops at about 15 GB, so **it recommends 16 GB for our brake,
-  not 9**: the owner decides. If the disk does fill up: [photos-disk-recovery.md](photos-disk-recovery.md). No limit of our own ("use at most 20 GB") can be kept, because the files are Photos' and not ours.
+  nearly full. macOS starts at about 12.3 GB free and stops at about 15 GB, so our brake is at **16 GB**, not
+  the 9 GB of before (the owner, 2026-12-23). If the disk does fill up: [photos-disk-recovery.md](photos-disk-recovery.md). No limit of our own ("use at most 20 GB") can be kept, because the files are Photos' and not ours.
 
 ### Details
 

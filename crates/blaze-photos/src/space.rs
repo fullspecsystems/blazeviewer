@@ -6,9 +6,10 @@ use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-/// Less than this, and no whole photo is downloaded just for looking (the owner's number). macOS
-/// needs room of its own, and what it does to get some is not ours to rely on.
-const ENOUGH: u64 = 9_000_000_000;
+/// Less than this, and no whole photo is downloaded just for looking (the owner's decision). macOS
+/// seems to clear space from about 12 GB free until it has about 15, and downloading at the same time
+/// would work against it (`.taskmaster/docs/icloud-photos-storage.md`).
+const ENOUGH: u64 = 16_000_000_000;
 /// From here on, Blaze needn't be choosy: at some 4 MB a photo, that's room for more than 10,000.
 const PLENTY: u64 = 50_000_000_000;
 

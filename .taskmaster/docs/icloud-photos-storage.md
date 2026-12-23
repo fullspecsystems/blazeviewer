@@ -14,7 +14,7 @@ Sizes: macOS counts in GiB inside. 10 GiB = 10.7 GB. Blaze's settings are in GB.
 
 ## What this means for Blaze
 
-1. **Raise the floor from 9 GB to 16 GB.** macOS starts cleaning up at about 12.3 GB free and aims for about
+1. **Raise the floor from 9 GB to 16 GB.** (Done the same day.) macOS starts cleaning up at about 12.3 GB free and aims for about
    15 GB. With a floor of 9 GB, Blaze would keep downloading while macOS deletes caches, snapshots and other
    originals to make room. At 16 GB Blaze stops before any of that starts.
 2. **Start again only above 20 GB**, so Blaze doesn't switch on and off around the floor.
