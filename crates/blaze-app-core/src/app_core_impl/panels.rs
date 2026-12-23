@@ -639,12 +639,15 @@ impl AppCore {
             (true, false) => dir.or_else(|| self.info_folder_name()).unwrap_or_default(),
             (false, false) => String::new(),
         };
-        // A library's photos have no names worth showing. When they were taken says more.
-        let date = || self.library_date(self.displayed_item?);
         if !name.is_empty() {
             parts.push(name);
-        } else if let Some(date) = date().filter(|_| self.settings.info_show_filename) {
-            parts.push(date);
+        } else if let Some(item) = self.displayed_item {
+            // A library's photos have no names worth showing. When and where they were taken says
+            // more.
+            if self.settings.info_show_filename {
+                parts.extend(self.library_date(item));
+                parts.extend(self.library_spot(item));
+            }
         }
         if self.settings.info_show_resolution {
             // An archive door has no pixels to report — its frame is a 1×1 transparent

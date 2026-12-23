@@ -189,6 +189,8 @@ impl AppCore {
                 }
                 _ => tell(Loaded::All(library.items(&asked, order))),
             }
+            // For the line at the foot of the window. The tree is news enough to draw it again.
+            crate::places::load();
             if want_tree {
                 tell(Loaded::Tree(LibraryTree::read(|p| library.collections(p))));
             }

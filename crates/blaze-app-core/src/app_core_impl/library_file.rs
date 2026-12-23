@@ -52,6 +52,18 @@ impl AppCore {
         self.library_view.as_ref()?.library.date_text(taken)
     }
 
+    /// The name of the spot where the photo was taken. Looked up on this computer.
+    pub(super) fn library_spot(&self, item: usize) -> Option<String> {
+        let id = &self.source.library_item(item)?.id;
+        let (view, places) = (self.library_view.as_ref()?, crate::places::ready()?);
+        let mut spot = view.spot.borrow_mut();
+        if spot.as_ref().is_none_or(|(of, _)| of != id) {
+            let at = view.library.taken_at(id);
+            *spot = Some((id.clone(), at.and_then(|(lat, lon)| places.name(lat, lon))));
+        }
+        spot.as_ref()?.1.clone()
+    }
+
     /// What the library itself says about the photo, for Details. Nothing here needs its file.
     pub(super) fn library_rows(&self, item: usize) -> Vec<DetailRow> {
         let Some(known) = self.source.library_item(item) else {
@@ -69,6 +81,7 @@ impl AppCore {
         };
         rows.push(pair("Kind", kind.into()));
         rows.extend(self.library_date(item).map(|when| pair("Taken", when)));
+        rows.extend(self.library_spot(item).map(|name| pair("Place", name)));
         if let LibraryKind::Video { seconds } = known.kind {
             let length = crate::export_panel::clock_label(seconds.into());
             rows.push(pair("Length", length));

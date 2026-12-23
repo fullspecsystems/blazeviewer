@@ -50,11 +50,16 @@ objc2-image-io = { version = "0.3", default-features = false, features = [
     "std",
     "CGImageProperties",
 ] }
+objc2-core-location = { version = "0.3", default-features = false, features = [
+    "std",
+    "CLLocation",
+] }
 objc2-photos = { version = "0.3", default-features = false, features = [
     "std",
     "block2",
     "objc2-app-kit",
     "objc2-core-foundation",
+    "objc2-core-location",
     "objc2-image-io",
     "PHAsset",
     "PHAssetResource",

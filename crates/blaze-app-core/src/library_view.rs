@@ -9,6 +9,7 @@ use crate::background::OpId;
 use crate::library_fetch::{Downloads, PhotoProvider, Trouble};
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -37,6 +38,10 @@ pub trait PhotoLibrary: PhotoProvider {
     }
     /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
     fn date_text(&self, taken: i64) -> Option<String>;
+    /// Where a photo was taken: latitude and longitude, in degrees. Asked on the main thread.
+    fn taken_at(&self, _id: &str) -> Option<(f64, f64)> {
+        None
+    }
     /// Call `wake`, from any thread, when [`changes`](Self::changes) has gone up. The last one
     /// given counts.
     fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>);
@@ -115,6 +120,8 @@ pub struct LibraryView {
     /// Photos in the deck on screen that the library doesn't have any more. They're skipped from
     /// now on, and leave the deck with the next step.
     pub(crate) gone: HashSet<usize>,
+    /// The name of the spot the last photo was taken at. The window asks several times a second.
+    pub(crate) spot: RefCell<Option<(Arc<str>, Option<String>)>>,
 }
 
 fn own(id: CollectionId) -> Collection {
@@ -149,6 +156,7 @@ impl LibraryView {
             places: HashMap::new(),
             loading: None,
             rest: None,
+            spot: RefCell::default(),
             changes_seen: None,
             gone: HashSet::new(),
         }

@@ -36,6 +36,8 @@ struct Fake {
     arrived: std::sync::atomic::AtomicBool,
     /// How many photos it can tell at once. 0 = it has to read them all.
     quick: std::sync::atomic::AtomicUsize,
+    /// How often it was asked where a photo was taken.
+    spots_asked: std::sync::atomic::AtomicUsize,
     /// The second and third photo have changed places.
     swapped: std::sync::atomic::AtomicBool,
 }
@@ -127,6 +129,11 @@ impl Fake {
 impl PhotoLibrary for Fake {
     fn date_text(&self, taken: i64) -> Option<String> {
         Some(format!("day {taken}"))
+    }
+
+    fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
+        self.spots_asked.fetch_add(1, Ordering::Relaxed);
+        (id == "b").then_some((49.3017, -123.1417))
     }
 
     fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
@@ -674,8 +681,13 @@ fn details_say_what_the_library_knows_without_the_file() {
         rows.into_iter().map(text).collect::<Vec<_>>()
     };
     r.forward();
-    let live = ["Kind: Live Photo", "Taken: day 5", "Favorite: Yes"];
-    assert_eq!(rows(&r)[..3], live);
+    let live = [
+        "Kind: Live Photo",
+        "Taken: day 5",
+        "Place: Coal Harbour, Vancouver",
+        "Favorite: Yes",
+    ];
+    assert_eq!(rows(&r)[..4], live);
     assert!(rows(&r).contains(&"Dimensions: 4032 × 3024".into()));
     r.forward();
     assert_eq!(rows(&r)[..2], ["Kind: Video", "Length: 1:15"]);
@@ -709,8 +721,13 @@ fn copied_details_say_what_the_panel_says() {
         .expect("it's copied")
         .0;
     let lines: Vec<_> = copied.lines().collect();
-    let live = ["Kind: Live Photo", "Taken: day 5", "Favorite: Yes"];
-    assert_eq!(lines[..3], live, "{copied}");
+    let live = [
+        "Kind: Live Photo",
+        "Taken: day 5",
+        "Place: Coal Harbour, Vancouver",
+        "Favorite: Yes",
+    ];
+    assert_eq!(lines[..4], live, "{copied}");
 }
 
 /// A video refuses to be copied, and what was asked for before is still wanted.
@@ -1212,6 +1229,33 @@ fn an_album_gets_its_rest_whatever_happens_in_between() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(r.core.source.len(), 5);
+}
+
+/// Photos has only coordinates for a Mac app. The name comes from a list in Blaze.
+#[test]
+fn the_info_line_and_details_say_where_a_photo_was_taken() {
+    let mut r = opened();
+    let line = r.core.info_line_content().unwrap();
+    assert!(!line.contains(','), "{line}");
+    r.forward();
+    let line = r.core.info_line_content().unwrap();
+    assert!(
+        line.starts_with("day 5 · Coal Harbour, Vancouver · "),
+        "{line}"
+    );
+    let has_place = |row: &DetailRow| match row {
+        DetailRow::Pair { label, value } => label == "Place" && value == "Coal Harbour, Vancouver",
+        _ => false,
+    };
+    assert!(r.core.exif_rows().iter().any(has_place));
+    let asked = r.fake.spots_asked.load(Ordering::Relaxed);
+    for _ in 0..100 {
+        r.core.info_line_content();
+    }
+    assert_eq!(r.fake.spots_asked.load(Ordering::Relaxed), asked);
+    r.core.settings.info_show_filename = false;
+    let line = r.core.info_line_content().unwrap();
+    assert!(!line.contains("Vancouver"), "{line}");
 }
 
 /// Photos says what has left, and Blaze skips that by itself. What has come takes a Refresh.

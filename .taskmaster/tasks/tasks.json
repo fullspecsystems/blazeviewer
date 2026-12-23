@@ -2643,8 +2643,17 @@
       {
         "id": 263,
         "title": "The place a photo was taken, beside its date",
-        "description": "The owner, 2026-12-23: Photos shows a neighborhood or region for a photo. Show it beside the date in the info line (I), if we can get it. PhotoKit gives a Mac app the coordinates (PHAsset.location) and no names: those come with moments, which are iOS only and deprecated. Two ways to a name: Apple's geocoder, which sends the coordinates off the computer and would need an opt-in, or a list of places in the app. Chosen: the list. GeoNames cities1000 has 172,478 places (9,860 of them neighborhoods) and takes 1.5 MB compressed, cities500 237,907 and 2.0 MB. CC BY 4.0, so it needs a line in the notices. It works for ordinary files with GPS too, on every platform. Open: how it looks in a narrow window, and how good the nearest place is outside a town.",
+        "description": "The owner, 2026-12-23: Photos shows a neighborhood or region for a photo. Show it beside the date in the info line (I), if we can get it. PhotoKit gives a Mac app the coordinates (PHAsset.location) and no names: those come with moments, which are iOS only and deprecated. Two ways to a name: Apple's geocoder, which sends the coordinates off the computer and would need an opt-in, or a list of places in the app. Chosen: the list. GeoNames cities1000 has 172,478 places (9,860 of them neighborhoods) and takes 1.5 MB compressed, cities500 237,907 and 2.0 MB. CC BY 4.0, so it needs a line in the notices. It works for ordinary files with GPS too, on every platform. Open: how it looks in a narrow window, and how good the nearest place is outside a town. || BUILT 2026-12-23 for the Photos library on the Mac: `places.rs` in blaze-app-core, `assets/places.bin` (cities500, 2.1 MB), beside the date in the info line and as Place in Details. 13 ms to read the list, off the main thread, and up to 0.07 ms for a name. Still to do: ordinary files with GPS, on every platform; perhaps a switch, for people who share their screen; a line in the changelog with the library itself.",
         "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 264,
+        "title": "Mac: one crash in window layout after the screen changed size",
+        "description": "Seen once, 2026-12-23, in the macOS 15.8 test VM: EXC_BAD_ACCESS in objc_msgSend from -[NSView _layoutSubtreeWithOldSize:] on the main thread, 4.7 s after launch, with no input. The VM had just started and its screen had changed from 1600x1200 to 1280x960 a moment before. A test helper was injected into the app. Not reproduced in 14 more launches with over 100 screen changes, with and without the helper, nor after a kill in full screen. Something in the window was let go of during layout. Look here first if someone reports a crash on plugging in or waking a display.",
+        "status": "pending",
         "priority": "medium",
         "dependencies": [],
         "subtasks": []

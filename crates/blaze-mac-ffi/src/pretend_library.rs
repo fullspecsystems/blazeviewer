@@ -237,6 +237,18 @@ impl PhotoLibrary for PretendLibrary {
         Some(format!("Day {}", (taken - 1_752_000_000) / 90_000 + 1))
     }
 
+    /// A trip around the world. Every fifth photo doesn't know.
+    fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
+        let sights = [
+            (49.3017, -123.1417),
+            (51.3217, -116.1860),
+            (48.8584, 2.2945),
+            (62.1015, 7.0941),
+        ];
+        let sum = id.bytes().map(usize::from).sum::<usize>();
+        sights.get(sum % 5).copied()
+    }
+
     fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
 
     fn changes(&self) -> u64 {

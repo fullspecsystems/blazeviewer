@@ -361,6 +361,13 @@ Most UI icons in `crates/blaze-hud/icons` and `crates/blaze-ui/icons` are from
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each file names its source, and
 files that Blaze Viewer modified say so. The remaining icons there were drawn for Blaze Viewer.
 
+## GeoNames (names of places)
+
+The names shown for where a photo was taken come from [GeoNames](https://www.geonames.org), used under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/blaze-app-core/assets/places.bin` is made from
+its `cities500`, `admin1CodesASCII` and `countryInfo` files of 2026-12-23 by `scripts/build-places.py`, which leaves
+out abandoned places and shortens the names of some city districts.
+
 ## Rust crate dependencies
 
 Blaze uses [oxideav-dvd 0.0.6](https://crates.io/crates/oxideav-dvd/0.0.6)

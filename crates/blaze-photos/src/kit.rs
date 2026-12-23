@@ -275,6 +275,16 @@ impl PhotoLibrary for PhotosLibrary {
         Some(text.to_string())
     }
 
+    /// Photos knows the names as well, but only has the coordinates for a Mac app.
+    fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
+        let s = self.state.lock().unwrap();
+        let photo = s.assets.iter().find_map(|a| a.get(id)).cloned()?;
+        drop(s);
+        // SAFETY: plain property reads.
+        let at = unsafe { photo.0.location()?.coordinate() };
+        Some((at.latitude, at.longitude))
+    }
+
     /// In the order Photos shows them. Takes milliseconds, but asks the system's photo service.
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
         autoreleasepool(|_| match parent {
