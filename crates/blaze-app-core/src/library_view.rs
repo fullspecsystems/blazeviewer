@@ -25,6 +25,16 @@ pub trait PhotoLibrary: PhotoProvider {
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection>;
     /// The photos in `which`. `order` is for the library's own collections. Albums have theirs.
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem>;
+    /// The first `most` of [`items`](Self::items), when the library can tell without reading them
+    /// all. Fewer than `most` means that's everything.
+    fn first_items(
+        &self,
+        _which: &CollectionId,
+        _order: LibraryOrder,
+        _most: usize,
+    ) -> Option<Vec<LibraryItem>> {
+        None
+    }
     /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
     fn date_text(&self, taken: i64) -> Option<String>;
     /// Call `wake`, from any thread, when [`changes`](Self::changes) has gone up. The last one
@@ -59,11 +69,26 @@ pub(crate) struct Loading {
     pub said: bool,
 }
 
-pub(crate) struct Loaded {
-    /// With the first album comes the whole tree, and when the library is opened again.
-    pub tree: Option<LibraryTree>,
-    pub items: Vec<LibraryItem>,
+/// What a worker finds, in this order. Listing a large library takes half a second, and nobody should
+/// wait for that to see the first photo.
+pub(crate) enum Loaded {
+    /// The first photos. The others come behind them.
+    First(Vec<LibraryItem>),
+    All(Vec<LibraryItem>),
+    /// The whole tree, with the first album, and when the library is read again.
+    Tree(LibraryTree),
 }
+
+/// What's still to come for the album on screen.
+pub(crate) struct Rest {
+    pub answer: Receiver<Loaded>,
+    /// Only its first photos are here.
+    pub items_due: bool,
+}
+
+/// How many photos an album opens with. Enough for a few seconds of a held key. Measured: 100 take
+/// 3 ms, all of them some 500.
+pub(crate) const FIRST: usize = 400;
 
 pub struct LibraryView {
     pub(crate) library: Arc<dyn PhotoLibrary>,
@@ -84,11 +109,20 @@ pub struct LibraryView {
     /// The photo someone left each album at.
     pub(crate) places: HashMap<CollectionId, Arc<str>>,
     pub(crate) loading: Option<Loading>,
+    pub(crate) rest: Option<Rest>,
     /// The library's count of changes when we last looked. `None` = look.
     pub(crate) changes_seen: Option<u64>,
     /// Photos in the deck on screen that the library doesn't have any more. They're skipped from
     /// now on, and leave the deck with the next step.
     pub(crate) gone: HashSet<usize>,
+}
+
+fn own(id: CollectionId) -> Collection {
+    Collection {
+        id,
+        title: String::new(),
+        count: None,
+    }
 }
 
 impl LibraryView {
@@ -100,7 +134,11 @@ impl LibraryView {
         Self {
             library,
             wake,
-            tree: LibraryTree::default(),
+            // These two are always there, so the panel has something to show at once.
+            tree: LibraryTree::read(|parent| match parent {
+                None => vec![own(CollectionId::All), own(CollectionId::Favorites)],
+                Some(_) => Vec::new(),
+            }),
             tree_due: true,
             said_low_space: false,
             said_low_data: false,
@@ -110,6 +148,7 @@ impl LibraryView {
             read_as: options.order,
             places: HashMap::new(),
             loading: None,
+            rest: None,
             changes_seen: None,
             gone: HashSet::new(),
         }

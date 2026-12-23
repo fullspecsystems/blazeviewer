@@ -5,8 +5,8 @@
 //!   it got.
 //! - **Always the photo as edited** (`version = .current`). The other versions can bring back
 //!   someone who was cropped out.
-//! - No predicates and no sort descriptors: PhotoKit throws an Objective-C exception for the ones it
-//!   doesn't know, and that ends the app.
+//! - No predicates, and no sort descriptor but `creationDate`: PhotoKit throws an Objective-C
+//!   exception for the ones it doesn't know, and that ends the app.
 //! - A size that isn't on the Mac fails, or comes back tiny. PhotoKit doesn't step down by itself.
 
 use crate::connection::Watching;
@@ -31,16 +31,16 @@ use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSError,
-    NSNumber, NSString,
+    NSNumber, NSSortDescriptor, NSString,
 };
 use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
     PHAssetMediaSubtype, PHAssetMediaType, PHAssetResource, PHAssetResourceType,
-    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchResult, PHImageContentMode,
-    PHImageManager, PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
-    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
-    PHPhotoLibrary,
+    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchOptions, PHFetchResult,
+    PHImageContentMode, PHImageManager, PHImageRequestID, PHImageRequestOptions,
+    PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
+    PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -175,6 +175,82 @@ impl Drop for PhotosLibrary {
     }
 }
 
+type Assets = HashMap<Arc<str>, Arc<Shared<PHAsset>>>;
+
+impl PhotosLibrary {
+    /// Hold on to the photos of the album on screen, and of the one before.
+    fn keep(&self, assets: Assets) {
+        let mut s = self.state.lock().unwrap();
+        s.assets.swap(0, 1);
+        let old = std::mem::replace(&mut s.assets[0], assets);
+        drop(s);
+        // Letting go of a whole library takes a while, and the main thread uses that lock.
+        drop(old);
+    }
+}
+
+/// An album's own order is how someone arranged it. Everything else goes by date.
+fn by_date(which: &CollectionId) -> bool {
+    !matches!(which, CollectionId::Album(_))
+}
+
+/// PhotoKit's list of the photos in `which`. Without options it leaves out hidden photos, and all but
+/// the chosen photo of a burst.
+fn photos_in(
+    which: &CollectionId,
+    options: Option<&PHFetchOptions>,
+) -> Option<Retained<PHFetchResult<PHAsset>>> {
+    let album = match which {
+        // SAFETY: a class method, with nil or options that are ours.
+        CollectionId::All => return Some(unsafe { PHAsset::fetchAssetsWithOptions(options) }),
+        CollectionId::Media(kind) => smart_album(subtype(*kind))?,
+        CollectionId::Favorites => favorites()?,
+        CollectionId::Album(id) => album(id)?,
+        CollectionId::Folder(_) | CollectionId::Albums | CollectionId::MediaTypes => return None,
+    };
+    // SAFETY: as above, and a collection PhotoKit just gave us.
+    Some(unsafe { PHAsset::fetchAssetsInAssetCollection_options(&album, options) })
+}
+
+/// What Blaze needs to know about each photo, and the photos by their ids.
+fn described(photos: impl Iterator<Item = Retained<PHAsset>>) -> (Vec<LibraryItem>, Assets) {
+    let mut assets = HashMap::new();
+    let mut items = Vec::new();
+    for asset in photos {
+        // SAFETY: plain property reads.
+        unsafe {
+            if asset.isHidden() {
+                continue;
+            }
+            let id: Arc<str> = asset.localIdentifier().to_string().into();
+            items.push(LibraryItem {
+                id: id.clone(),
+                width: asset.pixelWidth().try_into().unwrap_or(0),
+                height: asset.pixelHeight().try_into().unwrap_or(0),
+                taken: asset
+                    .creationDate()
+                    .map(|d| d.timeIntervalSince1970().floor() as i64),
+                kind: match asset.mediaType() {
+                    PHAssetMediaType::Video => LibraryKind::Video {
+                        seconds: asset.duration().round() as u32,
+                    },
+                    _ if asset
+                        .mediaSubtypes()
+                        .contains(PHAssetMediaSubtype::PhotoLive) =>
+                    {
+                        LibraryKind::LivePhoto
+                    }
+                    _ => LibraryKind::Photo,
+                },
+                favorite: asset.isFavorite(),
+                name: None,
+            });
+            assets.insert(id, Arc::new(Shared(asset)));
+        }
+    }
+    (items, assets)
+}
+
 impl PhotoLibrary for PhotosLibrary {
     fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.connection.wake_with(wake.clone());
@@ -242,74 +318,55 @@ impl PhotoLibrary for PhotosLibrary {
         })
     }
 
+    /// Photos sorts by the date and stops after `most`, which takes 3 ms for 100 photos of a large
+    /// library. Listing all of it takes 300 to 650 ms (measured 2026-12-23).
+    fn first_items(
+        &self,
+        which: &CollectionId,
+        order: LibraryOrder,
+        most: usize,
+    ) -> Option<Vec<LibraryItem>> {
+        autoreleasepool(|_| {
+            // SAFETY: setters, on options that are ours. `creationDate` is one of the keys Apple's
+            // documentation lists; PhotoKit throws for any other.
+            let options = unsafe {
+                let options = PHFetchOptions::new();
+                options.setFetchLimit(most);
+                if by_date(which) {
+                    let date = NSSortDescriptor::sortDescriptorWithKey_ascending(
+                        Some(&NSString::from_str("creationDate")),
+                        order == LibraryOrder::OldestFirst,
+                    );
+                    options.setSortDescriptors(Some(&NSArray::from_retained_slice(&[date])));
+                }
+                options
+            };
+            let found = photos_in(which, Some(&options))?;
+            let (mut items, assets) = described(listed(&found).into_iter());
+            if by_date(which) {
+                // Photos that share a second come in our own order.
+                sort_by_date(&mut items, order);
+            }
+            self.keep(assets);
+            Some(items)
+        })
+    }
+
     /// The photos and videos in `which`. A tenth of a second for a large library, and more when
     /// the service is busy.
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         autoreleasepool(|_| {
-            // SAFETY: class methods with nil options, and collections PhotoKit just gave us. Nil
-            // options leave hidden photos out, and all but the chosen photo of a burst.
-            let found =
-                self.watch.reading(which, || unsafe {
-                    match which {
-                        CollectionId::All => Some(PHAsset::fetchAssetsWithOptions(None)),
-                        CollectionId::Media(kind) => smart_album(subtype(*kind))
-                            .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
-                        CollectionId::Favorites => favorites()
-                            .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
-                        CollectionId::Album(id) => album(id)
-                            .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
-                        CollectionId::Folder(_)
-                        | CollectionId::Albums
-                        | CollectionId::MediaTypes => None,
-                    }
-                });
-            let mut assets = HashMap::new();
-            let mut items = Vec::new();
-            for asset in found.iter().flat_map(|f| listed(&f.1 .0)) {
-                // SAFETY: plain property reads.
-                unsafe {
-                    if asset.isHidden() {
-                        continue;
-                    }
-                    let id: Arc<str> = asset.localIdentifier().to_string().into();
-                    items.push(LibraryItem {
-                        id: id.clone(),
-                        width: asset.pixelWidth().try_into().unwrap_or(0),
-                        height: asset.pixelHeight().try_into().unwrap_or(0),
-                        taken: asset
-                            .creationDate()
-                            .map(|d| d.timeIntervalSince1970().floor() as i64),
-                        kind: match asset.mediaType() {
-                            PHAssetMediaType::Video => LibraryKind::Video {
-                                seconds: asset.duration().round() as u32,
-                            },
-                            _ if asset
-                                .mediaSubtypes()
-                                .contains(PHAssetMediaSubtype::PhotoLive) =>
-                            {
-                                LibraryKind::LivePhoto
-                            }
-                            _ => LibraryKind::Photo,
-                        },
-                        favorite: asset.isFavorite(),
-                        name: None,
-                    });
-                    assets.insert(id, Arc::new(Shared(asset)));
-                }
-            }
+            let found = self.watch.reading(which, || photos_in(which, None));
+            let photos = found.iter().flat_map(|f| listed(&f.1 .0));
+            let (mut items, assets) = described(photos);
             if let Some((number, _)) = found {
                 self.watch.read(number, |id| assets.contains_key(id));
             }
             // An album's own order is how someone arranged it.
-            if !matches!(which, CollectionId::Album(_)) {
+            if by_date(which) {
                 sort_by_date(&mut items, order);
             }
-            let mut s = self.state.lock().unwrap();
-            s.assets.swap(0, 1);
-            let old = std::mem::replace(&mut s.assets[0], assets);
-            drop(s);
-            // Letting go of a whole library takes a while, and the main thread uses that lock.
-            drop(old);
+            self.keep(assets);
             items
         })
     }

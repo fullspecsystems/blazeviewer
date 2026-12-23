@@ -34,6 +34,10 @@ struct Fake {
     connection: Mutex<Connection>,
     /// A photo that wasn't there when the library was opened.
     arrived: std::sync::atomic::AtomicBool,
+    /// How many photos it can tell at once. 0 = it has to read them all.
+    quick: std::sync::atomic::AtomicUsize,
+    /// The second and third photo have changed places.
+    swapped: std::sync::atomic::AtomicBool,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -91,6 +95,35 @@ impl PhotoProvider for Fake {
     }
 }
 
+impl Fake {
+    /// What's in an album, without waiting for anyone.
+    fn list(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+        let ids = match which {
+            CollectionId::All if self.arrived.load(Ordering::Relaxed) => "nabcdef",
+            CollectionId::All if self.swapped.load(Ordering::Relaxed) => "acbdef",
+            CollectionId::All if order == LibraryOrder::NewestFirst => "abcdef",
+            CollectionId::All => "fedcba",
+            c if *c == album("1") => "bd",
+            c if *c == album("3") => "fa",
+            _ => "",
+        };
+        let photo = |c: char| LibraryItem {
+            id: c.to_string().into(),
+            width: 4032,
+            height: 3024,
+            taken: (c == 'b').then_some(5),
+            kind: match c {
+                'b' => LibraryKind::LivePhoto,
+                'c' => LibraryKind::Video { seconds: 75 },
+                _ => LibraryKind::Photo,
+            },
+            favorite: c == 'b',
+            name: None,
+        };
+        ids.chars().map(photo).collect()
+    }
+}
+
 impl PhotoLibrary for Fake {
     fn date_text(&self, taken: i64) -> Option<String> {
         Some(format!("day {taken}"))
@@ -128,6 +161,20 @@ impl PhotoLibrary for Fake {
         }
     }
 
+    fn first_items(
+        &self,
+        which: &CollectionId,
+        order: LibraryOrder,
+        _: usize,
+    ) -> Option<Vec<LibraryItem>> {
+        let quick = self.quick.load(Ordering::Relaxed);
+        (quick > 0).then(|| {
+            let mut items = self.list(which, order);
+            items.truncate(quick);
+            items
+        })
+    }
+
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         self.asked.lock().unwrap().push((which.clone(), order));
         let mut shut = self.shut.lock().unwrap();
@@ -135,28 +182,7 @@ impl PhotoLibrary for Fake {
             shut = self.opened.wait(shut).unwrap();
         }
         drop(shut);
-        let ids = match which {
-            CollectionId::All if self.arrived.load(Ordering::Relaxed) => "nabcdef",
-            CollectionId::All if order == LibraryOrder::NewestFirst => "abcdef",
-            CollectionId::All => "fedcba",
-            c if *c == album("1") => "bd",
-            c if *c == album("3") => "fa",
-            _ => "",
-        };
-        let photo = |c: char| LibraryItem {
-            id: c.to_string().into(),
-            width: 4032,
-            height: 3024,
-            taken: (c == 'b').then_some(5),
-            kind: match c {
-                'b' => LibraryKind::LivePhoto,
-                'c' => LibraryKind::Video { seconds: 75 },
-                _ => LibraryKind::Photo,
-            },
-            favorite: c == 'b',
-            name: None,
-        };
-        ids.chars().map(photo).collect()
+        self.list(which, order)
     }
 }
 
@@ -168,7 +194,12 @@ struct Rig {
 
 /// A folder is on screen, and the library is being opened over it.
 fn opening() -> Rig {
+    opening_with(|_| {})
+}
+
+fn opening_with(set: impl FnOnce(&Fake)) -> Rig {
     let fake = Arc::new(Fake::default());
+    set(&fake);
     let mut core = test_core();
     core.source = five_photos();
     core.playlist = Playlist::new(5, 0).with_cursor(0);
@@ -191,7 +222,32 @@ fn opened() -> Rig {
     r
 }
 
+/// A library whose first `n` photos are up while the others are still being read.
+fn opening_quickly(n: usize) -> Rig {
+    let mut r = opening_with(|fake| {
+        fake.quick.store(n, Ordering::Relaxed);
+        fake.shut(CollectionId::All);
+    });
+    r.until(|r| r.at().0.is_some());
+    r.pass(50);
+    r
+}
+
 impl Rig {
+    fn lists_albums(&self) -> bool {
+        let rows = self.core.album_rows();
+        rows.iter().any(|row| row.title == "2025/26")
+    }
+
+    fn until(&mut self, done: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(self) {
+            self.pass(1);
+            assert!(Instant::now() < end, "it never came");
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
     /// Until nothing is being read any more, and the photo is up.
     fn settle(&mut self) {
         let end = Instant::now() + Duration::from_secs(10);
@@ -205,7 +261,7 @@ impl Rig {
 
     fn reading(&self) -> bool {
         let v = self.core.library_view.as_ref();
-        v.is_some_and(|v| v.loading.is_some())
+        v.is_some_and(|v| v.loading.is_some() || v.rest.is_some())
     }
 
     fn pass(&mut self, ms: u64) {
@@ -1016,6 +1072,146 @@ fn an_empty_library_has_nothing_to_do_with_the_folder_before_it() {
     r.core.toggle_recursive();
     let scans = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
     assert!(!r.core.effects.iter().any(scans));
+}
+
+/// Listing a large library takes half a second. Its first photo is up long before that, and nothing on
+/// screen changes when the others come.
+#[test]
+fn a_library_opens_with_its_first_photos_and_the_others_follow() {
+    let mut r = opening_quickly(3);
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("a".into())));
+    assert_eq!(r.core.source.len(), 3);
+    let rows = r.core.album_rows();
+    let titles: Vec<_> = rows.iter().map(|row| &*row.title).collect();
+    assert_eq!(
+        titles,
+        ["All Photos", "Favorites"],
+        "the others are still being read"
+    );
+    r.forward();
+    r.core.toggle_selected();
+    let (deck, slot) = (r.core.content_gen, r.core.ring.slot_for(1));
+    assert!(slot.is_some());
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+    assert_eq!((r.core.source.len(), r.core.playlist.len()), (6, 6));
+    assert_eq!(r.core.content_gen, deck, "it grew in place");
+    assert_eq!(r.core.ring.slot_for(1), slot);
+    assert!(r.core.is_selected(1));
+    assert!(r.lists_albums());
+    r.fake.lose("e");
+    r.pass(50);
+    let gone = &r.core.library_view.as_ref().unwrap().gone;
+    assert_eq!(gone.len(), 1, "the ones that followed are watched too");
+}
+
+/// A photo has come in between, so the others don't fit behind the first ones.
+#[test]
+fn first_photos_that_dont_match_any_more_leave_someone_where_they_are() {
+    let mut r = opening_quickly(3);
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+    r.fake.arrived.store(true, Ordering::Relaxed);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+    assert_eq!(r.core.source.len(), 7);
+    assert_eq!(r.core.displayed_item, Some(2));
+}
+
+/// Two in the middle have changed places. Their pictures are in memory under their old numbers.
+#[test]
+fn first_photos_in_another_order_start_over() {
+    let mut r = opening_quickly(4);
+    let deck = r.core.content_gen;
+    r.fake.swapped.store(true, Ordering::Relaxed);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_ne!(r.core.content_gen, deck);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+}
+
+#[test]
+fn a_refresh_never_makes_an_album_shorter_for_a_moment() {
+    let mut r = opened();
+    r.fake.quick.store(3, Ordering::Relaxed);
+    r.fake.shut(CollectionId::All);
+    r.core.dispatch_action(Action::Refresh);
+    for _ in 0..50 {
+        r.pass(10);
+        std::thread::sleep(Duration::from_millis(1));
+        assert_eq!(r.core.source.len(), 6);
+    }
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!((r.core.source.len(), r.fake.times_asked()), (6, 2));
+    // One that's still coming in needs no refreshing.
+    let mut r = opening_quickly(3);
+    r.core.dispatch_action(Action::Refresh);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!((r.core.source.len(), r.fake.times_asked()), (6, 1));
+}
+
+/// Coming back to a photo further down: the first ones are no use then.
+#[test]
+fn a_photo_further_down_is_waited_for() {
+    let mut r = opened();
+    for _ in 0..4 {
+        r.forward();
+    }
+    assert_eq!(r.at().1.as_deref(), Some("e"));
+    r.fake.quick.store(3, Ordering::Relaxed);
+    r.step(1);
+    assert_eq!(r.at(), (Some(album("1")), Some("b".into())));
+    r.fake.shut(CollectionId::All);
+    r.core.open_sibling_cmd(-1);
+    for _ in 0..50 {
+        r.pass(10);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(r.at().0, Some(album("1")), "not the wrong photo first");
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("e".into())));
+}
+
+/// Someone has a quick look at another album, or thinks better of it, while the rest is on its way.
+#[test]
+fn an_album_gets_its_rest_whatever_happens_in_between() {
+    // They never got to the other one.
+    let mut r = opening_quickly(3);
+    r.fake.shut(album("1"));
+    r.core.open_collection(album("1"));
+    r.pass(20);
+    r.core.open_collection(CollectionId::All);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(
+        (r.at().0, r.core.source.len()),
+        (Some(CollectionId::All), 6)
+    );
+    // They did. Its deck gets nothing from the first one.
+    let mut r = opening_quickly(3);
+    r.core.open_collection(album("1"));
+    r.until(|r| r.at().0 == Some(album("1")));
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!((r.at().0, r.core.source.len()), (Some(album("1")), 2));
+    assert!(r.lists_albums());
+    // Something else altogether.
+    let mut r = opening_quickly(3);
+    r.core
+        .rebuild_playlist(five_photos(), PathBuf::from("folder"), None, false, 0);
+    r.fake.open(&CollectionId::All);
+    for _ in 0..50 {
+        r.core.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(r.core.source.len(), 5);
 }
 
 /// Photos says what has left, and Blaze skips that by itself. What has come takes a Refresh.

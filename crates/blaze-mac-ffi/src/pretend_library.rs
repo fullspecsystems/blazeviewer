@@ -104,59 +104,13 @@ impl PhotoProvider for PretendLibrary {
     fn cancel(&self, _: u64) {}
 }
 
-impl PhotoLibrary for PretendLibrary {
-    fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
-        let own = |id| Collection {
-            id,
-            title: String::new(),
-            count: None,
-        };
-        let dir = match parent {
-            None => self.0.clone(),
-            Some(CollectionId::Albums) => self.0.clone(),
-            Some(CollectionId::Folder(dir)) => PathBuf::from(&**dir),
-            Some(CollectionId::MediaTypes) => {
-                let count = |kind| {
-                    let id = CollectionId::Media(kind);
-                    let count = self.items(&id, LibraryOrder::default()).len();
-                    Collection {
-                        count: Some(count),
-                        ..own(id)
-                    }
-                };
-                let mut kinds = [MediaKind::Videos, MediaKind::LivePhotos]
-                    .map(count)
-                    .to_vec();
-                kinds.retain(|c| c.count != Some(0));
-                return kinds;
-            }
-            Some(_) => return Vec::new(),
-        };
-        if parent.is_none() {
-            let albums = !inside(&dir, true).is_empty();
-            let mut top = vec![CollectionId::All, CollectionId::Favorites];
-            top.extend(albums.then_some(CollectionId::Albums));
-            top.push(CollectionId::MediaTypes);
-            return top.into_iter().map(own).collect();
-        }
-        let mut all = Vec::new();
-        all.extend(inside(&dir, true).into_iter().map(|dir| {
-            let id: Arc<str> = dir.to_string_lossy().into();
-            let folder = !inside(&dir, true).is_empty();
-            let title = dir.file_name().unwrap_or_default().to_string_lossy().into();
-            Collection {
-                count: (!folder).then(|| inside(&dir, false).len()),
-                id: match folder {
-                    true => CollectionId::Folder(id),
-                    false => CollectionId::Album(id),
-                },
-                title,
-            }
-        }));
-        all
-    }
+fn list_takes() -> Option<Duration> {
+    let ms = std::env::var("BLAZE_PRETEND_LIST_MS").ok()?;
+    Some(Duration::from_millis(ms.parse().ok()?))
+}
 
-    fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+impl PretendLibrary {
+    fn list(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         let mut files = match which {
             CollectionId::Album(dir) => inside(Path::new(&**dir), false),
             _ => inside(&self.0, false),
@@ -206,6 +160,77 @@ impl PhotoLibrary for PretendLibrary {
             blaze_source::library::sort_by_date(&mut items, order);
         }
         items
+    }
+}
+
+impl PhotoLibrary for PretendLibrary {
+    fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
+        let own = |id| Collection {
+            id,
+            title: String::new(),
+            count: None,
+        };
+        let dir = match parent {
+            None => self.0.clone(),
+            Some(CollectionId::Albums) => self.0.clone(),
+            Some(CollectionId::Folder(dir)) => PathBuf::from(&**dir),
+            Some(CollectionId::MediaTypes) => {
+                let count = |kind| {
+                    let id = CollectionId::Media(kind);
+                    let count = self.list(&id, LibraryOrder::default()).len();
+                    Collection {
+                        count: Some(count),
+                        ..own(id)
+                    }
+                };
+                let mut kinds = [MediaKind::Videos, MediaKind::LivePhotos]
+                    .map(count)
+                    .to_vec();
+                kinds.retain(|c| c.count != Some(0));
+                return kinds;
+            }
+            Some(_) => return Vec::new(),
+        };
+        if parent.is_none() {
+            let albums = !inside(&dir, true).is_empty();
+            let mut top = vec![CollectionId::All, CollectionId::Favorites];
+            top.extend(albums.then_some(CollectionId::Albums));
+            top.push(CollectionId::MediaTypes);
+            return top.into_iter().map(own).collect();
+        }
+        let mut all = Vec::new();
+        all.extend(inside(&dir, true).into_iter().map(|dir| {
+            let id: Arc<str> = dir.to_string_lossy().into();
+            let folder = !inside(&dir, true).is_empty();
+            let title = dir.file_name().unwrap_or_default().to_string_lossy().into();
+            Collection {
+                count: (!folder).then(|| inside(&dir, false).len()),
+                id: match folder {
+                    true => CollectionId::Folder(id),
+                    false => CollectionId::Album(id),
+                },
+                title,
+            }
+        }));
+        all
+    }
+
+    /// With `BLAZE_PRETEND_LIST_MS`, three photos come at once and the whole list only then.
+    fn first_items(
+        &self,
+        which: &CollectionId,
+        order: LibraryOrder,
+        _: usize,
+    ) -> Option<Vec<LibraryItem>> {
+        list_takes()?;
+        let mut items = self.list(which, order);
+        items.truncate(3);
+        Some(items)
+    }
+
+    fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+        std::thread::sleep(list_takes().unwrap_or_default());
+        self.list(which, order)
     }
 
     fn date_text(&self, taken: i64) -> Option<String> {

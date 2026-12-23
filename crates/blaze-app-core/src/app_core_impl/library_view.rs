@@ -10,7 +10,7 @@ use crate::background::OpKind;
 use crate::library_fetch::{Connection, DiskSpace, Downloads, Errand, LibraryFetch, PIE_FOR};
 use crate::library_tree::{LibraryRow, LibraryTree};
 use crate::library_view::{
-    LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS,
+    LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, Rest, FIRST, MAX_READERS,
 };
 use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder, LibrarySource};
 use std::collections::HashSet;
@@ -130,7 +130,8 @@ impl AppCore {
         let Some(mut view) = self.library_view.take() else {
             return false;
         };
-        let what = view.current.clone().filter(|_| view.loading.is_none());
+        let reading = view.loading.is_some() || view.rest.as_ref().is_some_and(|r| r.items_due);
+        let what = view.current.clone().filter(|_| !reading);
         let Some(what) = what else {
             // One is being read as it is.
             self.library_view = Some(view);
@@ -165,6 +166,8 @@ impl AppCore {
         let (tx, answer) = std::sync::mpsc::channel();
         let (library, order, wake) = (view.library.clone(), view.options.order, view.wake.clone());
         let (first, want_tree, asked) = (view.current.is_none(), view.tree_due, what.clone());
+        // The one on screen is only read again, and stays up until all of it is here.
+        let quickly = view.current.as_ref() != Some(&what);
         let reader = self.library_readers.clone();
         std::thread::spawn(move || {
             let _reader = reader;
@@ -172,10 +175,22 @@ impl AppCore {
                 // Before the reading, so that nothing can leave unnoticed in between.
                 library.watch(wake.clone());
             }
-            let items = library.items(&asked, order);
-            let tree = want_tree.then(|| LibraryTree::read(|p| library.collections(p)));
-            if tx.send(Loaded { tree, items }).is_ok() {
-                wake();
+            let tell = |loaded| {
+                if tx.send(loaded).is_ok() {
+                    wake();
+                }
+            };
+            let start = quickly.then(|| library.first_items(&asked, order, FIRST));
+            match start.flatten() {
+                Some(items) if !items.is_empty() => {
+                    tell(Loaded::First(items));
+                    // Also when that was all: a library only watches what it has listed in full.
+                    tell(Loaded::All(library.items(&asked, order)));
+                }
+                _ => tell(Loaded::All(library.items(&asked, order))),
+            }
+            if want_tree {
+                tell(Loaded::Tree(LibraryTree::read(|p| library.collections(p))));
             }
         });
         view.loading = Some(Loading {
@@ -212,6 +227,7 @@ impl AppCore {
                 self.show_toast(trouble.text());
             }
         }
+        self.poll_library_rest();
         self.poll_library_changes();
         let Some(loading) = self.library_view.as_mut().and_then(|v| v.loading.as_mut()) else {
             return;
@@ -222,8 +238,18 @@ impl AppCore {
             self.drop_library_load();
             return;
         }
-        let loaded = match loading.answer.try_recv() {
-            Ok(loaded) => loaded,
+        let (items, all) = match loading.answer.try_recv() {
+            Ok(Loaded::All(items)) => (items, true),
+            // Someone who comes back to a photo further down waits for that one.
+            Ok(Loaded::First(items))
+                if loading
+                    .at
+                    .as_ref()
+                    .is_none_or(|at| items.iter().any(|i| i.id == *at)) =>
+            {
+                (items, false)
+            }
+            Ok(_) => return self.poll_library_view(),
             Err(std::sync::mpsc::TryRecvError::Empty) => {
                 // It may still come, so nothing is given up. The keys work meanwhile.
                 let long = self.now.saturating_duration_since(loading.since) >= PIE_FOR;
@@ -247,29 +273,95 @@ impl AppCore {
             return;
         };
         let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
+        view.rest = Some(Rest {
+            answer: loading.answer,
+            items_due: !all,
+        });
         self.bg.finish(id);
         let first = view.current.is_none();
-        if let Some(mut tree) = loaded.tree {
-            tree.keep_open(&view.tree);
-            view.tree = tree;
-            view.tree_due = false;
-        }
         self.remember_place(&mut view);
         view.tree.reveal(&what);
         view.current = Some(what);
         view.read_as = read_as;
 
         let start = at
-            .and_then(|at| loaded.items.iter().position(|i| i.id == at))
+            .and_then(|at| items.iter().position(|i| i.id == at))
             .unwrap_or(0);
         let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
-        self.show_album(view, loaded.items, start, Vec::new());
+        self.show_album(view, items, start, Vec::new());
         self.give_up_errands(waiting);
         if first && self.windowed {
             // The way to everything else in the library, so it doesn't have to be looked for.
             self.panels.reveal();
             self.folder_tree_open = true;
             self.left_tab = crate::overlay::LeftTab::Folders;
+            self.emit_panels_changed();
+        }
+    }
+
+    /// What comes after the first photos: the others, behind them, and the tree.
+    fn poll_library_rest(&mut self) {
+        loop {
+            let Some(view) = &mut self.library_view else {
+                return;
+            };
+            let Some(rest) = &mut view.rest else {
+                return;
+            };
+            match rest.answer.try_recv() {
+                Ok(Loaded::Tree(mut tree)) => {
+                    tree.keep_open(&view.tree);
+                    view.tree = tree;
+                    view.tree_due = false;
+                    if let Some(current) = view.current.clone() {
+                        view.tree.reveal(&current);
+                    }
+                    self.emit_panels_changed();
+                }
+                Ok(Loaded::All(items)) if rest.items_due && self.source.remote() => {
+                    rest.items_due = false;
+                    self.grow_album(items);
+                }
+                Ok(_) => {}
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    let lost = rest.items_due;
+                    view.rest = None;
+                    if lost {
+                        self.show_toast("Couldn't list the whole album");
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The whole album, for a deck that has its first photos. Those keep their places, so nothing on
+    /// screen changes. When they don't, because something has changed in between, the deck starts
+    /// over at the photo on screen.
+    fn grow_album(&mut self, items: Vec<LibraryItem>) {
+        let len = self.source.len();
+        let same =
+            items.len() >= len && (0..len).all(|i| self.source.stable_id(i) == Some(&*items[i].id));
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        // Something may have left between the two readings.
+        view.changes_seen = None;
+        if !same {
+            let Some(mut view) = self.library_view.take() else {
+                return;
+            };
+            self.remember_place(&mut view);
+            let at = view.current.as_ref().and_then(|c| view.places.get(c));
+            let start = at.and_then(|at| items.iter().position(|i| i.id == *at));
+            let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
+            self.show_album(view, items, start.unwrap_or(0), Vec::new());
+            self.give_up_errands(waiting);
+            return;
+        }
+        if let Some(files) = self.library.as_ref().map(|l| l.files.clone()) {
+            self.extend_playlist(Arc::new(LibrarySource::new(items, files)));
             self.emit_panels_changed();
         }
     }
