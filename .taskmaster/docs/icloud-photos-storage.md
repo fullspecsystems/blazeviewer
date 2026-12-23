@@ -50,10 +50,11 @@ Sizes: macOS counts in GiB inside. 10 GiB = 10.7 GB. Blaze's settings are in GB.
   `/System/Library/CacheDelete/com.apple.photolibraryd.CacheDelete.plist` lists only `CACHE_DELETE_PURGE_NOTIFICATION`)
 - The mark is set as soon as a download finishes. **[System]** (`PLCloudPhotoLibraryManager`, the code that
   records a finished download, calls `markResourceAsPurgeable:withUrgency:`)
-- **Our measurements don't show that yet.** After 4 originals (35 MB), and after 27 requests (about 102 MB received),
-  the "important" number fell exactly as far as `f_bavail`: 34 and 135 MB. For purgeable files it should hardly have
-  moved. **[Ours]** Perhaps the mark or the count comes later, the number is a cached one, or Optimize Mac Storage
-  was off there (not checked). The amounts are close to that disk's normal drift. A run of some 50 GB is planned.
+- **Our short measurements can't tell.** After 4 originals (35 MB), and after 27 requests (about 102 MB received),
+  the "important" number fell exactly as far as `f_bavail`. That says nothing: the clearable part (important minus
+  free) stayed the same for 23 to 57 minutes at a time and then jumped, so in between the two always fall together.
+  One jump, of 1.09 GB, came after some 1.3 GB of browsing and slideshow, which fits the mark. Another, of 5 GB, came
+  without any such download. **[Ours]** Only a comparison over hours with tens of GB can settle it.
 
 **The levels**, read from the startup disk with the same requests macOS uses:
 
@@ -201,8 +202,9 @@ these from its servers) For the health of the SSD one author advises 10 percent.
 **A. Without changing anything but the downloads** (any test Mac with Optimize on; answers 5, and part of 2)
 
 1. Log `f_bavail` and the "important" and "opportunistic" numbers.
-2. Fetch 20 originals and 20 medium pictures through the prototype. Log again after 1 minute and 1 hour. If they
-   are purgeable, `f_bavail` drops by their size and "important" hardly moves.
+2. Fetch 20 originals and 20 medium pictures through the prototype. Log again after 1 and 3 hours: the
+   clearable part is only counted now and then. If they are purgeable, `f_bavail` drops by their size and
+   "important" hardly moves.
 3. With network access off, ask on days 1, 2, 4, 7 and 14 which are still there. With plenty of space, all should be.
 
 **B. Order and speed** (a virtual test Mac with a small disk and a test iCloud account, never someone's own Mac;
