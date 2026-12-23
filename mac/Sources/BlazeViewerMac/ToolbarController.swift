@@ -114,7 +114,11 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             case .reveal:
                 item.isEnabled = s.reveal_enabled
             case .delete:
-                item.isEnabled = s.file_actions_enabled
+                let library = model?.canChangeLibrary == true
+                item.isEnabled = s.file_actions_enabled || library
+                if let title = model?.deleteTitle, item.label != title {
+                    (item.label, item.toolTip) = (title, title)
+                }
             default:
                 break
             }

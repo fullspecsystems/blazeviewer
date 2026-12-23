@@ -1992,6 +1992,13 @@ impl AppCoreHandle {
         self.core.in_an_album_that_can_change()
     }
 
+    /// What a delete command does in this photo library (0 = Delete, 1 = Delete Immediately, 2 = Delete
+    /// Selected). Empty = leave it out. In a folder they're all empty.
+    fn library_delete_title(&self, which: usize) -> &'static str {
+        let titles = self.core.delete_titles().unwrap_or_default();
+        titles.get(which).copied().unwrap_or_default()
+    }
+
     /// The photo on screen is a favorite.
     fn is_favorite_here(&self) -> bool {
         let here = self.core.displayed_item;
@@ -6343,6 +6350,7 @@ mod ffi {
         fn dialog_lose_selection_answered(&mut self, quit: bool);
         fn library_can_change(&self) -> bool;
         fn can_remove_from_album(&self) -> bool;
+        fn library_delete_title(&self, which: usize) -> &'static str;
         fn is_favorite_here(&self) -> bool;
         fn album_slot_title(&self, slot: usize) -> String;
         fn library_changes_offered(&self) -> bool;

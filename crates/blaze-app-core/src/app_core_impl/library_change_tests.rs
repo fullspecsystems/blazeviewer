@@ -423,6 +423,11 @@ fn a_no_changes_nothing() {
 fn the_delete_key_only_takes_a_photo_out_of_an_album() {
     let mut r = rig();
     r.open(album("p"));
+    let titles = |r: &Rig| r.core.delete_titles().unwrap();
+    assert_eq!(
+        titles(&r)[..2],
+        ["Remove from Album", "Delete from Library…"]
+    );
     r.core.dispatch_action(Action::Delete);
     assert_eq!(
         r.said(),
@@ -446,6 +451,7 @@ fn the_delete_key_only_takes_a_photo_out_of_an_album() {
     assert_eq!(r.holds(CollectionId::All), "abcefgh");
     // All photos and favorites are the library itself.
     r.open(CollectionId::All);
+    assert_eq!(titles(&r)[..2], ["Delete from Library…", ""]);
     r.core.dispatch_action(Action::Delete);
     assert_eq!(r.said(), "Deleted. It's in Recently Deleted in Photos.");
     r.select("bc");

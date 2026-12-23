@@ -274,6 +274,22 @@ impl AppCore {
         }
     }
 
+    /// What the delete commands do in a photo library that can be changed, for the menus: Delete, Delete
+    /// Immediately and Delete Selected. Empty where one would only repeat the first. `None` = they're
+    /// about files.
+    pub fn delete_titles(&self) -> Option<[&'static str; 3]> {
+        const ALL: &str = "Delete from Library…";
+        const SELECTED: &str = "Delete Selected from Library…";
+        if !self.library_can_change() {
+            return None;
+        }
+        let here = self.library_view.as_ref().and_then(|v| v.current.as_ref());
+        Some(match here {
+            Some(CollectionId::Album(_)) => ["Remove from Album", ALL, SELECTED],
+            _ => [ALL, "", SELECTED],
+        })
+    }
+
     /// To Recently Deleted. The library asks first.
     pub fn delete_from_library(&mut self, selected: bool) {
         let (photos, plain) = self.library_photos(selected);

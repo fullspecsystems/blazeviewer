@@ -198,21 +198,63 @@ final class MenuBar: NSObject {
     private var canChangeAlbums = false
     private var fileMenu: NSMenu?
     private static let albumCommands = [
-        "toggle_favorite", "add_to_album", "remove_from_album",
+        "toggle_favorite", "add_to_album",
         "favorite_selected", "add_selected_to_album", "remove_selected_from_album",
     ]
 
     /// The commands that change a photo library. In a folder, and in a library that can't be changed,
     /// nothing of them shows.
-    func syncAlbums(change: Bool, remove: Bool, favorite: Bool, selected: Int) {
+    func syncAlbums(
+        change: Bool, remove: Bool, favorite: Bool, selected: Int, delete: [String]
+    ) {
         canChangeAlbums = change
+        (deleteInLibrary, selectedCount) = (delete, selected)
+        syncDelete()
         for id in Self.albumCommands { items[id]?.isHidden = !change }
         guard change else { return }
         items["toggle_favorite"]?.title = favorite ? "Remove from Favorites" : "Favorite"
-        items["remove_from_album"]?.isEnabled = remove
         items["favorite_selected"]?.isEnabled = selected > 0
         items["add_selected_to_album"]?.isEnabled = selected > 0
         items["remove_selected_from_album"]?.isEnabled = selected > 0 && remove
+    }
+
+    private var deleteInLibrary: [String] = []
+    private var selectedCount = 0
+
+    struct DeleteCommand: Equatable {
+        let id: String
+        /// Empty = hidden.
+        let title: String
+        let enabled: Bool
+    }
+
+    /// The delete commands: about files, or with the core's own titles (`library`) about the photo
+    /// library that's open. There they have to be enabled, because a disabled menu item swallows its
+    /// key, and ⌘⌫ would do nothing without a word.
+    nonisolated static func deleteCommands(
+        library: [String], file: Bool, selectedFiles: Bool, selected: Int
+    ) -> [DeleteCommand] {
+        let ids = ["delete", "delete_permanent", "delete_selected"]
+        let titles = ["Move to Trash", "Delete Immediately…", "Move Selected to Trash"]
+        let inLibrary = library.count == ids.count
+        let enabled =
+            inLibrary ? [true, true, selected > 0] : [file, file, selectedFiles]
+        return ids.indices.map {
+            DeleteCommand(
+                id: ids[$0], title: inLibrary ? library[$0] : titles[$0], enabled: enabled[$0])
+        }
+    }
+
+    private func syncDelete() {
+        let commands = Self.deleteCommands(
+            library: deleteInLibrary, file: canQuickSort, selectedFiles: canSortSelected,
+            selected: selectedCount)
+        for command in commands {
+            guard let item = items[command.id] else { continue }
+            item.isHidden = command.title.isEmpty
+            if !command.title.isEmpty { item.title = command.title }
+            item.isEnabled = command.enabled
+        }
     }
 
     /// Apply a fresh `SetMenuState`: check marks, enabled flags, the Undo label.
@@ -258,8 +300,6 @@ final class MenuBar: NSObject {
         items["reveal"]?.isEnabled = s.reveal_enabled
         items["go_to_page"]?.isEnabled = s.go_to_page_enabled
         canQuickSort = s.file_actions_enabled
-        items["delete"]?.isEnabled = s.file_actions_enabled
-        items["delete_permanent"]?.isEnabled = s.file_actions_enabled
         items["cancel_scan"]?.isEnabled = s.cancel_scan_enabled
         // Selecting (task #259).
         items["toggle_selected"]?.title = s.selected_here ? "Deselect" : "Select"
@@ -267,7 +307,7 @@ final class MenuBar: NSObject {
         check("show_selected", s.selected_only)
         items["deselect_all"]?.isEnabled = s.selected_count > 0
         canSortSelected = s.selected_files
-        items["delete_selected"]?.isEnabled = s.selected_files
+        syncDelete()
         fileUndo = (s.undo_enabled, s.undo_label.toString())
         refreshUndo()
         // Contextual: only offered while a video is in playback (task #94).
@@ -523,7 +563,6 @@ final class MenuBar: NSObject {
             // Only in a photo library that can be changed (task #258).
             item("toggle_favorite", "Favorite"),
             item("add_to_album", "Add to Album…"),
-            item("remove_from_album", "Remove from Album"),
             item("favorite_selected", "Favorite Selected"),
             item("add_selected_to_album", "Add Selected to Album…"),
             item("remove_selected_from_album", "Remove Selected from Album"),
@@ -537,7 +576,7 @@ final class MenuBar: NSObject {
 
         fileMenu = main.items.last?.submenu
         fileMenu?.delegate = self
-        syncAlbums(change: false, remove: false, favorite: false, selected: 0)
+        syncAlbums(change: false, remove: false, favorite: false, selected: 0, delete: [])
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
             textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),

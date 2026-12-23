@@ -50,7 +50,14 @@ final class CoreModel {
     func syncAlbumCommands() {
         menuBar?.syncAlbums(
             change: canChangeLibrary, remove: canRemoveFromAlbum,
-            favorite: canChangeLibrary && core.is_favorite_here(), selected: selectedCount)
+            favorite: canChangeLibrary && core.is_favorite_here(), selected: selectedCount,
+            delete: canChangeLibrary
+                ? (0..<3).map { core.library_delete_title(UInt($0)).toString() } : [])
+    }
+
+    /// What the toolbar's Delete button does here.
+    var deleteTitle: String {
+        canChangeLibrary ? core.library_delete_title(0).toString() : "Delete"
     }
 
     // MARK: The list of albums (task #258)

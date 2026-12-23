@@ -263,6 +263,10 @@ struct SelectionFoot: View {
                 FootLabel(title: "Favorite", icon: "heart", style: style)
             }
             .help(model.withShortcut("Favorite Selected", "favorite_selected"))
+            Button { model.menuAction("delete_selected") } label: {
+                FootLabel(title: "Delete", icon: "trash", style: style, tint: .red)
+            }
+            .help(model.withShortcut("Delete Selected from Library", "delete_selected"))
         }
         .buttonStyle(.plain)
     }

@@ -144,6 +144,7 @@ impl AppCore {
         let trash = "Move to Trash";
         #[cfg(not(target_os = "macos"))]
         let trash = "Delete to Recycle Bin";
+        let trash = self.delete_titles().map_or(trash, |titles| titles[0]);
 
         let section = |title: &str, rows: Vec<(String, String)>| HelpSection {
             title: title.to_string(),
