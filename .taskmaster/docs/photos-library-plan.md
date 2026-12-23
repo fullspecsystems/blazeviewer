@@ -344,13 +344,14 @@ from these tests, not from the code.
     the recheck.
   - `app_core_impl/library_file.rs`: Copy and Copy Text fetch the original and finish for their own
     photo. Text, Describe and Export say what they can't do yet.
-  - Three Codex reviews of the code. About 60 deliberate faults were each caught by a test, some
-    only after a new test.
+  - Five Codex reviews of the code, 33 findings, all answered but one (a copy command that finds
+    nothing to copy calls off a description's pending copy). About 60 deliberate faults were each
+    caught by a test, some only after a new test.
   - Found on the way and fixed, in every deck: photos were decoded twice when a plan was made between
     a decode finishing and its result being received (#257), the strip stopped after 24 tiles until
     someone scrolled, a screenful of broken photos kept the other tiles away, and a slow copy could
     replace a newer one.
-  - **Speed in ordinary folders is the same**, on the Mac (3 runs each, with the change to the pool) and on
+  - **Speed in ordinary folders is the same**, on the Mac (3 runs each, the last code of the night) and on
     Windows x64 (Ember, 5 runs each, 89e75271 against 575262ab, before the change to the pool).
   - Items have a kind (photo, Live Photo, video). A video shows its still, only from what's on the
     Mac, and never has its file fetched. Details shows kind, date, length and favorite without the
