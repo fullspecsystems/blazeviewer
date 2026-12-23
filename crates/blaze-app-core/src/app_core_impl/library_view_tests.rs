@@ -436,3 +436,24 @@ fn a_photo_just_deleted_doesnt_call_off_opening_the_library() {
     r.settle();
     assert_eq!(r.at(), (Some(CollectionId::All), Some("a".into())));
 }
+
+/// The order was changed on the way to an album that never came. The deck to go back to is still in
+/// the old one.
+#[test]
+fn turning_the_library_around_counts_when_going_back_to_it() {
+    let mut r = opened();
+    r.forward();
+    r.core.set_library_order(LibraryOrder::OldestFirst);
+    r.settle();
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+    r.fake.shut(album("1"));
+    r.core.open_sibling_cmd(1);
+    r.core.set_library_order(LibraryOrder::NewestFirst);
+    r.core.open_sibling_cmd(-1);
+    r.settle();
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("c".into())));
+    assert_eq!(r.core.source.stable_id(0), Some("a"), "newest first");
+    r.fake.open(&album("1"));
+}

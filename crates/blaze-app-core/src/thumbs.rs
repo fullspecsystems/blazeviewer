@@ -102,8 +102,8 @@ pub struct Thumbs {
     /// Offers sent minus results received — keeps the host pump polling while a
     /// derive is in flight.
     in_flight: usize,
-    /// Pictures for tiles that the derive queue had no room for, with their deck generation.
-    waiting: VecDeque<(u64, usize, DecodedImage)>,
+    /// Pictures for tiles that the derive queue had no room for.
+    waiting: VecDeque<(usize, DecodedImage)>,
     /// Items with an accepted offer whose derived tile has not yet landed in
     /// the cache (task #114, review f8): without this, a `Chosen` selection
     /// whose tile is still in the derive queue reads as EVICTED to the fill
@@ -204,7 +204,8 @@ impl Thumbs {
 
     /// Whether a derive is in flight (keeps the host pump polling).
     pub fn working(&self) -> bool {
-        self.in_flight > 0 || !self.waiting.is_empty()
+        // Something only waits while the queue is full, so this covers it.
+        self.in_flight > 0
     }
 
     /// The current demand window: the shell-reported viewport when it has
@@ -232,18 +233,14 @@ impl Thumbs {
     /// Offer a picture that was decoded or fetched only to become a tile. When the queue is full it
     /// waits its turn, because dropping it would mean doing that work again.
     pub fn offer_tile(&mut self, item: usize, img: DecodedImage) {
-        let gen = self.cache.deck_gen();
-        self.waiting.push_back((gen, item, img));
+        self.waiting.push_back((item, img));
         self.offer_waiting();
     }
 
     fn offer_waiting(&mut self) {
-        while let Some((gen, item, img)) = self.waiting.pop_front() {
-            if gen != self.cache.deck_gen() {
-                continue;
-            }
+        while let Some((item, img)) = self.waiting.pop_front() {
             if let Some(img) = self.try_offer(item, img) {
-                self.waiting.push_front((gen, item, img));
+                self.waiting.push_front((item, img));
                 return;
             }
         }
@@ -302,9 +299,8 @@ impl Thumbs {
     /// generation** — the fill planner's "already on its way" check. A stale
     /// generation's marker never counts (its result will be rejected on landing).
     pub fn pending_now(&self, item: usize) -> bool {
-        let gen = self.cache.deck_gen();
-        self.pending.contains(&(gen, item))
-            || self.waiting.iter().any(|w| (w.0, w.1) == (gen, item))
+        self.pending.contains(&(self.cache.deck_gen(), item))
+            || self.waiting.iter().any(|w| w.0 == item)
     }
 
     /// Drain finished derives into the cache. Returns true when anything landed
@@ -413,7 +409,7 @@ impl Thumbs {
             self.fence.insert(item, self.next_seq);
         }
         self.pending.retain(|&(_, item)| !pred(item));
-        self.waiting.retain(|w| !pred(w.1));
+        self.waiting.retain(|w| !pred(w.0));
     }
 }
 
