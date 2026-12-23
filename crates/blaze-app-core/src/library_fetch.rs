@@ -22,7 +22,7 @@ use blaze_render::ScaleMode;
 use blaze_source::library::{HeldFile, HeldFiles};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long someone rests on a photo before the internet is used for it.
@@ -117,11 +117,28 @@ pub enum Event {
 pub struct Sink {
     tx: Sender<(u64, Event)>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    /// The requests someone still waits for, and whether each has a stopgap on its way already.
+    open: Arc<Mutex<HashMap<u64, bool>>>,
 }
 
 impl Sink {
     /// Never waits. Wakes the window: it may be asleep, with nothing else to wake it.
+    ///
+    /// What nobody waits for any more is dropped here, and so is a second stopgap for one request.
+    /// Pictures are large, and the window may not be looking: at most two wait for each request.
     pub fn send(&self, token: u64, event: Event) {
+        {
+            let mut open = self.open.lock().unwrap();
+            match (&event, open.get_mut(&token)) {
+                (_, None) => return,
+                (Event::Progress, _) => {}
+                (Event::Rough(_), Some(sent)) if *sent => return,
+                (Event::Rough(_), Some(sent)) => *sent = true,
+                _ => {
+                    open.remove(&token);
+                }
+            }
+        }
         if self.tx.send((token, event)).is_ok() {
             (self.wake)();
         }
@@ -192,7 +209,11 @@ impl LibraryFetch {
         let (tx, answers) = channel();
         Self {
             provider,
-            sink: Sink { tx, wake },
+            sink: Sink {
+                tx,
+                wake,
+                open: Arc::default(),
+            },
             answers,
             files,
             next_token: 1,
@@ -229,15 +250,22 @@ impl LibraryFetch {
                 heard: now,
             },
         );
+        self.sink.open.lock().unwrap().insert(token, false);
         let network = want == Want::Full || (want == Want::Middle && self.downloads);
         self.provider.start(token, id, want, network, &self.sink);
     }
 
     /// The request an answer belongs to. `None` for one that's late, double, or cancelled.
-    pub(crate) fn heard(&mut self, token: u64, now: Instant) -> Option<(usize, Want)> {
-        let r = self.running.get_mut(&token)?;
-        r.heard = now;
-        Some((r.item, r.want))
+    pub(crate) fn asked(&self, token: u64) -> Option<(usize, Want)> {
+        self.running.get(&token).map(|r| (r.item, r.want))
+    }
+
+    /// A sign of life: the clock for giving up starts over. Only for what really gets a photo
+    /// further. The same stopgap once more doesn't.
+    pub(crate) fn alive(&mut self, token: u64, now: Instant) {
+        if let Some(r) = self.running.get_mut(&token) {
+            r.heard = now;
+        }
     }
 
     pub(crate) fn finish(&mut self, token: u64) {
@@ -247,10 +275,11 @@ impl LibraryFetch {
     /// Stop every request `keep` doesn't want. Its place is free at once, whatever the library
     /// does with the news.
     pub(crate) fn cancel_unless(&mut self, keep: impl Fn(&Request) -> bool) {
-        let provider = &self.provider;
+        let (provider, open) = (&self.provider, &self.sink.open);
         self.running.retain(|&token, r| {
             let stays = keep(r);
             if !stays {
+                open.lock().unwrap().remove(&token);
                 provider.cancel(token);
             }
             stays

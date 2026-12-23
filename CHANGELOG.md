@@ -19,6 +19,7 @@ with any pre-release suffix carried only by the tag.
   gets a card saying it isn't supported yet, and nothing in Blaze can move, change or delete a
   file inside one.
 - The Text tab no longer says "Reading text…" forever for a file that can't be shown.
+- A screenful of photos that can't be read no longer keeps the other thumbnails from showing.
 
 ## [0.9.1] - 2026-12-22
 

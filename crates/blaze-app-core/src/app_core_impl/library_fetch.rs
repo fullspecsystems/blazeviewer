@@ -28,6 +28,12 @@ impl AppCore {
             lib.arrive(self.target_item, self.view.mode, self.now, |i| {
                 targets.contains(&i)
             });
+            // Someone may come back to a photo that's as sharp as it gets.
+            let here = self.target_item.is_some_and(|i| {
+                self.ring.slot_for_rep(i, RepKind::Fit).is_some()
+                    && (lib.fit(i) >= Some(Size::Middle) || !self.preview_resident.contains(&i))
+            });
+            lib.visit.sharp_at = lib.visit.since.filter(|_| here);
             // A full picture still being decoded was for the photo before.
             let now_on = self.target_item;
             lib.staged
@@ -67,11 +73,14 @@ impl AppCore {
             return;
         };
         while let Ok((token, event)) = lib.answers.try_recv() {
-            let Some((item, want)) = lib.heard(token, now) else {
+            let Some((item, want)) = lib.asked(token) else {
                 continue;
             };
             let (img, size) = match event {
-                Event::Progress => continue,
+                Event::Progress => {
+                    lib.alive(token, now);
+                    continue;
+                }
                 Event::Rough(img) => (img, Size::Rough),
                 Event::Picture(img) => {
                     lib.finish(token);
@@ -124,6 +133,7 @@ impl AppCore {
                 self.pending_uploads
                     .retain(|o| o.key.item != item || o.key.rep_kind != RepKind::Fit);
             }
+            lib.alive(token, now);
             lib.staged.insert((item, kind), size);
             self.stage_library_picture(item, kind, size, *img);
         }
@@ -169,11 +179,12 @@ impl AppCore {
         match (kind, size) {
             (RepKind::Original, _) => lib.worked(item, Want::Full),
             (RepKind::Fit, Some(size)) => {
-                let want = match size {
-                    Size::Rough | Size::Quick => Want::Quick,
-                    Size::Middle | Size::Full => Want::Middle,
-                };
-                lib.worked(item, want);
+                match size {
+                    // A stopgap says nothing about the real one, which may have failed since.
+                    Size::Rough => {}
+                    Size::Quick => lib.worked(item, Want::Quick),
+                    Size::Middle | Size::Full => lib.worked(item, Want::Middle),
+                }
                 lib.best.insert(item, size);
                 if size >= Size::Middle && lib.visit.item == Some(item) {
                     lib.visit.sharp_at.get_or_insert(now);
@@ -218,9 +229,9 @@ impl AppCore {
     /// wait. `None` = not yet, or not a library.
     pub(super) fn library_slide_ready(&self, now: Instant) -> Option<Instant> {
         let v = &self.library.as_ref()?.visit;
-        v.sharp_at
-            .or_else(|| v.since.map(|t| t + SLIDE_WAITS))
-            .filter(|&t| t <= now)
+        let long_enough = v.since? + SLIDE_WAITS;
+        let ready = v.sharp_at.map_or(long_enough, |t| t.min(long_enough));
+        (ready <= now).then_some(ready)
     }
 
     /// What the slide on screen's time counts from. `None` = it hasn't started.
@@ -321,11 +332,13 @@ impl AppCore {
                             &demand,
                             self.playlist.len(),
                             crate::thumbs::THUMB_MAX_FILL_JOBS,
+                            // A picture on its way brings its own tile.
+                            |t| {
+                                self.thumbs.failed.contains(&t)
+                                    || (self.targets.contains(&t) && !fit(self, t))
+                            },
                         )
                         .into_iter()
-                        // A picture on its way brings its own tile.
-                        .filter(|t| !self.targets.contains(t) || fit(self, *t))
-                        .filter(|t| !self.thumbs.failed.contains(t))
                         .map(|t| (t, Want::Tile)),
                 );
             }
@@ -369,11 +382,12 @@ impl AppCore {
             .set_targets(self.epoch, self.content_gen, &self.source, job.as_slice());
     }
 
-    /// Don't fetch a full picture the ring couldn't keep.
+    /// Don't fetch a full picture the ring couldn't keep. Counted as if it were HDR, at twice the
+    /// memory: nothing says so before the file is here.
     fn library_has_room(&self, item: usize) -> bool {
         !self.ring.denied(item, RepKind::Original)
             && self.source.logical_size(item).is_none_or(|(w, h)| {
-                let bytes = crate::engine::mip_chain_bytes(w, h, 4);
+                let bytes = crate::engine::mip_chain_bytes(w, h, 8);
                 self.ring
                     .admittable(item, RepKind::Original, bytes, &self.targets)
             })

@@ -790,4 +790,30 @@ mod tests {
         assert!(core.thumbs_visible());
         assert!(!core.tree_panel_visible());
     }
+
+    /// A screenful of broken photos kept every other cell in view empty: they filled the plan, and
+    /// were only then left out.
+    #[test]
+    fn broken_photos_dont_keep_the_other_cells_empty() {
+        let mut core = crate::app_core_impl::test_support::test_core();
+        let names: Vec<String> = (0..500).map(|i| format!("p/{i}.jpg")).collect();
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(
+            names.iter().map(std::path::PathBuf::from).collect(),
+        ));
+        core.playlist = blaze_core::Playlist::new(500, 0).with_cursor(0);
+        core.thumbs.enable();
+        core.folder_tree_open = true;
+        core.left_tab = crate::overlay::LeftTab::Thumbnails;
+        core.thumbs.viewport = Some(((300, 340), (300, 340)));
+        core.thumbs.failed.extend(305..336);
+        core.request_prefetch();
+        let asked = core.pool.enqueued();
+        let tile = |i| {
+            asked
+                .iter()
+                .any(|k| k.0 == i && k.1 == crate::decode_pool::Purpose::Thumb)
+        };
+        assert!(tile(300) && tile(340), "{asked:?}");
+        assert!(!tile(320));
+    }
 }

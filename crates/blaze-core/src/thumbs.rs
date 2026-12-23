@@ -304,15 +304,24 @@ impl<T> ThumbCache<T> {
     /// The cold cells to fill next (plan: visible → overscan → warm, near-to-far
     /// within each class), capped at `max_jobs`. Only items with **no** current entry
     /// (none, or a [stale](Self::mark_stale) one) — tier refinement is T2's job, not the
-    /// fill plan's. `len` clamps to the deck.
-    pub fn fill_plan(&self, demand: &ThumbDemand, len: usize, max_jobs: usize) -> Vec<usize> {
+    /// fill plan's. `len` clamps to the deck. The cells `skip` names can't be filled now: they
+    /// don't count toward the cap, or a screenful of broken photos would keep every other cell
+    /// in view empty.
+    pub fn fill_plan(
+        &self,
+        demand: &ThumbDemand,
+        len: usize,
+        max_jobs: usize,
+        skip: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
         if len == 0 || max_jobs == 0 {
             return Vec::new();
         }
         let clamp = |i: usize| i.min(len - 1);
         let mut plan: Vec<usize> = Vec::new();
         let push = |it: usize, plan: &mut Vec<usize>| {
-            if !self.entries.get(&it).is_some_and(|e| !e.stale) && !plan.contains(&it) {
+            let cold = !self.entries.get(&it).is_some_and(|e| !e.stale);
+            if cold && !plan.contains(&it) && !skip(it) {
                 plan.push(it);
             }
         };
@@ -452,7 +461,7 @@ mod tests {
         assert_eq!(c.dirty(), dirty, "the old pixels are still what's shown");
         assert_eq!(c.get(1).unwrap().payload, 7);
         assert!(c.is_stale(1) && !c.is_stale(2) && !c.is_stale(9));
-        let plan = c.fill_plan(&d, 3, 8);
+        let plan = c.fill_plan(&d, 3, 8, |_| false);
         assert!(plan.contains(&1) && !plan.contains(&2), "{plan:?}");
         // Even a lower tier replaces a stale tile, and the replacement is current.
         assert_eq!(
@@ -461,7 +470,7 @@ mod tests {
         );
         assert_eq!(c.get(1).unwrap().payload, 9);
         assert!(!c.is_stale(1));
-        assert!(!c.fill_plan(&d, 3, 8).contains(&1));
+        assert!(!c.fill_plan(&d, 3, 8, |_| false).contains(&1));
     }
 
     #[test]
@@ -528,7 +537,7 @@ mod tests {
             warm: 3,
         };
         let c: ThumbCache<()> = ThumbCache::new(1000);
-        let plan = c.fill_plan(&d, 100, 64);
+        let plan = c.fill_plan(&d, 100, 64, |_| false);
         // Visible first (11 is the midpoint), then overscan remainder, then warm.
         assert_eq!(&plan[..3], &[11, 10, 12], "visible near-to-far");
         assert!(
@@ -550,7 +559,7 @@ mod tests {
         let mut c: ThumbCache<()> = ThumbCache::new(10_000);
         put(&mut c, 2, 10, &d);
         put(&mut c, 3, 10, &d);
-        let plan = c.fill_plan(&d, 100, 3);
+        let plan = c.fill_plan(&d, 100, 3, |_| false);
         assert_eq!(plan.len(), 3);
         assert!(!plan.contains(&2) && !plan.contains(&3), "resident skipped");
     }
@@ -564,10 +573,10 @@ mod tests {
             warm: 5,
         };
         let c: ThumbCache<()> = ThumbCache::new(1000);
-        let plan = c.fill_plan(&d, 100, 64);
+        let plan = c.fill_plan(&d, 100, 64, |_| false);
         assert!(plan.iter().all(|&i| i < 100), "clamped: {plan:?}");
-        assert!(c.fill_plan(&d, 0, 64).is_empty());
-        assert!(c.fill_plan(&d, 100, 0).is_empty());
+        assert!(c.fill_plan(&d, 0, 64, |_| false).is_empty());
+        assert!(c.fill_plan(&d, 100, 0, |_| false).is_empty());
     }
 
     // Property: no interleaving of inserts/rebalances ever exceeds the budget,
@@ -605,5 +614,19 @@ mod tests {
             c.rebalance(&d);
             proptest::prop_assert!(c.used_bytes() <= c.budget());
         }
+    }
+
+    #[test]
+    fn cells_that_cant_be_filled_dont_use_up_the_plan() {
+        let c: ThumbCache<()> = ThumbCache::new(1 << 20);
+        let d = ThumbDemand {
+            visible: (0, 40),
+            overscan: (0, 40),
+            current: 0,
+            warm: 0,
+        };
+        // The ones in the middle come first, and they're all broken.
+        let plan = c.fill_plan(&d, 100, 4, |i| (5..36).contains(&i));
+        assert_eq!(plan, vec![4, 36, 3, 37]);
     }
 }

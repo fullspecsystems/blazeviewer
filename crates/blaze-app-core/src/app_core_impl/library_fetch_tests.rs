@@ -813,6 +813,8 @@ fn the_compare_pin_isnt_the_next_photo() {
     let mut r = rig(50, Does::Answers, Does::Answers, Does::Never, LAPTOP);
     r.fetch().look_ahead = true;
     r.core.compare_pin = Some(9);
+    r.core.request_prefetch();
+    assert_eq!(r.core.targets[1], 9, "it sits second in the list");
     r.pass(400);
     assert_eq!(r.started(Want::Middle), vec![0, 1]);
 }
@@ -851,6 +853,106 @@ fn thumbnails_get_their_tiles_and_never_an_original() {
     r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
     r.pass(3000);
     assert!(r.started(Want::Tile).contains(&0));
+}
+
+/// A library may send stopgaps as fast as it likes, and answers nobody waits for any more.
+#[test]
+fn answers_cant_pile_up_in_memory() {
+    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    r.pass(400);
+    let t = r.tokens(Want::Middle)[0];
+    for _ in 0..1000 {
+        r.send(t, Event::Rough(tiny()));
+    }
+    assert!(
+        r.fetch().answers.try_iter().count() <= 1,
+        "one stopgap waits, not all"
+    );
+    r.core.advance(Nav::Forward);
+    r.pass(16);
+    for _ in 0..1000 {
+        r.send(t, answer(Want::Middle));
+    }
+    assert_eq!(
+        r.fetch().answers.try_iter().count(),
+        0,
+        "nobody waits for it"
+    );
+}
+
+#[test]
+fn the_same_stopgap_again_isnt_a_sign_of_life() {
+    let mut r = rig(3, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    r.pass(400);
+    for _ in 0..30 {
+        let t = *r.tokens(Want::Middle).last().unwrap();
+        r.send(t, Event::Rough(tiny()));
+        r.pass(4000);
+    }
+    assert_eq!(r.started(Want::Middle).len(), 3, "given up and asked again");
+}
+
+#[test]
+fn a_stopgap_doesnt_hide_a_failure() {
+    let mut r = rig(1, Does::Never, Does::Never, Does::Never, LAPTOP);
+    let t = r.tokens(Want::Quick)[0];
+    r.send(t, Event::Rough(tiny()));
+    r.send(t, Event::Failed);
+    r.pass(500);
+    assert_eq!(r.on_screen(), Some((0, 64)));
+    assert_eq!(r.started(Want::Quick).len(), 1, "the next try has its wait");
+}
+
+#[test]
+fn a_slides_time_starts_when_its_as_sharp_as_it_gets_or_after_three_seconds() {
+    // Late: three seconds of waiting, however much later the sharp one comes.
+    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    r.core.slideshow.on = true;
+    r.core.slideshow.interval = Duration::from_secs(2);
+    r.pass(4800);
+    let t = r.tokens(Want::Middle)[0];
+    r.send(t, answer(Want::Middle));
+    r.pass(400);
+    assert_eq!(r.core.displayed_item, Some(1), "it was due at five seconds");
+
+    // Already sharp: no waiting at all.
+    let mut r = rig(3, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    for _ in 0..3 {
+        r.pass(400);
+        r.core.advance(Nav::Forward);
+    }
+    r.core.slideshow.on = true;
+    r.core.slideshow.interval = Duration::from_secs(2);
+    r.core.advance(Nav::Forward);
+    let first = r.core.target_item;
+    r.pass(2200);
+    assert_ne!(r.core.displayed_item, first);
+}
+
+#[test]
+fn broken_thumbnails_dont_keep_the_others_waiting() {
+    let mut r = rig(500, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    r.core.thumbs.viewport = Some(((300, 340), (300, 340)));
+    // More broken ones than are asked for at a time.
+    r.core.thumbs.failed.extend(305..335);
+    r.pass(3000);
+    let tiles = r.started(Want::Tile);
+    assert!(tiles.contains(&300) && tiles.contains(&339), "{tiles:?}");
+    assert!(!tiles.contains(&320));
+}
+
+/// An HDR photo takes twice the memory, and nothing says it's one until it's here.
+#[test]
+fn an_original_that_might_not_fit_isnt_fetched() {
+    let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
+    r.core.ring = ResidentRing::new_with_budget(24, 100 << 20);
+    r.pass(400);
+    r.core.view.zoom = 2.0;
+    r.pass(1000);
+    assert!(r.started(Want::Full).is_empty());
 }
 
 #[test]

@@ -3320,6 +3320,7 @@ impl AppCore {
                     &demand,
                     self.playlist.len(),
                     crate::thumbs::THUMB_MAX_FILL_JOBS,
+                    |it| self.failed.contains(&it) || self.thumbs.failed.contains(&it),
                 ) {
                     if self.failed.contains(&it)
                         || self.thumbs.failed.contains(&it)
