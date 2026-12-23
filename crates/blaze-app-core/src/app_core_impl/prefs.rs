@@ -15,7 +15,9 @@ impl AppCore {
     /// from the live keymap — reflect the new bindings.
     pub fn apply_keymap(&mut self, keymap: Keymap) {
         self.keymap = keymap;
-        self.keymap.save();
+        if self.persist_prefs {
+            self.keymap.save();
+        }
         if self.overlay_shown && self.slot_content() == Some(SlotContent::Help) {
             self.show_overlay();
         }
@@ -116,8 +118,11 @@ impl AppCore {
         // immediately (`tick_subtitles`'s single clearing exit) rather than at next launch.
         self.subtitles.selection.always_forced = self.settings.forced_subtitles;
 
-        // Persist the whole model (atomic write; best-effort).
-        self.settings.save();
+        // Persist the whole model (atomic write; best-effort). Not from a test: one of those once left
+        // its own album in the settings of whoever ran it.
+        if self.persist_prefs {
+            self.settings.save();
+        }
 
         // A new info-line alignment (or opacity/theme) re-places the line at once, which
         // re-lifts/re-caps its colliders (panel + tree) for the new span.

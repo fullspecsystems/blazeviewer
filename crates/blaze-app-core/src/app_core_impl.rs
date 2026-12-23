@@ -2070,7 +2070,9 @@ impl AppCore {
         if let Some(at) = self.geometry_save_at {
             if now >= at {
                 self.geometry_save_at = None;
-                self.settings.save();
+                if self.persist_prefs {
+                    self.settings.save();
+                }
             }
         }
 

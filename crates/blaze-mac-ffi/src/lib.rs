@@ -4189,10 +4189,7 @@ fn fire_art_rgba() -> Vec<u8> {
 
 // ---- The Video tab's subtitle form conversions (task #90.4) -------------------------
 //
-// Pure and total in both directions, so they are unit-testable without touching the
-// user's real settings.toml — which matters here more than usual, because
-// `apply_settings` does NOT check `persist_prefs` and a test that drove the FFI end to
-// end WOULD overwrite the owner's config.
+// Pure and total in both directions, so they are unit-testable on their own.
 
 /// The curated font list's length — see [`blaze_app_core::subtitle::FONT_CHOICES`].
 ///
@@ -6700,6 +6697,8 @@ mod tests {
     fn test_handle(width: u32, height: u32, scale: f32) -> AppCoreHandle {
         let mut h = AppCoreHandle::new(width, height, scale);
         h.core.persist_prefs = false;
+        // Whoever runs this has settings of their own, and these tests aren't about those.
+        h.core.settings = blaze_app_core::settings::Settings::default();
         h
     }
 
@@ -7968,6 +7967,22 @@ mod tests {
             h.core.settings = folded;
             assert_eq!(h.settings_form().library_downloads, n);
         }
+    }
+
+    /// It happened: a test of the settings left an album in the settings of whoever ran it.
+    #[test]
+    fn a_test_never_writes_the_real_settings() {
+        let read = |name: &str| {
+            let dir = blaze_app_core::config_dir()?;
+            std::fs::read(dir.join(name)).ok()
+        };
+        let before = (read("settings.toml"), read("keymap.toml"));
+        let mut h = test_handle(800, 600, 1.0);
+        h.set_album_slot(1, "a test wrote this".into());
+        h.core.apply_keymap(h.core.keymap.clone());
+        h.core.geometry_save_at = Some(h.core.now);
+        h.core.tick();
+        assert!(before == (read("settings.toml"), read("keymap.toml")));
     }
 
     /// Settings > Quick Sort > Photos Library.
