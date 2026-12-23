@@ -1,0 +1,328 @@
+# Apple Photos library: plan (task #88)
+
+> Status: **draft 3, 2026-12-22**, after four Codex reviews and a prototype. Not approved for
+> building: the owner sees it first. Until stage 2 ships, a photo library stays a closed item (#256).
+
+## What the owner asked for
+
+- Open the Photos library and move through it the way Blaze moves through folders, with albums as
+  the folders.
+- See the metadata. Later, search it (#205).
+- While moving, whatever is on the Mac. **On stopping, iCloud's middle-sized picture. The full
+  picture only when the photo is used**: zooming, playing a Live Photo, changing how it fits.
+- A stuck iCloud download must never hold Blaze up. Better than Apple's own apps, if we can.
+- Don't fill the disk.
+- Windows and Linux too, as far as that's possible.
+
+## The short version
+
+1. **PhotoKit first, on the Mac.** It's documented, handles iCloud, follows format changes by itself
+   and is the same on iPad and iPhone. Since macOS 27 it also gives captions, keywords, original
+   file names and ratings.
+2. **Our own reader second**, behind the same albums and screens: read-only, for libraries on other
+   drives, old or second libraries, and Windows and Linux. It can't download from iCloud, and its
+   database knowledge needs upkeep (26.1, 27.0 and 27.3 each renumbered a table).
+3. **Nothing in Blaze ever waits for Photos.** Pictures come through a separate fetcher that can
+   lose, delay or repeat an answer without holding anything up. A prototype shows it on the real core.
+4. **View only at first.**
+
+## What we know
+
+From Giz's measurements on macOS 27.2.1 with Optimize Mac Storage on (one Mac, one evening) and the
+research of 2026-12-22. Details are in task #88.
+
+| Fact | How sure |
+|---|---|
+| 256 px pictures: about 6,000 a second from 8 background threads (p50 1.3 ms, max 5 ms), 925 from one | Good |
+| A 256 px picture is almost always there. One photo among many thousands had none, a few were smaller, and 2 videos in 1,000 had none | Good |
+| Asking for a size that isn't there gives 64 px and error 3164, not the next best. 512 px is missing for about half | Good |
+| iCloud keeps a middle picture of about 3.1 MP (2048×1536) and a small one of about 0.17 MP | Medium, 2023 recordings |
+| PhotoKit only takes a wanted size. Which file it downloads for that is its own choice | Certain (headers) |
+| For a 2560×1664 box, 6 of 21 iCloud photos brought the full file. For 1024×1024, 0 of 6 | Good, small sample |
+| Screen-size picture from iCloud: 0.31 to 1.03 s, median 0.46 s | One connection |
+| Photos keeps full files it downloads for us, for at least 2 hours. No public way to let one go | Eviction unknown |
+| iCloud videos stream through an `AVPlayerItem`. A 4K one arrived as 1080p | 4 clips |
+| Answers sometimes never come for iCloud photos | Reported by several apps |
+| Listing a large library takes about 0.1 s, plus 0.35 s for date, size and kind. Albums: milliseconds | Good |
+| Caption, keywords and file name: 0.25 ms a photo with prefetch, on one thread | Good |
+| PhotoKit can't filter by caption, keyword, file name or edits: it throws an exception that ends the app | Good |
+| Searching those texts ourselves in memory: about 30 ms | Good |
+| Without a sort the whole library comes in no useful order. An album's own order is right as it is | Good |
+| Whether an original is on the Mac: 4.4 ms a photo, without a download | Good |
+| Reading the live database with `immutable=1` misses recent changes | Certain |
+
+## How it behaves
+
+### Three sizes
+
+- **Quick:** about 256 px, already on the Mac except for a rare few. Read synchronously on a few
+  background threads of the fetcher's own.
+- **Middle:** the largest size that reliably comes without the full file. Q3 sets the box, and it
+  starts at 1024 px until we know better. It's a best effort, not a promise: Photos may still fetch
+  a full file, and the guide says so.
+- **Full:** the photo at full size **with its edits**. Never the version from before the edits:
+  that could bring back someone who was cropped out. `PHImageRequestOptions.version = .current`
+  everywhere.
+
+### Which size, when
+
+| Moment | Shown | iCloud used |
+|---|---|---|
+| A navigation key is held, or tapped quickly | Quick | Never |
+| Stopped for 250 ms | Middle | Yes |
+| Middle has arrived | Middle for the next photo in the same direction, and no further. Only if Q2 shows that doesn't pile up on the disk | Yes |
+| Zoom in, change Fit/Fill/100%, Copy, Export, Text | Full | Yes, with progress |
+| Stopped in the 100% view | Full | Yes |
+| Play a Live Photo | Its video, then Full | Yes, with progress |
+| Play a video | The stream | Yes |
+| Slideshow | Middle, or what's there after 3 s. Never Full | Yes |
+| Moving on | Unfinished requests are dropped | |
+
+- Browsing in Fill shows Middle. Only changing the view counts as using the photo.
+- Going back shows what's still in memory at once.
+- A small sign shows that a photo isn't at full quality yet, and turns into the loading pie while
+  something is really arriving.
+- The slide's time starts when Middle arrives, or after those 3 s.
+
+### When iCloud is slow, stuck or gone
+
+- There's always a picture. If even Quick doesn't come within 100 ms, a plain card with the photo's
+  date takes its place, so the next key works. Any picture replaces the card when it arrives, Middle
+  included: it doesn't depend on Quick.
+- After 5 s without a sign of life: the pie stops and a small label says "Waiting for iCloud".
+- After 20 s without one: that request is dropped and asked again after 1 s, then once more after
+  a minute. After that only on the next visit, or with Try Again. Any progress restarts the 20 s, so
+  a slow connection isn't cut off. Q3b checks these times against a throttled connection.
+- When a photo was used and Full fails: "Couldn't get the full photo from iCloud", with Try Again.
+- Offline, in Low Data Mode, or with the setting off: nothing is fetched by itself. Using a photo
+  still tries.
+
+### Opening
+
+- The File menu gets **Open Photos Library**, and the library's card gets **Open** (Enter).
+- macOS asks for permission only then. Refused or restricted: the card says so and offers the right
+  page of System Settings.
+- PhotoKit opens the Mac's own (system) library and doesn't say which file that is. Until Q1 is
+  solved, only the menu command opens it, and the card points there. We never open the system library
+  when someone clicked a different one.
+- After a big macOS update, Photos may have to upgrade the library first. Then: "Open Photos once to
+  finish updating your library" (Q8: how macOS reports that).
+
+### Moving around
+
+First release: **All Photos, Favorites, Albums** (folders and albums, as arranged in Photos).
+Then: Years ▸ Months, media types, shared albums.
+
+- Each album opens as its own deck. A photo can be in several. Next and Previous Folder go to the
+  neighbouring album, Open Parent goes up, and from the top back to the library's card.
+- All Photos goes by date taken, sorted by us (PhotoKit's own order is by date added), with a
+  tie-breaker, since some photos share a time. Albums keep
+  their own order and aren't sorted.
+- An empty album shows an empty album, not the previous one.
+- Kinds of album we don't know are left out rather than guessed: macOS already returns some that
+  aren't documented.
+- Coming back to an album returns to the photo you left, until the library is closed (memory only).
+- Bursts show their chosen photo, as in Photos.
+- Hidden photos are never shown. A photo that's hidden or deleted elsewhere while the library is
+  open leaves the deck, and its picture leaves memory. Added photos appear on Refresh.
+- Random, slideshow, compare and thumbnails work as in a folder. Thumbnails use Quick.
+
+### Disk space
+
+- Middle by default, one photo ahead, Full only on use. Nothing by itself with less than 5 GB free
+  on the volume that holds the library. If we can't tell which that is (Q1), the fullest of the
+  volumes it could be counts.
+- One setting: **Download sharper pictures from iCloud**, on by default. Off, Blaze still shows the
+  largest size that's already on the Mac.
+
+### Details
+
+| Row | Needs |
+|---|---|
+| Date taken, size in pixels, kind, duration, favorite, coordinates, albums | macOS 14 |
+| Date added | macOS 26 |
+| File name, caption, keywords, rating | macOS 27. Before that the name only, photo by photo |
+| Camera, lens, exposure | The full file, once it's in memory. Details never downloads it by itself |
+
+No place names: PhotoKit doesn't give them, and looking them up would send coordinates to Apple.
+
+## Architecture
+
+### One fork, near the top
+
+`request_prefetch` works out which photos matter, as today. Then, for a library source only, it hands
+that list to the fetcher and gives the decode pool nothing. Folders and archives stay on their path,
+line for line. A library photo reaches a decode worker only when its full file is already in memory.
+
+### Portable parts
+
+- **`ItemSource`**: new methods with defaults: `remote()`, `stable_id(i)`, `declared_kind(i)`,
+  `logical_size(i)`, `decode_hint(i)`. For a library `bytes(i)` returns a full file held in memory,
+  otherwise an error at once.
+- **`PhotoProvider`**: `access`, `collections(parent)`, `items(collection)`,
+  `start(token, id, size, network, sink)`, `cancel(token)`, `details(id)`. Two implementations:
+  PhotoKit, and later our reader. `start` and `cancel` don't wait, and `start` may answer before it
+  returns, so **Blaze makes the token first**.
+- **`library_fetch.rs` + its `app_core_impl` half**: what runs, what arrived, the stall clock, the
+  retries. Rules the prototype settled:
+  - A request belongs to one deck. A new deck, or a photo that has to go, ends every request and
+    forgets everything, before any answer is read.
+  - An answer whose token isn't running is ignored: late, double or cancelled.
+  - A rough first answer ("degraded") fills an empty screen and nothing else, and ranks below Quick, so
+    a real Quick still replaces it. The request goes on. A final answer no larger than Quick is a failure.
+  - Closing the library ends its fetcher in the same step, or it asks for a folder's photos by number.
+  - What someone did to a photo (used it, saw the card, ran out of tries) lasts for that visit only.
+    Out of tries means none until then, however many hours pass. Under a card, the zoom is still the
+    last photo's and doesn't count. A resize needs the card again.
+  - Dropping a request frees its place at once, whatever Photos does with the cancel.
+  - What a photo has is what was really uploaded and is still in the ring. Evicted means ask again.
+    Refused is a failure with a wait, for Full as well, not a reason to ask at once. Full isn't
+    downloaded when the ring couldn't keep it.
+  - Sizes only go up. Middle travels as "a real picture, still smaller than wanted", which the
+    upload path already improves in place. Only Full uses the Original slot, and it goes on screen when
+    it arrives, not at the next zoom step.
+  - Separate limits for Quick and network requests, and one memory limit over full files, waiting
+    pictures and conversions.
+  - Every deadline sets its own wake-up. An answer wakes the host. Nothing polls.
+- **`library_tree.rs` + its half**: a lazy tree keyed by collection id. `TreeTarget::Collection(id)`.
+  A collection context (parent, neighbours, path, empty) handled before the archive branches.
+- **Commands that need Full** (Copy, Export, Text): the command keeps the photo's id, shows progress,
+  finishes for that photo even if you moved on, and can be cancelled.
+- **`FakeLibrary`** for tests: fast, slow, stuck, stuck after progress, failing, answering twice,
+  late or before `start` returns, changed, revoked, 200,000 items.
+
+### Mac parts
+
+- **`blaze-photos`** (new crate, macOS only for now) over `objc2-photos` 0.3.2. A small test program
+  with listing, requests, cancelling, albums and keywords builds, and grows by about 35 KB. PhotoKit is
+  the same on iPhone and iPad, so the crate hands over `CGImage` or bytes and keeps AppKit to the one
+  place that unwraps an `NSImage`. Two gaps in the bindings: `addedDate` is wrongly non-null, and
+  macOS 27 properties need a runtime check and `msg_send!`.
+- Full comes as data (`requestImageDataAndOrientation`, `.current`) through our own decoders, so HDR
+  and colour are as for a file. Middle asks for `preferHDR` when the screen shows HDR (Q7).
+- `requestImage` answers on the main thread, sometimes at once and more than once. The handler only
+  passes the image on. Conversion to our pixels, colour space and peak included, happens on a worker.
+- Only filters from a fixed, tested list: date, favorite, kind, subtype. Anything else can end the app.
+- Load the framework when a library is opened, not at launch.
+- Change and availability observers from the first release: hidden or deleted photos, permission,
+  ejected drive, switched library.
+- Swift keeps the permission question and `requestPlayerItem`. `NativeVideoPlayer` already takes any
+  `AVPlayerItem`. It must let go of the item on moving on: a paused one kept downloading.
+- `NSPhotoLibraryUsageDescription`, and the `com.apple.security.personal-information.photos-library`
+  entitlement. The app has no entitlements today, so signing, notarizing and updating all need a trial.
+
+### What has to change in today's code
+
+| # | Today | Change |
+|---|---|---|
+| R1 | `bytes()` blocks a decode worker and can't be cancelled | The fork above |
+| R2 | Stopping requests the full file of the photo and both neighbours | The fork above |
+| R3 | Anything smaller than the screen counts as unfinished: endless pie, 120 wake-ups a second | For a library the fetcher says what's still coming |
+| R4 | Details reads the whole file on the main thread | Provider rows, on a worker |
+| R5 | `name()` is file type, identity and folder at once | `declared_kind`, `stable_id`, `decode_hint`. The name is only shown |
+| R6 | Thumbnails, Text, Copy and Export read the file through `bytes()` | Thumbnails use Quick. The rest wait for Full |
+| R7 | No path means "read the whole video into memory", and posters are retried every tick | Library videos go only to the player item. No FFmpeg fallback, probe, poster read or frame grab |
+| R8 | A changed deck is rebuilt, which stops playback | Remove single photos in place. Everything else on Refresh |
+| R9 | 100%, pan limits, compare and Details take their size from the loaded picture | One logical size per photo, from the asset, separate from the texture |
+| R10 | Fill and 100% show only the Original slot | They show the best there is, then Full |
+| R11 | Keys wait until the target has been shown | The plain card after 100 ms |
+| R12 | The first picture is decoded on the main thread, in the core and again in both hosts | A library opens through the fetcher |
+| R13 | An empty deck can't be installed | An empty-album state |
+| R14 | The compare pin is second in the list of wanted photos | It isn't the "next photo" |
+| R15 | The Thumbnails panel asks for photos far from the one on screen | Its own place in the fetcher, after the display |
+| R16 | `present_failed` says "decode error" | The card has its own words |
+| R17 | Live Photos need a file beside the photo, and are prepared on dwell | A library route, only on Play |
+
+### Privacy
+
+- Blaze stores nothing: no ids, position, list or change token. `last_folder` isn't touched.
+- What Photos downloads stays in the Photos library. The guide says so.
+- Describe: automatic descriptions stay off for the library until they're turned on for it,
+  whatever the folder setting says. Asking for one keeps today's consent. It uses Middle, and doesn't
+  send the file name, caption or coordinates.
+- Closing the library or quitting frees everything held in memory.
+
+## The prototype (2026-12-22)
+
+A throwaway copy of the core with a fetcher (about 470 lines, plus about 55 in existing files), a
+made-up library and a renderer that remembers what's really on screen. It's kept outside the repo
+(`.taskmaster/local/photos-prototype.patch` on the owner's Mac). The core's existing tests still pass,
+and so do 32 new ones:
+
+- With every download stuck, 1,000 taps show 1,000 photos, and no download starts while tapping.
+- Holding a key uses only Quick. Resting fetches Middle for that photo and the next, once each.
+- With no answers at all, or one stuck photo between good ones, the next key works every time, also
+  after a resize.
+- Another album's late answers never show up. Late, double, rough and tiny answers do no harm.
+- Zoom, Fill and 100% fetch that photo's Full and it really gets on screen, also when the GPU can't
+  make a smaller one from it. A slideshow never fetches one.
+- A full ring, a refused upload, eviction, going back and resizing neither lose a picture nor ask
+  over and over.
+- A host that sleeps between events still gets its picture and notices a stuck request.
+- 4,000 random sequences of 60 keys, holds, zooms, resizes, album changes, refusals and odd answers:
+  the photo on screen is always the right one, a key always works, and once the library is well the
+  next visit gets the picture it should.
+- A whole frame takes 15 to 18 µs (p50) with a new photo each time, no more for 200,000 photos than
+  for 1,000. Pictures there are empty, so this says nothing about uploading.
+
+Five faults put in on purpose were each caught by at least one test. Codex found faults in the first
+two versions, and the third answers them. It doesn't cover PhotoKit itself, real pixels and colour,
+thumbnails, removing one photo, commands that wait for Full, or either app's window. While a new
+album or folder loads, the last picture stays up, as it does for folders today. Stage 1 starts again
+from these tests, not from the code.
+
+## Stages
+
+1. **Foundations, nothing visible.** First the path from a request to the screen, with the made-up
+   library and the recording renderer. Then logical size, ids and kinds, thumbnails, both hosts.
+   *Done when:* the list above holds, and ordinary folders measure the same as a baseline recorded
+   before the first change (held keys, taps, resize, compare, memory; p50/p95/p99, same Mac and
+   build), on Mac and Windows.
+2. **Look around (Mac).** Open, permission, All Photos, Favorites, Albums, photos, thumbnails, the
+   sizes table, failures, observers, basic Details.
+   *Done when:* it holds up with and without all originals on the Mac, offline, throttled, and with
+   permission taken away. Gate: Q2 and Q3 answered.
+3. **Videos, Live Photos, Years and media types, Text, Export.** Stages 1 to 3 are the first release.
+   Loop, Bounce and Long Exposure play as Photos plays them, or show the still. Edited, slow-motion and
+   cinematic videos play as edited.
+4. **Search**, in memory: captions, keywords, names, dates, kinds, albums. First piece of #205.
+   Captions and keywords need macOS 27. The texts are read in the background after the first search
+   (a few seconds for a large library), then each search takes about 30 ms.
+5. **Our own reader**, for other libraries on the Mac and for Windows and Linux. Files and edits that
+   are in the library, albums, names and dates, for schema versions we've checked. For an unknown
+   version: the photos by date, without albums. iCloud-only photos show the largest copy that's there.
+   It writes nothing to the library, not even SQLite's `-shm` file (Q6).
+6. **Extras from the database:** people, places, recognized text, camera details without a download.
+   They switch off by themselves on an unknown version.
+7. **Changing things**, if wanted: favorites, adding to albums with Quick Sort, deleting with Apple's
+   question and Recently Deleted.
+
+## Open questions
+
+| | Question | How |
+|---|---|---|
+| Q1 | Which `.photoslibrary` is the system library, without another permission question | Giz, headers |
+| Q2 | Does Photos ever let downloads go? Does it keep the middle pictures too? | Giz, 2026-12-23 and later |
+| Q3 | Sizes delivered for boxes of 1024, 1536, 2048, 3000 and 4000 px, and which bring the full file: landscape and portrait, edited, RAW+JPEG. Are they really sharp at that size, or enlarged? | Giz, after Q2 |
+| Q3b | How often progress is reported, and whether asking again beats waiting, on a throttled connection | Giz, after Q2 |
+| Q6 | Reading a live WAL database without writing anything | Stage 5 |
+| Q7 | Does the brightness jump when an HDR photo's Full replaces Middle | Stage 2 |
+| Q8 | What macOS reports when the library needs upgrading, or access is taken away | Stage 2 |
+
+## Decisions for the owner
+
+- **D1.** All Photos starts at the newest photo, and Space goes back in time. (Recommended.) Photos
+  can also order by date added, but we found no way to read which one someone chose. That belongs with
+  Sort By (#243).
+- **D2.** Middle looks soft on a 5K screen, where a landscape photo is enlarged almost twice. Leave it
+  until the photo is used (recommended for the first version, then judge by eye), or fetch Full after
+  about 2 s of looking.
+- **D3.** Stages 1 to 3 are the first release, Mac only. (Recommended.)
+
+## Handoff
+
+- 2026-12-22 (Rowan): draft 1 from the code map, the research and Giz's measurements. Two Codex
+  reviews (against the code, against PhotoKit) led to draft 2: edits, best-effort Middle, tokens,
+  wake-ups, hidden photos, Describe, the single fork. Draft 3 has Giz's no-download timings and a
+  prototype that went through two more reviews. Nothing is built in the app. Next: the owner's
+  decisions, then Giz's Q2 and Q3.
