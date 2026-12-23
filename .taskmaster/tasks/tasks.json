@@ -2657,6 +2657,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 265,
+        "title": "Help with duplicate photos",
+        "description": "The owner's idea, 2026-12-23, for later: some photos are in the library twice, as JPEG and as HEIC, and Apple's Photos shows both as well. Blaze could help with such pairs. Giz's thought: for viewing only, show a pair as one photo with a way to see both. Deleting is another matter: with iCloud Photos it removes a photo from every device, and Photos has its own Duplicates album for merging. Folders with RAW and JPEG pairs have the same question.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
