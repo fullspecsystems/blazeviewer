@@ -7,12 +7,13 @@
 
 use super::*;
 use crate::background::OpKind;
-use crate::library_fetch::{LibraryFetch, PIE_FOR};
+use crate::library_fetch::{Errand, LibraryFetch, PIE_FOR};
 use crate::library_tree::LibraryTree;
 use crate::library_view::{
     LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS,
 };
-use blaze_source::library::{CollectionId, LibraryOrder, LibrarySource};
+use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder, LibrarySource};
+use std::collections::HashSet;
 
 impl AppCore {
     /// Open a photo library at all of its photos. `wake` gets the window's attention from any
@@ -111,6 +112,10 @@ impl AppCore {
         let reader = self.library_readers.clone();
         std::thread::spawn(move || {
             let _reader = reader;
+            if want_tree {
+                // Before the reading, so that nothing can leave unnoticed in between.
+                library.watch(wake.clone());
+            }
             let items = library.items(&asked, order);
             let tree = want_tree.then(|| LibraryTree::read(|p| library.collections(p)));
             if tx.send(Loaded { tree, items }).is_ok() {
@@ -131,6 +136,7 @@ impl AppCore {
 
     /// Put an album that has been read on screen.
     pub(super) fn poll_library_view(&mut self) {
+        self.poll_library_changes();
         let Some(loading) = self.library_view.as_mut().and_then(|v| v.loading.as_mut()) else {
             return;
         };
@@ -171,32 +177,165 @@ impl AppCore {
         }
         self.remember_place(&mut view);
         view.tree.reveal(&what);
-        let nothing = match what {
-            CollectionId::All => "No photos in this library",
-            _ => "No photos in this album",
-        };
         view.current = Some(what);
         view.read_as = read_as;
 
         let start = at
             .and_then(|at| loaded.items.iter().position(|i| i.id == at))
             .unwrap_or(0);
-        if loaded.items.is_empty() {
+        let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
+        self.show_album(view, loaded.items, start, Vec::new());
+        self.give_up_errands(waiting);
+    }
+
+    /// Put `items` on screen as the open album, at `start`. `errands` go on, for the photos at
+    /// those places.
+    fn show_album(
+        &mut self,
+        mut view: LibraryView,
+        items: Vec<LibraryItem>,
+        start: usize,
+        errands: Vec<(usize, Errand)>,
+    ) {
+        if items.is_empty() {
             // An empty album is an album. Leaving the last one up would say it holds those photos.
             self.enter_empty_state();
-            self.show_toast(nothing);
+            self.show_toast(match view.current {
+                Some(CollectionId::All) => "No photos in this library",
+                _ => "No photos in this album",
+            });
         } else {
             let files = Arc::default();
-            let deck = Arc::new(LibrarySource::new(loaded.items, Arc::clone(&files)));
+            let deck = Arc::new(LibrarySource::new(items, Arc::clone(&files)));
             let mut fetch = LibraryFetch::new(view.library.clone(), files, view.wake.clone());
             fetch.downloads = view.options.downloads;
-            let waiting = self.library.replace(fetch).map_or(0, |l| l.errands.len());
-            self.give_up_errands(waiting);
+            self.library = Some(fetch);
             // Not under a folder, and nothing to remember: a library leaves no trace.
             self.install_playlist(deck, PathBuf::new(), None, false, start, false);
+            if let Some(fetch) = &mut self.library {
+                (fetch.deck, fetch.errands) = (Some(self.content_gen), errands);
+            }
         }
+        view.gone.clear();
+        // Something may have left between the reading and now.
+        view.changes_seen = None;
         self.library_view = Some(view);
         self.emit_panels_changed();
+    }
+
+    /// Look whether photos of the album on screen have left the library: someone deleted or hid
+    /// them in Photos, or on their phone. The one on screen makes way for the next. Any other is
+    /// only skipped for now, because taking it out starts the deck over: the picture on screen
+    /// would go soft for a moment, and a video would stop. The next step does it
+    /// ([`close_gaps`](Self::close_gaps)).
+    fn poll_library_changes(&mut self) {
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        let changes = Some(view.library.changes());
+        let Some(album) = view.current.as_ref().filter(|_| self.source.remote()) else {
+            return;
+        };
+        if std::mem::replace(&mut view.changes_seen, changes) == changes {
+            return;
+        }
+        let left: HashSet<_> = view.library.gone(album).into_iter().collect();
+        if left.is_empty() {
+            return;
+        }
+        let new: Vec<usize> = (0..self.source.len())
+            .filter(|&i| self.source.stable_id(i).is_some_and(|id| left.contains(id)))
+            .filter(|&i| view.gone.insert(i))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        let at = self.playlist.current();
+        let is_gone = |i: Option<usize>| i.is_some_and(|i| view.gone.contains(&i));
+        let shown = is_gone(self.displayed_item);
+        // As after deleting: the one after it, or before it at the end.
+        let to = (shown || is_gone(at)).then(|| {
+            let at = at.unwrap_or(0);
+            let mut near = (at..self.source.len()).chain((0..at).rev());
+            near.find(|&i| !is_gone(Some(i)))
+        });
+        let mut lost = 0;
+        for &item in &new {
+            self.thumbs.forget(item);
+            if let Some(lib) = &mut self.library {
+                lost += lib.errands_for(item).len();
+            }
+        }
+        if self.compare_pin.is_some_and(|pin| new.contains(&pin)) {
+            self.clear_compare_pin();
+        }
+        self.emit_panels_changed();
+        if let Some(to) = to {
+            self.drop_gone(to);
+            if shown && to.is_some() {
+                self.show_toast("That photo is no longer here");
+            }
+        }
+        self.give_up_errands(lost);
+    }
+
+    /// The playlist has moved. If photos have left the library, this is the moment to take them out
+    /// of the deck. Returns true when that has put the new photo up already.
+    pub(super) fn close_gaps(&mut self, nav: Nav) -> bool {
+        let Some(view) = self.library_view.as_ref().filter(|v| !v.gone.is_empty()) else {
+            return false;
+        };
+        let Some(at) = self.playlist.current() else {
+            return false;
+        };
+        let (len, here) = (self.source.len(), self.displayed_item);
+        let ahead = (at..len).chain(0..at);
+        let back = (0..=at).rev().chain((at + 1..len).rev());
+        let other = |&i: &usize| !view.gone.contains(&i) && Some(i) != here;
+        let to = match nav {
+            Nav::Backward => back.into_iter().find(other),
+            _ => ahead.into_iter().find(other),
+        };
+        match (to, here) {
+            (Some(_), _) if here == Some(at) => false, // it didn't move
+            (Some(_), _) => {
+                self.drop_gone(to);
+                true
+            }
+            (None, Some(here)) => {
+                self.playlist.jump_to(here);
+                false
+            }
+            (None, None) => false,
+        }
+    }
+
+    /// Build the deck again without the photos that have left the library, at `to` (or empty).
+    fn drop_gone(&mut self, to: Option<usize>) {
+        let Some(view) = self.library_view.take() else {
+            return;
+        };
+        let stays = |i: &usize| !view.gone.contains(i);
+        let place = |i: usize| (0..i).filter(stays).count();
+        let items = (0..self.source.len())
+            .filter(stays)
+            .filter_map(|i| self.source.library_item(i).cloned())
+            .collect();
+        // A copy of a photo that stays goes on.
+        let errands = self
+            .library
+            .as_mut()
+            .map(|l| std::mem::take(&mut l.errands));
+        let errands = errands.into_iter().flatten();
+        let errands = errands.map(|(i, e)| (place(i), e)).collect();
+        let start = to.map_or(0, place);
+        self.show_album(view, items, start, errands);
+        if self.thumbs_visible() {
+            let at = self.playlist.current();
+            if let Some(cmd) = at.and_then(|at| self.thumbs.follow.panel_opened(at)) {
+                self.thumbs.pending_scroll = Some(cmd);
+            }
+        }
     }
 
     /// Whether an album is on its way, for the loading pie. Not for longer than people would watch

@@ -9,7 +9,7 @@ use crate::background::OpId;
 use crate::library_fetch::PhotoProvider;
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Instant;
@@ -27,6 +27,15 @@ pub trait PhotoLibrary: PhotoProvider {
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem>;
     /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
     fn date_text(&self, taken: i64) -> Option<String>;
+    /// Call `wake`, from any thread, when [`changes`](Self::changes) has gone up. The last one
+    /// given counts.
+    fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>);
+    /// Goes up when [`gone`](Self::gone) has something new. Asked on every tick.
+    fn changes(&self) -> u64;
+    /// The photos that were in `which` when it was read, and aren't any more: deleted, hidden, or
+    /// taken out of the album. All of them since then, not only the latest. Asked on the main
+    /// thread, so it's only what the library has already said.
+    fn gone(&self, which: &CollectionId) -> Vec<Arc<str>>;
 }
 
 /// What someone chose for their library. Kept by the host, and good for every album.
@@ -77,6 +86,11 @@ pub struct LibraryView {
     /// The photo someone left each album at.
     pub(crate) places: HashMap<CollectionId, Arc<str>>,
     pub(crate) loading: Option<Loading>,
+    /// The library's count of changes when we last looked. `None` = look.
+    pub(crate) changes_seen: Option<u64>,
+    /// Photos in the deck on screen that the library doesn't have any more. They're skipped from
+    /// now on, and leave the deck with the next step.
+    pub(crate) gone: HashSet<usize>,
 }
 
 impl LibraryView {
@@ -94,6 +108,8 @@ impl LibraryView {
             read_as: options.order,
             places: HashMap::new(),
             loading: None,
+            changes_seen: None,
+            gone: HashSet::new(),
         }
     }
 

@@ -430,6 +430,13 @@ impl Thumbs {
         self.fence.clear(); // the generation bump fences everything in flight now
     }
 
+    /// The photo is gone, and its place in the deck isn't yet: drop its tile, and don't make another.
+    pub fn forget(&mut self, item: usize) {
+        self.refresh_where(|i| i == item); // what's being made right now, too
+        self.cache.remove(item);
+        self.failed.insert(item);
+    }
+
     /// The pixels behind the items matching `pred` changed without the deck changing (a new
     /// 3D model colour re-renders every model, and no photo). Their tiles stay on show until
     /// re-derived but are planned for a refill, and a derive already under way from the old

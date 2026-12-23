@@ -111,6 +111,10 @@ impl AppCore {
         self.compare_carry = self.compare_carry_view(item);
         self.stop_playback();
         self.playlist.jump_to(item);
+        if self.close_gaps(Nav::Forward) {
+            self.compare_carry = None;
+            return;
+        }
         self.target_item = self.playlist.current();
         self.try_present_target();
         // Not consumed (a ring miss / failed target): drop it rather than let some

@@ -170,6 +170,14 @@ impl<T> ThumbCache<T> {
         self.entries.get(&item).is_some_and(|e| e.stale)
     }
 
+    /// Drop `item`'s tile. The deck stays as it is.
+    pub fn remove(&mut self, item: usize) {
+        if let Some(old) = self.entries.remove(&item) {
+            self.used -= old.bytes;
+            self.dirty += 1;
+        }
+    }
+
     /// Drop everything and bump the deck generation — the delete / rebuild rule
     /// (plan §6: clearing is the v1 simplification; indices were reassigned).
     /// Append-only growth (`extend_playlist`) must NOT call this — indices are

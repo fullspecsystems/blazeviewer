@@ -102,6 +102,9 @@ impl AppCore {
         if self.displayed_item != Some(item) {
             self.stop_playback();
             self.playlist.jump_to(item);
+            if self.close_gaps(Nav::Forward) {
+                return;
+            }
             self.target_item = self.playlist.current();
             if !self.try_present_target() {
                 if let Some(e) = self.thumbs.cache.get(item) {

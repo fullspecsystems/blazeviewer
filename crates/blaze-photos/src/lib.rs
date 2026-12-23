@@ -11,8 +11,12 @@
 //! ⚠ **Not yet run against a real library** (2026-12-22): it compiles, and its pure parts are
 //! tested. Nothing in the app uses it.
 
+#[cfg(any(target_os = "macos", test))]
+mod changes;
 #[cfg(target_os = "macos")]
 mod kit;
+#[cfg(target_os = "macos")]
+mod watcher;
 #[cfg(target_os = "macos")]
 mod workers;
 

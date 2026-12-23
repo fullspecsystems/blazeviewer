@@ -10,6 +10,7 @@ use crate::app_core_impl::test_support::{
 use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 
 /// All: a to f. Album 1: b, d. Folder { album 2: empty and doesn't say so, album 3: f, a }.
@@ -21,6 +22,11 @@ struct Fake {
     /// Every request for a picture: its token, and whether it may use the internet.
     pictures: Mutex<Vec<(u64, Want, bool)>>,
     cancelled: Mutex<Vec<u64>>,
+    /// Hidden or deleted since, and how often that was said.
+    gone: Mutex<Vec<Arc<str>>>,
+    changes: AtomicU64,
+    /// The photos that pictures were asked for.
+    whose: Mutex<Vec<String>>,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -40,11 +46,19 @@ impl Fake {
     fn times_asked(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
+
+    /// These photos go, in every album. One letter each.
+    fn lose(&self, ids: &str) {
+        let ids = ids.chars().map(|c| Arc::from(c.to_string()));
+        self.gone.lock().unwrap().extend(ids);
+        self.changes.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 impl PhotoProvider for Fake {
-    fn start(&self, token: u64, _: &str, want: Want, network: bool, sink: &Sink) {
+    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
         self.pictures.lock().unwrap().push((token, want, network));
+        self.whose.lock().unwrap().push(id.to_owned());
         if matches!(want, Want::Quick | Want::Tile) {
             let picture = rgba_full(256, 192, 4032, 3024);
             sink.send(token, Event::Picture(Box::new(picture)));
@@ -59,6 +73,16 @@ impl PhotoProvider for Fake {
 impl PhotoLibrary for Fake {
     fn date_text(&self, taken: i64) -> Option<String> {
         Some(format!("day {taken}"))
+    }
+
+    fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
+
+    fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Relaxed)
+    }
+
+    fn gone(&self, _: &CollectionId) -> Vec<Arc<str>> {
+        self.gone.lock().unwrap().clone()
     }
 
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
@@ -185,6 +209,10 @@ impl Rig {
     fn step(&mut self, dir: i32) {
         self.core.open_sibling_cmd(dir);
         self.settle();
+    }
+
+    fn said(&self) -> Option<&str> {
+        Some(self.core.toast_native.as_ref()?.message.as_str())
     }
 
     fn forward(&mut self) {
@@ -584,4 +612,187 @@ fn a_copy_thats_refused_calls_nothing_off() {
     r.core.dispatch_action(Action::Copy);
     r.core.dispatch_action(Action::CopyImageText);
     assert_eq!(r.core.library.as_ref().unwrap().errands.len(), 1);
+}
+
+/// Someone deletes a photo on their phone while another one is on screen here.
+#[test]
+fn a_photo_that_goes_elsewhere_leaves_the_one_on_screen_alone() {
+    let mut r = opened();
+    let (deck, up) = (r.core.content_gen, r.seen.lock().unwrap().bound);
+    r.fake.whose.lock().unwrap().clear();
+    r.fake.lose("bf");
+    r.pass(2000);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    assert_eq!(r.core.content_gen, deck, "nothing started over");
+    assert_eq!(r.seen.lock().unwrap().bound, up);
+    let whose = r.fake.whose.lock().unwrap().concat();
+    assert!(!whose.contains(['b', 'f']), "asked for {whose}");
+    // The next step passes it, and the count is right again.
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+    assert_eq!(r.core.source.len(), 4);
+    r.forward();
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("e"));
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+}
+
+#[test]
+fn the_photo_on_screen_makes_way_for_the_next_one() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    r.forward();
+    r.fake.lose("b");
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+    assert_eq!(r.said(), Some("That photo is no longer here"));
+    // The last one has no next.
+    for _ in 0..3 {
+        r.forward();
+    }
+    assert_eq!(r.at().1.as_deref(), Some("f"));
+    r.fake.lose("f");
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("e"));
+    // And with none left, the album is empty, and still an album.
+    r.fake.lose("acde");
+    r.pass(50);
+    assert_eq!(r.at(), (Some(CollectionId::All), None));
+    assert!(r.core.source.is_empty());
+    assert_eq!(r.said(), Some("No photos in this library"));
+    r.fake.gone.lock().unwrap().clear();
+    r.step(1);
+    assert_eq!(r.at(), (Some(album("1")), Some("b".into())));
+}
+
+/// Every set of photos that can go, every way to move on, from every photo that's left.
+#[test]
+fn no_way_of_moving_shows_a_photo_thats_gone() {
+    for gone in 1..63u32 {
+        let left: Vec<usize> = (0..6).filter(|i| gone & (1 << i) == 0).collect();
+        let name = |i: usize| char::from(b'a' + i as u8).to_string();
+        let ids: String = (0..6).filter(|i| gone & (1 << i) != 0).map(name).collect();
+        for (n, &from) in left.iter().enumerate() {
+            for nav in [Nav::Forward, Nav::Backward, Nav::Random, Nav::RandomPrev] {
+                let mut r = opened();
+                r.core.thumb_jump(from);
+                r.pass(16);
+                r.fake.lose(&ids);
+                r.pass(16);
+                let deck = r.core.content_gen;
+                assert_eq!(r.at().1, Some(name(from)), "{ids} went");
+                r.core.advance(nav);
+                r.pass(50);
+                let to = r.at().1.unwrap();
+                let about = format!("{ids} went, {nav:?} from {}", name(from));
+                assert!(left.iter().any(|&i| name(i) == to), "{about}: {to}");
+                let step = match nav {
+                    Nav::Forward => Some(1),
+                    Nav::Backward => Some(left.len() - 1),
+                    _ => None,
+                };
+                if let Some(step) = step {
+                    assert_eq!(to, name(left[(n + step) % left.len()]), "{about}");
+                } else if left.len() > 1 {
+                    assert_ne!(to, name(from), "{about}: a key that does nothing");
+                }
+                if left.len() == 1 {
+                    assert_eq!(r.core.content_gen, deck, "{about}: nowhere to go");
+                } else {
+                    assert_eq!(r.core.source.len(), left.len(), "{about}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_thumbnail_of_a_photo_thats_gone_goes_too() {
+    let mut r = opened();
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    r.core.thumbs.viewport = Some(((0, 5), (0, 5)));
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.core.thumbs.cache.len() < 6 {
+        r.pass(8);
+        std::thread::sleep(Duration::from_micros(200));
+        assert!(Instant::now() < end, "the strip never filled");
+    }
+    r.fake.whose.lock().unwrap().clear();
+    r.fake.lose("d");
+    r.pass(3000);
+    assert!(r.core.thumbs.cache.get(3).is_none(), "its picture is gone");
+    assert!(r.core.thumbs.cache.get(4).is_some(), "the others stay");
+    let whose = r.fake.whose.lock().unwrap().concat();
+    assert!(!whose.contains('d'), "and nobody asks for another");
+    // Clicking the empty place shows the photo after it.
+    r.core.thumb_jump(3);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("e"));
+    assert_eq!(r.core.source.len(), 5);
+    assert!(
+        r.core.thumbs.pending_scroll.is_some(),
+        "the strip comes along"
+    );
+}
+
+#[test]
+fn a_copy_goes_on_when_other_photos_leave() {
+    let mut r = opened();
+    r.forward();
+    r.forward();
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("d"));
+    r.core.dispatch_action(Action::Copy);
+    r.pass(50);
+    r.fake.lose("a");
+    r.pass(50);
+    r.forward();
+    let waiting = |r: &Rig| {
+        let lib = r.core.library.as_ref().unwrap();
+        let ids = lib.errands.iter().map(|e| r.core.source.stable_id(e.0));
+        ids.flatten().collect::<String>()
+    };
+    assert_eq!(waiting(&r), "d", "in its new place");
+    assert_eq!(r.core.source.len(), 5);
+    // Its own photo can't be copied any more once it's gone, and that's said right away.
+    r.core.native_toast = true;
+    r.fake.lose("d");
+    r.pass(50);
+    assert_eq!(waiting(&r), "");
+    assert_eq!(r.said(), Some("Couldn't get the original photo"));
+}
+
+#[test]
+fn comparing_with_a_photo_thats_gone_ends() {
+    let mut r = opened();
+    r.core.compare_pin = Some(1);
+    r.core.compare_pin_id = Some(r.core.item_id(1));
+    r.fake.lose("b");
+    r.pass(50);
+    assert_eq!(r.core.compare_pin, None);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+}
+
+/// An album that was read just before the photo went.
+#[test]
+fn an_album_that_comes_late_doesnt_bring_it_back() {
+    let mut r = opened();
+    r.fake.lose("b");
+    r.step(1);
+    assert_eq!(r.at(), (Some(album("1")), Some("d".into())));
+}
+
+/// A change that says nothing new costs nothing more than a look.
+#[test]
+fn a_change_elsewhere_doesnt_touch_the_deck() {
+    let mut r = opened();
+    let deck = r.core.content_gen;
+    r.fake.lose("z");
+    r.pass(50);
+    r.forward();
+    assert_eq!(r.core.content_gen, deck);
+    assert_eq!(r.core.source.len(), 6);
 }

@@ -9,6 +9,7 @@
 //!   doesn't know, and that ends the app.
 //! - A size that isn't on the Mac fails, or comes back tiny. PhotoKit doesn't step down by itself.
 
+use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
 use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
@@ -108,7 +109,7 @@ pub fn ask_for_access(done: impl Fn(Access) + Send + 'static) {
 
 /// An Objective-C object that may cross threads. Only for what Apple marks as safe to share
 /// (`NS_SWIFT_SENDABLE`: the asset and image manager classes) or hands over for good.
-struct Shared<T: ?Sized>(Retained<T>);
+pub(crate) struct Shared<T: ?Sized>(pub Retained<T>);
 // SAFETY: see above; every use below names its reason.
 unsafe impl<T: ?Sized> Send for Shared<T> {}
 unsafe impl<T: ?Sized> Sync for Shared<T> {}
@@ -133,6 +134,7 @@ struct State {
 pub struct PhotosLibrary {
     pools: Arc<Pools>,
     state: Arc<Mutex<State>>,
+    watch: Arc<Watch>,
 }
 
 impl PhotosLibrary {
@@ -142,11 +144,39 @@ impl PhotosLibrary {
         (access() == Access::Allowed).then(|| Self {
             pools: Arc::new(Pools::new()),
             state: Arc::default(),
+            watch: Arc::default(),
         })
+    }
+
+    /// How many changes Photos has told us about, and how long the slowest took to go through. For
+    /// trying it out: a download may count as a change, and then this runs all the time.
+    pub fn notices(&self) -> (u64, std::time::Duration) {
+        self.watch.notices()
+    }
+}
+
+impl Drop for PhotosLibrary {
+    fn drop(&mut self) {
+        // Like a cancel, it might stall, and it has to happen.
+        if let Some(stop) = self.watch.stop() {
+            self.pools.stopping.run(0, stop);
+        }
     }
 }
 
 impl PhotoLibrary for PhotosLibrary {
+    fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        Watch::start(&self.watch, wake);
+    }
+
+    fn changes(&self) -> u64 {
+        self.watch.changes()
+    }
+
+    fn gone(&self, which: &CollectionId) -> Vec<Arc<str>> {
+        self.watch.gone(which)
+    }
+
     fn date_text(&self, taken: i64) -> Option<String> {
         let date = NSDate::dateWithTimeIntervalSince1970(taken as f64);
         let text = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
@@ -193,7 +223,7 @@ impl PhotoLibrary for PhotosLibrary {
             // SAFETY: class methods with nil options, and collections PhotoKit just gave us. Nil
             // options leave hidden photos out, and all but the chosen photo of a burst.
             let found =
-                unsafe {
+                self.watch.reading(which, || unsafe {
                     match which {
                         CollectionId::All => Some(PHAsset::fetchAssetsWithOptions(None)),
                         CollectionId::Favorites => favorites()
@@ -202,10 +232,10 @@ impl PhotoLibrary for PhotosLibrary {
                             .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
                         CollectionId::Folder(_) => None,
                     }
-                };
+                });
             let mut assets = HashMap::new();
             let mut items = Vec::new();
-            for asset in found.iter().flat_map(|f| listed(f)) {
+            for asset in found.iter().flat_map(|f| listed(&f.0)) {
                 // SAFETY: plain property reads.
                 unsafe {
                     if asset.isHidden() {
@@ -237,6 +267,7 @@ impl PhotoLibrary for PhotosLibrary {
                     assets.insert(id, Arc::new(Shared(asset)));
                 }
             }
+            self.watch.read(which, |id| assets.contains_key(id));
             // An album's own order is how someone arranged it.
             if !matches!(which, CollectionId::Album(_)) {
                 sort_by_date(&mut items, order);
@@ -250,7 +281,7 @@ impl PhotoLibrary for PhotosLibrary {
     }
 }
 
-fn listed<T: objc2::Message>(r: &PHFetchResult<T>) -> Vec<Retained<T>> {
+pub(crate) fn listed<T: objc2::Message>(r: &PHFetchResult<T>) -> Vec<Retained<T>> {
     // SAFETY: every index is below the count of a result that never changes.
     unsafe { (0..r.count()).map(|i| r.objectAtIndex(i)).collect() }
 }

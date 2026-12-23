@@ -380,6 +380,9 @@ impl AppCore {
             Nav::Random => self.playlist.random_next(),
             Nav::RandomPrev => self.playlist.random_prev(),
         }
+        if self.close_gaps(nav) {
+            return;
+        }
         self.follow_playlist();
         if motion_shown.is_some() && self.playlist.current() == motion_shown {
             self.reland_current_still();

@@ -223,7 +223,7 @@ line for line. A library photo reaches a decode worker only when its full file i
 | R5 | `name()` is file type, identity and folder at once | `declared_kind`, `stable_id`, `decode_hint`. The name is only shown |
 | R6 | Thumbnails, Text, Copy and Export read the file through `bytes()` | Thumbnails use Quick. The rest wait for Full |
 | R7 | No path means "read the whole video into memory", and posters are retried every tick | Library videos go only to the player item. No FFmpeg fallback, probe, poster read or frame grab |
-| R8 | A changed deck is rebuilt, which stops playback | Remove single photos in place. Everything else on Refresh |
+| R8 | A changed deck is rebuilt, which stops playback | A photo that has left is skipped at once and leaves the deck with the next step, so what's on screen isn't touched. Everything else on Refresh |
 | R9 | 100%, pan limits, compare and Details take their size from the loaded picture | One logical size per photo, from the asset, separate from the texture |
 | R10 | Fill and 100% show only the Original slot | They show the best there is, then Full |
 | R11 | Keys wait until the target has been shown | The plain card after 100 ms |
@@ -297,8 +297,22 @@ from these tests, not from the code.
    It writes nothing to the library, not even SQLite's `-shm` file (Q6).
 6. **Extras from the database:** people, places, recognized text, camera details without a download.
    They switch off by themselves on an unknown version.
-7. **Changing things**, if wanted: favorites, adding to albums with Quick Sort, deleting with Apple's
-   question and Recently Deleted.
+7. **Changing things** (#258). The owner asked for the first three on 2026-12-23, and hasn't said yet in
+   which release. Until then the view-only promise in `blaze-photos` stands. In this order:
+   - **Add to an album**, with Quick Sort's keys. In a library the slots stand for albums, chosen apart
+     from the folders. Same keys, menu, message and Undo (which takes the photo out again). It works
+     like Quick Sort's Copy: the photo stays in the deck and on screen, so it can go into two albums in
+     a row. Nothing is downloaded. Only albums someone made themselves can take photos.
+   - **Delete.** Photos go to Recently Deleted, on every device with iCloud Photos. macOS asks each time,
+     once per batch, so marking photos and deleting them together fits better than one at a time. An app
+     can't bring one back, so our Undo can't either, and it has to say so. Deleting in an album must say
+     whether it means the album or the library.
+   - **Save a rotation**, as an edit that Photos can revert. It needs the original, and the result is
+     stored next to it. A photo that was already edited loses those edits with a revert, because Photos
+     keeps one set of adjustments. Live Photos and videos need their film turned too.
+   - Favorites.
+   To find out: which of these macOS asks about. Apple's documentation says every change, we expect
+   deleting and editing only.
 
 ## Open questions
 
@@ -361,8 +375,13 @@ from these tests, not from the code.
   - Items have a kind (photo, Live Photo, video). A video shows its still, only from what's on the
     Mac, and never has its file fetched. Details shows kind, date, length and favorite without the
     file.
-  - Still owed for stage 1: removing one photo in place, and both apps' windows, which nobody has
-    seen with a library.
+  - Still owed for stage 1: both apps' windows, which nobody has seen with a library.
   - Two rules that aren't obvious. Albums share one provider, so request tokens come from one count
     for the whole app. And what a library decides, a test can't see from `displayed_item`: it names
     the photo before its picture is up, so ask the recording renderer.
+- 2026-12-23 (Rowan): **photos that leave the library while it's open** (deleted or hidden in Photos, or on
+  another device). `PhotoLibrary::{watch, changes, gone}`, `poll_library_changes`, `close_gaps`. The photo
+  on screen makes way for the next. Any other only loses its tile, and leaves the deck with the next step.
+  In `blaze-photos`, `changes.rs` keeps the books and `watcher.rs` is PhotoKit's observer, which has never
+  met a real library either. `scripts/photos-check.sh` now prints how many changes Photos reported and how
+  long the slowest took: if every download counts as one, going through them has to stay cheap.

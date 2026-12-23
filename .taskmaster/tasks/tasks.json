@@ -2541,6 +2541,42 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 258,
+        "title": "Apple Photos: add to albums, delete, save rotations (Mac)",
+        "description": "Asked for by the owner on 2026-12-23, after the viewing part (#88). Which release is open. Details are in stage 7 of .taskmaster/docs/photos-library-plan.md. These are the first changes Blaze would make to someone's library, so each one happens only on an explicit command.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          88
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Add to an album with Quick Sort's keys",
+            "description": "In a library the slots stand for albums, chosen apart from the folder slots. Same keys, menu, message and Undo. Like Copy mode: the photo stays on screen.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Delete to Recently Deleted",
+            "description": "macOS asks once per batch, so think about marking first and deleting together. Undo isn't possible for an app, and Blaze has to say so. Say whether it's the album or the library.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Save a rotation as an edit Photos can revert",
+            "description": "Needs the original. Say what happens to earlier edits. Live Photos and videos come later or are left out.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Find out which changes macOS asks about",
+            "description": "On a test library, never on the owner's own without their go.",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {

@@ -55,6 +55,7 @@ objc2-photos = { version = "0.3", default-features = false, features = [
     "objc2-core-foundation",
     "objc2-image-io",
     "PHAsset",
+    "PHChange",
     "PHCollection",
     "PHFetchOptions",
     "PHFetchResult",

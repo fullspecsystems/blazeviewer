@@ -139,6 +139,7 @@ mod mac {
             return;
         };
 
+        library.watch(Arc::new(|| {}));
         doing("reading the albums' names");
         let t = Instant::now();
         let tree = LibraryTree::read(|p| library.collections(p));
@@ -217,6 +218,12 @@ mod mac {
         } else {
             println!("downloads: not tried (--download N)");
         }
+        let (n, slowest) = asker.library.notices();
+        println!(
+            "changes Photos told us about: {n}, the slowest took {:.1} ms; news to Blaze: {}",
+            ms(slowest),
+            asker.library.changes()
+        );
     }
 
     fn picture(got: &Got) -> Option<&DecodedImage> {
