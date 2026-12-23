@@ -79,8 +79,14 @@ impl AppCore {
             })
     }
 
+    /// The library's own name for the photo on screen.
+    fn library_photo(&self) -> Option<&str> {
+        let item = self.displayed_item.filter(|_| self.source.remote())?;
+        self.source.stable_id(item)
+    }
+
     pub fn can_reveal(&self) -> bool {
-        self.reveal_path().is_some()
+        self.reveal_path().is_some() || self.library_photo().is_some()
     }
 
     /// Quick Sort and Delete require an individual file. For one in a photo library they stay
@@ -91,8 +97,13 @@ impl AppCore {
             .is_some_and(|p| !blaze_source::is_photo_library(p))
     }
 
-    /// Ask the shell to select the file or disc folder in its parent.
+    /// Ask the shell to select the file or disc folder in its parent, or to show a library's photo
+    /// in Photos.
     pub fn reveal_in_file_manager(&mut self) {
+        if let Some(photo) = self.library_photo().map(str::to_owned) {
+            self.effects.push(contract::CoreEffect::ShowInPhotos(photo));
+            return;
+        }
         match self.reveal_path() {
             Some(p) => self
                 .effects

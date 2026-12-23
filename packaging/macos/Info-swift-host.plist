@@ -88,6 +88,10 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Blaze Viewer shows the photos and albums in your library. It doesn't change them.</string>
 
+	<!-- Show in Apple Photos (task #88), through Photos' own AppleScript command. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Blaze Viewer asks Photos to show you the photo you're looking at.</string>
+
 	<!-- File associations — the same Viewer/Alternate stance as the egui bundle (a
 	     candidate "Open With" handler, never silently the default). Delivered via
 	     application:open: (AppDelegate) → the classify-and-open path. JPEG-2000 is

@@ -6,7 +6,9 @@ use blaze_ui::mark;
 
 /// The check on the photo.
 const SIGN: f32 = 48.0;
-pub(super) const FILTER_H: f32 = 37.0;
+pub(super) const FILTER_H: f32 = 35.0;
+/// All | Selected itself, as tall as other controls of its kind.
+const FILTER_CONTROL: f32 = 24.0;
 const HEAD_H: f32 = 24.0;
 const PAD: f32 = 8.0;
 const GAP: f32 = 6.0;
@@ -91,10 +93,9 @@ pub(super) fn filter_bar(
         egui::vec2(ui.available_width(), FILTER_H),
         egui::Sense::hover(),
     );
-    let track = rect.shrink2(egui::vec2(STRIP_PAD, 5.0));
-    crate::sdf_rect::round_rect(ui, track, 7.0, quaternary(p), 0.0, Color32::TRANSPARENT);
-    let inner = track.shrink(2.0);
-    let (left, right) = inner.split_left_right_at_fraction(0.5);
+    let track = rect.shrink2(egui::vec2(STRIP_PAD, (FILTER_H - FILTER_CONTROL) / 2.0));
+    crate::sdf_rect::round_rect(ui, track, 6.0, quaternary(p), 0.0, Color32::TRANSPARENT);
+    let (left, right) = track.split_left_right_at_fraction(0.5);
     let count = core.selection.len();
     let labels = match count {
         0 => ["All".to_string(), "Selected".to_string()],
@@ -111,7 +112,7 @@ pub(super) fn filter_bar(
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, label)
         });
         if on {
-            crate::sdf_rect::round_rect(ui, seg, 5.0, quaternary(p), 0.0, Color32::TRANSPARENT);
+            crate::sdf_rect::round_rect(ui, seg, 6.0, quaternary(p), 0.0, Color32::TRANSPARENT);
         } else if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

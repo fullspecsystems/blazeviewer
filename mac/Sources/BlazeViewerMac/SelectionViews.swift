@@ -80,15 +80,18 @@ struct SelectButton: View {
 /// push the thumbnails away from under the pointer.
 struct StripFilterBar: View {
     let model: CoreModel
-    static let height: CGFloat = 38
+    static let height: CGFloat = 36
+    /// Like the segmented controls in Settings: that tall, and the segment that's on fills it.
+    private static let control: CGFloat = 24
+    private static let corner: CGFloat = 6
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             segment("All", on: !model.selectedOnly, only: false)
             segment("Selected", on: model.selectedOnly, only: true, count: model.selectedCount)
         }
-        .padding(2)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+        .frame(height: Self.control)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: Self.corner))
         .padding(.horizontal, 8)
         .frame(height: Self.height)
     }
@@ -106,12 +109,12 @@ struct StripFilterBar: View {
                 }
             }
             .lineLimit(1)
-            .font(.callout)
+            .font(.body)
             .foregroundStyle(on ? Color.primary : Color.panelSecondary)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if on { RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.14)) }
+                if on { RoundedRectangle(cornerRadius: Self.corner).fill(Color.primary.opacity(0.14)) }
             }
             .contentShape(Rectangle())
         }

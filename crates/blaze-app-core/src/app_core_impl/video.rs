@@ -119,6 +119,9 @@ impl AppCore {
 
     #[cfg(target_os = "macos")]
     pub fn request_archive_posters(&mut self) {
+        if self.source.remote() {
+            return; // a photo library has a still of each of its videos, and no file to read
+        }
         // Cap concurrent reads/generations: the displayed clip + a couple ahead covers the
         // advance gap without holding many full containers in RAM at once.
         const MAX_INFLIGHT: usize = 3;
@@ -539,7 +542,11 @@ impl AppCore {
             .as_mut()
             .and_then(ActiveVideoBackend::as_native_mut)
             .is_some_and(|p| p.on_ended(sid));
-        if applied {
+        if applied && self.live_session_shown() {
+            // A Live Photo is a photo again.
+            self.stop_video();
+            self.draw();
+        } else if applied {
             self.update_video_progress();
             self.draw();
         }
@@ -589,7 +596,7 @@ impl AppCore {
         self.video = None;
         self.update_video_progress();
         #[cfg(all(target_os = "macos", feature = "ffvideo"))]
-        if recoverable && Some(item) == self.displayed_item {
+        if recoverable && Some(item) == self.displayed_item && !self.source.remote() {
             // §8a fallback: no toast before the FFmpeg attempt; the flag makes
             // the very next start route to the session, consumed there.
             self.video_ffmpeg_fallback = Some(item);
@@ -619,6 +626,10 @@ impl AppCore {
     #[allow(clippy::needless_return)]
     pub fn start_video_session(&mut self, item: usize) {
         self.stop_video();
+        #[cfg(not(target_os = "macos"))]
+        if self.source.remote() {
+            return; // only the Mac has a photo library, and there's no file to read
+        }
         // macOS routing (§8a; smoothness plan): AVPlayer for what it handles well
         // (MP4/MOV); the Session route (FFmpeg → wgpu → Metal) for everything else,
         // including MKV/WebM — it presents smoothly where the sample-buffer
@@ -908,6 +919,9 @@ impl AppCore {
     /// backend and everything stays native (the failure toast is the outcome).
     #[cfg(target_os = "macos")]
     fn macos_native_route(&mut self, item: usize) -> bool {
+        if self.source.remote() {
+            return true; // Photos hands its videos to AVPlayer and to nobody else
+        }
         // The level-2 fallback flag is consumed by the caller (start_video_session)
         // so it can skip both Apple routes at once; this is now a pure container test.
         #[cfg(not(feature = "ffvideo"))]
@@ -1009,7 +1023,21 @@ impl AppCore {
             .video_resume
             .get(&item)
             .map_or(0.0, |d| d.as_secs_f64());
-        if let Some(path) = self.source.media_path(item).map(Path::to_path_buf) {
+        if self.source.remote() {
+            let Some(photo) = self.source.stable_id(item).map(str::to_owned) else {
+                return;
+            };
+            let mut proxy = crate::video_native::NativeVideoProxy::new(item, id, muted);
+            proxy.motion = self.library_live_photo(item);
+            self.effects.push(contract::CoreEffect::PlayLibraryVideo {
+                id: photo,
+                motion: proxy.motion,
+                session_id: id,
+                muted,
+                start_secs: if proxy.motion { 0.0 } else { start_secs },
+            });
+            self.video = Some(ActiveVideoBackend::Native(proxy));
+        } else if let Some(path) = self.source.media_path(item).map(Path::to_path_buf) {
             self.video = Some(ActiveVideoBackend::Native(
                 crate::video_native::NativeVideoProxy::new(item, id, muted),
             ));

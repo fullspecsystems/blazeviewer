@@ -673,6 +673,17 @@ impl AppCoreHandle {
         self.core.empty_album().unwrap_or_default().to_string()
     }
 
+    /// The file behind a video or a Live Photo's film when a folder plays the photo library, "" for a
+    /// real one. Only test builds have such a folder.
+    fn pretend_film(&self, id: &str, motion: bool) -> String {
+        #[cfg(any(debug_assertions, feature = "pretend-library"))]
+        if crate::pretend_library::PretendLibrary::from_env().is_some() {
+            return crate::pretend_library::film(id, motion);
+        }
+        let _ = (id, motion);
+        String::new()
+    }
+
     /// The host's function to wake its frame pump, callable from any thread. As a number: the
     /// bridge has no type for it.
     fn set_waker(&mut self, call: usize) {
@@ -4384,6 +4395,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             )
         }
         // Reveal in Finder (File ▸ Show in Finder / the context menu) — NSWorkspace.
+        C::ShowInPhotos(photo) => E::ShowInPhotos(photo),
         C::RevealPath(path) => E::RevealPath(path.to_string_lossy().into_owned()),
         // The Live Photo's audio track (its companion .mov) — the host owns AVAudioPlayer.
         C::StartLiveAudio { path, at_secs } => {
@@ -4414,6 +4426,13 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             muted,
             start_secs,
         } => E::PlayVideoBytes(name, session_id.0, muted, start_secs),
+        C::PlayLibraryVideo {
+            id,
+            motion,
+            session_id,
+            muted,
+            start_secs,
+        } => E::PlayLibraryVideo(id, motion, session_id.0, muted, start_secs),
         C::RequestVideoPoster {
             request_id,
             item,
@@ -5394,6 +5413,7 @@ mod ffi {
         // clipboard_image_*() + take_clipboard_image(), write to NSPasteboard, toast().
         WriteClipboard,
         // Reveal this path in Finder (select it in a new window).
+        ShowInPhotos(String),
         RevealPath(String),
         // Live Photo audio (path to the companion .mov, start offset in seconds).
         StartLiveAudio(String, f64),
@@ -5415,6 +5435,9 @@ mod ffi {
         // take_pending_video_bytes() and serves them to AVPlayer through a custom
         // resource loader (never to disk). start_secs as in PlayVideo.
         PlayVideoBytes(String, u64, bool, f64),
+        // A photo library's video, or a Live Photo's film (id, motion, session_id, muted,
+        // start_secs): the host asks Photos for it (task #88).
+        PlayLibraryVideo(String, bool, u64, bool, f64),
         // Sample-buffer video (video-overhaul Phase 3): open the clip in the
         // AVSampleBufferDisplayLayer presenter (session_id, muted, start_secs). FFmpeg
         // (Rust) demuxes; the host opens the demuxer via open_stashed_demux(session_id)
@@ -6013,6 +6036,7 @@ mod ffi {
         fn tree_row_album(&self, i: usize) -> u8;
         fn empty_album(&self) -> String;
         fn set_waker(&mut self, call: usize);
+        fn pretend_film(&self, id: &str, motion: bool) -> String;
         fn tree_row_count(&self) -> usize;
         fn tree_row_depth(&self, i: usize) -> u32;
         fn tree_row_name(&self, i: usize) -> String;

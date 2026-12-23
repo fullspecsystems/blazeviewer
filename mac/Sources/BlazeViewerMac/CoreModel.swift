@@ -919,6 +919,11 @@ final class CoreModel {
     /// Push the live `MenuState` (+ the folder-tree visibility, which lives outside it) to the
     /// toolbar — the toolbar twin of `menuBar?.sync`. Called on `MenuStateChanged` and
     /// `PanelsChanged`, the same markers that re-sync the menu bar / panels.
+    /// What showing the photo elsewhere is called: a library's photo has no file in the Finder.
+    var revealTitle: String {
+        core.tree_is_library() ? ApplePhotos.showTitle : "Show in Finder"
+    }
+
     private func syncToolbar() {
         let menu = core.menu_state()
         toolbarController?.sync(
@@ -1734,7 +1739,7 @@ final class CoreModel {
             add("export", "Export…")
         }
         if canReveal {
-            add("reveal", "Show in Finder")
+            add("reveal", revealTitle)
         }
         // Quick Sort (task #136) — the mouse route to the feature, which otherwise has none.
         // **One row**, not one per slot: this menu is already eighteen items, and a flyout
@@ -3099,6 +3104,8 @@ final class CoreModel {
     /// canvas, commanded by the core's `PlayVideo`/`StopVideo` effects. macOS-only; the
     /// single media authority (the Rust core keeps only a passive proxy).
     @ObservationIgnored private var nativeVideo: NativeVideoPlayer?
+    /// A photo library's video that Photos hasn't handed over yet (task #88).
+    @ObservationIgnored private var libraryFilm: LibraryFilm?
 
     /// The active sample-buffer video presenter (video-overhaul Phase 3): FFmpeg
     /// (Rust) demux → `AVSampleBufferDisplayLayer`, for containers `AVPlayer` can't
@@ -3186,6 +3193,13 @@ final class CoreModel {
             applyCursor(kind.toString())
         case .WriteClipboard:
             writeClipboard()
+        case .ShowInPhotos(let photo):
+            let id = photo.toString()
+            Task { [weak self] in
+                guard let problem = await ApplePhotos.show(id), let self else { return }
+                self.core.toast(problem)
+                self.kick()
+            }
         case .RevealPath(let path):
             NSWorkspace.shared.activateFileViewerSelecting([
                 URL(fileURLWithPath: path.toString())
@@ -3229,6 +3243,11 @@ final class CoreModel {
         case .PlayVideoBytes(let name, let sessionId, let muted, let startSecs):
             playNativeVideoBytes(
                 name: name.toString(), sessionId: sessionId, muted: muted, startSecs: startSecs)
+        case .PlayLibraryVideo(
+            let id, let motion, let sessionId, let muted, let startSecs):
+            playLibraryVideo(
+                id: id.toString(), motion: motion, sessionId: sessionId, muted: muted,
+                startSecs: startSecs)
         case .PlaySampleBuffer(let sessionId, let muted, let startSecs):
             playSampleBufferVideo(sessionId: sessionId, muted: muted, startSecs: startSecs)
         case .RequestVideoPoster(let requestId, let item, let name, let maxEdge):
@@ -3238,6 +3257,10 @@ final class CoreModel {
             // Session-gated: a StopVideo for a superseded session must not tear down
             // the current one (a newer Play may already have replaced it). Routed to
             // whichever Apple presenter is active (mutually exclusive).
+            if libraryFilm?.sessionId == sessionId {
+                libraryFilm?.cancel()
+                libraryFilm = nil
+            }
             if nativeVideo?.sessionId == sessionId {
                 nativeVideo?.stop()
                 nativeVideo = nil
@@ -3826,6 +3849,47 @@ final class CoreModel {
         nativeVideo = NativeVideoPlayer(
             data: data, name: name, muted: muted, sessionId: sessionId,
             scaleMode: core.menu_state().scale, canvas: canvas, model: self, startSecs: startSecs)
+    }
+
+    /// `CoreEffect::PlayLibraryVideo` (task #88): ask Photos for the video, then play it like any
+    /// other. The photo stays up with the loading pie until the first picture.
+    private func playLibraryVideo(
+        id: String, motion: Bool, sessionId: UInt64, muted: Bool, startSecs: Double
+    ) {
+        libraryFilm?.cancel()
+        libraryFilm = nil
+        nativeVideo?.stop()
+        nativeVideo = nil
+        resetVideoControls()
+        // A folder that plays a library, in test builds only.
+        let file = core.pretend_film(id, motion).toString()
+        if !file.isEmpty {
+            return playNativeVideo(
+                path: file, sessionId: sessionId, muted: muted, startSecs: startSecs)
+        }
+        libraryFilm = LibraryFilm(id: id, motion: motion, sessionId: sessionId) {
+            [weak self] found in
+            guard let self else { return }
+            self.libraryFilm = nil
+            guard let canvas = self.canvasView else { return }
+            let scale = self.core.menu_state().scale
+            switch found {
+            case .video(let item):
+                self.nativeVideo = NativeVideoPlayer(
+                    item: item, loader: nil, muted: muted, sessionId: sessionId,
+                    scaleMode: scale, canvas: canvas, model: self, startSecs: startSecs,
+                    streamed: true)
+            case .film(let data):
+                self.nativeVideo = NativeVideoPlayer(
+                    data: data, name: "film.mov", muted: muted, sessionId: sessionId,
+                    scaleMode: scale, canvas: canvas, model: self)
+            case .nothing(let why):
+                let what = motion ? "Couldn’t get this Live Photo’s video" : "Couldn’t get this video"
+                self.nativeVideoFailed(
+                    sessionId, error: why.map { "\(what): \($0)" } ?? what, recoverable: false)
+            }
+            self.kick()
+        }
     }
 
     /// `CoreEffect::RequestVideoPoster` (macOS archive-video posters, task #30): pull the

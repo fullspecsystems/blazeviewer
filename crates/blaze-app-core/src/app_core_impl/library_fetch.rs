@@ -255,6 +255,11 @@ impl AppCore {
 
     /// Whether the photo on screen is waiting for something better that's really on its way.
     pub(super) fn library_loading(&self, now: Instant) -> bool {
+        let film = self.video.as_ref().and_then(|v| v.as_native());
+        let opening = crate::video::VideoSessionState::Opening;
+        if self.source.remote() && film.is_some_and(|f| f.state() == opening) {
+            return true; // the player gives up by itself when nothing comes
+        }
         self.displayed_item.is_some_and(|item| {
             self.library
                 .as_ref()

@@ -148,3 +148,4 @@ library. The owner hasn't chosen yet.
   circle is thinner and only there under the pointer, like Photos' heart. Once something is selected, the others show
   faintly. The foot says "4 photos selected", "4 videos selected" or "4 items selected", shorter where it's narrow.
   Windows and Linux have the same, not looked at on a real screen yet.
+  All | Selected is as tall as the controls in Settings now (24 points). It filled its whole row before.

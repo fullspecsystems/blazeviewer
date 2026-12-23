@@ -77,7 +77,7 @@ impl AppCore {
         let items = self.selection.items();
         let noun = if items.iter().all(|&i| self.is_a_photo(i)) {
             "photo"
-        } else if items.iter().all(|&i| self.is_a_video(i)) {
+        } else if items.iter().all(|&i| self.item_is_video(i)) {
             "video"
         } else {
             "item"
@@ -88,19 +88,11 @@ impl AppCore {
         words
     }
 
-    fn is_a_video(&self, item: usize) -> bool {
-        self.library_video(item)
-            || matches!(
-                crate::video::item_kind(self.source.as_ref(), item),
-                crate::video::LibraryItemKind::Video(_)
-            )
-    }
-
     /// Not a video, a page, a 3D model, a drawing or a container of other things.
     fn is_a_photo(&self, item: usize) -> bool {
         let name = self.source.name(item);
         let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
-        !self.is_a_video(item)
+        !self.item_is_video(item)
             && matches!(
                 crate::video::item_kind(self.source.as_ref(), item),
                 crate::video::LibraryItemKind::Image

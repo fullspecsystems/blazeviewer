@@ -26,6 +26,8 @@ final class NativeVideoPlayer {
     /// Retained for an archive clip: the `AVAssetResourceLoader` only weakly holds its
     /// delegate, so the player must keep the bytes-serving loader alive for the session.
     private let resourceLoader: ArchiveVideoLoader?
+    /// From iCloud. The item goes on downloading for as long as anyone holds it.
+    private let streamed: Bool
     private weak var canvas: MetalCanvasNSView?
     private weak var model: CoreModel?
 
@@ -109,9 +111,11 @@ final class NativeVideoPlayer {
 
     init(
         item: AVPlayerItem, loader: ArchiveVideoLoader?, muted: Bool, sessionId: UInt64,
-        scaleMode: UInt8, canvas: MetalCanvasNSView, model: CoreModel, startSecs: Double = 0
+        scaleMode: UInt8, canvas: MetalCanvasNSView, model: CoreModel, startSecs: Double = 0,
+        streamed: Bool = false
     ) {
         self.sessionId = sessionId
+        self.streamed = streamed
         self.scaleMode = scaleMode
         self.canvas = canvas
         self.model = model
@@ -600,6 +604,7 @@ final class NativeVideoPlayer {
             self.endObs = nil
         }
         canvas?.detachVideoLayer()
+        if streamed { player.replaceCurrentItem(with: nil) }
         blazeTrace("native video \(sessionId): stopped + torn down")
     }
 

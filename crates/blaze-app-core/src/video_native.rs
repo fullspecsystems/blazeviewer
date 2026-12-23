@@ -56,6 +56,8 @@ pub struct NativeVideoProxy {
     has_audio: bool,
     /// The user's mute preference, applied to the player.
     muted: bool,
+    /// A Live Photo's film: no movie controls, and at its end the photo is back.
+    pub(crate) motion: bool,
     /// Why the session failed, for the shell's error surface.
     pub error: Option<String>,
     pub(crate) chapters: Vec<blaze_decode::chapters::Chapter>,
@@ -76,6 +78,7 @@ impl NativeVideoProxy {
             duration: None,
             has_audio: false,
             muted,
+            motion: false,
             error: None,
             chapters: Vec::new(),
             chapter_target: None,
@@ -255,7 +258,7 @@ impl ActiveVideoBackend {
     pub fn is_live_photo(&self) -> bool {
         match self {
             ActiveVideoBackend::Session(v) => v.clip.is_live_photo(),
-            ActiveVideoBackend::Native(_) => false,
+            ActiveVideoBackend::Native(p) => p.motion,
         }
     }
 

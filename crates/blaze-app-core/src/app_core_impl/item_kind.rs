@@ -52,7 +52,7 @@ impl AppCore {
             7 // Play and browse titles
         } else if self.pdf_openable(item) {
             3
-        } else if self.is_live_photo(item) {
+        } else if self.is_live_photo(item) || self.library_live_photo(item) {
             1
         } else if self.current.as_ref().is_some_and(|m| m.animated.is_some())
             || self.item_is_video(item)
@@ -67,10 +67,11 @@ impl AppCore {
 
     /// Whether item `item` is a video (task #79) — typed off the path, no I/O.
     pub fn item_is_video(&self, item: usize) -> bool {
-        matches!(
-            crate::video::item_kind(self.source.as_ref(), item),
-            crate::video::LibraryItemKind::Video(_)
-        )
+        self.library_video(item)
+            || matches!(
+                crate::video::item_kind(self.source.as_ref(), item),
+                crate::video::LibraryItemKind::Video(_)
+            )
     }
 
     /// Take a full decode's original size (and codec) into `item`'s cached facts and, when

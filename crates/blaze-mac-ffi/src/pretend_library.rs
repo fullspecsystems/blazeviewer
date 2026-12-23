@@ -1,6 +1,7 @@
 //! A folder that plays a photo library (task #88), for trying the app's windows without touching
 //! anyone's photos. Only in debug builds or with the `pretend-library` feature, and only when `BLAZE_PRETEND_LIBRARY` names
-//! the folder: its pictures are All Photos, and each subfolder is an album. Pictures take
+//! the folder: its pictures and videos are All Photos, and each subfolder is an album. A picture with
+//! a `.mov` of the same name is a Live Photo. Pictures take
 //! `BLAZE_PRETEND_MS` to come from "iCloud" (300).
 
 use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
@@ -27,6 +28,21 @@ fn inside(dir: &Path, folders: bool) -> Vec<PathBuf> {
     all.retain(|p| p.is_dir() == folders && !p.file_name().is_some_and(|n| n == ".DS_Store"));
     all.sort();
     all
+}
+
+fn is_film(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "mov" || e == "mp4")
+}
+
+/// The file to play for `id`: the video itself, or the film beside a picture.
+pub(crate) fn film(id: &str, motion: bool) -> String {
+    let path = PathBuf::from(id);
+    let path = if motion {
+        path.with_extension("mov")
+    } else {
+        path
+    };
+    path.to_string_lossy().into()
 }
 
 fn picture(path: &Path, edge: Option<u32>) -> Option<Event> {
@@ -127,13 +143,22 @@ impl PhotoLibrary for PretendLibrary {
             .iter()
             .enumerate()
             .filter_map(|(i, path)| {
-                let (width, height) = size(path)?;
+                if is_film(path) && path.with_extension("jpg").exists() {
+                    return None; // part of a Live Photo
+                }
+                let kind = match () {
+                    () if is_film(path) => LibraryKind::Video { seconds: 5 },
+                    () if path.with_extension("mov").exists() => LibraryKind::LivePhoto,
+                    () => LibraryKind::Photo,
+                };
+                let known = is_film(path).then_some((1280, 720));
+                let (width, height) = known.or_else(|| size(path))?;
                 Some(LibraryItem {
                     id: path.to_string_lossy().into(),
                     width,
                     height,
                     taken: Some(1_752_000_000 + i as i64 * 90_000),
-                    kind: LibraryKind::Photo,
+                    kind,
                     favorite: i % 3 == 0,
                     name: None,
                 })

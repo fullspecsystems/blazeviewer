@@ -38,7 +38,7 @@ impl AppCore {
         // it once it is ready to turn (task #153): `P` spins it, and the pill is also the
         // cue that it can be turned by hand.
         let model = self.live_model_ready() && !self.live_model.active;
-        let motion = self.has_motion(item);
+        let motion = self.has_motion(item) || self.library_live_photo(item);
         let video = !motion && self.item_is_video(item);
         // Reuse the hint's classification. Never inflate a whole archive entry
         // just to look for chapters, or schedule extra work for a still.
@@ -100,7 +100,7 @@ impl AppCore {
         };
         // A video item (task #79 phase 4): its own streaming session — never the
         // animation decode machinery (that would read the file into RAM).
-        if self.item_is_video(item) {
+        if self.item_is_video(item) || self.library_live_photo(item) {
             self.video_play_pause(item);
             return;
         }
@@ -705,9 +705,9 @@ impl AppCore {
     /// because Live-Photo pairing is resolved + cached on first check (cheap cache hit
     /// after; the display path has usually primed it already).
     pub fn current_has_motion(&mut self) -> bool {
-        self.displayed_item
-            .is_some_and(|i| self.has_motion(i) || self.item_is_video(i))
-            || self.live_model_ready() // P spins a 3D model (task #153)
+        self.displayed_item.is_some_and(|i| {
+            self.has_motion(i) || self.item_is_video(i) || self.library_live_photo(i)
+        }) || self.live_model_ready() // P spins a 3D model (task #153)
     }
 
     /// Whether an animation / Live Photo is actively playing — the toolbar lights its

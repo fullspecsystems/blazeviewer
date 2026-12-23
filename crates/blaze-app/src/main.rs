@@ -4055,7 +4055,8 @@ impl App {
                     // Start the off-thread archive / folder-scan workers (NS0 5.6 Step 3c). The
                     // core routed the open; the shell owns the thread + progress dialog + generation.
                     // Only the Mac has a Photos library.
-                    contract::CoreEffect::OpenPhotosLibrary => {}
+                    contract::CoreEffect::OpenPhotosLibrary
+                    | contract::CoreEffect::ShowInPhotos(_) => {}
                     contract::CoreEffect::BeginArchiveOpen { path, password } => {
                         self.begin_archive_open(path, password);
                     }
@@ -4219,6 +4220,7 @@ impl App {
                     // Matched explicitly (the no-wildcard rule) and inert here.
                     contract::CoreEffect::PlayVideo { .. }
                     | contract::CoreEffect::PlayVideoBytes { .. }
+                    | contract::CoreEffect::PlayLibraryVideo { .. }
                     | contract::CoreEffect::PlaySampleBuffer { .. }
                     | contract::CoreEffect::RequestVideoPoster { .. }
                     | contract::CoreEffect::PauseVideo { .. }

@@ -524,6 +524,8 @@ pub enum CoreEffect {
     /// Open the Mac's Photos library, after asking for access if nobody has yet (task #88). The
     /// host answers with `AppCore::open_library`.
     OpenPhotosLibrary,
+    /// Show a photo of the open library in Apple's Photos (task #88).
+    ShowInPhotos(String),
     BeginArchiveOpen {
         path: PathBuf,
         /// A [`SecretString`](crate::SecretString) (zeroized, redacted `Debug`) so the password
@@ -684,6 +686,17 @@ pub enum CoreEffect {
         session_id: crate::video::VideoSessionId,
         muted: bool,
         /// Session-only resume position in seconds (task #94.2); see [`Self::PlayVideo`].
+        start_secs: f64,
+    },
+    /// Play a video of the open photo library, or with `motion` the film of a Live Photo (task #88).
+    /// There's no file: the shell asks Photos for `id`, which may take a while or fail, and says so
+    /// through `native_video_failed`. A [`Self::StopVideo`] calls that off as well.
+    PlayLibraryVideo {
+        id: String,
+        motion: bool,
+        session_id: crate::video::VideoSessionId,
+        muted: bool,
+        /// See [`Self::PlayVideo`].
         start_secs: f64,
     },
     /// Open a video in the macOS **sample-buffer presenter** (video-overhaul Phase 3):

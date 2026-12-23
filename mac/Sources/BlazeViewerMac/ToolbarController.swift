@@ -87,6 +87,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 (item as? NSToolbarItemGroup)?.selectedIndex = Int(s.scale)
             case .folderTree:
                 toggleState(item, treeVisible)
+            case .reveal:
+                if let title = model?.revealTitle, item.label != title {
+                    (item.label, item.toolTip) = (title, title)
+                }
             case .infoLine:
                 toggleState(item, s.info_basic)
             case .inspector:

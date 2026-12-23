@@ -998,3 +998,98 @@ fn a_full_disk_is_said_once() {
     r.step(1);
     assert_eq!(r.said(), None);
 }
+
+/// What `P` has asked the Mac's player for: whose film, and whether it's a Live Photo's.
+#[cfg(target_os = "macos")]
+fn films(r: &mut Rig) -> Vec<(String, bool, u64)> {
+    let effects = std::mem::take(&mut r.core.effects);
+    let film = |e| match e {
+        contract::CoreEffect::PlayLibraryVideo {
+            id,
+            motion,
+            session_id,
+            ..
+        } => Some((id, motion, session_id.0)),
+        contract::CoreEffect::PlayVideo { .. } | contract::CoreEffect::PlayVideoBytes { .. } => {
+            panic!("there's no file to play")
+        }
+        _ => None,
+    };
+    effects.into_iter().filter_map(film).collect()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_video_plays_from_the_library_and_nothing_else_reads_it() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    r.forward();
+    r.forward();
+    r.pass(5400); // until the pie for its still, which never comes, has stopped
+    assert!(!r.core.library_loading(r.core.now));
+    assert_eq!(r.core.play_hint_kind(), 2, "it says it can be played");
+    assert!(r.core.current_has_motion() && r.core.poster_inflight.is_empty());
+    films(&mut r);
+    r.core.toggle_play_pause();
+    let asked = films(&mut r);
+    assert_eq!(asked[..], [("c".into(), false, asked[0].2)]);
+    let id = asked[0].2;
+    // The pie turns until the first picture.
+    assert!(r.core.library_loading(r.core.now));
+    r.core.native_video_opened(id, 75_000, true);
+    r.core.native_video_state_changed(id, 2);
+    assert!(!r.core.library_loading(r.core.now));
+    assert!(r.core.video_showing(), "with the controls of a video");
+    // Whatever goes wrong, there's no file for another decoder.
+    r.core
+        .native_video_failed(id, "Couldn't load it".into(), true);
+    assert!(r.core.video.is_none());
+    assert_eq!(r.said(), Some("Couldn't load it"));
+    assert!(films(&mut r).is_empty());
+    // And again, then on to the next photo while it's still coming.
+    r.core.toggle_play_pause();
+    let id = films(&mut r)[0].2;
+    r.core.advance(Nav::Forward);
+    let stopped =
+        r.core.effects.iter().any(
+            |e| matches!(e, contract::CoreEffect::StopVideo { session_id } if session_id.0 == id),
+        );
+    assert!(stopped && r.core.video.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_live_photo_plays_once_and_is_a_photo_again() {
+    let mut r = opened();
+    r.forward();
+    r.pass(400);
+    assert_eq!(r.core.play_hint_kind(), 1);
+    assert!(r.core.current_has_motion());
+    films(&mut r);
+    r.core.toggle_play_pause();
+    let asked = films(&mut r);
+    assert_eq!(asked[..], [("b".into(), true, asked[0].2)]);
+    let id = asked[0].2;
+    r.core.native_video_opened(id, 2_500, true);
+    r.core.native_video_state_changed(id, 2);
+    assert!(r.core.live_session_shown());
+    assert!(!r.core.video_showing(), "no movie controls");
+    assert!(!r.core.space_toggles_video(), "Space goes on to the next");
+    r.core.native_video_ended(id);
+    assert!(r.core.video.is_none(), "back to the photo");
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_library_photo_is_shown_in_photos_and_not_in_the_finder() {
+    let mut r = opened();
+    assert!(r.core.can_reveal());
+    r.core.effects.clear();
+    r.core.dispatch_action(Action::RevealInFileManager);
+    let photo = r.core.effects.iter().find_map(|e| match e {
+        contract::CoreEffect::ShowInPhotos(id) => Some(id.as_str()),
+        contract::CoreEffect::RevealPath(_) => panic!("it has no file"),
+        _ => None,
+    });
+    assert_eq!(photo, Some("a"));
+}

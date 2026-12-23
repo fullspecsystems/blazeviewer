@@ -455,3 +455,16 @@ from these tests, not from the code.
   - `scripts/photos-check.sh` ran through on a real library: 36 of 36 pictures had the right shape, 34 the right
     colours, 2 were slightly off (Giz is looking at their colour profiles).
   - For Giz, with the owner's go for each download: `--download 3`, cancelling at 0.2, 0.5 and 1 s, videos.
+- 2026-12-23, late morning (Rowan): **videos and Live Photos play in the library.** `CoreEffect::PlayLibraryVideo` names
+  the photo, and `LibraryFilm.swift` asks Photos: an `AVPlayerItem` for a video (streamed, as edited), the paired
+  film's bytes in memory for a Live Photo. Then the ordinary Mac player takes over. A Live Photo has no movie
+  controls and is a photo again at its end. No FFmpeg, no poster read, no probe: there's no file. Photos gets 20
+  seconds without a word before it's given up.
+  - Not in yet: a video's real codec in the info line, copying a frame, Loop, Bounce and Long Exposure as Photos
+    plays them (they show their still or play once).
+  - **Show in Apple Photos** is in the File menu, the right-click menu and the toolbar in place of Show in Finder,
+    while a library is open (`ApplePhotos.swift`). It runs Photos' own command through `osascript`, so macOS asks once
+    whether Blaze may control Photos. **Untried with a real library.** A release also needs the
+    `com.apple.security.automation.apple-events` entitlement.
+  - Tried on the test Mac with a pretend library: a video plays and pauses, a Live Photo plays once and is a photo
+    again. The request to Photos itself (`LibraryFilm.swift`) has only been compiled.
