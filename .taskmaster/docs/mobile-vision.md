@@ -55,6 +55,40 @@ The insight that makes touch delete/sort pleasant: batch it.
 This cull/sort flow is arguably *the* killer use case for a speed-first viewer, and
 it's something the built-in Photos apps do clumsily.
 
+### The blaze throttle (JD's idea, 2026-12-22)
+
+> Status: idea only, no work started. It would replace the fixed long-press ramp in step 1.
+
+Hold a finger down and drag along a spring-loaded slider, visible or invisible. The further
+right the finger is, the faster photos go by. Let go and it springs back and stops. It works
+like the jog wheel on a video deck, and gives finer control over speed than holding a key does.
+
+Suggestions to try with it, not decided:
+
+- **Start where the finger lands.** JD described it springing from the middle of the screen, or
+  as a hold on the right side. A floating start point means never having to look for the control,
+  and the thumb can stay near the edge, off the photo.
+- **Drag left to go backward**, so easing back after an overshoot is part of the same motion.
+- **Make the slow end gentle.** Give most of the travel to about 2 to 15 photos a second, where
+  people can still recognize things, and keep the top speeds for the far end. The display's
+  refresh rate is the ceiling for showing every photo.
+- **Let go to stop and sharpen**, using the same rule for stopping as task #88.
+- **Show the date while moving** when the source is sorted by date taken, so people can tell
+  where they are.
+
+To work out:
+
+- **Telling gestures apart.** A quick swipe should still move one photo, and a drag on a zoomed
+  photo should still pan it. A short hold before the throttle engages may be enough. It also
+  has to avoid the system's own edge gestures, and tap to mark in step 2.
+- **Access without a drag.** VoiceOver and Switch Control users need another way to set the
+  speed. Check how it should behave with Reduce Motion and Dim Flashing Lights on.
+- **Where the speed curve lives.** Mapping finger distance to speed is pure logic, so it belongs
+  in the shared core with tests. The shell should only report the finger's position.
+
+A rough click-and-drag version on the Mac would be a cheap first test of whether controlling
+the speed is fun. It can't show how a thumb on glass feels, so that still needs a real device.
+
 ## The two OS constraints to design around
 
 Everything else is clean; these two shape the design.
@@ -156,7 +190,8 @@ mode — "hand off to an editor" is the robust path and fully covers third-party
 ## Open question (product, not tech)
 
 The tech is ready; the *thesis for touch* needs its own answer: **what is "fast
-flick-through" on a touchscreen?** Hold-to-Blaze is the hypothesis. It wants real
+flick-through" on a touchscreen?** Hold-to-Blaze is the hypothesis, and
+[the blaze throttle](#the-blaze-throttle-jds-idea-2026-12-22) is the leading form of it. It wants real
 on-device validation — the whole value proposition rides on it feeling as good as the
 keyboard does on desktop.
 
