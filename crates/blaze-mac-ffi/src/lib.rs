@@ -727,6 +727,7 @@ impl AppCoreHandle {
         &mut self,
         library: std::sync::Arc<dyn blaze_app_core::library_view::PhotoLibrary>,
     ) {
+        self.core.now = Instant::now();
         let waker = self.waker.clone();
         let wake = std::sync::Arc::new(move || waker.wake());
         let options = blaze_app_core::library_view::LibraryOptions {
@@ -961,6 +962,11 @@ impl AppCoreHandle {
         self.core.thumbnail_name(i)
     }
 
+    /// What to show when that's too wide. Empty = shorten it in the middle.
+    fn thumb_day(&self, i: usize) -> String {
+        self.core.thumbnail_day(i).unwrap_or_default()
+    }
+
     /// Whether the cell is an archive **door** — typed off the path, no I/O (task #105).
     ///
     /// A door has no thumbnail to decode: its frame is a 1×1 transparent sentinel, so a
@@ -1062,6 +1068,7 @@ impl AppCoreHandle {
 
     /// The strip's All | Selected.
     fn show_only_selected(&mut self, only: bool) {
+        self.core.now = Instant::now();
         self.core.show_only_selected(only);
     }
 
@@ -1073,6 +1080,7 @@ impl AppCoreHandle {
 
     /// A strip cell click: absolute jump + the instant thumb-preview present.
     fn thumb_click(&mut self, i: usize) {
+        self.core.now = Instant::now();
         self.core.thumb_jump(i);
     }
 
@@ -1662,6 +1670,7 @@ impl AppCoreHandle {
         self.core.current_disc_title().map_or(-1, |i| i as i64)
     }
     fn play_disc_title(&mut self, deck: u64, row: usize) {
+        self.core.now = Instant::now();
         self.core.play_disc_title(deck, row)
     }
 
@@ -6083,6 +6092,7 @@ mod ffi {
         fn thumb_height(&self, i: usize) -> u32;
         fn thumb_rgba(&self, i: usize) -> Vec<u8>;
         fn thumb_name(&self, i: usize) -> String;
+        fn thumb_day(&self, i: usize) -> String;
         fn thumb_archive(&self, i: usize) -> bool;
         fn thumb_badge(&self, i: usize) -> u8;
         fn thumb_rotation(&self, i: usize) -> u8;
@@ -6564,6 +6574,21 @@ mod tests {
     /// by a drain. Escape resolves (default keymap) to `Action::Quit`, a HOST-side flow
     /// command — so the drain must contain `ShellFlowAction("quit")` (NOT `CoreEffect::Quit`;
     /// the host runs the quit teardown), even on a headless core with no photos.
+    /// The clock only moves with an event, and the window sleeps in between. A photo someone clicked
+    /// on after a while seemed to have been there for just as long: an empty card came up at once.
+    #[test]
+    fn a_click_on_a_thumbnail_moves_the_clock() {
+        let mut h = test_handle(1920, 1080, 2.0);
+        let before = h.core.now;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.thumb_click(0);
+        assert!(h.core.now > before);
+        let before = h.core.now;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.show_only_selected(true);
+        assert!(h.core.now > before);
+    }
+
     #[test]
     fn event_in_produces_effects_out() {
         let mut h = test_handle(1920, 1080, 2.0);

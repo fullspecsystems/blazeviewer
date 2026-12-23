@@ -52,6 +52,21 @@ impl AppCore {
         self.library_view.as_ref()?.library.date_text(taken)
     }
 
+    /// The same in short, for its thumbnail.
+    pub(super) fn library_stamp(&self, item: usize) -> Option<String> {
+        let taken = self.source.library_item(item)?.taken?;
+        let offset = self.library_view.as_ref()?.library.utc_offset(taken);
+        Some(crate::library_view::stamp(taken + offset))
+    }
+
+    /// Only the day, for a thumbnail too narrow for [`thumbnail_name`](Self::thumbnail_name) when
+    /// that's a date.
+    pub fn thumbnail_day(&self, item: usize) -> Option<String> {
+        let stamp = self.library_stamp(item)?;
+        let day = stamp.split(' ').next()?;
+        self.source.name(item).is_empty().then(|| day.to_string())
+    }
+
     /// The name of the spot where the photo was taken. Looked up on this computer.
     pub(super) fn library_spot(&self, item: usize) -> Option<String> {
         let id = &self.source.library_item(item)?.id;

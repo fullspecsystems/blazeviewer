@@ -38,6 +38,10 @@ pub trait PhotoLibrary: PhotoProvider {
     }
     /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
     fn date_text(&self, taken: i64) -> Option<String>;
+    /// How many seconds this computer's clock was ahead of UTC at that time. Asked on the main thread.
+    fn utc_offset(&self, _at: i64) -> i64 {
+        0
+    }
     /// Where a photo was taken: latitude and longitude, in degrees. Asked on the main thread.
     fn taken_at(&self, _id: &str) -> Option<(f64, f64)> {
         None
@@ -124,6 +128,23 @@ pub struct LibraryView {
     pub(crate) spot: RefCell<Option<(Arc<str>, Option<String>)>>,
 }
 
+/// "2025-08-07 08:12", from the seconds since 1970 on the local clock. Short enough for the label of a
+/// thumbnail, and it reads the same everywhere.
+pub(crate) fn stamp(local: i64) -> String {
+    let (days, secs) = (local.div_euclid(86_400), local.rem_euclid(86_400));
+    // Howard Hinnant's civil_from_days: years start in March, so a leap day comes last.
+    let z = days + 719_468;
+    let (era, day) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let d = day - (153 * month + 2) / 5 + 1;
+    let m = if month < 10 { month + 3 } else { month - 9 };
+    let y = year + era * 400 + i64::from(m <= 2);
+    let (hours, minutes) = (secs / 3600, secs / 60 % 60);
+    format!("{y:04}-{m:02}-{d:02} {hours:02}:{minutes:02}")
+}
+
 fn own(id: CollectionId) -> Collection {
     Collection {
         id,
@@ -169,5 +190,26 @@ impl LibraryView {
             .as_ref()
             .map(|l| &l.what)
             .or(self.current.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stamp;
+
+    #[test]
+    fn a_stamp_is_the_date_and_time_in_short() {
+        for (at, text) in [
+            (0, "1970-01-01 00:00"),
+            (-1, "1969-12-31 23:59"),
+            (951_782_399, "2000-02-28 23:59"),
+            (951_782_400, "2000-02-29 00:00"),
+            (1_709_251_199, "2024-02-29 23:59"),
+            (1_754_554_320, "2025-08-07 08:12"),
+            (4_107_542_400, "2100-03-01 00:00"),
+            (-2_208_988_800, "1900-01-01 00:00"),
+        ] {
+            assert_eq!(stamp(at), text);
+        }
     }
 }

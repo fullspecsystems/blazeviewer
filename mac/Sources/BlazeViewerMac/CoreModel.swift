@@ -1604,6 +1604,7 @@ final class CoreModel {
     }
 
     func thumbName(_ i: Int) -> String { core.thumb_name(UInt(i)).toString() }
+    func thumbDay(_ i: Int) -> String { core.thumb_day(UInt(i)).toString() }
     func thumbBadge(_ i: Int) -> Int { Int(core.thumb_badge(UInt(i))) }
     /// Whether the cell is an archive door — it draws the folder artwork instead of a
     /// thumbnail, which it has none of (task #105). Typed off the path: the strip never

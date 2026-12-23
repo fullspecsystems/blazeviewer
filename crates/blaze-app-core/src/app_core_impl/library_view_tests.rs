@@ -131,6 +131,10 @@ impl PhotoLibrary for Fake {
         Some(format!("day {taken}"))
     }
 
+    fn utc_offset(&self, _: i64) -> i64 {
+        -7 * 3600
+    }
+
     fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
         self.spots_asked.fetch_add(1, Ordering::Relaxed);
         (id == "b").then_some((49.3017, -123.1417))
@@ -1229,6 +1233,20 @@ fn an_album_gets_its_rest_whatever_happens_in_between() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(r.core.source.len(), 5);
+}
+
+/// The owner's wish: photos without a name have their date under the thumbnail, in short.
+#[test]
+fn thumbnails_say_when_a_photo_was_taken() {
+    let r = opened();
+    assert_eq!(
+        r.core.thumbnail_name(1),
+        "1969-12-31 17:00",
+        "on the local clock"
+    );
+    assert_eq!(r.core.thumbnail_day(1).as_deref(), Some("1969-12-31"));
+    assert_eq!(r.core.thumbnail_name(0), "", "nobody knows when");
+    assert_eq!(r.core.thumbnail_day(0), None);
 }
 
 /// Photos has only coordinates for a Mac app. The name comes from a list in Blaze.

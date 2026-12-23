@@ -31,7 +31,7 @@ use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSError,
-    NSNumber, NSSortDescriptor, NSString,
+    NSNumber, NSSortDescriptor, NSString, NSTimeZone,
 };
 use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
@@ -273,6 +273,11 @@ impl PhotoLibrary for PhotosLibrary {
             NSDateFormatterStyle::ShortStyle,
         );
         Some(text.to_string())
+    }
+
+    fn utc_offset(&self, at: i64) -> i64 {
+        let date = NSDate::dateWithTimeIntervalSince1970(at as f64);
+        NSTimeZone::localTimeZone().secondsFromGMTForDate(&date) as i64
     }
 
     /// Photos knows the names as well, but only has the coordinates for a Mac app.

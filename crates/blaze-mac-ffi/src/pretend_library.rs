@@ -237,6 +237,10 @@ impl PhotoLibrary for PretendLibrary {
         Some(format!("Day {}", (taken - 1_752_000_000) / 90_000 + 1))
     }
 
+    fn utc_offset(&self, _: i64) -> i64 {
+        -7 * 3600
+    }
+
     /// A trip around the world. Every fifth photo doesn't know.
     fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
         let sights = [

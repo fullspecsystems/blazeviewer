@@ -317,7 +317,7 @@ struct ThumbCell: View {
             // An exact-height, centered label band: the gap above the label
             // (the VStack spacing) and below it (the cell padding) both equal
             // the top-of-cell gap, so the filename sits visually centered.
-            Text(model.thumbName(index))
+            label
                 .font(.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -355,6 +355,20 @@ struct ThumbCell: View {
         }
         .onHover { hovered = $0 }
         .help(model.thumbName(index))
+    }
+
+    /// A name can lose its middle. A date in a narrow panel loses its time.
+    @ViewBuilder
+    private var label: some View {
+        let day = model.thumbDay(index)
+        if day.isEmpty {
+            Text(model.thumbName(index))
+        } else {
+            ViewThatFits(in: .horizontal) {
+                Text(model.thumbName(index))
+                Text(day)
+            }
+        }
     }
 
     @ViewBuilder

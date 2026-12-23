@@ -38,6 +38,10 @@ impl AppCore {
             };
         }
         let name = self.source.name(i);
+        // A library's photos have no names worth showing.
+        if let Some(date) = self.library_stamp(i).filter(|_| name.is_empty()) {
+            return date;
+        }
         name.rsplit(['/', '\\']).next().unwrap_or(name).to_string()
     }
 
