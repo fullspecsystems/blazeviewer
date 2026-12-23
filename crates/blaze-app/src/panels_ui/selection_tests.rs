@@ -1,0 +1,230 @@
+use super::*;
+
+const TALL: egui::Vec2 = egui::vec2(900.0, 900.0);
+
+/// The strip in a window without a screen.
+struct Window {
+    ctx: egui::Context,
+    core: AppCore,
+    strip: ThumbStripState,
+    size: egui::Vec2,
+    width: f32,
+}
+
+impl Window {
+    fn new(core: AppCore, size: egui::Vec2, width: f32) -> Self {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        let strip = ThumbStripState::default();
+        let mut window = Self {
+            ctx,
+            core,
+            strip,
+            size,
+            width,
+        };
+        for _ in 0..3 {
+            window.draw(Vec::new());
+        }
+        window
+    }
+
+    fn draw(&mut self, events: Vec<egui::Event>) -> Vec<PanelAction> {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            events,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let (core, strip, width) = (&self.core, &mut self.strip, self.width);
+        let _ = self.ctx.run(raw, |ctx| {
+            thumbs_panel(
+                ctx,
+                core,
+                strip,
+                true,
+                235,
+                0.0,
+                width,
+                1.0,
+                None,
+                &mut actions,
+            );
+        });
+        let layout = |a: &PanelAction| {
+            !matches!(
+                a,
+                PanelAction::PaneResizeZone(_) | PanelAction::ThumbViewport { .. }
+            )
+        };
+        actions.retain(layout);
+        actions
+    }
+
+    /// Click and take over what that asks for, as the shell does.
+    fn click(&mut self, x: f32, y: f32) -> Vec<PanelAction> {
+        let pos = egui::pos2(x, y);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut actions = self.draw(vec![egui::Event::PointerMoved(pos)]);
+        actions.extend(self.draw(vec![button(true)]));
+        actions.extend(self.draw(vec![button(false)]));
+        for action in &actions {
+            match action {
+                PanelAction::ThumbSelect(i) => self.core.click_selected(*i, false),
+                PanelAction::ShowOnlySelected(only) => self.core.show_only_selected(*only),
+                PanelAction::DispatchAction(Action::DeselectAll) => self.core.deselect_all(),
+                _ => {}
+            }
+        }
+        for _ in 0..2 {
+            actions.extend(self.draw(Vec::new()));
+        }
+        actions
+    }
+
+    fn cell_height(&self) -> f32 {
+        let box_w = self.width - 2.0 * STRIP_PAD - 2.0 * CELL_INNER_PAD;
+        (box_w * 2.0 / 3.0).round() + CELL_INNER_PAD + LABEL_HEIGHT + 2.0 * LABEL_GAP + CELL_GAP
+    }
+
+    /// Where the first thumbnail starts. The strip is at its top.
+    fn strip_top(&self) -> f32 {
+        // These photos have no path bar: their folder isn't a full path.
+        EDGE + HEADER_H + 1.0 + FILTER_H + 1.0
+    }
+
+    /// The circle of the `cell`th thumbnail from the top.
+    fn circle(&self, cell: f32) -> (f32, f32) {
+        let top = self.strip_top() + cell * self.cell_height();
+        (EDGE + self.width - STRIP_PAD - 16.0, top + 16.0)
+    }
+
+    fn filter(&self, right: bool) -> (f32, f32) {
+        let x = if right { 0.75 } else { 0.25 };
+        (
+            EDGE + self.width * x,
+            self.strip_top() - 1.0 - FILTER_H / 2.0,
+        )
+    }
+}
+
+/// The first photo is on screen, so the strip is at its top.
+fn window(some: bool, size: egui::Vec2, width: f32) -> Window {
+    let mut core = sample(some, false);
+    core.playlist.jump_to(0);
+    Window::new(core, size, width)
+}
+
+#[test]
+fn the_circle_selects_and_the_rest_of_the_cell_goes_to_the_photo() {
+    let mut w = window(false, TALL, TREE_WIDTH);
+    let (x, y) = w.circle(1.0);
+    let done = w.click(x, y);
+    assert!(
+        matches!(done[..], [PanelAction::ThumbSelect(1)]),
+        "{}",
+        done.len()
+    );
+    assert_eq!(*w.core.selection.items(), [1]);
+    let done = w.click(x - 100.0, y + 40.0);
+    assert!(
+        matches!(done[..], [PanelAction::ThumbClick(1)]),
+        "{}",
+        done.len()
+    );
+    // Its foot has come up. The thumbnails haven't moved.
+    let done = w.click(x, y);
+    assert!(
+        matches!(done[..], [PanelAction::ThumbSelect(1)]),
+        "{}",
+        done.len()
+    );
+    assert!(w.core.selection.is_empty());
+}
+
+#[test]
+fn the_selected_view_has_only_those_and_acts_on_the_right_ones() {
+    let mut w = window(true, TALL, TREE_WIDTH); // 1, 2 and 5
+    let (x, y) = w.filter(true);
+    let done = w.click(x, y);
+    assert!(
+        matches!(done[..], [PanelAction::ShowOnlySelected(true)]),
+        "{}",
+        done.len()
+    );
+    let (x, y) = w.circle(2.0);
+    let done = w.click(x - 100.0, y + 40.0);
+    assert!(
+        matches!(done[..], [PanelAction::ThumbClick(5)]),
+        "{}",
+        done.len()
+    );
+    let (x, y) = w.circle(0.0);
+    let done = w.click(x, y);
+    // The strip gets shorter by itself then, which isn't someone scrolling.
+    assert!(
+        matches!(done[..], [PanelAction::ThumbSelect(1)]),
+        "{}",
+        done.len()
+    );
+    assert_eq!(*w.core.selection.items(), [2, 5]);
+    let (x, y) = w.filter(false);
+    w.click(x, y);
+    assert!(!w.core.selection.only);
+}
+
+/// Every layout of the foot has its buttons where they're drawn, and inside the panel.
+#[test]
+fn the_foot_deselects_and_trashes() {
+    let low = egui::vec2(900.0, 420.0);
+    for (size, width) in [
+        (TALL, TREE_WIDTH),
+        (TALL, PANE_WIDTH_MIN),
+        (TALL, 170.0),
+        (low, TREE_WIDTH),
+        (low, PANE_WIDTH_MIN),
+    ] {
+        let mut w = window(true, size, width);
+        let mut foot = Foot::Wide;
+        let _ = w.ctx.run(egui::RawInput::default(), |ctx| {
+            egui::Area::new(egui::Id::new("foot")).show(ctx, |ui| {
+                foot = Foot::new(ui, width, size.y - 2.0 * EDGE);
+            });
+        });
+        assert_eq!(foot == Foot::OneLine, size == low);
+        assert!(width > 200.0 || foot == Foot::Narrow);
+        w.draw(Vec::new());
+        let trash = |w: &mut Window| {
+            let bottom = w.size.y - EDGE;
+            let right = EDGE + w.width - PAD;
+            match foot {
+                Foot::OneLine => w.click(right - 24.0 - GAP - 18.0, bottom - PAD - 15.0),
+                _ => w.click(right - 30.0, bottom - PAD - 15.0),
+            }
+        };
+        let deselect = |w: &mut Window| {
+            let bottom = w.size.y - EDGE;
+            let right = EDGE + w.width - PAD;
+            let up = match foot {
+                Foot::OneLine => 15.0,
+                Foot::Narrow => 46.0 + GAP + HEAD_H / 2.0,
+                Foot::Wide => BUTTON_H + GAP + HEAD_H / 2.0,
+            };
+            w.click(right - 12.0, bottom - PAD - up)
+        };
+        let done = trash(&mut w);
+        let trashed = PanelAction::DispatchAction(Action::DeleteSelected);
+        assert!(
+            matches!((&done[..], &trashed), ([PanelAction::DispatchAction(a)], PanelAction::DispatchAction(b)) if a == b),
+            "{size:?} {width} {}",
+            done.len()
+        );
+        deselect(&mut w);
+        assert!(w.core.selection.is_empty(), "{size:?} {width}");
+    }
+}

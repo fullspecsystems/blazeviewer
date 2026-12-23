@@ -120,6 +120,12 @@ pub enum PanelAction {
     InspectorResizeZone(egui::Rect),
     /// A thumbnail cell click: absolute jump + instant thumb-preview present (`thumb_jump`).
     ThumbClick(usize),
+    /// A click on a thumbnail's circle (task #259).
+    ThumbSelect(usize),
+    /// All | Selected above the strip.
+    ShowOnlySelected(bool),
+    /// Move or copy everything that's selected to this Quick Sort slot.
+    SortSelected(u8),
     /// The strip's visible + overscan inclusive index ranges — the demand window that fills
     /// and eviction protect (reported only when the range changes).
     ThumbViewport {
@@ -449,6 +455,8 @@ pub struct PanelFrame {
     pub play_hint: Option<PlayHintFrame>,
     /// The card for a file that can't be shown: all there is on screen for that item.
     pub failure: Option<FailureCard>,
+    /// The photo on screen is selected (task #259).
+    pub selected: bool,
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<blaze_app_core::app_core::DoorCard>,
@@ -562,6 +570,7 @@ impl PanelFrame {
             // Shell-owned (fade timing); the shell sets this in `render_overlay_frame`.
             play_hint: None,
             failure: FailureCard::snapshot(core),
+            selected: core.selected_here(),
             door: core.door_card(),
             dark: core.hud_dark,
             panel_alpha: opacity_to_alpha(core.settings.info_opacity),
@@ -648,6 +657,14 @@ pub fn build(
     }
     if let Some(card) = &frame.failure {
         failure_card(ctx, &p, alpha, content, card, actions);
+    }
+    if frame.selected {
+        let beside = match (&frame.inspector, &frame.export) {
+            (Some(_), _) => frame.inspector_width + EDGE / 2.0,
+            (None, Some(_)) => EXPORT_WIDTH + EDGE / 2.0,
+            (None, None) => 0.0,
+        };
+        selection::sign(ctx, frame.top_inset, beside);
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, info, actions);
@@ -1147,6 +1164,7 @@ const INFO_BAR_H: f32 = 4.0;
 const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
 mod playback;
+mod selection;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use playback::picker_popup;
 #[cfg(test)]
@@ -4465,7 +4483,9 @@ pub struct ThumbStripState {
     /// The deck the strip was last drawn for (`AppCore::text_gen`, which moves only when a deck
     /// is replaced, not as a scan streams more in): a new one (a folder opened from the path bar
     /// or the tree) starts the strip over at its current item and reports its viewport afresh.
-    deck: Option<u64>,
+    deck: Option<(u64, bool)>,
+    /// How many cells it drew. With fewer of them the strip can move by itself.
+    count: usize,
     /// The path bar's steps and their ids, kept until the deck or its path changes (task #185).
     crumbs: Option<CachedCrumbs>,
 }
@@ -4668,11 +4688,13 @@ pub fn thumbs_panel(
     actions: &mut Vec<PanelAction>,
 ) {
     let p = Palette::new(dark);
-    let count = core.source.len();
-    let current = core.playlist.current();
+    // Cells, not photos: the Selected view leaves some out (task #259).
+    let count = core.strip_len();
+    let current = core.strip_current();
     let max_h = panel_max_height(ctx, 200.0, top_inset, 0.0);
-    // A new deck: forget the old one's scroll and viewport, and center its current item.
-    let deck = core.text_gen;
+    // A new deck, or the other view of it: forget the scroll and viewport, and center the current
+    // item.
+    let deck = (core.text_gen, core.selection.only);
     let new_deck = state.deck.replace(deck) != Some(deck);
     if new_deck {
         state.last_viewport = None;
@@ -4691,6 +4713,7 @@ pub fn thumbs_panel(
     // Collected inside the scroll closure, applied after so `actions` isn't double-borrowed.
     let mut keep: std::collections::HashSet<(usize, u64)> = std::collections::HashSet::new();
     let mut clicked: Option<usize> = None;
+    let mut selected: Option<usize> = None;
     let mut new_range: Option<(usize, usize)> = None;
 
     sdf_panel(
@@ -4722,12 +4745,18 @@ pub fn thumbs_panel(
                 actions.push(PanelAction::CloseThumbs);
             }
             groove(ui, &p);
-            let bar_h = path_bar(ui, &p, core, state, actions);
+            let mut bar_h = path_bar(ui, &p, core, state, actions);
+            bar_h += selection::filter_bar(ui, &p, core, actions);
+            let foot = selection::Foot::new(ui, pane_width, max_h);
+            bar_h += foot.height(core);
 
             // The strip body: a virtualized ScrollArea over uniform-pitch rows. Fit it to the
             // deck, capped at the available height, then scroll. `clip_rect_margin = 0` so
             // scrolled-out rows don't bleed a sliver past the panel (the tree's lesson).
-            let content_h = count as f32 * row_pitch + 8.0;
+            let content_h = match count {
+                0 if core.selection.only => 170.0,
+                _ => count as f32 * row_pitch + 8.0,
+            };
             let body_h = content_h.min(max_h - HEADER_H - 1.0 - bar_h).max(60.0);
             ui.visuals_mut().clip_rect_margin = 0.0;
 
@@ -4748,10 +4777,16 @@ pub fn thumbs_panel(
             }
             let out = area.show_rows(ui, row_pitch, count.max(1), |ui, row_range| {
                 if count == 0 {
+                    if core.selection.only {
+                        selection::nothing(ui, &p, core);
+                    }
                     return;
                 }
                 new_range = Some((row_range.start, row_range.end.saturating_sub(1)));
-                for i in row_range {
+                for cell in row_range {
+                    let Some(i) = core.strip_item(cell) else {
+                        continue;
+                    };
                     let (row_rect, _) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), row_pitch),
                         egui::Sense::hover(),
@@ -4766,20 +4801,25 @@ pub fn thumbs_panel(
                         core,
                         state,
                         i,
-                        current == Some(i),
+                        current == Some(cell),
                         card,
                         box_width,
                         box_height,
                         &mut keep,
                         &mut clicked,
                     );
+                    let on = core.is_selected(i);
+                    if selection::circle(ui, i, card, box_width, on) {
+                        selected = Some(i);
+                    }
                 }
             });
 
             // User-scroll detection: an offset change we did NOT program is the user grabbing
             // the strip → detach auto-follow (generation-fenced, like the SwiftUI shell).
             let off = out.state.offset.y;
-            if target_off.is_none() {
+            let same = std::mem::replace(&mut state.count, count) == count;
+            if target_off.is_none() && same {
                 if let Some(prev) = state.last_offset {
                     if (prev - off).abs() > 0.5 {
                         actions.push(PanelAction::ThumbUserScrolled);
@@ -4787,6 +4827,7 @@ pub fn thumbs_panel(
                 }
             }
             state.last_offset = Some(off);
+            selection::foot(ui, &p, core, foot, pane_width, actions);
 
             let (w, zone) = resize_handle(
                 ui,
@@ -4812,6 +4853,9 @@ pub fn thumbs_panel(
     if let Some(i) = clicked {
         actions.push(PanelAction::ThumbClick(i));
     }
+    if let Some(i) = selected {
+        actions.push(PanelAction::ThumbSelect(i));
+    }
     if let Some((lo, hi)) = new_range {
         let rows = (hi - lo) + 1;
         let over = rows * 2;
@@ -4828,6 +4872,24 @@ pub fn thumbs_panel(
     }
     // Free textures for cells no longer in demand (kept = materialized this frame).
     state.textures.retain(|k, _| keep.contains(k));
+}
+
+/// The strip with a selection, for `--settings-shot --tab=selection`: `PB_SHOT_ONLY=1` shows only what's
+/// selected, `PB_SHOT_NONE=1` selects nothing, `PB_SHOT_PANE` sets the width.
+pub fn selection_shot(ctx: &egui::Context, dark: bool) {
+    let set = |name: &str| std::env::var(name).ok();
+    let core = selection::sample(set("PB_SHOT_NONE").is_none(), set("PB_SHOT_ONLY").is_some());
+    let width = set("PB_SHOT_PANE").and_then(|w| w.parse().ok());
+    let width = width.unwrap_or(TREE_WIDTH);
+    ctx.style_mut(|s| s.animation_time = 0.0); // the picture is of the end of it
+    let mut strip = ThumbStripState::default();
+    let actions = &mut Vec::new();
+    thumbs_panel(
+        ctx, &core, &mut strip, dark, 235, 0.0, width, 1.0, None, actions,
+    );
+    if core.selected_here() {
+        selection::sign(ctx, 0.0, 0.0);
+    }
 }
 
 /// The Thumbnails path bar (task #185) under the tab header: where the current photo is, from

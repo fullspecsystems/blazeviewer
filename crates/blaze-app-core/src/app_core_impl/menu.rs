@@ -73,6 +73,7 @@ impl AppCore {
             go_to_page_enabled: false,
             file_actions_enabled,
             cancel_scan_enabled,
+            selection: Default::default(), // the shells set it from `selection_state()`
             undo,
             native_fullscreen_engaged,
             space_toggles_video: false, // the shells override (see the field's doc)
@@ -110,6 +111,7 @@ impl AppCore {
         let state = contract::ContextMenuState {
             has_image: true,
             has_motion: self.has_motion(item) || self.item_is_video(item),
+            selected: self.is_selected(item),
             can_reveal: self.can_reveal(),
             can_modify_file: self.can_modify_file(),
             fullscreen: !self.windowed,

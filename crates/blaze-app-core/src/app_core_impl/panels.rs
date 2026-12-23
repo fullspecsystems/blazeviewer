@@ -243,6 +243,9 @@ impl AppCore {
                     row("Export…", sc(Action::Export)),
                     // In Export mode `Y` flicks between the export and the original (rung 3).
                     row("Export: show the original", sc(Action::CompareToggle)),
+                    row("Select or deselect", sc(Action::ToggleSelected)),
+                    row("Show selected", sc(Action::ShowSelected)),
+                    row("Deselect all", sc(Action::DeselectAll)),
                     row("Undo", sc(Action::Undo)),
                     row(trash, sc(Action::Delete)),
                     row("Delete permanently", sc(Action::DeletePermanent)),

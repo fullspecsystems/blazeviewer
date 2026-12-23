@@ -6,6 +6,25 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Selecting photos (all platforms)**
+
+- **V** selects the photo on screen or takes it out. A large round check in the window's top right
+  corner shows that it's selected. It's a sign, not a button.
+- Every thumbnail has a circle in its top right corner to click. **Shift-click** selects everything
+  from the last click to this one.
+- **All | Selected** at the top of the Thumbnails panel, also **Shift+V**. While it shows Selected, Next,
+  Previous, Random and the slideshow go through those only.
+- At the panel's foot: how many, **Deselect** (⇧⌘A, Ctrl+Shift+A), **Move to…** with the Quick Sort folders
+  (a slot set to Copy copies), and **Trash** (**Delete** on Windows and Linux). One Undo takes the whole
+  command back, and the photos are selected again.
+- Also in the menus: Edit ▸ Select, Show Selected, Deselect All, and File ▸ Move Selected To (not in the
+  Linux menu bar) and Move Selected to Trash (Delete Selected on Windows and Linux).
+- Every other key still acts on the photo on screen only. Say so plainly: Delete deletes one photo.
+- Files can be moved and deleted, photos inside an archive or pages of a PDF can only be selected.
+- Kept for each folder until Blaze quits, never saved. The Privacy guide can say that.
+- Guides: Thumbnails or a new Selecting guide, Quick Sort, Delete and Undo, Shortcuts. New pictures of
+  the Thumbnails panel, Mac and Windows. Exporting several at once doesn't exist yet.
+
 **Unreleased · Rowan · Apple photo libraries stay closed (all platforms)**
 
 - A `.photoslibrary` (or an iPhoto or Aperture library) shows as one item with a card:

@@ -94,7 +94,7 @@ struct ThumbnailsPanelView: View {
     /// The generation of our own in-flight follow-scroll animation, so observed
     /// scroll movement during it is not treated as the user grabbing the list.
     @State private var animatingGen: UInt64 = 0
-    /// The item our last follow scroll centered — the smooth-vs-snap distance rule.
+    /// The cell our last follow scroll centered — the smooth-vs-snap distance rule.
     @State private var lastCentered = -1
 
     /// The breadcrumb strip's height (task #129): a path-bar row + its divider. Folded into the
@@ -104,6 +104,14 @@ struct ThumbnailsPanelView: View {
     private var showBreadcrumb: Bool { !model.breadcrumbPath.isEmpty }
     private var chromeHeight: CGFloat {
         PanelMetrics.headerHeight + 2 + (showBreadcrumb ? breadcrumbHeight : 0)
+            + StripFilterBar.height + 1 + (model.selectedCount > 0 ? (lowWindow ? 48 : 80) : 0)
+    }
+    /// Little height to spare: the foot gives some of its own to the thumbnails.
+    private var lowWindow: Bool { maxHeight < 430 }
+    /// Scroll bars that are always there (a mouse, or the system setting) take room of their own.
+    private var scrollBar: CGFloat {
+        guard NSScroller.preferredScrollerStyle == .legacy else { return 0 }
+        return NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
     }
     /// Strip side inset + the cell's own inner padding around the photo
     /// (owner polish #1: ONE cell background, photo breathing room inside it).
@@ -116,7 +124,7 @@ struct ThumbnailsPanelView: View {
     private let labelHeight: CGFloat = 15
     private let cellGap: CGFloat = 6
     private var paneWidth: CGFloat { min(model.treeWidth, maxWidth) }
-    private var cellWidth: CGFloat { max(80, paneWidth - 2 * stripPad) }
+    private var cellWidth: CGFloat { max(80, paneWidth - 2 * stripPad - scrollBar) }
     private var boxWidth: CGFloat { cellWidth - 2 * cellInnerPad }
     /// Fixed ~3:2 landscape box (the camera-library common case); portraits and
     /// panoramas letterbox inside it — cells NEVER vary, so rotation can't
@@ -144,14 +152,27 @@ struct ThumbnailsPanelView: View {
                 PanelDivider()
             }
 
-            ScrollViewReader { proxy in
-                scrollBody
-                    .onChange(of: model.thumbScrollSeq, initial: true) { _, _ in
-                        followScroll(proxy)
-                    }
+            StripFilterBar(model: model)
+            PanelDivider()
+
+            if model.selectedOnly && model.selectedCount == 0 {
+                NothingSelectedView(model: model)
+            } else {
+                ScrollViewReader { proxy in
+                    scrollBody
+                        .onChange(of: model.thumbScrollSeq, initial: true) { _, _ in
+                            followScroll(proxy)
+                        }
+                }
+            }
+
+            if model.selectedCount > 0 {
+                PanelDivider()
+                SelectionFoot(model: model, oneLine: lowWindow)
             }
         }
-        .frame(width: paneWidth)
+        // The strip takes what the rest leaves over.
+        .frame(width: paneWidth, height: maxHeight)
         .panelBackground(opacity: model.panelOpacity)
         .overlay(alignment: .trailing) {
             // The SHARED left-pane width (both tabs, one knob — the Inspector
@@ -168,33 +189,16 @@ struct ThumbnailsPanelView: View {
     private var scrollBody: some View {
         let scroll = ScrollView {
             LazyVStack(spacing: cellGap) {
-                ForEach(0..<max(model.thumbCount, 0), id: \.self) { i in
-                    ThumbCell(
-                        model: model,
-                        index: i,
-                        boxWidth: boxWidth,
-                        boxHeight: boxHeight,
-                        innerPad: cellInnerPad,
-                        labelGap: labelGap,
-                        labelHeight: labelHeight,
-                        isCurrent: i == model.thumbCurrent,
-                        dirty: model.thumbDirty
-                    )
-                    .id(i)
-                    .frame(height: cellHeight)
-                    .onAppear {
-                        realized.insert(i)
-                        scheduleViewportReport()
-                    }
-                    .onDisappear {
-                        realized.remove(i)
-                        scheduleViewportReport()
-                    }
+                // A cell goes by its photo in both views, so it stays itself when others leave.
+                if let items = model.thumbItems {
+                    ForEach(items, id: \.self) { cell($0) }
+                } else {
+                    ForEach(0..<max(model.thumbCount, 0), id: \.self) { cell($0) }
                 }
             }
             .padding(.vertical, 4)
         }
-        .frame(height: max(160, maxHeight - chromeHeight))
+        .frame(minHeight: 60, maxHeight: .infinity)
         // User-scroll detection (macOS 15+): scroll movement while our own
         // follow animation is NOT in flight is the user grabbing the list →
         // detach auto-follow. On macOS 14 the strip simply always follows.
@@ -210,15 +214,43 @@ struct ThumbnailsPanelView: View {
         return AnyView(scroll)
     }
 
+    private func cell(_ i: Int) -> some View {
+        // Read here so that every cell on screen follows the selection.
+        let _ = model.selectionChanges
+        return ThumbCell(
+            model: model,
+            index: i,
+            boxWidth: boxWidth,
+            boxHeight: boxHeight,
+            innerPad: cellInnerPad,
+            labelGap: labelGap,
+            labelHeight: labelHeight,
+            isCurrent: i == model.thumbCurrent,
+            isSelected: model.isSelected(i),
+            dirty: model.thumbDirty
+        )
+        .id(i)
+        .frame(height: cellHeight)
+        .onAppear {
+            realized.insert(i)
+            scheduleViewportReport()
+        }
+        .onDisappear {
+            realized.remove(i)
+            scheduleViewportReport()
+        }
+    }
+
     /// Report the realized-cell span (visible + SwiftUI's render-ahead) as the
     /// demand viewport, debounced so a fling doesn't spam FFI per cell.
     private func scheduleViewportReport() {
         reportTask?.cancel()
         reportTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled, let lo = realized.min(), let hi = realized.max() else {
-                return
-            }
+            guard !Task.isCancelled,
+                let lo = realized.min().flatMap(model.stripCell),
+                let hi = realized.max().flatMap(model.stripCell)
+            else { return }
             let over = visibleRows * 2
             model.thumbsSetViewport(lo, hi, max(0, lo - over), hi + over)
         }
@@ -233,8 +265,9 @@ struct ThumbnailsPanelView: View {
         let gen = model.thumbScrollGen
         guard item >= 0, gen != 0, gen != animatingGen else { return }
         animatingGen = gen
-        let near = lastCentered >= 0 && abs(item - lastCentered) <= visibleRows * 2
-        lastCentered = item
+        let cell = model.stripCell(item) ?? item
+        let near = lastCentered >= 0 && abs(cell - lastCentered) <= visibleRows * 2
+        lastCentered = cell
         if near {
             withAnimation(.easeOut(duration: 0.14)) {
                 proxy.scrollTo(item, anchor: .center)
@@ -263,6 +296,7 @@ struct ThumbCell: View {
     let labelGap: CGFloat
     let labelHeight: CGFloat
     let isCurrent: Bool
+    let isSelected: Bool
     let dirty: UInt64
 
     @State private var hovered = false
@@ -308,8 +342,14 @@ struct ThumbCell: View {
                     lineWidth: isCurrent ? 1.5 : 1)
         )
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
         .onTapGesture { model.thumbClick(index) }
+        .overlay(alignment: .topTrailing) {
+            // Inside the picture's corner, and smaller in a narrow panel.
+            SelectButton(
+                model: model, item: index, on: isSelected,
+                size: min(26, max(18, boxWidth * 0.11)))
+        }
+        .onHover { hovered = $0 }
         .help(model.thumbName(index))
     }
 

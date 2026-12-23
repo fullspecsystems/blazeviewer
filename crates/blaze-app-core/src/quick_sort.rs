@@ -28,7 +28,8 @@ use crate::file_stamp::FileStamp;
 
 use serde::{Deserialize, Serialize};
 
-use crate::delete::{not_in_a_photo_library, IN_PHOTO_LIBRARY};
+use crate::batch::BatchId;
+use crate::delete::{not_in_a_photo_library, RestoreHandle, IN_PHOTO_LIBRARY};
 use crate::export_worker::{commit_no_clobber, temp_path};
 
 /// How many quick-sort slots exist.
@@ -526,7 +527,14 @@ impl SortedFile {
 }
 
 /// Why a sort failed, in words for the person, at the start of the error. The rest is for the log.
-const REASONS: [&str; 5] = [DISK_FULL, CHANGED, GONE, NO_FOLDER, IN_PHOTO_LIBRARY];
+const REASONS: [&str; 6] = [
+    DISK_FULL,
+    CHANGED,
+    GONE,
+    NO_FOLDER,
+    NO_TRASH,
+    IN_PHOTO_LIBRARY,
+];
 const DISK_FULL: &str = "The disk is full.";
 const CHANGED: &str = "Another program has changed it.";
 const GONE: &str = "It's no longer there.";
@@ -762,6 +770,32 @@ pub struct SortJob {
     /// The photo as it was at the press, which the queue notes: its turn can be minutes away,
     /// behind a film.
     pub(crate) seen: Option<FileStamp>,
+    pub(crate) batch: BatchId,
+    /// Where the undo of a single one goes ([`crate::undo::UndoStack::reserve`]).
+    pub(crate) undo_place: u64,
+}
+
+/// A file on its way to the Trash, or gone for good: one of many ([`crate::batch`]). A single one
+/// goes there right away, see `app_core_impl/delete.rs`.
+#[derive(Clone, Debug)]
+pub(crate) struct TrashJob {
+    pub index: usize,
+    pub path: PathBuf,
+    pub permanent: bool,
+    /// It was playing, so its reader may hold it a moment longer.
+    pub held: bool,
+    /// The file as it was when the command was given. For good: when the question was asked.
+    pub seen: Option<FileStamp>,
+    /// Its Live Photo's movie. For good, it's the one from when the question was asked. Otherwise
+    /// it's found on the way.
+    pub movie: Option<(PathBuf, Option<FileStamp>)>,
+    pub batch: u64,
+}
+
+/// What it takes to bring a trashed photo back. Nothing when it's gone for good.
+pub(crate) struct Trashed {
+    pub handle: Option<RestoreHandle>,
+    pub movie: Option<RestoreHandle>,
 }
 
 /// All edits share the same FIFO, including Undo. Otherwise undo can race
@@ -776,6 +810,15 @@ pub(crate) enum SortWork {
         files: Vec<SortedFile>,
         name: String,
         mode: SortMode,
+        batch: BatchId,
+    },
+    Trash(TrashJob),
+    Restore {
+        index: usize,
+        path: PathBuf,
+        handle: RestoreHandle,
+        movie: Option<RestoreHandle>,
+        batch: u64,
     },
 }
 
@@ -788,6 +831,16 @@ pub(crate) enum SortDone {
         mode: SortMode,
         /// What really happened: a Move that came back as a `Copy` left the sorted file there.
         result: Result<SortMode, UndoError>,
+        batch: BatchId,
+    },
+    Trashed(TrashJob, Result<Trashed, String>),
+    Restored {
+        index: usize,
+        path: PathBuf,
+        batch: u64,
+        /// The photo is back, but its movie is still in the Trash.
+        movie_stayed: bool,
+        result: Result<(), String>,
     },
 }
 
@@ -814,6 +867,7 @@ impl SortWork {
                 files,
                 name,
                 mode,
+                batch,
             } => {
                 let result = match mode {
                     SortMode::Move => undo_move(&from, &to, &sidecars, &files),
@@ -825,9 +879,113 @@ impl SortWork {
                     name,
                     mode,
                     result,
+                    batch,
+                }
+            }
+            Self::Trash(mut job) => {
+                let result = trash_photo(&mut job, trash_one);
+                SortDone::Trashed(job, result)
+            }
+            Self::Restore {
+                index,
+                path,
+                handle,
+                movie,
+                batch,
+            } => {
+                let result = crate::delete::restore(handle);
+                let mut movie_stayed = false;
+                if let (Ok(()), Some(movie)) = (&result, movie) {
+                    if let Err(e) = crate::delete::restore(movie) {
+                        eprintln!("undo: a Live Photo's movie stayed in the Trash: {e}");
+                        movie_stayed = true;
+                    }
+                }
+                SortDone::Restored {
+                    index,
+                    path,
+                    batch,
+                    movie_stayed,
+                    result,
                 }
             }
         }
+    }
+}
+
+/// This drive has no Trash, or the system wouldn't use it. The file is still there, and can only be
+/// deleted for good.
+pub(crate) const NO_TRASH: &str = if cfg!(target_os = "windows") {
+    "This drive has no Recycle Bin."
+} else {
+    "This drive has no Trash."
+};
+
+/// Trash the photo of `job`, or delete it for good, with its Live Photo's movie. Only while it's still
+/// the file that was selected.
+fn trash_photo(
+    job: &mut TrashJob,
+    trash: impl Fn(&Path) -> Result<Option<RestoreHandle>, String>,
+) -> Result<Trashed, String> {
+    not_in_a_photo_library(&job.path)?;
+    let movie = crate::live_pair::live_photo_movie(&job.path);
+    if job.permanent {
+        // Only the one that was there when the question was asked, while it still belongs to it.
+        let now = movie.map(|(path, _)| path);
+        job.movie = job
+            .movie
+            .take()
+            .filter(|(path, _)| Some(path) == now.as_ref());
+    } else {
+        job.movie = movie;
+    }
+    let remove = |path: &Path| match job.permanent {
+        true => crate::delete::delete_permanently(path).map(|()| None),
+        false => trash(path),
+    };
+    let mut tries = if job.held { 8 } else { 0 };
+    let handle = loop {
+        // Another program can have put something else there, a folder even. Look every time.
+        if FileStamp::changed(&job.path, job.seen) || job.path.is_dir() {
+            return Err(CHANGED.into());
+        }
+        match remove(&job.path) {
+            Ok(handle) => break handle,
+            Err(_) if tries > 0 => {
+                tries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(e) if job.path.symlink_metadata().is_err() => return Err(format!("{GONE} {e}")),
+            Err(e) if job.permanent => return Err(e),
+            Err(e) => return Err(format!("{NO_TRASH} {e}")),
+        }
+    };
+    let movie = match &job.movie {
+        Some((movie, stamp)) if !FileStamp::changed(movie, *stamp) => {
+            remove(movie).unwrap_or_else(|e| {
+                eprintln!("a Live Photo's movie stayed: {}: {e}", movie.display());
+                None
+            })
+        }
+        _ => None,
+    };
+    Ok(Trashed { handle, movie })
+}
+
+/// `None`: it worked, but there's no telling where the file went, so it can't be brought back.
+fn trash_one(path: &Path) -> Result<Option<RestoreHandle>, String> {
+    #[cfg(test)]
+    return crate::delete::test_trash(path);
+    #[cfg(not(test))]
+    {
+        // Windows can be told to delete for good instead, and `recycle` then reports success.
+        if !crate::delete::will_recycle(path) {
+            return Err("it's turned off".into());
+        }
+        Ok(match crate::delete::recycle(path)? {
+            crate::delete::RecycleOutcome::Recycled(handle) => Some(handle),
+            crate::delete::RecycleOutcome::Permanent => None,
+        })
     }
 }
 
@@ -848,6 +1006,8 @@ pub struct SortQueue {
     // the UI consumes their results, so the last result cannot sleep forever.
     pending: usize,
     deck: u64,
+    /// Files on their way out of their folder. A folder read meanwhile still lists them.
+    leaving: std::collections::HashSet<PathBuf>,
     /// Tells the worker to finish the file it is on and leave the rest.
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -863,8 +1023,12 @@ impl SortQueue {
             .name("blaze-quick-sort-note".into())
             .spawn(move || {
                 for (deck, mut work) in pressed {
-                    if let SortWork::File(job) = &mut work {
-                        job.seen = FileStamp::of(&job.src);
+                    match &mut work {
+                        SortWork::File(job) => job.seen = FileStamp::of(&job.src),
+                        SortWork::Trash(job) if !job.permanent => {
+                            job.seen = FileStamp::of(&job.path);
+                        }
+                        SortWork::Trash(_) | SortWork::Undo { .. } | SortWork::Restore { .. } => {}
                     }
                     if noted.send((deck, work)).is_err() {
                         break;
@@ -891,6 +1055,7 @@ impl SortQueue {
             done,
             pending: 0,
             deck: 0,
+            leaving: Default::default(),
             stop,
         }
     }
@@ -907,15 +1072,25 @@ impl SortQueue {
         }
     }
 
+    pub(crate) fn leaving(&self) -> impl Iterator<Item = &PathBuf> {
+        self.leaving.iter()
+    }
+
     /// How many files are still to be sorted or returned.
     pub(crate) fn pending(&self) -> usize {
         self.pending
     }
 
     pub(crate) fn submit(&mut self, work: SortWork) -> bool {
+        let leaves = match &work {
+            SortWork::File(job) if job.mode == SortMode::Move => Some(job.src.clone()),
+            SortWork::Trash(job) => Some(job.path.clone()),
+            _ => None,
+        };
         if self.jobs.send((self.deck, work)).is_err() {
             return false;
         }
+        self.leaving.extend(leaves);
         self.pending += 1;
         true
     }
@@ -936,6 +1111,11 @@ impl SortQueue {
         }
         match self.done.try_recv() {
             Ok((deck, done)) => {
+                match &done {
+                    SortDone::Filed(job, _) => self.leaving.remove(&job.src),
+                    SortDone::Trashed(job, _) => self.leaving.remove(&job.path),
+                    SortDone::Undone { .. } | SortDone::Restored { .. } => false,
+                };
                 self.pending -= 1;
                 Some((deck == self.deck, done))
             }
@@ -2061,6 +2241,8 @@ mod tests {
                 t.write("src/a.jpg", "another photo");
             }
             let work = SortWork::File(SortJob {
+                batch: None,
+                undo_place: 0,
                 index: 0,
                 src: src.clone(),
                 dest_dir: t.path("out"),
@@ -2085,6 +2267,8 @@ mod tests {
         let stamp = FileStamp::of(&src);
         let mut queue = SortQueue::new();
         assert!(queue.submit(SortWork::File(SortJob {
+            batch: None,
+            undo_place: 0,
             index: 0,
             src,
             dest_dir: t.path("out"),

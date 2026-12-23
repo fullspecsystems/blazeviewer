@@ -288,6 +288,10 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::RevealLastExport,
             Action::Delete,
             Action::DeletePermanent,
+            Action::ToggleSelected,
+            Action::ShowSelected,
+            Action::DeselectAll,
+            Action::DeleteSelected,
             Action::Undo,
             Action::OpenFile,
             Action::OpenFolder,
@@ -755,6 +759,18 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // The Thumbnails strip — Shift+T beside Shift+F: the left pane's tab pair
         // (bare T is ShowImageText). Task #83.
         one(Action::Thumbnails, "Shift+T"),
+        // V looks like the checkmark it makes (task #259).
+        one(Action::ToggleSelected, "V"),
+        one(Action::ShowSelected, "Shift+V"),
+        one(
+            Action::DeselectAll,
+            if cfg!(target_os = "macos") {
+                "Shift+Cmd+A"
+            } else {
+                "Ctrl+Shift+A"
+            },
+        ),
+        (Action::DeleteSelected, vec![]),
         // Hide/show all rich panels without closing them (the Photoshop idiom) —
         // bare Tab (task #54); a no-op when no panel is open.
         one(Action::TogglePanels, "Tab"),

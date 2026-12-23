@@ -7,6 +7,16 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Added
+
+- **Select photos, then move, copy or delete them together.** Press V to select the photo you see,
+  or click the circle on its thumbnail. Shift-click a circle to select everything in between. A
+  round check marks what's selected.
+- The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
+  slideshow then go through those alone. The buttons below send them to one of your Quick Sort
+  folders or to the Trash, and one Undo brings them all back.
+- Each folder keeps its selection until you quit. Nothing about it is saved.
+
 ### Changed
 
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a

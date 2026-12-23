@@ -75,6 +75,8 @@ impl AppCore {
         }
 
         let job = SortJob {
+            batch: None,
+            undo_place: self.undo_stack.reserve(),
             index: item,
             src,
             dest_dir,
@@ -82,7 +84,9 @@ impl AppCore {
             slot_label: label.clone(),
             seen: None,
         };
+        let undo_place = job.undo_place;
         if !self.quick_sort_queue().submit(SortWork::File(job)) {
+            self.undo_stack.settle(undo_place, None);
             self.show_toast("Sort failed");
             return;
         }
@@ -109,6 +113,9 @@ impl AppCore {
     /// worker was never started or nothing has completed.
     pub fn poll_quick_sort(&mut self) {
         while let Some((current, done)) = self.quick_sort_queue.as_mut().and_then(SortQueue::poll) {
+            let Some(done) = self.batch_took(current, done) else {
+                continue; // one of many
+            };
             match done {
                 SortDone::Filed(job, result) => {
                     self.finish_quick_sort(current, job, result);
@@ -119,6 +126,7 @@ impl AppCore {
                     name,
                     mode,
                     result,
+                    ..
                 } => {
                     if let Err(e) = result {
                         eprintln!("quick sort undo failed: {}: {e:?}", from.display());
@@ -145,8 +153,10 @@ impl AppCore {
                         }
                     }
                 }
+                SortDone::Trashed(..) | SortDone::Restored { .. } => {} // only ever in a batch
             }
         }
+        self.batch_takes_long();
         self.poll_quit();
     }
 
@@ -167,6 +177,9 @@ impl AppCore {
         result: Result<crate::quick_sort::SortOutcome, String>,
     ) {
         let name = crate::engine::file_name_of(&job.src.to_string_lossy());
+        if result.is_err() || !current {
+            self.undo_stack.settle(job.undo_place, None);
+        }
         match result {
             Ok(outcome) => {
                 if outcome.sidecar_failures > 0 {
@@ -194,7 +207,7 @@ impl AppCore {
                 if original_left {
                     self.restore_sorted_photo(job.index, &job.src);
                 }
-                self.undo_stack.push(UndoAction::Sorted {
+                let undo = UndoAction::Sorted {
                     index: job.index,
                     from: job.src,
                     to: outcome.dest,
@@ -202,7 +215,8 @@ impl AppCore {
                     files: outcome.files,
                     name,
                     mode: outcome.mode,
-                });
+                };
+                self.undo_stack.settle(job.undo_place, Some(undo));
             }
             Err(e) => {
                 eprintln!("quick sort failed: {}: {e}", job.src.display());
@@ -271,6 +285,8 @@ mod tests {
             core.native_toast = true;
             core.source = Arc::new(FsSource::new(vec![a.clone()]));
             let job = SortJob {
+                batch: None,
+                undo_place: 0,
                 index: 0,
                 src: a.clone(),
                 dest_dir: t.path("out"),
@@ -314,6 +330,8 @@ mod tests {
         core.mark_resolved(0);
         core.pending_delete = Some((core.now, 0)); // the keypress retired it
         let job = SortJob {
+            batch: None,
+            undo_place: 0,
             index: 0,
             src: a.clone(),
             dest_dir: t.path("out"),

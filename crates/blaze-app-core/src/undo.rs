@@ -12,7 +12,69 @@
 //! two photos, then `Ctrl+Z` three times (undelete, undelete, undo-rotate) and every entry is
 //! still valid — none was collateral damage of the deletes' rebuilds.
 
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
+
+/// What Undo takes back, the latest command last. Some commands are only done a while after they
+/// were given, when others have been given and done since. So each reserves its place first
+/// ([`reserve`](Self::reserve)).
+#[derive(Default)]
+pub struct UndoStack {
+    done: Vec<UndoAction>,
+    /// Commands still at work, in the order they were given: a number, and how many of `done` go
+    /// below it.
+    places: Vec<(u64, usize)>,
+    next: u64,
+}
+
+impl UndoStack {
+    /// A place for the command being given now.
+    pub fn reserve(&mut self) -> u64 {
+        self.next += 1;
+        self.places.push((self.next, self.done.len()));
+        self.next
+    }
+
+    /// That command is done. `None`: there's nothing to undo.
+    pub fn settle(&mut self, place: u64, undo: Option<UndoAction>) {
+        let mut at = self.done.len();
+        if let Some(i) = self.places.iter().position(|p| p.0 == place) {
+            at = self.places.remove(i).1;
+        }
+        if let Some(undo) = undo {
+            self.done.insert(at, undo);
+            for later in self.places.iter_mut().filter(|p| p.0 > place) {
+                later.1 += 1;
+            }
+        }
+    }
+
+    pub fn pop(&mut self) -> Option<UndoAction> {
+        let last = self.done.pop();
+        for place in &mut self.places {
+            place.1 = place.1.min(self.done.len());
+        }
+        last
+    }
+
+    pub fn clear(&mut self) {
+        self.done.clear();
+        self.places.clear();
+    }
+}
+
+impl Deref for UndoStack {
+    type Target = Vec<UndoAction>;
+    fn deref(&self) -> &Vec<UndoAction> {
+        &self.done
+    }
+}
+
+impl DerefMut for UndoStack {
+    fn deref_mut(&mut self) -> &mut Vec<UndoAction> {
+        &mut self.done
+    }
+}
 
 /// A reversible user edit, recorded on the undo stack (Edit ▸ Undo / `Ctrl+Z`). RAM-only,
 /// dropped on exit — no on-disk undo journal (privacy #2). Every variant is path-keyed so it
@@ -68,6 +130,13 @@ pub enum UndoAction {
         name: String,
         mode: crate::quick_sort::SortMode,
     },
+    /// Undo one command for many files ([`crate::batch`]): each entry is one of the above.
+    Batch {
+        /// "Move 12 Photos"
+        title: String,
+        photos: bool,
+        entries: Vec<UndoAction>,
+    },
 }
 
 impl UndoAction {
@@ -84,6 +153,7 @@ impl UndoAction {
             }
             UndoAction::Deletion { name, .. } => format!("Undo Delete {}", elide_name(name)),
             UndoAction::Sorted { name, .. } => format!("Undo Sort {}", elide_name(name)),
+            UndoAction::Batch { title, .. } => format!("Undo {title}"),
         }
     }
 }
@@ -109,6 +179,42 @@ fn elide_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_thats_done_late_goes_where_it_was_given() {
+        let mut s = UndoStack::default();
+        let undo = |name: &str| UndoAction::SaveRotation {
+            path: PathBuf::from(name),
+            prev: 1,
+            was: None,
+            saved: None,
+        };
+        let names = |s: &UndoStack| -> String {
+            let last = |u: &UndoAction| u.menu_label().chars().last().unwrap();
+            s.iter().map(last).collect()
+        };
+        s.push(undo("a"));
+        let b = s.reserve();
+        s.push(undo("c"));
+        let d = s.reserve();
+        let e = s.reserve();
+        s.push(undo("f"));
+        s.settle(b, Some(undo("b")));
+        s.settle(d, None); // it failed
+        s.settle(e, Some(undo("e")));
+        assert_eq!(names(&s), "abcef");
+        // Undone meanwhile, and something else done after that.
+        let g = s.reserve();
+        s.pop();
+        s.pop();
+        s.push(undo("h"));
+        s.settle(g, Some(undo("g")));
+        assert_eq!(names(&s), "abcgh");
+        let i = s.reserve();
+        s.clear();
+        s.settle(i, Some(undo("i")));
+        assert_eq!(names(&s), "i");
+    }
 
     #[test]
     fn save_rotation_labels_itself_with_the_file_name() {

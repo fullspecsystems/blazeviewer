@@ -2582,8 +2582,8 @@
       {
         "id": 259,
         "title": "Select photos while browsing, then act on all of them at once",
-        "description": "The owner's idea, 2026-12-23: a large checkmark in a circle in the corner of marked photos, and a variant of the Thumbnails strip that shows only those. For deleting, exporting and Quick Sort in bulk. The same idea is in .taskmaster/docs/mobile-vision.md (blaze, mark, commit). Proposal (not decided): V marks and unmarks. The Thumbnails panel gets All and Marked. Keys keep acting on the photo on screen, and the marked ones only through an explicit step that names how many there are, so nobody deletes photos they can't see by accident. One question for all, one Undo for all where Undo is possible. Marks live in memory only. Shared core, so all three platforms, and it can be tried on ordinary folders before Apple Photos. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md, with three variants in clickable mockups for the owner. The interface says \"selected\". On the Mac plain Delete is Previous, so trashing a selection takes Cmd+Delete, as today.",
-        "status": "pending",
+        "description": "The owner's idea, 2026-12-23: a large checkmark in a circle in the corner of marked photos, and a variant of the Thumbnails strip that shows only those. For deleting, exporting and Quick Sort in bulk. The same idea is in .taskmaster/docs/mobile-vision.md (blaze, mark, commit). Proposal (not decided): V marks and unmarks. The Thumbnails panel gets All and Marked. Keys keep acting on the photo on screen, and the marked ones only through an explicit step that names how many there are, so nobody deletes photos they can't see by accident. One question for all, one Undo for all where Undo is possible. Marks live in memory only. Shared core, so all three platforms, and it can be tried on ordinary folders before Apple Photos. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md, with three variants in clickable mockups for the owner. The interface says \"selected\". On the Mac plain Delete is Previous, so trashing a selection takes Cmd+Delete, as today. || BUILT 2026-12-23 in the Thumbnails panel (variant A, the owner's choice): see the plan. Left: a check on Windows, and exporting many (#161).",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [],
         "subtasks": [
@@ -2597,26 +2597,26 @@
             "id": 2,
             "title": "The selection in the shared core",
             "description": "Kept by identity, not by position. Follow the photo when the deck changes.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 3,
             "title": "Show them in both apps",
             "description": "On the photo, on the tiles, and the Marked view.",
-            "status": "pending"
+            "status": "done"
           },
           {
             "id": 4,
             "title": "Delete, export and file all marked",
-            "description": "One question, progress, one Undo. Some may fail: say which. Export is #161.",
-            "status": "pending"
+            "description": "One question, progress, one Undo. Some may fail: say which. Export is #161. Delete and file are built. Export isn't.",
+            "status": "in-progress"
           }
         ]
       },
       {
         "id": 260,
         "title": "Overview: thumbnails across the whole window",
-        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md. Grid, Mosaic and List are in the mockups.",
+        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time. || PLAN 2026-12-23: .taskmaster/docs/selection-and-overview-plan.md. Grid, Mosaic and List are in the mockups. || 2026-12-23: the owner wants the review sheet of the mockups to be this view, not a sheet of its own.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],

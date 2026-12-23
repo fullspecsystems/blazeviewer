@@ -266,6 +266,26 @@ fn split_ext(name: &str) -> (&str, &str) {
     name.split_at(name.rfind('.').unwrap_or(name.len()))
 }
 
+/// Where tests put what they trash: a folder beside the file. The real Trash is not for tests. A file
+/// with "stuck" in its path is on a drive without one.
+#[cfg(test)]
+pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
+    if path.to_string_lossy().contains("stuck") {
+        return Err("no Trash here".into());
+    }
+    let to = path.with_file_name(".test-trash");
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    let to = to.join(path.file_name().ok_or("no name")?);
+    std::fs::rename(path, &to).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    return Ok(Some(RestoreHandle {
+        original: path.to_path_buf(),
+        trashed: to,
+    }));
+    #[cfg(not(target_os = "macos"))]
+    Ok(None)
+}
+
 // ── macOS: no `os_limited` in the `trash` crate, so we drive `NSFileManager` ourselves ──
 
 /// A restorable handle on macOS: the file's original location plus where it now lives inside the
@@ -305,8 +325,8 @@ mod macos {
     //! The macOS Trash FFI, quarantined here (like the Windows `win` module). `NSFileManager`'s
     //! `trashItemAtURL:resultingItemURL:` moves a file to the Trash *and* hands back where it
     //! landed — the piece the `trash` crate throws away — which is exactly what an in-app Undo
-    //! needs to move it back. Runs on the host main thread (the Delete command), like the rest of
-    //! the delete op.
+    //! needs to move it back. Runs on the host main thread for one photo, and on the Quick Sort
+    //! worker for many (`NSFileManager`'s shared instance is fine with any thread).
 
     use objc2::rc::Retained;
     use objc2_foundation::{NSFileManager, NSString, NSURL};
@@ -314,15 +334,17 @@ mod macos {
 
     /// Move `path` to the Trash, returning its resulting location inside the Trash.
     pub fn trash_item(path: &Path) -> Result<PathBuf, String> {
-        let src = NSString::from_str(&path.to_string_lossy());
-        let url = NSURL::fileURLWithPath(&src);
-        let fm = NSFileManager::defaultManager();
-        let mut resulting: Option<Retained<NSURL>> = None;
-        fm.trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
-            .map_err(|e| e.localizedDescription().to_string())?;
-        let resulting = resulting.ok_or("Trash returned no resulting URL")?;
-        let path = resulting.path().ok_or("Trashed item URL has no path")?;
-        Ok(PathBuf::from(path.to_string()))
+        objc2::rc::autoreleasepool(|_| {
+            let src = NSString::from_str(&path.to_string_lossy());
+            let url = NSURL::fileURLWithPath(&src);
+            let fm = NSFileManager::defaultManager();
+            let mut resulting: Option<Retained<NSURL>> = None;
+            fm.trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
+                .map_err(|e| e.localizedDescription().to_string())?;
+            let resulting = resulting.ok_or("Trash returned no resulting URL")?;
+            let path = resulting.path().ok_or("Trashed item URL has no path")?;
+            Ok(PathBuf::from(path.to_string()))
+        })
     }
 }
 

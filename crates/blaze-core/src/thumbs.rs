@@ -9,6 +9,7 @@
 //! window around the current item, then everything else farthest-first.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Quality tier of a stored thumb. `Preview` = an embedded preview (EXIF/HEIC/
 /// RAW) stored at its native size, displayed upscaled-soft; `Full` = derived
@@ -39,14 +40,16 @@ pub struct ThumbEntry<T> {
 
 /// The demand window the eviction classes and the fill plan are computed
 /// against: the shell-reported visible cell range, the overscan margin, and
-/// the current item (whose ± `warm` neighborhood stays warm). All in playlist
-/// indices; ranges are inclusive and clamped by the caller to the deck.
-#[derive(Clone, Copy, Debug)]
+/// the current item (whose ± `warm` neighborhood stays warm). All in cells, which are playlist
+/// indices unless there's a `list`; ranges are inclusive and clamped by the caller to the deck.
+#[derive(Clone, Debug)]
 pub struct ThumbDemand {
     pub visible: (usize, usize),
     pub overscan: (usize, usize),
     pub current: usize,
     pub warm: usize,
+    /// The strip shows only these items, in rising order: cell `i` is `list[i]`.
+    pub list: Option<Arc<[usize]>>,
 }
 
 impl ThumbDemand {
@@ -58,20 +61,36 @@ impl ThumbDemand {
             overscan: (current, current),
             current,
             warm,
+            list: None,
         }
     }
 
-    fn class(&self, item: usize) -> u8 {
-        let inside = |(a, b): (usize, usize)| item >= a && item <= b;
-        if inside(self.visible) {
+    /// How protected `item` is, and how far it is from the current one. Smaller is nearer.
+    fn rank(&self, item: usize) -> (u8, usize) {
+        let cell = match &self.list {
+            None => item,
+            Some(list) => match list.binary_search(&item) {
+                Ok(cell) => cell,
+                Err(_) => return (3, usize::MAX), // not in the strip at all
+            },
+        };
+        let inside = |(a, b): (usize, usize)| cell >= a && cell <= b;
+        let far = cell.abs_diff(self.current);
+        let class = if inside(self.visible) {
             0 // pinned
         } else if inside(self.overscan) {
             1
-        } else if item.abs_diff(self.current) <= self.warm {
+        } else if far <= self.warm {
             2
         } else {
             3
-        }
+        };
+        (class, far)
+    }
+
+    /// Whether `item` is wanted at all: near enough to the visible cells or the current one.
+    pub fn covers(&self, item: usize) -> bool {
+        self.rank(item).0 < 3
     }
 }
 
@@ -215,7 +234,7 @@ impl<T> ThumbCache<T> {
         }
         let replaced: u64 = self.entries.get(&item).map(|e| e.bytes).unwrap_or(0);
         let need = (self.used - replaced + bytes).saturating_sub(self.budget);
-        if need > 0 && !self.evict(need, demand.class(item), item, demand) {
+        if need > 0 && !self.evict(need, demand.rank(item), demand) {
             return InsertOutcome::NoRoom;
         }
         if let Some(old) = self.entries.remove(&item) {
@@ -240,25 +259,17 @@ impl<T> ThumbCache<T> {
     }
 
     /// Evict at least `need` bytes using only entries whose protection class is
-    /// strictly greater (less protected) than `incoming_class` — or, within the
+    /// strictly greater (less protected) than the `incoming` one's — or, within the
     /// same class, strictly farther from current than the incoming item (the
     /// deterministic nearest-visible rule when the visible set itself overflows).
     /// Returns false (having evicted nothing) if that can't free enough.
-    fn evict(
-        &mut self,
-        need: u64,
-        incoming_class: u8,
-        incoming_item: usize,
-        demand: &ThumbDemand,
-    ) -> bool {
-        let incoming_dist = incoming_item.abs_diff(demand.current);
+    fn evict(&mut self, need: u64, incoming: (u8, usize), demand: &ThumbDemand) -> bool {
         let mut victims: Vec<(u8, usize, usize)> = self
             .entries
             .keys()
             .filter_map(|&it| {
-                let class = demand.class(it);
-                let dist = it.abs_diff(demand.current);
-                ((class, dist) > (incoming_class, incoming_dist)).then_some((class, dist, it))
+                let (class, dist) = demand.rank(it);
+                ((class, dist) > incoming).then_some((class, dist, it))
             })
             .collect();
         // Least protected + farthest first.
@@ -295,7 +306,10 @@ impl<T> ThumbCache<T> {
         let mut all: Vec<(u8, usize, usize)> = self
             .entries
             .keys()
-            .map(|&it| (demand.class(it), it.abs_diff(demand.current), it))
+            .map(|&it| {
+                let (class, dist) = demand.rank(it);
+                (class, dist, it)
+            })
             .collect();
         all.sort_unstable_by(|a, b| b.cmp(a));
         for (_, _, it) in all {
@@ -322,12 +336,15 @@ impl<T> ThumbCache<T> {
         max_jobs: usize,
         skip: impl Fn(usize) -> bool,
     ) -> Vec<usize> {
+        let list = demand.list.as_deref();
+        let len = list.map_or(len, <[usize]>::len);
         if len == 0 || max_jobs == 0 {
             return Vec::new();
         }
         let clamp = |i: usize| i.min(len - 1);
         let mut plan: Vec<usize> = Vec::new();
-        let push = |it: usize, plan: &mut Vec<usize>| {
+        let push = |cell: usize, plan: &mut Vec<usize>| {
+            let it = list.map_or(cell, |l| l[cell]);
             let cold = !self.entries.get(&it).is_some_and(|e| !e.stale);
             if cold && !plan.contains(&it) && !skip(it) {
                 plan.push(it);
@@ -369,7 +386,30 @@ mod tests {
             overscan,
             current,
             warm: 64,
+            list: None,
         }
+    }
+
+    /// The strip shows only some of the photos: the ranges count cells, the answers are items.
+    #[test]
+    fn a_strip_of_chosen_items_plans_and_keeps_those() {
+        let mut d = demand((0, 2), (0, 3), 1);
+        d.warm = 1;
+        d.list = Some([5, 40, 900, 2000, 5000].into());
+        let mut c = ThumbCache::new(1000);
+        let mut plan = c.fill_plan(&d, 10_000, 24, |_| false);
+        plan.sort_unstable();
+        assert_eq!(plan, [5, 40, 900, 2000], "5000 isn't near");
+        assert!(d.covers(2000) && !d.covers(5000) && !d.covers(41));
+        // One that isn't in the strip goes first, however near its number is.
+        for item in [41, 5, 900] {
+            assert_eq!(put(&mut c, item, 300, &d), InsertOutcome::Stored);
+        }
+        assert_eq!(put(&mut c, 40, 300, &d), InsertOutcome::Stored);
+        assert!(c.get(41).is_none() && c.get(5).is_some());
+        assert_eq!(put(&mut c, 42, 300, &d), InsertOutcome::NoRoom);
+        d.list = Some([].into());
+        assert!(c.fill_plan(&d, 10_000, 24, |_| false).is_empty());
     }
 
     fn put(c: &mut ThumbCache<()>, item: usize, bytes: u64, d: &ThumbDemand) -> InsertOutcome {
@@ -526,6 +566,7 @@ mod tests {
             overscan: (500, 503),
             current: 500,
             warm: 4,
+            list: None,
         };
         // Insert a visible entry at the new location — evicts old far entries.
         assert_eq!(put(&mut c, 500, 250, &d1), InsertOutcome::Stored);
@@ -543,6 +584,7 @@ mod tests {
             overscan: (8, 14),
             current: 11,
             warm: 3,
+            list: None,
         };
         let c: ThumbCache<()> = ThumbCache::new(1000);
         let plan = c.fill_plan(&d, 100, 64, |_| false);
@@ -563,6 +605,7 @@ mod tests {
             overscan: (0, 6),
             current: 2,
             warm: 0,
+            list: None,
         };
         let mut c: ThumbCache<()> = ThumbCache::new(10_000);
         put(&mut c, 2, 10, &d);
@@ -579,6 +622,7 @@ mod tests {
             overscan: (90, 130),
             current: 98,
             warm: 5,
+            list: None,
         };
         let c: ThumbCache<()> = ThumbCache::new(1000);
         let plan = c.fill_plan(&d, 100, 64, |_| false);
@@ -600,6 +644,7 @@ mod tests {
                 overscan: (vis_lo.saturating_sub(5), vis_lo + 10),
                 current: vis_lo + 2,
                 warm: 20,
+                list: None,
             };
             let mut c: ThumbCache<()> = ThumbCache::new(2000);
             for (item, bytes) in ops {
@@ -610,7 +655,7 @@ mod tests {
                 proptest::prop_assert!(c.used_bytes() <= c.budget());
                 // An insert never evicts a pinned entry (unless the incoming item
                 // is itself pinned and nearer — the deterministic subset rule).
-                if d.class(item) != 0 {
+                if d.rank(item).0 != 0 {
                     for v in visible_before {
                         proptest::prop_assert!(
                             c.get(v).is_some(),
@@ -632,6 +677,7 @@ mod tests {
             overscan: (0, 40),
             current: 0,
             warm: 0,
+            list: None,
         };
         // The ones in the middle come first, and they're all broken.
         let plan = c.fill_plan(&d, 100, 4, |i| (5..36).contains(&i));

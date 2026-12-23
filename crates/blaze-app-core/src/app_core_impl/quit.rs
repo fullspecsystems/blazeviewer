@@ -57,7 +57,7 @@ impl AppCore {
 
     /// A file couldn't be saved or sorted. Say so, and stay open so it can be read.
     pub(super) fn file_failed(&mut self, message: &str) {
-        if self.quit_waits != QuitWait::No {
+        if self.quitting() {
             self.quit_failures.push(message.to_string());
         }
         self.stay_open();
@@ -97,6 +97,10 @@ impl AppCore {
     fn files_left(&self) -> usize {
         let sorts = self.quick_sort_queue.as_ref().map_or(0, |q| q.pending());
         sorts + self.export.in_flight.len()
+    }
+
+    pub(super) fn quitting(&self) -> bool {
+        self.quit_waits != QuitWait::No
     }
 
     fn show_files_left(&mut self) {

@@ -109,6 +109,9 @@ pub mod ids {
     /// bars answer "which track" with the flyout instead).
     pub const AUDIO_CYCLE: &str = "audio_next";
 
+    /// File ▸ Move Selected To: `"sort_selected:3"` is slot 3, from 0 (task #259).
+    pub const SORT_SELECTED_PREFIX: &str = "sort_selected:";
+
     pub const DOCUMENTATION: &str = "documentation";
     pub const HELP: &str = "help";
     pub const ABOUT: &str = "about";
@@ -289,6 +292,10 @@ pub enum MenuAction {
     /// File ▸ Quick Sort ▸ *slot* (task #136) — carries the slot index, since the flyout's
     /// rows are built from the user's configured folders rather than a fixed item list.
     QuickSort(u8),
+    /// Select, Show Selected, Deselect All and Delete Selected (task #259).
+    Selection(Action),
+    /// File ▸ Move Selected To ▸ *slot*.
+    SortSelected(u8),
     DescribeImage,
     AskImage,
     CopyDescription,
@@ -364,6 +371,9 @@ impl MenuAction {
             MenuAction::CopyGenerationPrompt => Action::CopyGenerationPrompt,
             MenuAction::CopyGenerationData => Action::CopyGenerationData,
             MenuAction::QuickSort(i) => Action::QuickSort(i),
+            MenuAction::Selection(action) => action,
+            // `App::dispatch_menu` runs it itself. The nearest action is one that changes no file.
+            MenuAction::SortSelected(_) => Action::ShowSelected,
             MenuAction::DescribeImage => Action::DescribeImage,
             MenuAction::AskImage => Action::AskImage,
             MenuAction::CopyDescription => Action::CopyDescription,
@@ -490,7 +500,16 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         // needs no change in this file at all.
         other => match Action::from_id(other) {
             Some(Action::QuickSort(i)) => MenuAction::QuickSort(i),
-            _ => return None,
+            Some(
+                a @ (Action::ToggleSelected
+                | Action::ShowSelected
+                | Action::DeselectAll
+                | Action::DeleteSelected),
+            ) => MenuAction::Selection(a),
+            _ => {
+                let slot = other.strip_prefix(SORT_SELECTED_PREFIX)?.parse().ok()?;
+                MenuAction::SortSelected(slot)
+            }
         },
     };
     Some(action)
@@ -667,6 +686,7 @@ pub struct BuiltMenu {
     /// than checked/enabled. The same never-disable-the-holder rule applies — "No Folders
     /// Configured" lives in the contents, never in the holder's enabled flag.
     pub quick_sort: Submenu,
+    pub selection: SelectionItems,
     /// The Playback ▸ Audio Track flyout (task #99) — same rebuilt-per-file contract
     /// (and the same ⚠ never-disable-the-holder rule) as `subtitle_tracks`.
     pub audio_tracks: Submenu,
@@ -725,6 +745,71 @@ pub fn fill_quick_sort(
     let _ = sub.append(&item(ids::SETTINGS, "Configure Slots\u{2026}"));
 }
 
+/// Fill File ▸ Move Selected To: the same folders, for everything that's selected (task #259).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::QuickSortSlot]) {
+    while sub.remove_at(0).is_some() {}
+    let rows = blaze_app_core::quick_sort::menu_rows(slots, |_| None);
+    if rows.is_empty() {
+        let none = MenuItem::with_id("sort_selected_none", "No Folders Configured", false, None);
+        let _ = sub.append(&none);
+    }
+    for row in &rows {
+        if let Action::QuickSort(slot) = row.action {
+            let id = format!("{}{slot}", ids::SORT_SELECTED_PREFIX);
+            let _ = sub.append(&item(&id, &row.title));
+        }
+    }
+    let _ = sub.append(&PredefinedMenuItem::separator());
+    let _ = sub.append(&item(ids::SETTINGS, "Configure Slots\u{2026}"));
+}
+
+/// The items for the selection (task #259), kept for their labels and states.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub struct SelectionItems {
+    toggle: MenuItem,
+    show: CheckMenuItem,
+    deselect: MenuItem,
+    delete: MenuItem,
+    /// File ▸ Move Selected To.
+    pub sort: Submenu,
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+impl SelectionItems {
+    fn new(keymap: &Keymap) -> Self {
+        let new = |action: Action, label| {
+            MenuItem::with_id(action.id(), labeled(keymap, label, action), false, None)
+        };
+        let show = Action::ShowSelected;
+        Self {
+            toggle: new(Action::ToggleSelected, "Select"),
+            show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
+            deselect: new(Action::DeselectAll, "Deselect All"),
+            delete: new(Action::DeleteSelected, "Delete Selected"),
+            sort: Submenu::new("Move Selected To", true),
+        }
+    }
+
+    pub fn refresh(&self, keymap: &Keymap, s: &crate::contract::MenuState) {
+        let label = select_label(s.selection.here);
+        self.toggle
+            .set_text(labeled(keymap, label, Action::ToggleSelected));
+        self.toggle.set_enabled(s.compare_pin_enabled); // a photo is on screen
+        self.show.set_checked(s.selection.only);
+        self.deselect.set_enabled(s.selection.count > 0);
+        self.delete.set_enabled(s.selection.files);
+    }
+}
+
+fn select_label(selected: bool) -> &'static str {
+    if selected {
+        "Deselect"
+    } else {
+        "Select"
+    }
+}
+
 #[cfg_attr(not(windows), allow(dead_code))] // used on Windows; Linux has no native menu
 pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let menu = Menu::new();
@@ -751,6 +836,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     // `fill_quick_sort` here and refilled whenever the slots change — muda has no
     // `menuNeedsUpdate`, so a flyout built once would show yesterday's folders.
     let quick_sort = Submenu::new("Quick Sort", true);
+    let selection = SelectionItems::new(keymap);
     let file = Submenu::new("&File", true);
     let _ = file.append_items(&[
         &item(ids::OPEN_FILE, "Open File…\tO"),
@@ -762,9 +848,11 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &reveal_last_export,
         &reveal,
         &quick_sort,
+        &selection.sort,
         &sep(),
         &item(ids::DELETE, "Delete\tDel"),
         &item(ids::DELETE_PERMANENTLY, "Delete Permanently\tShift+Del"),
+        &selection.delete,
         &sep(),
         &item(ids::SETTINGS, "Settings…\tCtrl+,"),
         &sep(),
@@ -778,7 +866,11 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     let edit = Submenu::new("&Edit", true);
     let _ = edit.append_items(&[
         &undo,
-        &PredefinedMenuItem::separator(),
+        &sep(),
+        &selection.toggle,
+        &selection.show,
+        &selection.deselect,
+        &sep(),
         &item(ids::COPY, "Copy\tCtrl+C"),
         &item(ids::COPY_PATH, "Copy File Path\tShift+Ctrl+C"),
         // On-device OCR + QR payloads (task #45). Unbound by default; the hint
@@ -1021,6 +1113,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         compare_toggle,
         subtitle_tracks,
         quick_sort,
+        selection,
         audio_tracks,
         chapters,
         titles,
@@ -1157,6 +1250,11 @@ pub fn menu_bar_spec(
                     "Delete Permanently\tShift+Del",
                     s.file_actions_enabled,
                 ),
+                item(
+                    MenuAction::Selection(Action::DeleteSelected),
+                    &l("Delete Selected", Action::DeleteSelected),
+                    s.selection.files,
+                ),
                 sep(),
                 item(MenuAction::Settings, "Settings…\tCtrl+,", true),
                 sep(),
@@ -1170,6 +1268,23 @@ pub fn menu_bar_spec(
                     MenuAction::Undo,
                     &format!("{}\tCtrl+Z", s.undo.as_deref().unwrap_or("Undo")),
                     s.undo.is_some(),
+                ),
+                sep(),
+                item(
+                    MenuAction::Selection(Action::ToggleSelected),
+                    &l(select_label(s.selection.here), Action::ToggleSelected),
+                    s.compare_pin_enabled,
+                ),
+                check(
+                    MenuAction::Selection(Action::ShowSelected),
+                    &l("Show Selected", Action::ShowSelected),
+                    true,
+                    s.selection.only,
+                ),
+                item(
+                    MenuAction::Selection(Action::DeselectAll),
+                    &l("Deselect All", Action::DeselectAll),
+                    s.selection.count > 0,
                 ),
                 sep(),
                 item(MenuAction::Copy, "Copy\tCtrl+C", true),
@@ -1663,7 +1778,11 @@ pub fn build_context_menu(
     } else {
         "Pin for Compare"
     };
-    let _ = menu.append_items(&[&sep(), &item(ids::COMPARE_PIN, pin_label)]);
+    let _ = menu.append_items(&[
+        &sep(),
+        &item(Action::ToggleSelected.id(), select_label(state.selected)),
+        &item(ids::COMPARE_PIN, pin_label),
+    ]);
     if state.compare_pinned {
         let _ = menu.append(&item(ids::COMPARE_TOGGLE, "Compare with Pinned"));
     }
@@ -2005,6 +2124,14 @@ mod tests {
             "documentation"
         );
         assert_eq!(action_for(ids::ABOUT), Some(MenuAction::About));
+        for action in [Action::ToggleSelected, Action::DeleteSelected] {
+            assert_eq!(action_for(action.id()).unwrap().to_action(), action);
+        }
+        assert_eq!(
+            action_for("sort_selected:3"),
+            Some(MenuAction::SortSelected(3))
+        );
+        assert_eq!(action_for("sort_selected:x"), None);
     }
 
     #[test]

@@ -225,6 +225,18 @@ impl Gallery {
             }
         });
 
+        // The check of a selected photo, and its empty ring, as large as on the photo and as small
+        // as on a thumbnail.
+        ui.add_space(SPACE);
+        ui.horizontal(|ui| {
+            for (size, on) in [(48.0, true), (26.0, true), (26.0, false), (18.0, true)] {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+                blaze_ui::mark::paint(ui, rect.center(), size, on);
+                ui.add_space(SPACE);
+            }
+        });
+
         // A grouped settings card: a heading inside the card, rows auto-spaced by GAP.
         blaze_ui::group_card(ui, p, Some("Grouped Settings"), |ui| {
             blaze_ui::card_row(

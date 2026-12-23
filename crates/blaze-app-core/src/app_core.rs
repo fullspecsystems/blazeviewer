@@ -32,7 +32,6 @@ use crate::launch::LaunchOverrides;
 use crate::metrics::StageTimes;
 use crate::overlay::{Panels, Toast, TreePanel};
 use crate::settings::Settings;
-use crate::undo::UndoAction;
 use crate::{Action, BlazeKey, Modifiers, PhotoMeta, Slideshow};
 
 /// The per-deck folder-counts cache entry: the deck identity it was built for
@@ -969,7 +968,7 @@ pub struct AppCore {
     /// The undo stack of reversible user edits (Edit ▸ Undo / `Ctrl+Z`). RAM-only; cleared on
     /// a playlist/source change. The native "Undo" menu item stays shell-owned (a muda handle,
     /// enabled/disabled from this state).
-    pub undo_stack: Vec<UndoAction>,
+    pub undo_stack: crate::undo::UndoStack,
 
     // --- Animation / Live Photo playback (NS0 5.5 / Phase A4) ---
     /// Active animation playback (the frame cursor + timing), or `None` when showing a still.
@@ -992,6 +991,8 @@ pub struct AppCore {
     pub library_view: Option<crate::library_view::LibraryView>,
     /// Every worker that's still reading an album holds one of these.
     pub library_readers: Arc<()>,
+    /// The photos with a checkmark, and what's being done to them (task #259).
+    pub selection: crate::selection::Selection,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.

@@ -293,6 +293,15 @@ final class CoreModel {
     private(set) var thumbCount = 0
     private(set) var thumbCurrent = -1
     private(set) var thumbDirty: UInt64 = 0
+    /// What's selected (task #259). `thumbItems` = the photos in the Selected view, `nil` = all.
+    private(set) var thumbItems: [Int]?
+    private(set) var selectionChanges: UInt64 = 0
+    private(set) var selectedCount = 0
+    private(set) var selectedOnly = false
+    /// Some of them are files, so they can be moved.
+    private(set) var selectedFiles = false
+    /// The photo on screen is selected.
+    private(set) var selectedHere = false
     /// The pending follow-scroll command (item + generation), pulled from the
     /// core; `thumbScrollSeq` bumps so the panel's `.onChange` fires even when
     /// the same item repeats.
@@ -1342,6 +1351,7 @@ final class CoreModel {
     /// Re-pull the strip's model after a `PanelsChanged` marker: visibility, the
     /// active left-pane tab, counts, the highlight, and any pending follow-scroll.
     private func refreshThumbs() {
+        syncSelection()
         let vis = core.thumbs_visible()
         leftTab = Int(core.left_tab())
         if vis != thumbsVisible {
@@ -1364,6 +1374,65 @@ final class CoreModel {
             core.take_thumb_scroll()
             thumbScrollSeq &+= 1
         }
+    }
+
+    /// Take over what's selected. Called with every change of the panels or the menus, so the check
+    /// comes and goes with its photo.
+    private func syncSelection() {
+        let changes = core.selection_changes()
+        let only = core.selection_only()
+        let toggled = changes != selectionChanges
+        if toggled || only != selectedOnly {
+            selectionChanges = changes
+            thumbItems = only ? core.thumb_items().map { Int($0) } : nil
+            selectedOnly = only
+            selectedCount = Int(core.selection_count())
+            selectedFiles = core.selection_has_files()
+        }
+        let here = core.selected_here()
+        guard here != selectedHere else { return }
+        if toggled {
+            withAnimation(.snappy(duration: 0.18)) { selectedHere = here }
+        } else {
+            selectedHere = here // another photo: nothing to fade while blazing
+        }
+    }
+
+    func isSelected(_ item: Int) -> Bool { core.thumb_selected(UInt(item)) }
+
+    /// Where a photo is in the strip.
+    func stripCell(_ item: Int) -> Int? {
+        guard let items = thumbItems else { return item }
+        var (lo, hi) = (0, items.count)
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if items[mid] < item { lo = mid + 1 } else { hi = mid }
+        }
+        return lo < items.count && items[lo] == item ? lo : nil
+    }
+
+    func selectThumb(_ item: Int, through: Bool) {
+        core.thumb_select(UInt(item), through)
+        kick()
+        drainEffects()
+    }
+
+    func showOnlySelected(_ only: Bool) {
+        core.show_only_selected(only)
+        kick()
+        drainEffects()
+    }
+
+    func sortSelected(_ slot: Int) {
+        core.sort_selected(UInt8(slot))
+        kick()
+        drainEffects()
+    }
+
+    /// "Show Selected (⇧V)", for a tooltip.
+    func withShortcut(_ title: String, _ id: String) -> String {
+        let key = shortcut(id)
+        return key.isEmpty ? title : "\(title) (\(key))"
     }
 
     /// The cell's thumb as an NSImage, built from the store's RGBA8 bytes and
@@ -1620,6 +1689,7 @@ final class CoreModel {
         add("rotate_ccw", "Rotate Left")
         add("rotate_cw", "Rotate Right")
         menu.addItem(.separator())
+        add("toggle_selected", selectedHere ? "Deselect" : "Select")
         // Flicker compare (task #43): the pin item flips to its unpin reading on the
         // pinned photo; the flip appears only once a pin exists (menu-bar parity).
         add("compare_pin", comparePinnedHere ? "Unpin from Compare" : "Pin for Compare")
@@ -2317,6 +2387,8 @@ final class CoreModel {
         /// The keymap/menu Action id (`quick_sort_3`) — the same string the keyboard
         /// dispatches, so a menu-invoked sort is byte-for-byte the same operation.
         let actionId: String
+        /// From 0.
+        let slot: Int
         /// "Move to Portraits" / "Copy to Keepers". The **verb is in the title** because
         /// this is the only surface where the Move/Copy distinction is visible at the
         /// moment you act — the toast pill can't show it and the picker is in Settings.
@@ -2335,6 +2407,7 @@ final class CoreModel {
             .map { slot in
                 QuickSortMenuRow(
                     actionId: "quick_sort_\(slot.index + 1)",
+                    slot: Int(slot.index),
                     title: (slot.copies ? "Copy to " : "Move to ") + slot.displayLabel,
                     badge: slot.chord
                 )
@@ -3180,6 +3253,7 @@ final class CoreModel {
         case .HideWindow:
             hostWindow?.orderOut(nil)
         case .MenuStateChanged:
+            syncSelection()
             menuBar?.sync(core.menu_state())
             reassertMenuBar() // belt-and-braces beside the KVO watch
             syncToolbar()

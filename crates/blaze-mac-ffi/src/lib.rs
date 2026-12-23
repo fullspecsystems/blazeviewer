@@ -886,6 +886,58 @@ impl AppCoreHandle {
         self.core.failed.contains(&i) || self.core.thumbs.failed.contains(&i)
     }
 
+    /// The Selected view's photos, in order (task #259). Empty when the strip shows all: then
+    /// cell `i` is photo `i`. Everything else about a cell is asked for by photo.
+    fn thumb_items(&self) -> Vec<usize> {
+        if !self.core.selection.only {
+            return Vec::new();
+        }
+        self.core.selection.items().to_vec()
+    }
+
+    /// Another number whenever a photo was selected or taken out.
+    fn selection_changes(&self) -> u64 {
+        self.core.selection.changes()
+    }
+
+    fn selection_count(&self) -> usize {
+        self.core.selection.len()
+    }
+
+    fn selection_only(&self) -> bool {
+        self.core.selection.only
+    }
+
+    fn selection_has_files(&self) -> bool {
+        self.core.can_act_on_selected()
+    }
+
+    /// The photo on screen is selected.
+    fn selected_here(&self) -> bool {
+        self.core.selected_here()
+    }
+
+    fn thumb_selected(&self, i: usize) -> bool {
+        self.core.is_selected(i)
+    }
+
+    /// A click on the photo's circle; `through` with Shift, for everything since the last one.
+    fn thumb_select(&mut self, i: usize, through: bool) {
+        self.core.now = Instant::now();
+        self.core.click_selected(i, through);
+    }
+
+    /// The strip's All | Selected.
+    fn show_only_selected(&mut self, only: bool) {
+        self.core.show_only_selected(only);
+    }
+
+    /// Move or copy everything that's selected to Quick Sort slot `slot` (from 0).
+    fn sort_selected(&mut self, slot: u8) {
+        self.core.now = Instant::now();
+        self.core.sort_selected(slot);
+    }
+
     /// A strip cell click: absolute jump + the instant thumb-preview present.
     fn thumb_click(&mut self, i: usize) {
         self.core.thumb_jump(i);
@@ -900,12 +952,8 @@ impl AppCoreHandle {
         over_lo: usize,
         over_hi: usize,
     ) {
-        self.core.thumbs.viewport = Some(((vis_lo, vis_hi), (over_lo, over_hi)));
-        if let Some(cur) = self.core.playlist.current() {
-            let demand = self.core.thumbs.demand(cur);
-            self.core.thumbs.cache.rebalance(&demand);
-        }
-        self.core.request_prefetch();
+        self.core
+            .strip_in_view((vis_lo, vis_hi), (over_lo, over_hi));
     }
 
     /// The user grabbed the list (not our own animation): detach auto-follow.
@@ -917,11 +965,9 @@ impl AppCoreHandle {
     /// Swift reads both, starts the scroll, calls `take_thumb_scroll`, and
     /// reports `thumbs_scroll_done(gen)` when the animation lands.
     fn thumb_scroll_item(&self) -> i64 {
-        self.core
-            .thumbs
-            .pending_scroll
-            .map(|c| c.item as i64)
-            .unwrap_or(-1)
+        let to = self.core.strip_scroll();
+        to.and_then(|(cell, _)| self.core.strip_item(cell))
+            .map_or(-1, |item| item as i64)
     }
 
     fn thumb_scroll_gen(&self) -> u64 {
@@ -1637,6 +1683,10 @@ impl AppCoreHandle {
             space_toggles_video: s.space_toggles_video,
             export_mode: s.export_mode,
             step_keys: s.step_keys.code(),
+            selected_count: s.selection.count,
+            selected_here: s.selection.here,
+            selected_only: s.selection.only,
+            selected_files: s.selection.files,
         }
     }
 
@@ -3280,6 +3330,7 @@ impl AppCoreHandle {
             // View ▸ Export Mode and what `[` / `]` mean in it (task #89).
             export_mode: self.core.export_menu().0,
             step_keys: self.core.export_menu().1,
+            selection: self.core.selection_state(),
             ..next
         };
         if self.last_menu_state == next {
@@ -3446,13 +3497,17 @@ impl AppCoreHandle {
                 // ShowDialog("confirm"). Yes routes back through `ConfirmAnswered(true)`.
                 // (A.1/A.2 — Recursive/ShowArchives/CancelScan — now run entirely inside the
                 // core dispatch; they no longer round-trip through a ShellFlowAction here.)
-                C::ShowDeleteConfirm { name } => {
+                C::ShowDeleteConfirm { name, many } => {
                     // Finder's exact delete-immediately wording (owner request): headline on
                     // the first line, the informative sentence after the newline — the host
                     // splits them into NSAlert's messageText/informativeText.
+                    let (what, these) = match many {
+                        true => (name, "These items"),
+                        false => (format!("\u{201c}{name}\u{201d}"), "This item"),
+                    };
                     self.dialog_message = format!(
-                        "Are you sure you want to delete \u{201c}{name}\u{201d}?\n\
-                         This item will be deleted immediately. You can\u{2019}t undo this action."
+                        "Are you sure you want to delete {what}?\n\
+                         {these} will be deleted immediately. You can\u{2019}t undo this action."
                     );
                     self.shown_dialog = Some(contract::DialogKind::Confirm);
                     self.core.dialog_open = true;
@@ -5542,6 +5597,11 @@ mod ffi {
         export_mode: bool,
         /// What `[` / `]` do: 0 slideshow, 1 quality, 2 PNG compression, 3 nothing.
         step_keys: u8,
+        /// The selection (task #259).
+        selected_count: usize,
+        selected_here: bool,
+        selected_only: bool,
+        selected_files: bool,
     }
 
     #[swift_bridge(swift_repr = "struct")]
@@ -5837,6 +5897,16 @@ mod ffi {
         fn thumb_badge(&self, i: usize) -> u8;
         fn thumb_rotation(&self, i: usize) -> u8;
         fn thumb_failed(&self, i: usize) -> bool;
+        fn thumb_items(&self) -> Vec<usize>;
+        fn selection_changes(&self) -> u64;
+        fn selection_count(&self) -> usize;
+        fn selection_only(&self) -> bool;
+        fn selection_has_files(&self) -> bool;
+        fn selected_here(&self) -> bool;
+        fn thumb_selected(&self, i: usize) -> bool;
+        fn thumb_select(&mut self, i: usize, through: bool);
+        fn show_only_selected(&mut self, only: bool);
+        fn sort_selected(&mut self, slot: u8);
         fn thumb_click(&mut self, i: usize);
         fn thumbs_set_viewport(
             &mut self,

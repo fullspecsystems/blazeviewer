@@ -53,6 +53,7 @@ impl AppCore {
         self.failed.clear();
         self.failed_reason.clear();
         self.thumbs.clear_deck();
+        self.selection_arrives();
         self.emit_panels_changed();
         self.preview_resident.clear();
         // Indices are deck-relative: a fired watchdog for old-item-N must not carry into a new
@@ -211,6 +212,7 @@ impl AppCore {
         self.failed.clear();
         self.failed_reason.clear();
         self.thumbs.clear_deck();
+        self.selection_arrives();
         self.emit_panels_changed();
         self.preview_resident.clear();
         // Indices are deck-relative: a fired watchdog for old-item-N must not carry into a new
@@ -374,11 +376,13 @@ impl AppCore {
         // moved (manual nav during a slideshow steers it). The slideshow's own
         // `advance(self.last_nav)` calls are then idempotent here.
         self.last_nav = nav;
-        match nav {
-            Nav::Forward => self.playlist.next(),
-            Nav::Backward => self.playlist.prev(),
-            Nav::Random => self.playlist.random_next(),
-            Nav::RandomPrev => self.playlist.random_prev(),
+        if !self.step_to_selected(nav) {
+            match nav {
+                Nav::Forward => self.playlist.next(),
+                Nav::Backward => self.playlist.prev(),
+                Nav::Random => self.playlist.random_next(),
+                Nav::RandomPrev => self.playlist.random_prev(),
+            }
         }
         if self.close_gaps(nav) {
             return;
@@ -448,6 +452,7 @@ impl AppCore {
         self.archive_passwords.attach(source.as_ref());
         self.source = source;
         self.playlist.extend(new_len);
+        self.selection_grows(old_len);
         self.request_prefetch();
         self.refresh_title();
     }

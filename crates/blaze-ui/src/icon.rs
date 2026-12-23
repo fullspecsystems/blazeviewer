@@ -76,6 +76,8 @@ pub enum Icon {
     /// destroying a **file**. A settings row that borrowed the trash can would read as
     /// deleting the folder it points at.
     Xmark,
+    /// In the round mark of a selected photo ([`crate::mark`]).
+    Check,
     /// Open-file action (the welcome screen's Open File button — matches SF `doc`).
     File,
     /// Play action (the play hint on an animated item — matches SF `play.fill`).
@@ -180,6 +182,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Captions => glyph!("message-captions"),
         Icon::FolderArrowDown => glyph!("folder-arrow-down"),
         Icon::Xmark => glyph!("xmark"),
+        Icon::Check => glyph!("check"),
         Icon::File => glyph!("file"),
         Icon::Play => glyph!("play"),
         Icon::Pause => glyph!("pause"),

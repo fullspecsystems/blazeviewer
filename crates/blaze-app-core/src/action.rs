@@ -136,6 +136,14 @@ pub enum Action {
     /// click-to-jump. Inspector-style per-tab semantics: opens the pane on the
     /// Thumbnails tab, switches if Folders is showing, closes if already showing.
     Thumbnails,
+    /// Select the photo on screen, or take it out of the selection (`V`, task #259).
+    ToggleSelected,
+    /// Show only the selected photos in the Thumbnails panel, or all of them again (`Shift+V`).
+    ShowSelected,
+    DeselectAll,
+    /// Everything that's selected goes to the Trash. No default key: `Del` is for the photo on
+    /// screen.
+    DeleteSelected,
     /// Toggle rich-panel visibility (`Tab`, task #54 — the Photoshop idiom): hides the
     /// Inspector/Help/folder-tree panels without closing them; pressing again (or any
     /// panel toggle) reveals. No-op with no panel open. The ephemeral HUD (toasts,
@@ -254,6 +262,10 @@ const BASE_ACTIONS: &[Action] = &[
     Action::Help,
     Action::FolderTree,
     Action::Thumbnails,
+    Action::ToggleSelected,
+    Action::ShowSelected,
+    Action::DeselectAll,
+    Action::DeleteSelected,
     Action::TogglePanels,
     Action::OpenParent,
     Action::PrevFolder,
@@ -412,6 +424,10 @@ impl Action {
             Action::Help => "help",
             Action::FolderTree => "folder_tree",
             Action::Thumbnails => "thumbnails",
+            Action::ToggleSelected => "toggle_selected",
+            Action::ShowSelected => "show_selected",
+            Action::DeselectAll => "deselect_all",
+            Action::DeleteSelected => "delete_selected",
             Action::TogglePanels => "toggle_panels",
             Action::OpenParent => "open_parent",
             Action::PrevFolder => "prev_folder",
@@ -523,6 +539,10 @@ impl Action {
             Action::Help => "Keyboard help",
             Action::FolderTree => "Folder tree",
             Action::Thumbnails => "Thumbnails",
+            Action::ToggleSelected => "Select or deselect",
+            Action::ShowSelected => "Show selected",
+            Action::DeselectAll => "Deselect all",
+            Action::DeleteSelected => "Delete selected to Recycle Bin",
             Action::TogglePanels => "Hide/show panels",
             Action::OpenParent => "Open parent folder",
             Action::PrevFolder => "Previous folder",

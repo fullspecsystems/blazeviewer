@@ -14,6 +14,7 @@
 use super::*;
 use crate::file_stamp::FileStamp;
 use crate::live_pair::live_photo_movie;
+use std::collections::HashSet;
 
 /// Trash `path`, or remove it for good (`None`: nothing to restore).
 fn remove(path: &Path, permanent: bool) -> Result<Option<crate::delete::RecycleOutcome>, String> {
@@ -93,15 +94,19 @@ impl AppCore {
                 crate::engine::file_name_of(&movie.to_string_lossy())
             );
         }
+        self.selection.refused.clear(); // the question is about this photo now
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
         self.effects
-            .push(contract::CoreEffect::ShowDeleteConfirm { name });
+            .push(contract::CoreEffect::ShowDeleteConfirm { name, many: false });
     }
 
     /// Yes or No to the permanent-delete question. Yes deletes the files the question named,
     /// wherever the photo now sits in the deck. If it has left the deck, nothing is deleted. A
     /// movie that turned up or was edited since, or no longer belongs to the photo, stays.
     pub(super) fn answer_delete_confirm(&mut self, confirmed: bool) {
+        if self.answer_batch_confirm(confirmed) {
+            return;
+        }
         let Some(named) = self.pending_confirm_delete.take().filter(|_| confirmed) else {
             return;
         };
@@ -182,7 +187,8 @@ impl AppCore {
             }
         }
         // Reading a Live Photo's pair from a slow share takes a while, so look again.
-        if FileStamp::changed(path, stamp) {
+        // Not a folder either, that another program put in its place.
+        if FileStamp::changed(path, stamp) || path.is_dir() {
             self.show_toast("That file has changed. Nothing was deleted.");
             return;
         }
@@ -379,19 +385,24 @@ impl AppCore {
         let Some((_, removed)) = self.pending_delete.take() else {
             return;
         };
-        let len = self.source.len();
-        // If a scan is still streaming in, tombstone the deleted path so a later batch (whose
-        // cumulative list still has it) can't bring it back. (No-op once the scan finishes.)
+        let start = cursor_after_removal(self.source.len(), removed);
+        self.leave_deck(&[removed].into(), start);
+    }
+
+    /// Take these photos out of the deck, and show `start` of what's left (`None`: nothing is).
+    pub(super) fn leave_deck(&mut self, gone: &HashSet<usize>, start: Option<usize>) {
+        // If a scan is still streaming in, tombstone the deleted paths so a later batch (whose
+        // cumulative list still has them) can't bring them back. (No-op once the scan finishes.)
         if self.scanning {
-            if let Some(p) = self.source.path(removed).map(Path::to_path_buf) {
-                self.deleted.insert(p);
-            }
+            let paths = gone.iter().filter_map(|&i| self.source.path(i));
+            self.deleted.extend(paths.map(Path::to_path_buf));
         }
-        match cursor_after_removal(len, removed) {
+        self.selection_leaves(gone);
+        match start {
             None => self.enter_empty_state(),
             Some(start) => {
-                let remaining: Vec<PathBuf> = (0..len)
-                    .filter(|&i| i != removed)
+                let remaining: Vec<PathBuf> = (0..self.source.len())
+                    .filter(|i| !gone.contains(i))
                     .filter_map(|i| self.source.path(i).map(Path::to_path_buf))
                     .collect();
                 let src: Arc<dyn ItemSource> =
@@ -528,7 +539,7 @@ mod tests {
             std::fs::write(&movie, pair(movie_id).1).unwrap();
             deck.core.request_delete_confirm();
             let asked = deck.core.effects.iter().find_map(|e| match e {
-                contract::CoreEffect::ShowDeleteConfirm { name } => Some(name.clone()),
+                contract::CoreEffect::ShowDeleteConfirm { name, .. } => Some(name.clone()),
                 _ => None,
             });
             let both = "IMG_1.JPG + IMG_1.MOV";
@@ -812,7 +823,7 @@ mod tests {
         core.mark_resolved(0);
         core.request_delete_confirm();
         assert!(core.effects.iter().any(|effect| matches!(
-            effect, contract::CoreEffect::ShowDeleteConfirm { name } if name == "second.jpg"
+            effect, contract::CoreEffect::ShowDeleteConfirm { name, .. } if name == "second.jpg"
         )));
     }
 
@@ -835,7 +846,7 @@ mod tests {
             "the file is armed for the Yes answer"
         );
         let name = core.effects.iter().find_map(|e| match e {
-            contract::CoreEffect::ShowDeleteConfirm { name } => Some(name.clone()),
+            contract::CoreEffect::ShowDeleteConfirm { name, .. } => Some(name.clone()),
             _ => None,
         });
         assert_eq!(

@@ -15,6 +15,11 @@ impl AppCore {
     /// restore the file's previous EXIF Orientation and refresh the caches like the save did. On
     /// an I/O failure the file is untouched, so the entry is pushed back for a retry.
     pub fn undo(&mut self) {
+        if self.batch_running() {
+            // Its own undo doesn't exist yet, and undoing something older instead would surprise.
+            self.show_toast("Still working on the last command");
+            return;
+        }
         let Some(action) = self.undo_stack.pop() else {
             self.show_toast("Nothing to undo");
             return;
@@ -135,11 +140,15 @@ impl AppCore {
                     files,
                     name,
                     mode,
+                    batch: None,
                 };
                 if !self.quick_sort_queue().submit(undo) {
                     self.show_toast("Couldn't undo the sort");
                 }
             }
+            UndoAction::Batch {
+                photos, entries, ..
+            } => self.undo_batch(photos, entries),
         }
     }
 
@@ -160,21 +169,38 @@ impl AppCore {
     /// length), and navigate to it. A same-deck rebuild — the root is unchanged — so any *other*
     /// pending Deletion undo entries survive.
     pub(super) fn reinsert_after_restore(&mut self, index: usize, path: &Path) {
-        // A folder still loading must list it again, or its next batch would shift the deck.
-        self.deleted.remove(path);
+        self.reinsert(vec![(index, path.to_path_buf())], Some(path));
+    }
+
+    /// Put files back into the deck, each where it was, and go to `show`. Without that, the photo on
+    /// screen stays.
+    pub(super) fn reinsert(&mut self, mut files: Vec<(usize, PathBuf)>, show: Option<&Path>) {
+        let here = self.playlist.current().and_then(|i| self.source.path(i));
+        let show = show.or(here).map(Path::to_path_buf);
         let mut paths: Vec<PathBuf> = (0..self.source.len())
             .filter_map(|i| self.source.path(i).map(Path::to_path_buf))
             .collect();
-        let titles = self.source.disc_titles();
-        let first = titles.len();
-        let at = index.clamp(first, paths.len() + first);
-        paths.insert(at - first, path.to_path_buf());
+        let known: std::collections::HashSet<_> = paths.iter().cloned().collect();
+        files.retain(|(_, path)| !known.contains(path));
+        let ids = files.iter().map(|(_, path)| super::compare::path_id(path));
+        self.selection.come_back(ids);
+        // In the order they had, so each finds the ones before it back in place.
+        files.sort();
+        let first = self.source.disc_titles().len();
+        for (index, path) in files {
+            // A folder still loading must list it again, or its next batch would shift the deck.
+            self.deleted.remove(&path);
+            let at = index.clamp(first, paths.len() + first);
+            paths.insert(at - first, path);
+        }
+        let start = show.and_then(|show| paths.iter().position(|p| *p == show));
+        let start = start.map_or(0, |i| i + first);
         let src: Arc<dyn ItemSource> =
             Arc::new(FsSource::with_discs_of(self.source.as_ref(), paths));
         let root = self.root.clone();
         let scan_root = self.scan_root.clone();
         let recursive = self.recursive;
-        self.install_playlist(src, root, scan_root, recursive, at, false);
+        self.install_playlist(src, root, scan_root, recursive, start, false);
         self.deck_reordered = self.scanning;
     }
 

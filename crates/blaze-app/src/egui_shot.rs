@@ -153,6 +153,8 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
             .show(ctx, |ui| {
                 if tab == "pathbar" {
                     path_bar_shot_body(ui, dark);
+                } else if tab == "selection" {
+                    panels_ui::selection_shot(ctx, dark);
                 } else {
                     crate::dialog::settings_shot_body(ui, dark, tab);
                 }
@@ -394,6 +396,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         disc_notice: None,
         welcome: None,
         failure: None,
+        selected: false,
         play_hint: None,
         door: None,
         dark,
@@ -605,6 +608,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 message_up: false,
             }),
             failure: None,
+            selected: false,
             play_hint: None,
             door: None,
             dark,
@@ -838,6 +842,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             disc_notice: None,
             welcome: None,
             failure: None,
+            selected: false,
             play_hint: None,
             door: Some(blaze_app_core::app_core::DoorCard {
                 name: if mode == "long" {
@@ -896,6 +901,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         welcome: None,
         // The play hint (bottom-center) — previews its spacing above the info line.
         failure: None,
+        selected: false,
         play_hint: (!tree_only).then(|| panels_ui::PlayHintFrame {
             kind: 1,
             browse: None,

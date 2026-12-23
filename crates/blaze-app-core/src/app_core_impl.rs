@@ -17,6 +17,7 @@ mod archive_open;
 mod arrows;
 mod audio_tracks;
 mod background;
+mod batch;
 mod chapters;
 mod clipboard;
 mod compare;
@@ -48,6 +49,7 @@ mod quit;
 mod save_rotation;
 mod scad_watch;
 mod secret;
+mod selection;
 mod slideshow;
 mod subtitles;
 mod thumbs;
@@ -389,7 +391,7 @@ impl AppCore {
             climb_anchor: None,
             hud: None,
             renderer: None,
-            undo_stack: Vec::new(),
+            undo_stack: Default::default(),
             playback: None,
             anim_frame_shown_at: None,
             anim_decode: None,
@@ -399,6 +401,7 @@ impl AppCore {
             library: None,
             library_view: None,
             library_readers: Arc::default(),
+            selection: Default::default(),
             anim_stream: None,
             video: None,
             movie_volume: 100,
@@ -689,6 +692,10 @@ impl AppCore {
             Action::Help => self.toggle_help(),
             Action::FolderTree => self.toggle_folder_tree(),
             Action::Thumbnails => self.toggle_thumbnails(),
+            Action::ToggleSelected => self.toggle_selected(),
+            Action::ShowSelected => self.show_selected_cmd(),
+            Action::DeselectAll => self.deselect_all(),
+            Action::DeleteSelected => self.trash_selected(),
             Action::TogglePanels => self.toggle_panels(),
             Action::OpenParent => self.open_parent_cmd(),
             Action::PrevFolder => self.open_sibling_cmd(-1),
@@ -1208,6 +1215,7 @@ impl AppCore {
     /// closes the progress dialog.
     fn finish_scan(&mut self) {
         self.scanning = false;
+        self.selection_settles();
         if !self.scan_bootstrapped && self.source.is_empty() {
             self.show_open_hint();
         }
@@ -2783,8 +2791,7 @@ impl AppCore {
         let Some(cur) = self.playlist.current() else {
             return false;
         };
-        let d = self.thumbs.demand(cur);
-        (item >= d.overscan.0 && item <= d.overscan.1) || item.abs_diff(d.current) <= d.warm
+        self.thumbs.demand(cur).covers(item)
     }
 
     /// Record a real decode/selection failure against the retry budget, primed
@@ -2848,7 +2855,9 @@ impl AppCore {
         // so prefetching the random look-ahead would decode-then-evict photos the user never
         // sees (thrash). Use the sequential-only, no-wrap variant until the scan completes,
         // then normal prefetch (with its random hedges) resumes (`poll_dir_scan` Done arm).
-        self.targets = if self.scanning {
+        self.targets = if let Some(selected) = self.selected_window() {
+            selected
+        } else if self.scanning {
             prefetch_targets_scanning(&self.playlist, self.ahead, self.behind)
         } else {
             prefetch_targets(&self.playlist, self.ahead, self.behind)

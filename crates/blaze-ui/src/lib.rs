@@ -22,6 +22,7 @@ use egui::{Color32, FontFamily, FontId, Margin, Rounding, Stroke, TextStyle};
 
 pub mod breadcrumb;
 pub mod icon;
+pub mod mark;
 
 // ── Accent color (brand-first, with an OS/custom override) ───────────────────
 /// The Blaze Viewer brand accent — the logo orange. The default, and the always-safe fallback

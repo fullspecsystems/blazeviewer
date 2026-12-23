@@ -1,8 +1,17 @@
 # Selecting photos, and the overview: plan (tasks #259, #260)
 
-> Status: **ideas and mockups, 2026-12-23.** The owner wants this done well, not fast: a first-class,
-> well-considered experience. Which mockup gets built is theirs to choose. What every variant needs can be
-> built first, unseen.
+> Status: **selecting is built, 2026-12-23** (task #259). The overview (#260) comes next, and export of many
+> (#161) is open.
+
+## What the owner chose (2026-12-23)
+
+- **A, in the Thumbnails panel**: a round check in the top right corner of each thumbnail, All | Selected above
+  the strip, and the actions at its foot. Icon and text side by side, stacked only where that doesn't fit.
+- **V** selects the photo on screen or takes it out. A round check in the window's top right corner shows it.
+- **No tray (B).** The review sheet (C) becomes the overview, not a sheet of its own.
+- On a click on the large check: it could deselect, but clicking the same spot must not select again, which is
+  oddly one-sided. Answer: **the check on the photo is a sign, not a button.** V, the circles and the Edit menu
+  do the selecting.
 
 ## What the owner asked for (2026-12-23)
 
@@ -26,21 +35,26 @@ all, as in Finder. So there's no second kind of selection to learn there.
 selected elsewhere. In the overview and wherever the selected ones are laid out, they act on the selection.
 Nobody trashes photos they can't see.
 
-## Keys (proposed)
+## Keys
 
 | Key | What |
 |---|---|
-| V | Select or deselect the photo on screen. Free today |
-| Shift+V | See what's selected, and act on it. Free today |
-| G | Overview and back. Free today |
-| Cmd+Delete (Mac), Delete (PC) | Trash, as today. **Never plain Delete on the Mac**: that's Previous, and a habit would trash the lot |
-| 1 to 7 | Quick Sort, as today |
+| V | Select or deselect the photo on screen |
+| Shift+V | The Thumbnails panel with only the selected ones, and back to all |
+| Shift+Cmd+A, Ctrl+Shift+A | Deselect all |
+| Shift-click on a circle | Everything from the last click to this one |
+| G | Overview and back (with #260). Free today |
+
+**Every other key acts on the photo on screen**, as before, however many are selected. That includes Cmd+Delete
+and the Quick Sort keys. What acts on the selection says so: the foot of the panel, File ▸ Move Selected To and
+File ▸ Move Selected to Trash (Delete Selected on a PC). They have no default key.
 
 ## Rules
 
-- A selection lives in memory, for as long as its folder or library is open. Nothing about it is ever saved.
+- A selection lives in memory. Each folder, archive or library keeps its own until Blaze quits, so it's there
+  on coming back. Nothing about it is ever saved.
 - It holds photos by identity, not position. Sorting, rescanning, deleting and albums don't change what's selected.
-  A file that disappears leaves the selection.
+  A file that disappears no longer counts.
 - One question for a whole batch, where a question is needed. One Undo for a whole batch, where Undo is possible.
 - Some may fail. Those stay selected, and the message says how many.
 - In a photo library, deleting can't be undone from Blaze.
@@ -63,8 +77,8 @@ Nobody trashes photos they can't see.
 | For | Works at once in any folder. Names are visible | The nicest to look at | Best for names, sizes and dates. Sorting by column |
 | Against | Portraits come out small | Needs each photo's size and date before it can lay them out. A photo library has them ready, a folder on a slow drive doesn't | Pictures are small |
 
-Rowan's suggestion: C, with Grid and List as two views of one overview, and Mosaic later, first for the photo
-library. C's sheet is a small overview of its own, so building it is a first step toward the large one.
+Rowan's suggestion: Grid and List first, as two views of one overview, and Mosaic later, first for the photo
+library. The owner hasn't chosen yet.
 
 ## What every variant needs
 
@@ -77,7 +91,34 @@ library. C's sheet is a small overview of its own, so building it is a first ste
 4. **More tiles than the strip needs.** The overview shows 20 to 100 at a time and scrolls fast. The tile store,
    its budget and its planning were made for a strip, so measure first.
 
+## How it's built
+
+- `selection.rs`: which photos, by identity (`item_id`), and where they are in the deck now. `arrive` and `grow`
+  follow the deck. Only a selection that isn't empty costs anything there.
+- The strip counts **cells**. In the Selected view a cell isn't the photo with that number: `AppCore::strip_len`,
+  `strip_item`, `strip_current`, `strip_scroll` and `strip_in_view` translate, and `ThumbDemand::list` does it for
+  the tiles. Everything else about a cell is asked for by photo.
+- Next, Previous, Random and the slideshow go through the selected ones **only while the panel shows that view**.
+  Otherwise photos would be skipped for no visible reason.
+- `batch.rs`: one command for many files. They go through the Quick Sort worker one by one, leave the deck at once,
+  and the ones that stay come back selected. One message, one Undo. No Undo while a command is still at work.
+- A file that can't go to the Trash (a network drive) leads to one question about all of them, about the files as
+  they were then. An edited one is left out. It never comes up over another dialog or after leaving the folder.
+- A batch trashes a Live Photo's movie along, like a single Delete.
+- `UndoStack` (`undo.rs`): a command reserves its place when it's given and fills it when it's done, so Undo goes
+  by when commands were given, however long a slow drive takes.
+- What a command took away is out of the selection, and only its undo selects it again. A new file with the same
+  name isn't selected.
+
 ## Handoff
 
-- 2026-12-23 (Rowan): twelve clickable mockups, private to the owner. Their link is in the owner's chat, not here.
-  Nothing is built.
+- 2026-12-23 (Rowan), selecting on all three systems. Checked on the test Mac with real clicks: circles,
+  Shift+V, Move to, Trash and Undo of both, the check beside Details, a low window, a narrow panel, light mode.
+  Shared code and the winit shell pass on Linux arm64, the strip there with real pointer events.
+  Codex reviewed it twice: all fixed but one. Left as it is: Quick Sort takes a movie of the same
+  name along even if it isn't the photo's own, as it always has for one photo.
+  Random commands on real files never lost one (`nothing_random_loses_a_file`, `BLAZE_BATCH_RUNS=600`).
+- **Owed on Windows** (Ember): the strip with a real mouse, Move to and Delete with Undo from the Recycle Bin, a
+  folder on a drive without one, Edit and File menus, 125% and 150% scaling.
+- Not built: exporting many (#161). The mockup had a button for it. The overview (#260).
+- The mockups are private to the owner. Their link is in the owner's chat, not here.

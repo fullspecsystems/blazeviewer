@@ -1,0 +1,752 @@
+//! With real files in a folder of their own. The Trash is a folder too (`delete::test_trash`).
+
+use super::*;
+use crate::app_core_impl::test_support::test_core;
+use crate::quick_sort::QuickSortSlot;
+use std::collections::BTreeMap;
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Rig {
+    core: AppCore,
+    dir: Folder,
+}
+
+/// `names` open as a deck, the first one on screen. Slot 1 moves to "keepers", slot 2 copies to
+/// "prints".
+fn rig(test: &str, names: &[&str]) -> Rig {
+    let dir = std::env::temp_dir().join(format!("blaze_batch_{test}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let photos = dir.join("photos");
+    std::fs::create_dir_all(&photos).unwrap();
+    let paths: Vec<_> = names.iter().map(|n| photos.join(n)).collect();
+    for path in &paths {
+        std::fs::write(path, path.file_name().unwrap().as_encoded_bytes()).unwrap();
+    }
+    let mut core = test_core();
+    core.native_toast = true;
+    core.persist_prefs = false;
+    for (i, (to, mode)) in [("keepers", SortMode::Move), ("prints", SortMode::Copy)]
+        .into_iter()
+        .enumerate()
+    {
+        core.settings.quick_sort[i] = QuickSortSlot {
+            folder: Some(dir.join(to)),
+            label: String::new(),
+            mode,
+        };
+    }
+    core.rebuild_playlist(Arc::new(FsSource::new(paths)), photos, None, false, 0);
+    let mut rig = Rig {
+        core,
+        dir: Folder(dir),
+    };
+    rig.shown();
+    rig
+}
+
+impl Rig {
+    fn shown(&mut self) {
+        self.core.displayed_item = self.core.playlist.current();
+        self.core.target_item = self.core.displayed_item;
+        self.core.presented_epoch = Some(self.core.epoch);
+        self.core.redraw_pending = false;
+    }
+
+    fn select(&mut self, names: &[&str]) {
+        for name in names {
+            let item = self.deck().iter().position(|n| n == name).unwrap();
+            if !self.core.is_selected(item) {
+                self.core.click_selected(item, false);
+            }
+        }
+    }
+
+    /// Until every file is done.
+    fn settle(&mut self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self.core.batch_running() {
+            self.core.poll_quick_sort();
+            assert!(Instant::now() < end, "a batch never ended");
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        self.shown();
+    }
+
+    fn deck(&self) -> Vec<String> {
+        let s = &self.core.source;
+        let name = |i| {
+            s.path(i)
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string()
+        };
+        (0..s.len()).map(name).collect()
+    }
+
+    fn selected(&self) -> Vec<String> {
+        let deck = self.deck();
+        self.core
+            .selection
+            .items()
+            .iter()
+            .map(|&i| deck[i].clone())
+            .collect()
+    }
+
+    fn here(&self) -> Option<String> {
+        self.core.playlist.current().map(|i| self.deck()[i].clone())
+    }
+
+    /// What's in a folder, sorted. Every file still holds its first name.
+    fn files(&self, folder: &str) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir(self.dir.0.join(folder)) else {
+            return Vec::new();
+        };
+        let files = dir.filter_map(|e| e.ok()).filter(|e| e.path().is_file());
+        let mut names: Vec<_> = files
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn said(&self) -> &str {
+        self.core
+            .toast_native
+            .as_ref()
+            .map_or("", |t| t.message.as_str())
+    }
+
+    fn undo_title(&self) -> Option<String> {
+        self.core.undo_stack.last().map(UndoAction::menu_label)
+    }
+
+    fn asked(&mut self) -> Option<String> {
+        let effects = std::mem::take(&mut self.core.effects);
+        effects.into_iter().find_map(|e| match e {
+            contract::CoreEffect::ShowDeleteConfirm { name, .. } => Some(name),
+            _ => None,
+        })
+    }
+
+    fn answer(&mut self, yes: bool) {
+        self.core.dialog_open = false;
+        self.core.handle(contract::CoreEvent::DialogResolved(
+            contract::DialogResult::ConfirmAnswered(yes),
+        ));
+    }
+}
+
+const ABCDE: [&str; 5] = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"];
+
+#[test]
+fn many_photos_move_with_one_command_and_come_back_with_one_undo() {
+    let mut r = rig("move", &ABCDE);
+    r.core.playlist.jump_to(2);
+    r.shown();
+    r.select(&["b.jpg", "d.jpg", "e.jpg"]);
+    r.core.show_only_selected(true);
+    r.core.sort_selected(0);
+    assert_eq!(r.deck(), ["a.jpg", "c.jpg"], "they leave at once");
+    assert_eq!(r.here().unwrap(), "c.jpg", "the photo on screen stays");
+    assert!(r.selected().is_empty() && !r.core.selection.only);
+    r.core.undo();
+    assert_eq!(r.said(), "Still working on the last command");
+    r.settle();
+    assert_eq!(r.said(), "3 photos moved to keepers");
+    assert_eq!(r.files("keepers"), ["b.jpg", "d.jpg", "e.jpg"]);
+    assert_eq!(r.files("photos"), ["a.jpg", "c.jpg"]);
+    assert_eq!(r.undo_title().unwrap(), "Undo Move 3 Photos");
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.said(), "3 photos back where they were");
+    assert_eq!(r.deck(), ABCDE, "each in its old place");
+    assert_eq!(
+        r.selected(),
+        ["b.jpg", "d.jpg", "e.jpg"],
+        "and still selected"
+    );
+    assert_eq!(r.files("photos"), ABCDE);
+    assert!(r.files("keepers").is_empty());
+    assert_eq!(r.undo_title(), None);
+}
+
+#[test]
+fn a_copy_leaves_the_photos_where_they_are() {
+    let mut r = rig("copy", &ABCDE);
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.sort_selected(1);
+    assert_eq!(r.deck(), ABCDE);
+    r.settle();
+    assert_eq!(r.said(), "2 photos copied to prints");
+    assert_eq!((r.files("prints").len(), r.files("photos").len()), (2, 5));
+    assert!(r.selected().is_empty(), "that's done");
+    r.core.undo();
+    r.settle();
+    assert_eq!((r.files("prints").len(), r.files("photos").len()), (0, 5));
+    assert_eq!(r.deck(), ABCDE);
+}
+
+#[test]
+fn everything_selected_goes_to_the_trash() {
+    let mut r = rig("trash", &ABCDE);
+    r.select(&["a.jpg", "b.jpg", "e.jpg"]);
+    r.core.dispatch_action(Action::DeleteSelected);
+    assert_eq!(
+        (r.deck(), r.here().unwrap()),
+        (vec!["c.jpg".into(), "d.jpg".into()], "c.jpg".into())
+    );
+    r.settle();
+    assert_eq!(
+        r.said(),
+        format!("3 photos moved to the {}", crate::batch::TRASH)
+    );
+    assert_eq!(r.files("photos"), ["c.jpg", "d.jpg"]);
+    assert_eq!(r.files("photos/.test-trash").len(), 3);
+    // Only the Mac's Trash can be stood in for here.
+    if cfg!(target_os = "macos") {
+        assert_eq!(r.undo_title().unwrap(), "Undo Delete 3 Photos");
+        r.core.undo();
+        r.settle();
+        assert_eq!(
+            (r.deck(), r.files("photos")),
+            (r.files("photos"), ABCDE.map(String::from).to_vec())
+        );
+        assert_eq!(
+            r.here().unwrap(),
+            "a.jpg",
+            "it goes to the first one that's back"
+        );
+    }
+}
+
+#[test]
+fn trashing_all_of_them_leaves_an_empty_window_that_undo_fills_again() {
+    let mut r = rig("all", &ABCDE);
+    r.select(&ABCDE);
+    r.core.sort_selected(0);
+    assert!(r.core.source.is_empty());
+    r.settle();
+    r.core.undo();
+    r.settle();
+    assert_eq!(
+        (r.deck(), r.selected()),
+        (r.files("photos"), ABCDE.map(String::from).to_vec())
+    );
+}
+
+/// One of them can't go. It keeps its place, whatever left around it.
+#[test]
+fn a_photo_that_stays_comes_back_selected() {
+    let names = ["a.jpg", "b.jpg", "c-stuck.jpg", "d.jpg", "e.jpg"];
+    let mut r = rig("stays", &names);
+    r.select(&["b.jpg", "c-stuck.jpg"]);
+    r.core.dialog_open = true; // so that it only says so
+    r.core.trash_selected();
+    assert_eq!(r.deck(), ["a.jpg", "d.jpg", "e.jpg"]);
+    r.settle();
+    let said = format!(
+        "1 of 2 photos couldn't be moved to the {}",
+        crate::batch::TRASH
+    );
+    assert!(r.said().starts_with(&said), "{}", r.said());
+    assert_eq!(r.deck(), ["a.jpg", "c-stuck.jpg", "d.jpg", "e.jpg"]);
+    assert_eq!(r.selected(), ["c-stuck.jpg"]);
+    if cfg!(target_os = "macos") {
+        assert_eq!(r.undo_title().unwrap(), "Undo Delete 1 Photo");
+        r.core.undo();
+        r.settle();
+        assert_eq!(
+            r.deck(),
+            names,
+            "the others find their places around it again"
+        );
+    }
+    // A copy that fails changes nothing, and they stay selected.
+    let mut r = rig("nocopy", &ABCDE);
+    std::fs::write(r.dir.0.join("prints"), "a file where the folder should be").unwrap();
+    r.select(&["b.jpg", "c.jpg"]);
+    let deck = r.core.content_gen;
+    r.core.sort_selected(1);
+    r.settle();
+    assert!(
+        r.said().starts_with("2 photos couldn't be copied"),
+        "{}",
+        r.said()
+    );
+    assert_eq!(
+        (r.deck().len(), r.selected()),
+        (5, vec!["b.jpg".into(), "c.jpg".into()])
+    );
+    assert_eq!(r.core.content_gen, deck, "nothing on screen starts over");
+    // One that's simply gone doesn't come back, nor does a folder that took its place.
+    let mut r = rig("gone", &ABCDE);
+    r.select(&["b.jpg", "c.jpg", "d.jpg"]);
+    for name in ["c.jpg", "d.jpg"] {
+        std::fs::remove_file(r.dir.0.join("photos").join(name)).unwrap();
+    }
+    std::fs::create_dir(r.dir.0.join("photos/d.jpg")).unwrap();
+    r.core.trash_selected();
+    r.settle();
+    let said = format!(
+        "2 of 3 photos couldn't be moved to the {}",
+        crate::batch::TRASH
+    );
+    assert_eq!(r.asked(), None);
+    assert!(r.said().starts_with(&said), "{}", r.said());
+    assert_eq!(r.deck(), ["a.jpg", "e.jpg"]);
+}
+
+/// A single Delete doesn't take a folder either that has the photo's name by now.
+#[test]
+fn delete_doesnt_take_a_folder() {
+    let mut r = rig("folder", &["a.jpg", "b.jpg"]);
+    let path = r.dir.0.join("photos/a.jpg");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    r.core.do_delete(0, &path, false);
+    assert_eq!(r.said(), "That file has changed. Nothing was deleted.");
+    assert!(path.is_dir());
+}
+
+/// A photo's edits can't go along: the message says so.
+#[cfg(unix)]
+#[test]
+fn it_says_when_a_companion_stays() {
+    let mut r = rig("companion", &["a.jpg", "b.jpg"]);
+    std::fs::write(r.dir.0.join("photos/a.xmp"), "edits").unwrap();
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.sort_selected(0);
+    r.settle();
+    assert_eq!(r.files("keepers"), ["a.jpg", "a.xmp", "b.jpg"]);
+    let what = What::File {
+        to: "keepers".into(),
+        mode: SortMode::Move,
+    };
+    r.core.open_batch(99, what, 2, true);
+    let mut b = r.core.selection.batches.pop().unwrap();
+    b.companions_left = 1;
+    let said = "2 photos moved to keepers. 1 file that belongs with them stayed behind";
+    assert_eq!(b.problem().unwrap(), said);
+}
+
+/// Taking copies back leaves the photos selected, as before the command.
+#[test]
+fn undoing_a_copy_selects_them_again() {
+    let mut r = rig("copyback", &ABCDE);
+    r.select(&["a.jpg", "d.jpg"]);
+    r.core.sort_selected(1);
+    r.settle();
+    assert!(r.selected().is_empty());
+    let deck = r.core.content_gen;
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.selected(), ["a.jpg", "d.jpg"]);
+    assert_eq!(r.core.content_gen, deck);
+}
+
+/// The folder is read again while the files are still on their way out of it.
+#[test]
+fn a_rescan_doesnt_bring_back_what_is_leaving() {
+    let mut r = rig("rescan", &ABCDE);
+    r.select(&["b.jpg", "c.jpg"]);
+    r.core.sort_selected(0);
+    let (_tx, rx) = std::sync::mpsc::channel();
+    r.core
+        .arm_dir_scan(1, rx, Default::default(), "photos".into());
+    let leaving = |r: &Rig| r.core.deleted.len();
+    assert_eq!(leaving(&r), 2);
+    r.settle();
+    r.core.arm_dir_scan(
+        2,
+        std::sync::mpsc::channel().1,
+        Default::default(),
+        "photos".into(),
+    );
+    assert_eq!(leaving(&r), 0, "they're gone now, and the names are free");
+}
+
+/// A network drive often has no Trash.
+#[test]
+fn without_a_trash_it_asks_before_deleting_for_good() {
+    let names = ["a.jpg", "stuck1.jpg", "stuck2.jpg", "d.jpg"];
+    let mut r = rig("refused", &names);
+    r.select(&names[..3]);
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(
+        r.asked().as_deref(),
+        Some("2 photos"),
+        "the third one could go"
+    );
+    assert_eq!(
+        (r.deck(), r.selected()),
+        (
+            names[1..].iter().map(|n| n.to_string()).collect(),
+            vec!["stuck1.jpg".into(), "stuck2.jpg".into()]
+        )
+    );
+    r.answer(false);
+    assert_eq!(r.files("photos").len(), 3, "no means no");
+    r.answer(true);
+    assert_eq!(r.files("photos").len(), 3, "and that question is over");
+    // Asked again. Meanwhile one is edited, and another one selected.
+    r.core.trash_selected();
+    r.settle();
+    assert!(r.asked().is_some());
+    r.select(&["d.jpg"]);
+    std::fs::write(r.dir.0.join("photos/stuck2.jpg"), "edited since").unwrap();
+    r.answer(true);
+    r.settle();
+    assert_eq!(r.said(), "1 photo deleted");
+    assert_eq!(r.files("photos"), ["d.jpg", "stuck2.jpg"]);
+    assert_eq!(
+        r.selected(),
+        ["stuck2.jpg", "d.jpg"],
+        "they weren't asked about"
+    );
+}
+
+/// The question can come seconds after the command. It never lands on top of another one.
+#[test]
+fn the_question_doesnt_come_on_top_of_another() {
+    let mut r = rig("busy", &["a.jpg", "stuck.jpg"]);
+    r.select(&["stuck.jpg"]);
+    r.core.dialog_open = true;
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(r.asked(), None);
+    assert!(
+        r.said().starts_with("1 photo couldn't be moved"),
+        "{}",
+        r.said()
+    );
+    assert_eq!(
+        (r.deck().len(), r.selected()),
+        (2, vec!["stuck.jpg".into()])
+    );
+    // The same from another folder: nobody can see anymore what it's about.
+    r.core.dialog_open = false;
+    r.core.trash_selected();
+    let other = r.dir.0.join("other");
+    let paths = vec![other.join("x.jpg")];
+    r.core
+        .rebuild_playlist(Arc::new(FsSource::new(paths)), other, None, false, 0);
+    r.settle();
+    assert_eq!(r.asked(), None);
+    assert!(r.files("photos").contains(&"stuck.jpg".to_string()));
+}
+
+#[test]
+fn it_says_what_it_cant_do() {
+    let mut r = rig("cant", &["a.jpg", "b.pdf"]);
+    r.core.trash_selected();
+    assert_eq!(r.said(), "", "nothing is selected");
+    r.select(&["a.jpg", "b.pdf"]);
+    r.core.sort_selected(5);
+    assert_eq!(r.said(), "No folder set for Quick Sort 6");
+    r.core.settings.quick_sort[0].folder = Some(r.dir.0.join("photos"));
+    r.core.sort_selected(0);
+    assert_eq!(r.said(), "Already in “photos”");
+    assert_eq!(r.deck().len(), 2);
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(
+        r.said(),
+        format!("2 items moved to the {}", crate::batch::TRASH),
+        "one isn't a photo"
+    );
+}
+
+/// Someone has gone to another folder before it was done.
+#[test]
+fn another_folder_isnt_touched_by_what_ends_late() {
+    let mut r = rig("late", &ABCDE);
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.sort_selected(0);
+    let other = r.dir.0.join("other");
+    let paths = vec![other.join("x.jpg"), other.join("y.jpg")];
+    r.core
+        .rebuild_playlist(Arc::new(FsSource::new(paths)), other, None, false, 0);
+    r.settle();
+    assert_eq!(r.deck(), ["x.jpg", "y.jpg"]);
+    assert_eq!(r.files("keepers"), ["a.jpg", "b.jpg"]);
+    assert_eq!(r.undo_title(), None, "that belongs to the other folder");
+}
+
+/// A Live Photo and its movie, under these names in the folder.
+fn live(r: &Rig, still: &str, movie: &str) {
+    let (s, m) = crate::live_pair::tests::pair("01234567-89AB-CDEF-0123-456789ABCDEF");
+    let photos = r.dir.0.join("photos");
+    std::fs::write(photos.join(still), s).unwrap();
+    std::fs::write(photos.join(movie), m).unwrap();
+}
+
+#[test]
+fn a_live_photos_movie_goes_along_and_comes_back() {
+    let mut r = rig("live", &["a.jpg", "b.jpg"]);
+    live(&r, "a.jpg", "a.mov");
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(r.files("photos/.test-trash"), ["a.jpg", "a.mov", "b.jpg"]);
+    if cfg!(not(target_os = "macos")) {
+        return; // only the Mac's Trash can be stood in for
+    }
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.files("photos"), ["a.jpg", "a.mov", "b.jpg"]);
+    // Another movie has taken its place: the photo is back, and it says what isn't.
+    r.core.trash_selected();
+    r.settle();
+    std::fs::write(r.dir.0.join("photos/a.mov"), "another film").unwrap();
+    r.core.undo();
+    r.settle();
+    let trash = crate::batch::TRASH;
+    let said = format!("2 photos back where they were. 1 Live Photo video is still in the {trash}");
+    assert_eq!(r.said(), said);
+    assert_eq!(r.files("photos/.test-trash"), ["a.mov"]);
+}
+
+/// What the question didn't mention isn't deleted for good, even if it belongs to the photo.
+#[test]
+fn a_movie_that_comes_after_the_question_stays() {
+    let mut r = rig("late_movie", &["stuck.jpg", "stuck2.jpg"]);
+    live(&r, "stuck.jpg", "later");
+    live(&r, "stuck2.jpg", "stuck2.mov");
+    r.select(&["stuck.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(r.asked().as_deref(), Some("stuck.jpg"));
+    let photos = r.dir.0.join("photos");
+    std::fs::rename(photos.join("later"), photos.join("stuck.mov")).unwrap();
+    r.answer(true);
+    r.settle();
+    assert_eq!(r.files("photos"), ["stuck.mov", "stuck2.jpg", "stuck2.mov"]);
+    // The other one was there when it asked, and it said so.
+    r.select(&["stuck2.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    assert_eq!(r.asked().as_deref(), Some("stuck2.jpg + stuck2.mov"));
+    r.answer(true);
+    r.settle();
+    assert_eq!(r.files("photos"), ["stuck.mov"]);
+}
+
+/// Between the command and the moment its turn comes, something else has taken the file's place.
+#[test]
+fn what_took_a_files_place_stays() {
+    let r = rig("swapped", &["a.jpg", "b.jpg"]);
+    let path = r.dir.0.join("photos/a.jpg");
+    let stamp = FileStamp::of(&path);
+    let run = |permanent, seen| {
+        let mut queue = crate::quick_sort::SortQueue::new();
+        assert!(queue.submit(SortWork::Trash(TrashJob {
+            index: 0,
+            path: path.clone(),
+            permanent,
+            held: false,
+            seen,
+            movie: None,
+            batch: 1,
+        })));
+        loop {
+            match queue.poll() {
+                Some((_, SortDone::Trashed(_, result))) => return result.map(|_| ()),
+                Some(_) => panic!("that wasn't it"),
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    };
+    let changed = |r: Result<(), String>| r.unwrap_err().starts_with("Another program");
+    std::fs::write(&path, "another photo").unwrap();
+    assert!(
+        changed(run(true, stamp)),
+        "the question was about the first one"
+    );
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("inside.jpg"), "x").unwrap();
+    assert!(changed(run(false, None)), "a folder isn't a photo");
+    assert!(changed(run(true, FileStamp::of(&path))));
+    assert!(path.join("inside.jpg").exists());
+    assert!(run(false, None).is_err());
+    let gone = r.dir.0.join("photos/b.jpg");
+    assert!(gone.exists());
+}
+
+/// A photo in a photo library is never touched, selected or not.
+#[test]
+fn a_photo_librarys_files_arent_among_them() {
+    let mut r = rig("library", &["a.jpg"]);
+    let inside = r.dir.0.join("photos/My.photoslibrary/originals");
+    std::fs::create_dir_all(&inside).unwrap();
+    let kept = inside.join("k.jpg");
+    std::fs::write(&kept, "k").unwrap();
+    let paths = vec![r.dir.0.join("photos/a.jpg"), kept.clone()];
+    let root = r.dir.0.join("photos");
+    r.core
+        .rebuild_playlist(Arc::new(FsSource::new(paths)), root, None, false, 0);
+    r.shown();
+    r.select(&["a.jpg", "k.jpg"]);
+    r.core.trash_selected();
+    r.settle();
+    assert!(kept.exists());
+    assert!(r.said().starts_with("1 photo moved"), "{}", r.said());
+    assert_eq!(
+        (r.deck(), r.selected()),
+        (vec!["k.jpg".into()], vec!["k.jpg".into()])
+    );
+}
+
+/// The one on screen is deleted while many are still being copied. Undo brings that one back first.
+#[test]
+fn undo_goes_by_when_commands_were_given() {
+    let mut r = rig("order", &ABCDE);
+    let undo = |name: &str| UndoAction::SaveRotation {
+        path: PathBuf::from(name),
+        prev: 1,
+        was: None,
+        saved: None,
+    };
+    r.core.undo_stack.push(undo("before.jpg"));
+    let waited = r.core.undo_stack.reserve(); // given before the copies, and done before them
+    r.select(&["a.jpg", "b.jpg"]);
+    r.core.sort_selected(1);
+    r.core.undo_stack.push(undo("after.jpg"));
+    r.core.undo_stack.settle(waited, Some(undo("waited.jpg")));
+    r.settle();
+    let titles: Vec<_> = r
+        .core
+        .undo_stack
+        .iter()
+        .map(UndoAction::menu_label)
+        .collect();
+    let names = ["before.jpg", "waited.jpg", "Copy 2 Photos", "after.jpg"];
+    for (title, name) in titles.iter().zip(names) {
+        assert!(title.contains(name), "{titles:?}");
+    }
+}
+
+/// Files come back in any order, and one may be there already.
+#[test]
+fn whatever_comes_back_finds_its_place_once() {
+    let mut r = rig("back", &ABCDE);
+    let at = |i: usize| (i, r.dir.0.join("photos").join(ABCDE[i]));
+    let (b, d, a) = (at(1), at(3), at(0));
+    r.core.leave_deck(&[1, 3].into(), Some(0));
+    assert_eq!(r.deck(), ["a.jpg", "c.jpg", "e.jpg"]);
+    r.core.reinsert(vec![d, a, b], None);
+    assert_eq!(r.deck(), ABCDE);
+}
+
+/// Deleting the one on screen takes it out of the selection. Its undo brings it back selected, but
+/// another file of that name isn't.
+#[test]
+fn a_deleted_photo_is_selected_again_only_by_undo() {
+    let mut r = rig("again", &ABCDE);
+    r.select(&["b.jpg", "c.jpg"]);
+    let b = r.dir.0.join("photos/b.jpg");
+    r.core.leave_deck(&[1].into(), Some(0));
+    assert_eq!(r.selected(), ["c.jpg"]);
+    r.core.reinsert(vec![(1, b)], None);
+    assert_eq!(r.selected(), ["b.jpg", "c.jpg"]);
+    r.core.leave_deck(&[1].into(), Some(0));
+    let all: Vec<_> = ABCDE
+        .iter()
+        .map(|n| r.dir.0.join("photos").join(n))
+        .collect();
+    let root = r.dir.0.join("photos");
+    r.core
+        .rebuild_playlist(Arc::new(FsSource::new(all)), root, None, false, 0);
+    assert_eq!(r.selected(), ["c.jpg"]);
+}
+
+/// Random commands on real files. Whatever happens, no file is ever lost or changed, the deck is
+/// what's in the folder, and undoing everything brings it all back.
+#[test]
+fn nothing_random_loses_a_file() {
+    let runs = std::env::var("BLAZE_BATCH_RUNS").map_or(12, |n| n.parse().unwrap());
+    for seed in 0..runs {
+        random_day(seed);
+    }
+}
+
+fn random_day(seed: u64) {
+    let names: Vec<String> = (0..12).map(|i| format!("p{i:02}.jpg")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut r = rig(&format!("day{seed}"), &names);
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut roll = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    // Copies and what's trashed on a system whose Trash can't be stood in for don't come back.
+    let trash = cfg!(target_os = "macos");
+    let mut log = Vec::new();
+    for _ in 0..40 {
+        let what = roll(10);
+        log.push(what);
+        match what {
+            0..=3 if !r.core.source.is_empty() => {
+                let item = roll(r.core.source.len());
+                r.core.click_selected(item, roll(4) == 0);
+            }
+            4 => r.core.sort_selected(0),
+            5 if trash => r.core.trash_selected(),
+            6 => r.core.undo(),
+            7 => r.core.show_only_selected(roll(2) == 0),
+            8 => {
+                r.core
+                    .advance([Nav::Forward, Nav::Backward, Nav::Random][roll(3)]);
+                r.shown();
+            }
+            _ => r.settle(),
+        }
+        r.core.poll_quick_sort();
+        r.shown();
+        let selected = r.core.selection.items();
+        assert!(
+            selected.iter().all(|&i| i < r.core.source.len()),
+            "{seed}: {log:?}"
+        );
+        if !r.core.batch_running() {
+            check(&r, &names, &format!("{seed}: {log:?}"));
+        }
+    }
+    r.settle();
+    while r.undo_title().is_some() {
+        r.core.undo();
+        r.settle();
+    }
+    assert_eq!(r.deck(), names, "{seed}: {log:?}");
+    check(&r, &names, &format!("{seed} undone: {log:?}"));
+}
+
+fn check(r: &Rig, names: &[&str], about: &str) {
+    let mut deck = r.deck();
+    deck.sort();
+    assert_eq!(deck, r.files("photos"), "{about}");
+    let mut all: BTreeMap<String, usize> = BTreeMap::new();
+    for folder in ["photos", "keepers", "photos/.test-trash"] {
+        for name in r.files(folder) {
+            let held = std::fs::read(r.dir.0.join(folder).join(&name)).unwrap();
+            assert_eq!(held, name.as_bytes(), "{about}");
+            *all.entry(name).or_default() += 1;
+        }
+    }
+    assert_eq!(all.len(), names.len(), "{about}: {all:?}");
+    assert!(all.values().all(|&n| n == 1), "{about}: {all:?}");
+}

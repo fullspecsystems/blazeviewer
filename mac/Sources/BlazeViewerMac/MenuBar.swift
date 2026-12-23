@@ -51,6 +51,9 @@ final class MenuBar: NSObject {
     /// Cached because the Quick Sort rows are built in `menuNeedsUpdate`, which gets no
     /// state argument.
     private var canQuickSort = false
+    /// The same for File ▸ Move Selected To (task #259).
+    private var sortSelectedMenu: NSMenu?
+    private var canSortSelected = false
     /// Whether live video owns the Next keys, from the last `SetMenuState` (task #142).
     /// Cached because the badges are also refreshed outside `sync` (install, a Settings
     /// save), and they must agree with the state the menu last applied.
@@ -190,6 +193,13 @@ final class MenuBar: NSObject {
         items["delete"]?.isEnabled = s.file_actions_enabled
         items["delete_permanent"]?.isEnabled = s.file_actions_enabled
         items["cancel_scan"]?.isEnabled = s.cancel_scan_enabled
+        // Selecting (task #259).
+        items["toggle_selected"]?.title = s.selected_here ? "Deselect" : "Select"
+        items["toggle_selected"]?.isEnabled = s.compare_pin_enabled
+        check("show_selected", s.selected_only)
+        items["deselect_all"]?.isEnabled = s.selected_count > 0
+        canSortSelected = s.selected_files
+        items["delete_selected"]?.isEnabled = s.selected_files
         fileUndo = (s.undo_enabled, s.undo_label.toString())
         refreshUndo()
         // Contextual: only offered while a video is in playback (task #94).
@@ -280,6 +290,21 @@ final class MenuBar: NSObject {
         let holder = NSMenuItem(title: "Quick Sort", action: nil, keyEquivalent: "")
         holder.submenu = menu
         return holder
+    }
+
+    /// File ▸ Move Selected To: the same folders, for everything that's selected.
+    private func sortSelectedFlyout() -> NSMenuItem {
+        let menu = NSMenu(title: "Move Selected To")
+        menu.autoenablesItems = false
+        menu.delegate = self
+        sortSelectedMenu = menu
+        let holder = NSMenuItem(title: "Move Selected To", action: nil, keyEquivalent: "")
+        holder.submenu = menu
+        return holder
+    }
+
+    @objc private func sortSelected(_ sender: NSMenuItem) {
+        model?.sortSelected(sender.tag)
     }
 
     /// Build the Quick Sort rows, shared by the menu bar and the photo context menu so the
@@ -419,10 +444,12 @@ final class MenuBar: NSObject {
             // group: "Move to Portraits" is the same verb as "Move to Trash" with a different
             // destination, and convention puts the destructive one last.
             quickSortFlyout(),
+            sortSelectedFlyout(),
             sep(),
             // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫ (⇧⌘⌫ is
             // Finder's Empty Trash). ⌘-chords, so no double-fire vs the bare Del keys.
             item("delete", "Move to Trash", key: backspace),
+            item("delete_selected", "Move Selected to Trash", enabled: false),
             item("delete_permanent", "Delete Immediately…", key: backspace, mods: [.command, .option]),
         ]))
 
@@ -434,6 +461,11 @@ final class MenuBar: NSObject {
             item("copy", "Copy", key: "c"),
             textItem("Paste", #selector(NSText.paste(_:)), key: "v"),
             textItem("Select All", #selector(NSText.selectAll(_:)), key: "a"),
+            sep(),
+            // The photos with a checkmark (task #259). Their keys (V, ⇧V, ⇧⌘A) are the keymap's.
+            item("toggle_selected", "Select", enabled: false),
+            item("show_selected", "Show Selected"),
+            item("deselect_all", "Deselect All", enabled: false),
             sep(),
             item("copy_path", "Copy File Path", key: "C", mods: [.command, .shift]),
             // Owner request: also reachable here, not just the photo context menu
@@ -665,6 +697,26 @@ extension MenuBar: NSMenuDelegate {
         }
         if menu === audioMenu {
             audioNeedsUpdate(menu, model)
+            return
+        }
+        if menu === sortSelectedMenu {
+            menu.removeAllItems()
+            let rows = model.quickSortMenuRows()
+            if rows.isEmpty { menu.addItem(note("No Folders Configured")) }
+            for row in rows {
+                let item = NSMenuItem(
+                    title: row.title, action: #selector(sortSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = row.slot
+                item.isEnabled = canSortSelected
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let configure = NSMenuItem(
+                title: "Configure Slots…", action: #selector(fire(_:)), keyEquivalent: "")
+            configure.target = self
+            configure.representedObject = "settings"
+            menu.addItem(configure)
             return
         }
         if menu === quickSortMenu {

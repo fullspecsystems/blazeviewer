@@ -133,6 +133,19 @@ pub enum DialogKind {
     CopyPrompt,
 }
 
+/// The selection, as menus and the Thumbnails panel need it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct SelectionState {
+    /// How many are selected.
+    pub count: usize,
+    /// The photo on screen is one of them.
+    pub here: bool,
+    /// The Thumbnails panel shows only those.
+    pub only: bool,
+    /// Some of them are files, so they can be moved or trashed.
+    pub files: bool,
+}
+
 /// The runtime, app-driven state of the native menu — everything `main.rs` mirrors
 /// onto the live `muda` items today (`App::refresh_*` + `ViewChecks`). Emitted as a
 /// single [`CoreEffect::SetMenuState`] so a shell (muda now, AppKit later) can keep
@@ -201,6 +214,9 @@ pub struct MenuState {
     pub file_actions_enabled: bool,
     /// File ▸ Stop Scanning — enabled only while a folder scan is streaming in.
     pub cancel_scan_enabled: bool,
+    /// Edit ▸ Select Photo and what can be done with the selection (task #259). The shells set it
+    /// from [`AppCore::selection_state`](crate::AppCore::selection_state).
+    pub selection: SelectionState,
     /// Edit ▸ Undo — the dynamic title/enabled state mirroring the top of the undo
     /// stack: `None` = nothing to undo (disabled, shown as the bare "Undo"); `Some(label)`
     /// = enabled, the item titled with `label` — which now names the specific file (e.g.
@@ -273,6 +289,8 @@ pub struct ContextMenuState {
     /// The current photo has a motion component (animated container / Live Photo) → include
     /// the Play/Pause item.
     pub has_motion: bool,
+    /// The photo is selected → "Deselect" (else "Select").
+    pub selected: bool,
     /// Show in Finder/Explorer can select the file or Blu-ray folder.
     pub can_reveal: bool,
     /// Quick Sort needs an individual file.
@@ -526,7 +544,11 @@ pub enum CoreEffect {
     /// renders "Permanently delete '{name}'?" without an order-sensitive side channel or a stale
     /// re-read. The core has already armed `pending_confirm_delete`; the shell's Yes answer
     /// routes back through `ConfirmAnswered(true)` to the core `do_delete(.., true)` as before.
-    ShowDeleteConfirm { name: String },
+    ShowDeleteConfirm {
+        name: String,
+        /// It's about several: `name` says how many ("3 photos") and isn't a file's name.
+        many: bool,
+    },
     /// Esc in full screen: ask "Quit Blaze Viewer?" with `message` under it, a "Remember my
     /// choice" checkbox, and the buttons Leave Full Screen and Quit, the default. Esc on the
     /// question closes it and changes nothing.

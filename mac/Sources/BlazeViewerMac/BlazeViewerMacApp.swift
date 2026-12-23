@@ -248,6 +248,15 @@ struct ContentView: View {
             height: max(0, contentSize.height - 2 * edge))
     }
 
+    /// The check clears the panel in the top right corner, unless the window is too narrow.
+    private var selectedSignInset: CGFloat {
+        guard model.inspectorVisible || model.exportVisible, !inspectorFrame.isEmpty else {
+            return edge
+        }
+        let beside = contentSize.width - inspectorFrame.minX + edge / 2
+        return beside + 48 < contentSize.width ? beside : edge
+    }
+
     /// The toast sits `edge` above the info line (or `edge` off the bottom when it's hidden),
     /// so the toast→line and line→bottom gaps match.
     private var toastBottomInset: CGFloat {
@@ -363,6 +372,16 @@ struct ContentView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .transition(.opacity)
+                }
+            }
+            // The check of a selected photo (task #259), beside the panel when there's one in
+            // that corner.
+            .overlay(alignment: .topTrailing) {
+                if model.selectedHere {
+                    SelectedSign()
+                        .padding(.top, edge)
+                        .padding(.trailing, selectedSignInset)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             // Native rich panels (task #54, mac-first) layer over the canvas here. The

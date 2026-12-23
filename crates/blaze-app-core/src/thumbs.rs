@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::time::Instant;
 
 use blaze_core::{InsertOutcome, ThumbCache, ThumbDemand, ThumbTier};
@@ -94,9 +95,11 @@ pub struct Thumbs {
     /// pulls (a newer command supersedes an unpulled older one by design).
     pub follow: FollowState,
     pub pending_scroll: Option<ScrollTo>,
-    /// Shell-reported `(visible, overscan)` inclusive index ranges; `None` until
+    /// Shell-reported `(visible, overscan)` inclusive cell ranges; `None` until
     /// the shell first reports (then demand centers on the current item).
     pub viewport: Option<((usize, usize), (usize, usize))>,
+    /// The strip shows only these items, in rising order. `None` = all: cell `i` is item `i`.
+    list: Option<Arc<[usize]>>,
     tx: Option<SyncSender<DeriveJob>>,
     rx: Option<Receiver<DeriveResult>>,
     /// Offers sent minus results received — keeps the host pump polling while a
@@ -139,6 +142,7 @@ impl Default for Thumbs {
             follow: FollowState::default(),
             pending_scroll: None,
             viewport: None,
+            list: None,
             tx: None,
             rx: None,
             in_flight: 0,
@@ -214,14 +218,42 @@ impl Thumbs {
     /// The current demand window: the shell-reported viewport when it has
     /// reported one, else centered on the current item.
     pub fn demand(&self, current: usize) -> ThumbDemand {
+        let current = self.cell_of(current);
         match self.viewport {
             Some((visible, overscan)) => ThumbDemand {
                 visible,
                 overscan,
                 current,
                 warm: THUMB_WARM,
+                list: self.list.clone(),
             },
-            None => ThumbDemand::centered(current, THUMB_WARM),
+            None => ThumbDemand {
+                list: self.list.clone(),
+                ..ThumbDemand::centered(current, THUMB_WARM)
+            },
+        }
+    }
+
+    /// Show only these items, or all of them again. The hosts report what's in view after that.
+    pub(crate) fn show_only(&mut self, list: Option<Arc<[usize]>>) {
+        if self.list.is_some() != list.is_some() {
+            self.viewport = None;
+        }
+        self.list = list;
+        self.planned = None;
+    }
+
+    /// The cell `item` is in. For one that isn't in the strip, the cell where it would go.
+    pub fn cell_of(&self, item: usize) -> usize {
+        let list = self.list.as_deref();
+        list.map_or(item, |l| l.partition_point(|&i| i < item))
+    }
+
+    /// The item in `cell`.
+    pub fn item_at(&self, cell: usize) -> Option<usize> {
+        match self.list.as_deref() {
+            Some(list) => list.get(cell).copied(),
+            None => Some(cell),
         }
     }
 
@@ -264,10 +296,12 @@ impl Thumbs {
     /// something in a huge folder, or anything at all once nothing is on its way (`idle`). So this
     /// comes to an end, also when the cache can't hold all the tiles in view.
     pub fn plan_again(&mut self, len: usize, idle: bool, lost: impl Fn(usize) -> bool) -> bool {
+        let len = self.list.as_deref().map_or(len, <[usize]>::len);
         let Some((visible, _)) = self.viewport.filter(|_| self.enabled && len > 0) else {
             return false;
         };
         let missing = (visible.0..=visible.1.min(len - 1))
+            .filter_map(|cell| self.item_at(cell))
             .filter(|&i| self.cache.get(i).is_none_or(|e| e.stale))
             .filter(|&i| !self.failed.contains(&i) && !lost(i))
             .count();
@@ -411,6 +445,7 @@ impl Thumbs {
     pub fn clear_deck(&mut self) {
         self.invalidate_content();
         self.viewport = None;
+        self.list = None;
         self.pending_scroll = None;
     }
 

@@ -9,6 +9,13 @@
 
 use super::*;
 
+/// [`item_id`] of a file.
+pub(super) fn path_id(path: &Path) -> String {
+    // Linux allows names that aren't text. Those have to stay apart too.
+    path.to_str()
+        .map_or_else(|| format!("{path:?}"), str::to_string)
+}
+
 /// What stays the same about an item when its deck is rebuilt: the full path where one exists,
 /// else the archive-entry name.
 pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
@@ -19,8 +26,7 @@ pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
         return id.to_string();
     }
     match source.path(item) {
-        // Linux allows names that aren't text. Those have to stay apart too.
-        Some(p) => p.to_str().map_or_else(|| format!("{p:?}"), str::to_string),
+        Some(p) => path_id(p),
         // Two discs in different folders can both be called "Disc 1".
         None => match source.feature(item) {
             Some(f) => {

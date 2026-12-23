@@ -266,6 +266,15 @@ impl Playlist {
         self.last_dir = Direction::Random;
     }
 
+    /// Go to `index` as a step: what's fetched ahead then looks in `dir`. For going through only some
+    /// of the photos. Out of range is a no-op, and the random walk takes it in later, as with a jump.
+    pub fn step_to(&mut self, index: usize, dir: Direction) {
+        if index < self.len {
+            self.cursor = index;
+            self.last_dir = dir;
+        }
+    }
+
     /// Jump the cursor straight to `index` — absolute navigation (the flicker-compare
     /// flip, task #43). Out of range is a no-op. `last_dir` is deliberately left
     /// untouched: a jump is not a browse direction, so the direction-biased prefetch

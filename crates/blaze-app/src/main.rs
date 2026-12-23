@@ -573,6 +573,7 @@ struct App {
     /// The Edit ▸ Undo menu item, kept so its title + enabled state can mirror the top of
     /// the undo stack at runtime.
     undo_item: Option<muda::MenuItem>,
+    selection_items: Option<menu::SelectionItems>,
     /// Image ▸ Next + Playback ▸ Play/Pause, whose shortcut hints swap while a live video
     /// owns Space (task #142).
     context_hint_items: Option<menu::ContextHints>,
@@ -684,6 +685,8 @@ struct App {
     last_info_line: Option<panels_ui::InfoLine>,
     movie_picker: Option<panels_ui::MoviePicker>,
     info_line_was_visible: bool,
+    /// Whether the overlay has the check of a selected photo in it.
+    selected_shown: bool,
     info_shown_at: Option<Instant>,
     info_vanished_at: Option<Instant>,
     /// Fade ramps for the folder tree + Inspector (same 100 ms in / 250 ms out).
@@ -1237,7 +1240,7 @@ impl App {
             climb_anchor: None,
             hud: Hud::load(),
             renderer: None,
-            undo_stack: Vec::new(),
+            undo_stack: Default::default(),
             playback: None,
             anim_frame_shown_at: None,
             anim_decode: None,
@@ -1247,6 +1250,7 @@ impl App {
             library: None,
             library_view: None,
             library_readers: Default::default(),
+            selection: Default::default(),
             anim_stream: None,
             video: None,
             video_seq: 0,
@@ -1320,6 +1324,7 @@ impl App {
             compare_toggle_item: None,
             cancel_scan_item: None,
             undo_item: None,
+            selection_items: None,
             context_hint_items: None,
             view_checks: None,
             menu_state: None,
@@ -1341,6 +1346,7 @@ impl App {
             last_info_line: None,
             movie_picker: None,
             info_line_was_visible: false,
+            selected_shown: false,
             info_shown_at: None,
             info_vanished_at: None,
             tree_fade: PanelFade::new(),
@@ -1751,6 +1757,8 @@ impl App {
         self.overlay_panel_visible()
             || self.toolbar_visible()
             || self.core.info_line_visible()
+            // The check of a selected photo (task #259).
+            || self.core.selected_here()
             // Keep compositing (and re-rendering) through any layer's fade-out.
             || self
                 .info_vanished_at
@@ -1956,6 +1964,11 @@ impl App {
             self.last_highlight_sig = highlight;
             self.overlay_dirty = true;
         }
+        // The check comes and goes with its photo (task #259).
+        let selected = self.core.selected_here();
+        if std::mem::replace(&mut self.selected_shown, selected) != selected {
+            self.overlay_dirty = true;
+        }
         // Same edge tracking for the faded panels (tree / Inspector).
         if self.tree_fade.edge(self.core.tree_panel_visible(), now)
             | self
@@ -2149,11 +2162,9 @@ impl App {
         // FollowState handshake via the returned actions.
         let thumbs_visible = self.core.thumbs_visible();
         let thumb_pending = if thumbs_visible {
-            self.core
-                .thumbs
-                .pending_scroll
-                .take()
-                .map(|c| (c.item, c.gen))
+            let to = self.core.strip_scroll();
+            self.core.thumbs.pending_scroll = None;
+            to
         } else {
             None
         };
@@ -2376,15 +2387,13 @@ impl App {
                 self.inspector_edge = Some([r.min.x, r.min.y, r.max.x, r.max.y]);
             }
             A::ThumbClick(i) => self.core.thumb_jump(i),
+            A::ThumbSelect(i) => self.core.click_selected(i, self.core.mods.shift),
+            A::ShowOnlySelected(only) => self.core.show_only_selected(only),
+            A::SortSelected(slot) => self.core.sort_selected(slot),
             // The strip reported its demand window — mirror the macOS `thumbs_set_viewport`:
             // record it, rebalance the cache to it, and kick prefetch to fill it.
             A::ThumbViewport { visible, overscan } => {
-                self.core.thumbs.viewport = Some((visible, overscan));
-                if let Some(cur) = self.core.playlist.current() {
-                    let demand = self.core.thumbs.demand(cur);
-                    self.core.thumbs.cache.rebalance(&demand);
-                }
-                self.core.request_prefetch();
+                self.core.strip_in_view(visible, overscan);
             }
             A::ThumbUserScrolled => self.core.thumbs.follow.user_scrolled(),
             A::ThumbScrollDone(gen) => self.core.thumbs.follow.programmatic_done(gen),
@@ -2783,6 +2792,7 @@ impl App {
             self.page_jump_item = Some(built.go_to_page);
             self.cancel_scan_item = Some(built.cancel_scan);
             self.undo_item = Some(built.undo);
+            self.selection_items = Some(built.selection);
             self.context_hint_items = Some(built.context_hints);
             self.compare_pin_item = Some(built.compare_pin);
             self.compare_toggle_item = Some(built.compare_toggle);
@@ -2829,6 +2839,9 @@ impl App {
             return;
         }
         menu::fill_quick_sort(&sub, &sig.slots, &self.core.keymap);
+        if let Some(items) = &self.selection_items {
+            menu::fill_sort_selected(&items.sort, &sig.slots);
+        }
         self.quick_sort_menu_sig = Some(sig);
     }
 
@@ -3167,6 +3180,7 @@ impl App {
         state.space_toggles_video = self.core.space_toggles_video();
         // View ▸ Export Mode, and what `[` / `]` mean in it (task #89).
         (state.export_mode, state.step_keys) = self.core.export_menu();
+        state.selection = self.core.selection_state();
         state
     }
 
@@ -3233,6 +3247,9 @@ impl App {
         }
         if let Some(it) = self.compare_toggle_item.as_ref() {
             it.set_enabled(state.compare_toggle_enabled);
+        }
+        if let Some(items) = &self.selection_items {
+            items.refresh(&self.core.keymap, state);
         }
         // Edit ▸ Undo title + enabled state (Windows appends the `\tCtrl+Z` hint).
         if let Some(it) = self.undo_item.as_ref() {
@@ -3395,6 +3412,7 @@ impl App {
                 self.core.copy_pdf_text();
             }
             MenuAction::CopyPageImage => self.core.copy_image(),
+            MenuAction::SortSelected(slot) => self.core.sort_selected(slot),
             #[cfg(all(unix, not(target_os = "macos")))]
             MenuAction::DiscTitles => {
                 self.movie_picker = None;
@@ -3479,8 +3497,11 @@ impl App {
     /// Open the themed (dark-aware egui) "Delete Permanently" confirmation for `name`.
     /// The actual deletion happens when the dialog answers Yes (see `dialog_event`),
     /// acting on `pending_confirm_delete`.
-    fn open_confirm_delete(&mut self, name: &str) {
-        let msg = format!("Permanently delete \u{2018}{name}\u{2019}?");
+    fn open_confirm_delete(&mut self, name: &str, many: bool) {
+        let msg = match many {
+            true => format!("Permanently delete {name}?"),
+            false => format!("Permanently delete \u{2018}{name}\u{2019}?"),
+        };
         self.pending_dialog = Some(DialogRequest::Simple {
             kind: dialog::DialogKind::Confirm,
             message: msg,
@@ -3999,8 +4020,8 @@ impl App {
                     // Render the permanent-delete confirmation (#131 A.3). The core has already
                     // armed `pending_confirm_delete`; this just opens the themed "Permanently
                     // delete '{name}'?" dialog whose Yes routes back as `ConfirmAnswered(true)`.
-                    contract::CoreEffect::ShowDeleteConfirm { name } => {
-                        self.open_confirm_delete(&name);
+                    contract::CoreEffect::ShowDeleteConfirm { name, many } => {
+                        self.open_confirm_delete(&name, many);
                     }
                     contract::CoreEffect::ShowQuitPrompt { message } => {
                         self.pending_dialog = Some(DialogRequest::Simple {

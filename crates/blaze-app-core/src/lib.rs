@@ -56,6 +56,7 @@ pub mod archive;
 // touching the password path.
 pub mod archive_open;
 pub mod background;
+pub mod batch;
 pub mod config;
 pub mod contract;
 pub mod cues;
@@ -113,6 +114,7 @@ pub mod retry;
 pub mod save_rotation;
 pub mod scan;
 pub mod secret;
+pub mod selection;
 pub mod settings;
 mod settings_text;
 // Sidecar subtitle discovery (task #90.1): pure matching rules over a list of sibling

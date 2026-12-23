@@ -149,7 +149,7 @@ differs follows from the place. The keys and the way of moving stay the same.
 | Export | The file | Fetches the original first (stage 3) |
 | Describe, Ask | The folder's setting | Needs its own yes |
 | Details | Path, file facts | Kind, date, favorite. No path (built) |
-| Show in Finder, Copy Path | | Not offered. Show in Photos would be the match: to find out whether Photos lets an app ask for that |
+| Show in Finder, Copy Path | | **Show in Apple Photos** (the owner's wording, 2026-12-23) in place of Show in Finder: Photos' `spotlight` command shows a given `media item`. It goes through Apple events, so macOS asks once, and the app needs `NSAppleEventsUsageDescription`. Copy Path isn't offered |
 | Include Subfolders, Show Archives | | Not offered |
 
 Menus leave out what makes no sense, or show it greyed out where its place in the menu matters. They don't

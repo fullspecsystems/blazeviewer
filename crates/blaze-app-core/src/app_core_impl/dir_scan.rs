@@ -212,6 +212,9 @@ impl AppCore {
         // A fresh scan is a fresh universe: no stale tombstones from the previous deck.
         self.disc_fallback = None;
         self.deleted.clear();
+        // The files that are still being moved are there until their turn comes.
+        let leaving = self.quick_sort_queue.iter().flat_map(|q| q.leaving());
+        self.deleted.extend(leaving.cloned());
         let (id, superseded) = self.bg.begin(crate::background::OpKind::DirScan, self.now);
         // Stop whatever was displaced *here*, inside the transition, rather than trusting each
         // call site to remember. The winit shell's `cancel_dir_scan` relied on callers clearing
