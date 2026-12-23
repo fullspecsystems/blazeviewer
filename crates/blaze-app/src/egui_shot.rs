@@ -602,6 +602,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
                 folder_key: "\u{21e7}O".into(),
                 next_key: "Space".into(),
                 prev_key: "Backspace".into(),
+                message_up: false,
             }),
             failure: None,
             play_hint: None,

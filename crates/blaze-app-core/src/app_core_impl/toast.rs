@@ -82,7 +82,16 @@ impl AppCore {
                 self.push_toast(1.0);
             }
         }
+        self.make_room_for_toast();
         self.draw();
+    }
+
+    /// The keys at the bottom of the blank window give way to a message. The host draws them
+    /// with its panels, so it has to hear when a message comes or goes.
+    fn make_room_for_toast(&mut self) {
+        if self.open_panel_visible() {
+            self.emit_panels_changed();
+        }
     }
 
     /// Take the message off the screen now instead of letting it fade.
@@ -92,6 +101,7 @@ impl AppCore {
             if let Some(a) = self.renderer.as_mut() {
                 a.set_toast(None, 0);
             }
+            self.make_room_for_toast();
         }
         self.draw();
     }
@@ -136,6 +146,7 @@ impl AppCore {
                 if let Some(a) = self.renderer.as_mut() {
                     a.set_toast(None, 0);
                 }
+                self.make_room_for_toast();
                 self.draw();
             }
             return false;
@@ -258,6 +269,56 @@ impl AppCore {
             self.pie_drawn = false;
             self.pie_pushed = None;
             self.draw();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::test_support::{photos_named, test_core};
+
+    /// Whether the host was told to redraw its panels since the last call.
+    fn panels_redraw(core: &mut AppCore) -> bool {
+        std::mem::take(&mut core.effects)
+            .iter()
+            .any(|e| matches!(e, contract::CoreEffect::PanelsChanged))
+    }
+
+    /// The keys in the blank window make room for a message, and come back after it.
+    #[test]
+    fn a_message_over_the_blank_window_redraws_it_coming_and_going() {
+        for photos in [false, true] {
+            let mut core = test_core();
+            core.native_open = true;
+            if photos {
+                core.source = photos_named(&["a.jpg"]);
+            }
+            assert_eq!(core.open_panel_visible(), !photos);
+            core.effects.clear();
+            core.show_toast("Update ready");
+            assert_eq!(panels_redraw(&mut core), !photos, "comes, photos: {photos}");
+            let message = |core: &AppCore| Toast {
+                rgba: vec![0; 4],
+                w: 1,
+                h: 1,
+                started: core.now,
+                hold: Toast::HOLD,
+                uploaded_alpha: 1.0,
+            };
+            core.toast = Some(message(&core));
+            let start = core.now;
+            assert!(core.tick_toast(start + Toast::HOLD / 2));
+            assert!(!panels_redraw(&mut core), "stays");
+            assert!(!core.tick_toast(start + Toast::HOLD + Toast::FADE * 2));
+            assert_eq!(panels_redraw(&mut core), !photos, "goes, photos: {photos}");
+            core.toast = Some(message(&core));
+            core.clear_toast();
+            assert_eq!(
+                panels_redraw(&mut core),
+                !photos,
+                "cut short, photos: {photos}"
+            );
         }
     }
 }

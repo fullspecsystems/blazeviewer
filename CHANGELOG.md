@@ -7,6 +7,11 @@ with any pre-release suffix carried only by the tag.
 
 ## [Unreleased]
 
+### Changed
+
+- The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
+  Navigation heading.
+
 ## [0.9.1] - 2026-12-22
 
 ### Highlights

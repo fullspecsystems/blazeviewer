@@ -341,8 +341,9 @@ pub struct InfoProgress {
 }
 
 /// The first-run **welcome / empty-state** surface (no photos open): centered Open File /
-/// Open Folder buttons (each with its keyboard shortcut) over a "or drag and drop here" hint
-/// — the egui equivalent of the macOS SwiftUI `EmptyStateView`.
+/// Open Folder buttons (each with its keyboard shortcut) over a "or drag and drop here" hint,
+/// and the keys that move through files at the bottom — the egui equivalent of the macOS
+/// SwiftUI `EmptyStateView` and `NavigationTipsView`.
 pub struct WelcomePanel {
     /// The keyboard shortcut hint for Open File (e.g. `O`), or empty if unbound.
     pub file_key: String,
@@ -351,6 +352,8 @@ pub struct WelcomePanel {
     /// The keys for Next and Previous (e.g. `Space`), or empty.
     pub next_key: String,
     pub prev_key: String,
+    /// A message is on screen. It takes the place of the keys at the bottom until it goes.
+    pub message_up: bool,
 }
 
 /// The **play hint** (bottom-center, above the info line): a `[icon] Play [P]` button that
@@ -542,6 +545,7 @@ impl PanelFrame {
             folder_key: core.shortcut_for(Action::OpenFolder),
             next_key: core.shortcut_for(Action::Next),
             prev_key: core.shortcut_for(Action::Prev),
+            message_up: core.toast.is_some(),
         });
         PanelFrame {
             help,
@@ -1816,44 +1820,36 @@ const OPEN_STACK_GAP: f32 = 18.0;
 const OPEN_HINT_SIZE: f32 = 13.0;
 
 /// The welcome / empty-state surface: two equal-width Open File / Open Folder buttons stacked
-/// over a "or drag and drop here" hint, centered on screen — the egui skin of the SwiftUI
-/// `EmptyStateView`. Transparent (no card): it sits directly on the empty canvas.
+/// over a "or drag and drop here" hint, centered on screen, with [`navigation_tips`] at the
+/// bottom — the egui skin of the SwiftUI `EmptyStateView`. Transparent (no card): it sits
+/// directly on the empty canvas.
 fn welcome_panel(
     ctx: &egui::Context,
     p: &Palette,
     welcome: &WelcomePanel,
     actions: &mut Vec<PanelAction>,
 ) {
-    egui::Area::new(egui::Id::new("blaze_welcome"))
-        .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            // Both buttons take the wider one's natural content width, so they line up
-            // (SwiftUI's `OpenButtonWidth` preference key).
-            let w = open_button_width(ui, "Open File", &welcome.file_key).max(open_button_width(
-                ui,
-                "Open Folder",
-                &welcome.folder_key,
-            ));
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            if open_button(ui, p, Icon::File, "Open File", &welcome.file_key, w) {
-                actions.push(PanelAction::OpenFile);
-            }
-            ui.add_space(OPEN_STACK_GAP);
-            if open_button(ui, p, Icon::Folder, "Open Folder", &welcome.folder_key, w) {
-                actions.push(PanelAction::OpenFolder);
-            }
-            ui.add_space(OPEN_STACK_GAP);
-            // Secondary lines, centered under the button column. Each takes the column's width
-            // and may be wider than it, so the buttons stay put.
-            let line = |ui: &mut egui::Ui, text: &str| {
-                let hint = galley(
-                    ui,
-                    text,
-                    FontId::new(OPEN_HINT_SIZE, FontFamily::Proportional),
-                    panel_secondary(p),
-                    f32::INFINITY,
-                );
+    let opens =
+        egui::Area::new(egui::Id::new("blaze_welcome"))
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                // Both buttons take the wider one's natural content width, so they line up
+                // (SwiftUI's `OpenButtonWidth` preference key).
+                let w = open_button_width(ui, "Open File", &welcome.file_key)
+                    .max(open_button_width(ui, "Open Folder", &welcome.folder_key));
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                if open_button(ui, p, Icon::File, "Open File", &welcome.file_key, w) {
+                    actions.push(PanelAction::OpenFile);
+                }
+                ui.add_space(OPEN_STACK_GAP);
+                if open_button(ui, p, Icon::Folder, "Open Folder", &welcome.folder_key, w) {
+                    actions.push(PanelAction::OpenFolder);
+                }
+                ui.add_space(OPEN_STACK_GAP);
+                // Centered under the button column. It takes the column's width and may be wider than
+                // it, so the buttons stay put.
+                let hint = tip_text(ui, p, "or drag and drop here");
                 let (hrect, _) =
                     ui.allocate_exact_size(egui::vec2(w, hint.size().y), egui::Sense::hover());
                 paint_vtext(
@@ -1862,42 +1858,69 @@ fn welcome_panel(
                     hrect.center().y,
                     &hint,
                 );
-            };
-            line(ui, "or drag and drop here");
-            ui.add_space(OPEN_STACK_GAP);
-            key_tips(
-                ui,
-                p,
-                w,
-                &[("Next", &welcome.next_key), ("Previous", &welcome.prev_key)],
-            );
-        });
+            });
+    if !welcome.message_up {
+        navigation_tips(ctx, p, welcome, opens.response.rect.bottom());
+    }
 }
 
-/// What a few keys do, in a row centred in `width`: each a word and its keycap, as on the Open
-/// buttons, but nothing to click. A command without a key is left out.
-fn key_tips(ui: &mut egui::Ui, p: &Palette, width: f32, tips: &[(&str, &String)]) {
+/// A quiet line of the welcome screen.
+fn tip_text(ui: &egui::Ui, p: &Palette, text: &str) -> std::sync::Arc<egui::Galley> {
+    let font = FontId::new(OPEN_HINT_SIZE, FontFamily::Proportional);
+    galley(ui, text, font, panel_secondary(p), f32::INFINITY)
+}
+
+/// The keys that move through files, under a heading at the bottom of the welcome screen: each a
+/// keycap like the Open buttons' and what it does, with nothing to click. A command without a key
+/// is left out, and so is all of it in a window too short to keep it clear of `above`.
+fn navigation_tips(ctx: &egui::Context, p: &Palette, welcome: &WelcomePanel, above: f32) {
+    /// Heading to keys, a keycap to its word, and one tip to the next.
+    const HEADING_GAP: f32 = 12.0;
     const KEY_GAP: f32 = 7.0;
-    const TIP_GAP: f32 = 18.0;
-    let tips: Vec<_> = tips
-        .iter()
-        .filter(|(_, key)| !key.trim().is_empty())
-        .map(|(word, key)| {
-            let font = FontId::new(OPEN_HINT_SIZE, FontFamily::Proportional);
-            let word = galley(ui, word, font, panel_secondary(p), f32::INFINITY);
-            let keys = keycaps_width(ui, key);
-            (word.size().x + KEY_GAP + keys, word, *key)
-        })
+    const TIP_GAP: f32 = 26.0;
+    let tips: Vec<_> = [(&welcome.next_key, "Next"), (&welcome.prev_key, "Previous")]
+        .into_iter()
+        .filter(|(key, _)| !key.trim().is_empty())
         .collect();
-    let total =
-        tips.iter().map(|t| t.0).sum::<f32>() + TIP_GAP * tips.len().saturating_sub(1) as f32;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HELP_KEYCAP_H), egui::Sense::hover());
-    let mut x = rect.center().x - total / 2.0;
-    for (w, word, key) in tips {
-        paint_vtext(ui, x, rect.center().y, &word);
-        draw_keycaps(ui, p, key, p.control, x + w, rect.center().y, 1.0);
-        x += w + TIP_GAP;
+    let height = OPEN_HINT_SIZE * 1.3 + HEADING_GAP + HELP_KEYCAP_H;
+    if tips.is_empty() || ctx.screen_rect().bottom() - EDGE - height < above + OPEN_STACK_GAP {
+        return;
     }
+    egui::Area::new(egui::Id::new("blaze_navigation_tips"))
+        .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -EDGE))
+        .order(egui::Order::Middle)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let tips: Vec<_> = tips
+                .into_iter()
+                .map(|(key, word)| (key, keycaps_width(ui, key), tip_text(ui, p, word)))
+                .collect();
+            let total = tips
+                .iter()
+                .map(|(_, w, word)| w + KEY_GAP + word.size().x)
+                .sum::<f32>()
+                + TIP_GAP * (tips.len() - 1) as f32;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(total, height), egui::Sense::hover());
+            let heading = galley(
+                ui,
+                "Navigation",
+                FontId::new(OPEN_HINT_SIZE, FontFamily::Name(blaze_ui::SEMIBOLD.into())),
+                panel_secondary(p),
+                f32::INFINITY,
+            );
+            paint_vtext(
+                ui,
+                rect.center().x - heading.size().x / 2.0,
+                rect.top() + OPEN_HINT_SIZE * 0.65,
+                &heading,
+            );
+            let (mut x, cy) = (rect.left(), rect.bottom() - HELP_KEYCAP_H / 2.0);
+            for (key, w, word) in tips {
+                draw_keycaps(ui, p, key, p.control, x + w, cy, 1.0);
+                paint_vtext(ui, x + w + KEY_GAP, cy, &word);
+                x += w + KEY_GAP + word.size().x + TIP_GAP;
+            }
+        });
 }
 
 /// The natural content width of an open button (`[icon] label ···· [keycap]`) — the welcome
@@ -5136,6 +5159,97 @@ fn thumb_is_failed(core: &AppCore, i: usize) -> bool {
 mod tests {
     use super::*;
     use blaze_app_core::settings::InfoLineAlign;
+
+    /// Where each text of the welcome screen is drawn in a window of this size.
+    fn welcome_texts(size: egui::Vec2, change: fn(&mut WelcomePanel)) -> Vec<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        blaze_ui::install_fonts(&ctx);
+        blaze_ui::apply_style(&ctx, true);
+        let mut welcome = WelcomePanel {
+            file_key: "O".into(),
+            folder_key: "Shift+O".into(),
+            next_key: "Space".into(),
+            prev_key: "Backspace".into(),
+            message_up: false,
+        };
+        change(&mut welcome);
+        let mut painted = egui::FullOutput::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            painted = ctx.run(input, |ctx| {
+                welcome_panel(ctx, &Palette::new(true), &welcome, &mut Vec::new());
+            });
+        }
+        painted
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    egui::Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_blank_window_keeps_the_navigation_keys_at_the_bottom() {
+        let texts = welcome_texts(egui::vec2(1000., 700.), |_| {});
+        let at = |text: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == text)
+                .unwrap_or_else(|| panic!("{text} isn't shown"))
+                .1
+        };
+        // The buttons and the line under them are centred without the tips.
+        let (file, drop) = (at("Open File"), at("or drag and drop here"));
+        assert!(
+            (file.top() + drop.bottom() - 700.).abs() < 24.,
+            "{file} {drop}"
+        );
+        // The tips are at the bottom, each key before its word, centred under the heading.
+        let row = ["Space", "Next", "Backspace", "Previous"].map(at);
+        assert!(
+            row.windows(2).all(|w| w[0].right() < w[1].left()),
+            "{row:?}"
+        );
+        assert!(row
+            .iter()
+            .all(|r| r.bottom() > 700. - 48. && r.bottom() < 700. - 16.));
+        let heading = at("Navigation");
+        assert!(heading.bottom() < row[0].top() && heading.top() > drop.bottom() + 100.);
+        assert!((heading.center().x - 500.).abs() < 2., "{heading}");
+        assert!(
+            (row[0].left() + row[3].right() - 1000.).abs() < 12.,
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn the_navigation_keys_give_way() {
+        let has = |texts: &[(String, egui::Rect)], text: &str| texts.iter().any(|(t, _)| t == text);
+        // To a message, which appears in the same place.
+        let texts = welcome_texts(egui::vec2(1000., 700.), |w| w.message_up = true);
+        assert!(has(&texts, "Open File") && !has(&texts, "Navigation") && !has(&texts, "Space"));
+        // In a window too short for both.
+        let texts = welcome_texts(egui::vec2(600., 220.), |_| {});
+        assert!(has(&texts, "Open File") && !has(&texts, "Navigation") && !has(&texts, "Space"));
+        let texts = welcome_texts(egui::vec2(520., 360.), |_| {});
+        assert!(has(&texts, "Navigation"));
+        // A command without a key, and a heading with nothing under it.
+        let texts = welcome_texts(egui::vec2(1000., 700.), |w| w.prev_key.clear());
+        assert!(has(&texts, "Next") && !has(&texts, "Previous"));
+        let texts = welcome_texts(egui::vec2(1000., 700.), |w| {
+            w.prev_key.clear();
+            w.next_key.clear();
+        });
+        assert!(!has(&texts, "Navigation"));
+    }
 
     #[test]
     fn export_footer_stays_visible_and_clickable_in_a_short_window() {

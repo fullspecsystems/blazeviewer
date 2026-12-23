@@ -2,8 +2,8 @@
 // blank canvas when no photos are loaded. It replaces the HUD "Press O to open" panel;
 // because it's a real SwiftUI view, its buttons carry their own hover/click (so the
 // cursor no longer leaks through an overlaid panel to a HUD hit-rect). Kept deliberately
-// minimal (owner calls 2026-07-05 and 2026-12-22): the two opens, drag-and-drop and one line
-// about moving through files. The core owns visibility
+// minimal (owner calls 2026-07-05 and 2026-12-22): the two opens and drag-and-drop in the
+// middle, and the keys for moving through files at the bottom. The core owns visibility
 // (`open_panel_visible`) and the shortcut lookups (`action_shortcut`); this view just
 // composes them.
 
@@ -59,32 +59,11 @@ struct EmptyStateView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.top, Layout.edge - 6)
-
-            // The two keys that move through files, and no more (owner, 2026-12-22): this
-            // screen should stay nearly blank. The keycaps match the buttons' above, but
-            // there is nothing to press yet, so these are plain text.
-            HStack(spacing: 18) {
-                keyTip("Next", key: model.shortcut("next"))
-                keyTip("Previous", key: model.shortcut("prev"))
-            }
-            .padding(.top, Layout.edge)
         }
         .padding(48)
         // No keyboard-focus ring on the opens — the core owns keys, and a blue outline
         // on the first button reads as an errant default.
         .focusEffectDisabled()
-    }
-
-    /// What a key does. Nothing when the command has no key.
-    @ViewBuilder private func keyTip(_ label: String, key: String) -> some View {
-        if !key.isEmpty {
-            HStack(spacing: 7) {
-                Text(label).font(.callout).foregroundStyle(.secondary)
-                ShortcutView(shortcut: key)
-            }
-            .fixedSize()
-            .accessibilityElement(children: .combine)
-        }
     }
 
     /// An equal-weight open button: icon + label on the left, shortcut keycap pushed to
@@ -138,5 +117,41 @@ struct EmptyStateView: View {
         // of the first. `.disabled` must come after `.onImageHoverGlow` so the environment
         // reaches it and the glow doesn't light up a control that can't respond right now.
         .disabled(model.panelOpen)
+    }
+}
+
+/// The two keys that move through files, under a heading at the bottom of the empty window, and
+/// no more (owner, 2026-12-22): that screen should stay nearly blank. The keycaps match the open
+/// buttons', but there is nothing to press yet, so these are plain text.
+struct NavigationTipsView: View {
+    let model: CoreModel
+
+    var body: some View {
+        let tips = [("Next", "next"), ("Previous", "prev")]
+            .map { (word: $0.0, key: Self.keyName(model.shortcut($0.1))) }
+            .filter { !$0.key.isEmpty }
+        if !tips.isEmpty {
+            VStack(spacing: 12) {
+                Text("Navigation").fontWeight(.semibold)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 26) {
+                    ForEach(tips, id: \.word) { tip in
+                        HStack(spacing: 7) {
+                            ShortcutView(shortcut: tip.key)
+                            Text(tip.word)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+        }
+    }
+
+    /// Delete spelled out beside Space, for someone who doesn't know the symbol yet.
+    static func keyName(_ shortcut: String) -> String {
+        shortcut == "\u{232b}" ? "Delete" : shortcut
     }
 }

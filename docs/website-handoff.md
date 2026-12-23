@@ -6,6 +6,14 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Blank window (all platforms)**
+
+- The keys for **Next** and **Previous** moved to the bottom of the blank window, under a
+  **Navigation** heading, each key before its word. The Mac spells out **Delete**
+  there instead of showing its symbol. A message takes their place while it shows.
+- The website shows 0.9.1, so its pictures of the blank window stay as they are until
+  the next release. Both need retaking then, Mac and Windows.
+
 **0.9.1 is released (December 22).** The app is tagged `v0.9.1` at `1f1fbd3b`. The
 site is live at `7b15b0a`, with the text and the new Mac and Windows pictures. Every
 entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.

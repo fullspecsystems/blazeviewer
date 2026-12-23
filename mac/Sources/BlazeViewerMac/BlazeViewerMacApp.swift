@@ -255,6 +255,12 @@ struct ContentView: View {
         return (contentSize.height - infoLineFrame.minY) + edge
     }
 
+    /// The keys at the bottom of the empty window. Whatever else appears there takes their place.
+    private var navigationTipsVisible: Bool {
+        model.openPanelVisible && !model.helpVisible && !model.toastVisible
+            && !model.exportNoticeVisible && !model.fullscreenHintVisible
+    }
+
     var body: some View {
         MetalCanvas(model: model)
             // The borderless speed mode (F) keeps `.titled` (a borderless NSWindow can't
@@ -315,6 +321,15 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if navigationTipsVisible {
+                    NavigationTipsView(model: model)
+                        .padding(.bottom, toastBottomInset)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: navigationTipsVisible)
             // The archive door card (task #105) is **content chrome**: it stands in for the
             // photo that isn't there (a door's frame is a 1×1 transparent sentinel), so it
             // draws here — above the empty canvas, below every real panel, which then
