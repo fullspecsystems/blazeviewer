@@ -586,6 +586,65 @@ fn title_buttons(resizable: bool) -> WindowButtons {
     }
 }
 
+/// A dialog window's size in points, whether it can be resized, and its title.
+fn geometry(kind: DialogKind) -> (f64, f64, bool, String) {
+    match kind {
+        DialogKind::About => (ABOUT_SIZE.0, ABOUT_SIZE.1, false, about_title()),
+        DialogKind::Settings => (
+            560.0,
+            660.0,
+            true,
+            format!("{} Settings", blaze_app_core::APP_NAME),
+        ),
+        DialogKind::Confirm => (450.0, 172.0, false, "Confirm Delete".to_string()),
+        DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
+        DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
+        DialogKind::LoseSelection => (450.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
+        DialogKind::CopyPrompt => (510.0, 262.0, false, "Copy Photo".to_string()),
+        DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
+        DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
+        DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
+        DialogKind::GoToPage => (340.0, 154.0, false, "Go to Page".to_string()),
+        DialogKind::Loading => (500.0, 210.0, false, "Opening File".to_string()),
+        // A touch taller than Loading for the extra current-folder line under the count.
+    }
+}
+
+/// For `--settings-shot --tab=dialog-<name>`: a small question at its own window's size, to
+/// judge that size without a screen. `PB_SHOT_MSG` changes its text.
+pub(crate) fn dialog_shot(tab: &str) -> Option<(f64, f64, DialogKind)> {
+    let kind = match tab.strip_prefix("dialog-")? {
+        "lose-selection" => DialogKind::LoseSelection,
+        "quit" => DialogKind::QuitPrompt,
+        "confirm" => DialogKind::Confirm,
+        _ => return None,
+    };
+    let (w, h, ..) = geometry(kind);
+    Some((w, h, kind))
+}
+
+/// Draws what [`dialog_shot`] chose.
+pub(crate) fn dialog_shot_body(ctx: &egui::Context, kind: DialogKind) {
+    let sample = |text: &str| std::env::var("PB_SHOT_MSG").unwrap_or_else(|_| text.into());
+    match kind {
+        DialogKind::LoseSelection => {
+            let longest = "125 items are selected, 120 of them in other folders or libraries. \
+                           If you quit, the selection is lost.";
+            lose_selection_dialog(ctx, &sample(longest));
+        }
+        DialogKind::QuitPrompt => {
+            quit_dialog(
+                ctx,
+                &sample("To leave full screen instead, press F."),
+                &mut false,
+            );
+        }
+        _ => {
+            confirm_dialog(ctx, &sample("Permanently delete \"photo.jpg\"?"));
+        }
+    }
+}
+
 impl DialogWindow {
     /// Create and show the dialog window, centered over `parent` (the main viewer
     /// window) when given. `refresh_hz` caps the Settings "max photos/sec" slider;
@@ -604,28 +663,7 @@ impl DialogWindow {
     ) -> Option<DialogWindow> {
         // Titles are owned: the ones carrying the product name are built from
         // `blaze_app_core::APP_NAME` rather than baked in (task #101).
-        let (w, h, resizable, title) = match kind {
-            DialogKind::About => (ABOUT_SIZE.0, ABOUT_SIZE.1, false, about_title()),
-            DialogKind::Settings => (
-                560.0,
-                660.0,
-                true,
-                format!("{} Settings", blaze_app_core::APP_NAME),
-            ),
-            DialogKind::Confirm => (450.0, 172.0, false, "Confirm Delete".to_string()),
-            DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
-            DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
-            DialogKind::LoseSelection => {
-                (450.0, 185.0, false, blaze_app_core::APP_NAME.to_string())
-            }
-            DialogKind::CopyPrompt => (510.0, 262.0, false, "Copy Photo".to_string()),
-            DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
-            DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
-            DialogKind::ExportSize => (400.0, 230.0, false, "Custom Size".to_string()),
-            DialogKind::GoToPage => (340.0, 154.0, false, "Go to Page".to_string()),
-            DialogKind::Loading => (500.0, 210.0, false, "Opening File".to_string()),
-            // A touch taller than Loading for the extra current-folder line under the count.
-        };
+        let (w, h, resizable, title) = geometry(kind);
         // Created HIDDEN: we render the first (themed) frame before revealing, so the
         // OS never flashes the default white window before our dark frame lands.
         let mut attrs = Window::default_attributes()

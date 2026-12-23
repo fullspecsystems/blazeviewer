@@ -122,7 +122,15 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(2600)
         .clamp(600, 16384);
-    let w = 1120u32;
+    // A small question is drawn at its own window's size (`--tab=dialog-lose-selection`).
+    let dialog = crate::dialog::dialog_shot(tab);
+    let (w, h) = match dialog {
+        Some((dw, dh, _)) => (
+            (dw * f64::from(ppp)).round() as u32,
+            (dh * f64::from(ppp)).round() as u32,
+        ),
+        None => (1120u32, h),
+    };
 
     let instance = wgpu::Instance::default();
     let adapter = instance
@@ -148,6 +156,10 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
 
     let page = blaze_ui::Palette::new(dark).page;
     let build = |ctx: &egui::Context| {
+        if let Some((_, _, kind)) = dialog {
+            crate::dialog::dialog_shot_body(ctx, kind);
+            return;
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(page))
             .show(ctx, |ui| {
