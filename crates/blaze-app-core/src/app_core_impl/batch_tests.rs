@@ -656,7 +656,7 @@ fn whatever_comes_back_finds_its_place_once() {
 fn a_deleted_photo_is_selected_again_only_by_undo() {
     let mut r = rig("again", &ABCDE);
     r.select(&["b.jpg", "c.jpg"]);
-    let b = r.dir.0.join("photos/b.jpg");
+    let b = r.dir.0.join("photos").join("b.jpg"); // as the deck spells it, on Windows too
     r.core.leave_deck(&[1].into(), Some(0));
     assert_eq!(r.selected(), ["c.jpg"]);
     r.core.reinsert(vec![(1, b)], None);
