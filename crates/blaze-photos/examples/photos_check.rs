@@ -271,7 +271,10 @@ mod mac {
                 max_height: 256,
             });
             match blaze_decode::decode_named_bytes(&name, &file.bytes, fit, false) {
-                Ok(own) => off.extend(picture(&quick).map(|p| difference(p, &own, item))),
+                Ok(own) => off.extend(
+                    picture(&quick)
+                        .map(|p| (difference(p, &own, item), own.codec, stored(p, &own))),
+                ),
                 Err(_) => unknown += 1,
             }
         }
@@ -280,13 +283,39 @@ mod mac {
             println!("{name}, one at a time: {}", spread(t));
         }
         println!("files here {files}, not here {missing}, here but not decoded by us {unknown}");
-        let shape = off.iter().filter(|d| d.is_none()).count();
-        let mut colour: Vec<f64> = off.into_iter().flatten().collect();
+        let shape = off.iter().filter(|(d, ..)| d.is_none()).count();
+        let mut colour: Vec<f64> = off.iter().filter_map(|(d, ..)| *d).collect();
         colour.sort_by(f64::total_cmp);
         println!(
             "Photos' small picture against the photo's own file: {shape} with another shape; mean difference per colour, 0 to 255: {:?}",
             colour.iter().map(|c| (c * 10.0).round() / 10.0).collect::<Vec<_>>()
         );
+        for (d, codec, colours) in off {
+            if let Some(d) = d.filter(|d| d.is_nan() || *d > 3.0) {
+                println!("  {d:.1} is a {codec}, its own file's colours are {colours}");
+            }
+        }
+    }
+
+    /// The colours our picture of the photo's own file is stored in. Photos' picture is always
+    /// Display P3. A profile's own name isn't printed: people can name theirs anything.
+    fn stored(photos: &DecodedImage, own: &DecodedImage) -> &'static str {
+        // Profiles round their numbers differently.
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+        if own.format != blaze_decode::PixelFormat::Rgba8 {
+            "HDR"
+        } else if own.color.enabled
+            && near(
+                own.color.matrix.as_flattened(),
+                photos.color.matrix.as_flattened(),
+            )
+        {
+            "Display P3"
+        } else if !own.color.enabled {
+            "sRGB, or have no profile we use"
+        } else {
+            "in another profile"
+        }
     }
 
     /// The mean difference of two pictures of one photo on a 16 by 16 grid, or `None` when they
