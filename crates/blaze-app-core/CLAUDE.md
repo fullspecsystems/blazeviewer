@@ -44,6 +44,11 @@ before it hit the keep-deck rule and reported no images.
   [`walk.rs`](src/walk.rs), never `walkdir`: that opens each folder it comes to, and opening the
   library makes macOS ask for access to every photo. Anything new that moves, deletes or
   rewrites a file needs `delete::not_in_a_photo_library`.
+- **An open library's deck can't be read** (`ItemSource::remote()`, #88; nothing opens one yet).
+  `bytes()` fails at once unless the fetcher has brought that photo's file. Never send its photos to
+  the decode pool, a probe or a poster walk: `request_prefetch` forks to `library_fetch.rs` near the
+  top. A command that reads the file goes through `run_errand`. An item is known by `stable_id`, not
+  by its name, which is often empty.
 - **A PDF inside an archive *does* open** (2026-12-17), unlike a nested archive: its page deck
   reads the entry from the archive deck in RAM (`AppCore::archive_pdf`, keyed by the virtual
   path `<archive>/<entry>`, which the shells only display), and `Alt+Up` puts that kept deck

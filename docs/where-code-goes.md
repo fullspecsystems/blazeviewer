@@ -50,6 +50,7 @@ an `AppCore` method.
 | subtitles | `subtitle.rs`, `subtitle_engine.rs`, `cues.rs` |
 | posters | `poster_select.rs` |
 | thumbnails | `thumbs.rs` |
+| photo libraries (#88): requests, albums, the album tree, commands that need the file | `library_fetch.rs`, `library_view.rs`, `library_tree.rs`, `app_core_impl/library_file.rs`; the deck is `blaze-source/src/library.rs`, Apple's Photos is the `blaze-photos` crate |
 | decode scheduling | `decode_pool.rs` |
 | folder tree / navigation UI state | `folder_tree.rs`, `fs_tree.rs`, `follow.rs` |
 | panels, overlays, toasts | `panels.rs`, `overlay.rs` |

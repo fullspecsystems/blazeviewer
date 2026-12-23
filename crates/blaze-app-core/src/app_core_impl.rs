@@ -4075,7 +4075,7 @@ impl AppCore {
             self.request_prefetch();
             return false;
         }
-        let title = title_for(self.source.name(item), item, self.source.len());
+        let title = self.window_title(item);
         // #123 fix 2: the stash is current-photo-scoped — a DIFFERENT photo successfully
         // on screen retires it. Present-success, not mere target churn (a failed present
         // must not orphan pixels we may still return to).
@@ -4141,8 +4141,6 @@ impl AppCore {
         // (`target_caught_up`) doesn't leave the loading pie spinning forever on it.
         self.mark_resolved(item);
         self.current = None;
-        let name = file_name_of(self.source.name(item));
-        let total = self.source.len();
         // A file with nothing to show (task #171) isn't a decode error, so the title says so.
         let error = if self
             .failed_reason
@@ -4155,10 +4153,8 @@ impl AppCore {
         } else {
             " - decode error"
         };
-        self.effects.push(contract::CoreEffect::SetTitle(format!(
-            "{name} ({}/{total}){error}",
-            item + 1
-        )));
+        let title = self.window_title(item) + error;
+        self.effects.push(contract::CoreEffect::SetTitle(title));
         if let Some(r) = self.renderer.as_mut() {
             r.clear_image();
         }
@@ -5029,7 +5025,7 @@ impl AppCore {
                 self.current = Some(meta.clone());
                 self.meta_cache.insert(idx, meta);
                 let view = self.view_for(idx);
-                let title = title_for(self.source.name(idx), idx, self.source.len());
+                let title = self.window_title(idx);
                 if let Some(r) = self.renderer.as_mut() {
                     r.set_view(view);
                     r.set_image(
@@ -5169,7 +5165,7 @@ impl AppCore {
         if item >= self.source.len() {
             return;
         }
-        let title = title_for(self.source.name(item), item, self.source.len());
+        let title = self.window_title(item);
         self.effects.push(contract::CoreEffect::SetTitle(title));
     }
 
@@ -5201,7 +5197,7 @@ impl AppCore {
                     let meta = meta_for(self.source.as_ref(), idx, &self.root, &img);
                     self.current = Some(meta.clone());
                     self.meta_cache.insert(idx, meta);
-                    let title = title_for(self.source.name(idx), idx, self.source.len());
+                    let title = self.window_title(idx);
                     let (w, h, hdr, peak) = (img.width, img.height, is_hdr(&img), img.peak);
                     let color = render_color(&img.color);
                     (img.pixels, w, h, color, hdr, peak, title)

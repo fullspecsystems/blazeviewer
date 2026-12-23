@@ -61,7 +61,7 @@ impl PhotoLibrary for Fake {
         match parent {
             None => vec![
                 c(CollectionId::All, ""),
-                c(album("1"), "Same name"),
+                c(album("1"), "2025/26"),
                 c(CollectionId::Folder("f".into()), "Folder"),
             ],
             Some(_) => vec![c(album("2"), "Same name"), c(album("3"), "Same name")],
@@ -456,4 +456,20 @@ fn turning_the_library_around_counts_when_going_back_to_it() {
     assert_eq!(r.at(), (Some(CollectionId::All), Some("c".into())));
     assert_eq!(r.core.source.stable_id(0), Some("a"), "newest first");
     r.fake.open(&album("1"));
+}
+
+#[test]
+fn a_photo_without_a_name_goes_by_its_album() {
+    let mut r = opened();
+    let title = |r: &mut Rig| {
+        let titles = r.core.effects.drain(..).filter_map(|e| match e {
+            contract::CoreEffect::SetTitle(t) => Some(t),
+            _ => None,
+        });
+        titles.last()
+    };
+    r.forward();
+    assert_eq!(title(&mut r).as_deref(), Some("All Photos (2/6)"));
+    r.step(1);
+    assert_eq!(title(&mut r).as_deref(), Some("2025/26 (1/2)"));
 }

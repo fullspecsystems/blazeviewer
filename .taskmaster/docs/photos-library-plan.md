@@ -334,3 +334,23 @@ from these tests, not from the code.
   answered. `examples/nav_bench.rs` compares two builds in an ordinary folder: no difference on this
   Mac in 5 runs each. More random days: `BLAZE_LIBRARY_RUNS=2000 cargo test -p blaze-app-core --lib
   nothing_random`.
+- 2026-12-22, later that night (Rowan): **most of stage 1 is on main**, all of it invisible.
+  - Albums: `library_view.rs`, `library_tree.rs` and their `app_core_impl` half. Next Folder and
+    Previous Folder go through the albums, Open Parent goes to All Photos at the photo on screen,
+    each album keeps its place in memory. Order and downloads are `LibraryOptions`, not settings yet.
+  - `crates/blaze-photos`: PhotoKit through objc2, with separate threads for pictures on the Mac,
+    downloads, conversions and cancelling. **It compiles and its pure parts are tested. It has never
+    met a real library.** `scripts/photos-check.sh` tries it and prints numbers only. For Giz, after
+    the recheck.
+  - `app_core_impl/library_file.rs`: Copy and Copy Text fetch the original and finish for their own
+    photo. Text, Describe and Export say what they can't do yet.
+  - Three Codex reviews of the code. About 50 deliberate faults were each caught by a test, some
+    only after a new test.
+  - Found on the way, in every deck: thumbnails decoded some photos twice (fixed, one small gap is
+    #257), and a screenful of broken photos kept the other tiles away (fixed).
+  - Still owed for stage 1: the speed comparison on Windows (asked Ember), removing one photo in
+    place, kinds for videos (they're listed, but only their still is handled), Details rows
+    (date, kind), both apps' windows, which nobody has seen with a library.
+  - Two rules that aren't obvious. Albums share one provider, so request tokens come from one count
+    for the whole app. And what a library decides, a test can't see from `displayed_item`: it names
+    the photo before its picture is up, so ask the recording renderer.

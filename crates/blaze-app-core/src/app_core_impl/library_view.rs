@@ -207,6 +207,23 @@ impl AppCore {
             .is_some_and(|l| now.saturating_duration_since(l.since) < PIE_FOR)
     }
 
+    /// What the window is called with `item` on screen. A library's photo often has no name, and then
+    /// its album's says more than nothing.
+    pub(super) fn window_title(&self, item: usize) -> String {
+        let name = self.source.name(item);
+        let album = self
+            .library_view
+            .as_ref()
+            .filter(|_| name.is_empty() && self.source.remote())
+            .and_then(|v| v.tree.get(v.current.as_ref()?))
+            .map(crate::library_tree::title);
+        match album {
+            // Not a file name: a slash in it is just a slash.
+            Some(album) => format!("{album} ({}/{})", item + 1, self.source.len()),
+            None => title_for(name, item, self.source.len()),
+        }
+    }
+
     /// Note the photo on screen as where its album was left.
     fn remember_place(&self, view: &mut LibraryView) {
         let photo = self
