@@ -2630,6 +2630,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 262,
+        "title": "Help links in panels can be hidden",
+        "description": "The owner, 2026-12-23, pinned for later: links such as \"Text and Describe guide\" in the panels feel like clutter. Either a small (x) that clears them, or a setting that turns them off, perhaps with a button that brings them back (\"Restore help links\"). Rowan's suggestion: a small (x) on each link, which hides all of them, and one switch in Settings for the same thing, so there's always a way back. The Help menu keeps the guides either way. All shells. Show a mockup first.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
