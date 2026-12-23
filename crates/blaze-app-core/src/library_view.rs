@@ -6,7 +6,7 @@
 //! written down.
 
 use crate::background::OpId;
-use crate::library_fetch::{Downloads, PhotoProvider};
+use crate::library_fetch::{Downloads, PhotoProvider, Trouble};
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
 use std::collections::{HashMap, HashSet};
@@ -74,6 +74,8 @@ pub struct LibraryView {
     /// Someone has been told why pictures stay small.
     pub(crate) said_low_space: bool,
     pub(crate) said_low_data: bool,
+    /// Until something comes from iCloud again.
+    pub(crate) said_trouble: Option<Trouble>,
     /// The album on screen. `None` until the first one is read: the last deck is still up.
     pub current: Option<CollectionId>,
     pub options: LibraryOptions,
@@ -102,6 +104,7 @@ impl LibraryView {
             tree_due: true,
             said_low_space: false,
             said_low_data: false,
+            said_trouble: None,
             current: None,
             options,
             read_as: options.order,

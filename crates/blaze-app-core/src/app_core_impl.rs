@@ -1699,7 +1699,8 @@ impl AppCore {
         if slideshow_running {
             let caught_up = self.target_caught_up();
             let since_shown = self
-                .slide_anchor(now)
+                .slideshow
+                .dwell_anchor(self.last_present)
                 .map(|t| now.saturating_duration_since(t))
                 .unwrap_or(Duration::ZERO);
             if caught_up && self.slideshow.is_due(since_shown) {
@@ -2108,9 +2109,8 @@ impl AppCore {
         } else if slideshow_running {
             // Sleep until the next slide is due; clamp into the future so a just-passed deadline
             // still schedules a wake (we advance on the following tick).
-            match self.slide_anchor(now) {
+            match self.slideshow.dwell_anchor(self.last_present) {
                 Some(t) => Some((t + self.slideshow.interval).max(now + Duration::from_millis(1))),
-                None if self.source.remote() => None, // the fetcher wakes us
                 None => Some(now + self.frame_interval),
             }
         } else {

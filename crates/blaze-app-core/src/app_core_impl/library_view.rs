@@ -192,13 +192,24 @@ impl AppCore {
 
     /// Put an album that has been read on screen.
     pub(super) fn poll_library_view(&mut self) {
+        let trouble = self.library_trouble(self.now);
+        let reached = self
+            .library
+            .as_mut()
+            .is_some_and(|l| std::mem::take(&mut l.reached));
         if let Some(view) = &mut self.library_view {
+            if reached {
+                view.said_trouble = None;
+            }
             if !view.said_low_data && view.library.connection() == Connection::LowData {
                 view.said_low_data = true;
                 self.show_toast("Low Data Mode: photos aren't downloaded in full quality");
             } else if !view.said_low_space && view.library.disk_space() == DiskSpace::Low {
                 view.said_low_space = true;
                 self.show_toast("Low disk space: photos aren't downloaded in full quality");
+            } else if let Some(trouble) = trouble.filter(|t| Some(*t) > view.said_trouble) {
+                view.said_trouble = Some(trouble);
+                self.show_toast(trouble.text());
             }
         }
         self.poll_library_changes();

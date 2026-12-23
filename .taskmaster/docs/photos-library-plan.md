@@ -71,7 +71,7 @@ research of 2026-12-22. Details are in task #88.
 |---|---|---|
 | A navigation key is held, or tapped quickly | Quick | Never |
 | Stopped for 250 ms | Full, if the photo's file is on this Mac | Never |
-| Stopped for 500 ms (at once for someone looking carefully, 250 ms with 50 GB free) | Full | Yes |
+| Stopped for 500 ms (250 ms for someone looking carefully, or with 50 GB free) | Full | Yes |
 | Full is here, and the next photo's file is on this Mac | The next photo's Full, ahead of time | Never |
 | Full is here, and the next one is likely to be looked at (below) | The next photo's Full, ahead of time | Yes |
 | Full isn't here after 2 s, or failed | Middle, until Full comes | Yes |
@@ -82,7 +82,8 @@ research of 2026-12-22. Details are in task #88.
 | Play a Live Photo | Its video, then Full | Yes, with progress |
 | Play a video | The stream | Yes |
 | Slides of 3 s or more | Full, and the next one ahead | Yes |
-| Faster slides | Full if it's on this Mac, or Middle, or what's there after 3 s | Yes |
+| Slides of 1 to 3 s | Full if it's on this Mac, or Middle, and the next one ahead | Middle only |
+| Faster slides | Middle for the next ten or so, from what's on this Mac | Never |
 | Moving on | Unfinished requests are dropped | |
 
 - The step in between goes when the whole photo comes quickly (the owner, 2026-12-23, after trying it).
@@ -100,18 +101,23 @@ research of 2026-12-22. Details are in task #88.
 - Going back shows what's still in memory at once.
 - A small sign shows that a photo isn't at full quality yet, and turns into the loading pie while
   something is really arriving.
-- The slide's time starts when Middle arrives, or after those 3 s.
+- **A slide never waits for a better picture** (the owner, 2026-12-23, after slides of 0.1 s stuttered). Its time
+  starts when any picture is up. When it's over, the slide goes, and what was loading for it is dropped.
+- **Nothing better is downloaded while someone moves fast:** not while a key is held, not within 250 ms of a key
+  press, and not for slides under 1 s. What's on this Mac may be prepared all the same (`Want::Local`).
 
 ### When iCloud is slow, stuck or gone
 
 - There's always a picture. If even Quick doesn't come within 100 ms, a plain card with the photo's
   date takes its place, so the next key works. Any picture replaces the card when it arrives, Middle
   included: it doesn't depend on Quick.
-- After 5 s without a sign of life: the pie stops and a small label says "Waiting for iCloud".
+- After 5 s without a sign of life: the pie stops, and a message says "Waiting for iCloud…". Once, until something
+  arrives again (`Trouble`).
 - After 20 s without one: that request is dropped and asked again after 1 s, then once more after
-  a minute. After that only on the next visit, or with Try Again. Any progress restarts the 20 s, so
+  a minute. After that only on the next visit, or with Refresh, which starts every photo over. Any progress restarts the 20 s, so
   a slow connection isn't cut off. Q3b checks these times against a throttled connection.
-- When a photo was used and Full fails: "Couldn't get the full photo from iCloud", with Try Again.
+- When nothing better than the small picture came, or someone zoomed in and Full failed: "Couldn't load the full
+  photo from iCloud". Once, as above.
 - Offline or in Low Data Mode: nothing is fetched by itself, whatever the setting, and that's said once. On a
   metered connection, such as a phone's hotspot, Automatic does what Conserve does, and Full quality goes on
   (`Connection`, from `NWPathMonitor` in `blaze-photos/src/connection.rs`, because PhotoKit's own check seems to
@@ -462,7 +468,7 @@ from these tests, not from the code.
   - **Before a release can have this:** the `com.apple.security.personal-information.photos-library` entitlement in
     `scripts/release-macos.sh`, with a trial of signing and notarizing. Without it a notarized app is refused
     without a question. Then stage 3, and Show in Apple Photos.
-  - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, the card of
+  - Still to do in stage 2: the card of
     a library in a folder pointing to the menu, menus that make no sense in a library.
 - 2026-12-23, after the owner's first look at a real library (Rowan): it opens, and nothing crashed. Changed since:
   the new rules for Full above, `Want::Here` (is the file on this Mac? 36 of 60 were, at 4 ms each) and
@@ -509,3 +515,8 @@ from these tests, not from the code.
     ones that hold something. Newest first, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
     Owed on a real one: how long looking for the empty ones takes (up to 15 small requests when the tree is read),
     and whether each holds what Photos shows.
+  - **Slides keep their pace** (Giz found a stutter at 0.1 s a slide: every slide waited for 250 ms before anything was
+    prepared, and up to 3 s for a better picture). Measured by Giz: a 1024 px picture that's on the Mac takes 1.0 ms
+    at the median and 4.9 ms at most. 24 of 100 photos that are only in iCloud have one too.
+  - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
+    Giz's idea for later: let the 1 s line follow how long recent downloads really took.

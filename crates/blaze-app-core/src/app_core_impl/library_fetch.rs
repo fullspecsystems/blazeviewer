@@ -4,13 +4,14 @@
 
 use super::*;
 use crate::library_fetch::{
-    Event, LibraryFetch, Size, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES, QUICK_EDGE, REST,
-    SETTLE, SLIDE_LOOK, SLOW,
+    Event, LibraryFetch, Size, Trouble, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES,
+    QUICK_EDGE, REST, SETTLE, SLIDE_LOOK, SLIDE_RUSH, SLOW,
 };
 use blaze_core::RepKind;
 
-/// How long a slide waits for a sharper picture before it counts as shown.
-const SLIDE_WAITS: Duration = Duration::from_secs(3);
+/// How far ahead pictures are ready for slides in a rush.
+const RUSH_AHEAD: Duration = Duration::from_secs(1);
+const MOST_RUSHED: usize = 10;
 
 impl AppCore {
     /// The open library's fetcher, brought up to date with the deck and the photo on screen.
@@ -35,13 +36,6 @@ impl AppCore {
             lib.arrive(self.target_item, self.view.mode, self.now, |i| {
                 targets.contains(&i)
             });
-            // Someone may come back to a photo that's as sharp as it gets.
-            let here = self.target_item.is_some_and(|i| {
-                self.ring.original_slot(i).is_some()
-                    || self.ring.slot_for_rep(i, RepKind::Fit).is_some()
-                        && (lib.fit(i) >= Some(Size::Middle) || !self.preview_resident.contains(&i))
-            });
-            lib.visit.sharp_at = lib.visit.since.filter(|_| here);
         }
         lib.touched.get_or_insert(self.now);
         lib.follow_connection();
@@ -98,6 +92,7 @@ impl AppCore {
                 Event::Rough(img) => (img, Size::Rough),
                 Event::Picture(img) => {
                     lib.finish(token);
+                    lib.reached |= want.uses_network();
                     let edge = img.width.max(img.height);
                     let whole = img.width >= img.orig_width && img.height >= img.orig_height;
                     let size = match want {
@@ -107,7 +102,7 @@ impl AppCore {
                             continue;
                         }
                         Want::Quick => Size::Quick,
-                        Want::Middle if edge > QUICK_EDGE || whole => Size::Middle,
+                        Want::Middle | Want::Local if edge > QUICK_EDGE || whole => Size::Middle,
                         Want::Full | Want::Here if whole => Size::Full,
                         // Not what was asked for.
                         _ => {
@@ -119,6 +114,7 @@ impl AppCore {
                 }
                 Event::File(file) => {
                     lib.finish(token);
+                    lib.reached |= want.uses_network();
                     for errand in lib.errands_for(item) {
                         ready.push((item, errand, file.clone()));
                     }
@@ -223,7 +219,6 @@ impl AppCore {
 
     /// The drain put a picture in the ring for real.
     pub(super) fn library_landed(&mut self, item: usize, kind: RepKind) {
-        let now = self.now;
         let Some(lib) = self.library.as_mut() else {
             return;
         };
@@ -231,9 +226,6 @@ impl AppCore {
         match (kind, size) {
             (RepKind::Original, _) => {
                 lib.worked(item, Want::Full);
-                if lib.visit.item == Some(item) {
-                    lib.visit.sharp_at.get_or_insert(now);
-                }
             }
             (RepKind::Fit, Some(size)) => {
                 match size {
@@ -243,9 +235,6 @@ impl AppCore {
                     Size::Middle | Size::Full => lib.worked(item, Want::Middle),
                 }
                 lib.best.insert(item, size);
-                if size >= Size::Middle && lib.visit.item == Some(item) {
-                    lib.visit.sharp_at.get_or_insert(now);
-                }
             }
             (RepKind::Fit, None) => {}
         }
@@ -266,14 +255,7 @@ impl AppCore {
     /// When the library needs a look, if nothing else happens first.
     pub(super) fn library_wake(&self, now: Instant) -> Option<Instant> {
         let lib = self.library.as_ref()?;
-        let slide = (self.slideshow.on && lib.visit.sharp_at.is_none())
-            .then(|| lib.visit.since.map(|t| t + SLIDE_WAITS))
-            .flatten()
-            .filter(|&t| t > now);
         lib.wake(now, self.library_next())
-            .into_iter()
-            .chain(slide)
-            .min()
     }
 
     /// Whether the photo on screen is waiting for something better that's really on its way.
@@ -290,22 +272,26 @@ impl AppCore {
         })
     }
 
-    /// When a slide's time starts to count: when it's as sharp as slides get, or after a fair
-    /// wait. `None` = not yet, or not a library.
-    pub(super) fn library_slide_ready(&self, now: Instant) -> Option<Instant> {
-        let v = &self.library.as_ref()?.visit;
-        let long_enough = v.since? + SLIDE_WAITS;
-        let ready = v.sharp_at.map_or(long_enough, |t| t.min(long_enough));
-        (ready <= now).then_some(ready)
-    }
-
-    /// What the slide on screen's time counts from. `None` = it hasn't started.
-    pub(super) fn slide_anchor(&self, now: Instant) -> Option<Instant> {
-        let shown = self.slideshow.dwell_anchor(self.last_present);
-        if self.source.remote() {
-            return shown.max(Some(self.library_slide_ready(now)?));
+    /// Why the photo on screen isn't as good as it should be, when that's iCloud's doing.
+    pub(super) fn library_trouble(&self, now: Instant) -> Option<Trouble> {
+        let lib = self.library.as_ref()?;
+        let item = lib.visit.item.filter(|&i| !self.library_video(i))?;
+        if self.ring.original_slot(item).is_some() {
+            return None;
         }
-        shown
+        // Browsing is served by the picture in between, whatever became of the original. Someone who
+        // zooms in has asked for it.
+        let wanted: &[Want] = match lib.visit.used {
+            true => &[Want::Full],
+            false if lib.fit(item) >= Some(Size::Middle) || !lib.online() => return None,
+            false if lib.may_download() => &[Want::Full, Want::Middle],
+            false => &[Want::Middle],
+        };
+        let failed = wanted.iter().all(|&want| lib.has_failed(item, want));
+        match failed {
+            true => Some(Trouble::Failed),
+            false => lib.is_silent(item, now).then_some(Trouble::Silent),
+        }
     }
 
     /// Ask for what's missing, and stop what isn't wanted any more. After the drain, because it
@@ -375,15 +361,29 @@ impl AppCore {
         // How long before anything more than the quick picture is asked for, and then downloaded.
         let slide = self.slideshow.on.then_some(self.slideshow.interval);
         let (careful, generous) = (lib.careful(slide, now), lib.generous());
-        let (settle, rest) = match (careful, generous) {
-            (true, _) => (Duration::ZERO, Duration::ZERO),
-            (false, true) => (SETTLE, SETTLE),
-            (false, false) => (SETTLE, REST),
+        let (settle, rest) = match slide {
+            // Nobody is about to press a key.
+            Some(_) => (Duration::ZERO, Duration::ZERO),
+            None if careful => (Duration::ZERO, SETTLE),
+            None if generous => (SETTLE, SETTLE),
+            None => (SETTLE, REST),
         };
+        let rush = slide.filter(|&t| t < SLIDE_RUSH && parked);
+        if let Some(slide) = rush {
+            let ahead = RUSH_AHEAD.as_secs_f64() / slide.as_secs_f64().max(0.01);
+            let near = cur.into_iter().chain(self.library_after());
+            for t in near.take(1 + (ahead.ceil() as usize).min(MOST_RUSHED)) {
+                let soft = lib.fit(t) < Some(Size::Middle) && !sharp(self, t);
+                if soft && self.ring.original_slot(t).is_none() {
+                    wants.push((t, Want::Local));
+                }
+            }
+        }
+        let parked_here = parked && rush.is_none();
         // It was on its way before someone came, and stopping it now would be a waste.
         let coming_already = cur.is_some_and(|c| lib.is_running(c, Want::Full));
         if let Some(c) =
-            cur.filter(|_| parked && (coming_already || lib.visit.lasted(now) >= settle))
+            cur.filter(|_| parked_here && (coming_already || lib.visit.lasted(now) >= settle))
         {
             let full = |core: &AppCore, lib: &LibraryFetch, i| {
                 core.ring.original_slot(i).is_some()
@@ -427,7 +427,9 @@ impl AppCore {
             } else if lib.look_ahead && done {
                 // Nothing left to do for this one. The next can come before anyone gets there: from
                 // this computer always, from the internet when that's likely to be of use.
-                let may = may && (careful || generous);
+                let may = may && (careful || generous) && rested >= rest;
+                // Slides too short for whole photos look ahead for the picture in between.
+                let middle = may || slide.is_some();
                 let mut free = MAX_NETWORK;
                 for next in self.library_after().take(lib.how_far()) {
                     let could = !self.library_video(next)
@@ -441,7 +443,7 @@ impl AppCore {
                         break; // one at a time, and it takes milliseconds
                     } else if whole {
                         wants.push((next, Want::Full));
-                    } else if may && soft(self, &lib, next) {
+                    } else if middle && soft(self, &lib, next) {
                         wants.push((next, Want::Middle));
                     } else {
                         continue;
@@ -453,7 +455,7 @@ impl AppCore {
                 }
             }
         }
-        if parked {
+        if parked_here {
             // What's coming for the next few goes on when someone gets to the first of them.
             for next in self.library_after().take(lib.how_far()) {
                 let goes_on = lib.is_running(next, Want::Full) && lib.may_download();

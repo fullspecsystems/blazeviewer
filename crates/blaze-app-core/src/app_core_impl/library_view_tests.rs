@@ -70,7 +70,7 @@ impl PhotoProvider for Fake {
             let picture = rgba_full(256, 192, 4032, 3024);
             sink.send(token, Event::Picture(Box::new(picture)));
         }
-        if want == Want::Here {
+        if matches!(want, Want::Here | Want::Local) {
             sink.send(token, Event::Failed); // it's all in the cloud
         }
     }
@@ -237,6 +237,16 @@ impl Rig {
     fn step(&mut self, dir: i32) {
         self.core.open_sibling_cmd(dir);
         self.settle();
+    }
+
+    /// Every message that comes up in the next while.
+    fn all_said(&mut self, ms: u64) -> Vec<String> {
+        let mut all = Vec::new();
+        for _ in 0..ms / 250 {
+            self.pass(250);
+            all.extend(self.core.toast_native.take().map(|t| t.message));
+        }
+        all
     }
 
     fn said(&self) -> Option<&str> {
@@ -1047,6 +1057,57 @@ fn an_album_that_was_empty_can_be_refreshed_too() {
     r.settle();
     assert_eq!(r.fake.asked.lock().unwrap().len(), asked + 1);
     assert!(r.core.empty_album().is_some());
+}
+
+/// The fake never answers, like an iCloud that's stuck.
+#[test]
+fn a_stuck_icloud_is_said_once_until_it_works_again() {
+    let (waiting, failed) = (
+        "Waiting for iCloud…",
+        "Couldn't load the full photo from iCloud",
+    );
+    let mut r = opened();
+    r.core.native_toast = true;
+    assert_eq!(r.all_said(4000), [""; 0], "it's only slow");
+    assert_eq!(r.all_said(30_000), [waiting, failed]);
+    // The same trouble with the next photos, and in the next album, is no news.
+    r.forward();
+    assert_eq!(r.all_said(30_000), [""; 0]);
+    r.step(1);
+    assert_eq!(r.all_said(30_000), [""; 0]);
+    // One arrives. Then it's news again.
+    r.core.advance(Nav::Forward);
+    r.pass(1000);
+    let whole = {
+        let all = r.fake.pictures.lock().unwrap();
+        all.iter().rfind(|p| p.1 == Want::Full).unwrap().0
+    };
+    let sink = r.core.library.as_ref().unwrap().sink.clone();
+    let picture = Box::new(rgba_full(4032, 3024, 4032, 3024));
+    sink.send(whole, Event::Picture(picture));
+    assert_eq!(r.all_said(30_000), [""; 0]);
+    r.core.advance(Nav::Backward);
+    assert_eq!(r.all_said(30_000), [waiting, failed]);
+}
+
+/// Nobody asked for more than there is.
+#[test]
+fn what_isnt_downloaded_on_purpose_is_no_trouble() {
+    for low_data in [false, true] {
+        let mut r = opened();
+        match low_data {
+            true => *r.fake.connection.lock().unwrap() = Connection::LowData,
+            false => r.fake.full.store(true, Ordering::Relaxed),
+        }
+        r.pass(100);
+        r.core.native_toast = true;
+        r.pass(60_000);
+        assert_eq!(r.said(), None);
+        // Zooming in is asking.
+        r.core.view.zoom = 2.0;
+        r.pass(6000);
+        assert_eq!(r.said(), Some("Waiting for iCloud…"));
+    }
 }
 
 #[test]

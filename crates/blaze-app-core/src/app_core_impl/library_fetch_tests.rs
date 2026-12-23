@@ -66,7 +66,7 @@ fn answer(want: Want) -> Event {
     };
     match want {
         Want::Quick | Want::Tile => Event::Picture(small(256, 192)),
-        Want::Middle => Event::Picture(small(2048, 1536)),
+        Want::Middle | Want::Local => Event::Picture(small(2048, 1536)),
         Want::Full | Want::Here => Event::File(HeldFile {
             bytes: Arc::new(b"photo".to_vec()),
             ext: "heic".into(),
@@ -93,7 +93,7 @@ impl PhotoProvider for Fake {
         });
         *self.sink.lock().unwrap() = Some(sink.clone());
         let does = match want {
-            Want::Here
+            Want::Here | Want::Local
                 if !self.on_mac.load(Ordering::Relaxed)
                     && !self.kept.lock().unwrap().contains(&item) =>
             {
@@ -105,6 +105,7 @@ impl PhotoProvider for Fake {
             Want::Quick | Want::Tile | Want::Format => self.quick,
             Want::Middle => self.middle,
             Want::Full | Want::Here => self.full,
+            Want::Local => Does::Answers,
         };
         if want == Want::Full && does == Does::Answers {
             self.kept.lock().unwrap().insert(item);
@@ -674,7 +675,9 @@ fn someone_looking_carefully_never_waits_for_the_next_photo() {
 fn a_photo_on_its_way_ahead_is_the_one_someone_arrives_at() {
     let mut r = whole(50, Does::Answers, Does::Never, false);
     r.fetch().looks = 0b11;
-    r.pass(50);
+    r.pass(100);
+    assert!(r.started(Want::Full).is_empty(), "it could be a fast run");
+    r.pass(200);
     r.send(r.tokens(Want::Full)[0], answer(Want::Full));
     r.pass(100);
     assert_eq!(r.started(Want::Full), vec![0, 1]);
@@ -1203,24 +1206,93 @@ fn the_last_photos_zoom_isnt_this_ones() {
     assert!(!r.started(Want::Full).contains(&1));
 }
 
+/// The owner's rule: nothing better is fetched until the person pauses, however carefully they
+/// looked before.
 #[test]
-fn a_slideshow_waits_a_little_for_sharp_slides_and_never_fetches_originals() {
-    let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
-    r.core.slideshow.on = true;
-    r.core.slideshow.interval = Duration::from_secs(2);
-    r.core.view.mode = ScaleMode::Original;
-    r.pass(20_000);
-    assert!(r.core.displayed_item.unwrap() >= 7);
-    assert!(r.started(Want::Full).is_empty());
+fn a_fast_run_downloads_nothing() {
+    for downloads in [Downloads::Automatic, Downloads::Full] {
+        let mut r = whole(50, Does::Answers, Does::Answers, false);
+        r.fetch().downloads = downloads;
+        r.fetch().looks = 0b11;
+        r.pass(3000);
+        let before = r.started(Want::Full);
+        assert!(before.len() >= 2, "the next one is here already");
+        for _ in 0..8 {
+            r.core.advance(Nav::Forward);
+            r.pass(120);
+        }
+        assert_eq!(r.started(Want::Full), before, "{downloads:?}");
+        assert!(r.started(Want::Middle).is_empty());
+        r.pass(1000);
+        assert!(r.started(Want::Full).contains(&8), "that was the pause");
+    }
+}
 
-    // With nothing sharper coming, a slide gets its wait and then its time.
-    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
+/// How many slides went by in ten seconds, and how many of them were still small and soft.
+fn ten_seconds_of_slides(r: &mut Rig, each: Duration) -> (usize, usize) {
     r.core.slideshow.on = true;
-    r.core.slideshow.interval = Duration::from_secs(2);
-    r.pass(4900);
-    assert_eq!(r.core.displayed_item, Some(0));
-    r.pass(200);
-    assert_eq!(r.core.displayed_item, Some(1));
+    r.core.slideshow.interval = each;
+    r.pass(1000); // one second to get going
+    let from = r.core.displayed_item.unwrap();
+    let mut soft = std::collections::HashSet::new();
+    for _ in 0..1000 {
+        r.pass(10);
+        if let Some((item, 256)) = r.on_screen() {
+            soft.insert(item);
+        }
+    }
+    (r.core.displayed_item.unwrap() - from, soft.len())
+}
+
+/// The owner's rule (2026-12-23): when its time is up, a slide goes, sharp or not.
+#[test]
+fn slides_keep_their_pace_whatever_the_library_does() {
+    for each in [100, 500, 1000, 2500, 5000] {
+        let expected = 10_000 / each as usize;
+        for on_mac in [false, true] {
+            for does in [Does::Answers, Does::Never, Does::Fails] {
+                let mut r = whole(5000, does, does, on_mac);
+                let (slides, _) = ten_seconds_of_slides(&mut r, Duration::from_millis(each));
+                let slack = 1 + expected / 25; // each one may take a moment longer
+                assert!(
+                    slides <= expected + 1 && slides + slack >= expected,
+                    "{slides} slides of {each} ms, {does:?} {on_mac}"
+                );
+            }
+        }
+    }
+}
+
+/// Everything is on this computer, so nobody should ever see a blur.
+#[test]
+fn slides_from_this_computer_are_sharp_from_the_start() {
+    for each in [100, 300, 1000, 2000] {
+        let mut r = whole(5000, Does::Answers, Does::Answers, true);
+        let (_, soft) = ten_seconds_of_slides(&mut r, Duration::from_millis(each));
+        assert_eq!(soft, 0, "{each} ms");
+        assert!(r.started(Want::Full).is_empty() && r.started(Want::Middle).is_empty());
+        // Decoding whole files ten times a second would be a waste.
+        assert_eq!(r.started(Want::Here).is_empty(), each < 1000, "{each} ms");
+    }
+}
+
+/// It wouldn't come in time, and it would start over with every slide.
+#[test]
+fn nothing_is_downloaded_for_slides_that_are_gone_in_a_moment() {
+    let mut r = whole(5000, Does::Answers, Does::Answers, false);
+    r.fetch().downloads = Downloads::Full;
+    ten_seconds_of_slides(&mut r, Duration::from_millis(200));
+    let l = r.fake.started.lock().unwrap();
+    assert!(!l.iter().any(|s| s.network));
+}
+
+/// The next one's picture in between comes ahead, so slides that don't get whole photos are good too.
+#[test]
+fn slides_of_a_second_or_two_get_the_picture_in_between() {
+    let mut r = whole(5000, Does::Answers, Does::Answers, false);
+    let (_, soft) = ten_seconds_of_slides(&mut r, Duration::from_secs(1));
+    assert_eq!(soft, 0);
+    assert!(r.started(Want::Full).is_empty() && !r.started(Want::Middle).is_empty());
 }
 
 #[test]
@@ -1427,32 +1499,6 @@ fn a_stopgap_doesnt_hide_a_failure() {
     r.pass(500);
     assert_eq!(r.on_screen(), Some((0, 64)));
     assert_eq!(r.started(Want::Quick).len(), 1, "the next try has its wait");
-}
-
-#[test]
-fn a_slides_time_starts_when_its_as_sharp_as_it_gets_or_after_three_seconds() {
-    // Late: three seconds of waiting, however much later the sharp one comes.
-    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
-    r.core.slideshow.on = true;
-    r.core.slideshow.interval = Duration::from_secs(2);
-    r.pass(4800);
-    let t = r.tokens(Want::Middle)[0];
-    r.send(t, answer(Want::Middle));
-    r.pass(400);
-    assert_eq!(r.core.displayed_item, Some(1), "it was due at five seconds");
-
-    // Already sharp: no waiting at all.
-    let mut r = rig(3, Does::Answers, Does::Answers, Does::Never, LAPTOP);
-    for _ in 0..3 {
-        r.pass(400);
-        r.core.advance(Nav::Forward);
-    }
-    r.core.slideshow.on = true;
-    r.core.slideshow.interval = Duration::from_secs(2);
-    r.core.advance(Nav::Forward);
-    let first = r.core.target_item;
-    r.pass(2200);
-    assert_ne!(r.core.displayed_item, first);
 }
 
 #[test]

@@ -45,6 +45,10 @@ pub const SLOW: Duration = Duration::from_millis(2000);
 pub const LOOK: Duration = Duration::from_secs(2);
 /// Slides that stay at least this long are to be looked at too (the owner's "about 3 seconds").
 pub const SLIDE_LOOK: Duration = Duration::from_secs(3);
+/// Slides that go faster than this get nothing from the internet, because it would come too late (the
+/// owner's rule: nothing better is fetched while someone moves fast). Decoding whole files would hold
+/// them up as well, so they get pictures of about the window's size from this computer.
+pub const SLIDE_RUSH: Duration = Duration::from_secs(1);
 /// A slideshow nobody has touched for this long may be running for an empty room. At 4 s a slide it
 /// downloads some 4 GB an hour, and Photos keeps it all.
 pub const UNATTENDED: Duration = Duration::from_secs(60 * 60);
@@ -62,6 +66,8 @@ pub const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_s
 pub const MAX_QUICK: usize = 8;
 pub const MAX_TILES: usize = 4;
 pub const MAX_NETWORK: usize = 2;
+/// Half of what a library's service does at once, so that the small pictures never wait for these.
+pub const MAX_LOCAL: usize = 4;
 pub const MAX_FORMATS: usize = 4;
 /// Decoded pictures waiting for the GPU. Above this nothing new is asked for.
 pub const MAX_WAITING_BYTES: usize = 128 << 20;
@@ -101,6 +107,9 @@ pub enum Want {
     Full,
     /// The same file as [`Full`](Want::Full), if it's on this computer. Fails at once if not.
     Here,
+    /// The same picture as [`Middle`](Want::Middle), or the best there is, from this computer only.
+    /// For slides that are gone before anything could come from the internet.
+    Local,
     /// A [`Quick`](Want::Quick) for the Thumbnails panel, which looks far beyond the photo on
     /// screen.
     Tile,
@@ -112,7 +121,7 @@ impl Want {
     fn stuck_after(self) -> Duration {
         match self {
             Want::Quick | Want::Tile | Want::Format => QUICK_STUCK_AFTER,
-            Want::Middle | Want::Full | Want::Here => STUCK_AFTER,
+            Want::Middle | Want::Full | Want::Here | Want::Local => STUCK_AFTER,
         }
     }
 
@@ -126,6 +135,7 @@ impl Want {
             Want::Tile => MAX_TILES,
             Want::Middle | Want::Full => MAX_NETWORK,
             Want::Here => 1,
+            Want::Local => MAX_LOCAL,
             Want::Format => MAX_FORMATS,
         }
     }
@@ -150,6 +160,24 @@ pub trait PhotoProvider: Send + Sync {
     /// What kind of connection there is. Asked on every tick.
     fn connection(&self) -> Connection {
         Connection::Free
+    }
+}
+
+/// What keeps the photo on screen from getting sharp. Ordered: worse news comes later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Trouble {
+    /// Nothing heard for as long as the loading pie turns.
+    Silent,
+    Failed,
+}
+
+impl Trouble {
+    /// US English.
+    pub fn text(self) -> &'static str {
+        match self {
+            Trouble::Silent => "Waiting for iCloud…",
+            Trouble::Failed => "Couldn't load the full photo from iCloud",
+        }
     }
 }
 
@@ -278,8 +306,6 @@ pub(crate) struct Visit {
     pub ahead: [Option<usize>; MOST_AHEAD],
     /// The geometry a plain card is up for, when not even the quick picture came.
     pub card: Option<u64>,
-    /// When it got as sharp as it gets without being used.
-    pub sharp_at: Option<Instant>,
     pub mode: Option<ScaleMode>,
 }
 
@@ -323,6 +349,8 @@ pub struct LibraryFetch {
     pub(crate) looks: u8,
     /// The connection when we last looked.
     connection: Connection,
+    /// Something has come from the internet since this was last asked.
+    pub(crate) reached: bool,
     /// The last key, click or movement.
     pub(crate) touched: Option<Instant>,
 }
@@ -357,6 +385,7 @@ impl LibraryFetch {
             look_ahead: true,
             looks: 0,
             connection: Connection::default(),
+            reached: false,
             touched: None,
         }
     }
@@ -520,7 +549,7 @@ impl LibraryFetch {
     pub(crate) fn may_ask(&self, item: usize, want: Want, now: Instant) -> bool {
         self.waits.get(&(item, want)).is_none_or(|w| {
             // What isn't on this computer now won't be in a second.
-            want != Want::Here && w.0 <= RETRY_AFTER.len() && now >= w.1
+            !matches!(want, Want::Here | Want::Local) && w.0 <= RETRY_AFTER.len() && now >= w.1
         })
     }
 
@@ -556,6 +585,21 @@ impl LibraryFetch {
                 && r.want.uses_network()
                 && now.saturating_duration_since(r.heard) < PIE_FOR
         })
+    }
+
+    /// Whether a download for `item` has gone quiet.
+    pub(crate) fn is_silent(&self, item: usize, now: Instant) -> bool {
+        self.running.values().any(|r| {
+            r.item == item
+                && r.want.uses_network()
+                && now.saturating_duration_since(r.heard) >= PIE_FOR
+        })
+    }
+
+    /// Whether browsing gets anything from the internet at all right now.
+    pub(crate) fn online(&self) -> bool {
+        self.provider.connection() != Connection::LowData
+            && self.provider.disk_space() != DiskSpace::Low
     }
 
     /// Forget everything: another deck, whose photo 3 is another photo.
@@ -608,13 +652,18 @@ impl LibraryFetch {
             .running
             .values()
             .map(|r| r.heard + r.want.stuck_after());
+        let quiet = self
+            .running
+            .values()
+            .filter(|r| Some(r.item) == self.visit.item && r.want.uses_network())
+            .map(|r| r.heard + PIE_FOR);
         let retries = self
             .waits
             .iter()
             .filter(|((item, want), (n, _))| {
                 *n <= RETRY_AFTER.len()
                     && (Some(*item) == self.visit.item || Some(*item) == next)
-                    && *want != Want::Here
+                    && !matches!(want, Want::Here | Want::Local)
                     && (*want != Want::Full || self.visit.wants_full)
             })
             .map(|(_, w)| w.1);
@@ -623,7 +672,8 @@ impl LibraryFetch {
             .since
             .into_iter()
             .flat_map(|t| [CARD_AFTER, SETTLE, REST, SLOW, LOOK].map(|after| t + after));
-        stuck.chain(retries).chain(visit).filter(|&t| t > now).min()
+        let all = stuck.chain(quiet).chain(retries).chain(visit);
+        all.filter(|&t| t > now).min()
     }
 }
 

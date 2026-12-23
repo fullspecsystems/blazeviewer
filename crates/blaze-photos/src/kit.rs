@@ -495,6 +495,8 @@ impl PhotoProvider for PhotosLibrary {
                     request.local(&asset, &[QUICK_EDGE]);
                 }
                 Want::Middle if !network => request.local(&asset, MIDDLE_HERE),
+                // The small one is there already.
+                Want::Local => request.local(&asset, &[MIDDLE_EDGE, 512.0]),
                 Want::Middle => {
                     let left = crate::space::left();
                     *disk.lock().unwrap() = left;
