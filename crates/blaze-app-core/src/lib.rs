@@ -108,6 +108,7 @@ pub mod mojibake;
 pub mod nav_tip;
 pub mod overlay;
 pub mod panels;
+pub mod passing_date;
 pub mod pdf_text;
 pub mod places;
 pub mod poster_select;

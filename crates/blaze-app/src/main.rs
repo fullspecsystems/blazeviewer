@@ -72,6 +72,7 @@ mod live_audio;
 mod md;
 mod menu;
 mod panels_ui;
+mod passing;
 #[cfg(all(
     unix,
     not(target_os = "macos"),
@@ -692,6 +693,9 @@ struct App {
     /// Fade ramps for the folder tree + Inspector (same 100 ms in / 250 ms out).
     tree_fade: PanelFade<panels_ui::TreeFrame>,
     inspector_fade: PanelFade<panels_ui::InspectorFrame>,
+    /// The date going by while someone moves fast (task #274), written once per photo, and its fade.
+    passing: passing::Passing,
+    date_fade: PanelFade<panels_ui::DatePill>,
     /// The Thumbnails strip's shell-side state (task #83): the egui texture cache + scroll
     /// bookkeeping. RAM-only, dropped on exit; the thumb *pixels* live in the core store.
     thumb_strip: panels_ui::ThumbStripState,
@@ -1221,7 +1225,7 @@ impl App {
             toast_seq: 0,
             nav_tip: Default::default(),
             passing: Default::default(),
-            shows_dates: false, // not drawn here yet (task #274)
+            shows_dates: true, // the pill in panels_ui/date_pill.rs (task #274)
             wait_started: None,
             pie_finish: None,
             pie_glow_started: None,
@@ -1356,6 +1360,8 @@ impl App {
             info_vanished_at: None,
             tree_fade: PanelFade::new(),
             inspector_fade: PanelFade::new(),
+            passing: passing::Passing::default(),
+            date_fade: PanelFade::new(),
             thumb_strip: panels_ui::ThumbStripState::default(),
             tree_width: 280.0,
             inspector_width: 360.0,
@@ -1764,12 +1770,14 @@ impl App {
             || self.core.info_line_visible()
             // The check of a selected photo (task #259).
             || self.core.selected_here()
+            || self.passing.up()
             // Keep compositing (and re-rendering) through any layer's fade-out.
             || self
                 .info_vanished_at
                 .is_some_and(|at| at.elapsed() < INFO_FADE_OUT)
             || self.tree_fade.fading_out()
             || self.inspector_fade.fading_out()
+            || self.date_fade.fading_out()
             // A PDF text selection is tinted in the overlay, so it stays up with no chrome.
             || self.last_highlight_sig.is_some()
     }
@@ -1974,6 +1982,18 @@ impl App {
         if std::mem::replace(&mut self.selected_shown, selected) != selected {
             self.overlay_dirty = true;
         }
+        // The date going by (task #274): a render when it comes or goes, or the photo's date
+        // changes. Nothing else in the overlay changes with it.
+        let date = self.core.date_passing();
+        let settings = &self.core.settings;
+        if self.passing.update(
+            date.as_deref(),
+            settings.passing_date,
+            settings.info_line_align,
+        ) | self.date_fade.edge(date.is_some(), now)
+        {
+            self.overlay_dirty = true;
+        }
         // Same edge tracking for the faded panels (tree / Inspector).
         if self.tree_fade.edge(self.core.tree_panel_visible(), now)
             | self
@@ -2032,7 +2052,10 @@ impl App {
             .is_some_and(|at| now >= at);
         let want = self.overlay_dirty || repaint_due;
         if !self.overlay_active || (want && !throttled) {
+            // `--metrics` reports what a render of the panels costs, as "overlay".
+            let t0 = Instant::now();
             self.render_overlay_frame();
+            self.core.metrics.record("overlay", t0.elapsed());
             self.last_overlay_render = Some(now);
             self.overlay_dirty = false;
             if let Some(w) = self.window.as_ref() {
@@ -2095,6 +2118,11 @@ impl App {
         // draws through the out leg after the core hides the panel).
         frame.tree_fade = self.tree_fade.resolve(&mut frame.tree, now);
         frame.inspector_fade = self.inspector_fade.resolve(&mut frame.inspector, now);
+        frame.date = self.passing.pill();
+        let date_fade = self.date_fade.resolve(&mut frame.date, now);
+        if let Some(date) = &mut frame.date {
+            date.fade = date_fade;
+        }
         // Snapshot the track labels on demand. Dismiss on file changes, and
         // never put a popup in the outgoing bar captured for a fade.
         if frame

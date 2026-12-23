@@ -443,6 +443,9 @@ pub struct PanelFrame {
     pub export: Option<ExportPanel>,
     pub tree: Option<TreeFrame>,
     pub info: Option<InfoLine>,
+    /// The date going by while someone moves fast (task #274), in the info line's place. Shell-owned
+    /// (it writes the date as the system does, and fades it), so `snapshot` leaves it `None`.
+    pub date: Option<DatePill>,
     /// The folder-scan pill, when a directory scan is streaming in. Owned by the shell
     /// (scan state lives in `App::dir_scan`, not the core), so `snapshot` leaves it `None`
     /// and the shell fills it in `render_overlay_frame`.
@@ -563,6 +566,7 @@ impl PanelFrame {
             export: core.export_panel_visible().then(|| core.export_panel()),
             tree,
             info,
+            date: None,
             // Scan state is shell-owned; the shell sets this in `render_overlay_frame`.
             scan: None,
             disc_notice: core.disc_notice(),
@@ -617,9 +621,22 @@ pub fn build(
     let screen = ctx.screen_rect();
     // The info readout's bottom footprint `(x0, x1, height)` — panels above it that overlap
     // its horizontal span **duck** (shrink their height) so they never cover it.
-    let info_span = frame.info.as_ref().map(|info| {
-        let (w, h) = info_pill_size(ctx, info);
-        let x0 = match info.align {
+    let info_size = frame
+        .info
+        .as_ref()
+        .map(|info| (info_pill_size(ctx, info), info.align));
+    // The date going by stands in the same place (task #274). While one fades into the other,
+    // the panels clear the taller.
+    let date_size = frame
+        .date
+        .as_ref()
+        .map(|date| (date_pill::size(ctx, &date.example), date.align));
+    let pill = match (info_size, date_size) {
+        (Some(a), Some(b)) => Some(if (b.0).1 > (a.0).1 { b } else { a }),
+        (a, b) => a.or(b),
+    };
+    let info_span = pill.map(|((w, h), align)| {
+        let x0 = match align {
             InfoLineAlign::Left => screen.left() + EDGE,
             InfoLineAlign::Center => (screen.center().x - w / 2.0).max(screen.left()),
             InfoLineAlign::Right => (screen.right() - EDGE - w).max(screen.left()),
@@ -668,6 +685,9 @@ pub fn build(
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, info, actions);
+    }
+    if let Some(date) = &frame.date {
+        date_pill::draw(ctx, &p, alpha, date);
     }
     // The play hint rides the bottom-center, `EDGE` above the info line (or `EDGE` off the
     // bottom when the line is hidden), sharing the toast's spot (SwiftUI parity).
@@ -1163,8 +1183,10 @@ const INFO_BAR_H: f32 = 4.0;
 /// extends above/below the 4 px track (the bar is a scrubber — task #79 follow-up).
 const INFO_BAR_KNOB_R: f32 = 4.5;
 const INFO_BAR_HIT_PAD: f32 = 6.0;
+mod date_pill;
 mod playback;
 mod selection;
+pub use date_pill::DatePill;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use playback::picker_popup;
 #[cfg(test)]

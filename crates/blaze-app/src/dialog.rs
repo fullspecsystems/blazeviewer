@@ -124,6 +124,8 @@ struct SettingsDraft {
     ramp_secs: f32,
     max_fps: u32,
     hold_delay_ms: u32,
+    /// The dates going by while someone moves fast (task #274).
+    passing_date: settings::PassingDate,
     scroll_action: usize, // 0 = Pan, 1 = Zoom (what a plain scroll does)
     recursive: bool,
     show_archives: bool, // list archives as folder doors while browsing (task #104)
@@ -217,6 +219,7 @@ impl SettingsDraft {
             },
             max_fps,
             hold_delay_ms: s.hold_delay_ms,
+            passing_date: s.passing_date,
             recursive: s.recursive,
             show_archives: s.show_archives,
             scale_mode: match s.scale_mode {
@@ -297,6 +300,7 @@ impl SettingsDraft {
             self.max_fps
         };
         s.hold_delay_ms = self.hold_delay_ms;
+        s.passing_date = self.passing_date;
         s.scroll_action = match self.scroll_action {
             1 => settings::ScrollAction::Zoom,
             _ => settings::ScrollAction::Pan,
@@ -2819,6 +2823,33 @@ fn general_tab(
             Some("Pause before a held key starts repeating"),
             |ui| {
                 pbui::slider(ui, &mut d.hold_delay_ms, 0..=1000, " ms");
+            },
+        );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Dates while moving fast",
+            Some("When a photo was taken, or its file was last changed."),
+            |ui| {
+                use settings::PassingDate::{DayFirst, Iso, MonthFirst, Off, System};
+                let label = |style| match style {
+                    Off => "Off".to_owned(),
+                    System => format!(
+                        "System format ({})",
+                        crate::passing::format(System).example()
+                    ),
+                    other => crate::passing::format(other).example(),
+                };
+                egui::ComboBox::from_id_salt("passing_date")
+                    .width(190.0)
+                    .selected_text(label(d.passing_date))
+                    .show_ui(ui, |ui| {
+                        pbui::apply_to_ui(ui, p.dark);
+                        for style in [Off, System, Iso, MonthFirst, DayFirst] {
+                            ui.selectable_value(&mut d.passing_date, style, label(style));
+                        }
+                    });
             },
         );
         pbui::card_row(

@@ -164,6 +164,8 @@ windows = { version = "0.62", features = [
     # GlobalMemoryStatusEx / MEMORYSTATUSEX: query available physical RAM for the
     # eager-archive (7z) memory budget (see src/archive.rs).
     "Win32_System_SystemInformation",
+    # GetLocaleInfoEx: the user's short date and time, for the dates going by (task #274).
+    "Win32_Globalization",
     # WinRT MediaPlayer for Live Photo audio (task #39, src/live_audio.rs):
     # Media.Playback.MediaPlayer + Media.Core.MediaSource + Foundation.Uri/TimeSpan.
     "Foundation",

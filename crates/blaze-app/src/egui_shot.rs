@@ -327,6 +327,24 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         egui_wgpu::Renderer::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, None, 1, false);
 
     let mut frame = sample_frame(dark, tab, welcome);
+    // The date going by (task #274) in the info line's place: `PB_SHOT_DATE="2019-08-04 14:05"`
+    // (empty for a photo without a date), written as `PB_SHOT_DATE_STYLE` says: system (the
+    // default), iso, month or day.
+    if let Ok(stamp) = std::env::var("PB_SHOT_DATE") {
+        use blaze_app_core::settings::PassingDate;
+        let style = match std::env::var("PB_SHOT_DATE_STYLE").as_deref() {
+            Ok("iso") => PassingDate::Iso,
+            Ok("month") => PassingDate::MonthFirst,
+            Ok("day") => PassingDate::DayFirst,
+            _ => PassingDate::System,
+        };
+        let align = frame.info.take().map_or(Default::default(), |i| i.align);
+        frame.date = Some(crate::passing::pill(
+            &crate::passing::format(style),
+            &stamp,
+            align,
+        ));
+    }
     if std::env::var_os("PB_SHOT_DISC_NOTICE").is_some() {
         frame.scan = None;
         frame.disc_notice = Some((1, "This Blu-ray movie spans several clips."));
@@ -392,6 +410,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
             tabs: t.tabs,
         }),
         info: None,
+        date: None,
         scan: None,
         disc_notice: None,
         welcome: None,
@@ -598,6 +617,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             export: None,
             tree: None,
             info: None,
+            date: None,
             scan: None,
             disc_notice: None,
             welcome: Some(panels_ui::WelcomePanel {
@@ -838,6 +858,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             export: None,
             tree: None,
             info: None,
+            date: None,
             scan: None,
             disc_notice: None,
             welcome: None,
@@ -891,6 +912,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             }),
             fade: 1.0,
         }),
+        date: None,
         // The ambient scan pill (top-center) — a long sub-folder to exercise truncation.
         disc_notice: None,
         scan: (!tree_only).then(|| panels_ui::ScanPill {
