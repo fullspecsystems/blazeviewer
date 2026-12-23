@@ -112,7 +112,8 @@ research of 2026-12-22. Details are in task #88.
   a minute. After that only on the next visit, or with Try Again. Any progress restarts the 20 s, so
   a slow connection isn't cut off. Q3b checks these times against a throttled connection.
 - When a photo was used and Full fails: "Couldn't get the full photo from iCloud", with Try Again.
-- Offline or in Low Data Mode: nothing is fetched by itself. Using a photo
+- Offline or in Low Data Mode: nothing is fetched by itself. (**Not built.** PhotoKit's own check seems to skip
+  requests like ours, so Blaze has to look at `NWPath.isConstrained` itself.) Using a photo
   still tries.
 
 ### Opening
@@ -187,8 +188,10 @@ asks for access.
   A library on another disk isn't covered until Q1 is solved. Counting the fullest disk would stop everyone
   with a Time Machine disk, which is nearly full by design.
 - At 4 s a slide and 4 MB a photo, a slideshow downloads some 4 GB an hour. Hence the hour.
-- Whether macOS ever clears these files away, and when: being researched, see `icloud-photos-storage.md` once
-  it's there. No limit of our own ("use at most 20 GB") can be kept, because the files are Photos' and not ours.
+- **What macOS does with these files:** [icloud-photos-storage.md](icloud-photos-storage.md) (researched 2026-12-23, not
+  tried on a full disk). In short: with Optimize Mac Storage on they can be cleared, but only once the disk is
+  nearly full. macOS starts at about 12.3 GB free and stops at about 15 GB, so **it recommends 16 GB for our brake,
+  not 9**: the owner decides. If the disk does fill up: [photos-disk-recovery.md](photos-disk-recovery.md). No limit of our own ("use at most 20 GB") can be kept, because the files are Photos' and not ours.
 
 ### Details
 

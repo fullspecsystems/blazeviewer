@@ -7642,6 +7642,25 @@ mod tests {
     /// encoding, the endpoint/model/prompt strings (empty prompt → `None`), and the response
     /// cap. Pure — never touches settings.toml.
     #[test]
+    fn settings_form_carries_how_much_of_a_library_is_downloaded() {
+        use blaze_app_core::settings::Downloads;
+        let mut h = test_handle(800, 600, 1.0);
+        assert_eq!(h.settings_form().library_downloads, 1, "automatic at first");
+        for (n, to) in [
+            (0, Downloads::Conserve),
+            (1, Downloads::Automatic),
+            (2, Downloads::Full),
+        ] {
+            let mut form = h.settings_form();
+            form.library_downloads = n;
+            let folded = fold_settings_form(&h.core.settings, &form, form.refresh_hz);
+            assert_eq!(folded.library_downloads, to);
+            h.core.settings = folded;
+            assert_eq!(h.settings_form().library_downloads, n);
+        }
+    }
+
+    #[test]
     fn settings_form_carries_the_describe_fields() {
         use blaze_app_core::settings::DescribeBackend;
         let mut h = test_handle(800, 600, 1.0);
