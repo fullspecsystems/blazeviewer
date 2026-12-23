@@ -69,7 +69,7 @@ struct SettingsView: View {
             // Its own pane + its own pull/push (task #136): sixteen folder rows is a
             // screen's worth of content, and folding it into General would both blow that
             // tab's height and bury a feature you configure once and then use for hours.
-            QuickSortPane(model: model)
+            QuickSortTabs(model: model)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Quick Sort", symbol: "tray.full") }
             ShortcutsPane(model: model)

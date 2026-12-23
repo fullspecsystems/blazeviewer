@@ -2006,6 +2006,38 @@ impl AppCoreHandle {
         album.map_or(String::new(), |a| self.core.album_name(&a))
     }
 
+    /// Whether changing a photo library is offered at all: then Settings has a tab for its keys.
+    fn library_changes_offered(&self) -> bool {
+        #[cfg(any(debug_assertions, feature = "pretend-library"))]
+        if crate::pretend_library::PretendLibrary::from_env().is_some() {
+            return true;
+        }
+        false // until `blaze-photos` can, and that was tried on a test library (task #258)
+    }
+
+    /// That number key has an album, also when its name can't be told because the library isn't open.
+    fn album_slot_taken(&self, slot: usize) -> bool {
+        let albums = &self.core.settings.album_slots;
+        albums.get(slot).is_some_and(|album| !album.is_empty())
+    }
+
+    /// From Settings: the album of a number key, by its id. Empty = none.
+    fn set_album_slot(&mut self, slot: usize, album: String) {
+        let mut s = self.core.settings.clone();
+        s.give_album_key(slot, &album);
+        if s.album_slots != self.core.settings.album_slots {
+            self.push_settings(s);
+        }
+    }
+
+    fn clear_album_slots(&mut self) {
+        let mut s = self.core.settings.clone();
+        s.album_slots.iter_mut().for_each(String::clear);
+        if s.album_slots != self.core.settings.album_slots {
+            self.push_settings(s);
+        }
+    }
+
     /// The list of albums to choose from: how many photos it's for, and the number key it's also for.
     fn choosing_count(&self) -> usize {
         self.core.choosing_for().0
@@ -6310,6 +6342,10 @@ mod ffi {
         fn can_remove_from_album(&self) -> bool;
         fn is_favorite_here(&self) -> bool;
         fn album_slot_title(&self, slot: usize) -> String;
+        fn library_changes_offered(&self) -> bool;
+        fn album_slot_taken(&self, slot: usize) -> bool;
+        fn set_album_slot(&mut self, slot: usize, album: String);
+        fn clear_album_slots(&mut self);
         fn choosing_count(&self) -> usize;
         fn choosing_key(&self) -> String;
         fn read_album_choices(&mut self) -> usize;
@@ -7912,6 +7948,30 @@ mod tests {
             h.core.settings = folded;
             assert_eq!(h.settings_form().library_downloads, n);
         }
+    }
+
+    /// Settings > Quick Sort > Photos Library.
+    #[test]
+    fn an_album_has_one_key_and_can_be_cleared() {
+        let mut h = test_handle(800, 600, 1.0);
+        let keys = |h: &AppCoreHandle| (0..4).map(|i| h.album_slot_taken(i)).collect::<Vec<_>>();
+        assert_eq!(keys(&h), [false; 4]);
+        h.set_album_slot(1, "a".into());
+        h.set_album_slot(2, "b".into());
+        h.set_album_slot(3, "a".into());
+        assert_eq!(
+            keys(&h),
+            [false, false, true, true],
+            "a moved to the last key"
+        );
+        assert_eq!(h.album_slot_title(3), "", "the library isn't open");
+        h.set_album_slot(2, String::new());
+        assert_eq!(keys(&h), [false, false, false, true]);
+        h.quick_sort_clear_all();
+        assert!(h.album_slot_taken(3), "that button is about the folders");
+        h.clear_album_slots();
+        h.set_album_slot(99, "a".into());
+        assert_eq!(keys(&h), [false; 4]);
     }
 
     #[test]

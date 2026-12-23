@@ -195,12 +195,7 @@ impl AppCore {
 
     /// From now on, that number key adds to `album`. No other key does.
     fn set_album_slot(&mut self, slot: u8, album: &str) {
-        for old in self.settings.album_slots.iter_mut().filter(|a| *a == album) {
-            old.clear();
-        }
-        if let Some(place) = self.settings.album_slots.get_mut(usize::from(slot)) {
-            *place = album.to_string();
-        }
+        self.settings.give_album_key(usize::from(slot), album);
         if self.persist_prefs {
             self.settings.save();
         }

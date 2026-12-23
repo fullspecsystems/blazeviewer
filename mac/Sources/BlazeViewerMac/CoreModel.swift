@@ -67,6 +67,45 @@ final class CoreModel {
         return "\(now) added now. From then on, \(choosingKey) adds to that album."
     }
 
+    /// The albums photos can go into. Empty when no library is open that can be changed.
+    func readAlbumChoices() -> [AlbumChoiceRow] {
+        (0..<Int(core.read_album_choices())).map { i in
+            let read = { (what: UInt8) in self.core.album_choice(UInt(i), what).toString() }
+            return AlbumChoiceRow(id: read(0), title: read(1), inside: read(2), key: read(3))
+        }
+    }
+
+    /// One number key in Settings > Quick Sort > Photos Library.
+    struct AlbumSlotItem: Identifiable {
+        let index: Int
+        let chord: String
+        /// It has an album. Its name is empty while the library isn't open.
+        let taken: Bool
+        let title: String
+        var id: Int { index }
+    }
+
+    /// Settings has a tab for the albums (task #258).
+    var libraryChangesOffered: Bool { core.library_changes_offered() }
+
+    func albumSlots() -> [AlbumSlotItem] {
+        (0..<Int(quick_sort_slot_count())).map { i in
+            AlbumSlotItem(
+                index: i, chord: core.quick_sort_slot_chord(UInt(i)).toString(),
+                taken: core.album_slot_taken(UInt(i)),
+                title: core.album_slot_title(UInt(i)).toString())
+        }
+    }
+
+    /// `album` is its id. Empty = none.
+    func setAlbumSlot(_ slot: Int, _ album: String) {
+        core.set_album_slot(UInt(slot), album)
+    }
+
+    func clearAlbumSlots() {
+        core.clear_album_slots()
+    }
+
     func chooseAlbum(_ id: String) {
         core.album_chosen(id)
         kick()
@@ -1904,11 +1943,7 @@ final class CoreModel {
             pageDeck = core.page_deck()
             activeSheet = .date
         case "choose_album":
-            let albums = 0..<Int(core.read_album_choices())
-            albumChoices = albums.map { i in
-                let read = { (what: UInt8) in self.core.album_choice(UInt(i), what).toString() }
-                return AlbumChoiceRow(id: read(0), title: read(1), inside: read(2), key: read(3))
-            }
+            albumChoices = readAlbumChoices()
             choosingCount = Int(core.choosing_count())
             choosingKey = core.choosing_key().toString()
             activeSheet = .album

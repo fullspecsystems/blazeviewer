@@ -18,17 +18,37 @@ struct AlbumChoiceRow: Identifiable, Equatable {
     }
 }
 
-/// Which album photos go into (task #258). Typing narrows the list, the arrows choose, Return adds. A
-/// name nobody has used yet makes a new album.
+/// Which album photos go into (task #258).
 struct AlbumSheetView: View {
     let model: CoreModel
+
+    var body: some View {
+        AlbumPicker(
+            title: model.albumSheetTitle, key: model.choosingKey, note: model.albumSheetNote,
+            action: "Add", choices: model.albumChoices, choose: model.chooseAlbum,
+            create: model.nameAlbum, cancel: model.closeAlbumSheet)
+    }
+}
+
+/// A list of albums. Typing narrows it, the arrows choose, Return takes what's highlighted. With
+/// `create`, a name nobody has used yet makes a new album.
+struct AlbumPicker: View {
+    let title: String
+    var key = ""
+    var note = ""
+    let action: String
+    let choices: [AlbumChoiceRow]
+    let choose: (String) -> Void
+    var create: ((String) -> Void)?
+    let cancel: () -> Void
+
     @State private var typed = ""
     @State private var chosen: String?
     @FocusState private var focused: Bool
 
     private static let new = "new"
 
-    private var rows: [AlbumChoiceRow] { model.albumChoices.filter { $0.matches(typed) } }
+    private var rows: [AlbumChoiceRow] { choices.filter { $0.matches(typed) } }
     private var name: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// What Return does: the chosen row, or the first one.
@@ -45,10 +65,10 @@ struct AlbumSheetView: View {
         let target = target
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text(model.albumSheetTitle).font(.headline)
-                if !model.choosingKey.isEmpty { KeyCap(model.choosingKey) }
+                Text(title).font(.headline)
+                if !key.isEmpty { KeyCap(key) }
             }
-            TextField("Find or name an album", text: $typed)
+            TextField(create == nil ? "Find an album" : "Find or name an album", text: $typed)
                 .focused($focused)
                 .onAppear { focused = true }
                 .onKeyPress(.downArrow) { move(1) }
@@ -60,30 +80,34 @@ struct AlbumSheetView: View {
                         ForEach(rows) { row in
                             line(row.title, row.inside, "rectangle.stack", row.key, target == row.id)
                                 .id(row.id)
-                                .onTapGesture { model.chooseAlbum(row.id) }
-                                .accessibilityAction { model.chooseAlbum(row.id) }
+                                .onTapGesture { choose(row.id) }
+                                .accessibilityAction { choose(row.id) }
                         }
-                        line(
-                            name.isEmpty ? "New Album…" : "New Album “\(name)”", "", "plus", "",
-                            target == Self.new
-                        )
-                        .id(Self.new)
-                        .onTapGesture { choose(Self.new) }
-                        .accessibilityAction { choose(Self.new) }
+                        if create != nil {
+                            line(
+                                name.isEmpty ? "New Album…" : "New Album “\(name)”", "", "plus", "",
+                                target == Self.new
+                            )
+                            .id(Self.new)
+                            .onTapGesture { take(Self.new) }
+                            .accessibilityAction { take(Self.new) }
+                        }
                     }
                 }
                 .onChange(of: target) { scroll.scrollTo(target) }
             }
             .frame(height: 232)
-            Text(model.albumSheetNote)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(2, reservesSpace: true)
+            if !note.isEmpty {
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
-                Button("Cancel") { model.closeAlbumSheet() }.keyboardShortcut(.cancelAction)
-                Button("Add") { add() }.keyboardShortcut(.defaultAction)
-                    .disabled(target == Self.new && name.isEmpty)
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button(action) { takeHighlighted() }.keyboardShortcut(.defaultAction)
+                    .disabled(target == Self.new && (create == nil || name.isEmpty))
             }
         }
         .padding(20)
@@ -119,22 +143,23 @@ struct AlbumSheetView: View {
 
     /// Return goes to a button that may still have the closure of an earlier drawing, with the album that
     /// was highlighted then. So what's highlighted is looked up here, when it's pressed.
-    private func add() {
-        choose(target)
+    private func takeHighlighted() {
+        take(target)
     }
 
-    private func choose(_ id: String) {
-        guard id == Self.new else { return model.chooseAlbum(id) }
+    private func take(_ id: String) {
+        guard id == Self.new else { return choose(id) }
         if name.isEmpty {
             chosen = Self.new // the name goes into the field above
             focused = true
         } else {
-            model.nameAlbum(name)
+            create?(name)
         }
     }
 
     private func move(_ by: Int) -> KeyPress.Result {
-        let ids = rows.map(\.id) + [Self.new]
+        let ids = rows.map(\.id) + (create == nil ? [] : [Self.new])
+        guard !ids.isEmpty else { return .handled }
         let at = ids.firstIndex(of: target) ?? 0
         chosen = ids[min(max(at + by, 0), ids.count - 1)]
         return .handled
@@ -142,7 +167,7 @@ struct AlbumSheetView: View {
 }
 
 /// A key as it's drawn beside a command.
-private struct KeyCap: View {
+struct KeyCap: View {
     let text: String
     init(_ text: String) { self.text = text }
 

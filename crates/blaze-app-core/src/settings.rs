@@ -609,6 +609,16 @@ impl Settings {
             .resize(crate::quick_sort::SLOT_COUNT, String::new());
     }
 
+    /// That number key adds to `album` from now on, and no other key does. Empty = to none.
+    pub fn give_album_key(&mut self, slot: usize, album: &str) {
+        for old in self.album_slots.iter_mut().filter(|a| *a == album) {
+            old.clear();
+        }
+        if let Some(place) = self.album_slots.get_mut(slot) {
+            *place = album.to_string();
+        }
+    }
+
     /// The letterbox / background fill for a **resolved** dark/light flag (task #46).
     /// The caller resolves [`AppearanceMode`] against the live OS theme first
     /// (`AppCore::effective_dark`); this just picks the matching color.
