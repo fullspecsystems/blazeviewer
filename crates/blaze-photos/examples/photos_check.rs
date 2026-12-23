@@ -7,6 +7,9 @@
 //!
 //! What it answers: does our code list, draw, fetch and cancel as it should; are the pictures
 //! upright and the right colour (each is compared with the photo's own file); how long it all takes.
+//!
+//! `--listing` does something else instead: it times each step of listing All Photos, which the first
+//! photo waits for, on one thread and on eight, and a short list of the newest.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -152,6 +155,11 @@ mod mac {
         };
 
         library.watch(Arc::new(|| {}));
+        if std::env::args().any(|a| a == "--listing") {
+            doing("timing the list of photos");
+            super::listing::run(&library);
+            return;
+        }
         doing("reading the albums' names");
         let t = Instant::now();
         let tree = LibraryTree::read(|p| library.collections(p));
@@ -406,6 +414,166 @@ mod mac {
                 "middle from iCloud: {:.0} ms, longer edge {edge:?}, {} rough before it, {} signs of progress, original here afterwards: {whole}",
                 ms(got.took), got.rough, got.progress
             );
+        }
+    }
+}
+
+/// Where the time goes when All Photos is listed. The steps are those of `PhotosLibrary::items`.
+#[cfg(target_os = "macos")]
+mod listing {
+    use blaze_app_core::library_view::PhotoLibrary;
+    use blaze_photos::PhotosLibrary;
+    use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder};
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSArray, NSString};
+    use objc2_photos::{PHAsset, PHFetchOptions, PHFetchResult};
+    use std::time::Instant;
+
+    const RUNS: usize = 3;
+    const THREADS: usize = 8;
+    const NEWEST: usize = 100;
+
+    /// An asset on its way to another thread.
+    struct Passed(Retained<PHAsset>);
+    // SAFETY: Apple marks assets as safe to share, and this only reads them.
+    unsafe impl Send for Passed {}
+    unsafe impl Sync for Passed {}
+
+    /// What Blaze reads of each photo, as it comes: exact, so that a wrong value shows.
+    #[derive(PartialEq)]
+    struct Read {
+        hidden: bool,
+        id: String,
+        size: (usize, usize),
+        taken: Option<u64>,
+        kind: isize,
+        subtypes: usize,
+        seconds: u64,
+        favorite: bool,
+    }
+
+    fn read(p: &Passed) -> Read {
+        let a = &p.0;
+        // SAFETY: plain property reads.
+        unsafe {
+            Read {
+                hidden: a.isHidden(),
+                id: a.localIdentifier().to_string(),
+                size: (a.pixelWidth(), a.pixelHeight()),
+                taken: a
+                    .creationDate()
+                    .map(|d| d.timeIntervalSince1970().to_bits()),
+                kind: a.mediaType().0,
+                subtypes: a.mediaSubtypes().0,
+                seconds: a.duration().to_bits(),
+                favorite: a.isFavorite(),
+            }
+        }
+    }
+
+    fn read_all(assets: &[Passed], threads: usize) -> Vec<Read> {
+        let some = |part: &[Passed]| autoreleasepool(|_| part.iter().map(read).collect::<Vec<_>>());
+        if threads == 1 {
+            return some(assets);
+        }
+        std::thread::scope(|s| {
+            let parts = assets.chunks(assets.len().div_ceil(threads).max(1));
+            let workers: Vec<_> = parts.map(|part| s.spawn(move || some(part))).collect();
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap())
+                .collect()
+        })
+    }
+
+    fn take_out(r: &PHFetchResult<PHAsset>) -> Vec<Passed> {
+        // SAFETY: every index is below the count of a result that never changes.
+        unsafe { (0..r.count()).map(|i| Passed(r.objectAtIndex(i))).collect() }
+    }
+
+    /// The newest photos and videos, sorted and cut short by Photos itself.
+    fn newest() -> Vec<Passed> {
+        // SAFETY: `creationDate` is a sort key Apple documents, and the types are what each method
+        // takes. An unknown key would end this program with an exception.
+        unsafe {
+            let key = NSString::from_str("creationDate");
+            let by_date: Retained<AnyObject> =
+                msg_send![class!(NSSortDescriptor), sortDescriptorWithKey: &*key, ascending: false];
+            let sort = NSArray::from_retained_slice(&[by_date]);
+            let options = PHFetchOptions::new();
+            let _: () = msg_send![&*options, setSortDescriptors: &*sort];
+            options.setFetchLimit(NEWEST);
+            take_out(&PHAsset::fetchAssetsWithOptions(Some(&options)))
+        }
+    }
+
+    fn since(t: Instant) -> f64 {
+        t.elapsed().as_secs_f64() * 1e3
+    }
+
+    pub fn run(library: &PhotosLibrary) {
+        // Blaze's own way first, while nothing has warmed anything up in this program.
+        let mut ours: Vec<LibraryItem> = Vec::new();
+        for n in 1..=RUNS {
+            let t = Instant::now();
+            ours = library.items(&CollectionId::All, LibraryOrder::NewestFirst);
+            println!("Blaze's list, run {n}: {:.0} ms", since(t));
+        }
+        for n in 1..=RUNS {
+            // A fresh list each time, or the second one would find everything read already. Taking
+            // turns at going first.
+            let turns = if n % 2 == 1 {
+                [1, THREADS]
+            } else {
+                [THREADS, 1]
+            };
+            let both = turns.map(|threads| {
+                autoreleasepool(|_| {
+                    let t = Instant::now();
+                    // SAFETY: a class method with nil options.
+                    let found = unsafe { PHAsset::fetchAssetsWithOptions(None) };
+                    let fetch = since(t);
+                    let t = Instant::now();
+                    let assets = take_out(&found);
+                    let out = since(t);
+                    let t = Instant::now();
+                    let values = read_all(&assets, threads);
+                    let reading = since(t);
+                    let t = Instant::now();
+                    drop((assets, found));
+                    println!(
+                        "steps, run {n}: fetch {fetch:.1}, take out {out:.1}, read on {threads} {reading:.1}, let go {:.1} ms",
+                        since(t)
+                    );
+                    values
+                })
+            });
+            let [a, b] = &both;
+            let differ = a.iter().zip(b).filter(|(a, b)| a != b).count();
+            println!(
+                "  one thread and {THREADS} agree on every photo: {} ({differ} differ, {} more or fewer)",
+                a == b,
+                a.len().abs_diff(b.len())
+            );
+        }
+        for n in 1..=RUNS {
+            autoreleasepool(|_| {
+                let t = Instant::now();
+                let assets = newest();
+                let out = since(t);
+                let first = read_all(&assets, 1);
+                let took = since(t);
+                let ids: Vec<&str> = first.iter().map(|r| &*r.id).collect();
+                let want: Vec<&str> = ours.iter().take(NEWEST).map(|i| &*i.id).collect();
+                let place = ids.iter().zip(&want).filter(|(a, b)| a == b).count();
+                let both = ids.iter().filter(|i| want.contains(i)).count();
+                println!(
+                    "newest {NEWEST}, run {n}: {out:.1} ms, {took:.1} with reading; {} came, {both} are in our first {NEWEST}, {place} of them in the same place",
+                    ids.len()
+                );
+            });
         }
     }
 }

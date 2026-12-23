@@ -3,7 +3,7 @@
 # It opens the library of whoever runs this, and macOS asks for access first. Only on a Mac whose
 # owner agreed. It prints numbers, changes nothing, and downloads nothing without --download N.
 #
-#   scripts/photos-check.sh [--photos 60] [--download 3]
+#   scripts/photos-check.sh [--photos 60] [--download 3] | --listing
 #
 # macOS ends a program that asks for photos without saying why, so this puts it in a small app
 # (target/photos-check/) with that sentence. To take the access away again:
