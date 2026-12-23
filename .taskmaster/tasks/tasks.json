@@ -2639,6 +2639,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 263,
+        "title": "The place a photo was taken, beside its date",
+        "description": "The owner, 2026-12-23: Photos shows a neighborhood or region for a photo. Show it beside the date in the info line (I), if we can get it. PhotoKit gives a Mac app the coordinates (PHAsset.location) and no names: those come with moments, which are iOS only and deprecated. Two ways to a name: Apple's geocoder, which sends the coordinates off the computer and would need an opt-in, or a list of places in the app. Chosen: the list. GeoNames cities1000 has 172,478 places (9,860 of them neighborhoods) and takes 1.5 MB compressed, cities500 237,907 and 2.0 MB. CC BY 4.0, so it needs a line in the notices. It works for ordinary files with GPS too, on every platform. Open: how it looks in a narrow window, and how good the nearest place is outside a town.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
