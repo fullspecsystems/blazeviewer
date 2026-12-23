@@ -255,6 +255,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::Fullscreen,
             Action::Recursive,
             Action::ShowArchives,
+            Action::Refresh,
             Action::SlideshowToggle,
             Action::SlideshowFaster,
             Action::SlideshowSlower,
@@ -814,6 +815,16 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::Recursive, "Ctrl+R"),
         // Show/hide archives as folder doors (task #104) — View-menu only, no default key.
         (Action::ShowArchives, vec![]),
+        // F5 is what Windows and Linux use. On a Mac that takes the fn key, and ⌘R is left alone: it
+        // turns the picture in Preview and Photos.
+        (
+            Action::Refresh,
+            if cfg!(target_os = "macos") {
+                vec![p("Alt+Super+R"), p("F5")]
+            } else {
+                vec![p("F5")]
+            },
+        ),
         // Stop an in-flight folder scan — menu-only by default (Esc stays Quit); a user can
         // bind a key in Settings if they want one.
         (Action::CancelScan, vec![]),

@@ -16,6 +16,8 @@ with any pre-release suffix carried only by the tag.
   slideshow then go through those alone. The buttons below send them to one of your Quick Sort
   folders or to the Trash, and one Undo brings them all back.
 - Each folder keeps its selection until you quit. Nothing about it is saved.
+- **Refresh**, in the View menu, reads the folder again and stays at the photo you're on. Use it when files
+  were added or changed while Blaze was open. The key is F5, or Option-Command-R on a Mac.
 
 ### Changed
 

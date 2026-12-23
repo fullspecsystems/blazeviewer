@@ -252,6 +252,7 @@ impl AppCore {
                     row(trash, sc(Action::Delete)),
                     row("Delete permanently", sc(Action::DeletePermanent)),
                     row("Recursive (this folder)", sc(Action::Recursive)),
+                    row("Refresh", sc(Action::Refresh)),
                     row("Info panel", sc(Action::Info)),
                     row("Detailed info panel", sc(Action::FullExif)),
                     row("Text in image", sc(Action::ShowImageText)),

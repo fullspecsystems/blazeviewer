@@ -32,6 +32,8 @@ struct Fake {
     /// There's hardly any room on the disk.
     full: std::sync::atomic::AtomicBool,
     connection: Mutex<Connection>,
+    /// A photo that wasn't there when the library was opened.
+    arrived: std::sync::atomic::AtomicBool,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -134,6 +136,7 @@ impl PhotoLibrary for Fake {
         }
         drop(shut);
         let ids = match which {
+            CollectionId::All if self.arrived.load(Ordering::Relaxed) => "nabcdef",
             CollectionId::All if order == LibraryOrder::NewestFirst => "abcdef",
             CollectionId::All => "fedcba",
             c if *c == album("1") => "bd",
@@ -1003,6 +1006,47 @@ fn an_empty_library_has_nothing_to_do_with_the_folder_before_it() {
     r.core.toggle_recursive();
     let scans = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
     assert!(!r.core.effects.iter().any(scans));
+}
+
+/// Photos says what has left, and Blaze skips that by itself. What has come takes a Refresh.
+#[test]
+fn a_refresh_brings_what_is_new_and_stays_at_the_photo() {
+    let mut r = opened();
+    r.forward();
+    r.forward();
+    let at = r.at();
+    assert_eq!(at.1.as_deref(), Some("c"));
+    r.core.library_toggle(&CollectionId::Folder("f".into()));
+    r.core.dispatch_action(Action::ToggleSelected);
+    r.fake.arrived.store(true, Ordering::Relaxed);
+    r.fake.one_more.store(true, Ordering::Relaxed);
+    r.fake.shut(CollectionId::All);
+    r.core.dispatch_action(Action::Refresh);
+    // Someone who presses it twice doesn't call the first one off, or start another.
+    r.core.dispatch_action(Action::Refresh);
+    r.pass(50);
+    assert!(r.reading() && r.at() == at, "the old deck stays until then");
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.fake.times_asked(), 2, "opening it, and once more");
+    assert_eq!(r.at(), at);
+    assert_eq!(r.core.source.len(), 7);
+    assert!(r.core.is_selected(3), "still c");
+    let rows = r.core.album_rows();
+    assert!(rows.iter().any(|row| row.title == "New"), "{rows:?}");
+}
+
+#[test]
+fn an_album_that_was_empty_can_be_refreshed_too() {
+    let mut r = opened();
+    r.core.open_collection(album("4"));
+    r.settle();
+    assert!(r.core.source.is_empty() && r.core.empty_album().is_some());
+    let asked = r.fake.asked.lock().unwrap().len();
+    r.core.dispatch_action(Action::Refresh);
+    r.settle();
+    assert_eq!(r.fake.asked.lock().unwrap().len(), asked + 1);
+    assert!(r.core.empty_album().is_some());
 }
 
 #[test]

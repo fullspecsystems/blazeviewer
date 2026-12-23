@@ -822,6 +822,7 @@ impl AppCore {
             // code (removed by the Mac session) — no double-run, since the core already did the work.
             Action::Recursive => self.toggle_recursive(),
             Action::ShowArchives => self.toggle_show_archives(),
+            Action::Refresh => self.refresh_cmd(),
             // Stop Scanning (NS0 5.6 / #131 A.2, inverted): the core owns the whole policy —
             // cancel-keeps-partial, resume normal prefetch, restore the welcome hint on an empty
             // deck (`cancel_scan_command`) — plus the confirmation toast (its "tail", which each
@@ -6222,7 +6223,7 @@ mod tests {
         // dispatch and re-arms the walk via a `BeginDirScan` effect. The mirror of the existing
         // "no ShellFlowAction" assertion, proving the inversion actually happened. (A scan root is
         // set so `Recursive` isn't a no-op.)
-        for action in [Action::Recursive, Action::ShowArchives] {
+        for action in [Action::Recursive, Action::ShowArchives, Action::Refresh] {
             let mut core = test_core();
             core.scan_root = Some(std::path::PathBuf::from("/photos"));
             core.handle(CoreEvent::MenuAction(action));

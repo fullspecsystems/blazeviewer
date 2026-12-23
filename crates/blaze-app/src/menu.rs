@@ -64,6 +64,7 @@ pub mod ids {
     pub const RECURSIVE: &str = "recursive";
     /// Matches `Action::ShowArchives.id()` (task #104).
     pub const SHOW_ARCHIVES: &str = "show_archives";
+    pub const REFRESH: &str = "refresh";
     pub const SLIDESHOW: &str = "slideshow";
     pub const SLIDESHOW_FASTER: &str = "slideshow_faster";
     pub const EXPORT_MODE: &str = "export_mode";
@@ -307,6 +308,7 @@ pub enum MenuAction {
     Fullscreen,
     Recursive,
     ShowArchives,
+    Refresh,
     Slideshow,
     SlideshowFaster,
     SlideshowSlower,
@@ -385,6 +387,7 @@ impl MenuAction {
             MenuAction::Fullscreen => Action::Fullscreen,
             MenuAction::Recursive => Action::Recursive,
             MenuAction::ShowArchives => Action::ShowArchives,
+            MenuAction::Refresh => Action::Refresh,
             MenuAction::Slideshow => Action::SlideshowToggle,
             MenuAction::SlideshowFaster => Action::SlideshowFaster,
             MenuAction::SlideshowSlower => Action::SlideshowSlower,
@@ -461,6 +464,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         FULLSCREEN => MenuAction::Fullscreen,
         RECURSIVE => MenuAction::Recursive,
         SHOW_ARCHIVES => MenuAction::ShowArchives,
+        REFRESH => MenuAction::Refresh,
         SLIDESHOW => MenuAction::Slideshow,
         SLIDESHOW_FASTER => MenuAction::SlideshowFaster,
         SLIDESHOW_SLOWER => MenuAction::SlideshowSlower,
@@ -952,6 +956,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &fullscreen,
         &recursive,
         &show_archives,
+        &item(ids::REFRESH, &labeled(keymap, "Refresh", Action::Refresh)),
         &slideshow,
         &step_down,
         &step_up,
@@ -1360,6 +1365,7 @@ pub fn menu_bar_spec(
                     true,
                     s.show_archives,
                 ),
+                item(MenuAction::Refresh, &l("Refresh", Action::Refresh), true),
                 check(MenuAction::Slideshow, "Slideshow\tS", true, s.slideshow),
                 // Retitled in Export mode, where `[` / `]` step the quality (task #89).
                 item(

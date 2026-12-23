@@ -25,6 +25,13 @@ the published manual. Use the Git history of this file for earlier releases.
 - Guides: Thumbnails or a new Selecting guide, Quick Sort, Delete and Undo, Shortcuts. New pictures of
   the Thumbnails panel, Mac and Windows. Exporting several at once doesn't exist yet.
 
+**Unreleased · Rowan · Refresh (all platforms)**
+
+- **View ▸ Refresh** reads the open folder again: new files appear, and deleted or changed ones are brought up to
+  date. The photo on screen and the selection stay. Keys: **F5**, and on a Mac also **⌥⌘R**.
+- Archives, PDFs, discs and files picked by hand can't be refreshed, and Blaze says so.
+- Guides: Browsing folders, Shortcuts. No screenshot needed.
+
 **Unreleased · Rowan · Apple photo libraries stay closed (all platforms)**
 
 - A `.photoslibrary` (or an iPhoto or Aperture library) shows as one item with a card:

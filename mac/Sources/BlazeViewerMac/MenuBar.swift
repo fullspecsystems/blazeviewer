@@ -537,6 +537,7 @@ final class MenuBar: NSObject {
                 return fs
             }(),
             item("recursive", "Recursive (This Folder)"),
+            item("refresh", "Refresh"),
             item("slideshow", "Slideshow"),
             item("slideshow_faster", "Slideshow Faster"),
             item("slideshow_slower", "Slideshow Slower"),

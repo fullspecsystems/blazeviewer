@@ -461,7 +461,7 @@ from these tests, not from the code.
   - **Before a release can have this:** the `com.apple.security.personal-information.photos-library` entitlement in
     `scripts/release-macos.sh`, with a trial of signing and notarizing. Without it a notarized app is refused
     without a question. Then stage 3, and Show in Apple Photos.
-  - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, Refresh, the card of
+  - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, the card of
     a library in a folder pointing to the menu, menus that make no sense in a library.
 - 2026-12-23, after the owner's first look at a real library (Rowan): it opens, and nothing crashed. Changed since:
   the new rules for Full above, `Want::Here` (is the file on this Mac? 36 of 60 were, at 4 ms each) and
@@ -500,3 +500,7 @@ from these tests, not from the code.
     breakages. With a real library: owed, on a Mac with less room than photos.
   - **Low Data Mode and metered connections are built.** Checked with made-up connections and against the real system
     call on one Mac with a free connection. Owed: a look on a hotspot, and with Low Data Mode on.
+  - **Refresh is built**, for folders too (`refresh_cmd`): it reads the album and the list of albums again and stays at
+    the photo. A library on Windows or Linux would get it for free.
+  - Owed before a release: the changelog and the website handoff for the library itself, and the Fixed entry that
+    says libraries aren't supported.

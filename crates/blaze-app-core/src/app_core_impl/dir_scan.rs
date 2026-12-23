@@ -132,6 +132,16 @@ impl AppCore {
         self.emit_rescan(self.recursive);
     }
 
+    /// View > Refresh: what has come, gone or changed since the folder or album was read. Nothing
+    /// watches a folder, and a library only says what has left. The photo on screen stays.
+    pub(super) fn refresh_cmd(&mut self) {
+        if self.scan_root.is_some() {
+            self.rescan_current_folder();
+        } else if !self.refresh_library() && !self.source.is_empty() {
+            self.show_toast("Only folders and photo libraries can be refreshed");
+        }
+    }
+
     /// Toggle recursive folder scanning (`Ctrl+R`). Turning it **on** streams the whole subtree
     /// in beneath the current photo; turning it **off** mid-scan supersedes the recursive walk
     /// and re-scans just the flat root ("stop, I only wanted this folder"). The current photo is
@@ -448,6 +458,44 @@ mod tests {
 
         assert!(core.effects.is_empty(), "no scan root: nothing re-armed");
         assert!(core.toast_native.is_none(), "and no toast");
+    }
+
+    /// It reads the same folder the same way, from the photo on screen.
+    #[test]
+    fn a_refresh_reads_the_folder_again_and_nothing_else() {
+        let mut core = test_core();
+        core.native_toast = true;
+        let refresh = |core: &mut AppCore| {
+            core.effects.clear();
+            core.dispatch_action(Action::Refresh);
+            let scans = core.effects.iter().filter_map(|e| match e {
+                contract::CoreEffect::BeginDirScan { source, .. } => Some(source.clone()),
+                _ => None,
+            });
+            scans.collect::<Vec<_>>()
+        };
+        assert!(
+            refresh(&mut core).is_empty() && core.toast_native.is_none(),
+            "a blank window"
+        );
+        core.source = crate::app_core_impl::test_support::five_photos();
+        assert!(
+            refresh(&mut core).is_empty(),
+            "an archive, or files picked by hand"
+        );
+        assert!(core.toast_native.is_some());
+        core.scan_root = Some(PathBuf::from("/photos"));
+        for recursive in [false, true] {
+            core.recursive = recursive;
+            let [blaze_core::open::Source::Scan {
+                roots,
+                recursive: r,
+            }] = &refresh(&mut core)[..]
+            else {
+                panic!("one scan");
+            };
+            assert!(roots[..] == [PathBuf::from("/photos")] && *r == recursive);
+        }
     }
 
     /// #131 A.1 — `toggle_show_archives` flips the pref, re-scans, and toasts. Unlike the old

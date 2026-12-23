@@ -169,6 +169,8 @@ pub enum Action {
     /// default (View ▸ Show Archives), unbound — like a scan preference, it re-scans the
     /// current folder to add/remove the doors. Never affects opening an archive directly.
     ShowArchives,
+    /// Look again: read the folder, or the photo library's album, from scratch and stay at the photo.
+    Refresh,
     /// Stop an in-flight folder scan, keeping whatever has streamed in so far. Only
     /// meaningful while a scan is running (the menu item disables otherwise); unbound by
     /// default — Esc stays Quit.
@@ -278,6 +280,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::Fullscreen,
     Action::Recursive,
     Action::ShowArchives,
+    Action::Refresh,
     Action::CancelScan,
     Action::SlideshowToggle,
     Action::SlideshowFaster,
@@ -441,6 +444,7 @@ impl Action {
             Action::Fullscreen => "fullscreen",
             Action::Recursive => "recursive",
             Action::ShowArchives => "show_archives",
+            Action::Refresh => "refresh",
             Action::CancelScan => "cancel_scan",
             Action::SlideshowToggle => "slideshow",
             Action::SlideshowFaster => "slideshow_faster",
@@ -559,6 +563,7 @@ impl Action {
             Action::Fullscreen => "Quick Full Screen",
             Action::Recursive => "Recursive (current folder)",
             Action::ShowArchives => "Show archives",
+            Action::Refresh => "Refresh",
             Action::CancelScan => "Stop scanning",
             Action::SlideshowToggle => "Slideshow",
             Action::SlideshowFaster => "Slideshow faster",

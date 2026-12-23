@@ -125,6 +125,24 @@ impl AppCore {
         self.load_collection(view, what, at);
     }
 
+    /// Read the album on screen again, and the tree with it. Returns whether a library is open.
+    pub(super) fn refresh_library(&mut self) -> bool {
+        let Some(mut view) = self.library_view.take() else {
+            return false;
+        };
+        let what = view.current.clone().filter(|_| view.loading.is_none());
+        let Some(what) = what else {
+            // One is being read as it is.
+            self.library_view = Some(view);
+            return true;
+        };
+        view.tree_due = true;
+        self.remember_place(&mut view);
+        let at = view.places.get(&what).cloned();
+        self.load_collection(view, what, at);
+        true
+    }
+
     /// Read `what` on a worker. `view` moves back in, so a library that's being opened over another
     /// one takes its place at once.
     fn load_collection(&mut self, mut view: LibraryView, what: CollectionId, at: Option<Arc<str>>) {
