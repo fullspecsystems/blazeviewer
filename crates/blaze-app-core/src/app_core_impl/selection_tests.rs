@@ -44,7 +44,7 @@ fn v_selects_the_photo_on_screen_and_takes_it_out_again() {
     core.dispatch_action(Action::ToggleSelected);
     assert!(core.selected_here());
     assert!(
-        said(&core).unwrap().starts_with("1 selected."),
+        said(&core).unwrap().starts_with("1 photo selected."),
         "where to go from here"
     );
     assert_eq!(go(&mut core, Nav::Forward), 1);
@@ -234,4 +234,27 @@ fn things_without_a_file_stay_where_they_are() {
     core.trash_selected();
     assert_eq!(said(&core), Some("Only files can be moved or deleted"));
     assert_eq!((core.source.len(), core.selection.len()), (2, 1));
+}
+
+#[test]
+fn whats_selected_is_called_what_it_is() {
+    let mut core = test_core();
+    let names = [
+        "a.jpg", "b.heic", "c.mov", "d.mp4", "e.stl", "f.pdf", "g.zip",
+    ];
+    let files = names.iter().map(|n| PathBuf::from("photos").join(n));
+    core.source = Arc::new(FsSource::new(files.collect()));
+    let mut words = |items: &[usize]| {
+        core.selection.clear();
+        let ids = items.iter().map(|&i| (i, names[i].to_string()));
+        core.selection.set(ids, true);
+        core.selection_words()
+    };
+    assert_eq!(words(&[0]), "1 photo");
+    assert_eq!(words(&[0, 1]), "2 photos");
+    assert_eq!(words(&[2]), "1 video");
+    assert_eq!(words(&[2, 3]), "2 videos");
+    for mixed in [[0, 2], [0, 4], [1, 5], [4, 6]] {
+        assert_eq!(words(&mixed), "2 items", "{mixed:?}");
+    }
 }

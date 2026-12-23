@@ -32,10 +32,11 @@ use objc2_foundation::{
 use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
-    PHAssetMediaSubtype, PHAssetMediaType, PHAuthorizationStatus, PHCollection, PHCollectionList,
-    PHFetchResult, PHImageContentMode, PHImageManager, PHImageRequestID, PHImageRequestOptions,
-    PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
-    PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
+    PHAssetMediaSubtype, PHAssetMediaType, PHAssetResource, PHAssetResourceType,
+    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchResult, PHImageContentMode,
+    PHImageManager, PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
+    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
+    PHPhotoLibrary,
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -290,6 +291,32 @@ impl PhotoLibrary for PhotosLibrary {
     }
 }
 
+/// The kind of file a photo is as it's shown: its edited version if it has one. Photos knows without
+/// the file.
+#[allow(deprecated)] // what replaces it isn't in macOS 14
+fn format(asset: &PHAsset) -> Option<Arc<str>> {
+    use PHAssetResourceType as T;
+    autoreleasepool(|_| {
+        // SAFETY: plain reads of a list that is ours.
+        unsafe {
+            let all = PHAssetResource::assetResourcesForAsset(asset);
+            let of = |kinds: [T; 2]| {
+                kinds
+                    .into_iter()
+                    .find_map(|kind| all.iter().find(|r| r.r#type() == kind))
+            };
+            let r = match asset.mediaType() {
+                PHAssetMediaType::Video => of([T::FullSizeVideo, T::Video]),
+                _ => of([T::FullSizePhoto, T::Photo]),
+            }?;
+            let uti = r.uniformTypeIdentifier().to_string();
+            extension_of(&uti)
+                .map(Arc::from)
+                .or_else(|| system_extension(&uti))
+        }
+    })
+}
+
 pub(crate) fn listed<T: objc2::Message>(r: &PHFetchResult<T>) -> Vec<Retained<T>> {
     // SAFETY: every index is below the count of a result that never changes.
     unsafe { (0..r.count()).map(|i| r.objectAtIndex(i)).collect() }
@@ -375,8 +402,9 @@ impl PhotoProvider for PhotosLibrary {
             state: Arc::downgrade(&self.state),
             pools: Arc::downgrade(&self.pools),
         };
-        let on_this_mac = matches!(want, Want::Quick | Want::Tile) || !network;
-        let local = on_this_mac && want != Want::Full;
+        // PhotoKit does the waiting for a whole file, wherever that is.
+        let file = matches!(want, Want::Full | Want::Here);
+        let local = !file && (want != Want::Middle || !network);
         if !local && self.pools.stopping.waiting() >= MAX_STOPPING {
             return request.finish(Event::Failed);
         }
@@ -393,7 +421,13 @@ impl PhotoProvider for PhotosLibrary {
                 return request.finish(Event::Failed);
             };
             match want {
-                Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
+                Want::Quick | Want::Tile => {
+                    if want == Want::Quick {
+                        // Known by the time someone rests on this photo.
+                        low_space.store(!crate::space::enough(), Ordering::Relaxed);
+                    }
+                    request.local(&asset, &[QUICK_EDGE]);
+                }
                 Want::Middle if !network => request.local(&asset, MIDDLE_HERE),
                 Want::Middle => {
                     let low = !crate::space::enough();
@@ -407,7 +441,11 @@ impl PhotoProvider for PhotosLibrary {
                         _ => request.picture(&asset),
                     }
                 }
-                Want::Full => request.file(&asset, network),
+                Want::Full | Want::Here => request.file(&asset, network),
+                Want::Format => request.finish(match format(&asset.0) {
+                    Some(ext) => Event::Format(ext),
+                    None => Event::Failed,
+                }),
             }
         });
     }

@@ -232,7 +232,10 @@ impl Gallery {
             for (size, on) in [(48.0, true), (26.0, true), (26.0, false), (18.0, true)] {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
-                blaze_ui::mark::paint(ui, rect.center(), size, on);
+                match on {
+                    true => blaze_ui::mark::paint(ui, rect.center(), size),
+                    false => blaze_ui::mark::paint_ring(ui, rect.center(), size, 1.0),
+                }
                 ui.add_space(SPACE);
             }
         });

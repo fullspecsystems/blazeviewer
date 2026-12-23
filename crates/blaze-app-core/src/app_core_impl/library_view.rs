@@ -426,10 +426,8 @@ impl AppCore {
         if !name.is_empty() || !self.source.remote() {
             return title_for(name, item, self.source.len());
         }
-        let view = self.library_view.as_ref();
-        let taken = self.source.library_item(item).and_then(|i| i.taken);
-        let date = view.zip(taken).and_then(|(v, t)| v.library.date_text(t));
         // Not a file name: a slash in it is just a slash.
+        let date = self.library_date(item);
         let title = date.or_else(|| self.album_title()).unwrap_or_default();
         format!("{title} ({}/{})", item + 1, self.source.len())
     }

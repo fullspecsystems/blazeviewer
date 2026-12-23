@@ -67,6 +67,9 @@ impl PhotoProvider for Fake {
             let picture = rgba_full(256, 192, 4032, 3024);
             sink.send(token, Event::Picture(Box::new(picture)));
         }
+        if want == Want::Here {
+            sink.send(token, Event::Failed); // it's all in the cloud
+        }
     }
 
     fn low_space(&self) -> bool {
@@ -550,21 +553,23 @@ fn a_copy_that_another_album_calls_off_is_said() {
 #[test]
 fn turning_downloads_off_stops_the_one_under_way() {
     let mut r = opened();
-    r.pass(400);
-    let middles = |r: &Rig| {
+    // Long enough for the whole photo and the one in between.
+    r.pass(2200);
+    let downloads = |r: &Rig| {
         let all = r.fake.pictures.lock().unwrap();
-        let of = |p: &&(u64, Want, bool)| p.1 == Want::Middle;
-        all.iter().filter(of).copied().collect::<Vec<_>>()
+        all.iter().filter(|p| p.2).copied().collect::<Vec<_>>()
     };
-    let before = middles(&r);
-    assert!(before.last().is_some_and(|p| p.2), "{before:?}");
+    let before = downloads(&r);
+    let what: Vec<_> = before.iter().map(|p| p.1).collect();
+    assert_eq!(what, [Want::Full, Want::Middle]);
     r.core.set_library_downloads(false);
     r.pass(400);
-    let after = middles(&r);
-    assert_eq!(after.len(), before.len() + 1);
-    assert!(!after.last().unwrap().2, "asked again, on the Mac only");
+    assert_eq!(downloads(&r), before, "no more of them");
+    let all = r.fake.pictures.lock().unwrap();
+    let last = all.last().unwrap();
+    assert!(last.1 == Want::Middle && !last.2, "again, on the Mac only");
     let cancelled = r.fake.cancelled.lock().unwrap();
-    assert!(cancelled.contains(&before.last().unwrap().0));
+    assert!(before.iter().all(|p| cancelled.contains(&p.0)));
 }
 
 #[test]

@@ -304,6 +304,8 @@ final class CoreModel {
     private(set) var selectedOnly = false
     /// Some of them are files, so they can be moved.
     private(set) var selectedFiles = false
+    /// "4 photos", "1 video", "3 items".
+    private(set) var selectedWords = ""
     /// The photo on screen is selected.
     private(set) var selectedHere = false
     /// The pending follow-scroll command (item + generation), pulled from the
@@ -1400,6 +1402,7 @@ final class CoreModel {
             selectedOnly = only
             selectedCount = Int(core.selection_count())
             selectedFiles = core.selection_has_files()
+            selectedWords = core.selection_words().toString()
         }
         let here = core.selected_here()
         guard here != selectedHere else { return }

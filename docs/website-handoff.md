@@ -10,8 +10,8 @@ the published manual. Use the Git history of this file for earlier releases.
 
 - **V** selects the photo on screen or takes it out. A large round check in the window's top right
   corner shows that it's selected. It's a sign, not a button.
-- Every thumbnail has a circle in its top right corner to click. **Shift-click** selects everything
-  from the last click to this one.
+- A thumbnail shows a circle in its top right corner when the pointer is over it, to click.
+  **Shift-click** selects everything from the last click to this one.
 - **All | Selected** at the top of the Thumbnails panel, also **Shift+V**. While it shows Selected, Next,
   Previous, Random and the slideshow go through those only.
 - At the panel's foot: how many, **Deselect** (⇧⌘A, Ctrl+Shift+A), **Move to…** with the Quick Sort folders

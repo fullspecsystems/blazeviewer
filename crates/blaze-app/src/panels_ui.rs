@@ -4809,7 +4809,8 @@ pub fn thumbs_panel(
                         &mut clicked,
                     );
                     let on = core.is_selected(i);
-                    if selection::circle(ui, i, card, box_width, on) {
+                    let selecting = !core.selection.is_empty();
+                    if selection::circle(ui, i, card, box_width, on, selecting) {
                         selected = Some(i);
                     }
                 }

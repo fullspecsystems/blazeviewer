@@ -5,11 +5,12 @@
 //! ([`PhotoProvider`]) and reads the answers from a channel. A lost answer costs a picture its
 //! sharpness, and nothing else: the keys keep working, and every other photo keeps loading.
 //!
-//! Three sizes, and the rule for each is the owner's (2026-12-22):
+//! Three sizes, and the rule for each is the owner's (2026-12-23, after a first look around):
 //! - [`Size::Quick`], a small picture that's on the computer already, for every photo in reach.
-//! - [`Size::Middle`], what the internet copy gives cheaply, once someone stops on a photo.
-//! - [`Size::Full`], the photo's whole file, only once someone *uses* the photo: zooms in, or
-//!   changes how it fits. Never by itself, so browsing doesn't fill the disk.
+//! - [`Size::Full`], the photo's whole file, once someone rests on a photo. From this computer at
+//!   once, from the internet after half a second, so that passing by costs nothing.
+//! - [`Size::Middle`], only while the whole file is slow to come, or when it can't: a slideshow, no
+//!   downloads, or hardly any room on the disk.
 //!
 //! This file is the state and the rules about one request. When to ask for what is
 //! `app_core_impl/library_fetch.rs`. The plan is `.taskmaster/docs/photos-library-plan.md`.
@@ -26,8 +27,14 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How long someone rests on a photo before the internet is used for it.
+/// How long someone rests on a photo before anything more than its quick picture is asked for.
 pub const SETTLE: Duration = Duration::from_millis(250);
+/// And before its whole file is downloaded (the owner's "maybe half a second").
+pub const REST: Duration = Duration::from_millis(500);
+/// The whole file isn't here by now: something in between is better than a blur. Measured
+/// (2026-12-22, one good connection): 2 to 3 MB take 0.6 to 1.2 s, 28 MB take 2.7 s, and the one in
+/// between about half a second.
+pub const SLOW: Duration = Duration::from_millis(2000);
 /// Without even a quick picture by now, a plain card goes up, so the next key works.
 pub const CARD_AFTER: Duration = Duration::from_millis(100);
 /// The loading pie stops after this long without a word. The request itself goes on.
@@ -42,6 +49,7 @@ pub const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_s
 pub const MAX_QUICK: usize = 8;
 pub const MAX_TILES: usize = 4;
 pub const MAX_NETWORK: usize = 2;
+pub const MAX_FORMATS: usize = 4;
 /// Decoded pictures waiting for the GPU. Above this nothing new is asked for.
 pub const MAX_WAITING_BYTES: usize = 128 << 20;
 /// A middle picture no larger than this is a refusal: libraries hand out a tiny one when they
@@ -78,16 +86,20 @@ pub enum Want {
     Quick,
     Middle,
     Full,
+    /// The same file as [`Full`](Want::Full), if it's on this computer. Fails at once if not.
+    Here,
     /// A [`Quick`](Want::Quick) for the Thumbnails panel, which looks far beyond the photo on
     /// screen.
     Tile,
+    /// Not a picture: what kind of file it is ([`Event::Format`]).
+    Format,
 }
 
 impl Want {
     fn stuck_after(self) -> Duration {
         match self {
-            Want::Quick | Want::Tile => QUICK_STUCK_AFTER,
-            Want::Middle | Want::Full => STUCK_AFTER,
+            Want::Quick | Want::Tile | Want::Format => QUICK_STUCK_AFTER,
+            Want::Middle | Want::Full | Want::Here => STUCK_AFTER,
         }
     }
 
@@ -100,6 +112,8 @@ impl Want {
             Want::Quick => MAX_QUICK,
             Want::Tile => MAX_TILES,
             Want::Middle | Want::Full => MAX_NETWORK,
+            Want::Here => 1,
+            Want::Format => MAX_FORMATS,
         }
     }
 }
@@ -131,6 +145,8 @@ pub enum Event {
     Picture(Box<DecodedImage>),
     /// The whole file ([`Want::Full`]), for the ordinary decoders.
     File(HeldFile),
+    /// The extension the photo's file goes by, for [`Want::Format`].
+    Format(Arc<str>),
     Failed,
 }
 
@@ -188,8 +204,10 @@ pub(crate) struct Request {
 pub(crate) struct Visit {
     pub item: Option<usize>,
     pub since: Option<Instant>,
-    /// Zoomed in, or its fit changed. The only thing that brings a [`Want::Full`].
+    /// Zoomed in, or its fit changed. That brings a [`Want::Full`] whatever the settings say.
     pub used: bool,
+    /// Its whole file is still to come.
+    pub wants_full: bool,
     /// The geometry a plain card is up for, when not even the quick picture came.
     pub card: Option<u64>,
     /// When it got as sharp as it gets without being used.
@@ -219,6 +237,8 @@ pub struct LibraryFetch {
     pub(crate) best: HashMap<usize, Size>,
     /// On its way into the ring: handed to the drain, or (a full file) to the decode pool.
     pub(crate) staged: HashMap<(usize, RepKind), Size>,
+    /// What kind of file each photo is, as far as someone has looked.
+    pub(crate) formats: HashMap<usize, Arc<str>>,
     /// The photo whose full file is with the decode pool.
     pub(crate) decoding: Option<usize>,
     /// Waiting for their photo's file, first come, first served.
@@ -230,6 +250,10 @@ pub struct LibraryFetch {
     pub(crate) visit: Visit,
     /// Whether browsing may use the internet. Using a photo always may.
     pub downloads: bool,
+    /// Whether resting on a photo downloads its whole file. Without it, only using the photo does,
+    /// and resting brings the one in between. That takes a tenth of the disk space, in case Photos
+    /// turns out never to let go of what it downloads (the plan's Q2).
+    pub originals: bool,
     /// Whether the next photo's middle picture is fetched ahead too. Off until we know that what
     /// a library downloads for us doesn't pile up on the disk (the plan's Q2).
     pub look_ahead: bool,
@@ -255,12 +279,14 @@ impl LibraryFetch {
             running: HashMap::new(),
             best: HashMap::new(),
             staged: HashMap::new(),
+            formats: HashMap::new(),
             decoding: None,
             errands: Vec::new(),
             waits: HashMap::new(),
             deck: None,
             visit: Visit::default(),
             downloads: true,
+            originals: true,
             look_ahead: false,
         }
     }
@@ -302,6 +328,11 @@ impl LibraryFetch {
         if let Some(r) = self.running.get_mut(&token) {
             r.heard = now;
         }
+    }
+
+    /// Whether the disk has too little room for downloads nobody asked for.
+    pub(crate) fn low_space(&self) -> bool {
+        self.provider.low_space()
     }
 
     pub(crate) fn finish(&mut self, token: u64) {
@@ -367,9 +398,15 @@ impl LibraryFetch {
 
     /// Out of tries is out of tries, however long ago that was, until the next visit.
     pub(crate) fn may_ask(&self, item: usize, want: Want, now: Instant) -> bool {
-        self.waits
-            .get(&(item, want))
-            .is_none_or(|w| w.0 <= RETRY_AFTER.len() && now >= w.1)
+        self.waits.get(&(item, want)).is_none_or(|w| {
+            // What isn't on this computer now won't be in a second.
+            want != Want::Here && w.0 <= RETRY_AFTER.len() && now >= w.1
+        })
+    }
+
+    /// Whether asking for this has failed since someone came to the photo.
+    pub(crate) fn has_failed(&self, item: usize, want: Want) -> bool {
+        self.waits.contains_key(&(item, want))
     }
 
     /// The best fitted picture there is, or that's on its way into the ring.
@@ -406,6 +443,7 @@ impl LibraryFetch {
         self.cancel_unless(|_| false);
         self.best.clear();
         self.staged.clear();
+        self.formats.clear();
         self.errands.clear();
         self.decoding = None;
         self.waits.clear();
@@ -446,14 +484,15 @@ impl LibraryFetch {
             .filter(|((item, want), (n, _))| {
                 *n <= RETRY_AFTER.len()
                     && (Some(*item) == self.visit.item || Some(*item) == next)
-                    && (*want != Want::Full || self.visit.used)
+                    && *want != Want::Here
+                    && (*want != Want::Full || self.visit.wants_full)
             })
             .map(|(_, w)| w.1);
         let visit = self
             .visit
             .since
             .into_iter()
-            .flat_map(|t| [t + CARD_AFTER, t + SETTLE]);
+            .flat_map(|t| [t + CARD_AFTER, t + SETTLE, t + REST, t + SLOW]);
         stuck.chain(retries).chain(visit).filter(|&t| t > now).min()
     }
 }

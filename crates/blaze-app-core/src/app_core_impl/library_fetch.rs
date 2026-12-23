@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::library_fetch::{
-    Event, LibraryFetch, Size, Want, CARD_AFTER, MAX_WAITING_BYTES, QUICK_EDGE, SETTLE,
+    Event, LibraryFetch, Size, Want, CARD_AFTER, MAX_WAITING_BYTES, QUICK_EDGE, REST, SETTLE, SLOW,
 };
 use blaze_core::RepKind;
 
@@ -97,9 +97,9 @@ impl AppCore {
                         }
                         Want::Quick => Size::Quick,
                         Want::Middle if edge > QUICK_EDGE || whole => Size::Middle,
-                        Want::Full if whole => Size::Full,
+                        Want::Full | Want::Here if whole => Size::Full,
                         // Not what was asked for.
-                        Want::Middle | Want::Full => {
+                        _ => {
                             lib.failed(item, want, now);
                             continue;
                         }
@@ -118,6 +118,14 @@ impl AppCore {
                     {
                         lib.files.put(item, file);
                         lib.staged.insert((item, RepKind::Original), Size::Full);
+                    }
+                    continue;
+                }
+                Event::Format(ext) => {
+                    lib.finish(token);
+                    lib.formats.insert(item, ext);
+                    if self.displayed_item == Some(item) {
+                        self.emit_panels_changed();
                     }
                     continue;
                 }
@@ -201,7 +209,12 @@ impl AppCore {
         };
         let size = lib.staged.remove(&(item, kind));
         match (kind, size) {
-            (RepKind::Original, _) => lib.worked(item, Want::Full),
+            (RepKind::Original, _) => {
+                lib.worked(item, Want::Full);
+                if lib.visit.item == Some(item) {
+                    lib.visit.sharp_at.get_or_insert(now);
+                }
+            }
             (RepKind::Fit, Some(size)) => {
                 match size {
                     // A stopgap says nothing about the real one, which may have failed since.
@@ -292,6 +305,9 @@ impl AppCore {
                     Size::Middle => Want::Middle,
                     Size::Full => Want::Full,
                 };
+                if want == Want::Full {
+                    lib.failed(item, Want::Here, now); // the same file again
+                }
                 lib.failed(item, want, now);
             }
         }
@@ -327,6 +343,7 @@ impl AppCore {
             }
         }
         let parked = self.held_nav().is_none();
+        lib.visit.wants_full = false;
         if let Some(c) = cur.filter(|_| parked && lib.visit.lasted(now) >= SETTLE) {
             let full = |core: &AppCore, lib: &LibraryFetch, i| {
                 core.ring.original_slot(i).is_some()
@@ -336,17 +353,38 @@ impl AppCore {
                 lib.fit(i) < Some(Size::Middle) && !sharp(core, i) && !full(core, lib, i)
             };
             // A video's file is no picture, and it can be huge.
-            let photo = !self.library_video(c);
-            if photo && lib.visit.used && !full(self, &lib, c) && self.library_has_room(c) {
+            let could = !self.library_video(c)
+                && !full(self, &lib, c)
+                && (lib.visit.used || !sharp(self, c))
+                && self.library_has_room(c);
+            // A slideshow goes on for hours with nobody there, so it downloads no whole files.
+            let may = lib.downloads && lib.originals && !lib.low_space() && !self.slideshow.on;
+            let here = could && !lib.has_failed(c, Want::Here);
+            lib.visit.wants_full = could && (lib.visit.used || may);
+            let rested = lib.visit.lasted(now);
+            if here {
+                wants.push((c, Want::Here));
+            }
+            if lib.visit.wants_full && (lib.visit.used || rested >= REST) {
                 wants.push((c, Want::Full));
             }
-            if soft(self, &lib, c) {
+            let coming = here || (lib.visit.wants_full && !lib.has_failed(c, Want::Full));
+            if coming && rested < SLOW {
+                // One step from the quick picture to the real one, unless that takes long.
+            } else if soft(self, &lib, c) {
                 wants.push((c, Want::Middle));
             } else if let Some(next) = self.library_next().filter(|_| lib.look_ahead) {
                 if soft(self, &lib, next) {
                     wants.push((next, Want::Middle));
                 }
             }
+        }
+        if parked {
+            // Ahead of time, so that the line at the foot of the window doesn't change as someone
+            // steps through.
+            let unknown = |t: &&usize| !lib.formats.contains_key(t);
+            let unknown = self.targets.iter().filter(unknown);
+            wants.extend(unknown.map(|&t| (t, Want::Format)));
         }
         // One at a time, so the photo on screen always has a place of its own.
         if let Some(&(item, _)) = lib.errands.first() {

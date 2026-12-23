@@ -826,7 +826,11 @@ impl DecodePool {
             return true;
         }
         let inner = self.shared.inner.lock().unwrap();
-        !inner.queue.is_empty() || !inner.tracked.is_empty()
+        // Outstanding once more: a job goes from tracked to outstanding under this lock, and may
+        // have done so since the look above, while we waited for it.
+        !inner.queue.is_empty()
+            || !inner.tracked.is_empty()
+            || self.shared.outstanding.load(Ordering::Acquire) > 0
     }
 
     /// TEST ONLY: a clone of the results-channel sender, so core tests can place an
@@ -1982,6 +1986,27 @@ mod tests {
             "nothing survives an empty want-set"
         );
         assert!(!pool.has_work(), "fully quiesced");
+    }
+
+    /// The window goes to sleep on a no. If that comes while a result is on its way over, a photo
+    /// stays soft until the next key press.
+    #[test]
+    fn a_result_on_its_way_over_is_never_overlooked() {
+        let decode: Arc<DecodeFn> = Arc::new(|_, item, _, _, _, _| Ok(image(item, 1)));
+        let (pool, rx) = DecodePool::new(1, 1 << 20, decode);
+        let src = source();
+        for round in 0..20_000 {
+            pool.set_targets(1, round, &src, &targets(&[0]));
+            loop {
+                let busy = pool.has_work();
+                if let Ok(o) = rx.try_recv() {
+                    assert!(busy, "overlooked in round {round}");
+                    pool.received(&o);
+                    break;
+                }
+                assert!(busy, "overlooked in round {round}");
+            }
+        }
     }
 
     #[test]

@@ -144,3 +144,7 @@ library. The owner hasn't chosen yet.
     click; eight more runs of the same steps didn't repeat it.
 - Not built: exporting many (#161). The mockup had a button for it. The overview (#260).
 - The mockups are private to the owner. Their link is in the owner's chat, not here.
+- 2026-12-23, after the owner tried it (Rowan): the check has the accent colour instead of Blaze's orange. The empty
+  circle is thinner and only there under the pointer, like Photos' heart. Once something is selected, the others show
+  faintly. The foot says "4 photos selected", "4 videos selected" or "4 items selected", shorter where it's narrow.
+  Windows and Linux have the same, not looked at on a real screen yet.

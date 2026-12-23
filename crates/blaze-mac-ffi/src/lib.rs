@@ -1013,6 +1013,11 @@ impl AppCoreHandle {
         self.core.selection.only
     }
 
+    /// "4 photos", "1 video", "3 items".
+    fn selection_words(&self) -> String {
+        self.core.selection_words()
+    }
+
     fn selection_has_files(&self) -> bool {
         self.core.can_act_on_selected()
     }
@@ -6037,6 +6042,7 @@ mod ffi {
         fn selection_count(&self) -> usize;
         fn selection_only(&self) -> bool;
         fn selection_has_files(&self) -> bool;
+        fn selection_words(&self) -> String;
         fn selected_here(&self) -> bool;
         fn thumb_selected(&self, i: usize) -> bool;
         fn thumb_select(&mut self, i: usize, through: bool);

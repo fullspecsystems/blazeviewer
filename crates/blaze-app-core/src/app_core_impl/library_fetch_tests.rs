@@ -40,6 +40,11 @@ struct Fake {
     quick: Does,
     middle: Does,
     full: Does,
+    /// The photos' files are on this computer. Otherwise they're all in the cloud.
+    on_mac: AtomicBool,
+    /// Photos keeps what it downloads for us.
+    kept: Mutex<std::collections::HashSet<usize>>,
+    low_space: AtomicBool,
     /// Only this photo misbehaves; the others answer.
     only: Option<usize>,
     /// From now on everything answers.
@@ -50,14 +55,19 @@ struct Fake {
 }
 
 fn answer(want: Want) -> Event {
-    let small = |w, h| Box::new(rgba_full(w, h, PHOTO.0, PHOTO.1));
+    let small = |w, h| {
+        let mut picture = rgba_full(w, h, PHOTO.0, PHOTO.1);
+        picture.codec = blaze_decode::LIBRARY_PICTURE;
+        Box::new(picture)
+    };
     match want {
         Want::Quick | Want::Tile => Event::Picture(small(256, 192)),
         Want::Middle => Event::Picture(small(2048, 1536)),
-        Want::Full => Event::File(HeldFile {
+        Want::Full | Want::Here => Event::File(HeldFile {
             bytes: Arc::new(b"photo".to_vec()),
             ext: "heic".into(),
         }),
+        Want::Format => Event::Format("heic".into()),
     }
 }
 
@@ -76,13 +86,22 @@ impl PhotoProvider for Fake {
         });
         *self.sink.lock().unwrap() = Some(sink.clone());
         let does = match want {
+            Want::Here
+                if !self.on_mac.load(Ordering::Relaxed)
+                    && !self.kept.lock().unwrap().contains(&item) =>
+            {
+                Does::Fails
+            }
             _ if self.only.is_some_and(|i| i != item) || self.well.load(Ordering::Relaxed) => {
                 Does::Answers
             }
-            Want::Quick | Want::Tile => self.quick,
+            Want::Quick | Want::Tile | Want::Format => self.quick,
             Want::Middle => self.middle,
-            Want::Full => self.full,
+            Want::Full | Want::Here => self.full,
         };
+        if want == Want::Full && does == Does::Answers {
+            self.kept.lock().unwrap().insert(item);
+        }
         // Before `start` returns, the way PhotoKit may.
         match does {
             Does::Never => {}
@@ -99,6 +118,10 @@ impl PhotoProvider for Fake {
                 sink.send(token, answer(want));
             }
         }
+    }
+
+    fn low_space(&self) -> bool {
+        self.low_space.load(Ordering::Relaxed)
     }
 
     fn cancel(&self, _token: u64) {
@@ -267,6 +290,9 @@ fn rig_with(
         quick,
         middle,
         full,
+        on_mac: AtomicBool::new(false),
+        kept: Mutex::default(),
+        low_space: AtomicBool::new(false),
         only,
         well: AtomicBool::new(false),
         started: Mutex::default(),
@@ -307,6 +333,9 @@ fn rig_with(
             w.fetch_add(1, Ordering::Relaxed);
         }),
     ));
+    // Most tests are about one picture replacing another, and the one in between comes sooner. What
+    // people get is in `resting_brings_the_whole_photo_in_one_step` and after.
+    core.library.as_mut().unwrap().originals = false;
     core.target_item = Some(0);
     core.request_prefetch();
     Rig {
@@ -480,6 +509,127 @@ fn stopping_brings_the_middle_picture_and_never_the_original() {
     }
 }
 
+/// The rig as people have it: resting on a photo brings its whole file.
+fn whole(n: usize, middle: Does, full: Does, on_mac: bool) -> Rig {
+    let mut r = rig(n, Does::Answers, middle, full, LAPTOP);
+    r.fetch().originals = true;
+    r.fake.on_mac.store(on_mac, Ordering::Relaxed);
+    r
+}
+
+#[test]
+fn resting_brings_the_whole_photo_in_one_step() {
+    let mut r = whole(50, Does::Answers, Does::Answers, false);
+    r.pass(480);
+    assert_eq!(r.on_screen(), Some((0, 256)));
+    assert!(r.started(Want::Full).is_empty(), "not for passing by");
+    r.pass(60);
+    let sharp = r.on_screen().unwrap();
+    assert!(sharp.1 > 2048, "{sharp:?}");
+    r.pass(20_000);
+    assert!(r.started(Want::Middle).is_empty(), "no step in between");
+    assert_eq!(r.started(Want::Full), vec![0], "this one and no other");
+    // Quick steps bring nothing.
+    for _ in 0..10 {
+        r.core.advance(Nav::Forward);
+        r.pass(400);
+    }
+    assert_eq!(r.started(Want::Full), vec![0]);
+    // It's on this computer now, or still in memory.
+    for _ in 0..10 {
+        r.core.advance(Nav::Backward);
+        r.pass(100);
+    }
+    r.pass(5000);
+    assert_eq!(r.on_screen(), Some(sharp));
+    assert_eq!(r.started(Want::Full), vec![0]);
+}
+
+#[test]
+fn a_photo_thats_on_this_computer_is_sharp_sooner_and_downloads_nothing() {
+    for (downloads, low) in [(true, false), (false, false), (true, true)] {
+        let mut r = whole(50, Does::Answers, Does::Answers, true);
+        r.fetch().downloads = downloads;
+        r.fake.low_space.store(low, Ordering::Relaxed);
+        r.pass(450); // before the half second that a download waits for
+        assert!(r.on_screen().unwrap().1 > 2048, "{downloads} {low}");
+        r.pass(5000);
+        assert_eq!(r.started(Want::Here), vec![0]);
+        assert!(r.started(Want::Full).is_empty() && r.started(Want::Middle).is_empty());
+    }
+}
+
+#[test]
+fn a_whole_photo_thats_slow_to_come_gets_a_step_in_between() {
+    let mut r = whole(3, Does::Answers, Does::Never, false);
+    r.pass(1950);
+    assert_eq!(r.on_screen(), Some((0, 256)));
+    r.pass(100);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+    let token = r.tokens(Want::Full)[0];
+    r.send(token, answer(Want::Full));
+    r.pass(100);
+    assert!(r.on_screen().unwrap().1 > 2048, "it was still wanted");
+    // One that fails doesn't make anyone wait for that.
+    let mut r = whole(3, Does::Answers, Does::Fails, false);
+    r.pass(600);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+    r.pass(3600 * 1000);
+    assert_eq!(r.started(Want::Full).len(), 3, "a few tries and no more");
+    assert_eq!(r.started(Want::Middle).len(), 1);
+}
+
+#[test]
+fn without_downloads_or_room_there_is_what_the_computer_has() {
+    for low in [false, true] {
+        let mut r = whole(50, Does::Answers, Does::Answers, false);
+        r.fetch().downloads = low;
+        r.fake.low_space.store(low, Ordering::Relaxed);
+        r.pass(5000);
+        assert_eq!(r.on_screen(), Some((0, 2048)), "{low}");
+        assert!(r.started(Want::Full).is_empty(), "{low}");
+        // Zooming in is asking for it.
+        r.core.view.zoom = 2.0;
+        r.pass(100);
+        assert_eq!(r.started(Want::Full), vec![0], "{low}");
+        assert_eq!(r.on_screen(), Some((0, 4032)), "{low}");
+    }
+}
+
+#[test]
+fn a_slideshow_downloads_no_whole_photos() {
+    for on_mac in [false, true] {
+        let mut r = whole(50, Does::Answers, Does::Answers, on_mac);
+        r.core.slideshow.on = true;
+        r.core.slideshow.interval = Duration::from_secs(2);
+        r.pass(20_000);
+        assert!(r.core.displayed_item.unwrap() >= 7);
+        assert!(r.started(Want::Full).is_empty());
+        let (here, middle) = (r.started(Want::Here), r.started(Want::Middle));
+        assert_eq!(middle.is_empty(), on_mac, "{here:?} {middle:?}");
+    }
+}
+
+/// The kind of file is known before the file is here, for the photos around this one too.
+#[test]
+fn the_line_at_the_foot_says_what_kind_of_file_it_is() {
+    let mut r = whole(50, Does::Never, Does::Never, false);
+    r.pass(50);
+    assert_eq!(r.core.info_line_codec(), "HEIC");
+    r.core.advance(Nav::Forward);
+    r.pass(8);
+    assert_eq!(r.core.info_line_codec(), "HEIC", "at once");
+    r.pass(1000);
+    let mut asked = r.started(Want::Format);
+    let all = asked.len();
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!(asked.len(), all, "once each");
+    r.fetch().formats.clear();
+    r.core.held.insert(BlazeKey::Space, Action::Next);
+    assert_eq!(r.core.info_line_codec(), "", "never \"Photo\"");
+}
+
 #[test]
 fn a_stuck_library_never_holds_the_keys_up() {
     let mut r = rig(1000, Does::Answers, Does::Never, Does::Never, BIG);
@@ -507,7 +657,8 @@ fn holding_a_key_never_uses_the_internet_and_keeps_moving() {
     let there = r.core.displayed_item.unwrap();
     assert!(there > 200, "only {there} photos in 4 s");
     let l = r.fake.started.lock().unwrap();
-    assert!(l.iter().all(|s| s.want == Want::Quick && !s.network));
+    let small = |s: &Started| matches!(s.want, Want::Quick | Want::Format) && !s.network;
+    assert!(l.iter().all(small));
     drop(l);
     // Slowly as well, with each photo up for longer than a stop takes.
     let mut r = rig(2000, Does::Answers, Does::Never, Does::Never, BIG);
@@ -1064,6 +1215,10 @@ fn random_day(seed: u64) {
     let (q, m, f) = (kinds[rnd(6)], kinds[rnd(6)], kinds[rnd(6)]);
     let mut r = rig(n, q, m, f, fits[rnd(3)]);
     r.fetch().look_ahead = rnd(2) == 0;
+    r.fetch().originals = rnd(2) == 0;
+    let (on_mac, low) = (rnd(3) == 0, rnd(4) == 0);
+    r.fake.on_mac.store(on_mac, Ordering::Relaxed);
+    r.fake.low_space.store(low, Ordering::Relaxed);
     r.core.initial_delay = Duration::from_millis(250);
     let mut story = Vec::new();
     for _ in 0..60 {
@@ -1120,7 +1275,8 @@ fn random_day(seed: u64) {
             assert_eq!(shown, expected, "seed {seed}, {story:?}");
         }
     }
-    let story = format!("seed {seed}, {n} photos, {q:?} {m:?} {f:?}, {story:?}");
+    let whole = on_mac || (r.fetch().originals && !low);
+    let story = format!("seed {seed}, {n} photos, {q:?} {m:?} {f:?}, whole {whole}, {story:?}");
     // A key always works after a moment.
     r.core.held.clear();
     for nav in [Nav::Forward, Nav::Backward, Nav::Forward] {
@@ -1156,6 +1312,10 @@ fn random_day(seed: u64) {
         .unwrap_or_else(|| panic!("nothing on screen: {story}"));
     assert_eq!(Some(item), r.core.target_item, "{story}");
     assert!(width >= 900, "still {width} px: {story}");
+    if whole && r.core.library_has_room(item) {
+        let soft = r.core.preview_resident.contains(&item);
+        assert!(!soft, "never got sharp: {story}");
+    }
     if r.core.view.mode == ScaleMode::Original {
         assert_eq!(width, PHOTO.0, "100% without the original: {story}");
     }

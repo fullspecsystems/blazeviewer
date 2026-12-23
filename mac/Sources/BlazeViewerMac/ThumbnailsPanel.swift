@@ -351,7 +351,7 @@ struct ThumbCell: View {
             // Inside the picture's corner, and smaller in a narrow panel.
             SelectButton(
                 model: model, item: index, on: isSelected,
-                size: min(26, max(18, boxWidth * 0.11)))
+                size: min(26, max(18, boxWidth * 0.11)), near: hovered)
         }
         .onHover { hovered = $0 }
         .help(model.thumbName(index))

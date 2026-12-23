@@ -10,8 +10,8 @@ with any pre-release suffix carried only by the tag.
 ### Added
 
 - **Select photos, then move, copy or delete them together.** Press V to select the photo you see,
-  or click the circle on its thumbnail. Shift-click a circle to select everything in between. A
-  round check marks what's selected.
+  or point at its thumbnail and click the circle. Shift-click a circle to select everything in
+  between. A round check marks what's selected.
 - The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
   slideshow then go through those alone. The buttons below send them to one of your Quick Sort
   folders or to the Trash, and one Undo brings them all back.
@@ -34,6 +34,8 @@ with any pre-release suffix carried only by the tag.
   could stay blank until you scrolled.
 - Blaze no longer decodes some photos twice, which happened when the computer was busy or many
   thumbnails were ready at once.
+- A photo could stay soft until the next key press if it finished loading at just the wrong
+  moment.
 - A slow copy, such as text from a large photo, no longer replaces something you copied after it.
 
 ## [0.9.1] - 2026-12-22

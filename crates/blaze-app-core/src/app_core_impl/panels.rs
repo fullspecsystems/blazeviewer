@@ -604,10 +604,11 @@ impl AppCore {
     pub fn info_line_content(&self) -> Option<String> {
         let meta = self.info_meta()?;
         let mut parts = self.info_line_parts(&meta);
-        if self.settings.info_show_codec {
-            parts.push(self.readout_format(&meta).1.to_string());
+        let codec = self.info_line_codec();
+        if !codec.is_empty() {
+            parts.push(codec);
         }
-        if self.displayed_item.is_some_and(|i| self.is_live_photo(i)) {
+        if self.info_line_is_live() {
             parts.push("Live".to_string()); // a Live Photo's motion is playable (P)
         }
         Some(parts.join(" · "))
@@ -637,8 +638,12 @@ impl AppCore {
             (true, false) => dir.or_else(|| self.info_folder_name()).unwrap_or_default(),
             (false, false) => String::new(),
         };
+        // A library's photos have no names worth showing. When they were taken says more.
+        let date = || self.library_date(self.displayed_item?);
         if !name.is_empty() {
             parts.push(name);
+        } else if let Some(date) = date().filter(|_| self.settings.info_show_filename) {
+            parts.push(date);
         }
         if self.settings.info_show_resolution {
             // An archive door has no pixels to report — its frame is a 1×1 transparent
@@ -708,7 +713,10 @@ impl AppCore {
     /// Whether the current photo is a Live Photo — the native shell renders the livephoto mark
     /// beside the codec in place of the "Live" text.
     pub fn info_line_is_live(&self) -> bool {
-        self.current.is_some() && self.displayed_item.is_some_and(|i| self.is_live_photo(i))
+        self.current.is_some()
+            && self
+                .displayed_item
+                .is_some_and(|i| self.is_live_photo(i) || self.library_live_photo(i))
     }
 
     /// Whether the current photo is an animated image (GIF / APNG / animated WebP / AVIF / …) —
@@ -732,8 +740,11 @@ impl AppCore {
         if !self.settings.info_show_codec {
             return String::new();
         }
+        // A library's own small picture says nothing about the photo's file.
         self.info_meta()
-            .map(|m| self.readout_format(&m).1.to_string())
+            .map(|m| self.readout_format(&m).1)
+            .filter(|codec| !self.stand_in(codec))
+            .map(String::from)
             .unwrap_or_default()
     }
 

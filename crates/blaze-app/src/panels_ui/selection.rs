@@ -37,18 +37,22 @@ pub(super) fn sign(ctx: &egui::Context, top: f32, beside: f32) {
             let round = Rounding::same(SIGN / 2.0);
             ui.painter()
                 .add(shadow.as_shape(sq(center.x, center.y, SIGN), round));
-            mark::paint(ui, center, SIGN, true);
+            mark::paint(ui, center, SIGN);
         });
 }
 
 /// A thumbnail's circle, inside the picture's corner. Comes after the cell itself, so a click on it
 /// isn't one on the cell. Returns whether it was clicked.
+///
+/// The empty one is only there under the pointer. Once something is selected, the others show
+/// faintly that they can be too.
 pub(super) fn circle(
     ui: &mut egui::Ui,
     item: usize,
     card: egui::Rect,
     box_w: f32,
     on: bool,
+    selecting: bool,
 ) -> bool {
     let size = (box_w * 0.11).clamp(18.0, 26.0);
     let at = REACH + size / 2.0;
@@ -66,7 +70,12 @@ pub(super) fn circle(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let grown = if resp.hovered() { size * 1.08 } else { size };
-    mark::paint(ui, center, grown, on);
+    let near = resp.hovered() || resp.has_focus() || ui.rect_contains_pointer(card);
+    if on {
+        mark::paint(ui, center, grown);
+    } else if near || selecting {
+        mark::paint_ring(ui, center, grown, if near { 1.0 } else { 0.4 });
+    }
     resp.clicked()
 }
 
@@ -129,7 +138,7 @@ pub(super) fn nothing(ui: &mut egui::Ui, p: &Palette, core: &AppCore) {
     ui.vertical_centered(|ui| {
         ui.set_max_width(ui.available_width() - 32.0);
         let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(26.0), egui::Sense::hover());
-        mark::paint(ui, rect.center(), 26.0, true);
+        mark::paint(ui, rect.center(), 26.0);
         ui.add_space(8.0);
         ui.label(RichText::new("Nothing Selected").size(14.0).color(p.text));
         ui.add_space(4.0);
@@ -253,16 +262,28 @@ pub(super) fn foot(
     };
     let files = core.can_act_on_selected();
 
-    mark::paint(ui, egui::pos2(head.left() + 13.0, cy), 18.0, true);
-    let count = core.selection.len();
-    let (text, end) = match (one_line, files) {
-        (true, true) => (count.to_string(), commands[0].left()),
-        (true, false) => (count.to_string(), hit.left()),
-        (false, _) => (format!("{count} selected"), hit.left()),
+    mark::paint(ui, egui::pos2(head.left() + 13.0, cy), 18.0);
+    let end = match one_line && files {
+        true => commands[0].left(),
+        false => hit.left(),
     };
     let font = FontId::new(13.0, FontFamily::Name(blaze_ui::SEMIBOLD.into()));
     let x = head.left() + 29.0;
-    let g = galley(ui, &text, font, p.text, end - x - 4.0);
+    // As much as there's room for.
+    let words = core.selection_words();
+    let texts = [
+        format!("{words} selected"),
+        words,
+        core.selection.len().to_string(),
+    ];
+    let room = end - x - 4.0;
+    let wide = |text: &str| {
+        galley(ui, text, font.clone(), p.text, f32::INFINITY)
+            .size()
+            .x
+    };
+    let text = texts.iter().find(|t| wide(t) <= room).unwrap_or(&texts[2]);
+    let g = galley(ui, text, font.clone(), p.text, room);
     paint_vtext(ui, x, cy, &g);
 
     if !files {

@@ -18,13 +18,19 @@ impl AppCore {
     pub(super) fn readout_format(
         &self,
         meta: &crate::meta::PhotoMeta,
-    ) -> (Option<(u32, u32)>, &'static str) {
+    ) -> (Option<(u32, u32)>, std::borrow::Cow<'static, str>) {
+        // The library knows best: what a raw photo's decoder shows can be a JPEG that's inside.
+        if let Some(codec) = self.library_format() {
+            return (Some((meta.w, meta.h)), codec);
+        }
         if meta.codec != crate::engine::DISC_ARTWORK {
-            return (Some((meta.w, meta.h)), meta.codec);
+            return (Some((meta.w, meta.h)), meta.codec.into());
         }
         self.displayed_item
             .and_then(|item| self.exif_cache.get(&item)?.video_format)
-            .map_or((None, "M2TS"), |(w, h, codec)| (Some((w, h)), codec))
+            .map_or((None, "M2TS".into()), |(w, h, codec)| {
+                (Some((w, h)), codec.into())
+            })
     }
 
     /// Whether this is the format of a library's own picture, not of the photo's file.
@@ -196,7 +202,7 @@ impl AppCore {
                 });
             }
             // A library's stand-in says nothing about the photo's own file.
-            if !self.stand_in(codec) {
+            if !self.stand_in(&codec) {
                 rows.push(DetailRow::Pair {
                     label: "Codec".to_string(),
                     value: codec.to_uppercase(),

@@ -6,22 +6,18 @@
 
 import SwiftUI
 
-extension Color {
-    /// Blaze's own orange. The photo on screen has the accent colour in the strip, so what's
-    /// selected needs another one.
-    static let selectionMark = Color(
-        .sRGB, red: 1, green: Double(0x49) / 255, blue: Double(0x15) / 255)
-}
-
-/// The round check. Empty = a ring to click.
+/// The round check, in the accent colour. Empty = a ring to click, thin enough not to compete with
+/// the picture.
 struct SelectionMark: View {
     var on = true
     let size: CGFloat
 
     var body: some View {
         Circle()
-            .fill(on ? Color.selectionMark : Color.black.opacity(0.3))
-            .overlay(Circle().strokeBorder(.white, lineWidth: max(1.5, size / 15)))
+            .fill(on ? Color.accentColor : Color.black.opacity(0.18))
+            .overlay(
+                Circle().strokeBorder(
+                    .white.opacity(on ? 1 : 0.85), lineWidth: on ? max(1.5, size / 15) : 1.25))
             .overlay {
                 if on {
                     Image(systemName: "checkmark")
@@ -45,11 +41,16 @@ struct SelectedSign: View {
 }
 
 /// A thumbnail's circle. Shift-click selects everything since the last click.
+///
+/// Like Photos' heart, the empty one is only there under the pointer. Once something is selected, the
+/// others show faintly that they can be too.
 struct SelectButton: View {
     let model: CoreModel
     let item: Int
     let on: Bool
     let size: CGFloat
+    /// The pointer is over the thumbnail.
+    let near: Bool
     /// Around the circle, so it's easy to hit.
     static let reach: CGFloat = 6
 
@@ -59,7 +60,10 @@ struct SelectButton: View {
         Button {
             model.selectThumb(item, through: NSEvent.modifierFlags.contains(.shift))
         } label: {
+            // Only the drawing fades: the button stays, for clicks and for VoiceOver.
             SelectionMark(on: on, size: size)
+                .opacity(on || near || hovered ? 1 : model.selectedCount > 0 ? 0.4 : 0)
+                .animation(.easeOut(duration: 0.12), value: near)
                 .scaleEffect(hovered ? 1.08 : 1)
                 .padding(Self.reach)
                 .contentShape(Rectangle())
@@ -155,10 +159,10 @@ struct SelectionFoot: View {
         if oneLine {
             HStack(spacing: 6) {
                 SelectionMark(size: 18)
-                Text(model.selectedCount, format: .number)
-                    .font(.callout.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    count(model.selectedWords)
+                    count("\(model.selectedCount)")
+                }
                 Spacer(minLength: 4)
                 if model.selectedFiles { buttons(.icon).fixedSize() }
                 deselect(short: true)
@@ -174,8 +178,10 @@ struct SelectionFoot: View {
     private var rows: some View {
         VStack(spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                header(short: false)
-                header(short: true)
+                header("\(model.selectedWords) selected", short: false)
+                header(model.selectedWords, short: false)
+                header(model.selectedWords, short: true)
+                header("\(model.selectedCount)", short: true)
             }
             if model.selectedFiles {
                 // Icon and text side by side, or the icon on top where that doesn't fit.
@@ -189,12 +195,17 @@ struct SelectionFoot: View {
         .background(Color.primary.opacity(0.05))
     }
 
-    private func header(short: Bool) -> some View {
+    private func count(_ text: String) -> some View {
+        Text(text)
+            .font(.callout.weight(.semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+    }
+
+    private func header(_ text: String, short: Bool) -> some View {
         HStack(spacing: 7) {
             SelectionMark(size: 18)
-            Text(short ? "\(model.selectedCount)" : "\(model.selectedCount) selected")
-                .font(.callout.weight(.semibold))
-                .monospacedDigit()
+            count(text)
             Spacer(minLength: 4)
             deselect(short: short)
         }

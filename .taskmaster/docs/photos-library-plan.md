@@ -70,8 +70,10 @@ research of 2026-12-22. Details are in task #88.
 | Moment | Shown | iCloud used |
 |---|---|---|
 | A navigation key is held, or tapped quickly | Quick | Never |
-| Stopped for 250 ms | Middle | Yes |
-| Middle has arrived | Middle for the next photo in the same direction, and no further. Only if Q2 shows that doesn't pile up on the disk | Yes |
+| Stopped for 250 ms | Full, if the photo's file is on this Mac | Never |
+| Stopped for 500 ms | Full | Yes |
+| Full isn't here after 2 s, or failed | Middle, until Full comes | Yes |
+| Downloads off, or less than 5 GB free | The largest that's on this Mac | Never |
 | Zoom in, change Fit/Fill/100%, Copy, Export, Text | Full | Yes, with progress |
 | Stopped in the 100% view | Full | Yes |
 | Play a Live Photo | Its video, then Full | Yes, with progress |
@@ -79,7 +81,9 @@ research of 2026-12-22. Details are in task #88.
 | Slideshow | Middle, or what's there after 3 s. Never Full | Yes |
 | Moving on | Unfinished requests are dropped | |
 
-- Browsing in Fill shows Middle. Only changing the view counts as using the photo.
+- The step in between goes when the whole photo comes quickly (the owner, 2026-12-23, after trying it).
+  Measured by Giz: 2 to 3 MB take 0.6 to 1.2 s, 28 MB take 2.7 s, Middle about 0.5 s. `LibraryFetch::originals`
+  brings the old rule back (Full only on use), at about a tenth of the disk space.
 - Going back shows what's still in memory at once.
 - A small sign shows that a photo isn't at full quality yet, and turns into the loading pie while
   something is really arriving.
@@ -163,9 +167,13 @@ asks for access.
 
 ### Disk space
 
-- Middle by default, one photo ahead, Full only on use. Nothing by itself with less than 5 GB free
-  on the volume that holds the library. If we can't tell which that is (Q1), the fullest of the
-  volumes it could be counts.
+- Full for each photo someone rests on: about 4 GB for 1,000 photos that are only in iCloud. Photos keeps
+  every one that arrives, also when it's streamed through `PHAssetResourceManager` (4 of 4, Giz). The one
+  that was cancelled wasn't kept.
+- Nothing by itself with less than 5 GB free on the disk with the home folder (`blaze-photos/src/space.rs`).
+  A library on another disk isn't covered until Q1 is solved. Counting the fullest disk would stop everyone
+  with a Time Machine disk, which is nearly full by design.
+- A slideshow downloads Middle only: it can go on for hours with nobody there.
 - One setting: **Download sharper pictures from iCloud**, on by default. Off, Blaze still shows the
   largest size that's already on the Mac.
 
@@ -336,8 +344,8 @@ from these tests, not from the code.
      from the folders: in Settings ▸ Quick Sort, or by pressing a key that has no album yet. Same keys, menu, message and Undo (which takes the photo out again). It works
      like Quick Sort's Copy: the photo stays in the deck and on screen, so it can go into two albums in
      a row. Nothing is downloaded. Only albums someone made themselves can take photos.
-     **New Album…** in that list creates one by name (the owner asked, 2026-12-23). It comes with this step,
-     after the owner's go.
+     **New Album…** in that list creates one by name (in the mockup). It comes with this step, after the
+     owner's go, and macOS's question must then no longer say that Blaze doesn't change the library.
    - **Delete.** Photos go to Recently Deleted, on every device with iCloud Photos. macOS asks each time,
      once per batch, so marking photos and deleting them together fits better than one at a time. An app
      can't bring one back, so our Undo can't either, and it has to say so. Deleting in an album must say
@@ -366,9 +374,10 @@ from these tests, not from the code.
 - **All Photos starts at the newest photo**, and Space goes back in time. An option turns it around.
   Order by date added belongs with Sort By (#243): we found no way to read which order someone chose
   in Photos.
-- **A slightly soft picture is fine when the full one isn't there.** Be conservative with full
-  pictures: nothing fetches one without the photo being used, on any screen, until we know how the
-  disk space can be managed.
+- **Resting on a photo brings the full one** (2026-12-23, after a first look around): no step in between
+  when it comes quickly, and half a second of rest first, so that passing by costs nothing. This replaces
+  the rule of the day before, that only using a photo brings it.
+- **The info line says when a photo was taken and what kind of file it is.** Not "Photo".
 - **The first release is Mac only** (2026-12-23): stages 1 to 3. Windows and Linux come later, with our
   own reader (stage 5).
 - **Search is a project of its own** (2026-12-23), for folders as well as Photos: #205.
@@ -436,3 +445,13 @@ from these tests, not from the code.
     without a question. Then stage 3, and Show in Apple Photos.
   - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, the download setting, Refresh, the card of
     a library in a folder pointing to the menu, menus that make no sense in a library.
+- 2026-12-23, after the owner's first look at a real library (Rowan): it opens, and nothing crashed. Changed since:
+  the new rules for Full above, `Want::Here` (is the file on this Mac? 36 of 60 were, at 4 ms each) and
+  `Want::Format` (from `PHAssetResource`, without the file), the date in the info line.
+  - A review (Codex) found six things, all fixed with tests: an empty album dropped the selection, kept the
+    window awake and inherited the last folder. Reopening the library lost sight of hidden photos. Allowing access
+    late replaced what had been opened since. No check for a full disk. **Left:** the panel's rows go by number, so
+    a click could hit another album if the list changes under the pointer.
+  - `scripts/photos-check.sh` ran through on a real library: 36 of 36 pictures had the right shape, 34 the right
+    colours, 2 were slightly off (Giz is looking at their colour profiles).
+  - For Giz, with the owner's go for each download: `--download 3`, cancelling at 0.2, 0.5 and 1 s, videos.

@@ -53,6 +53,13 @@ impl PhotoProvider for PretendLibrary {
                 Want::Quick | Want::Tile => Some(256),
                 Want::Middle => Some(1024),
                 Want::Full => None,
+                // Everything is "in iCloud".
+                Want::Here => return sink.send(token, Event::Failed),
+                Want::Format => {
+                    let ext = path.extension().and_then(|e| e.to_str());
+                    let ext = ext.map(|e| Event::Format(e.to_lowercase().into()));
+                    return sink.send(token, ext.unwrap_or(Event::Failed));
+                }
             };
             if want.uses_network() {
                 if !network {

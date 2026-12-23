@@ -155,7 +155,7 @@ impl AppCore {
                 } else if let Some((w, h)) = dimensions {
                     lines.push(format!("Dimensions: {w} × {h}"));
                 }
-                if !self.stand_in(codec) {
+                if !self.stand_in(&codec) {
                     lines.push(format!("Codec: {}", codec.to_uppercase()));
                 }
             }

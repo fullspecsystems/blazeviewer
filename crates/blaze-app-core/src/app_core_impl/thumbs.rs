@@ -920,6 +920,18 @@ mod tests {
         let names = (0..200).map(|i| std::path::PathBuf::from(format!("p/{i}.jpg")));
         core.source = std::sync::Arc::new(blaze_source::FsSource::new(names.collect()));
         core.playlist = blaze_core::Playlist::new(200, 0).with_cursor(0);
+        // Nothing gets done until the end, however fast the computer is.
+        let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let (inside, shut) = (gate.clone(), gate.lock().unwrap());
+        let (pool, results) = crate::decode_pool::DecodePool::new(
+            1,
+            1 << 30,
+            std::sync::Arc::new(move |_, _, _, _, _, _| {
+                drop(inside.lock());
+                Err(blaze_decode::DecodeError::Unsupported)
+            }),
+        );
+        (core.pool, core.results) = (pool, results);
         core.thumbs.enable();
         core.folder_tree_open = true;
         core.left_tab = crate::overlay::LeftTab::Thumbnails;
@@ -935,6 +947,7 @@ mod tests {
         core.held.clear();
         core.fill_the_strip();
         assert_eq!(ordered(&core), 2, "ordered again");
+        drop(shut);
     }
 
     /// A film's poster is its tile too, so nobody orders another one. When the scaler had no room

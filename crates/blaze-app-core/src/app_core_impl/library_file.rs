@@ -26,6 +26,31 @@ impl AppCore {
         known.is_some_and(|i| matches!(i.kind, LibraryKind::Video { .. }))
     }
 
+    pub(super) fn library_live_photo(&self, item: usize) -> bool {
+        let known = self.source.library_item(item);
+        known.is_some_and(|i| i.kind == LibraryKind::LivePhoto)
+    }
+
+    /// What kind of file the photo on screen is, going by what the library says. Its own file may
+    /// not be here.
+    pub(super) fn library_format(&self) -> Option<std::borrow::Cow<'static, str>> {
+        let lib = self.library.as_ref().filter(|_| self.source.remote())?;
+        let ext = lib.formats.get(&self.displayed_item?)?;
+        Some(match &**ext {
+            "heic" | "heif" => "HEIC".into(),
+            "jpg" | "jpeg" => "JPEG".into(),
+            "tif" | "tiff" => "TIFF".into(),
+            "webp" => "WebP".into(),
+            other => other.to_uppercase().into(),
+        })
+    }
+
+    /// When the photo was taken, as people here write it.
+    pub(super) fn library_date(&self, item: usize) -> Option<String> {
+        let taken = self.source.library_item(item)?.taken?;
+        self.library_view.as_ref()?.library.date_text(taken)
+    }
+
     /// What the library itself says about the photo, for Details. Nothing here needs its file.
     pub(super) fn library_rows(&self, item: usize) -> Vec<DetailRow> {
         let Some(known) = self.source.library_item(item) else {
@@ -42,11 +67,7 @@ impl AppCore {
             LibraryKind::Video { .. } => "Video",
         };
         rows.push(pair("Kind", kind.into()));
-        let when = known.taken.and_then(|t| {
-            let view = self.library_view.as_ref()?;
-            view.library.date_text(t)
-        });
-        rows.extend(when.map(|when| pair("Taken", when)));
+        rows.extend(self.library_date(item).map(|when| pair("Taken", when)));
         if let LibraryKind::Video { seconds } = known.kind {
             let length = crate::export_panel::clock_label(seconds.into());
             rows.push(pair("Length", length));

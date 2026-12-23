@@ -40,7 +40,10 @@ impl AppCore {
             // Nothing on screen says how to go on from here.
             let key = self.shortcut_for(Action::ShowSelected);
             if !key.is_empty() {
-                self.show_toast(&format!("1 selected. {key} shows what's selected."));
+                self.show_toast(&format!(
+                    "{} selected. {key} shows what's selected.",
+                    self.selection_words()
+                ));
             }
         }
     }
@@ -61,6 +64,50 @@ impl AppCore {
             only: self.selection.only && self.thumbs_visible(),
             files: self.can_act_on_selected(),
         }
+    }
+
+    /// How many are selected, in words: "4 photos", "1 video", or "3 items" when there's anything
+    /// else among them.
+    pub fn selection_words(&self) -> String {
+        let changes = self.selection.changes();
+        let mut known = self.selection.words.borrow_mut();
+        if let Some((_, words)) = known.as_ref().filter(|(at, _)| *at == changes) {
+            return words.clone();
+        }
+        let items = self.selection.items();
+        let noun = if items.iter().all(|&i| self.is_a_photo(i)) {
+            "photo"
+        } else if items.iter().all(|&i| self.is_a_video(i)) {
+            "video"
+        } else {
+            "item"
+        };
+        let s = if items.len() == 1 { "" } else { "s" };
+        let words = format!("{} {noun}{s}", items.len());
+        *known = Some((changes, words.clone()));
+        words
+    }
+
+    fn is_a_video(&self, item: usize) -> bool {
+        self.library_video(item)
+            || matches!(
+                crate::video::item_kind(self.source.as_ref(), item),
+                crate::video::LibraryItemKind::Video(_)
+            )
+    }
+
+    /// Not a video, a page, a 3D model, a drawing or a container of other things.
+    fn is_a_photo(&self, item: usize) -> bool {
+        let name = self.source.name(item);
+        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+        !self.is_a_video(item)
+            && matches!(
+                crate::video::item_kind(self.source.as_ref(), item),
+                crate::video::LibraryItemKind::Image
+            )
+            && self.source.page(item).is_none()
+            && !blaze_decode::pdf::is_pdf(name)
+            && !blaze_decode::is_model_extension(ext)
     }
 
     /// Whether the photo on screen has the checkmark.
