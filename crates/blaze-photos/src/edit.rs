@@ -1,0 +1,271 @@
+//! Changing the Mac's Photos library (task #258). Only ever because someone gave that very command.
+//!
+//! - Everything is looked up and checked first. PhotoKit raises an Objective-C exception for a change
+//!   that isn't allowed, and that ends the app, so it's asked with `canPerformEditOperation`.
+//! - A change request may only be made inside the block of `performChanges`, which does all of it or
+//!   nothing.
+//! - macOS asks before it deletes. PhotoKit then waits for that answer, and developers report that it
+//!   sometimes never calls back. So nothing here waits either.
+
+use crate::kit::{album, listed};
+use blaze_app_core::library_change::{place_back, Answer, Change, Changed, PhotoId, Reply};
+use block2::RcBlock;
+use objc2::msg_send;
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::{Bool, ProtocolObject};
+use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSIndexSet, NSString};
+use objc2_photos::{
+    PHAsset, PHAssetChangeRequest, PHAssetCollection, PHAssetCollectionChangeRequest,
+    PHAssetEditOperation, PHCollectionEditOperation, PHPhotoLibrary,
+};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+/// `PHPhotosErrorUserCancelled`: someone said no.
+const CANCELLED: isize = 3072;
+
+type Photo = Retained<PHAsset>;
+
+/// A change that's allowed, with everything it's about.
+enum Step {
+    Add(Retained<PHAssetCollection>, Vec<Photo>),
+    /// Each with its place, one after the other.
+    Insert(Retained<PHAssetCollection>, Vec<(usize, Photo)>),
+    TakeOut(Retained<PHAssetCollection>, Vec<Photo>),
+    New(String, Vec<Photo>),
+    Drop(Retained<PHAssetCollection>),
+    Favorite(Vec<Photo>, bool),
+    Delete(Vec<Photo>),
+}
+
+/// May take a moment, so this belongs on a worker.
+pub(crate) fn change(change: &Change, reply: Reply) {
+    autoreleasepool(|_| match prepare(change) {
+        Ok((step, did)) => perform(step, did, reply),
+        Err(answer) => reply(answer),
+    });
+}
+
+/// These photos, in this order. One that has left the library is passed over.
+fn photos(ids: &[PhotoId]) -> Vec<(PhotoId, Photo)> {
+    let names: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();
+    let names = NSArray::from_retained_slice(&names);
+    // SAFETY: a class method with a list of strings.
+    let found = unsafe { PHAsset::fetchAssetsWithLocalIdentifiers_options(&names, None) };
+    // Photos gives them in an order of its own.
+    let mut found: HashMap<PhotoId, Photo> =
+        listed(&found).into_iter().map(|p| (id_of(&p), p)).collect();
+    let each = ids
+        .iter()
+        .filter_map(|id| Some((id.clone(), found.remove(id)?)));
+    each.collect()
+}
+
+fn id_of(photo: &PHAsset) -> PhotoId {
+    // SAFETY: a plain property read.
+    unsafe { photo.localIdentifier() }.to_string().into()
+}
+
+/// What's in an album now, in its order.
+fn inside(album: &PHAssetCollection) -> Vec<PhotoId> {
+    // SAFETY: a class method, with an album PhotoKit gave us and nil options.
+    let all = unsafe { PHAsset::fetchAssetsInAssetCollection_options(album, None) };
+    listed(&all).iter().map(|p| id_of(p)).collect()
+}
+
+fn album_for(
+    id: &str,
+    operation: PHCollectionEditOperation,
+) -> Result<Retained<PHAssetCollection>, Answer> {
+    let Some(album) = album(id) else {
+        return Err(Answer::Failed("the album is gone".into()));
+    };
+    // SAFETY: only asks.
+    match unsafe { album.canPerformEditOperation(operation) } {
+        true => Ok(album),
+        false => Err(Answer::NotAllowed),
+    }
+}
+
+fn allowed(photos: &[(PhotoId, Photo)], operation: PHAssetEditOperation) -> Result<(), Answer> {
+    // SAFETY: only asks.
+    let may = |p: &Photo| unsafe { p.canPerformEditOperation(operation) };
+    match photos.iter().all(|(_, p)| may(p)) {
+        true => Ok(()),
+        false => Err(Answer::NotAllowed),
+    }
+}
+
+/// Look everything up. What comes back is what will have changed. An empty step changes nothing.
+fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
+    use PHCollectionEditOperation as Op;
+    let mut did = Changed::default();
+    let mut only = |found: Vec<(PhotoId, Photo)>, keep: &dyn Fn(&PhotoId, &Photo) -> bool| {
+        let kept: Vec<_> = found.into_iter().filter(|(id, p)| keep(id, p)).collect();
+        did.photos = kept.iter().map(|(id, _)| id.clone()).collect();
+        kept.into_iter().map(|(_, p)| p).collect::<Vec<_>>()
+    };
+    let step = match change {
+        Change::Add { photos: ids, to } => {
+            let album = album_for(to, Op::AddContent)?;
+            let there: HashSet<_> = inside(&album).into_iter().collect();
+            Step::Add(album, only(photos(ids), &|id, _| !there.contains(id)))
+        }
+        Change::PutBack {
+            photos: ids,
+            to,
+            order,
+        } => {
+            let album = album_for(to, Op::AddContent)?;
+            let mut there = inside(&album);
+            let mut places = Vec::new();
+            for (id, photo) in photos(ids) {
+                if !there.contains(&id) {
+                    let at = place_back(&there, order, &id);
+                    there.insert(at, id.clone());
+                    did.photos.push(id);
+                    places.push((at, photo));
+                }
+            }
+            Step::Insert(album, places)
+        }
+        Change::TakeOut { photos: ids, from } => {
+            let album = album_for(from, Op::RemoveContent)?;
+            let order = inside(&album);
+            let there: HashSet<_> = order.iter().cloned().collect();
+            let gone = only(photos(ids), &|id, _| there.contains(id));
+            did.order = order;
+            Step::TakeOut(album, gone)
+        }
+        Change::NewAlbum { title, photos: ids } => {
+            Step::New(title.clone(), only(photos(ids), &|_, _| true))
+        }
+        Change::DropAlbum { album, photos: ids } => {
+            let album = album_for(album, Op::Delete)?;
+            if inside(&album).iter().any(|id| !ids.contains(id)) {
+                return Err(Answer::NotAllowed);
+            }
+            Step::Drop(album)
+        }
+        Change::Favorite { photos: ids, on } => {
+            let found = photos(ids);
+            allowed(&found, PHAssetEditOperation::Properties)?;
+            // SAFETY: a plain property read.
+            let other = |_: &PhotoId, p: &Photo| unsafe { p.isFavorite() } != *on;
+            Step::Favorite(only(found, &other), *on)
+        }
+        Change::Delete { photos: ids } => {
+            let found = photos(ids);
+            allowed(&found, PHAssetEditOperation::Delete)?;
+            Step::Delete(only(found, &|_, _| true))
+        }
+    };
+    Ok((step, did))
+}
+
+fn nothing_to_do(step: &Step) -> bool {
+    match step {
+        Step::Add(_, p) | Step::TakeOut(_, p) | Step::Favorite(p, _) | Step::Delete(p) => {
+            p.is_empty()
+        }
+        Step::Insert(_, p) => p.is_empty(),
+        Step::New(..) | Step::Drop(_) => false,
+    }
+}
+
+fn perform(step: Step, did: Changed, reply: Reply) {
+    if nothing_to_do(&step) {
+        return reply(Answer::Done(did));
+    }
+    let made: Arc<Mutex<Option<Arc<str>>>> = Arc::default();
+    let new = made.clone();
+    // PhotoKit runs it on a queue of its own, and only once. Albums and photos may be used on any
+    // thread (Apple marks both `NS_SWIFT_SENDABLE`).
+    let changes = RcBlock::new(move || {
+        // SAFETY: this is the block of `performChanges`, the only place change requests may be made,
+        // and `prepare` has asked whether each may.
+        unsafe { request(&step, &new) }
+    });
+    // PhotoKit calls it once. Should it ever do so twice, the second time says nothing.
+    let waiting = Mutex::new(Some((did, reply)));
+    let done = RcBlock::new(move |ok: Bool, error: *mut NSError| {
+        let Some((mut did, reply)) = waiting.lock().unwrap().take() else {
+            return;
+        };
+        if ok.as_bool() {
+            did.album = made.lock().unwrap().take();
+            return reply(Answer::Done(did));
+        }
+        // SAFETY: PhotoKit passes an error or nil.
+        reply(why(unsafe { error.as_ref() }));
+    });
+    // SAFETY: a class method, and the documented method with its two blocks, which PhotoKit copies.
+    // By hand, because the crate's own version needs all of `dispatch2` for the type of the first.
+    unsafe {
+        let library = PHPhotoLibrary::sharedPhotoLibrary();
+        let () = msg_send![&*library, performChanges: &*changes, completionHandler: &*done];
+    }
+}
+
+fn why(error: Option<&NSError>) -> Answer {
+    let Some(error) = error else {
+        return Answer::Failed("no reason given".into());
+    };
+    let domain = error.domain().to_string();
+    match error.code() {
+        CANCELLED if domain == "PHPhotosErrorDomain" => Answer::Refused,
+        code => Answer::Failed(format!("{domain} {code}")),
+    }
+}
+
+/// # Safety
+/// Only inside the block of `performChanges`.
+unsafe fn request(step: &Step, made: &Mutex<Option<Arc<str>>>) {
+    let list = |photos: &[Photo]| NSArray::from_retained_slice(photos);
+    fn all(list: &NSArray<PHAsset>) -> &ProtocolObject<dyn NSFastEnumeration> {
+        ProtocolObject::from_ref(list)
+    }
+    let edit = |album: &PHAssetCollection| {
+        PHAssetCollectionChangeRequest::changeRequestForAssetCollection(album)
+    };
+    match step {
+        Step::Add(album, photos) => {
+            if let Some(edit) = edit(album) {
+                edit.addAssets(all(&list(photos)));
+            }
+        }
+        Step::Insert(album, photos) => {
+            if let Some(edit) = edit(album) {
+                for (at, photo) in photos {
+                    let one = list(std::slice::from_ref(photo));
+                    edit.insertAssets_atIndexes(all(&one), &NSIndexSet::indexSetWithIndex(*at));
+                }
+            }
+        }
+        Step::TakeOut(album, photos) => {
+            if let Some(edit) = edit(album) {
+                edit.removeAssets(all(&list(photos)));
+            }
+        }
+        Step::New(title, photos) => {
+            let title = NSString::from_str(title);
+            let new =
+                PHAssetCollectionChangeRequest::creationRequestForAssetCollectionWithTitle(&title);
+            if !photos.is_empty() {
+                new.addAssets(all(&list(photos)));
+            }
+            let id = new.placeholderForCreatedAssetCollection().localIdentifier();
+            *made.lock().unwrap() = Some(id.to_string().into());
+        }
+        Step::Drop(album) => {
+            let one = NSArray::from_retained_slice(std::slice::from_ref(album));
+            PHAssetCollectionChangeRequest::deleteAssetCollections(ProtocolObject::from_ref(&*one));
+        }
+        Step::Favorite(photos, on) => {
+            for photo in photos {
+                PHAssetChangeRequest::changeRequestForAsset(photo).setFavorite(*on);
+            }
+        }
+        Step::Delete(photos) => PHAssetChangeRequest::deleteAssets(all(&list(photos))),
+    }
+}

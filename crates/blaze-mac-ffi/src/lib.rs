@@ -2012,7 +2012,10 @@ impl AppCoreHandle {
         if crate::pretend_library::PretendLibrary::from_env().is_some() {
             return true;
         }
-        false // until `blaze-photos` can, and that was tried on a test library (task #258)
+        #[cfg(target_os = "macos")]
+        return blaze_photos::changes_offered();
+        #[cfg(not(target_os = "macos"))]
+        false
     }
 
     /// That number key has an album, also when its name can't be told because the library isn't open.

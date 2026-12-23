@@ -13,6 +13,7 @@ use crate::connection::Watching;
 use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
+use blaze_app_core::library_change::{Answer, Change, Reply};
 use blaze_app_core::library_fetch::{
     Connection, DiskSpace, Event, Known, PhotoProvider, Sink, Want,
 };
@@ -37,9 +38,9 @@ use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
     PHAssetMediaSubtype, PHAssetMediaType, PHAssetResource, PHAssetResourceType,
-    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchOptions, PHFetchResult,
-    PHImageContentMode, PHImageManager, PHImageRequestID, PHImageRequestOptions,
-    PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
+    PHAuthorizationStatus, PHCollection, PHCollectionEditOperation, PHCollectionList,
+    PHFetchOptions, PHFetchResult, PHImageContentMode, PHImageManager, PHImageRequestID,
+    PHImageRequestOptions, PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
     PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
 };
 use std::collections::HashMap;
@@ -272,6 +273,18 @@ impl PhotoLibrary for PhotosLibrary {
         self.watch.gone(which)
     }
 
+    fn can_change(&self) -> bool {
+        crate::changes_offered()
+    }
+
+    fn change(&self, change: Change, reply: Reply) {
+        if !crate::changes_offered() {
+            return reply(Answer::NotAllowed);
+        }
+        // Rare enough for a thread of its own. One that PhotoKit keeps waiting stops nothing else.
+        std::thread::spawn(move || crate::edit::change(&change, reply));
+    }
+
     fn date_text(&self, taken: i64, zone: Option<&str>) -> Option<String> {
         let date = NSDate::dateWithTimeIntervalSince1970(taken as f64);
         let formatter = NSDateFormatter::new();
@@ -455,7 +468,8 @@ fn describe(c: &PHCollection) -> Option<Collection> {
                 id: CollectionId::Album(id),
                 title,
                 count: (count < isize::MAX as usize).then_some(count),
-                takes_photos: false,
+                takes_photos: album.canPerformEditOperation(PHCollectionEditOperation::AddContent)
+                    && album.canPerformEditOperation(PHCollectionEditOperation::RemoveContent),
             });
         }
         c.downcast_ref::<PHCollectionList>()?;
@@ -476,7 +490,7 @@ fn photo(id: &str) -> Option<Arc<Shared<PHAsset>>> {
     Some(Arc::new(Shared(found)))
 }
 
-fn album(id: &str) -> Option<Retained<PHAssetCollection>> {
+pub(crate) fn album(id: &str) -> Option<Retained<PHAssetCollection>> {
     let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
     // SAFETY: a class method with a list of strings.
     let r =

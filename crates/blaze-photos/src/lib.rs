@@ -2,8 +2,10 @@
 //! and their pictures for `blaze-app-core`'s library fetcher. The plan is
 //! `.taskmaster/docs/photos-library-plan.md`.
 //!
-//! **View only.** Nothing here changes the library. PhotoKit has no read-only permission, so that's
-//! a promise of this code, not of the system: never call a `perform…Changes` or a change request.
+//! **View only**, but for `edit.rs`: the changes someone asks for by a command of their own (task
+//! #258). They're off until they've been tried on a test library ([`changes_offered`]). PhotoKit has no
+//! read-only permission, so that's a promise of this code, not of the system: no `perform…Changes` and
+//! no change request anywhere else.
 //!
 //! PhotoKit opens the Mac's own (system) library and no other. Asking for it is what brings up the
 //! system's question about access to photos, so only an explicit "open my library" may get here.
@@ -16,6 +18,8 @@ mod changes;
 #[cfg(target_os = "macos")]
 mod connection;
 #[cfg(target_os = "macos")]
+mod edit;
+#[cfg(target_os = "macos")]
 mod kit;
 #[cfg(target_os = "macos")]
 mod space;
@@ -26,6 +30,13 @@ mod workers;
 
 #[cfg(target_os = "macos")]
 pub use kit::{access, ask_for_access, PhotosLibrary};
+
+/// Whether changing the library is offered. Not yet: only a test library may be changed so far, and
+/// whoever tries that says so with `BLAZE_PHOTOS_CHANGES=1`. When it becomes true for everyone, macOS's
+/// question about access (`NSPhotoLibraryUsageDescription`) must say it in the same release.
+pub fn changes_offered() -> bool {
+    std::env::var_os("BLAZE_PHOTOS_CHANGES").is_some()
+}
 
 /// Whether Blaze may look at the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
