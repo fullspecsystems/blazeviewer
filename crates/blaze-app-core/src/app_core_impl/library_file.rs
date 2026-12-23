@@ -161,6 +161,27 @@ mod tests {
         assert_eq!(r.started(Want::Full), vec![0]);
     }
 
+    /// The photo on screen is being used, and an earlier one's file arrives for its copy.
+    #[test]
+    fn a_file_for_a_copy_never_takes_the_place_of_the_one_on_screen() {
+        let mut r = browsing();
+        r.core.copy_image();
+        r.pass(50);
+        r.core.advance(Nav::Forward);
+        r.pass(400);
+        r.core.view.zoom = 2.0;
+        r.pass(100);
+        assert_eq!(r.started(Want::Full), vec![0, 1]);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.core.poll_library(r.core.now);
+        assert!(!r.files.has(0));
+        assert_eq!(copied(&mut r), Some(30));
+        r.send(r.tokens(Want::Full)[1], file(40));
+        r.pass(200);
+        assert!(r.files.has(1));
+        assert!(r.core.ring.original_slot(1).is_some());
+    }
+
     #[test]
     fn a_copy_of_the_photo_on_screen_makes_it_sharp_as_well() {
         let mut r = browsing();
