@@ -115,6 +115,14 @@ impl AppCore {
     }
 
     /// Whether the Text tab is on screen.
+    /// Details is open and couldn't read the photo's file yet. One that came ahead of time is let go
+    /// of as soon as there's a picture of it.
+    pub(super) fn details_lack_the_file(&self, item: usize) -> bool {
+        !self.panels.hidden
+            && self.panels.inspector == Some(InspectorTab::Details)
+            && !self.exif_cache.contains_key(&item)
+    }
+
     pub(super) fn text_tab_open(&self) -> bool {
         !self.panels.hidden && self.panels.inspector == Some(InspectorTab::Text)
     }

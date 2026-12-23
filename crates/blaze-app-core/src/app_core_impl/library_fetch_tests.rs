@@ -1259,6 +1259,46 @@ fn there_is_always_a_small_picture_to_go_to() {
     });
 }
 
+/// Owner report (2026-12-23), with Full quality: many photos had no camera data in Details, and some
+/// stayed soft. Their files had come ahead of time and were let go of before anyone got there.
+#[test]
+fn a_photo_someone_rests_on_gets_sharp_and_has_its_details() {
+    for downloads in [Downloads::Automatic, Downloads::Full] {
+        for (on_mac, share) in [(false, 1), (true, 1), (false, 2), (true, 2), (false, 4)] {
+            let story = format!("{downloads:?} on_mac={on_mac} share={share}");
+            let mut r = as_in_the_app(5000, on_mac, LAPTOP, share);
+            r.fetch().downloads = downloads;
+            *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+            r.core.panels.hidden = false;
+            r.core.panels.inspector = Some(InspectorTab::Details);
+            let (mut soft, mut bare) = (Vec::new(), Vec::new());
+            for i in 0..40 {
+                r.pass([2500, 1200, 4000, 700, 3000][i % 5]);
+                r.pass(1500);
+                let c = r.core.target_item.unwrap();
+                if r.on_screen().is_none_or(|s| s.0 != c || s.1 < 2218) {
+                    soft.push((i, c, r.on_screen()));
+                }
+                if !r.core.exif_cache.contains_key(&c) {
+                    bare.push((i, c));
+                }
+                let nav = [
+                    Nav::Forward,
+                    Nav::Forward,
+                    Nav::Forward,
+                    Nav::Random,
+                    Nav::Backward,
+                ];
+                r.core.advance(nav[i * 7 % 5]);
+            }
+            assert!(
+                soft.is_empty() && bare.is_empty(),
+                "{story}: soft {soft:?}, bare {bare:?}"
+            );
+        }
+    }
+}
+
 /// The ring had no room for it while it was far away. That says nothing any more once someone clicks
 /// its thumbnail.
 #[test]

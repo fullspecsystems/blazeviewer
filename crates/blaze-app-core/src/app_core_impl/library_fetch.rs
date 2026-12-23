@@ -390,11 +390,12 @@ impl AppCore {
             // A slideshow can go on for hours with nobody there.
             let watched = slide.is_none_or(|t| t >= SLIDE_LOOK && (careful || generous));
             let may = lib.may_download() && watched;
-            // Export takes the file itself, whatever is on screen. The Text tab does too, but only
-            // looks for it on this computer: it can be open for a whole evening of browsing.
+            // Export takes the file itself, whatever is on screen. The Text and Details tabs do too,
+            // but only look for it on this computer: they can be open for a whole evening of browsing.
             let reads = !lib.files.has(c) && !self.library_video(c);
             let export = reads && self.panels.export;
-            let here = (could || export || (reads && self.text_tab_open()))
+            let tab = self.text_tab_open() || self.details_lack_the_file(c);
+            let here = (could || export || (reads && tab))
                 && !lib.has_failed(c, Want::Here)
                 && !coming_already;
             lib.visit.wants_full = export || (could && (lib.visit.used || may));
