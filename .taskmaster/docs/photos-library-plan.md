@@ -501,8 +501,10 @@ from these tests, not from the code.
     after the photo's original file (`Known`, from `PHAssetResource`), and previews tell photos apart by their id,
     not by name. **Not yet:** frames of a library's videos, Describe.
   - `packaging/macos/BlazeViewer.entitlements` declares both rights, and `release-macos.sh` signs with it and checks
-    that they're there. **Owed before the release: a trial of signing and notarizing**, and whether macOS asks its
-    two questions in the signed app.
+    that they're there. **Tried 2026-12-23** with `release-macos.sh`, signed with the Developer ID, not notarized, on a
+    clean test Mac (15.8.3): macOS asks its question about photos. The same app signed without the declarations is refused
+    without one. **Owed:** notarizing (it sends the app to Apple, so it needs the owner's word), and the question about
+    controlling Photos.
   - **Loading ahead and the setting are built** (rules above). Checked with 2,400 random days and thirteen deliberate
     breakages. With a real library: owed, on a Mac with less room than photos.
   - **Low Data Mode and metered connections are built.** Checked with made-up connections and against the real system
