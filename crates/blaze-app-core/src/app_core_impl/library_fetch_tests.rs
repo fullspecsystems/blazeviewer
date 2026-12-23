@@ -287,7 +287,7 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig(n: usize, quick: Does, middle: Does, full: Does, fit: (u32, u32)) -> Rig {
-    rig_with(n, quick, middle, full, fit, None)
+    rig_with(n, quick, middle, full, fit, None, false)
 }
 
 fn rig_with(
@@ -297,12 +297,13 @@ fn rig_with(
     full: Does,
     fit: (u32, u32),
     only: Option<usize>,
+    on_mac: bool,
 ) -> Rig {
     let fake = Arc::new(Fake {
         quick,
         middle,
         full,
-        on_mac: AtomicBool::new(false),
+        on_mac: AtomicBool::new(on_mac),
         kept: Mutex::default(),
         disk: Mutex::new(DiskSpace::Fair),
         connection: Mutex::default(),
@@ -522,9 +523,8 @@ fn stopping_brings_the_middle_picture_and_never_the_original() {
 
 /// The rig as people have it: resting on a photo brings its whole file.
 fn whole(n: usize, middle: Does, full: Does, on_mac: bool) -> Rig {
-    let mut r = rig(n, Does::Answers, middle, full, LAPTOP);
+    let mut r = rig_with(n, Does::Answers, middle, full, LAPTOP, None, on_mac);
     r.fetch().downloads = Downloads::Automatic;
-    r.fake.on_mac.store(on_mac, Ordering::Relaxed);
     r
 }
 
@@ -572,6 +572,39 @@ fn a_photo_thats_on_this_computer_is_sharp_sooner_and_downloads_nothing() {
         // The next one too, because that costs next to nothing.
         assert_eq!(r.started(Want::Here), vec![0, 1]);
         assert!(r.started(Want::Full).is_empty() && r.started(Want::Middle).is_empty());
+    }
+}
+
+/// Opening an album isn't passing by, so there's nothing to wait for before looking on this computer.
+/// The owner saw each album start out blurry.
+#[test]
+fn the_first_photo_of_an_album_is_sharp_at_once() {
+    let mut r = whole(50, Does::Answers, Does::Answers, true);
+    r.pass(100);
+    assert!(r.on_screen().unwrap().1 > 2048);
+    assert_eq!(r.started(Want::Here), vec![0], "and nothing ahead yet");
+    // Stepping through waits as before.
+    r.core.thumb_jump(20);
+    r.pass(200);
+    assert_eq!(r.on_screen(), Some((20, 256)));
+    assert!(!r.started(Want::Here).contains(&20));
+    r.pass(100);
+    assert!(r.on_screen().unwrap().1 > 2048);
+    // The next album, and coming back to the first.
+    r.open_album(30, 7);
+    r.pass(100);
+    let (item, edge) = r.on_screen().unwrap();
+    assert!(item == 7 && edge > 2048, "{item} {edge}");
+    // What isn't here is downloaded no sooner.
+    for downloads in [Downloads::Automatic, Downloads::Conserve] {
+        let mut r = whole(50, Does::Answers, Does::Answers, false);
+        r.fetch().downloads = downloads;
+        r.pass(240);
+        assert_eq!(r.started(Want::Here), vec![0]);
+        assert!(r.started(Want::Middle).is_empty() && r.started(Want::Full).is_empty());
+        r.pass(400);
+        let more = r.started(Want::Middle).len() + r.started(Want::Full).len();
+        assert_eq!(more, 1, "{downloads:?}");
     }
 }
 
@@ -998,7 +1031,11 @@ fn holding_a_key_never_uses_the_internet_and_keeps_moving() {
     let there = r.core.displayed_item.unwrap();
     assert!(there > 200, "only {there} photos in 4 s");
     let l = r.fake.started.lock().unwrap();
-    let small = |s: &Started| matches!(s.want, Want::Quick | Want::Format) && !s.network;
+    // The first photo was looked for on this computer before the key went down.
+    let small = |s: &Started| {
+        let first = s.want == Want::Here && s.item == 0;
+        (first || matches!(s.want, Want::Quick | Want::Format)) && !s.network
+    };
     assert!(l.iter().all(small));
     drop(l);
     // Slowly as well, with each photo up for longer than a stop takes.
@@ -1034,7 +1071,15 @@ fn nothing_is_asked_for_while_too_many_pictures_wait() {
 fn a_photo_nobody_can_show_is_passed_like_any_other() {
     // Everything stuck, and one stuck photo between good ones.
     for only in [None, Some(0)] {
-        let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, only);
+        let mut r = rig_with(
+            50,
+            Does::Never,
+            Does::Never,
+            Does::Never,
+            LAPTOP,
+            only,
+            false,
+        );
         for nav in [Nav::Forward, Nav::Backward].repeat(4) {
             r.pass(120);
             let before = r.core.target_item;
@@ -1053,7 +1098,15 @@ fn a_photo_nobody_can_show_is_passed_like_any_other() {
 
 #[test]
 fn a_late_picture_replaces_the_card_on_its_own_photo_only() {
-    let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, Some(0));
+    let mut r = rig_with(
+        50,
+        Does::Never,
+        Does::Never,
+        Does::Never,
+        LAPTOP,
+        Some(0),
+        false,
+    );
     r.pass(120);
     assert!(r.core.target_caught_up(), "a card is up");
     assert_eq!(r.on_screen(), None);
@@ -1062,7 +1115,15 @@ fn a_late_picture_replaces_the_card_on_its_own_photo_only() {
     r.pass(16);
     assert_eq!(r.on_screen(), Some((0, 256)));
 
-    let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, Some(0));
+    let mut r = rig_with(
+        50,
+        Does::Never,
+        Does::Never,
+        Does::Never,
+        LAPTOP,
+        Some(0),
+        false,
+    );
     r.pass(120);
     let late = r.tokens(Want::Quick)[0];
     r.core.advance(Nav::Forward);
@@ -1209,7 +1270,15 @@ fn a_zoomed_photo_seen_again_is_just_a_photo() {
 
 #[test]
 fn the_last_photos_zoom_isnt_this_ones() {
-    let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, Some(1));
+    let mut r = rig_with(
+        50,
+        Does::Never,
+        Does::Never,
+        Does::Never,
+        LAPTOP,
+        Some(1),
+        false,
+    );
     r.pass(400);
     r.core.view.zoom = 3.0;
     r.pass(40);
@@ -1244,8 +1313,8 @@ fn a_fast_run_downloads_nothing() {
 /// With a `share` of 4 there's a quarter of that, which is what 48-megapixel photos feel like.
 fn as_in_the_app(n: usize, on_mac: bool, fit: (u32, u32), share: u64) -> Rig {
     use crate::engine::{ring_capacity, window_for_capacity, RING_BUDGET_BYTES};
-    let mut r = rig(n, Does::Answers, Does::Answers, Does::Answers, fit);
-    r.fake.on_mac.store(on_mac, Ordering::Relaxed);
+    let all = Does::Answers;
+    let mut r = rig_with(n, all, all, all, fit, None, on_mac);
     let cap = ring_capacity(u64::from(fit.0) * u64::from(fit.1) * 4);
     r.core.ring = ResidentRing::new_with_budget(cap, RING_BUDGET_BYTES / share);
     (r.core.ahead, r.core.behind) = window_for_capacity(cap);
@@ -1402,7 +1471,9 @@ fn slides_from_this_computer_are_sharp_from_the_start() {
         assert_eq!(soft, 0, "{each} ms");
         assert!(r.started(Want::Full).is_empty() && r.started(Want::Middle).is_empty());
         // Decoding whole files ten times a second would be a waste.
-        assert_eq!(r.started(Want::Here).is_empty(), each < 1000, "{each} ms");
+        // The first was up before the slideshow began.
+        let slides = r.started(Want::Here).iter().filter(|&&i| i > 0).count();
+        assert_eq!(slides == 0, each < 1000, "{each} ms");
     }
 }
 
@@ -1813,7 +1884,9 @@ fn random_day(seed: u64) {
         r.pass(200);
         r.core.advance(Nav::Forward);
     } else {
-        r.fetch().visit = Default::default();
+        // There's no other to come from. A click on the album opens it again, and that also cancels
+        // whatever never answered.
+        r.open_album(n, 0);
     }
     r.pass(2500);
     let before = r.fake.started.lock().unwrap().len();

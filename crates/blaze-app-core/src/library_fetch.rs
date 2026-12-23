@@ -298,6 +298,9 @@ pub(crate) struct Request {
 pub(crate) struct Visit {
     pub item: Option<usize>,
     pub since: Option<Instant>,
+    /// The first photo of an album that was opened. Nobody is passing by, so what's on this computer is
+    /// looked for at once.
+    pub opened: bool,
     /// Zoomed in, or its fit changed. That brings a [`Want::Full`] whatever the settings say.
     pub used: bool,
     /// Its whole file is still to come.
@@ -645,6 +648,7 @@ impl LibraryFetch {
         self.visit = Visit {
             item,
             since: Some(now),
+            opened: self.visit.item.is_none(),
             mode: Some(mode),
             ahead,
             ..Visit::default()

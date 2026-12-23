@@ -372,9 +372,8 @@ impl AppCore {
         let parked_here = parked && rush.is_none();
         // It was on its way before someone came, and stopping it now would be a waste.
         let coming_already = cur.is_some_and(|c| lib.is_running(c, Want::Full));
-        if let Some(c) =
-            cur.filter(|_| parked_here && (coming_already || lib.visit.lasted(now) >= settle))
-        {
+        let settled = coming_already || lib.visit.lasted(now) >= settle;
+        if let Some(c) = cur.filter(|_| parked_here && (settled || lib.visit.opened)) {
             let full = |core: &AppCore, lib: &LibraryFetch, i| {
                 core.ring.original_slot(i).is_some()
                     || lib.staged.contains_key(&(i, RepKind::Original))
@@ -398,7 +397,7 @@ impl AppCore {
             let here = (could || export || (reads && tab))
                 && !lib.has_failed(c, Want::Here)
                 && !coming_already;
-            lib.visit.wants_full = export || (could && (lib.visit.used || may));
+            lib.visit.wants_full = settled && (export || (could && (lib.visit.used || may)));
             let rested = lib.visit.lasted(now);
             if here {
                 wants.push((c, Want::Here));
@@ -411,7 +410,9 @@ impl AppCore {
             let coming = here || (lib.visit.wants_full && !lib.has_failed(c, Want::Full));
             // Until it's in the ring, nobody knows how much room is left for another.
             let done = !coming && !lib.staged.contains_key(&(c, RepKind::Original));
-            if coming && rested < SLOW {
+            if !settled {
+                // Someone has just opened this album. Only what's on this computer is worth a look yet.
+            } else if coming && rested < SLOW {
                 // One step from the quick picture to the real one, unless that takes long.
             } else if soft(self, &lib, c) {
                 wants.push((c, Want::Middle));
