@@ -2633,6 +2633,11 @@ impl AppCoreHandle {
         self.core.info_line_visible()
     }
 
+    /// The date going by while someone moves fast through a photo library, or empty (task #268).
+    fn date_passing(&self) -> String {
+        self.core.date_passing().unwrap_or_default()
+    }
+
     /// The readout's main text: `rel · W×H[· Live]` (the codec is a separate pill).
     fn info_line_text(&self) -> String {
         self.core.info_line_main().unwrap_or_default()
@@ -2953,6 +2958,7 @@ impl AppCoreHandle {
                 Downloads::Automatic => 1,
                 Downloads::Full => 2,
             },
+            date_while_moving: s.date_while_moving,
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
@@ -4267,6 +4273,7 @@ fn fold_settings_form(
         2 => Downloads::Full,
         _ => Downloads::Automatic,
     };
+    s.date_while_moving = form.date_while_moving;
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
     s.movie_night_mode = form.movie_night_mode;
@@ -5688,6 +5695,8 @@ mod ffi {
         copy_photo: u8,
         // 0 conserve disk space / 1 automatic / 2 full quality (task #88).
         library_downloads: u8,
+        // The dates going by while someone moves fast (task #268).
+        date_while_moving: bool,
         slideshow_interval_secs: f64,
         deinterlace: bool,
         movie_night_mode: bool,
@@ -6268,6 +6277,7 @@ mod ffi {
         fn export_close(&mut self);
         fn export_commit(&mut self);
         fn info_line_visible(&self) -> bool;
+        fn date_passing(&self) -> String;
         fn info_line_text(&self) -> String;
         fn info_line_codec(&self) -> String;
         fn current_decode_error(&self) -> String;
@@ -7770,6 +7780,15 @@ mod tests {
             h.core.settings = folded;
             assert_eq!(h.settings_form().library_downloads, n);
         }
+    }
+
+    #[test]
+    fn settings_form_carries_the_date_while_moving() {
+        let h = test_handle(800, 600, 1.0);
+        let mut form = h.settings_form();
+        assert!(form.date_while_moving, "on at first");
+        form.date_while_moving = false;
+        assert!(!fold_settings_form(&h.core.settings, &form, form.refresh_hz).date_while_moving);
     }
 
     #[test]

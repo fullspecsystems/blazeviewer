@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Albums being read at a time. More means the library has stopped answering, and every key press
 /// would leave one more thread waiting.
@@ -107,6 +107,41 @@ pub(crate) struct Written {
     pub text: Option<String>,
 }
 
+/// Whether someone is moving fast, for the dates going by (task #268).
+#[derive(Default)]
+pub(crate) struct Passing {
+    seen: Option<usize>,
+    /// When the last few photos came up, latest first.
+    changes: [Option<Instant>; 4],
+    /// The date stays up until then.
+    pub until: Option<Instant>,
+}
+
+impl Passing {
+    /// How long the date stays after the last fast step.
+    const LINGER: Duration = Duration::from_secs(1);
+
+    /// `item` is on screen. `fast` while a key is held, or slides rush by. Tapping a key quickly is as
+    /// good: four photos in a second.
+    pub fn look(&mut self, item: Option<usize>, fast: bool, now: Instant) {
+        let changed = self.seen != item;
+        if changed {
+            self.seen = item;
+            self.changes.rotate_right(1);
+            self.changes[0] = Some(now);
+        }
+        let since = |t: Instant| now.saturating_duration_since(t);
+        let tapped = changed && self.changes[3].is_some_and(|t| since(t) <= Duration::from_secs(1));
+        if fast || tapped {
+            self.until = Some(now + Self::LINGER);
+        }
+    }
+
+    pub fn is_up(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+}
+
 /// A photo to go to that isn't here yet.
 pub(crate) enum Going {
     To(crate::dates::When),
@@ -139,6 +174,7 @@ pub struct LibraryView {
     pub(crate) rest: Option<Rest>,
     /// Where someone wants to go as soon as the whole album is here.
     pub(crate) going_to: Option<Going>,
+    pub(crate) passing: Passing,
     /// When the album on screen came up.
     pub(crate) up_since: Option<Instant>,
     /// The library's count of changes when we last looked. `None` = look.
@@ -189,6 +225,7 @@ impl LibraryView {
             loading: None,
             rest: None,
             going_to: None,
+            passing: Passing::default(),
             up_since: None,
             spot: RefCell::default(),
             date: RefCell::default(),
@@ -206,5 +243,35 @@ impl LibraryView {
             .as_ref()
             .map(|l| &l.what)
             .or(self.current.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_is_a_held_key_or_four_photos_in_a_second() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // One photo a third of a second.
+        let mut p = Passing::default();
+        for (i, ms) in [0, 400, 800, 1200, 1600].into_iter().enumerate() {
+            p.look(Some(i), false, at(ms));
+            assert!(!p.is_up(at(ms)), "{ms}");
+        }
+        // Four a second. It goes one second after the last.
+        let mut p = Passing::default();
+        for (i, ms) in [0, 300, 600].into_iter().enumerate() {
+            p.look(Some(i), false, at(ms));
+            assert!(!p.is_up(at(ms)), "{ms}");
+        }
+        p.look(Some(3), false, at(900));
+        p.look(Some(3), false, at(950));
+        assert!(p.is_up(at(1899)) && !p.is_up(at(1900)));
+        // A held key.
+        let mut p = Passing::default();
+        p.look(Some(0), true, at(0));
+        assert!(p.is_up(at(999)) && !p.is_up(at(1000)));
     }
 }

@@ -1744,6 +1744,7 @@ impl AppCore {
         // delay): hide the panel so it isn't a strobing distraction. Otherwise keep it shown +
         // tracking the current photo. Left untouched mid zoom/pan.
         let blazing = nav.is_some() && past_delay;
+        self.tick_passing(blazing);
         // 4a′. Flash the "Press P to play" hint once on settling on an animated still.
         self.maybe_show_anim_hint(blazing);
         // 4a″. The live 3D view (task #153): free a model we've left, land a finished
@@ -1757,7 +1758,8 @@ impl AppCore {
         // the instant `hidden` flips, but this tick keeps it from popping back on its
         // own next-photo/settle logic while still hidden.
         if self.info_line {
-            if blazing || self.panels.hidden {
+            // The date going by takes its place.
+            if blazing || self.panels.hidden || self.date_passing().is_some() {
                 if self.info_line_shown {
                     self.hide_info_line();
                 }
@@ -2171,6 +2173,7 @@ impl AppCore {
             osd_wake,
             watchdog_wake,
             self.library_wake(now),
+            self.passing_wake(),
         ]
         .into_iter()
         .flatten()

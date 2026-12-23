@@ -102,3 +102,23 @@ struct InfoLineView: View {
         }
     }
 }
+
+/// The date of the photo going by, "2019-08-24 14:05". Its length never changes and every digit is as
+/// wide as the next, so the year and month stay where they are. It's a view of its own because it
+/// changes with every photo, and nothing else in the window should be laid out again for that.
+struct DatePassingView: View {
+    let model: CoreModel
+
+    var body: some View {
+        Text(model.datePassing)
+            .font(.title2.weight(.medium).monospacedDigit())
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .panelBackground(cornerRadius: PanelMetrics.cornerRadius, opacity: model.panelOpacity)
+            // Far too fast to be read out.
+            .accessibilityHidden(true)
+    }
+}

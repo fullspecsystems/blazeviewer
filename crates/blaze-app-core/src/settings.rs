@@ -214,6 +214,8 @@ pub struct Settings {
     pub copy_photo: CopyPhoto,
     /// How much of the Mac's Photos library browsing downloads from iCloud (task #88).
     pub library_downloads: Downloads,
+    /// Show the dates going by while someone moves fast through that library (task #268).
+    pub date_while_moving: bool,
     /// Open folders recursively by default (picker / drag-drop / association).
     pub recursive: bool,
     /// Show archives (`.zip`/`.7z`/tar/rar…) as "doors" while browsing a folder (task
@@ -437,6 +439,7 @@ impl Default for Settings {
             esc_fullscreen: EscFullscreen::Ask,
             copy_photo: CopyPhoto::Ask,
             library_downloads: Downloads::Automatic,
+            date_while_moving: true,
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze

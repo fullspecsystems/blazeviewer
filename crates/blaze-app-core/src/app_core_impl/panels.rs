@@ -705,7 +705,8 @@ impl AppCore {
     pub fn info_line_visible(&self) -> bool {
         // `video_osd` flashes the line as the video seek/step position OSD
         // even when the user's `i` toggle is off (it replaces the position toast).
-        (self.info_line || self.video_osd.is_some())
+        // The date going by takes the line's place.
+        ((self.info_line && self.date_passing().is_none()) || self.video_osd.is_some())
             && !self.panels.hidden
             && self.info_line_content().is_some_and(|s| !s.is_empty())
     }

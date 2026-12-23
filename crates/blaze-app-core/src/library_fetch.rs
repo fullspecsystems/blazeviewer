@@ -355,6 +355,8 @@ pub struct LibraryFetch {
     pub(crate) reached: bool,
     /// The last key, click or movement.
     pub(crate) touched: Option<Instant>,
+    /// It's been said that a slideshow nobody touches is saving space.
+    pub(crate) said_saving: bool,
 }
 
 impl LibraryFetch {
@@ -390,6 +392,7 @@ impl LibraryFetch {
             connection: Connection::default(),
             reached: false,
             touched: None,
+            said_saving: false,
         }
     }
 
@@ -449,6 +452,15 @@ impl LibraryFetch {
         self.may_download()
             && (self.downloads == Downloads::Full
                 || self.provider.disk_space() == DiskSpace::Plenty)
+    }
+
+    /// A slideshow has gone on for so long without anyone touching anything that it no longer downloads
+    /// whole photos, because the disk isn't roomy.
+    pub(crate) fn saving_space(&self, slide: Option<Duration>, now: Instant) -> bool {
+        slide.is_some_and(|slide| slide >= SLIDE_LOOK)
+            && !self.careful(slide, now)
+            && self.may_download()
+            && !self.generous()
     }
 
     /// Whether someone is really looking at these photos, so that the next one is worth having

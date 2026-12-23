@@ -260,7 +260,9 @@ struct ContentView: View {
     /// The toast sits `edge` above the info line (or `edge` off the bottom when it's hidden),
     /// so the toast→line and line→bottom gaps match.
     private var toastBottomInset: CGFloat {
-        guard model.infoLineVisible, !infoLineFrame.isEmpty else { return edge }
+        guard model.infoLineVisible || model.datePassingVisible, !infoLineFrame.isEmpty else {
+            return edge
+        }
         return (contentSize.height - infoLineFrame.minY) + edge
     }
 
@@ -530,6 +532,19 @@ struct ContentView: View {
                         .allowsHitTesting(playbackRow)
                         // Explicit (was the implicit default) so it reads the same as the
                         // corner panels; the fade is driven by `withAnimation` in the model.
+                        .transition(.opacity)
+                }
+            }
+            // The date going by while someone moves fast, in the info line's place.
+            .overlay(alignment: infoLineAlignment(model.infoLineAlign)) {
+                if model.datePassingVisible {
+                    DatePassingView(model: model)
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(Self.contentSpace))
+                        } action: { infoLineFrame = $0 }
+                        .padding(.horizontal, edge)
+                        .padding(.bottom, edge)
+                        .allowsHitTesting(false)
                         .transition(.opacity)
                 }
             }

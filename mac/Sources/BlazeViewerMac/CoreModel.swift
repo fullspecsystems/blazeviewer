@@ -108,6 +108,10 @@ final class CoreModel {
     /// The one-line info readout (`i`) — the last HUD element to go native. `rel · W×H ·
     /// CODEC[· Live]`, in a small bottom-corner pill; `align` is 0 left / 1 center / 2 right.
     private(set) var infoLineVisible = false
+    /// The date of the photo going by while someone moves fast through a photo library. It keeps the
+    /// last one while it fades.
+    private(set) var datePassing = ""
+    private(set) var datePassingVisible = false
     private(set) var infoLineText = ""
     private(set) var infoLineCodec = ""
     private(set) var infoLineIsLive = false
@@ -2671,6 +2675,14 @@ final class CoreModel {
             infoLineIsAnimated = core.info_line_is_animated()
             infoLineIsVideo = core.info_line_is_video()
             infoLineAlign = Int(core.info_line_align())
+        }
+        let passing = core.date_passing().toString()
+        if !passing.isEmpty && passing != datePassing {
+            datePassing = passing
+            infoLineAlign = Int(core.info_line_align())
+        }
+        if passing.isEmpty == datePassingVisible {
+            withAnimation(Layout.chromeFade) { datePassingVisible = !passing.isEmpty }
         }
         if infoVis != infoLineVisible {
             // Its own explicit fade (was only fading as a side effect of the toast's

@@ -874,11 +874,20 @@ fn slides_to_look_at_are_whole_photos_until_nobody_is_there() {
     assert!(r.started(Want::Middle).is_empty());
     // Every slide was sharp from the start, so each got its four seconds and no more.
     assert_eq!(r.core.displayed_item, Some(5));
-    r.pass(UNATTENDED.as_millis() as u64);
+    r.core.native_toast = true;
+    r.core.toast_native = None;
+    // 21 seconds have gone by. The message stays for a few more after the hour.
+    r.pass(UNATTENDED.as_millis() as u64 - 20_000);
+    // Whoever is still watching knows why, and what to do.
+    let said = |r: &mut Rig| r.core.toast_native.take().map(|t| t.message);
+    let why = "Saving disk space: move the mouse for full-quality photos";
+    assert_eq!(said(&mut r).as_deref(), Some(why));
+    r.pass(20_000);
     let (full, at) = (r.started(Want::Full).len(), r.core.displayed_item.unwrap());
     assert!((880..=902).contains(&full), "{full}");
     r.pass(60_000);
     assert_eq!(r.started(Want::Full).len(), full, "an empty room");
+    assert_eq!(said(&mut r), None, "once");
     assert!(r.core.displayed_item.unwrap() >= at + 12, "it goes on");
     assert!(r.started(Want::Middle).len() >= 12);
     // Somebody moves the mouse.
@@ -889,9 +898,12 @@ fn slides_to_look_at_are_whole_photos_until_nobody_is_there() {
     // With plenty of room it needn't stop, and what someone looked at before says nothing now.
     let mut r = whole(5000, Does::Answers, Does::Answers, false);
     *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+    r.core.native_toast = true;
     r.core.slideshow.on = true;
     r.core.slideshow.interval = Duration::from_secs(4);
-    r.pass(UNATTENDED.as_millis() as u64 + 100_000);
+    r.pass(UNATTENDED.as_millis() as u64 + 1000);
+    assert_eq!(said(&mut r), None);
+    r.pass(99_000);
     assert!(r.started(Want::Full).len() > 920);
     assert_eq!(r.fetch().looks, 0);
 }

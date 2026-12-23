@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::dates::{find, month_number, near_an_edge, newest, step_month, Found, When};
+use crate::library_fetch::SLIDE_RUSH;
 use crate::library_view::Going;
+use blaze_core::Direction;
 use blaze_source::library::{CollectionId, LibraryOrder};
 
 impl AppCore {
@@ -109,6 +111,36 @@ impl AppCore {
             Some(CollectionId::Album(_)) | None => 2,
             Some(_) => u8::from(view.read_as == LibraryOrder::OldestFirst),
         }
+    }
+
+    /// Notice whether someone is moving fast. `blazing` = a key is held.
+    pub(super) fn tick_passing(&mut self, blazing: bool) {
+        let rush = self.slideshow.on && self.slideshow.interval < SLIDE_RUSH;
+        // Random photos have random dates, and nobody could read those.
+        let along = self.playlist.last_direction() != Direction::Random;
+        let (item, now) = (self.displayed_item, self.now);
+        if let Some(view) = self.library_view.as_mut().filter(|_| along) {
+            view.passing.look(item, blazing || rush, now);
+        }
+    }
+
+    /// When the date going by comes down.
+    pub(super) fn passing_wake(&self) -> Option<Instant> {
+        let view = self.library_view.as_ref()?;
+        view.passing.until.filter(|_| view.passing.is_up(self.now))
+    }
+
+    /// The date of the photo going by, "2019-08-24 14:05", while someone moves fast through a list
+    /// that's sorted by date. It takes the place of the info line, whether that's open or not. The
+    /// digits all stay where they are, so the year and month can be read at any speed.
+    pub fn date_passing(&self) -> Option<String> {
+        let up = self.library_view.as_ref()?.passing.is_up(self.now)
+            && self.settings.date_while_moving
+            && !self.panels.hidden
+            && self.video_osd.is_none()
+            && self.album_order() != 2
+            && self.source.remote();
+        self.library_stamp(self.displayed_item.filter(|_| up)?)
     }
 
     /// To the photo taken last. It may be at the end of the list, and that's not always here yet.

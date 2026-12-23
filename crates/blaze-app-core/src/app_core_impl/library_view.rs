@@ -231,6 +231,13 @@ impl AppCore {
     /// Put an album that has been read on screen.
     pub(super) fn poll_library_view(&mut self) {
         let trouble = self.library_trouble(self.now);
+        let slide = self.slideshow.on.then_some(self.slideshow.interval);
+        if let Some(lib) = &mut self.library {
+            let saving = lib.saving_space(slide, self.now);
+            if saving != std::mem::replace(&mut lib.said_saving, saving) && saving {
+                self.show_toast("Saving disk space: move the mouse for full-quality photos");
+            }
+        }
         let reached = self
             .library
             .as_mut()

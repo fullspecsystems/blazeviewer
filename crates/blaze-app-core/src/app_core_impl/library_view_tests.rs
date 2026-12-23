@@ -38,6 +38,8 @@ struct Fake {
     quick: std::sync::atomic::AtomicUsize,
     /// How often it was asked where a photo was taken.
     spots_asked: std::sync::atomic::AtomicUsize,
+    /// Every photo has a date, not only the second.
+    dated: std::sync::atomic::AtomicBool,
     /// The second and third photo have changed places.
     swapped: std::sync::atomic::AtomicBool,
 }
@@ -113,7 +115,11 @@ impl Fake {
             id: c.to_string().into(),
             width: 4032,
             height: 3024,
-            taken: (c == 'b').then_some(5),
+            taken: match c {
+                'b' => Some(5),
+                c if self.dated.load(Ordering::Relaxed) => Some(86_400 * i64::from(c as u32)),
+                _ => None,
+            },
             kind: match c {
                 'b' => LibraryKind::LivePhoto,
                 'c' => LibraryKind::Video { seconds: 75 },
@@ -1253,6 +1259,52 @@ fn thumbnails_say_when_a_photo_was_taken() {
     assert_eq!(r.core.thumbnail_day(1).as_deref(), Some("1969-12-31"));
     assert_eq!(r.core.thumbnail_name(0), "", "nobody knows when");
     assert_eq!(r.core.thumbnail_day(0), None);
+}
+
+/// The owner's idea (task #268): the dates go by in one place while someone moves fast.
+#[test]
+fn the_date_goes_by_while_a_key_is_held() {
+    let held = |r: &mut Rig, ms: u64| {
+        r.core.held.insert(crate::BlazeKey::Space, Action::Next);
+        r.core.hold_start = Some(r.core.now);
+        for _ in 0..ms / 8 {
+            r.pass(8);
+        }
+    };
+    let mut r = opening_with(|fake| fake.dated.store(true, Ordering::Relaxed));
+    r.settle();
+    r.pass(1000);
+    assert_eq!(r.core.date_passing(), None, "nobody is moving");
+    r.forward();
+    assert_eq!(r.core.date_passing(), None, "one step isn't fast");
+    r.core.info_line = true;
+    r.pass(50);
+    assert!(r.core.info_line_visible());
+    held(&mut r, 1500);
+    assert!(!r.core.info_line_visible(), "the date takes its place");
+    let here = r.core.displayed_item.unwrap();
+    let date = r.core.date_passing().unwrap();
+    assert_eq!((date.len(), Some(date)), (16, r.core.library_stamp(here)));
+    r.core.settings.date_while_moving = false;
+    assert_eq!(r.core.date_passing(), None, "switched off");
+    r.core.settings.date_while_moving = true;
+    r.core.panels.hidden = true;
+    assert_eq!(r.core.date_passing(), None, "everything is hidden");
+    r.core.panels.hidden = false;
+    // It stays for a second after letting go, and comes down by itself.
+    r.core.held.clear();
+    r.pass(900);
+    assert!(r.core.date_passing().is_some());
+    assert!(!r.core.info_line_visible());
+    r.pass(200);
+    assert_eq!(r.core.date_passing(), None);
+    assert!(r.core.info_line_visible());
+    // An album has its own order, so its dates would jump about.
+    r.core.open_collection(album("1"));
+    r.settle();
+    held(&mut r, 1500);
+    assert_eq!(r.at().0, Some(album("1")));
+    assert_eq!(r.core.date_passing(), None);
 }
 
 /// Photos has only coordinates for a Mac app. The name comes from a list in Blaze.
