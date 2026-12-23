@@ -118,7 +118,29 @@ library. The owner hasn't chosen yet.
   Codex reviewed it twice: all fixed but one. Left as it is: Quick Sort takes a movie of the same
   name along even if it isn't the photo's own, as it always has for one photo.
   Random commands on real files never lost one (`nothing_random_loses_a_file`, `BLAZE_BATCH_RUNS=600`).
-- **Owed on Windows** (Ember): the strip with a real mouse, Move to and Delete with Undo from the Recycle Bin, a
-  folder on a drive without one, Edit and File menus, 125% and 150% scaling.
+- 2026-12-23 (Ember), Windows x64 on Gremlin: release build of 70d52f73 with codecs, a disposable profile,
+  throwaway copies on C: (has a Recycle Bin) and D: (deletes at once). The PC had no display connected, so clicks
+  were posted to the test window (move, press and release queued together), Shift and Ctrl were held in its
+  thread's key state only, and results were read from the title, menu states, files and Recycle Bin.
+  - Strip: a circle selects without moving to its photo. Shift-click takes everything from the last click. A click
+    beside a circle moves to the photo and leaves the selection alone. All | Selected switches the view. The strip
+    stays still while selecting: each circle is drawn in the same place before and after a circle click and V,
+    with the strip at its top and scrolled.
+  - Move Selected To a move slot and a copy slot, then Undo: all back, in their old order, still selected. Undoing
+    the copy sends the copies to the Recycle Bin. Delete Selected asks nothing and goes to the Recycle Bin. Undo
+    restores all, in order, still selected. The foot's Deselect, Delete and Move to… list work too.
+  - A Live Photo pair (JPG and its MOV): the movie goes along, and comes back with Undo.
+  - D: (no Recycle Bin): one question for all of them. Esc keeps them and their selection. Enter (Delete has
+    focus) deletes only those, the pair's movie included. Undo stays disabled.
+  - A playing video (display held awake), selected with three photos and the Live pair: all go, playback stops,
+    and Undo brings them all back, selected.
+  - Menus: Edit ▸ Select/Deselect (the label follows the photo), Show Selected (checked), Deselect All. File ▸
+    Move Selected To, Delete Selected. Right-click ▸ Select/Deselect. Keys V, Shift+V, Ctrl+Shift+A.
+  - Look, headless (`--settings-shot --tab=selection`, `PB_SHOT_PPP`/`PANE`/`H`) on the RTX 5090: 100%, 125%
+    and 150%, light and dark, a 220 pt pane, a 600 px high window (the foot is one line), the empty Selected view.
+    All fine.
+  - Not checked: a real mouse, and the live window's look at 125% and 150% (no display; for the owner at the
+    desk, with the Copy question). A HEIC Live Photo (JPG only). One of about ten runs lost its first circle
+    click; eight more runs of the same steps didn't repeat it.
 - Not built: exporting many (#161). The mockup had a button for it. The overview (#260).
 - The mockups are private to the owner. Their link is in the owner's chat, not here.
