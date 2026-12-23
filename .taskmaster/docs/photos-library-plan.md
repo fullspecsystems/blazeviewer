@@ -128,6 +128,39 @@ Then: Years ▸ Months, media types, shared albums.
   open leaves the deck, and its picture leaves memory. Added photos appear on Refresh.
 - Random, slideshow, compare and thumbnails work as in a folder. Thumbnails use Quick.
 
+### One Blaze, two kinds of places
+
+The owner asked (2026-12-23) whether Blaze needs a mode of its own for a photo library, since Blaze is about
+files and a library isn't. Proposal: **no mode to switch.** Blaze opens a place, a folder or a library, and what
+differs follows from the place. The keys and the way of moving stay the same.
+
+| | In a folder | In a photo library |
+|---|---|---|
+| Next, Previous, Random, zoom, fit, rotate on screen, compare, slideshow, fullscreen, panels | | The same |
+| Left panel | Folders | Albums. Thumbnails are the same |
+| Next Folder, Previous Folder, Open Parent | Folders | Albums, All Photos (built) |
+| First photo and order | By name | Newest first, albums in their own order (built) |
+| Title | File name | File name if there is one. Otherwise the date, with the album under it |
+| Quick Sort keys | Move or copy to a folder | Add to an album |
+| Trash | To the Trash, with Undo | "Delete from Library": every device, macOS asks, no Undo in Blaze. In an album, taking it out of the album is the other choice |
+| Delete Immediately | Without the Trash | Not offered: an app can't skip Recently Deleted |
+| Save Rotation | Into the file | As an edit in Photos (#258). Until then, not offered |
+| Copy, Copy Text | The file | Fetches the original first (built) |
+| Export | The file | Fetches the original first (stage 3) |
+| Describe, Ask | The folder's setting | Needs its own yes |
+| Details | Path, file facts | Kind, date, favorite. No path (built) |
+| Show in Finder, Copy Path | | Not offered. Show in Photos would be the match: to find out whether Photos lets an app ask for that |
+| Include Subfolders, Show Archives | | Not offered |
+
+Menus leave out what makes no sense, or show it greyed out where its place in the menu matters. They don't
+answer with a message. One function in the shared core says what kind of place is open and what works there, so
+both apps agree.
+
+**Opening it.** File ▸ Open Photos Library, and a third button on the open screen, under Open File and Open Folder
+(the owner's idea, 2026-12-23), only on a Mac. A Mac can have several libraries, but one of them is the System
+Photo Library, and that's the only one PhotoKit opens. So there's nothing to choose. The first time, macOS
+asks for access.
+
 ### Disk space
 
 - Middle by default, one photo ahead, Full only on use. Nothing by itself with less than 5 GB free
@@ -300,7 +333,7 @@ from these tests, not from the code.
 7. **Changing things** (#258). The owner asked for the first three on 2026-12-23, and hasn't said yet in
    which release. Until then the view-only promise in `blaze-photos` stands. In this order:
    - **Add to an album**, with Quick Sort's keys. In a library the slots stand for albums, chosen apart
-     from the folders. Same keys, menu, message and Undo (which takes the photo out again). It works
+     from the folders: in Settings ▸ Quick Sort, or by pressing a key that has no album yet. Same keys, menu, message and Undo (which takes the photo out again). It works
      like Quick Sort's Copy: the photo stays in the deck and on screen, so it can go into two albums in
      a row. Nothing is downloaded. Only albums someone made themselves can take photos.
    - **Delete.** Photos go to Recently Deleted, on every device with iCloud Photos. macOS asks each time,
