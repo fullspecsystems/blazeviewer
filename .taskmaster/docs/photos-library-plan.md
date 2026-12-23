@@ -468,3 +468,5 @@ from these tests, not from the code.
     `com.apple.security.automation.apple-events` entitlement.
   - Tried on the test Mac with a pretend library: a video plays and pauses, a Live Photo plays once and is a photo
     again. The request to Photos itself (`LibraryFilm.swift`) has only been compiled.
+  - The Mac's menus say Previous Album, Next Album, All Photos and Show Albums in a library, and grey out what makes no
+    sense or doesn't work there yet (`MenuBar.syncPlace`). Export… still says it can't: that's next.

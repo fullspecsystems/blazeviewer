@@ -147,6 +147,33 @@ final class MenuBar: NSObject {
         return item
     }
 
+    /// What some commands are called in a folder and in a photo library (task #88). They do the same
+    /// in both, with albums for folders.
+    static let titles: [String: (folder: String, library: String)] = [
+        "reveal": ("Show in Finder", ApplePhotos.showTitle),
+        "folder_tree": ("Show Folder Tree", "Show Albums"),
+        "open_parent": ("Enclosing Folder", "All Photos"),
+        "prev_folder": ("Previous Folder", "Previous Album"),
+        "next_folder": ("Next Folder", "Next Album"),
+    ]
+    /// Commands that make no sense in a photo library, or don't work there yet.
+    static let notInLibrary: Set<String> = [
+        "recursive", "show_archives", "copy_path", "describe", "ask_image", "copy_description",
+    ]
+    private var inLibrary = false
+
+    /// A photo library was opened, or something else after one.
+    func syncPlace(library: Bool) {
+        guard library != inLibrary else { return }
+        inLibrary = library
+        for (id, title) in Self.titles {
+            items[id]?.title = library ? title.library : title.folder
+        }
+        for id in Self.notInLibrary {
+            items[id]?.isEnabled = !library
+        }
+    }
+
     /// Apply a fresh `SetMenuState`: check marks, enabled flags, the Undo label.
     func sync(_ s: MenuStateFfi) {
         let check = { (id: String, on: Bool) in
@@ -188,7 +215,6 @@ final class MenuBar: NSObject {
         items["export"]?.isEnabled = s.export_enabled
         items["reveal_last_export"]?.isEnabled = s.reveal_last_export_enabled
         items["reveal"]?.isEnabled = s.reveal_enabled
-        if let model { items["reveal"]?.title = model.revealTitle }
         items["go_to_page"]?.isEnabled = s.go_to_page_enabled
         canQuickSort = s.file_actions_enabled
         items["delete"]?.isEnabled = s.file_actions_enabled

@@ -1723,13 +1723,16 @@ final class CoreModel {
         add("slideshow", "Start/Stop Slideshow")
         menu.addItem(.separator())
         add("copy", core.pdf_page_key().valid ? "Copy Page as Image" : "Copy Image")
-        add("copy_path", "Copy File Path")
+        let library = core.tree_is_library()
+        if !library { add("copy_path", "Copy File Path") }
         add("copy_image_details", "Copy Image Details")
         add("copy_text", "Copy Text from Image")
-        menu.addItem(.separator())
-        add("describe", "Describe Image")
-        add("ask_image", "Ask About Image…")
-        add("copy_description", "Copy AI Description")
+        if !library {
+            menu.addItem(.separator())
+            add("describe", "Describe Image")
+            add("ask_image", "Ask About Image…")
+            add("copy_description", "Copy AI Description")
+        }
         // File group: export (task #89 — any still, incl. archive entries) and the on-disk
         // file's own actions. The separator only when the group has a row.
         if canExport || canReveal {
@@ -3334,6 +3337,7 @@ final class CoreModel {
             openPanelVisible = core.open_panel_visible()
             emptyAlbum = core.empty_album().toString()
             treeIsLibrary = core.tree_is_library()
+            menuBar?.syncPlace(library: treeIsLibrary)
             refreshInspector()
             refreshExportPanel()
             refreshTree()
