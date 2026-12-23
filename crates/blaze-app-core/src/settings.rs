@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+/// How much browsing a photo library downloads.
+pub use crate::library_fetch::Downloads;
 use crate::settings_text;
 
 use crate::slideshow;
@@ -210,6 +212,8 @@ pub struct Settings {
     pub esc_fullscreen: EscFullscreen,
     /// What Copy puts on the clipboard for a photo.
     pub copy_photo: CopyPhoto,
+    /// How much of the Mac's Photos library browsing downloads from iCloud (task #88).
+    pub library_downloads: Downloads,
     /// Open folders recursively by default (picker / drag-drop / association).
     pub recursive: bool,
     /// Show archives (`.zip`/`.7z`/tar/rar…) as "doors" while browsing a folder (task
@@ -432,6 +436,7 @@ impl Default for Settings {
             startup_mode: StartupMode::Remember,
             esc_fullscreen: EscFullscreen::Ask,
             copy_photo: CopyPhoto::Ask,
+            library_downloads: Downloads::Automatic,
             recursive: true,
             show_archives: true, // archives are browsable doors by default (task #104)
             // A gentle floor that ramps up to the refresh ceiling, so hold-to-blaze

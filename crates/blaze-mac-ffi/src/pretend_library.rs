@@ -64,6 +64,14 @@ fn picture(path: &Path, edge: Option<u32>) -> Option<Event> {
 impl PhotoProvider for PretendLibrary {
     fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
         let (path, sink) = (PathBuf::from(id), sink.clone());
+        if matches!(want, Want::Middle | Want::Full)
+            && std::env::var_os("BLAZE_PRETEND_LOG").is_some()
+        {
+            eprintln!(
+                "[pretend] {want:?} {}",
+                path.file_name().unwrap_or_default().display()
+            );
+        }
         std::thread::spawn(move || {
             let edge = match want {
                 Want::Quick | Want::Tile => Some(256),

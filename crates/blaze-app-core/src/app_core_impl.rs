@@ -874,6 +874,17 @@ impl AppCore {
         ) {
             self.pointer_activity();
         }
+        if matches!(
+            &ev,
+            CoreEvent::KeyDown { .. }
+                | CoreEvent::PointerMoved { .. }
+                | CoreEvent::Scroll(_)
+                | CoreEvent::Pinch { .. }
+                | CoreEvent::DoubleTap
+                | CoreEvent::MenuAction(_)
+        ) {
+            self.touch_library();
+        }
         match ev {
             CoreEvent::KeyDown { key, mods, repeat } => {
                 self.mods = mods;

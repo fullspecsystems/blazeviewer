@@ -12,7 +12,7 @@
 use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
-use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
+use blaze_app_core::library_fetch::{DiskSpace, Event, Known, PhotoProvider, Sink, Want};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
@@ -40,7 +40,6 @@ use objc2_photos::{
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// PhotoKit's synchronous requests, for pictures that are on this Mac. Measured: 8 threads get about
@@ -139,7 +138,7 @@ pub struct PhotosLibrary {
     pools: Arc<Pools>,
     state: Arc<Mutex<State>>,
     watch: Arc<Watch>,
-    low_space: Arc<AtomicBool>,
+    disk: Arc<Mutex<DiskSpace>>,
 }
 
 impl PhotosLibrary {
@@ -150,7 +149,7 @@ impl PhotosLibrary {
             pools: Arc::new(Pools::new()),
             state: Arc::default(),
             watch: Arc::default(),
-            low_space: Arc::default(),
+            disk: Arc::new(Mutex::new(crate::space::left())),
         })
     }
 
@@ -416,7 +415,7 @@ impl PhotoProvider for PhotosLibrary {
             true => &self.pools.local,
             false => &self.pools.asking,
         };
-        let low_space = self.low_space.clone();
+        let disk = self.disk.clone();
         pool.run(token, move || {
             if !request.wanted() {
                 return;
@@ -428,16 +427,16 @@ impl PhotoProvider for PhotosLibrary {
                 Want::Quick | Want::Tile => {
                     if want == Want::Quick {
                         // Known by the time someone rests on this photo.
-                        low_space.store(!crate::space::enough(), Ordering::Relaxed);
+                        *disk.lock().unwrap() = crate::space::left();
                     }
                     request.local(&asset, &[QUICK_EDGE]);
                 }
                 Want::Middle if !network => request.local(&asset, MIDDLE_HERE),
                 Want::Middle => {
-                    let low = !crate::space::enough();
-                    low_space.store(low, Ordering::Relaxed);
+                    let left = crate::space::left();
+                    *disk.lock().unwrap() = left;
                     match request.pools.upgrade() {
-                        Some(pools) if low => {
+                        Some(pools) if left == DiskSpace::Low => {
                             let token = request.token;
                             let local = move || request.local(&asset, MIDDLE_HERE);
                             pools.local.run(token, local);
@@ -454,8 +453,8 @@ impl PhotoProvider for PhotosLibrary {
         });
     }
 
-    fn low_space(&self) -> bool {
-        self.low_space.load(Ordering::Relaxed)
+    fn disk_space(&self) -> DiskSpace {
+        *self.disk.lock().unwrap()
     }
 
     fn cancel(&self, token: u64) {

@@ -5,8 +5,10 @@
 use super::*;
 use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
 use crate::decode_pool::DecodePool;
-use crate::library_fetch::{PhotoProvider, Sink, MAX_NETWORK, MAX_QUICK, MAX_TILES};
-use blaze_source::library::{HeldFile, HeldFiles, LibraryItem, LibrarySource};
+use crate::library_fetch::{
+    DiskSpace, Downloads, PhotoProvider, Sink, MAX_NETWORK, MAX_QUICK, MAX_TILES, UNATTENDED,
+};
+use blaze_source::library::{HeldFile, HeldFiles, LibraryItem, LibraryKind, LibrarySource};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -44,7 +46,7 @@ struct Fake {
     on_mac: AtomicBool,
     /// Photos keeps what it downloads for us.
     kept: Mutex<std::collections::HashSet<usize>>,
-    low_space: AtomicBool,
+    disk: Mutex<DiskSpace>,
     /// Only this photo misbehaves; the others answer.
     only: Option<usize>,
     /// From now on everything answers.
@@ -123,8 +125,8 @@ impl PhotoProvider for Fake {
         }
     }
 
-    fn low_space(&self) -> bool {
-        self.low_space.load(Ordering::Relaxed)
+    fn disk_space(&self) -> DiskSpace {
+        *self.disk.lock().unwrap()
     }
 
     fn cancel(&self, _token: u64) {
@@ -295,7 +297,7 @@ fn rig_with(
         full,
         on_mac: AtomicBool::new(false),
         kept: Mutex::default(),
-        low_space: AtomicBool::new(false),
+        disk: Mutex::new(DiskSpace::Fair),
         only,
         well: AtomicBool::new(false),
         started: Mutex::default(),
@@ -338,7 +340,7 @@ fn rig_with(
     ));
     // Most tests are about one picture replacing another, and the one in between comes sooner. What
     // people get is in `resting_brings_the_whole_photo_in_one_step` and after.
-    core.library.as_mut().unwrap().originals = false;
+    core.library.as_mut().unwrap().downloads = Downloads::Conserve;
     core.target_item = Some(0);
     core.request_prefetch();
     Rig {
@@ -505,9 +507,7 @@ fn stopping_brings_the_middle_picture_and_never_the_original() {
             assert_eq!(r.on_screen(), Some((0, 2048)));
             r.pass(20_000);
             assert!(r.started(Want::Full).is_empty(), "{fit:?}");
-            // Once each, and no chain to the photos after.
-            let most = if ahead { vec![0, 1] } else { vec![0] };
-            assert_eq!(r.started(Want::Middle), most, "{fit:?}");
+            assert_eq!(r.started(Want::Middle), vec![0], "{fit:?}");
         }
     }
 }
@@ -515,7 +515,7 @@ fn stopping_brings_the_middle_picture_and_never_the_original() {
 /// The rig as people have it: resting on a photo brings its whole file.
 fn whole(n: usize, middle: Does, full: Does, on_mac: bool) -> Rig {
     let mut r = rig(n, Does::Answers, middle, full, LAPTOP);
-    r.fetch().originals = true;
+    r.fetch().downloads = Downloads::Automatic;
     r.fake.on_mac.store(on_mac, Ordering::Relaxed);
     r
 }
@@ -550,14 +550,19 @@ fn resting_brings_the_whole_photo_in_one_step() {
 
 #[test]
 fn a_photo_thats_on_this_computer_is_sharp_sooner_and_downloads_nothing() {
-    for (downloads, low) in [(true, false), (false, false), (true, true)] {
+    for (downloads, disk) in [
+        (Downloads::Automatic, DiskSpace::Fair),
+        (Downloads::Conserve, DiskSpace::Fair),
+        (Downloads::Automatic, DiskSpace::Low),
+    ] {
         let mut r = whole(50, Does::Answers, Does::Answers, true);
         r.fetch().downloads = downloads;
-        r.fake.low_space.store(low, Ordering::Relaxed);
+        *r.fake.disk.lock().unwrap() = disk;
         r.pass(450); // before the half second that a download waits for
-        assert!(r.on_screen().unwrap().1 > 2048, "{downloads} {low}");
+        assert!(r.on_screen().unwrap().1 > 2048, "{downloads:?} {disk:?}");
         r.pass(5000);
-        assert_eq!(r.started(Want::Here), vec![0]);
+        // The next one too, because that costs next to nothing.
+        assert_eq!(r.started(Want::Here), vec![0, 1]);
         assert!(r.started(Want::Full).is_empty() && r.started(Want::Middle).is_empty());
     }
 }
@@ -586,8 +591,10 @@ fn a_whole_photo_thats_slow_to_come_gets_a_step_in_between() {
 fn without_downloads_or_room_there_is_what_the_computer_has() {
     for low in [false, true] {
         let mut r = whole(50, Does::Answers, Does::Answers, false);
-        r.fetch().downloads = low;
-        r.fake.low_space.store(low, Ordering::Relaxed);
+        match low {
+            true => *r.fake.disk.lock().unwrap() = DiskSpace::Low,
+            false => r.fetch().downloads = Downloads::Conserve,
+        }
         r.pass(5000);
         assert_eq!(r.on_screen(), Some((0, 2048)), "{low}");
         assert!(r.started(Want::Full).is_empty(), "{low}");
@@ -604,13 +611,256 @@ fn a_slideshow_downloads_no_whole_photos() {
     for on_mac in [false, true] {
         let mut r = whole(50, Does::Answers, Does::Answers, on_mac);
         r.core.slideshow.on = true;
-        r.core.slideshow.interval = Duration::from_secs(2);
+        r.core.slideshow.interval = Duration::from_secs(2); // too fast for them
         r.pass(20_000);
         assert!(r.core.displayed_item.unwrap() >= 7);
         assert!(r.started(Want::Full).is_empty());
         let (here, middle) = (r.started(Want::Here), r.started(Want::Middle));
         assert_eq!(middle.is_empty(), on_mac, "{here:?} {middle:?}");
     }
+}
+
+/// Two looks in the last three photos, and the next one is sharp when someone gets there.
+#[test]
+fn someone_looking_carefully_never_waits_for_the_next_photo() {
+    let mut r = whole(50, Does::Answers, Does::Answers, false);
+    r.pass(3000);
+    assert_eq!(r.started(Want::Full), vec![0], "one look says nothing yet");
+    r.core.advance(Nav::Forward);
+    r.pass(1900);
+    assert_eq!(r.started(Want::Full), vec![0, 1]);
+    r.pass(200);
+    assert_eq!(r.started(Want::Full), vec![0, 1, 2]);
+    r.pass(20_000);
+    assert_eq!(r.started(Want::Full), vec![0, 1, 2], "one ahead, not more");
+    let slot = r.core.ring.original_slot(2);
+    assert!(slot.is_some(), "decoded and ready");
+    r.core.advance(Nav::Forward);
+    r.pass(16);
+    let (item, width) = r.on_screen().unwrap();
+    assert!(
+        item == 2 && width > 2048,
+        "sharp in its first frame: {width}"
+    );
+    // One that's skipped changes nothing, and neither do two apart.
+    r.pass(3000);
+    r.core.advance(Nav::Forward);
+    r.pass(300);
+    r.core.advance(Nav::Forward);
+    r.pass(16);
+    assert!(r.on_screen().unwrap().1 > 2048, "{:?}", r.on_screen());
+    assert!(r.started(Want::Middle).is_empty());
+    // Two in a row do.
+    r.core.advance(Nav::Forward);
+    r.pass(300);
+    r.core.advance(Nav::Forward);
+    let before = r.started(Want::Full).len();
+    r.pass(400);
+    r.core.advance(Nav::Forward);
+    r.pass(400);
+    assert_eq!(r.started(Want::Full).len(), before);
+    assert_eq!(r.on_screen().unwrap().1, 256);
+}
+
+/// It's asked for once, and arriving in the middle of the download goes on with it.
+#[test]
+fn a_photo_on_its_way_ahead_is_the_one_someone_arrives_at() {
+    let mut r = whole(50, Does::Answers, Does::Never, false);
+    r.fetch().looks = 0b11;
+    r.pass(50);
+    r.send(r.tokens(Want::Full)[0], answer(Want::Full));
+    r.pass(100);
+    assert_eq!(r.started(Want::Full), vec![0, 1]);
+    assert!(!r.core.library_loading(r.core.now), "nobody waits for it");
+    r.core.advance(Nav::Forward);
+    r.pass(100);
+    assert_eq!(r.started(Want::Full), vec![0, 1]);
+    r.send(r.tokens(Want::Full)[1], answer(Want::Full));
+    r.pass(50);
+    assert!(r.on_screen().unwrap().1 > 2048);
+    assert!(r.files.has(1), "Export has its file too");
+}
+
+/// Going on to the first of three doesn't call off the other two.
+#[test]
+fn full_quality_keeps_three_photos_coming() {
+    let mut r = whole(50, Does::Answers, Does::Never, false);
+    r.fetch().downloads = Downloads::Full;
+    r.pass(300);
+    assert_eq!(r.started(Want::Full), vec![0], "the one on screen first");
+    r.send(r.tokens(Want::Full)[0], answer(Want::Full));
+    r.pass(50);
+    assert_eq!(r.started(Want::Full), vec![0, 1, 2], "two at a time");
+    r.core.advance(Nav::Forward);
+    r.pass(16);
+    // The second is here first.
+    r.send(r.tokens(Want::Full)[2], answer(Want::Full));
+    r.pass(1000);
+    assert!(r.core.ring.original_slot(2).is_some());
+    r.send(r.tokens(Want::Full)[1], answer(Want::Full));
+    r.pass(100);
+    assert!(r.on_screen().unwrap().1 > 2048);
+    assert_eq!(r.started(Want::Full), vec![0, 1, 2, 3, 4]);
+    assert_eq!(r.fake.cancelled.load(Ordering::Relaxed), 0);
+    // A jump elsewhere does call them off.
+    for _ in 0..20 {
+        r.core.advance(Nav::Forward);
+        r.pass(16);
+    }
+    assert!(r.fake.cancelled.load(Ordering::Relaxed) >= 2);
+}
+
+/// The pool decodes one at a time. Someone may move on while a file waits its turn.
+#[test]
+fn a_file_waiting_for_its_decode_isnt_downloaded_again() {
+    let mut r = whole(50, Does::Answers, Does::Never, false);
+    r.fetch().downloads = Downloads::Full;
+    r.pass(300);
+    r.send(r.tokens(Want::Full)[0], answer(Want::Full));
+    r.pass(50);
+    let tokens = r.tokens(Want::Full);
+    r.send(tokens[1], answer(Want::Full));
+    r.send(tokens[2], answer(Want::Full));
+    r.core.tick();
+    r.core.advance(Nav::Forward);
+    r.pass(1000);
+    assert!(r.core.ring.original_slot(2).is_some());
+    let asked = r.started(Want::Full);
+    assert_eq!(asked.iter().filter(|&&i| i == 2).count(), 1, "{asked:?}");
+}
+
+#[test]
+fn a_photo_ahead_that_wont_come_gives_way() {
+    let mut r = whole(50, Does::Answers, Does::Fails, false);
+    r.fetch().downloads = Downloads::Full;
+    r.pass(900);
+    assert_eq!(r.started(Want::Middle), vec![0, 1, 2, 3]);
+    r.core.advance(Nav::Forward);
+    r.pass(16);
+    assert_eq!(r.on_screen(), Some((1, 2048)));
+}
+
+/// The same when they come in the middle of a quick run, where nothing else is fetched at once.
+#[test]
+fn arriving_doesnt_start_a_download_over() {
+    let mut r = whole(50, Does::Answers, Does::Never, false);
+    *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+    r.pass(300);
+    r.send(r.tokens(Want::Full)[0], answer(Want::Full));
+    r.pass(50);
+    assert_eq!(r.started(Want::Full), vec![0, 1]);
+    r.core.advance(Nav::Forward);
+    r.pass(1000);
+    assert_eq!(r.started(Want::Full), vec![0, 1]);
+    assert_eq!(r.fake.cancelled.load(Ordering::Relaxed), 0);
+}
+
+/// With room to spare a wrong guess costs nothing, so there's no need to guess.
+#[test]
+fn with_plenty_of_room_the_next_photo_always_comes_ahead() {
+    for always in [false, true] {
+        let mut r = whole(50, Does::Answers, Does::Answers, false);
+        match always {
+            true => r.fetch().downloads = Downloads::Full,
+            false => *r.fake.disk.lock().unwrap() = DiskSpace::Plenty,
+        }
+        r.pass(200);
+        assert!(r.started(Want::Full).is_empty(), "not for passing by");
+        r.pass(150);
+        let most = if always { vec![0, 1, 2, 3] } else { vec![0, 1] };
+        assert_eq!(r.started(Want::Full), most);
+        for i in 1..8 {
+            r.core.advance(Nav::Forward);
+            r.pass(16);
+            let (item, width) = r.on_screen().unwrap();
+            assert!(item == i && width > 2048, "{item} at {width}");
+            r.pass(384);
+        }
+        // Not on a disk that's nearly full, whatever the setting says.
+        let mut r = whole(50, Does::Answers, Does::Answers, false);
+        r.fetch().downloads = Downloads::Full;
+        *r.fake.disk.lock().unwrap() = DiskSpace::Low;
+        r.fetch().looks = 0b111;
+        r.pass(5000);
+        assert!(r.started(Want::Full).is_empty());
+    }
+}
+
+#[test]
+fn slides_to_look_at_are_whole_photos_until_nobody_is_there() {
+    let mut r = whole(5000, Does::Answers, Does::Answers, false);
+    r.core.slideshow.on = true;
+    r.core.slideshow.interval = Duration::from_secs(4);
+    r.pass(1000);
+    assert_eq!(r.started(Want::Full), vec![0, 1]);
+    r.pass(20_000);
+    assert!(r.on_screen().unwrap().1 > 2048);
+    assert!(r.started(Want::Middle).is_empty());
+    // Every slide was sharp from the start, so each got its four seconds and no more.
+    assert_eq!(r.core.displayed_item, Some(5));
+    r.pass(UNATTENDED.as_millis() as u64);
+    let (full, at) = (r.started(Want::Full).len(), r.core.displayed_item.unwrap());
+    assert!((880..=902).contains(&full), "{full}");
+    r.pass(60_000);
+    assert_eq!(r.started(Want::Full).len(), full, "an empty room");
+    assert!(r.core.displayed_item.unwrap() >= at + 12, "it goes on");
+    assert!(r.started(Want::Middle).len() >= 12);
+    // Somebody moves the mouse.
+    r.core
+        .handle(contract::CoreEvent::PointerMoved { x: 5.0, y: 5.0 });
+    r.pass(10_000);
+    assert!(r.started(Want::Full).len() > full);
+    // With plenty of room it needn't stop, and what someone looked at before says nothing now.
+    let mut r = whole(5000, Does::Answers, Does::Answers, false);
+    *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+    r.core.slideshow.on = true;
+    r.core.slideshow.interval = Duration::from_secs(4);
+    r.pass(UNATTENDED.as_millis() as u64 + 100_000);
+    assert!(r.started(Want::Full).len() > 920);
+    assert_eq!(r.fetch().looks, 0);
+}
+
+/// Photos nearby matter more than one that may never be looked at.
+#[test]
+fn a_photo_ahead_doesnt_push_out_its_neighbours() {
+    let mut r = whole(50, Does::Answers, Does::Answers, true);
+    r.pass(3000);
+    assert!(r.core.ring.original_slot(1).is_some());
+    let near = r.core.targets.len().div_ceil(2);
+    for &t in &r.core.targets[..near] {
+        assert!(r.core.ring.slot_for_rep(t, RepKind::Fit).is_some(), "{t}");
+    }
+    // Room for one full picture, and not for two.
+    let mut r = whole(50, Does::Answers, Does::Answers, true);
+    r.core.ring = ResidentRing::new_with_budget(24, 150 << 20);
+    r.pass(3000);
+    assert_eq!(r.started(Want::Here), vec![0]);
+    assert!(r.core.ring.original_slot(0).is_some());
+}
+
+/// Nobody knows how big it is.
+#[test]
+fn a_video_is_never_fetched_ahead() {
+    let mut r = whole(50, Does::Answers, Does::Answers, true);
+    let item = |i: usize| LibraryItem {
+        id: format!("v-{i}").into(),
+        width: PHOTO.0,
+        height: PHOTO.1,
+        kind: match i {
+            1 => LibraryKind::Video { seconds: 9 },
+            _ => LibraryKind::Photo,
+        },
+        ..Default::default()
+    };
+    let deck = LibrarySource::new((0..3).map(item).collect(), r.files.clone());
+    r.core
+        .install_playlist(Arc::new(deck), "x".into(), None, false, 0, false);
+    r.fetch().downloads = Downloads::Full;
+    r.pass(3000);
+    assert!(r.core.library_video(1) && r.core.library_next() == Some(1));
+    let here = r.started(Want::Here);
+    assert!(!here.contains(&1) && here.contains(&2), "{here:?}");
+    assert!(!r.started(Want::Full).contains(&1));
 }
 
 /// The kind of file is known before the file is here, for the photos around this one too.
@@ -993,27 +1243,29 @@ fn evicted_and_resized_pictures_come_back() {
 #[test]
 fn the_compare_pin_isnt_the_next_photo() {
     let mut r = rig(50, Does::Answers, Does::Answers, Does::Never, LAPTOP);
-    r.fetch().look_ahead = true;
     r.core.compare_pin = Some(9);
     r.core.request_prefetch();
     assert_eq!(r.core.targets[1], 9, "it sits second in the list");
     r.pass(400);
-    assert_eq!(r.started(Want::Middle), vec![0, 1]);
+    assert_eq!(r.started(Want::Here), vec![0, 1]);
 }
 
 #[test]
-fn browsing_stays_off_the_internet_when_asked_to() {
+fn conserving_disk_space_downloads_a_whole_photo_only_for_someone_who_uses_it() {
     let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
-    r.fetch().downloads = false;
+    r.fetch().looks = 0b111;
+    for _ in 0..5 {
+        r.pass(4000);
+        r.core.advance(Nav::Forward);
+    }
     r.pass(400);
+    assert!(r.started(Want::Full).is_empty());
+    assert_eq!(r.on_screen(), Some((5, 2048)));
     r.core.view.zoom = 2.0;
     r.pass(100);
-    let l = r.fake.started.lock().unwrap();
-    let nets: Vec<_> = l.iter().filter(|s| s.network).map(|s| s.want).collect();
-    assert_eq!(nets, vec![Want::Full], "only for the photo someone used");
+    assert_eq!(r.started(Want::Full), vec![5]);
 }
 
-/// Making a tile from its picture takes a moment on another thread, longer on a busy computer.
 #[test]
 fn a_tile_thats_being_made_isnt_asked_for_again() {
     let mut r = rig(500, Does::Answers, Does::Answers, Does::Never, LAPTOP);
@@ -1218,10 +1470,11 @@ fn random_day(seed: u64) {
     let (q, m, f) = (kinds[rnd(6)], kinds[rnd(6)], kinds[rnd(6)]);
     let mut r = rig(n, q, m, f, fits[rnd(3)]);
     r.fetch().look_ahead = rnd(2) == 0;
-    r.fetch().originals = rnd(2) == 0;
-    let (on_mac, low) = (rnd(3) == 0, rnd(4) == 0);
+    let on_mac = rnd(3) == 0;
+    let disk = [DiskSpace::Low, DiskSpace::Fair, DiskSpace::Plenty][rnd(3)];
     r.fake.on_mac.store(on_mac, Ordering::Relaxed);
-    r.fake.low_space.store(low, Ordering::Relaxed);
+    *r.fake.disk.lock().unwrap() = disk;
+    r.fetch().downloads = [Downloads::Conserve, Downloads::Automatic, Downloads::Full][rnd(3)];
     r.core.initial_delay = Duration::from_millis(250);
     let mut story = Vec::new();
     for _ in 0..60 {
@@ -1278,7 +1531,7 @@ fn random_day(seed: u64) {
             assert_eq!(shown, expected, "seed {seed}, {story:?}");
         }
     }
-    let whole = on_mac || (r.fetch().originals && !low);
+    let whole = on_mac || r.fetch().may_download();
     let story = format!("seed {seed}, {n} photos, {q:?} {m:?} {f:?}, whole {whole}, {story:?}");
     // A key always works after a moment.
     r.core.held.clear();

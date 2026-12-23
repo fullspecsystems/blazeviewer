@@ -232,7 +232,7 @@ mod tests {
     use super::*;
     use crate::app_core_impl::library_fetch::tests::{rig, Does, Rig, LAPTOP};
     use crate::app_core_impl::test_support::{clipboard_text_effects, text_result};
-    use crate::library_fetch::Event;
+    use crate::library_fetch::{Downloads, Event};
 
     fn file(width: u32) -> Event {
         let mut bytes = Vec::new();
@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn a_copy_may_use_the_internet_when_browsing_may_not() {
         let mut r = browsing();
-        r.fetch().downloads = false;
+        r.fetch().downloads = Downloads::Conserve;
         r.core.copy_image();
         r.pass(50);
         assert_eq!(r.started(Want::Full), vec![0]);
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn export_waits_for_the_photo_and_then_has_all_it_needs() {
         let mut r = browsing();
-        r.fetch().downloads = false;
+        r.fetch().downloads = Downloads::Conserve;
         let item = r.core.displayed_item.unwrap();
         assert!(r.core.can_export(), "it can be asked for");
         r.core.export_enter_or_commit();

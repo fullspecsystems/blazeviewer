@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::background::OpKind;
-use crate::library_fetch::{Errand, LibraryFetch, PIE_FOR};
+use crate::library_fetch::{DiskSpace, Downloads, Errand, LibraryFetch, PIE_FOR};
 use crate::library_tree::{LibraryRow, LibraryTree};
 use crate::library_view::{
     LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS,
@@ -85,13 +85,13 @@ impl AppCore {
         self.load_collection(view, what, at);
     }
 
-    /// Whether browsing the open library may use the internet, from now on and in every album.
-    pub fn set_library_downloads(&mut self, on: bool) {
+    /// What browsing the open library may fetch from the internet, from now on and in every album.
+    pub fn set_library_downloads(&mut self, to: Downloads) {
         if let Some(view) = &mut self.library_view {
-            view.options.downloads = on;
+            view.options.downloads = to;
         }
         if let Some(fetch) = &mut self.library {
-            fetch.set_downloads(on);
+            fetch.downloads = to;
         }
     }
 
@@ -175,7 +175,7 @@ impl AppCore {
     /// Put an album that has been read on screen.
     pub(super) fn poll_library_view(&mut self) {
         if let Some(view) = &mut self.library_view {
-            if !view.said_low_space && view.library.low_space() {
+            if !view.said_low_space && view.library.disk_space() == DiskSpace::Low {
                 view.said_low_space = true;
                 self.show_toast("Low disk space: photos aren't downloaded in full quality");
             }

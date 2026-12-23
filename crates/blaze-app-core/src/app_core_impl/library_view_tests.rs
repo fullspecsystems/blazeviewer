@@ -7,7 +7,7 @@ use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{
     clipboard_text_effects, five_photos, rgba_full, test_core,
 };
-use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
+use crate::library_fetch::{DiskSpace, Downloads, Event, PhotoProvider, Sink, Want};
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,8 +72,11 @@ impl PhotoProvider for Fake {
         }
     }
 
-    fn low_space(&self) -> bool {
-        self.full.load(Ordering::Relaxed)
+    fn disk_space(&self) -> DiskSpace {
+        match self.full.load(Ordering::Relaxed) {
+            true => DiskSpace::Low,
+            false => DiskSpace::Fair,
+        }
     }
 
     fn cancel(&self, token: u64) {
@@ -458,23 +461,36 @@ fn no_two_requests_share_a_token() {
 }
 
 #[test]
-fn no_downloads_means_none_in_any_album() {
-    let mut r = opened();
-    r.core.set_library_downloads(false);
-    r.fake.pictures.lock().unwrap().clear();
-    for dir in [1, 1, 1, -1, -1] {
-        r.step(dir);
-        r.pass(400);
+fn how_much_is_downloaded_holds_for_every_album() {
+    for (to, whole) in [(Downloads::Conserve, false), (Downloads::Automatic, true)] {
+        let mut r = opened();
+        r.core.set_library_downloads(to);
+        r.fake.pictures.lock().unwrap().clear();
+        for dir in [1, 1, 1, -1, -1] {
+            r.step(dir);
+            r.pass(1200);
+        }
+        r.core.open_parent_cmd();
+        r.settle();
+        r.pass(1200);
+        let pictures = r.fake.pictures.lock().unwrap();
+        assert_eq!(pictures.iter().any(|p| p.1 == Want::Full), whole, "{to:?}");
+        assert_ne!(
+            pictures.iter().any(|p| p.1 == Want::Middle),
+            whole,
+            "{to:?}"
+        );
     }
-    r.core.open_parent_cmd();
-    r.settle();
-    r.pass(400);
-    let pictures = r.fake.pictures.lock().unwrap();
-    assert!(
-        pictures.iter().any(|p| p.1 == Want::Middle),
-        "it looks on the Mac"
-    );
-    assert!(!pictures.iter().any(|p| p.2), "and nowhere else");
+}
+
+/// Settings apply to the library that's open.
+#[test]
+fn the_setting_reaches_the_open_library() {
+    let mut r = opened();
+    let to = Downloads::Full;
+    r.core.set_library_downloads(to);
+    assert_eq!(r.core.library_view.as_ref().unwrap().options.downloads, to);
+    assert_eq!(r.core.library.as_ref().unwrap().downloads, to);
 }
 
 #[test]
@@ -549,27 +565,26 @@ fn a_copy_that_another_album_calls_off_is_said() {
     assert_eq!(toast, Some("Couldn't get the original photo"));
 }
 
-/// The request that's under way was made when downloads were still allowed.
 #[test]
-fn turning_downloads_off_stops_the_one_under_way() {
+fn choosing_to_conserve_space_stops_the_download_under_way() {
     let mut r = opened();
-    // Long enough for the whole photo and the one in between.
-    r.pass(2200);
-    let downloads = |r: &Rig| {
+    r.pass(1000);
+    let whole = |r: &Rig| {
         let all = r.fake.pictures.lock().unwrap();
-        all.iter().filter(|p| p.2).copied().collect::<Vec<_>>()
+        let whole = all.iter().filter(|p| p.1 == Want::Full);
+        whole.map(|p| p.0).collect::<Vec<_>>()
     };
-    let before = downloads(&r);
-    let what: Vec<_> = before.iter().map(|p| p.1).collect();
-    assert_eq!(what, [Want::Full, Want::Middle]);
-    r.core.set_library_downloads(false);
-    r.pass(400);
-    assert_eq!(downloads(&r), before, "no more of them");
+    let before = whole(&r);
+    assert_eq!(before.len(), 1);
+    r.core.set_library_downloads(Downloads::Conserve);
+    r.pass(1000);
+    assert_eq!(whole(&r), before, "no more of them");
+    assert!(r.fake.cancelled.lock().unwrap().contains(&before[0]));
     let all = r.fake.pictures.lock().unwrap();
-    let last = all.last().unwrap();
-    assert!(last.1 == Want::Middle && !last.2, "again, on the Mac only");
-    let cancelled = r.fake.cancelled.lock().unwrap();
-    assert!(before.iter().all(|p| cancelled.contains(&p.0)));
+    assert!(
+        all.iter().any(|p| p.1 == Want::Middle),
+        "the one in between"
+    );
 }
 
 #[test]

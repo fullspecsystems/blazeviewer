@@ -9,8 +9,12 @@
 //! - [`Size::Quick`], a small picture that's on the computer already, for every photo in reach.
 //! - [`Size::Full`], the photo's whole file, once someone rests on a photo. From this computer at
 //!   once, from the internet after half a second, so that passing by costs nothing.
-//! - [`Size::Middle`], only while the whole file is slow to come, or when it can't: a slideshow, no
-//!   downloads, or hardly any room on the disk.
+//! - [`Size::Middle`], only while the whole file is slow to come, or when it can't: a fast slideshow,
+//!   no downloads, or hardly any room on the disk.
+//!
+//! The next photo's whole file comes ahead of time when it's on this computer already, when there's
+//! [plenty](DiskSpace::Plenty) of room for downloads, or when someone is looking
+//! [carefully](LibraryFetch::careful). Then nobody waits for it at all.
 //!
 //! This file is the state and the rules about one request. When to ask for what is
 //! `app_core_impl/library_fetch.rs`. The plan is `.taskmaster/docs/photos-library-plan.md`.
@@ -21,6 +25,7 @@ use blaze_core::RepKind;
 use blaze_decode::DecodedImage;
 use blaze_render::{Rotation, ScaleMode};
 use blaze_source::library::{HeldFile, HeldFiles};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -35,6 +40,14 @@ pub const REST: Duration = Duration::from_millis(500);
 /// (2026-12-22, one good connection): 2 to 3 MB take 0.6 to 1.2 s, 28 MB take 2.7 s, and the one in
 /// between about half a second.
 pub const SLOW: Duration = Duration::from_millis(2000);
+/// Someone who stays this long on [two of three photos](LibraryFetch::careful) is looking at them,
+/// not for one (the owner's rule). One photo skipped in between changes nothing.
+pub const LOOK: Duration = Duration::from_secs(2);
+/// Slides that stay at least this long are to be looked at too (the owner's "about 3 seconds").
+pub const SLIDE_LOOK: Duration = Duration::from_secs(3);
+/// A slideshow nobody has touched for this long may be running for an empty room. At 4 s a slide it
+/// downloads some 4 GB an hour, and Photos keeps it all.
+pub const UNATTENDED: Duration = Duration::from_secs(60 * 60);
 /// Without even a quick picture by now, a plain card goes up, so the next key works.
 pub const CARD_AFTER: Duration = Duration::from_millis(100);
 /// The loading pie stops after this long without a word. The request itself goes on.
@@ -129,12 +142,40 @@ pub trait PhotoProvider: Send + Sync {
     fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink);
     /// Nobody wants this one any more. An answer that still comes is ignored.
     fn cancel(&self, token: u64);
-    /// Whether the last picture for browsing was left where it is because the disk is nearly full.
+    /// How much room there is for what gets downloaded, as of the last picture someone browsed past.
     /// Asked on every tick.
-    fn low_space(&self) -> bool {
-        false
+    fn disk_space(&self) -> DiskSpace {
+        DiskSpace::Fair
     }
 }
+
+/// Room on the disk the library is on. Whatever it downloads for us stays there for as long as it
+/// likes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskSpace {
+    /// Too little for anything nobody asked for.
+    Low,
+    Fair,
+    /// So much that a guess that turns out wrong costs nothing worth mentioning.
+    Plenty,
+}
+
+/// How much browsing downloads (Settings, the owner's three). Using a photo always brings its whole
+/// file, and a disk that's nearly full never gets one nobody asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Downloads {
+    /// Only pictures in between, which take a tenth of the space.
+    Conserve,
+    /// The whole photo someone rests on, and the next one when it's likely to be looked at.
+    #[default]
+    Automatic,
+    /// The whole photo and the next few, always.
+    Full,
+}
+
+/// How many photos come ahead of time at most.
+pub const MOST_AHEAD: usize = 3;
 
 /// An answer from the library.
 pub enum Event {
@@ -217,6 +258,8 @@ pub(crate) struct Visit {
     pub used: bool,
     /// Its whole file is still to come.
     pub wants_full: bool,
+    /// The photos after it whose whole files have been asked for ahead of time.
+    pub ahead: [Option<usize>; MOST_AHEAD],
     /// The geometry a plain card is up for, when not even the quick picture came.
     pub card: Option<u64>,
     /// When it got as sharp as it gets without being used.
@@ -257,15 +300,13 @@ pub struct LibraryFetch {
     /// The deck all of this is about ([`content_gen`](crate::AppCore::content_gen)).
     pub(crate) deck: Option<u64>,
     pub(crate) visit: Visit,
-    /// Whether browsing may use the internet. Using a photo always may.
-    pub downloads: bool,
-    /// Whether resting on a photo downloads its whole file. Without it, only using the photo does,
-    /// and resting brings the one in between. That takes a tenth of the disk space, in case Photos
-    /// turns out never to let go of what it downloads (the plan's Q2).
-    pub originals: bool,
-    /// Whether the next photo's middle picture is fetched ahead too. Off until we know that what
-    /// a library downloads for us doesn't pile up on the disk (the plan's Q2).
+    pub downloads: Downloads,
+    /// Whether anything of the next photo but its quick picture comes ahead of time.
     pub look_ahead: bool,
+    /// Whether each of the last three photos got a [`LOOK`], the latest in the lowest bit.
+    pub(crate) looks: u8,
+    /// The last key, click or movement.
+    pub(crate) touched: Option<Instant>,
 }
 
 impl LibraryFetch {
@@ -294,9 +335,10 @@ impl LibraryFetch {
             waits: HashMap::new(),
             deck: None,
             visit: Visit::default(),
-            downloads: true,
-            originals: true,
-            look_ahead: false,
+            downloads: Downloads::default(),
+            look_ahead: true,
+            looks: 0,
+            touched: None,
         }
     }
 
@@ -322,7 +364,7 @@ impl LibraryFetch {
             },
         );
         self.sink.open.lock().unwrap().insert(token, false);
-        let network = want == Want::Full || (want == Want::Middle && self.downloads && away);
+        let network = want == Want::Full || (want == Want::Middle && away);
         self.provider.start(token, id, want, network, &self.sink);
     }
 
@@ -339,9 +381,39 @@ impl LibraryFetch {
         }
     }
 
-    /// Whether the disk has too little room for downloads nobody asked for.
-    pub(crate) fn low_space(&self) -> bool {
-        self.provider.low_space()
+    /// Whether browsing may download whole files at all.
+    pub(crate) fn may_download(&self) -> bool {
+        self.downloads != Downloads::Conserve && self.provider.disk_space() != DiskSpace::Low
+    }
+
+    /// Whether it may do so for a photo nobody may ever look at.
+    pub(crate) fn generous(&self) -> bool {
+        self.may_download()
+            && (self.downloads == Downloads::Full
+                || self.provider.disk_space() == DiskSpace::Plenty)
+    }
+
+    /// Whether someone is really looking at these photos, so that the next one is worth having
+    /// before they get there. `slide` = how long a running slideshow shows each.
+    pub(crate) fn careful(&self, slide: Option<Duration>, now: Instant) -> bool {
+        if let Some(slide) = slide {
+            let touched = self.touched.unwrap_or(now);
+            return slide >= SLIDE_LOOK && now.saturating_duration_since(touched) < UNATTENDED;
+        }
+        // The photo on screen counts as soon as it has had its look. Until then it says nothing.
+        let looks = match self.visit.lasted(now) >= LOOK {
+            true => self.looks << 1 | 1,
+            false => self.looks,
+        };
+        (looks & 0b111).count_ones() >= 2
+    }
+
+    /// Someone is about to move on from this photo.
+    pub(crate) fn leave(&mut self, now: Instant) {
+        if self.visit.item.is_some() && self.visit.since.is_some() {
+            let looked = self.visit.lasted(now) >= LOOK;
+            self.looks = (self.looks << 1 | u8::from(looked)) & 0b111;
+        }
     }
 
     pub(crate) fn finish(&mut self, token: u64) {
@@ -378,12 +450,11 @@ impl LibraryFetch {
         stuck
     }
 
-    /// Whether browsing may use the internet, from now on. What's already under way was asked for
-    /// with the old answer.
-    pub(crate) fn set_downloads(&mut self, on: bool) {
-        if std::mem::replace(&mut self.downloads, on) != on {
-            self.cancel_unless(|r| r.want != Want::Middle);
-            self.waits.retain(|(_, want), _| *want != Want::Middle);
+    /// How many photos to look at ahead of time.
+    pub(crate) fn how_far(&self) -> usize {
+        match self.downloads {
+            Downloads::Full => MOST_AHEAD,
+            _ => 1,
         }
     }
 
@@ -470,14 +541,24 @@ impl LibraryFetch {
         now: Instant,
         near: impl Fn(usize) -> bool,
     ) {
+        // What's on its way for the photos after this one is as useful as before.
+        let ahead = self.visit.ahead.map(|i| i.filter(|&i| near(i)));
         self.visit = Visit {
             item,
             since: Some(now),
             mode: Some(mode),
+            ahead,
             ..Visit::default()
         };
         self.waits.retain(|&(i, _), _| Some(i) != item && near(i));
-        self.files.keep(|i| Some(i) == item);
+        let staged = &self.staged;
+        let coming = |i| near(i) && staged.contains_key(&(i, RepKind::Original));
+        self.files.keep(|i| Some(i) == item || coming(i));
+        // A full picture still being decoded was for the photo before.
+        let files = &self.files;
+        self.staged.retain(|&(i, kind), _| {
+            kind == RepKind::Fit || Some(i) == item || (near(i) && files.has(i))
+        });
     }
 
     /// When to look again if nothing happens by itself: a request that may be stuck, a retry, the
@@ -501,7 +582,7 @@ impl LibraryFetch {
             .visit
             .since
             .into_iter()
-            .flat_map(|t| [t + CARD_AFTER, t + SETTLE, t + REST, t + SLOW]);
+            .flat_map(|t| [CARD_AFTER, SETTLE, REST, SLOW, LOOK].map(|after| t + after));
         stuck.chain(retries).chain(visit).filter(|&t| t > now).min()
     }
 }

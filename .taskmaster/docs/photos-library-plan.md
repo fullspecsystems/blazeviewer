@@ -71,19 +71,32 @@ research of 2026-12-22. Details are in task #88.
 |---|---|---|
 | A navigation key is held, or tapped quickly | Quick | Never |
 | Stopped for 250 ms | Full, if the photo's file is on this Mac | Never |
-| Stopped for 500 ms | Full | Yes |
+| Stopped for 500 ms (at once for someone looking carefully, 250 ms with 50 GB free) | Full | Yes |
+| Full is here, and the next photo's file is on this Mac | The next photo's Full, ahead of time | Never |
+| Full is here, and the next one is likely to be looked at (below) | The next photo's Full, ahead of time | Yes |
 | Full isn't here after 2 s, or failed | Middle, until Full comes | Yes |
-| Downloads off, or less than 5 GB free | The largest that's on this Mac | Never |
+| Conserve disk space | Middle, and Full only on use | Yes |
+| Less than 9 GB free | The largest that's on this Mac | Never |
 | Zoom in, change Fit/Fill/100%, Copy, Export, Text | Full | Yes, with progress |
 | Stopped in the 100% view | Full | Yes |
 | Play a Live Photo | Its video, then Full | Yes, with progress |
 | Play a video | The stream | Yes |
-| Slideshow | Middle, or what's there after 3 s. Never Full | Yes |
+| Slides of 3 s or more | Full, and the next one ahead | Yes |
+| Faster slides | Full if it's on this Mac, or Middle, or what's there after 3 s | Yes |
 | Moving on | Unfinished requests are dropped | |
 
 - The step in between goes when the whole photo comes quickly (the owner, 2026-12-23, after trying it).
-  Measured by Giz: 2 to 3 MB take 0.6 to 1.2 s, 28 MB take 2.7 s, Middle about 0.5 s. `LibraryFetch::originals`
-  brings the old rule back (Full only on use), at about a tenth of the disk space.
+  Measured by Giz: 2 to 3 MB take 0.6 to 1.2 s, 28 MB take 2.7 s, Middle about 0.5 s.
+- **Loading ahead** (the owner, 2026-12-23). The setting **Photos from iCloud** has three choices (`Downloads`):
+  - *Conserve disk space*: Middle for everything, Full only for a photo someone uses.
+  - *Automatic*: the next photo's Full comes ahead with 50 GB or more free, or when someone is looking carefully:
+    2 s or more on two of the last three photos, so one skipped photo doesn't stop it (`LibraryFetch::careful`). In
+    a slideshow of 3 s or more a slide too, but below 50 GB only for an hour after the last key, click or movement.
+  - *Full quality*: always the next three.
+  - Below 9 GB free none of them downloads anything by itself.
+  - A file that's on this Mac already comes ahead in every mode: it costs a read of some 4 ms.
+  - Only once the photo on screen has its place in memory, and never at the cost of the nearest photos' pictures
+    (`library_room_ahead`). Never a video. A download that's under way when someone arrives goes on.
 - Going back shows what's still in memory at once.
 - A small sign shows that a photo isn't at full quality yet, and turns into the loading pie while
   something is really arriving.
@@ -99,7 +112,7 @@ research of 2026-12-22. Details are in task #88.
   a minute. After that only on the next visit, or with Try Again. Any progress restarts the 20 s, so
   a slow connection isn't cut off. Q3b checks these times against a throttled connection.
 - When a photo was used and Full fails: "Couldn't get the full photo from iCloud", with Try Again.
-- Offline, in Low Data Mode, or with the setting off: nothing is fetched by itself. Using a photo
+- Offline or in Low Data Mode: nothing is fetched by itself. Using a photo
   still tries.
 
 ### Opening
@@ -170,12 +183,12 @@ asks for access.
 - Full for each photo someone rests on: about 4 GB for 1,000 photos that are only in iCloud. Photos keeps
   every one that arrives, also when it's streamed through `PHAssetResourceManager` (4 of 4, Giz). The one
   that was cancelled wasn't kept.
-- Nothing by itself with less than 5 GB free on the disk with the home folder (`blaze-photos/src/space.rs`).
+- Nothing by itself with less than 9 GB free on the disk with the home folder (`blaze-photos/src/space.rs`).
   A library on another disk isn't covered until Q1 is solved. Counting the fullest disk would stop everyone
   with a Time Machine disk, which is nearly full by design.
-- A slideshow downloads Middle only: it can go on for hours with nobody there.
-- One setting: **Download sharper pictures from iCloud**, on by default. Off, Blaze still shows the
-  largest size that's already on the Mac.
+- At 4 s a slide and 4 MB a photo, a slideshow downloads some 4 GB an hour. Hence the hour.
+- Whether macOS ever clears these files away, and when: being researched, see `icloud-photos-storage.md` once
+  it's there. No limit of our own ("use at most 20 GB") can be kept, because the files are Photos' and not ours.
 
 ### Details
 
@@ -443,7 +456,7 @@ from these tests, not from the code.
   - **Before a release can have this:** the `com.apple.security.personal-information.photos-library` entitlement in
     `scripts/release-macos.sh`, with a trial of signing and notarizing. Without it a notarized app is refused
     without a question. Then stage 3, and Show in Apple Photos.
-  - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, the download setting, Refresh, the card of
+  - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, Refresh, the card of
     a library in a folder pointing to the menu, menus that make no sense in a library.
 - 2026-12-23, after the owner's first look at a real library (Rowan): it opens, and nothing crashed. Changed since:
   the new rules for Full above, `Want::Here` (is the file on this Mac? 36 of 60 were, at 4 ms each) and
@@ -471,10 +484,12 @@ from these tests, not from the code.
   - The Mac's menus say Previous Album, Next Album, All Photos and Show Albums in a library, and grey out what makes no
     sense or doesn't work there yet (`MenuBar.syncPlace`).
   - **Export and Text work on library photos.** Both read the file that resting on a photo brings. The Export panel
-    fetches it at once if it isn't here, also with downloads off: opening the panel is asking for that photo. The
+    fetches it at once if it isn't here, whatever the setting: opening the panel is asking for that photo. The
     Text tab only looks on this Mac, because it can stay open for a whole evening of browsing. An export is named
     after the photo's original file (`Known`, from `PHAssetResource`), and previews tell photos apart by their id,
     not by name. **Not yet:** frames of a library's videos, Describe.
   - `packaging/macos/BlazeViewer.entitlements` declares both rights, and `release-macos.sh` signs with it and checks
     that they're there. **Owed before the release: a trial of signing and notarizing**, and whether macOS asks its
     two questions in the signed app.
+  - **Loading ahead and the setting are built** (rules above). Checked with 2,400 random days and thirteen deliberate
+    breakages. With a real library: owed, on a Mac with less room than photos.

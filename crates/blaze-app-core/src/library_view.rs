@@ -6,7 +6,7 @@
 //! written down.
 
 use crate::background::OpId;
-use crate::library_fetch::PhotoProvider;
+use crate::library_fetch::{Downloads, PhotoProvider};
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
 use std::collections::{HashMap, HashSet};
@@ -40,20 +40,10 @@ pub trait PhotoLibrary: PhotoProvider {
 }
 
 /// What someone chose for their library. Kept by the host, and good for every album.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LibraryOptions {
     pub order: LibraryOrder,
-    /// Whether browsing may fetch sharper pictures from the internet.
-    pub downloads: bool,
-}
-
-impl Default for LibraryOptions {
-    fn default() -> Self {
-        Self {
-            order: LibraryOrder::default(),
-            downloads: true,
-        }
-    }
+    pub downloads: Downloads,
 }
 
 /// An album a worker is reading.

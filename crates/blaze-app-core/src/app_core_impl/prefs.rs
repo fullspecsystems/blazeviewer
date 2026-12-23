@@ -73,6 +73,8 @@ impl AppCore {
         // rates live, but this one is a Duration captured at construction).
         self.initial_delay = Duration::from_millis(self.settings.hold_delay_ms as u64);
 
+        self.set_library_downloads(self.settings.library_downloads);
+
         // Default slideshow interval → the live timer. A running slideshow's deadline is
         // `last_present + interval`, recomputed each tick, so this takes effect at once
         // (the `[`/`]` live override is just a different write to the same field).

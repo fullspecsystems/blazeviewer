@@ -721,7 +721,11 @@ impl AppCoreHandle {
     ) {
         let waker = self.waker.clone();
         let wake = std::sync::Arc::new(move || waker.wake());
-        self.core.open_library(library, Default::default(), wake);
+        let options = blaze_app_core::library_view::LibraryOptions {
+            downloads: self.core.settings.library_downloads,
+            ..Default::default()
+        };
+        self.core.open_library(library, options, wake);
     }
 
     /// The answer to the system's question.
@@ -2824,7 +2828,7 @@ impl AppCoreHandle {
     /// `refresh_hz` rides along as the max-speed slider's ceiling (out-only).
     fn settings_form(&self) -> ffi::SettingsFormFfi {
         use blaze_app_core::settings::{
-            AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, EscFullscreen,
+            AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, Downloads, EscFullscreen,
             InfoLineAlign, ScaleModePref, ScrollAction, StartupMode,
         };
         let s = &self.core.settings;
@@ -2896,6 +2900,11 @@ impl AppCoreHandle {
                 CopyPhoto::Ask => 0,
                 CopyPhoto::Picture => 1,
                 CopyPhoto::WithFile => 2,
+            },
+            library_downloads: match s.library_downloads {
+                Downloads::Conserve => 0,
+                Downloads::Automatic => 1,
+                Downloads::Full => 2,
             },
             slideshow_interval_secs: s.slideshow_interval_secs,
             deinterlace: s.deinterlace,
@@ -4135,8 +4144,8 @@ fn fold_settings_form(
     refresh_hz: u32,
 ) -> blaze_app_core::settings::Settings {
     use blaze_app_core::settings::{
-        AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, EscFullscreen, InfoLineAlign,
-        ScaleModePref, ScrollAction, StartupMode,
+        AppearanceMode, CopyPhoto, CursorAutoHide, DescribeBackend, Downloads, EscFullscreen,
+        InfoLineAlign, ScaleModePref, ScrollAction, StartupMode,
     };
     let mut s = base.clone();
     s.start_speed = form.start_speed;
@@ -4203,6 +4212,11 @@ fn fold_settings_form(
         1 => CopyPhoto::Picture,
         2 => CopyPhoto::WithFile,
         _ => CopyPhoto::Ask,
+    };
+    s.library_downloads = match form.library_downloads {
+        0 => Downloads::Conserve,
+        2 => Downloads::Full,
+        _ => Downloads::Automatic,
     };
     s.slideshow_interval_secs = form.slideshow_interval_secs;
     s.deinterlace = form.deinterlace;
@@ -5616,6 +5630,8 @@ mod ffi {
         esc_fullscreen: u8,
         // 0 ask first / 1 picture only / 2 with the original file (task #107).
         copy_photo: u8,
+        // 0 conserve disk space / 1 automatic / 2 full quality (task #88).
+        library_downloads: u8,
         slideshow_interval_secs: f64,
         deinterlace: bool,
         movie_night_mode: bool,

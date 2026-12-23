@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::library_fetch::{
-    Event, LibraryFetch, Size, Want, CARD_AFTER, MAX_WAITING_BYTES, QUICK_EDGE, REST, SETTLE, SLOW,
+    Event, LibraryFetch, Size, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES, QUICK_EDGE, REST,
+    SETTLE, SLIDE_LOOK, SLOW,
 };
 use blaze_core::RepKind;
 
@@ -26,21 +27,23 @@ impl AppCore {
             lib.reset(self.content_gen);
         }
         if lib.visit.item != self.target_item || lib.visit.since.is_none() {
+            // Slides go by on their own, and say nothing about the person.
+            if !self.slideshow.on {
+                lib.leave(self.now);
+            }
             let targets = &self.targets;
             lib.arrive(self.target_item, self.view.mode, self.now, |i| {
                 targets.contains(&i)
             });
             // Someone may come back to a photo that's as sharp as it gets.
             let here = self.target_item.is_some_and(|i| {
-                self.ring.slot_for_rep(i, RepKind::Fit).is_some()
-                    && (lib.fit(i) >= Some(Size::Middle) || !self.preview_resident.contains(&i))
+                self.ring.original_slot(i).is_some()
+                    || self.ring.slot_for_rep(i, RepKind::Fit).is_some()
+                        && (lib.fit(i) >= Some(Size::Middle) || !self.preview_resident.contains(&i))
             });
             lib.visit.sharp_at = lib.visit.since.filter(|_| here);
-            // A full picture still being decoded was for the photo before.
-            let now_on = self.target_item;
-            lib.staged
-                .retain(|&(i, kind), _| kind == RepKind::Fit || Some(i) == now_on);
         }
+        lib.touched.get_or_insert(self.now);
         let v = &mut lib.visit;
         if v.mode != Some(self.view.mode) {
             (v.mode, v.used) = (Some(self.view.mode), true);
@@ -51,6 +54,13 @@ impl AppCore {
         // Slides go by on their own. Nobody uses them.
         v.used &= !self.slideshow.on;
         Some(lib)
+    }
+
+    /// Someone is there.
+    pub(super) fn touch_library(&mut self) {
+        if let Some(lib) = &mut self.library {
+            lib.touched = Some(self.now);
+        }
     }
 
     /// Whether a picture that was handed over is still on its way into the ring.
@@ -111,9 +121,14 @@ impl AppCore {
                     for errand in lib.errands_for(item) {
                         ready.push((item, errand, file.clone()));
                     }
-                    // It came for the photo on screen, or only for an errand. Either way that one
-                    // may as well be sharp now.
-                    if lib.visit.item == Some(item) {
+                    // Whether it came for the photo on screen or only for an errand, that one may as
+                    // well be sharp now. The next photo's waits for them.
+                    let ahead =
+                        lib.visit.item != Some(item) && lib.visit.ahead.contains(&Some(item));
+                    if ahead && self.library_room_ahead(item) {
+                        lib.files.put(item, file);
+                        lib.staged.insert((item, RepKind::Original), Size::Full);
+                    } else if lib.visit.item == Some(item) {
                         lib.files.put(item, file);
                         // It may have come for a panel, with the picture here already.
                         if self.ring.original_slot(item).is_none()
@@ -238,10 +253,13 @@ impl AppCore {
     /// The photo likely to come after this one. The compare pin sits second in the list of
     /// targets, but isn't it.
     fn library_next(&self) -> Option<usize> {
-        self.targets
-            .iter()
-            .copied()
-            .find(|&t| Some(t) != self.target_item && Some(t) != self.compare_pin)
+        self.library_after().next()
+    }
+
+    /// And the ones after that, nearest first.
+    fn library_after(&self) -> impl Iterator<Item = usize> + '_ {
+        let other = |&t: &usize| Some(t) != self.target_item && Some(t) != self.compare_pin;
+        self.targets.iter().copied().filter(other)
     }
 
     /// When the library needs a look, if nothing else happens first.
@@ -353,7 +371,19 @@ impl AppCore {
         }
         let parked = self.held_nav().is_none();
         lib.visit.wants_full = false;
-        if let Some(c) = cur.filter(|_| parked && lib.visit.lasted(now) >= SETTLE) {
+        // How long before anything more than the quick picture is asked for, and then downloaded.
+        let slide = self.slideshow.on.then_some(self.slideshow.interval);
+        let (careful, generous) = (lib.careful(slide, now), lib.generous());
+        let (settle, rest) = match (careful, generous) {
+            (true, _) => (Duration::ZERO, Duration::ZERO),
+            (false, true) => (SETTLE, SETTLE),
+            (false, false) => (SETTLE, REST),
+        };
+        // It was on its way before someone came, and stopping it now would be a waste.
+        let coming_already = cur.is_some_and(|c| lib.is_running(c, Want::Full));
+        if let Some(c) =
+            cur.filter(|_| parked && (coming_already || lib.visit.lasted(now) >= settle))
+        {
             let full = |core: &AppCore, lib: &LibraryFetch, i| {
                 core.ring.original_slot(i).is_some()
                     || lib.staged.contains_key(&(i, RepKind::Original))
@@ -366,33 +396,76 @@ impl AppCore {
                 && !full(self, &lib, c)
                 && (lib.visit.used || !sharp(self, c))
                 && self.library_has_room(c);
-            // A slideshow goes on for hours with nobody there, so it downloads no whole files.
-            let may = lib.downloads && lib.originals && !lib.low_space() && !self.slideshow.on;
+            // A slideshow can go on for hours with nobody there.
+            let watched = slide.is_none_or(|t| t >= SLIDE_LOOK && (careful || generous));
+            let may = lib.may_download() && watched;
             // Export takes the file itself, whatever is on screen. The Text tab does too, but only
             // looks for it on this computer: it can be open for a whole evening of browsing.
             let reads = !lib.files.has(c) && !self.library_video(c);
             let export = reads && self.panels.export;
             let here = (could || export || (reads && self.text_tab_open()))
-                && !lib.has_failed(c, Want::Here);
+                && !lib.has_failed(c, Want::Here)
+                && !coming_already;
             lib.visit.wants_full = export || (could && (lib.visit.used || may));
             let rested = lib.visit.lasted(now);
             if here {
                 wants.push((c, Want::Here));
             }
-            if lib.visit.wants_full && (lib.visit.used || export || rested >= REST) {
+            // Without a rest, not before it's clear that the file isn't here.
+            let rested_enough = rested >= REST || (rested >= rest && !here) || coming_already;
+            if lib.visit.wants_full && (lib.visit.used || export || rested_enough) {
                 wants.push((c, Want::Full));
             }
             let coming = here || (lib.visit.wants_full && !lib.has_failed(c, Want::Full));
+            // Until it's in the ring, nobody knows how much room is left for another.
+            let done = !coming && !lib.staged.contains_key(&(c, RepKind::Original));
             if coming && rested < SLOW {
                 // One step from the quick picture to the real one, unless that takes long.
             } else if soft(self, &lib, c) {
                 wants.push((c, Want::Middle));
-            } else if let Some(next) = self.library_next().filter(|_| lib.look_ahead) {
-                if soft(self, &lib, next) {
-                    wants.push((next, Want::Middle));
+            } else if lib.look_ahead && done {
+                // Nothing left to do for this one. The next can come before anyone gets there: from
+                // this computer always, from the internet when that's likely to be of use.
+                let may = may && (careful || generous);
+                let mut free = MAX_NETWORK;
+                for next in self.library_after().take(lib.how_far()) {
+                    let could = !self.library_video(next)
+                        && !full(self, &lib, next)
+                        && !sharp(self, next)
+                        && self.library_room_ahead(next);
+                    let here = could && !lib.has_failed(next, Want::Here);
+                    let whole = could && may && !lib.has_failed(next, Want::Full);
+                    if here {
+                        wants.push((next, Want::Here));
+                        break; // one at a time, and it takes milliseconds
+                    } else if whole {
+                        wants.push((next, Want::Full));
+                    } else if may && soft(self, &lib, next) {
+                        wants.push((next, Want::Middle));
+                    } else {
+                        continue;
+                    }
+                    free -= 1;
+                    if free == 0 {
+                        break;
+                    }
                 }
             }
         }
+        if parked {
+            // What's coming for the next few goes on when someone gets to the first of them.
+            for next in self.library_after().take(lib.how_far()) {
+                let goes_on = lib.is_running(next, Want::Full) && lib.may_download();
+                if goes_on && !wants.contains(&(next, Want::Full)) {
+                    wants.push((next, Want::Full));
+                }
+            }
+        }
+        let mut ahead = wants
+            .iter()
+            .filter(|(i, want)| Some(*i) != cur && matches!(want, Want::Here | Want::Full))
+            .map(|&(i, _)| i);
+        lib.visit.ahead = std::array::from_fn(|_| ahead.next());
         if parked {
             // Ahead of time, so that the line at the foot of the window doesn't change as someone
             // steps through.
@@ -460,8 +533,9 @@ impl AppCore {
         let item = lib
             .staged
             .keys()
-            .find(|&&(i, kind)| kind == RepKind::Original && lib.files.has(i))
-            .map(|&(i, _)| i);
+            .filter(|&&(i, kind)| kind == RepKind::Original && lib.files.has(i))
+            .map(|&(i, _)| i)
+            .max_by_key(|&i| lib.visit.item == Some(i));
         if item == lib.decoding {
             return;
         }
@@ -474,11 +548,23 @@ impl AppCore {
     /// Don't fetch a full picture the ring couldn't keep. Counted as if it were HDR, at twice the
     /// memory: nothing says so before the file is here.
     fn library_has_room(&self, item: usize) -> bool {
+        self.library_room(item, &self.targets)
+    }
+
+    /// The same for a photo nobody is looking at yet. It may take the places of photos far away, but
+    /// not of those nearby, or passing through them would stutter.
+    fn library_room_ahead(&self, item: usize) -> bool {
+        let mut near = self.targets.clone();
+        near.retain(|&t| t != item);
+        near.insert(near.len().div_ceil(2), item);
+        self.library_room(item, &near)
+    }
+
+    fn library_room(&self, item: usize, keep: &[usize]) -> bool {
         !self.ring.denied(item, RepKind::Original)
             && self.source.logical_size(item).is_none_or(|(w, h)| {
                 let bytes = crate::engine::mip_chain_bytes(w, h, 8);
-                self.ring
-                    .admittable(item, RepKind::Original, bytes, &self.targets)
+                self.ring.admittable(item, RepKind::Original, bytes, keep)
             })
     }
 }

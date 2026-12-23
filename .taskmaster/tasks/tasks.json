@@ -2621,6 +2621,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 261,
+        "title": "A Live Photo flashes black when it starts to play",
+        "description": "The owner, 2026-12-23, in the Photos library: P on a Live Photo shows a black flash before the motion. Not noticed before, and perhaps only in the library. From the code, untested: the library's motion plays in an AVPlayerLayer inside an opaque container (MetalCanvas.attachVideoLayer), while a Live Photo in a folder plays through Blaze's own session, which keeps the still up until the first frame. To check: a Live Photo in a folder, one in the library, and an ordinary video in the library. The still should stay until a frame is really on screen, both when it starts and when it turns back into the photo.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {

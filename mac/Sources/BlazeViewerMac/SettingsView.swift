@@ -274,6 +274,17 @@ struct SettingsView: View {
                 ))
                 .disabled(!autoUpdateCheck)
             }
+            Section("Photos Library") {
+                Picker(selection: $draft.libraryDownloads) {
+                    Text("Conserve disk space").tag(0)
+                    Text("Automatic").tag(1)
+                    Text("Full quality").tag(2)
+                } label: {
+                    Text("Photos from iCloud")
+                    Text(libraryDownloadsNote)
+                }
+                .pickerStyle(.menu)
+            }
             // "Set as default" — the one affordance that spares the user a manual
             // Get Info ▸ "Change All…" per file type. One click sets Blaze Viewer as the
             // default handler for every supported image type at once (which also flips
@@ -296,6 +307,15 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// What the choice does. Always two lines, so the pane keeps its height.
+    private var libraryDownloadsNote: String {
+        switch draft.libraryDownloads {
+        case 0: "Shows smaller copies. The original loads when you zoom in or use a photo."
+        case 2: "Loads the original of each photo you view and the next three. Uses the most disk space."
+        default: "Loads the original of each photo you view, and the next one when it's likely to help."
+        }
     }
 
     /// The Appearance tab — egui's Display tab mirrored: how an image is framed and how
@@ -948,6 +968,7 @@ struct SettingsDraft: Equatable {
     var startupMode = 2
     var escFullscreen = 1
     var copyPhoto = 0
+    var libraryDownloads = 1
     var slideshowInterval: Double = 4
     var deinterlace = true
     var movieNightMode = false
@@ -1011,6 +1032,7 @@ struct SettingsDraft: Equatable {
         startupMode = Int(form.startup_mode)
         escFullscreen = Int(form.esc_fullscreen)
         copyPhoto = Int(form.copy_photo)
+        libraryDownloads = Int(form.library_downloads)
         slideshowInterval = form.slideshow_interval_secs
         deinterlace = form.deinterlace
         movieNightMode = form.movie_night_mode
@@ -1084,6 +1106,7 @@ struct SettingsDraft: Equatable {
             startup_mode: UInt8(startupMode),
             esc_fullscreen: UInt8(escFullscreen),
             copy_photo: UInt8(copyPhoto),
+            library_downloads: UInt8(libraryDownloads),
             slideshow_interval_secs: slideshowInterval,
             deinterlace: deinterlace,
             movie_night_mode: movieNightMode,

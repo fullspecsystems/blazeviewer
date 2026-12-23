@@ -1,24 +1,32 @@
 //! Room on the disk. Photos keeps what it downloads for us, and only makes room again when it wants
 //! to, so browsing leaves a nearly full disk alone.
 
+use blaze_app_core::library_fetch::DiskSpace;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-/// Less than this, and nothing is downloaded just for looking.
-const ENOUGH: u64 = 5_000_000_000;
+/// Less than this, and no whole photo is downloaded just for looking (the owner's number). macOS
+/// needs room of its own, and what it does to get some is not ours to rely on.
+const ENOUGH: u64 = 9_000_000_000;
+/// From here on, Blaze needn't be choosy: at some 4 MB a photo, that's room for more than 10,000.
+const PLENTY: u64 = 50_000_000_000;
 
-/// Whether there's room on the disk with the home folder, where the library is unless someone has
+/// How much room there is on the disk with the home folder, where the library is unless someone has
 /// moved it. PhotoKit doesn't say where that is. The other disks don't count: a Time Machine disk is
 /// always nearly full.
-pub(crate) fn enough() -> bool {
+pub(crate) fn left() -> DiskSpace {
     let home = std::env::var_os("HOME").unwrap_or_else(|| "/".into());
-    is_enough(free(Path::new(&home)))
+    rate(free(Path::new(&home)))
 }
 
-/// Not knowing is no.
-fn is_enough(free: Option<u64>) -> bool {
-    free.is_some_and(|free| free >= ENOUGH)
+/// Not knowing counts as nearly full.
+fn rate(free: Option<u64>) -> DiskSpace {
+    match free {
+        Some(free) if free >= PLENTY => DiskSpace::Plenty,
+        Some(free) if free >= ENOUGH => DiskSpace::Fair,
+        _ => DiskSpace::Low,
+    }
 }
 
 /// What's really free, without what macOS could clear away. `None` when it can't be told.
@@ -42,9 +50,11 @@ mod tests {
 
     #[test]
     fn a_nearly_full_disk_is_left_alone() {
-        assert!(is_enough(Some(ENOUGH)));
-        assert!(!is_enough(Some(ENOUGH - 1)));
-        assert!(!is_enough(None));
+        assert_eq!(rate(Some(PLENTY)), DiskSpace::Plenty);
+        assert_eq!(rate(Some(PLENTY - 1)), DiskSpace::Fair);
+        assert_eq!(rate(Some(ENOUGH)), DiskSpace::Fair);
+        assert_eq!(rate(Some(ENOUGH - 1)), DiskSpace::Low);
+        assert_eq!(rate(None), DiskSpace::Low);
         assert_eq!(free(Path::new("/no/such/place")), None);
         let here = free(&std::env::temp_dir()).unwrap();
         assert!(here > 1_000_000 && here < 1 << 60, "{here}");
