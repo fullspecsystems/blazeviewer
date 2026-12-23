@@ -841,7 +841,7 @@
       {
         "id": 161,
         "title": "Export: batch export (rung 6)",
-        "description": "Created by the 2026-11-29 triage from #89 (rung 6). Plan: .taskmaster/docs/export-plan.md (the write worker already has a capped-N batch shape).",
+        "description": "Created by the 2026-11-29 triage from #89 (rung 6). Plan: .taskmaster/docs/export-plan.md (the write worker already has a capped-N batch shape). || 2026-12-23: marking (#259) would choose the photos for this.",
         "status": "pending",
         "priority": "low",
         "dependencies": [],
@@ -2545,11 +2545,12 @@
       {
         "id": 258,
         "title": "Apple Photos: add to albums, delete, save rotations (Mac)",
-        "description": "Asked for by the owner on 2026-12-23, after the viewing part (#88). Which release is open. Details are in stage 7 of .taskmaster/docs/photos-library-plan.md. These are the first changes Blaze would make to someone's library, so each one happens only on an explicit command.",
+        "description": "Asked for by the owner on 2026-12-23, after the viewing part (#88). Which release is open. Details are in stage 7 of .taskmaster/docs/photos-library-plan.md. These are the first changes Blaze would make to someone's library, so each one happens only on an explicit command. || 2026-12-23: the owner asked how albums are chosen. Proposal (not decided): Settings > Quick Sort gets Folders and Apple Photos side by side, with an album list with search and New Album in place of the Finder panel. Pressing a number key that has no album yet, with a library open, brings up the same list right there. Deleting many at once needs marking (#259).",
         "status": "pending",
         "priority": "medium",
         "dependencies": [
-          88
+          88,
+          259
         ],
         "subtasks": [
           {
@@ -2577,6 +2578,49 @@
             "status": "pending"
           }
         ]
+      },
+      {
+        "id": 259,
+        "title": "Mark photos while browsing, then act on all of them at once",
+        "description": "The owner's idea, 2026-12-23: a large checkmark in a circle in the corner of marked photos, and a variant of the Thumbnails strip that shows only those. For deleting, exporting and Quick Sort in bulk. The same idea is in .taskmaster/docs/mobile-vision.md (blaze, mark, commit). Proposal (not decided): V marks and unmarks. The Thumbnails panel gets All and Marked. Keys keep acting on the photo on screen, and the marked ones only through an explicit step that names how many there are, so nobody deletes photos they can't see by accident. One question for all, one Undo for all where Undo is possible. Marks live in memory only. Shared core, so all three platforms, and it can be tried on ordinary folders before Apple Photos.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Mockups for the owner",
+            "description": "The checkmark, the Marked view, the step that acts on all, and the album list of #258.",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "Marks in the shared core",
+            "description": "Kept by identity, not by position. Follow the photo when the deck changes.",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "Show them in both apps",
+            "description": "On the photo, on the tiles, and the Marked view.",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "Delete, export and file all marked",
+            "description": "One question, progress, one Undo. Some may fail: say which. Export is #161.",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": 260,
+        "title": "Overview: thumbnails across the whole window",
+        "description": "The owner's idea, 2026-12-23, probably for later: a full-window grid or list, somewhat like Finder or Explorer, for an overview of all files without leaving Blaze. Also the natural place for search results (#205), Sort By (#243) and marks (#259). To think through: there's no thumbnail database on disk (privacy), so a large folder on a slow drive fills in as you scroll, every time.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
