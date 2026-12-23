@@ -167,7 +167,7 @@ struct SelectionFoot: View {
                     count("\(model.selectedCount)")
                 }
                 Spacer(minLength: 4)
-                if model.selectedFiles { buttons(.icon).fixedSize() }
+                if model.selectedFiles || model.canChangeLibrary { buttons(.icon).fixedSize() }
                 deselect(short: true)
             }
             .padding(.leading, 4)
@@ -186,7 +186,7 @@ struct SelectionFoot: View {
                 header(model.selectedWords, short: true)
                 header("\(model.selectedCount)", short: true)
             }
-            if model.selectedFiles {
+            if model.selectedFiles || model.canChangeLibrary {
                 // Icon and text side by side, or the icon on top where that doesn't fit.
                 ViewThatFits(in: .horizontal) {
                     buttons(.wide)
@@ -232,7 +232,42 @@ struct SelectionFoot: View {
         .help(model.withShortcut("Deselect All", "deselect_all"))
     }
 
+    @ViewBuilder
     private func buttons(_ style: FootLabel.Style) -> some View {
+        if model.canChangeLibrary { albumButtons(style) } else { fileButtons(style) }
+    }
+
+    /// For the photos of a library (task #258).
+    private func albumButtons(_ style: FootLabel.Style) -> some View {
+        HStack(spacing: 6) {
+            Menu {
+                let rows = model.quickSortMenuRows()
+                ForEach(rows) { row in
+                    Button(row.title) { model.sortSelected(row.slot) }
+                }
+                if !rows.isEmpty { Divider() }
+                Button("Choose Album…") { model.menuAction("add_selected_to_album") }
+            } label: {
+                FootLabel(title: "Add to…", icon: "rectangle.stack.badge.plus", style: style)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .help("Add Selected to Album")
+            if model.canRemoveFromAlbum {
+                Button { model.menuAction("remove_selected_from_album") } label: {
+                    FootLabel(title: "Remove", icon: "rectangle.stack.badge.minus", style: style)
+                }
+                .help(model.withShortcut("Remove Selected from Album", "remove_selected_from_album"))
+            }
+            Button { model.menuAction("favorite_selected") } label: {
+                FootLabel(title: "Favorite", icon: "heart", style: style)
+            }
+            .help(model.withShortcut("Favorite Selected", "favorite_selected"))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func fileButtons(_ style: FootLabel.Style) -> some View {
         HStack(spacing: 6) {
             Menu {
                 let rows = model.quickSortMenuRows()

@@ -3,22 +3,27 @@
 //! the folder: its pictures and videos are All Photos, and each subfolder is an album. A picture with
 //! a `.mov` of the same name is a Live Photo. Pictures take
 //! `BLAZE_PRETEND_MS` to come from "iCloud" (300).
+//!
+//! It can be changed (task #258), in memory only: the folder on disk stays as it is. With
+//! `BLAZE_PRETEND_ANSWER=no` it refuses every change, and with `never` it does them without a word.
 
+use blaze_app_core::library_change::{Answer, Change, Reply};
 use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
+use blaze_app_core::library_model::{Album, LibraryModel};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::FitBox;
 use blaze_source::library::{
     Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder, MediaKind,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-pub(crate) struct PretendLibrary(PathBuf);
+pub(crate) struct PretendLibrary(PathBuf, OnceLock<Arc<Mutex<LibraryModel>>>);
 
 impl PretendLibrary {
     pub(crate) fn from_env() -> Option<Self> {
-        std::env::var_os("BLAZE_PRETEND_LIBRARY").map(|dir| Self(dir.into()))
+        std::env::var_os("BLAZE_PRETEND_LIBRARY").map(|dir| Self(dir.into(), OnceLock::new()))
     }
 }
 
@@ -109,46 +114,51 @@ fn list_takes() -> Option<Duration> {
     Some(Duration::from_millis(ms.parse().ok()?))
 }
 
+/// Every folder in `dir` without folders of its own: the albums.
+fn album_folders(dir: &Path) -> Vec<PathBuf> {
+    let folders = inside(dir, true).into_iter();
+    let each = |f: PathBuf| match inside(&f, true).is_empty() {
+        true => vec![f],
+        false => album_folders(&f),
+    };
+    folders.flat_map(each).collect()
+}
+
+fn name_of(dir: &Path) -> String {
+    dir.file_name().unwrap_or_default().to_string_lossy().into()
+}
+
 impl PretendLibrary {
-    fn list(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
-        let mut files = match which {
-            CollectionId::Album(dir) => inside(Path::new(&**dir), false),
-            _ => inside(&self.0, false),
-        };
-        if *which == CollectionId::Favorites {
-            files = files.into_iter().step_by(3).collect();
-        }
-        let size = |path: &Path| {
-            let bytes = std::fs::read(path).ok()?;
-            let name = path.file_name()?.to_str()?;
-            let image = blaze_decode::decode_named_bytes(name, &bytes, None, true).ok()?;
-            Some((image.orig_width, image.orig_height))
-        };
-        let mut items: Vec<LibraryItem> = files
-            .iter()
-            .enumerate()
-            .filter_map(|(i, path)| {
-                if is_film(path) && path.with_extension("jpg").exists() {
-                    return None; // part of a Live Photo
+    /// What's in the folder, read once.
+    fn model(&self) -> &Arc<Mutex<LibraryModel>> {
+        self.1.get_or_init(|| {
+            let mut files = inside(&self.0, false);
+            let albums = album_folders(&self.0).into_iter().map(|dir| {
+                let photos = inside(&dir, false);
+                let ids = photos.iter().filter(|p| !beside_a_picture(p));
+                let ids = ids.map(|p| p.to_string_lossy().into()).collect();
+                files.extend(photos);
+                Album {
+                    id: dir.to_string_lossy().into(),
+                    title: name_of(&dir),
+                    photos: ids,
+                    locked: name_of(&dir).starts_with("Shared"),
                 }
-                let kind = match () {
-                    () if is_film(path) => LibraryKind::Video { seconds: 5 },
-                    () if path.with_extension("mov").exists() => LibraryKind::LivePhoto,
-                    () => LibraryKind::Photo,
-                };
-                let known = is_film(path).then_some((1280, 720));
-                let (width, height) = known.or_else(|| size(path))?;
-                Some(LibraryItem {
-                    id: path.to_string_lossy().into(),
-                    width,
-                    height,
-                    taken: Some(1_752_000_000 + i as i64 * 90_000),
-                    kind,
-                    favorite: i % 3 == 0,
-                    name: None,
-                })
-            })
-            .collect();
+            });
+            let albums = albums.collect();
+            let photos = files.iter().enumerate().filter_map(|(i, p)| item(i, p));
+            let mut photos: Vec<LibraryItem> = photos.collect();
+            blaze_source::library::sort_by_date(&mut photos, LibraryOrder::NewestFirst);
+            Arc::new(Mutex::new(LibraryModel::new(photos, albums)))
+        })
+    }
+
+    fn list(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+        let mut model = self.model().lock().unwrap();
+        let mut items = match which {
+            CollectionId::Media(_) => model.list(&CollectionId::All),
+            _ => model.read(which),
+        };
         items.retain(|item| match which {
             CollectionId::Media(MediaKind::Videos) => {
                 matches!(item.kind, LibraryKind::Video { .. })
@@ -161,6 +171,39 @@ impl PretendLibrary {
         }
         items
     }
+}
+
+/// The film of a Live Photo.
+fn beside_a_picture(path: &Path) -> bool {
+    is_film(path) && path.with_extension("jpg").exists()
+}
+
+fn item(i: usize, path: &Path) -> Option<LibraryItem> {
+    if beside_a_picture(path) {
+        return None;
+    }
+    let size = |path: &Path| {
+        let bytes = std::fs::read(path).ok()?;
+        let name = path.file_name()?.to_str()?;
+        let image = blaze_decode::decode_named_bytes(name, &bytes, None, true).ok()?;
+        Some((image.orig_width, image.orig_height))
+    };
+    let kind = match () {
+        () if is_film(path) => LibraryKind::Video { seconds: 5 },
+        () if path.with_extension("mov").exists() => LibraryKind::LivePhoto,
+        () => LibraryKind::Photo,
+    };
+    let known = is_film(path).then_some((1280, 720));
+    let (width, height) = known.or_else(|| size(path))?;
+    Some(LibraryItem {
+        id: path.to_string_lossy().into(),
+        width,
+        height,
+        taken: Some(1_752_000_000 + i as i64 * 90_000),
+        kind,
+        favorite: i.is_multiple_of(3),
+        name: None,
+    })
 }
 
 impl PhotoLibrary for PretendLibrary {
@@ -193,28 +236,37 @@ impl PhotoLibrary for PretendLibrary {
             }
             Some(_) => return Vec::new(),
         };
+        let model = self.model().lock().unwrap();
         if parent.is_none() {
-            let albums = !inside(&dir, true).is_empty();
+            let albums = !model.albums.is_empty();
             let mut top = vec![CollectionId::All, CollectionId::Favorites];
             top.extend(albums.then_some(CollectionId::Albums));
             top.push(CollectionId::MediaTypes);
             return top.into_iter().map(own).collect();
         }
-        let mut all = Vec::new();
-        all.extend(inside(&dir, true).into_iter().map(|dir| {
-            let id: Arc<str> = dir.to_string_lossy().into();
-            let folder = !inside(&dir, true).is_empty();
-            let title = dir.file_name().unwrap_or_default().to_string_lossy().into();
-            Collection {
-                count: (!folder).then(|| inside(&dir, false).len()),
-                takes_photos: false,
-                id: match folder {
-                    true => CollectionId::Folder(id),
-                    false => CollectionId::Album(id),
-                },
-                title,
-            }
-        }));
+        let of = |a: &Album| Collection {
+            id: CollectionId::Album(a.id.clone()),
+            title: a.title.clone(),
+            count: Some(a.photos.len()),
+            takes_photos: !a.locked,
+        };
+        let mut all: Vec<Collection> = inside(&dir, true)
+            .into_iter()
+            .filter_map(|dir| {
+                let id: Arc<str> = dir.to_string_lossy().into();
+                if inside(&dir, true).is_empty() {
+                    return model.albums.iter().find(|a| a.id == id).map(of);
+                }
+                Some(Collection {
+                    title: name_of(&dir),
+                    ..own(CollectionId::Folder(id))
+                })
+            })
+            .collect();
+        if parent == Some(&CollectionId::Albums) {
+            let made = |a: &&Album| !Path::new(&*a.id).is_absolute();
+            all.extend(model.albums.iter().filter(made).map(of));
+        }
         all
     }
 
@@ -270,10 +322,30 @@ impl PhotoLibrary for PretendLibrary {
     fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
 
     fn changes(&self) -> u64 {
-        0
+        self.model().lock().unwrap().changes()
     }
 
-    fn gone(&self, _: &CollectionId) -> Vec<Arc<str>> {
-        Vec::new()
+    fn gone(&self, which: &CollectionId) -> Vec<Arc<str>> {
+        self.model().lock().unwrap().gone(which)
+    }
+
+    fn can_change(&self) -> bool {
+        true
+    }
+
+    fn change(&self, change: Change, reply: Reply) {
+        let model = self.model().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let answer = std::env::var("BLAZE_PRETEND_ANSWER").unwrap_or_default();
+            if answer == "no" {
+                return reply(Answer::Refused);
+            }
+            let done = model.lock().unwrap().apply(&change);
+            match &*answer {
+                "never" => std::mem::forget(reply),
+                _ => reply(done),
+            }
+        });
     }
 }

@@ -73,7 +73,8 @@ impl AppCore {
         self.library_can_change() && here.is_some_and(|c| self.album_takes_photos(c))
     }
 
-    fn album_name(&self, album: &CollectionId) -> String {
+    /// What people call it.
+    pub fn album_name(&self, album: &CollectionId) -> String {
         let tree = self.library_view.as_ref().map(|v| &v.tree);
         tree.and_then(|t| t.get(album)).map_or(String::new(), title)
     }

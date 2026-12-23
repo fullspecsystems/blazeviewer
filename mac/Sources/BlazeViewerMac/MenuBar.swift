@@ -195,6 +195,26 @@ final class MenuBar: NSObject {
         }
     }
 
+    private var canChangeAlbums = false
+    private var fileMenu: NSMenu?
+    private static let albumCommands = [
+        "toggle_favorite", "add_to_album", "remove_from_album",
+        "favorite_selected", "add_selected_to_album", "remove_selected_from_album",
+    ]
+
+    /// The commands that change a photo library. In a folder, and in a library that can't be changed,
+    /// nothing of them shows.
+    func syncAlbums(change: Bool, remove: Bool, favorite: Bool, selected: Int) {
+        canChangeAlbums = change
+        for id in Self.albumCommands { items[id]?.isHidden = !change }
+        guard change else { return }
+        items["toggle_favorite"]?.title = favorite ? "Remove from Favorites" : "Favorite"
+        items["remove_from_album"]?.isEnabled = remove
+        items["favorite_selected"]?.isEnabled = selected > 0
+        items["add_selected_to_album"]?.isEnabled = selected > 0
+        items["remove_selected_from_album"]?.isEnabled = selected > 0 && remove
+    }
+
     /// Apply a fresh `SetMenuState`: check marks, enabled flags, the Undo label.
     func sync(_ s: MenuStateFfi) {
         let check = { (id: String, on: Bool) in
@@ -500,6 +520,13 @@ final class MenuBar: NSObject {
             // destination, and convention puts the destructive one last.
             quickSortFlyout(),
             sortSelectedFlyout(),
+            // Only in a photo library that can be changed (task #258).
+            item("toggle_favorite", "Favorite"),
+            item("add_to_album", "Add to Album…"),
+            item("remove_from_album", "Remove from Album"),
+            item("favorite_selected", "Favorite Selected"),
+            item("add_selected_to_album", "Add Selected to Album…"),
+            item("remove_selected_from_album", "Remove Selected from Album"),
             sep(),
             // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫ (⇧⌘⌫ is
             // Finder's Empty Trash). ⌘-chords, so no double-fire vs the bare Del keys.
@@ -508,6 +535,9 @@ final class MenuBar: NSObject {
             item("delete_permanent", "Delete Immediately…", key: backspace, mods: [.command, .option]),
         ]))
 
+        fileMenu = main.items.last?.submenu
+        fileMenu?.delegate = self
+        syncAlbums(change: false, remove: false, favorite: false, selected: 0)
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
             textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),
@@ -726,6 +756,10 @@ extension MenuBar: NSMenuDelegate {
     /// The rows come from the same core list the playback bar's popover and `Shift+C` use,
     /// so the three cannot disagree; row 0 is always Off.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === fileMenu {
+            model?.syncAlbumCommands() // whether the photo on screen is a favorite
+            return
+        }
         guard let model else { return }
         // Asked before Edit opens, and before ⌘Z looks for its item.
         if menu === items["undo"]?.menu {
@@ -790,7 +824,8 @@ extension MenuBar: NSMenuDelegate {
         if menu === quickSortMenu {
             menu.removeAllItems()
             for row in Self.quickSortRows(
-                model: model, enabled: canQuickSort, target: self, selector: #selector(fire(_:))
+                model: model, enabled: canQuickSort || canChangeAlbums, target: self,
+                selector: #selector(fire(_:))
             ) {
                 menu.addItem(row)
             }

@@ -86,6 +86,8 @@ pub struct AppCoreHandle {
     /// prompt, the loading/scanning headline) — the host pulls it via `dialog_message()`
     /// right after the marker (stash + pull, like the clipboard; gotcha #3).
     dialog_message: String,
+    /// The albums in the list that's up.
+    album_choices: Vec<blaze_app_core::library_change::AlbumChoice>,
     /// The inline error under the password field after a wrong attempt ("" = none) —
     /// pulled via `dialog_password_error()` with each `ShowDialog("password")`.
     password_error: String,
@@ -220,6 +222,7 @@ impl AppCoreHandle {
             last_slide_interval: std::time::Duration::ZERO,
             shown_dialog: None,
             dialog_message: String::new(),
+            album_choices: Vec::new(),
             password_error: String::new(),
             keymap_draft: None,
             keymap_dirty: false,
@@ -1977,6 +1980,67 @@ impl AppCoreHandle {
         self.core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::QuitAnswered { quit, remember },
         ));
+    }
+
+    /// The open photo library can be changed from here (task #258).
+    fn library_can_change(&self) -> bool {
+        self.core.library_can_change()
+    }
+
+    /// The album on screen is one someone made, so photos can be taken out of it.
+    fn can_remove_from_album(&self) -> bool {
+        self.core.in_an_album_that_can_change()
+    }
+
+    /// The photo on screen is a favorite.
+    fn is_favorite_here(&self) -> bool {
+        let here = self.core.displayed_item;
+        here.is_some_and(|i| self.core.is_favorite(i))
+    }
+
+    /// The album a number key adds to, by name. Empty = none yet.
+    fn album_slot_title(&self, slot: usize) -> String {
+        let album = u8::try_from(slot)
+            .ok()
+            .and_then(|s| self.core.album_of_slot(s));
+        album.map_or(String::new(), |a| self.core.album_name(&a))
+    }
+
+    /// The list of albums to choose from: how many photos it's for, and the number key it's also for.
+    fn choosing_count(&self) -> usize {
+        self.core.choosing_for().0
+    }
+    fn choosing_key(&self) -> String {
+        self.core.choosing_for().1
+    }
+    /// Reads the albums, for the getters below. Returns how many there are.
+    fn read_album_choices(&mut self) -> usize {
+        self.album_choices = self.core.album_choices();
+        self.album_choices.len()
+    }
+    fn album_choice(&self, i: usize, what: u8) -> String {
+        let Some(c) = self.album_choices.get(i) else {
+            return String::new();
+        };
+        match what {
+            0 => c.id.to_string(),
+            1 => c.title.clone(),
+            2 => c.inside.clone(),
+            _ => c.key.clone(),
+        }
+    }
+    fn album_chosen(&mut self, id: String) {
+        self.choose(blaze_app_core::library_change::AlbumChosen::Album(
+            id.into(),
+        ));
+    }
+    fn new_album_named(&mut self, title: String) {
+        self.choose(blaze_app_core::library_change::AlbumChosen::New(title));
+    }
+    fn choose(&mut self, chosen: blaze_app_core::library_change::AlbumChosen) {
+        self.core.now = Instant::now();
+        let answer = contract::DialogResult::AlbumChosen(chosen);
+        self.core.handle(CoreEvent::DialogResolved(answer));
     }
 
     /// The question about losing the selection answered.
@@ -6242,6 +6306,17 @@ mod ffi {
         fn dialog_confirm_answered(&mut self, confirmed: bool);
         fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
         fn dialog_lose_selection_answered(&mut self, quit: bool);
+        fn library_can_change(&self) -> bool;
+        fn can_remove_from_album(&self) -> bool;
+        fn is_favorite_here(&self) -> bool;
+        fn album_slot_title(&self, slot: usize) -> String;
+        fn choosing_count(&self) -> usize;
+        fn choosing_key(&self) -> String;
+        fn read_album_choices(&mut self) -> usize;
+        // 0 its id / 1 its name / 2 the folders it's in / 3 its key
+        fn album_choice(&self, i: usize, what: u8) -> String;
+        fn album_chosen(&mut self, id: String);
+        fn new_album_named(&mut self, title: String);
         fn asks_about_selection(&mut self) -> bool;
         fn copy_failed(&mut self);
         fn copy_question_stands(&self) -> bool;

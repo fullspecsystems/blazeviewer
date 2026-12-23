@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, date, loading, scanning
+    case password, ask, page, date, album, loading, scanning
     var id: String { rawValue }
 }
 
@@ -38,9 +38,51 @@ final class CoreModel {
     private var pageDeck: UInt64 = 0
     /// The years there are photos from (task #267).
     private(set) var datesHere = ""
+    /// The list of albums that's up: what it offers, for how many photos, and for which number key.
+    private(set) var albumChoices: [AlbumChoiceRow] = []
+    private(set) var choosingCount = 0
+    private(set) var choosingKey = ""
 
     /// What a date someone is typing means, or empty.
     func dateMeant(_ text: String) -> String { core.date_meant(text).toString() }
+
+    /// The File menu is about to open, or the library or its album is another one.
+    func syncAlbumCommands() {
+        menuBar?.syncAlbums(
+            change: canChangeLibrary, remove: canRemoveFromAlbum,
+            favorite: canChangeLibrary && core.is_favorite_here(), selected: selectedCount)
+    }
+
+    // MARK: The list of albums (task #258)
+
+    var albumSheetTitle: String {
+        let photos = choosingCount == 1 ? "" : " \(choosingCount) Photos"
+        return choosingKey.isEmpty ? "Add\(photos) to Album" : "Album for the Key"
+    }
+
+    /// Only a key that has no album yet needs a word about what happens.
+    var albumSheetNote: String {
+        guard !choosingKey.isEmpty else { return "" }
+        let now = choosingCount == 1 ? "This photo is" : "\(choosingCount) photos are"
+        return "\(now) added now. From then on, \(choosingKey) adds to that album."
+    }
+
+    func chooseAlbum(_ id: String) {
+        core.album_chosen(id)
+        kick()
+        drainEffects()
+    }
+
+    func nameAlbum(_ title: String) {
+        core.new_album_named(title)
+        kick()
+        drainEffects()
+    }
+
+    func closeAlbumSheet() {
+        core.dialog_dismissed()
+        drainEffects()
+    }
 
     func resolveDate(_ text: String?) {
         if let text {
@@ -324,6 +366,10 @@ final class CoreModel {
     private(set) var selectedOnly = false
     /// Some of them are files, so they can be moved.
     private(set) var selectedFiles = false
+    /// An open photo library that can be changed (task #258), and whether photos can be taken out of the
+    /// album on screen.
+    private(set) var canChangeLibrary = false
+    private(set) var canRemoveFromAlbum = false
     /// "4 photos", "1 video", "3 items".
     private(set) var selectedWords = ""
     /// The photo on screen is selected.
@@ -1766,6 +1812,12 @@ final class CoreModel {
         if canReveal {
             add("reveal", revealTitle)
         }
+        if core.library_can_change() {
+            menu.addItem(.separator())
+            add("toggle_favorite", core.is_favorite_here() ? "Remove from Favorites" : "Favorite")
+            add("add_to_album", "Add to Album…")
+            if core.can_remove_from_album() { add("remove_from_album", "Remove from Album") }
+        }
         // Quick Sort (task #136) — the mouse route to the feature, which otherwise has none.
         // **One row**, not one per slot: this menu is already eighteen items, and a flyout
         // keeps the whole feature to a single line of it. Only individual files can move.
@@ -1851,6 +1903,15 @@ final class CoreModel {
             datesHere = core.dates_here().toString()
             pageDeck = core.page_deck()
             activeSheet = .date
+        case "choose_album":
+            let albums = 0..<Int(core.read_album_choices())
+            albumChoices = albums.map { i in
+                let read = { (what: UInt8) in self.core.album_choice(UInt(i), what).toString() }
+                return AlbumChoiceRow(id: read(0), title: read(1), inside: read(2), key: read(3))
+            }
+            choosingCount = Int(core.choosing_count())
+            choosingKey = core.choosing_key().toString()
+            activeSheet = .album
         case "ask_image":
             askEntry = "" // each Ask starts blank
             activeSheet = .ask
@@ -2506,7 +2567,17 @@ final class CoreModel {
     /// sixteen "Slot 12 (unset)" rows would be noise, and the flyout's own
     /// "Configure Slots…" footer is the route to setting one up.
     func quickSortMenuRows() -> [QuickSortMenuRow] {
-        quickSortSlots()
+        if core.library_can_change() {
+            // In a photo library the same keys add to albums.
+            return quickSortSlots().compactMap { slot in
+                let album = core.album_slot_title(UInt(slot.index)).toString()
+                guard !album.isEmpty else { return nil }
+                return QuickSortMenuRow(
+                    actionId: "quick_sort_\(slot.index + 1)", slot: Int(slot.index),
+                    title: "Add to \(album)", badge: slot.chord)
+            }
+        }
+        return quickSortSlots()
             .filter { !$0.folder.isEmpty }
             .map { slot in
                 QuickSortMenuRow(
@@ -3416,6 +3487,9 @@ final class CoreModel {
             emptyAlbum = core.empty_album().toString()
             treeIsLibrary = core.tree_is_library()
             menuBar?.syncPlace(library: treeIsLibrary, order: core.album_order())
+            canChangeLibrary = core.library_can_change()
+            canRemoveFromAlbum = core.can_remove_from_album()
+            syncAlbumCommands()
             refreshInspector()
             refreshExportPanel()
             refreshTree()
