@@ -2666,6 +2666,15 @@
         "priority": "low",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 266,
+        "title": "Share the photo through the system's own share sheet",
+        "description": "The owner, 2026-12-23, pinned for later: a Share command that opens the system's own share sheet. Blaze never had one: until now it was only a word in export-plan.md's rung 7 (Later). On the Mac it's NSSharingServicePicker, with Share… in the File menu and the context menu, and a toolbar button if there's room. Windows has a share window of its own (DataTransferManager); Linux has nothing common to all desktops. To decide: what gets shared (the file as it is, or an export without its location and camera data), how that's offered, and several selected photos at once. A photo from the Photos library has to be fetched in full first, the way Export does (`run_errand`), and an item inside an archive has no file, so it has to be handed over from memory: nothing extracted may stay on disk. Sharing sends a photo off the computer, so only ever on an explicit command. Mockup first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
