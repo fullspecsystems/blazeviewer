@@ -19,6 +19,10 @@ pub struct Selection {
     left: HashSet<String>,
     /// What was selected in the places left behind, for coming back.
     elsewhere: HashMap<PathBuf, HashSet<String>>,
+    /// Places where nothing can be done with a selection yet, such as archives.
+    idle: HashSet<PathBuf>,
+    /// Someone has said that this selection may be lost: the `changes` it had then.
+    pub(crate) may_go: Option<u64>,
     /// Where the selected photos are in the deck, in rising order. One that isn't in the deck
     /// (deleted, or not listed yet) stays selected without counting.
     items: Arc<[usize]>,
@@ -150,6 +154,28 @@ impl Selection {
         }
         self.anchor = None;
         self.find(0, HashSet::new(), ids);
+    }
+
+    /// Whether this place is one where nothing can be done with a selection.
+    pub(crate) fn note_idle(&mut self, idle: bool) {
+        if idle {
+            self.idle.insert(self.place.clone());
+        } else {
+            self.idle.remove(&self.place);
+        }
+    }
+
+    /// How many are selected here, in other albums of this library too, and in the places left
+    /// behind.
+    pub(crate) fn at_stake(&self) -> (usize, usize) {
+        let counts = |place: &PathBuf| !self.idle.contains(place);
+        let here = if counts(&self.place) {
+            self.ids.len()
+        } else {
+            0
+        };
+        let elsewhere = self.elsewhere.iter().filter(|(place, _)| counts(place));
+        (here, elsewhere.map(|(_, ids)| ids.len()).sum())
     }
 
     /// The deck has grown at its end. `ids` are the new photos', from `first` on.

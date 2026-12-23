@@ -7,7 +7,46 @@ use super::*;
 use crate::app_core::QuitWait;
 use crate::settings::EscFullscreen;
 
+/// From this many selected photos on, quitting asks first. The owner's number (task #275): one or two
+/// are selected again before the question is read.
+const ASK_FROM: usize = 5;
+
 impl AppCore {
+    /// Quitting would lose a selection that took some work, so ask, unless that's been answered. The
+    /// host calls this while there's still a window to ask in, before [`may_quit`](Self::may_quit).
+    /// `true`: don't quit. If the answer is to quit, the core does so itself.
+    pub fn asks_about_selection(&mut self) -> bool {
+        let (here, elsewhere) = self.selection.at_stake();
+        let answered = self.selection.may_go == Some(self.selection.changes());
+        if here + elsewhere < ASK_FROM || answered || self.quit_waits == QuitWait::Yes {
+            return false;
+        }
+        let what = if elsewhere == 0 && here == self.selection.len() {
+            self.selection_words()
+        } else {
+            format!("{} items", here + elsewhere)
+        };
+        let where_to = match elsewhere {
+            0 => String::new(),
+            n if here == 0 && n == 1 => ", in another folder or library".into(),
+            _ if here == 0 => ", in other folders or libraries".into(),
+            n => format!(", {n} of them in other folders or libraries"),
+        };
+        let message = format!("{what} are selected{where_to}. If you quit, the selection is lost.");
+        self.effects
+            .push(contract::CoreEffect::ShowLoseSelection { message });
+        true
+    }
+
+    /// The answer to [`ShowLoseSelection`](contract::CoreEffect::ShowLoseSelection).
+    pub(super) fn answer_lose_selection(&mut self, quit: bool) {
+        self.effects.push(contract::CoreEffect::CloseDialog);
+        if quit {
+            self.selection.may_go = Some(self.selection.changes());
+            self.dispatch_action(Action::Quit);
+        }
+    }
+
     /// Esc was pressed and nothing closer, such as a list or a dialog, wanted it.
     pub fn escape_pressed(&mut self) {
         // Already quitting, and finishing files. Asking again means stop waiting.
@@ -247,6 +286,112 @@ mod tests {
             assert_eq!((quits(&core), core.windowed), (quit, !quit));
             assert_eq!(core.settings.esc_fullscreen, setting);
         }
+    }
+
+    /// A core with `n` photos in a folder, all selected.
+    fn with_selected(n: usize) -> AppCore {
+        let mut core = core(EscFullscreen::Ask, true, false);
+        folder(&mut core, "/trip", n);
+        (0..n).for_each(|i| core.click_selected(i, false));
+        core.effects.clear();
+        core
+    }
+
+    fn folder(core: &mut AppCore, name: &str, n: usize) {
+        let root = std::path::PathBuf::from(name);
+        let paths = (0..n).map(|i| root.join(format!("{i:03}.jpg"))).collect();
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(paths));
+        core.root = root;
+        core.selection_arrives();
+    }
+
+    fn asked(core: &mut AppCore) -> Option<String> {
+        let effects = std::mem::take(&mut core.effects);
+        effects.into_iter().find_map(|e| match e {
+            E::ShowLoseSelection { message } => Some(message),
+            _ => None,
+        })
+    }
+
+    fn answer(core: &mut AppCore, quit: bool) {
+        let answer = DialogResult::LoseSelectionAnswered(quit);
+        core.handle(CoreEvent::DialogResolved(answer));
+    }
+
+    /// Nobody loses an hour of selecting by bumping Esc.
+    #[test]
+    fn five_selected_photos_arent_lost_without_a_question() {
+        let mut core = with_selected(4);
+        press_esc(&mut core);
+        assert!(quits(&core), "four are selected again in no time");
+
+        let mut core = with_selected(5);
+        press_esc(&mut core);
+        assert!(!quits(&core));
+        let said = "5 photos are selected. If you quit, the selection is lost.";
+        assert_eq!(asked(&mut core).as_deref(), Some(said));
+        // Esc on the question closes it.
+        let kind = Some(DialogKind::LoseSelection);
+        core.handle(CoreEvent::DialogResolved(DialogResult::Dismissed(kind)));
+        assert!(!quits(&core) && core.selection.len() == 5);
+        // Cmd+Q asks as well, and Keep Browsing keeps everything.
+        core.handle(CoreEvent::MenuAction(Action::Quit));
+        assert!(asked(&mut core).is_some());
+        answer(&mut core, false);
+        assert!(!quits(&core) && core.selection.len() == 5);
+        // Quit means it, and the host may ask again on its way out.
+        assert!(core.asks_about_selection());
+        answer(&mut core, true);
+        assert!(quits(&core));
+        assert!(!core.asks_about_selection() && core.may_quit());
+        // Another photo is another selection.
+        core.click_selected(0, false);
+        core.click_selected(0, false);
+        assert!(core.asks_about_selection());
+    }
+
+    #[test]
+    fn what_was_selected_in_other_folders_counts() {
+        let mut core = with_selected(3);
+        folder(&mut core, "/other", 9);
+        assert!(!core.asks_about_selection());
+        core.click_selected(4, false);
+        core.click_selected(5, false);
+        assert!(core.asks_about_selection());
+        let said =
+            "5 items are selected, 3 of them in other folders or libraries. If you quit, the \
+                    selection is lost.";
+        assert_eq!(asked(&mut core).as_deref(), Some(said));
+        core.deselect_all();
+        assert!(!core.asks_about_selection());
+    }
+
+    /// Nothing can be done with photos selected in an archive yet, so nothing is lost.
+    #[test]
+    fn a_selection_in_an_archive_isnt_worth_a_question() {
+        struct Entries;
+        impl blaze_source::ItemSource for Entries {
+            fn len(&self) -> usize {
+                20
+            }
+            fn name(&self, _: usize) -> &str {
+                "a.jpg"
+            }
+            fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+                Ok(Vec::new())
+            }
+        }
+        let mut core = core(EscFullscreen::Ask, true, false);
+        core.source = std::sync::Arc::new(Entries);
+        core.root = "/a.zip".into();
+        core.selection_arrives();
+        let ids = (0..20).map(|i| (i, i.to_string()));
+        core.selection.set(ids, true);
+        assert_eq!(core.selection.len(), 20);
+        assert!(!core.asks_about_selection());
+        // Nor after going on to a folder.
+        folder(&mut core, "/other", 9);
+        assert!(!core.asks_about_selection());
     }
 
     /// Esc on the question means no to both, so Esc twice never quits.

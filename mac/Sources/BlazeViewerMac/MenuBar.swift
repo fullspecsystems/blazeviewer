@@ -410,6 +410,12 @@ final class MenuBar: NSObject {
         model?.selectSubtitleTrack(row)
     }
 
+    private func closeWindowItem() -> NSMenuItem {
+        let item = system("Close Window", #selector(WindowCloser.close(_:)), key: "w")
+        item.target = WindowCloser.shared
+        return item
+    }
+
     private func system(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = nil // first responder / NSApp
@@ -479,7 +485,7 @@ final class MenuBar: NSObject {
             // window is key — the custom NSMenu replaced SwiftUI's default File menu,
             // which had supplied this for free (its absence is why ⌘W stopped closing
             // Settings). Placed after the Open group per convention (Preview, TextEdit).
-            system("Close Window", #selector(NSWindow.performClose(_:)), key: "w"),
+            closeWindowItem(),
             sep(),
             item("save_rotation", "Save Rotation", key: "s", enabled: false),
             // Image export (task #89). ⇧⌘E is Photos' Export shortcut: it enters Export mode,

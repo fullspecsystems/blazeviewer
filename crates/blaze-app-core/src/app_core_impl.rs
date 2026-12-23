@@ -850,7 +850,7 @@ impl AppCore {
             // Quick Sort (task #136): file the photo into slot `i`'s folder. The press itself
             // does no I/O — see `quick_sort_to_slot`.
             Action::QuickSort(i) => self.quick_sort_to_slot(i),
-            Action::Quit if !self.may_quit() => {}
+            Action::Quit if self.asks_about_selection() || !self.may_quit() => {}
             Action::Quit | Action::Documentation | Action::ToggleToolbar => self
                 .effects
                 .push(contract::CoreEffect::ShellFlowAction(action)),
@@ -1105,6 +1105,7 @@ impl AppCore {
                 self.answer_delete_confirm(confirmed);
             }
             R::QuitAnswered { quit, remember } => self.answer_quit_prompt(quit, remember),
+            R::LoseSelectionAnswered(quit) => self.answer_lose_selection(quit),
             R::CopyAnswered {
                 with_file,
                 remember,

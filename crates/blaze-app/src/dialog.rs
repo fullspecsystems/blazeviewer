@@ -45,6 +45,8 @@ pub enum DialogKind {
     Message,
     /// Esc in full screen: quit, or leave full screen, with "Remember my choice".
     QuitPrompt,
+    /// Quitting would lose what's selected (task #275).
+    LoseSelection,
     /// After copying a photo: include the original file?
     CopyPrompt,
     /// An archive password prompt: a lock icon + the prompt, a masked text field,
@@ -609,6 +611,9 @@ impl DialogWindow {
             DialogKind::Confirm => (450.0, 172.0, false, "Confirm Delete".to_string()),
             DialogKind::Message => (470.0, 185.0, false, blaze_app_core::APP_NAME.to_string()),
             DialogKind::QuitPrompt => (450.0, 200.0, false, blaze_app_core::APP_NAME.to_string()),
+            DialogKind::LoseSelection => {
+                (450.0, 185.0, false, blaze_app_core::APP_NAME.to_string())
+            }
             DialogKind::CopyPrompt => (510.0, 262.0, false, "Copy Photo".to_string()),
             DialogKind::Password => (500.0, 250.0, false, "Password Required".to_string()),
             DialogKind::AskImage => (500.0, 320.0, false, "Ask About Image".to_string()),
@@ -1144,6 +1149,9 @@ impl DialogWindow {
             DialogKind::QuitPrompt => {
                 confirm_click = quit_dialog(ctx, &msg, remember);
             }
+            DialogKind::LoseSelection => {
+                confirm_click = lose_selection_dialog(ctx, &msg);
+            }
             DialogKind::CopyPrompt => {
                 confirm_click = copy_dialog(ctx, remember);
             }
@@ -1668,6 +1676,38 @@ fn quit_dialog(ctx: &egui::Context, message: &str, remember: &mut bool) -> Optio
                 ui.add(egui::Label::new(message).wrap());
                 ui.add_space(pbui::GAP);
                 ui.checkbox(remember, "Remember my choice");
+            });
+        });
+    result
+}
+
+/// Quitting would lose what's selected (task #275): `Some(true)` to quit, or `Some(false)`, the
+/// default, to go on browsing. So is Esc.
+fn lose_selection_dialog(ctx: &egui::Context, message: &str) -> Option<bool> {
+    let mut result = None;
+    let p = pbui::Palette::new(ctx.style().visuals.dark_mode);
+    // Right-to-left: [Quit] [Keep Browsing].
+    button_bar(ctx, "lose_selection_bar", |ui| {
+        let keep = pbui::primary_button(ui, &p, "Keep Browsing");
+        if keep.clicked() {
+            result = Some(false);
+        }
+        if pbui::secondary_button(ui, "Quit").clicked() {
+            result = Some(true);
+        }
+        if ui.memory(|m| m.focused().is_none()) {
+            keep.request_focus();
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            let (icon, tone) = (pbui::icon::Icon::Help, pbui::icon::Tone::Accent);
+            pbui::icon::lead_row(ui, &p, icon, tone, |ui| {
+                let title = format!("Quit {}?", blaze_app_core::APP_NAME);
+                ui.label(egui::RichText::new(title).size(16.0));
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(message).wrap());
             });
         });
     result

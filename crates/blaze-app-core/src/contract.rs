@@ -130,6 +130,8 @@ pub enum DialogKind {
     GoToDate,
     /// Esc in full screen asks before it quits (task #244).
     QuitPrompt,
+    /// Quitting would lose what's selected (task #275).
+    LoseSelection,
     /// After copying a photo: include the original file?
     /// ([`crate::frame_capture::COPY_PROMPT`])
     CopyPrompt,
@@ -383,6 +385,8 @@ pub enum DialogResult {
         quit: bool,
         remember: bool,
     },
+    /// The [`CoreEffect::ShowLoseSelection`] question answered: `true` = quit.
+    LoseSelectionAnswered(bool),
     /// The [`DialogKind::CopyPrompt`] answered: whether Copy includes the original file.
     CopyAnswered {
         with_file: bool,
@@ -564,6 +568,9 @@ pub enum CoreEffect {
     /// choice" checkbox, and the buttons Leave Full Screen and Quit, the default. Esc on the
     /// question closes it and changes nothing.
     ShowQuitPrompt { message: String },
+    /// Ask "Quit Blaze Viewer?" with `message` under it, and the buttons Keep Browsing, the default,
+    /// and Quit. Esc is Keep Browsing. Nothing to do when that question is already on screen.
+    ShowLoseSelection { message: String },
     /// Leave the Mac's own full screen, which the host controls.
     LeaveNativeFullscreen,
     /// A video failed because Windows lacks the codec, and a Microsoft Store extension

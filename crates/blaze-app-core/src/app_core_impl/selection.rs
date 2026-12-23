@@ -193,6 +193,10 @@ impl AppCore {
         let source = self.source.clone();
         let ids = || (0..source.len()).map(|i| item_id(source.as_ref(), i));
         self.selection.arrive(&self.root, ids);
+        // As in `can_act_on_selected`, the last one tells. An empty folder is still a folder.
+        let last = source.len().checked_sub(1);
+        let idle = !source.remote() && last.is_some_and(|i| source.path(i).is_none());
+        self.selection.note_idle(idle);
         // While it's still being read, the rest comes later. An album of a photo library is never
         // all there is.
         if !self.scanning && !self.source.remote() {

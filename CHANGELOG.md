@@ -15,7 +15,11 @@ with any pre-release suffix carried only by the tag.
 - The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
   slideshow then go through those alone. The buttons below send them to one of your Quick Sort
   folders or to the Trash, and one Undo brings them all back.
-- Each folder keeps its selection until you quit. Nothing about it is saved.
+- Each folder keeps its selection until you quit. Nothing about it is saved, so Blaze asks before
+  it quits when five or more photos are selected.
+- **Dates while moving fast.** On the Mac, the date goes by while you hold a key to race through
+  your photos: when each one was taken, or when its file was last changed. Choose the format, or
+  turn it off, in Settings > General.
 - **Refresh**, in the View menu, reads the folder again and stays at the photo you're on. Use it when files
   were added or changed while Blaze was open. The key is F5, or Option-Command-R on a Mac.
 

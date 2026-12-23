@@ -22,8 +22,20 @@ the published manual. Use the Git history of this file for earlier releases.
 - Every other key still acts on the photo on screen only. Say so plainly: Delete deletes one photo.
 - Files can be moved and deleted, photos inside an archive or pages of a PDF can only be selected.
 - Kept for each folder until Blaze quits, never saved. The Privacy guide can say that.
+- With five or more selected, counting other folders too, Blaze asks before it quits: **Keep Browsing**
+  (Return and Esc) or **Quit**.
 - Guides: Thumbnails or a new Selecting guide, Quick Sort, Delete and Undo, Shortcuts. New pictures of
   the Thumbnails panel, Mac and Windows. Exporting several at once doesn't exist yet.
+
+**Unreleased · Rowan · Dates while moving fast (Mac for now, Windows and Linux to follow)**
+
+- While someone holds a key to race through photos, the date goes by in the info line's place, with the
+  time in small type under it. Also in a very fast slideshow, or when tapping four photos in a second.
+  It goes a second after the last one, and the info line comes back.
+- It's the date the photo was taken (EXIF), or else when its file was last changed.
+- **Settings ▸ General ▸ Navigation ▸ Dates while moving fast**: Off, System format (the default, with
+  the system's 12 or 24 hours), 2019-08-24, Aug 24, 2019 and 24 Aug 2019.
+- Guides: Browsing, Settings. One picture taken while holding a key would explain it best.
 
 **Unreleased · Rowan · Refresh (all platforms)**
 

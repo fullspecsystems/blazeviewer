@@ -664,6 +664,7 @@ final class CoreModel {
             })
 
         AppDelegate.quitHandlers = (
+            asks: { [weak self] in self?.asksAboutSelection() ?? false },
             prepare: { [weak self] in self?.core.prepare_to_quit() ?? true },
             poll: { [weak self] in self?.core.poll_exit() ?? 0 },
             failures: { [weak self] in self?.core.take_quit_failures().toString() ?? "" }
@@ -1828,6 +1829,8 @@ final class CoreModel {
             presentPhotosAccessAlert(denied: kind == "photos_denied")
         case "quit":
             presentQuitPrompt(core.dialog_message().toString())
+        case "lose_selection":
+            presentLoseSelection(core.dialog_message().toString())
         case "copy":
             if core.copy_question_stands() {
                 presentCopyPrompt(core.dialog_message().toString())
@@ -1970,6 +1973,35 @@ final class CoreModel {
                 let remember = alert.suppressionButton?.state == .on
                 self.core.dialog_quit_answered(response == .alertFirstButtonReturn, remember)
                 if remember { self.escAnswersRemembered += 1 }
+            }
+            self.kick()
+            self.drainEffects()
+        }
+    }
+
+    /// Closing the window or quitting would lose what's selected (task #275), and the window asks about
+    /// that now.
+    func asksAboutSelection() -> Bool {
+        guard core.asks_about_selection() else { return false }
+        if hostWindow?.isMiniaturized == true { hostWindow?.deminiaturize(nil) }
+        kick()
+        drainEffects()
+        return true
+    }
+
+    /// Return and Esc both go on browsing.
+    private func presentLoseSelection(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Quit \(appName)?"
+        alert.informativeText = message
+        alert.addButton(withTitle: "Keep Browsing")
+        alert.addButton(withTitle: "Quit")
+        presentQuestion(alert) { [weak self] response in
+            guard let self else { return }
+            if response == .cancel {
+                self.core.dialog_dismissed()
+            } else {
+                self.core.dialog_lose_selection_answered(response == .alertSecondButtonReturn)
             }
             self.kick()
             self.drainEffects()
@@ -4776,6 +4808,7 @@ final class CoreModel {
                 button.isHidden = fs
             }
         }
+        WindowCloser.shared.adopt(window, model: self)
         // Re-assert the toolbar if SwiftUI swapped its own in during a scene update — the
         // same defeat-the-framework pattern used above (identity check preserves the user's
         // Hide-Toolbar choice, which keeps *our* object, just hidden). Only after the

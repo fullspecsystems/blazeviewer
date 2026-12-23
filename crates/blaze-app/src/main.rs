@@ -960,6 +960,8 @@ enum DialogOutcome {
     /// A Confirm dialog answered (`true` = the destructive action was confirmed).
     ConfirmAnswered(bool),
     /// Esc in full screen: quit (or leave full screen), and whether to remember it.
+    /// Whether to quit although the selection is lost.
+    LoseSelectionAnswered(bool),
     QuitAnswered {
         quit: bool,
         remember: bool,
@@ -3674,6 +3676,9 @@ impl App {
                     quit: confirmed,
                     remember: self.dialog.as_ref().is_some_and(|d| d.remember),
                 },
+                Some(dialog::DialogKind::LoseSelection) => {
+                    DialogOutcome::LoseSelectionAnswered(confirmed)
+                }
                 Some(dialog::DialogKind::CopyPrompt) => DialogOutcome::CopyAnswered {
                     with_file: confirmed,
                     remember: self.dialog.as_ref().is_some_and(|d| d.remember),
@@ -3707,6 +3712,9 @@ impl App {
             DialogOutcome::ConfirmAnswered(c) => contract::DialogResult::ConfirmAnswered(c),
             DialogOutcome::QuitAnswered { quit, remember } => {
                 contract::DialogResult::QuitAnswered { quit, remember }
+            }
+            DialogOutcome::LoseSelectionAnswered(quit) => {
+                contract::DialogResult::LoseSelectionAnswered(quit)
             }
             DialogOutcome::CopyAnswered {
                 with_file,
@@ -3867,8 +3875,9 @@ impl App {
     /// 3. Exit the loop; `run_app` returns and `Drop` then frees the renderer
     ///    (VRAM) and joins the decode pool — all while the window is already gone.
     fn begin_exit(&mut self) {
-        // Files still being sorted are finished first. The core quits when they're done.
-        if !self.core.may_quit() {
+        // Files still being sorted are finished first. The core quits when they're done, or when
+        // someone has said that the selection may be lost.
+        if self.core.asks_about_selection() || !self.core.may_quit() {
             return;
         }
         // From here a new launch is refused and runs by itself: this process may live on a
@@ -4033,6 +4042,18 @@ impl App {
                             archive_optout: false,
                             store_url: None,
                         });
+                    }
+                    contract::CoreEffect::ShowLoseSelection { message } => {
+                        let kind = dialog::DialogKind::LoseSelection;
+                        if self.dialog.as_ref().is_none_or(|d| d.kind() != kind) {
+                            self.pending_dialog = Some(DialogRequest::Simple {
+                                kind,
+                                message,
+                                password_error: String::new(),
+                                archive_optout: false,
+                                store_url: None,
+                            });
+                        }
                     }
                     // Only the Mac has a second kind of full screen.
                     contract::CoreEffect::LeaveNativeFullscreen => {}
@@ -4980,6 +5001,11 @@ impl ApplicationHandler for App {
                             });
                             self.drain_effects(event_loop);
                         }
+                        // Here it's Keep Browsing.
+                        if kind == Some(dialog::DialogKind::LoseSelection) && enter && !repeat {
+                            self.route_dialog_outcome(DialogOutcome::LoseSelectionAnswered(false));
+                            self.drain_effects(event_loop);
+                        }
                         // And Image Only here.
                         if kind == Some(dialog::DialogKind::CopyPrompt) && enter && !repeat {
                             let remember = self.dialog.as_ref().is_some_and(|d| d.remember);
@@ -5829,6 +5855,7 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         contract::DialogKind::GoToDate => None,
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
         contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
+        contract::DialogKind::LoseSelection => Some(dialog::DialogKind::LoseSelection),
         contract::DialogKind::CopyPrompt => Some(dialog::DialogKind::CopyPrompt),
     }
 }
@@ -5850,6 +5877,7 @@ fn core_dialog_kind(kind: dialog::DialogKind) -> contract::DialogKind {
         dialog::DialogKind::Loading => contract::DialogKind::Loading,
         dialog::DialogKind::ExportSize => contract::DialogKind::ExportSize,
         dialog::DialogKind::QuitPrompt => contract::DialogKind::QuitPrompt,
+        dialog::DialogKind::LoseSelection => contract::DialogKind::LoseSelection,
         dialog::DialogKind::CopyPrompt => contract::DialogKind::CopyPrompt,
     }
 }

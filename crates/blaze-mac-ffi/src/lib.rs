@@ -1979,6 +1979,21 @@ impl AppCoreHandle {
         ));
     }
 
+    /// The question about losing the selection answered.
+    fn dialog_lose_selection_answered(&mut self, quit: bool) {
+        self.core.now = Instant::now();
+        self.core.handle(CoreEvent::DialogResolved(
+            contract::DialogResult::LoseSelectionAnswered(quit),
+        ));
+    }
+
+    /// Quitting would lose a selection, and the question about that is on its way: don't quit. Asked
+    /// while there's a window, before [`prepare_to_quit`](Self::prepare_to_quit).
+    fn asks_about_selection(&mut self) -> bool {
+        self.core.now = Instant::now();
+        self.core.asks_about_selection()
+    }
+
     /// The clipboard refused the picture.
     fn copy_failed(&mut self) {
         self.core.copy_failed();
@@ -3737,6 +3752,16 @@ impl AppCoreHandle {
                     self.core.dialog_open = true;
                     return Some(map_effect(C::ShowDialog(contract::DialogKind::QuitPrompt)));
                 }
+                C::ShowLoseSelection { message } => {
+                    let kind = contract::DialogKind::LoseSelection;
+                    if self.shown_dialog == Some(kind) && self.core.dialog_open {
+                        continue; // it's on screen
+                    }
+                    self.dialog_message = message;
+                    self.shown_dialog = Some(kind);
+                    self.core.dialog_open = true;
+                    return Some(map_effect(C::ShowDialog(kind)));
+                }
                 // Track what's shown (the winit shell's `self.dialog.kind()` mirror) and
                 // keep the core's `dialog_open` in sync — it pauses the slideshow while a
                 // dialog is up. About is the standalone NSApp panel, not tracked.
@@ -4578,6 +4603,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::Scanning => "scanning",
                     D::ExportSize => "export_size",
                     D::QuitPrompt => "quit",
+                    D::LoseSelection => "lose_selection",
                     D::CopyPrompt => "copy",
                 }
                 .to_string(),
@@ -6214,6 +6240,8 @@ mod ffi {
         fn dialog_closed(&mut self);
         fn dialog_confirm_answered(&mut self, confirmed: bool);
         fn dialog_quit_answered(&mut self, quit: bool, remember: bool);
+        fn dialog_lose_selection_answered(&mut self, quit: bool);
+        fn asks_about_selection(&mut self) -> bool;
         fn copy_failed(&mut self);
         fn copy_question_stands(&self) -> bool;
         fn dialog_copy_answered(&mut self, with_file: bool, remember: bool);

@@ -67,17 +67,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    /// Set by the model. `prepare` is false while files are still being sorted or exported. Then
+    /// Set by the model. `asks`: quitting would lose what's selected, and the window asks about that
+    /// now. `prepare` is false while files are still being sorted or exported. Then
     /// `poll` says where that stands: 0 quit now, 1 keep waiting, 2 stay open after all, and
     /// `failures` says what went wrong meanwhile, one to a line.
     @MainActor static var quitHandlers:
-        (prepare: () -> Bool, poll: () -> UInt8, failures: () -> String)?
+        (asks: () -> Bool, prepare: () -> Bool, poll: () -> UInt8, failures: () -> String)?
 
     /// The Dock, a closed window and a logout end up here without passing through the core, so
     /// this is where they finish sorted files and confirmed exports.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            guard let quit = Self.quitHandlers, !quit.prepare() else { return .terminateNow }
+            guard let quit = Self.quitHandlers else { return .terminateNow }
+            // Not once the window is gone: nobody could see the question. If the answer is to quit,
+            // the core starts over.
+            let window = NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
+            if window, quit.asks() { return .terminateCancel }
+            if quit.prepare() { return .terminateNow }
             var failures: [String] = []
             // `.common`, because AppKit runs a modal loop while it waits for the reply.
             let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
