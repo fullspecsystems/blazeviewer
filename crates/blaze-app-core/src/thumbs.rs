@@ -257,22 +257,30 @@ impl Thumbs {
     /// Whether it's time to plan the next tiles: one plan covers [`THUMB_MAX_FILL_JOBS`] at most, and
     /// the panels only speak up when they're scrolled. `lost` names photos that can't be shown at all.
     ///
-    /// Each yes needs less left than the one before, so this comes to an end, also when the cache
-    /// can't hold all the tiles in view.
+    /// Each yes needs half a plan's worth less left than the one before. So plans, which cost
+    /// something in a huge folder, aren't made for every tile, and this comes to an end, also when
+    /// the cache can't hold all the tiles in view.
     pub fn plan_again(&mut self, len: usize, lost: impl Fn(usize) -> bool) -> bool {
         let Some((visible, _)) = self.viewport.filter(|_| self.enabled && len > 0) else {
             return false;
         };
         let missing = (visible.0..=visible.1.min(len - 1))
-            .filter(|&i| self.cache.get(i).is_none() && !self.failed.contains(&i) && !lost(i))
+            .filter(|&i| self.cache.get(i).is_none_or(|e| e.stale))
+            .filter(|&i| !self.failed.contains(&i) && !lost(i))
             .count();
         let left = missing + self.waiting.len() + self.in_flight;
         let before = self.planned.filter(|p| p.0 == visible).map(|p| p.1);
-        if missing == 0 || before.is_some_and(|b| left >= b) {
+        if missing == 0 || before.is_some_and(|b| left + THUMB_MAX_FILL_JOBS / 2 > b) {
             return false;
         }
         self.planned = Some((visible, left));
         true
+    }
+
+    /// The tiles that were ordered are called off, so the next [`plan_again`](Self::plan_again)
+    /// starts over.
+    pub fn forget_plan(&mut self) {
+        self.planned = None;
     }
 
     /// Like [`offer`](Self::offer), but hands the picture back when the queue is full.
@@ -668,15 +676,42 @@ mod tests {
             "there's more to do, not less"
         );
         t.waiting.clear();
-        t.failed.extend(100..110);
-        assert!(t.plan_again(500, |_| false), "ten are never coming");
-        assert!(t.plan_again(500, |i| i < 120), "nor are these");
+        t.failed.extend(100..104);
+        assert!(!t.plan_again(500, |_| false), "a few aren't worth a plan");
+        t.failed.extend(104..112);
+        assert!(t.plan_again(500, |_| false), "half a batch is");
+        assert!(!t.plan_again(500, |i| i < 120), "eight more");
+        assert!(t.plan_again(500, |i| i < 124), "twelve more");
         assert!(!t.plan_again(500, |_| true), "nothing left to do");
         t.viewport = Some(((100, 900), (100, 900)));
         assert!(t.plan_again(500, |_| false), "and past the end is no photo");
         t.enabled = false;
         t.viewport = Some(((0, 5), (0, 5)));
         assert!(!t.plan_again(500, |_| false), "the strip was never opened");
+    }
+
+    /// A tile in the old colour is still up, and has to be made again like a missing one.
+    #[test]
+    fn filling_goes_on_for_tiles_that_are_out_of_date() {
+        let mut t = Thumbs::default();
+        t.enable();
+        t.viewport = Some(((0, 39), (0, 39)));
+        for i in 0..40 {
+            t.offer_tile(i, img(8, 8));
+        }
+        while t.working() {
+            t.poll(0);
+        }
+        assert!(!t.plan_again(500, |_| false), "all there");
+        t.refresh_where(|_| true);
+        assert!(t.plan_again(500, |_| false));
+        for i in 0..24 {
+            t.offer_tile(i, img(8, 8));
+        }
+        while t.working() {
+            t.poll(0);
+        }
+        assert!(t.plan_again(500, |_| false), "sixteen to go");
     }
 
     /// A cache that can't hold the tiles in view must not have them made for ever.

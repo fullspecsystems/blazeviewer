@@ -907,4 +907,29 @@ mod tests {
             .collect();
         assert!(twice.is_empty(), "{twice:?}");
     }
+
+    /// A tap on a key gives the photos all the decoders, so the tiles that were ordered are called
+    /// off. The strip shows the same photos as before, and nobody else asks for them again.
+    #[test]
+    fn a_quick_tap_doesnt_leave_the_strip_unfinished() {
+        let mut core = crate::app_core_impl::test_support::test_core();
+        let names = (0..200).map(|i| std::path::PathBuf::from(format!("p/{i}.jpg")));
+        core.source = std::sync::Arc::new(blaze_source::FsSource::new(names.collect()));
+        core.playlist = blaze_core::Playlist::new(200, 0).with_cursor(0);
+        core.thumbs.enable();
+        core.folder_tree_open = true;
+        core.left_tab = crate::overlay::LeftTab::Thumbnails;
+        core.thumbs.viewport = Some(((100, 110), (100, 110)));
+        core.fill_the_strip();
+        let ordered = |core: &AppCore| {
+            let all = core.pool.enqueued();
+            all.iter().filter(|k| k.0 == 105).count()
+        };
+        assert_eq!(ordered(&core), 1);
+        core.held.insert(crate::BlazeKey::Space, Action::Next);
+        core.request_prefetch();
+        core.held.clear();
+        core.fill_the_strip();
+        assert_eq!(ordered(&core), 2, "ordered again");
+    }
 }

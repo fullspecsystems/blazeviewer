@@ -3430,6 +3430,9 @@ impl AppCore {
                     jobs.push(Job::thumb(it, crate::thumbs::thumb_fit()));
                 }
             }
+        } else {
+            // This plan calls off any tiles that were ordered.
+            self.thumbs.forget_plan();
         }
         // Parked full-res originals go LAST — below the display ladder and the thumb fills — so
         // they only ever decode in the pool's genuinely spare capacity (#106.7 §5).

@@ -372,6 +372,9 @@ impl AppCore {
                 );
             }
         }
+        if !(parked && self.thumbs.enabled && self.thumbs_visible()) {
+            self.thumbs.forget_plan();
+        }
         lib.cancel_unless(|r| wants.contains(&(r.item, r.want)));
         let waiting: usize = self
             .pending_uploads
