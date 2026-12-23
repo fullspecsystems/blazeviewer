@@ -556,6 +556,7 @@ impl Action {
             Action::TogglePanels => "Hide/show panels",
             Action::OpenParent => "Open parent folder",
             Action::PrevFolder => "Previous folder",
+            Action::GoToPage if cfg!(target_os = "macos") => "Go to page or date",
             Action::GoToPage => "Go to page",
             Action::NextFolder => "Next folder",
             // A named feature (Title Case, like Apple's "Enter Full Screen") — our

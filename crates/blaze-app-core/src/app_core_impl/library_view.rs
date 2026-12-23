@@ -10,10 +10,13 @@ use crate::background::OpKind;
 use crate::library_fetch::{Connection, DiskSpace, Downloads, Errand, LibraryFetch, PIE_FOR};
 use crate::library_tree::{LibraryRow, LibraryTree};
 use crate::library_view::{
-    LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, Rest, FIRST, MAX_READERS,
+    Going, LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, Rest, FIRST, MAX_READERS,
 };
 use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder, LibrarySource};
 use std::collections::HashSet;
+
+/// As long as a Mac waits at most for the second click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(900);
 
 impl AppCore {
     /// Open a photo library at all of its photos. `wake` gets the window's attention from any
@@ -83,6 +86,22 @@ impl AppCore {
         self.remember_place(&mut view);
         let at = view.places.get(&what).cloned();
         self.load_collection(view, what, at);
+    }
+
+    /// A click on one of the albums in the panel. When that one is up already, it's the way back to
+    /// its newest photo, wherever that is in the album's own order.
+    pub fn click_collection(&mut self, what: CollectionId) {
+        let up = |v: &LibraryView| {
+            let long = |since| self.now.saturating_duration_since(since) >= DOUBLE_CLICK;
+            let here = v.loading.is_none() && v.current.as_ref() == Some(&what);
+            // Not for the second half of a double click that has just opened it.
+            here && v.up_since.is_none_or(long)
+        };
+        if self.library_view.as_ref().is_some_and(up) {
+            self.go_to_newest();
+        } else {
+            self.open_collection(what);
+        }
     }
 
     /// What browsing the open library may fetch from the internet, from now on and in every album.
@@ -285,6 +304,8 @@ impl AppCore {
         view.tree.reveal(&what);
         view.current = Some(what);
         view.read_as = read_as;
+        view.going_to = None;
+        view.up_since = Some(self.now);
 
         let start = at
             .and_then(|at| items.iter().position(|i| i.id == at))
@@ -322,7 +343,13 @@ impl AppCore {
                 }
                 Ok(Loaded::All(items)) if rest.items_due && self.source.remote() => {
                     rest.items_due = false;
+                    let going_to = view.going_to.take();
                     self.grow_album(items);
+                    match going_to {
+                        Some(Going::To(when)) => self.go_to_date(self.content_gen, when),
+                        Some(Going::Newest) => self.go_to_newest(),
+                        None => {}
+                    }
                 }
                 Ok(_) => {}
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,

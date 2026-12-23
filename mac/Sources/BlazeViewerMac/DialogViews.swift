@@ -170,6 +170,45 @@ struct ScanningSheetView: View {
     }
 }
 
+/// Go to Date (task #267). It says what it understood while someone types, so "last summer" is worth
+/// a try.
+struct DateSheetView: View {
+    let model: CoreModel
+    @State private var input = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let meant = model.dateMeant(input)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Go to Date").font(.headline)
+            TextField("2019, Aug 2019, or 2019-08-24", text: $input)
+                .focused($focused)
+                .onAppear { focused = true }
+            // Always one line, so the sheet doesn't jump while someone types.
+            Group {
+                if input.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text(model.datesHere)
+                } else if meant.isEmpty {
+                    Text("Type a year, a month, or a day.")
+                } else {
+                    Label(meant, systemImage: "calendar").foregroundStyle(.primary)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1, reservesSpace: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.resolveDate(nil) }.keyboardShortcut(.cancelAction)
+                Button("Go") { model.resolveDate(input) }.keyboardShortcut(.defaultAction)
+                    .disabled(meant.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 320)
+    }
+}
+
 struct PageSheetView: View {
     let model: CoreModel
     @State private var input = ""

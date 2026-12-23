@@ -245,6 +245,12 @@ fn opening_quickly(n: usize) -> Rig {
 }
 
 impl Rig {
+    fn jump(&mut self, id: &str) {
+        let core = &mut self.core;
+        let at = (0..core.source.len()).find(|&i| core.source.stable_id(i) == Some(id));
+        core.thumb_jump(at.unwrap());
+    }
+
     fn lists_albums(&self) -> bool {
         let rows = self.core.album_rows();
         rows.iter().any(|row| row.title == "2025/26")
@@ -1274,6 +1280,101 @@ fn the_info_line_and_details_say_where_a_photo_was_taken() {
     r.core.settings.info_show_filename = false;
     let line = r.core.info_line_content().unwrap();
     assert!(!line.contains("Vancouver"), "{line}");
+}
+
+/// The owner's wish: a click on All Photos, when it's open already, leads back to the newest photo.
+#[test]
+fn a_click_on_all_photos_leads_back_to_the_newest() {
+    let mut r = opened();
+    for order in [LibraryOrder::NewestFirst, LibraryOrder::OldestFirst] {
+        r.core.set_library_order(order);
+        r.settle();
+        r.pass(1000);
+        r.jump("e");
+        r.pass(50);
+        r.core.click_collection(CollectionId::All);
+        r.pass(50);
+        assert_eq!(r.at().1.as_deref(), Some("b"), "the only one with a date");
+        // On it already.
+        let asked = r.fake.times_asked();
+        r.core.click_collection(CollectionId::All);
+        r.pass(50);
+        assert_eq!(
+            (r.at().1.as_deref(), r.fake.times_asked()),
+            (Some("b"), asked)
+        );
+    }
+    // From an album it leads to where someone left off, with a double click too.
+    r.jump("e");
+    r.pass(50);
+    for _ in 0..2 {
+        r.core.click_collection(album("3"));
+        r.settle();
+    }
+    assert_eq!(r.at(), (Some(album("3")), Some("f".into())));
+    r.core.click_collection(CollectionId::All);
+    r.settle();
+    r.core.click_collection(CollectionId::All);
+    r.settle();
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("e".into())));
+}
+
+/// People have albums with thousands of photos too.
+#[test]
+fn a_click_on_an_open_album_leads_to_its_newest() {
+    let mut r = opened();
+    for (which, from, to) in [("1", "d", "b"), ("3", "a", "a")] {
+        r.core.click_collection(album(which));
+        r.settle();
+        r.pass(1000);
+        r.jump(from);
+        r.pass(50);
+        r.core.click_collection(album(which));
+        r.pass(50);
+        assert_eq!(r.at(), (Some(album(which)), Some(to.into())));
+    }
+}
+
+/// Oldest first, and the newest is still being read.
+#[test]
+fn the_newest_photo_is_waited_for_when_its_at_the_end() {
+    let mut r = opening_quickly(1);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    r.fake.shut(CollectionId::All);
+    r.core.set_library_order(LibraryOrder::OldestFirst);
+    r.pass(1000);
+    let shown = r.at();
+    r.core.click_collection(CollectionId::All);
+    r.pass(50);
+    assert_eq!(r.at(), shown, "it's being read again");
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    r.pass(1000);
+    r.core.click_collection(CollectionId::All);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+}
+
+/// Someone types a date right after opening the library, when only its first photos are here.
+#[test]
+fn a_date_further_down_is_gone_to_as_soon_as_its_photo_is_there() {
+    let mut r = opening_quickly(1);
+    let when = crate::dates::When::parse("1969", 1_798_032_600).unwrap();
+    r.core.go_to_date(r.core.content_gen, when.clone());
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("a"), "not the closest of a few");
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+    // Another album has nothing to do with it.
+    let mut r = opening_quickly(1);
+    r.core.go_to_date(r.core.content_gen, when);
+    r.core.open_collection(album("3"));
+    r.until(|r| r.at().0 == Some(album("3")));
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("f"));
 }
 
 /// Photos says what has left, and Blaze skips that by itself. What has come takes a Refresh.

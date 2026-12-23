@@ -260,7 +260,13 @@ impl AppCore {
                     row("Thumbnails", sc(Action::Thumbnails)),
                     row("Hide/show panels", sc(Action::TogglePanels)),
                     row("Parent folder", sc(Action::OpenParent)),
-                    row("Go to page in PDF", sc(Action::GoToPage)),
+                    row(
+                        match cfg!(target_os = "macos") {
+                            true => "Go to page or date",
+                            false => "Go to page in PDF",
+                        },
+                        sc(Action::GoToPage),
+                    ),
                     row(
                         "Previous / next folder",
                         two(Action::PrevFolder, Action::NextFolder),

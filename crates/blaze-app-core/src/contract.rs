@@ -126,6 +126,8 @@ pub enum DialogKind {
     /// and answers [`DialogResult::ExportSizeChosen`].
     ExportSize,
     GoToPage,
+    /// A date in a photo library (task #267). Only the Mac has those.
+    GoToDate,
     /// Esc in full screen asks before it quits (task #244).
     QuitPrompt,
     /// After copying a photo: include the original file?
@@ -391,6 +393,10 @@ pub enum DialogResult {
     PageChosen {
         deck: u64,
         page: usize,
+    },
+    DateChosen {
+        deck: u64,
+        when: crate::dates::When,
     },
     /// A Message (or any other) dialog's OK / close.
     Closed,

@@ -21,6 +21,7 @@ mod batch;
 mod chapters;
 mod clipboard;
 mod compare;
+mod dates;
 mod delete;
 mod describe;
 mod dir_scan;
@@ -702,12 +703,15 @@ impl AppCore {
             Action::TogglePanels => self.toggle_panels(),
             Action::OpenParent => self.open_parent_cmd(),
             Action::PrevFolder => self.open_sibling_cmd(-1),
+            // One key for "go to…": a page in a PDF, a date in a photo library.
             Action::GoToPage => {
-                if self.pdf_page_count() > 1 {
-                    self.effects.push(contract::CoreEffect::ShowDialog(
-                        contract::DialogKind::GoToPage,
-                    ));
-                }
+                let kind = match self.pdf_page_count() {
+                    0 | 1 if self.can_go_to_date() => Some(contract::DialogKind::GoToDate),
+                    0 | 1 => None,
+                    _ => Some(contract::DialogKind::GoToPage),
+                };
+                let show = kind.map(contract::CoreEffect::ShowDialog);
+                self.effects.extend(show);
             }
             Action::NextFolder => self.open_sibling_cmd(1),
             Action::SlideshowToggle => self.toggle_slideshow(),
@@ -1111,6 +1115,10 @@ impl AppCore {
                 if deck == self.content_gen && (1..=self.pdf_page_count()).contains(&page) {
                     self.thumb_jump(page - 1);
                 }
+            }
+            R::DateChosen { deck, when } => {
+                self.effects.push(E::CloseDialog);
+                self.go_to_date(deck, when);
             }
             // Export mode's Custom… size (task #89): close, then use it.
             R::ExportSizeChosen(size) => {

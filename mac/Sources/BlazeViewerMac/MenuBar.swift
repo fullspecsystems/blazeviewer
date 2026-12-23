@@ -155,17 +155,38 @@ final class MenuBar: NSObject {
         "open_parent": ("Enclosing Folder", "All Photos"),
         "prev_folder": ("Previous Folder", "Previous Album"),
         "next_folder": ("Next Folder", "Next Album"),
+        "go_to_page": ("Go to Page…", "Go to Date…"),
     ]
     /// Commands that make no sense in a photo library, or don't work there yet.
     static let notInLibrary: Set<String> = [
         "recursive", "show_archives", "copy_path", "describe", "ask_image", "copy_description",
     ]
     private var inLibrary = false
+    private var albumOrder: UInt8 = 2
 
-    /// A photo library was opened, or something else after one.
-    func syncPlace(library: Bool) {
+    /// The two month commands go along the list, like Previous and Next. Where that leads in time
+    /// depends on how the list is sorted: 0 = newest first, 1 = oldest first, 2 = neither.
+    static func monthTitles(order: UInt8) -> (previous: String, next: String) {
+        switch order {
+        case 0: ("Later Month", "Earlier Month")
+        case 1: ("Earlier Month", "Later Month")
+        default: ("Previous Month", "Next Month")
+        }
+    }
+
+    /// A photo library was opened, another of its albums, or something else after one.
+    func syncPlace(library: Bool, order: UInt8) {
+        if order != albumOrder {
+            albumOrder = order
+            let titles = Self.monthTitles(order: order)
+            items["prev_month"]?.title = titles.previous
+            items["next_month"]?.title = titles.next
+        }
         guard library != inLibrary else { return }
         inLibrary = library
+        for id in ["prev_month", "next_month"] {
+            items[id]?.isHidden = !library
+        }
         for (id, title) in Self.titles {
             items[id]?.title = library ? title.library : title.folder
         }
@@ -584,6 +605,18 @@ final class MenuBar: NSObject {
             {
                 let next = item("next_folder", "Next Folder", key: "\u{F703}")
                 next.keyEquivalentModifierMask = [.command]
+                return next
+            }(),
+            {
+                let prev = item(
+                    "prev_month", "Previous Month", key: "\u{F702}", mods: [.command, .option])
+                prev.isHidden = true // only in a photo library
+                return prev
+            }(),
+            {
+                let next = item(
+                    "next_month", "Next Month", key: "\u{F703}", mods: [.command, .option])
+                next.isHidden = true
                 return next
             }(),
         ]))

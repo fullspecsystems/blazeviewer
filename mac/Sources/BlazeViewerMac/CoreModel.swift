@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, loading, scanning
+    case password, ask, page, date, loading, scanning
     var id: String { rawValue }
 }
 
@@ -34,7 +34,22 @@ final class CoreModel {
     /// a *user* dismissal goes through `userDismissedSheet()` (→ `dialog_dismissed`).
     private(set) var activeSheet: SheetKind?
     private(set) var pageCount = 0
+    /// The deck a page or a date was asked for.
     private var pageDeck: UInt64 = 0
+    /// The years there are photos from (task #267).
+    private(set) var datesHere = ""
+
+    /// What a date someone is typing means, or empty.
+    func dateMeant(_ text: String) -> String { core.date_meant(text).toString() }
+
+    func resolveDate(_ text: String?) {
+        if let text {
+            core.submit_date(pageDeck, text)
+        } else {
+            core.dialog_dismissed()
+        }
+        drainEffects()
+    }
 
     func resolvePage(_ page: Int?) {
         if let page {
@@ -1824,6 +1839,10 @@ final class CoreModel {
             pageCount = Int(core.pdf_page_count())
             pageDeck = core.page_deck()
             activeSheet = .page
+        case "go_to_date":
+            datesHere = core.dates_here().toString()
+            pageDeck = core.page_deck()
+            activeSheet = .date
         case "ask_image":
             askEntry = "" // each Ask starts blank
             activeSheet = .ask
@@ -3338,7 +3357,7 @@ final class CoreModel {
             openPanelVisible = core.open_panel_visible()
             emptyAlbum = core.empty_album().toString()
             treeIsLibrary = core.tree_is_library()
-            menuBar?.syncPlace(library: treeIsLibrary)
+            menuBar?.syncPlace(library: treeIsLibrary, order: core.album_order())
             refreshInspector()
             refreshExportPanel()
             refreshTree()

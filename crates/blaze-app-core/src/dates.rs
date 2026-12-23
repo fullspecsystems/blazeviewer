@@ -1,0 +1,742 @@
+//! Dates in a list of photos (task #267): what someone means by "2019-08", and which photo that
+//! leads to.
+//!
+//! Finding and going are apart on purpose. A date is only the first thing to look for: names and
+//! captions can be the next (task #205), and land on a photo the same way.
+//!
+//! Times are seconds since 1970. A span is a from and a to, without the to itself.
+
+const DAY: i64 = 86_400;
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+pub type Span = (i64, i64);
+
+/// The year, month and day that many days after 1970 began. Howard Hinnant's `civil_from_days`:
+/// years start in March, so a leap day comes last.
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let (era, day) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let d = day - (153 * month + 2) / 5 + 1;
+    let m = if month < 10 { month + 3 } else { month - 9 };
+    (year + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// The other way. The month may be 13, for the January after.
+fn days(y: i64, m: i64, d: i64) -> i64 {
+    let (y, m) = (y + (m - 1).div_euclid(12), (m - 1).rem_euclid(12) + 1);
+    let y = y - i64::from(m <= 2);
+    let (era, year) = (y.div_euclid(400), y.rem_euclid(400));
+    let day = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146_097 + year * 365 + year / 4 - year / 100 + day - 719_468
+}
+
+/// "2025-08-07 08:12", from a time on the local clock. Short enough for the label of a thumbnail,
+/// and it reads the same everywhere.
+pub fn stamp(local: i64) -> String {
+    let (y, m, d) = civil(local.div_euclid(DAY));
+    let secs = local.rem_euclid(DAY);
+    let (hours, minutes) = (secs / 3600, secs / 60 % 60);
+    format!("{y:04}-{m:02}-{d:02} {hours:02}:{minutes:02}")
+}
+
+pub fn year_of(local: i64) -> i64 {
+    civil(local.div_euclid(DAY)).0
+}
+
+/// Some days in a row, such as a month, with what people call them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct When {
+    from: i64,
+    to: i64,
+    /// US English, for a message.
+    pub text: String,
+}
+
+/// Spring starts in March and winter in December, as on the northern half of the earth.
+const SEASONS: [&str; 4] = ["Spring", "Summer", "Fall", "Winter"];
+
+/// Days that people remember photos by, with how they're typed.
+const HOLIDAYS: [(&str, i64, i64); 11] = [
+    ("christmas", 12, 25),
+    ("xmas", 12, 25),
+    ("christmas eve", 12, 24),
+    ("new years", 1, 1),
+    ("new year", 1, 1),
+    ("new years eve", 12, 31),
+    ("halloween", 10, 31),
+    ("valentines", 2, 14),
+    ("valentine", 2, 14),
+    ("canada", 7, 1),
+    ("boxing", 12, 26),
+];
+
+/// English, French and Spanish. Any longer form of these counts.
+const MONTH_WORDS: [(&str, i64); 25] = [
+    ("jan", 1),
+    ("ene", 1),
+    ("feb", 2),
+    ("fév", 2),
+    ("fev", 2),
+    ("mar", 3),
+    ("apr", 4),
+    ("avr", 4),
+    ("abr", 4),
+    ("may", 5),
+    ("mai", 5),
+    ("jun", 6),
+    ("juin", 6),
+    ("jul", 7),
+    ("juil", 7),
+    ("aug", 8),
+    ("août", 8),
+    ("aout", 8),
+    ("ago", 8),
+    ("sep", 9),
+    ("oct", 10),
+    ("nov", 11),
+    ("dec", 12),
+    ("déc", 12),
+    ("dic", 12),
+];
+
+const WEEKDAYS: [&str; 19] = [
+    "mon", "tue", "wed", "thu", "fri", "sat", "sun", "lun", "mardi", "martes", "mer", "mié", "mie",
+    "jeu", "jue", "ven", "vie", "sam", "dim",
+];
+
+const FILLERS: [&str; 15] = [
+    "the", "of", "in", "on", "at", "and", "a", "day", "de", "du", "del", "le", "la", "el", "s",
+];
+
+/// A number someone typed, and whether it can only be a year: `'19`, `19年`.
+#[derive(Debug, Clone, Copy)]
+struct Number {
+    n: i64,
+    digits: usize,
+    year: bool,
+}
+
+impl Number {
+    fn is_year(&self) -> bool {
+        self.year || self.n > 31
+    }
+}
+
+impl When {
+    fn day(y: i64, m: i64, d: i64) -> Option<Self> {
+        let from = days(y, m, d);
+        // The 30th of February comes out as the 1st or 2nd of March.
+        let real = (1..=12).contains(&m) && (1..=31).contains(&d) && civil(from) == (y, m, d);
+        real.then(|| Self {
+            from,
+            to: from + 1,
+            text: format!("{} {d}, {y}", MONTHS[m as usize - 1]),
+        })
+    }
+
+    fn month(y: i64, m: i64) -> Option<Self> {
+        (1..=12).contains(&m).then(|| Self {
+            from: days(y, m, 1),
+            to: days(y, m + 1, 1),
+            text: format!("{} {y}", MONTHS[m as usize - 1]),
+        })
+    }
+
+    fn year(y: i64) -> Self {
+        Self {
+            from: days(y, 1, 1),
+            to: days(y + 1, 1, 1),
+            text: y.to_string(),
+        }
+    }
+
+    fn season(y: i64, i: usize) -> Self {
+        let m = 3 + 3 * i as i64;
+        Self {
+            from: days(y, m, 1),
+            to: days(y, m + 3, 1),
+            text: format!("{} {y}", SEASONS[i]),
+        }
+    }
+
+    /// What someone typed, on a day whose clock says `now`. Whole years, months and seasons as well
+    /// as days: "2019", "Aug 2019", "8/24/19", "24 août 2019", "summer 2019", "last christmas",
+    /// "2 years ago", "2019年8月". Without a year it's the latest one that has come, because photos are
+    /// from the past.
+    ///
+    /// The rules for days are those of the owner's own `parseDate` (@jdlien/validator-utils): a month
+    /// comes before its day unless it can't.
+    pub fn parse(text: &str, now: i64) -> Option<Self> {
+        // Nobody took a photo before that.
+        Self::understand(text, now).filter(|w| w.from >= days(1800, 1, 1))
+    }
+
+    fn understand(text: &str, now: i64) -> Option<Self> {
+        let today = now.div_euclid(DAY);
+        let (this_year, this_month, _) = civil(today);
+        let (numbers, words) = read(text)?;
+        let full = |n: Number| match n.n {
+            y if n.digits > 2 => y,
+            y if 2000 + y <= this_year => 2000 + y,
+            y => 1900 + y,
+        };
+        let last = words
+            .first()
+            .is_some_and(|w| w == "last" || w == "previous");
+        // The latest that has begun, or with "last" the one before if that's still going on.
+        let latest = |of: &dyn Fn(i64) -> Option<Self>| {
+            let begun = |w: &Self| w.from <= today && !(last && today < w.to);
+            // Eight years back there's a February 29 for sure, even around 1900.
+            (0..=8).filter_map(|back| of(this_year - back)).find(begun)
+        };
+        let words: Vec<_> = words.iter().map(|w| &**w).collect();
+        let phrase = words[usize::from(last)..].join(" ");
+        let month = MONTH_WORDS.iter().find(|(m, _)| phrase.starts_with(m));
+        let month = month.map(|&(_, m)| m);
+        let year = || match *numbers.as_slice() {
+            [] => Some(None),
+            [n] if n.is_year() || n.digits == 2 => Some(Some(full(n))),
+            _ => None,
+        };
+
+        match (&*phrase, numbers.as_slice()) {
+            ("", []) => return None,
+            ("today" | "now", []) => {
+                let (y, m, d) = civil(today);
+                return Self::day(y, m, d);
+            }
+            ("yesterday", []) => {
+                let (y, m, d) = civil(today - 1);
+                return Self::day(y, m, d);
+            }
+            ("year", []) if last => return Some(Self::year(this_year - 1)),
+            ("this year", []) => return Some(Self::year(this_year)),
+            ("month", []) if last => {
+                let (y, m, _) = civil(days(this_year, this_month - 1, 1));
+                return Self::month(y, m);
+            }
+            ("this month", []) => return Self::month(this_year, this_month),
+            _ => {}
+        }
+        if let [unit, "ago"] | [_, unit, "ago"] = *words.as_slice() {
+            let n = match (numbers.as_slice(), words.len()) {
+                ([n], 2) => n.n,
+                ([], 2) => 1,
+                ([], 3) => 1 + COUNT.iter().position(|w| *w == words[0])? as i64,
+                _ => return None,
+            };
+            if !(0..=1000).contains(&n) {
+                return None;
+            }
+            let (y, m, d) = match unit.trim_end_matches('s') {
+                "day" => civil(today - n),
+                "week" => civil(today - 7 * n),
+                "month" => {
+                    let (y, m, _) = civil(days(this_year, this_month - n, 1));
+                    return Self::month(y, m);
+                }
+                "year" => return Self::month(this_year - n, this_month),
+                _ => return None,
+            };
+            return Self::day(y, m, d);
+        }
+        let name = phrase.strip_prefix("this ").unwrap_or(&phrase);
+        let season = match name {
+            "spring" => Some(0),
+            "summer" => Some(1),
+            "fall" | "autumn" => Some(2),
+            "winter" => Some(3),
+            _ => None,
+        };
+        if let Some(i) = season {
+            return match year()? {
+                Some(y) => Some(Self::season(y, i)),
+                None => latest(&|y| Some(Self::season(y, i))),
+            };
+        }
+        if let Some(&(_, m, d)) = HOLIDAYS.iter().find(|h| h.0 == name) {
+            return match year()? {
+                Some(y) => Self::day(y, m, d),
+                None => latest(&|y| Self::day(y, m, d)),
+            };
+        }
+        if let Some(m) = month {
+            // One word, or it's something else that only starts like a month.
+            if phrase.contains(' ') {
+                return None;
+            }
+            return match *numbers.as_slice() {
+                [] => latest(&|y| Self::month(y, m)),
+                [n] if n.is_year() => Self::month(full(n), m),
+                [d] => latest(&|y| Self::day(y, m, d.n)),
+                [y, d] if y.is_year() => Self::day(full(y), m, d.n),
+                [d, y] => Self::day(full(y), m, d.n),
+                _ => None,
+            };
+        }
+        if !phrase.is_empty() || last {
+            return None;
+        }
+        match *numbers.as_slice() {
+            [n] if n.digits == 8 => Self::day(n.n / 10_000, n.n / 100 % 100, n.n % 100),
+            [n] if n.digits == 6 => {
+                let (y, rest) = (n.n / 100, n.n % 100);
+                if (1800..=this_year).contains(&y) {
+                    return Self::month(y, rest);
+                }
+                let y = Number {
+                    n: n.n / 10_000,
+                    digits: 2,
+                    year: true,
+                };
+                Self::day(full(y), n.n / 100 % 100, rest)
+            }
+            [y] if y.year || y.digits == 4 => Some(Self::year(full(y))),
+            [y, m] if y.is_year() => Self::month(full(y), m.n),
+            [m, y] if y.is_year() => Self::month(full(y), m.n),
+            [d, m] if d.n > 12 => latest(&|y| Self::day(y, m.n, d.n)),
+            [m, d] => latest(&|y| Self::day(y, m.n, d.n)),
+            [y, m, d] if y.is_year() => Self::day(full(y), m.n, d.n),
+            [d, m, y] if d.n > 12 => Self::day(full(y), m.n, d.n),
+            [m, d, y] => Self::day(full(y), m.n, d.n),
+            _ => None,
+        }
+    }
+
+    /// The month a time on the local clock is in.
+    pub fn month_of(local: i64) -> Self {
+        let (y, m, _) = civil(local.div_euclid(DAY));
+        Self::month(y, m).expect("a month of the calendar")
+    }
+
+    /// From its first second to its last, on the local clock.
+    pub fn span(&self) -> Span {
+        (self.from * DAY, self.to * DAY)
+    }
+}
+
+const COUNT: [&str; 12] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve",
+];
+
+/// The numbers and the words in `text`, without what says nothing: the weekday, the time of day,
+/// "the" and "of". `None` when a number is too long to be one.
+fn read(text: &str) -> Option<(Vec<Number>, Vec<String>)> {
+    let text: Vec<char> = text.to_lowercase().replace('’', "'").chars().collect();
+    let (mut numbers, mut words) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    let run = |from: usize, is: &dyn Fn(char) -> bool| {
+        text[from..].iter().take_while(|&&c| is(c)).count()
+    };
+    while i < text.len() {
+        let c = text[i];
+        if c.is_ascii_digit() {
+            let digits = run(i, &|c| c.is_ascii_digit());
+            let n = text[i..i + digits].iter().collect::<String>();
+            let quoted = i > 0 && text[i - 1] == '\'' && digits == 2;
+            i += digits;
+            if text.get(i) == Some(&':') {
+                i += run(i, &|c| c == ':' || c.is_ascii_digit()); // 14:05
+                continue;
+            }
+            let space = run(i, &char::is_whitespace);
+            let unit = text.get(i + space);
+            if digits <= 2
+                && matches!(unit, Some('a' | 'p'))
+                && text.get(i + space + 1) == Some(&'m')
+            {
+                i += space + 2; // 2 pm
+                continue;
+            }
+            let year = quoted || matches!(unit, Some('年' | '년'));
+            if matches!(unit, Some('年' | '년' | '月' | '월' | '日' | '일')) {
+                i += space + 1;
+            }
+            numbers.push(Number {
+                n: n.parse().ok().filter(|_| digits <= 8)?,
+                digits,
+                year,
+            });
+        } else if c.is_alphabetic() {
+            let letters = run(i, &|c| c.is_alphabetic() || c == '\'');
+            let word: String = text[i..i + letters]
+                .iter()
+                .filter(|c| **c != '\'')
+                .collect();
+            let after_number = i > 0 && text[i - 1].is_ascii_digit();
+            i += letters;
+            let ordinal = after_number && matches!(&*word, "st" | "nd" | "rd" | "th" | "er");
+            let time = matches!(&*word, "am" | "pm")
+                || (after_number && matches!(&*word, "t" | "a" | "p"));
+            // "mar" is March, "mardi" and "martes" are Tuesdays.
+            let weekday =
+                WEEKDAYS.iter().any(|d| word.starts_with(d)) && !word.starts_with("month");
+            if !(ordinal || time || weekday || FILLERS.contains(&&*word)) {
+                words.push(word);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    Some((numbers, words))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// The first photo in the list from then. Going on from there leads through all the others,
+    /// whichever way the list is sorted.
+    Here(usize),
+    /// There are none. This one is closest in time.
+    Nearest(usize),
+}
+
+/// Look for photos from `span`. `taken` is when each photo in the list was taken, if that's known.
+pub fn find(taken: impl Iterator<Item = Option<i64>>, (from, to): Span) -> Option<Found> {
+    let mut nearest: Option<(i64, usize)> = None;
+    for (i, taken) in taken.enumerate() {
+        let Some(t) = taken else {
+            continue;
+        };
+        let away = (from - t).max(t - (to - 1)).max(0);
+        if away == 0 {
+            return Some(Found::Here(i));
+        }
+        if nearest.is_none_or(|(least, _)| away < least) {
+            nearest = Some((away, i));
+        }
+    }
+    nearest.map(|(_, i)| Found::Nearest(i))
+}
+
+/// The newest photo. Of several from the same second, the one furthest to the end where the newest
+/// are.
+pub fn newest(taken: impl Iterator<Item = Option<i64>>, newest_first: bool) -> Option<usize> {
+    let dated = taken.enumerate().filter_map(|(i, t)| Some((t?, i)));
+    let key = |&(t, i): &(i64, usize)| (t, if newest_first { usize::MAX - i } else { i });
+    dated.max_by_key(key).map(|(_, i)| i)
+}
+
+/// The first photo of the next month in the list, or of the one before. A month without photos isn't
+/// in the list. Photos without a date are passed over.
+pub fn step_month(
+    len: usize,
+    at: usize,
+    forward: bool,
+    taken: impl Fn(usize) -> Option<i64>,
+    month: impl Fn(i64) -> Span,
+) -> Option<usize> {
+    let within = |i: usize, (from, to): Span| taken(i).is_some_and(|t| (from..to).contains(&t));
+    let here = taken(at).map(&month);
+    let other = |&i: &usize| taken(i).is_some() && !here.is_some_and(|m| within(i, m));
+    if forward {
+        return (at + 1..len).find(other);
+    }
+    let last = (0..at).rev().find(other)?;
+    let theirs = month(taken(last)?);
+    let before = (0..last).rev().take_while(|&i| within(i, theirs)).last();
+    Some(before.unwrap_or(last))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Wednesday: 2026-12-23, half past one.
+    const NOW: i64 = 1_798_032_600;
+
+    fn when(text: &str) -> When {
+        When::parse(text, NOW).unwrap_or_else(|| panic!("{text}"))
+    }
+
+    fn at(text: &str) -> i64 {
+        when(text).span().0
+    }
+
+    #[test]
+    fn a_stamp_is_the_date_and_time_in_short() {
+        for (at, text) in [
+            (0, "1970-01-01 00:00"),
+            (-1, "1969-12-31 23:59"),
+            (951_782_399, "2000-02-28 23:59"),
+            (951_782_400, "2000-02-29 00:00"),
+            (1_709_251_199, "2024-02-29 23:59"),
+            (1_754_554_320, "2025-08-07 08:12"),
+            (4_107_542_400, "2100-03-01 00:00"),
+            (-2_208_988_800, "1900-01-01 00:00"),
+        ] {
+            assert_eq!(stamp(at), text);
+        }
+    }
+
+    #[test]
+    fn days_go_there_and_back() {
+        for n in (-400_000..400_000).step_by(17) {
+            let (y, m, d) = civil(n);
+            assert_eq!(days(y, m, d), n);
+        }
+    }
+
+    #[test]
+    fn people_write_dates_in_many_ways() {
+        assert_eq!(stamp(NOW), "2026-12-23 13:30");
+        for (text, means) in [
+            ("2019", "2019"),
+            (" '19 ", "2019"),
+            ("2019-08", "August 2019"),
+            ("2019/8", "August 2019"),
+            ("8/2019", "August 2019"),
+            ("8/85", "August 1985"),
+            ("201908", "August 2019"),
+            ("aug 2019", "August 2019"),
+            ("2019 AUGUST", "August 2019"),
+            ("aug '24", "August 2024"),
+            ("Sept 2019", "September 2019"),
+            ("May of 2019", "May 2019"),
+            ("August", "August 2026"),
+            ("last december", "December 2025"),
+            ("décembre 2019", "December 2019"),
+            ("juin 2019", "June 2019"),
+            ("juillet 2019", "July 2019"),
+            ("agosto de 2019", "August 2019"),
+            ("2019年8月", "August 2019"),
+            ("19年8月", "August 2019"),
+            ("2019-08-24", "August 24, 2019"),
+            ("2019-08-24 14:05", "August 24, 2019"),
+            ("2019-08-24T14:05:09", "August 24, 2019"),
+            ("24 aug 2019, 2 pm", "August 24, 2019"),
+            ("August 24, 2019", "August 24, 2019"),
+            ("Saturday 24 Aug. 2019", "August 24, 2019"),
+            ("le mardi 3 mars 2019", "March 3, 2019"),
+            ("aug 3rd, 2019", "August 3, 2019"),
+            ("the 1st of may 2019", "May 1, 2019"),
+            ("24/8/2019", "August 24, 2019"),
+            ("8/24/19", "August 24, 2019"),
+            ("24/8/05", "August 24, 2005"),
+            ("7/8/2019", "July 8, 2019"),
+            ("2024-02-29", "February 29, 2024"),
+            ("Aug 24", "August 24, 2026"),
+            ("dec 31", "December 31, 2025"),
+            ("feb 29", "February 29, 2024"),
+            ("today", "December 23, 2026"),
+            ("yesterday", "December 22, 2026"),
+            ("3 days ago", "December 20, 2026"),
+            ("a week ago", "December 16, 2026"),
+            ("2 years ago", "December 2024"),
+            ("two years ago", "December 2024"),
+            ("a year ago", "December 2025"),
+            ("12 months ago", "December 2025"),
+            ("last month", "November 2026"),
+            ("last year", "2025"),
+            ("summer 2019", "Summer 2019"),
+            ("summer of '19", "Summer 2019"),
+            ("last summer", "Summer 2026"),
+            ("winter", "Winter 2026"),
+            ("last winter", "Winter 2025"),
+            ("christmas 2019", "December 25, 2019"),
+            ("last christmas", "December 25, 2025"),
+            ("Christmas", "December 25, 2025"),
+            ("new year’s eve 2019", "December 31, 2019"),
+            ("halloween", "October 31, 2026"),
+            ("Canada Day 2017", "July 1, 2017"),
+        ] {
+            let when = When::parse(text, NOW).map(|w| w.text);
+            assert_eq!(when.as_deref(), Some(means), "{text}");
+        }
+        for text in [
+            "",
+            "-",
+            "19",
+            "0019",
+            "1234",
+            "last",
+            "rome",
+            "2019-13",
+            "2019-00",
+            "2019-02-30",
+            "2023-02-29",
+            "13/13/2019",
+            "2019-08-24-01",
+            "rome 2019",
+            "2019 aug sep",
+            "5000 years ago",
+            "13:30",
+            "٢٠١٩",
+            "99999999999999999999",
+        ] {
+            assert_eq!(When::parse(text, NOW), None, "{text}");
+        }
+    }
+
+    /// The owner's own parser, whose rules these are (@jdlien/validator-utils), and its tests. Years
+    /// are never in the future here.
+    #[test]
+    fn days_are_read_as_the_owners_parser_reads_them() {
+        for (text, y, m, d) in [
+            ("2019-01-01", 2019, 1, 1),
+            ("1/2/3", 2003, 1, 2),
+            ("2000-2-1", 2000, 2, 1),
+            ("Jan 5 2000", 2000, 1, 5),
+            ("5 Jan 99", 1999, 1, 5),
+            ("3 30 05", 2005, 3, 30),
+            ("3 05 30", 1930, 3, 5),
+            ("jan/5/30", 1930, 1, 5),
+            ("jan/2005/10", 2005, 1, 10),
+            ("30 2001 Jan", 2001, 1, 30),
+            ("Jan 30, 2001", 2001, 1, 30),
+            ("010203", 2001, 2, 3),
+            ("20010203", 2001, 2, 3),
+            ("1 2 '02", 2002, 1, 2),
+            ("'01 2 03", 2001, 2, 3),
+            ("Feb 40 5", 1940, 2, 5),
+            ("02-03", 2026, 2, 3),
+            ("Jan-06", 2026, 1, 6),
+            ("12-30", 2025, 12, 30),
+            ("Saturday 30 Jan 2001", 2001, 1, 30),
+            ("30 Jan 2001 Mon", 2001, 1, 30),
+            ("2001-04-20 4:00p", 2001, 4, 20),
+            ("25 12 2022", 2022, 12, 25),
+            ("25-12-23", 2023, 12, 25),
+            ("85-01-02", 1985, 1, 2),
+            ("2024年1月15日", 2024, 1, 15),
+            ("24年1月5日", 2024, 1, 5),
+            ("2024년 1월 15일", 2024, 1, 15),
+            ("2024 年 1 月 15 日", 2024, 1, 15),
+            ("2024年1月15", 2024, 1, 15),
+        ] {
+            assert_eq!(When::parse(text, NOW), When::day(y, m, d), "{text}");
+        }
+    }
+
+    #[test]
+    fn nothing_someone_types_can_break_it() {
+        let mut seed = 7_u64;
+        let mut rnd = |n: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % n
+        };
+        let bits = [
+            "2019",
+            "19",
+            "'",
+            "’",
+            "-",
+            "/",
+            " ",
+            ".",
+            ":",
+            "0",
+            "8",
+            "31",
+            "99",
+            "99999999",
+            "aug",
+            "last",
+            "ago",
+            "years",
+            "month",
+            "summer",
+            "christmas",
+            "年",
+            "月",
+            "日",
+            "é",
+            "am",
+            "p",
+            "t",
+            "th",
+            "🎄",
+        ];
+        for _ in 0..200_000 {
+            let text: String = (0..rnd(8)).map(|_| bits[rnd(bits.len())]).collect();
+            if let Some(w) = When::parse(&text, NOW) {
+                assert!(w.from < w.to && !w.text.is_empty(), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_span_reaches_to_the_next_one() {
+        for (text, last) in [
+            ("2019", "2019-12-31 23:59"),
+            ("2019-12", "2019-12-31 23:59"),
+            ("2024-02", "2024-02-29 23:59"),
+            ("2024-02-29", "2024-02-29 23:59"),
+        ] {
+            assert_eq!(stamp(when(text).span().1 - 1), last);
+        }
+    }
+
+    #[test]
+    fn the_first_one_in_the_list_is_where_it_goes() {
+        let span = |text| when(text).span();
+        let newest_first = [
+            Some(at("2024-05-01")),
+            Some(at("2019-08-24")),
+            Some(at("2019-08-02")),
+            Some(at("2018-01-01")),
+            None,
+        ];
+        let look = |text| find(newest_first.into_iter(), span(text));
+        assert_eq!(look("2019"), Some(Found::Here(1)));
+        assert_eq!(look("2019-08-02"), Some(Found::Here(2)));
+        assert_eq!(look("2019-07"), Some(Found::Nearest(2)));
+        assert_eq!(look("2024-06"), Some(Found::Nearest(0)));
+        assert_eq!(look("1950"), Some(Found::Nearest(3)));
+        let oldest_first = newest_first.into_iter().rev();
+        assert_eq!(find(oldest_first, span("2019")), Some(Found::Here(2)));
+        assert_eq!(find([None, None].into_iter(), span("2019")), None);
+        assert_eq!(find([].into_iter(), span("2019")), None);
+    }
+
+    #[test]
+    fn the_newest_is_at_one_end_or_the_other() {
+        let newest_first = [Some(9), Some(9), Some(4), None];
+        assert_eq!(newest(newest_first.into_iter(), true), Some(0));
+        let oldest_first = [Some(4), Some(9), Some(9), None, None];
+        assert_eq!(newest(oldest_first.into_iter(), false), Some(2));
+        assert_eq!(newest([None, None].into_iter(), true), None);
+    }
+
+    #[test]
+    fn months_go_by_one_at_a_time() {
+        // Two in May, none in April, three in March, one without a date, one in January.
+        let list = [
+            Some(at("2024-05-30")),
+            Some(at("2024-05-01")),
+            Some(at("2024-03-31")),
+            Some(at("2024-03-12")),
+            Some(at("2024-03-01")),
+            None,
+            Some(at("2024-01-09")),
+        ];
+        let month = |t| When::month_of(t).span();
+        let step = |at, forward| step_month(list.len(), at, forward, |i| list[i], month);
+        assert_eq!(
+            [0, 1, 2, 4, 5, 6].map(|i| step(i, true)),
+            [Some(2), Some(2), Some(6), Some(6), Some(6), None]
+        );
+        assert_eq!(
+            [0, 1, 2, 4, 6].map(|i| step(i, false)),
+            [None, None, Some(0), Some(0), Some(2)]
+        );
+    }
+}

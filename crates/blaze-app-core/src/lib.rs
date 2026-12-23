@@ -60,6 +60,7 @@ pub mod batch;
 pub mod config;
 pub mod contract;
 pub mod cues;
+pub mod dates;
 pub mod decode_pool;
 pub mod delete;
 pub mod describe;

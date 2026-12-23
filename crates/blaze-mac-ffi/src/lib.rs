@@ -1147,7 +1147,7 @@ impl AppCoreHandle {
         };
         if let Some(album) = row.album.clone() {
             if album.holds_photos() {
-                self.core.open_collection(album);
+                self.core.click_collection(album);
             } else {
                 self.core.library_toggle(&album);
             }
@@ -1200,8 +1200,15 @@ impl AppCoreHandle {
     /// — the same dispatch path as the keyboard. Unknown ids are ignored.
     fn menu_action(&mut self, id: &str) {
         self.core.now = Instant::now();
-        if let Some(action) = Action::from_id(id) {
-            self.core.handle(CoreEvent::MenuAction(action));
+        match id {
+            // Only for photo libraries, and those are only on the Mac.
+            "next_month" => self.core.step_month(true),
+            "prev_month" => self.core.step_month(false),
+            _ => {
+                if let Some(action) = Action::from_id(id) {
+                    self.core.handle(CoreEvent::MenuAction(action));
+                }
+            }
         }
     }
 
@@ -2018,6 +2025,29 @@ impl AppCoreHandle {
         self.core.handle(CoreEvent::DialogResolved(
             contract::DialogResult::PageChosen { deck, page },
         ));
+    }
+
+    /// What a date someone is typing means (task #267). Empty = not a date.
+    fn date_meant(&self, text: &str) -> String {
+        let when = self.core.date_typed(text, unix_now());
+        when.map_or_else(String::new, |w| w.text)
+    }
+    /// The years there are photos from.
+    fn dates_here(&self) -> String {
+        self.core.dates_here()
+    }
+    fn submit_date(&mut self, deck: u64, text: &str) {
+        self.core.now = Instant::now();
+        if let Some(when) = self.core.date_typed(text, unix_now()) {
+            self.core.handle(CoreEvent::DialogResolved(
+                contract::DialogResult::DateChosen { deck, when },
+            ));
+        }
+    }
+    /// Which way time goes in the album that's open: 0 = newest first, 1 = oldest first, 2 = neither,
+    /// because someone arranged it.
+    fn album_order(&self) -> u8 {
+        self.core.album_order()
     }
 
     /// The "Ask about image" dialog submitted a question (task #44): the core runs it through
@@ -3490,7 +3520,7 @@ impl AppCoreHandle {
         // override it here the way the winit shell does (`current_menu_state`).
         let next = contract::MenuState {
             show_archives: self.core.settings.show_archives,
-            go_to_page_enabled: self.core.pdf_page_count() > 1,
+            go_to_page_enabled: self.core.pdf_page_count() > 1 || self.core.can_go_to_date(),
             // Live video owns the Next keys (task #94): shows Playback ▸ Skip to Next Item
             // and swaps the Next / Play/Pause shortcut badges (task #142).
             space_toggles_video: self.core.space_toggles_video(),
@@ -4510,6 +4540,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::Password => "password",
                     D::AskImage => "ask_image",
                     D::GoToPage => "go_to_page",
+                    D::GoToDate => "go_to_date",
                     D::Loading => "loading",
                     D::Scanning => "scanning",
                     D::ExportSize => "export_size",
@@ -5404,6 +5435,12 @@ fn documentation_links() -> ffi::DocumentationLinks {
 
 // NOTE: inside `#[swift_bridge::bridge]`, use `//` comments only — a `///` doc comment
 // becomes a `#[doc]` attribute that swift-bridge-ir's parser rejects (panics in codegen).
+/// Seconds since 1970.
+fn unix_now() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |t| t.as_secs() as i64)
+}
+
 #[swift_bridge::bridge]
 mod ffi {
     #[swift_bridge(swift_repr = "struct")]
@@ -6151,6 +6188,10 @@ mod ffi {
         fn pdf_page_count(&self) -> usize;
         fn page_deck(&self) -> u64;
         fn submit_page(&mut self, deck: u64, page: usize);
+        fn date_meant(&self, text: &str) -> String;
+        fn dates_here(&self) -> String;
+        fn submit_date(&mut self, deck: u64, text: &str);
+        fn album_order(&self) -> u8;
         fn loading_cancelled(&mut self);
         fn scanning_cancelled(&mut self);
         fn scan_pill_visible(&self) -> bool;

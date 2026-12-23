@@ -56,7 +56,7 @@ impl AppCore {
     pub(super) fn library_stamp(&self, item: usize) -> Option<String> {
         let taken = self.source.library_item(item)?.taken?;
         let offset = self.library_view.as_ref()?.library.utc_offset(taken);
-        Some(crate::library_view::stamp(taken + offset))
+        Some(crate::dates::stamp(taken + offset))
     }
 
     /// Only the day, for a thumbnail too narrow for [`thumbnail_name`](Self::thumbnail_name) when
