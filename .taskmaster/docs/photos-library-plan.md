@@ -385,3 +385,5 @@ from these tests, not from the code.
   In `blaze-photos`, `changes.rs` keeps the books and `watcher.rs` is PhotoKit's observer, which has never
   met a real library either. `scripts/photos-check.sh` now prints how many changes Photos reported and how
   long the slowest took: if every download counts as one, going through them has to stay cheap.
+  A sixth Codex review found seven things. Six are fixed. Left alone: the removed photo stays up until the
+  next one is there, at most the 100 ms until the card.
