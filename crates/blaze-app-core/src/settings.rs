@@ -432,6 +432,9 @@ pub struct Settings {
     /// action ([`crate::quick_sort::cleared_slots`]) for when you'd rather the folder names
     /// weren't on disk at all.
     pub quick_sort: Vec<crate::quick_sort::QuickSortSlot>,
+    /// The albums the same keys add to in the Mac's Photos library (task #258), by the library's own
+    /// ids. Empty = none. Their names stay in the library.
+    pub album_slots: Vec<String>,
     /// **Export mode's preferences** (task #89, rung 2): format, JPEG quality, PNG
     /// compression, size. Preferences only (privacy #2) — never what was exported or where;
     /// *Strip metadata* is deliberately absent (it starts checked at every entry).
@@ -514,6 +517,7 @@ impl Default for Settings {
             // Sixteen empty slots — Quick Sort does nothing until the user points a slot at a
             // folder, so the digit keys stay inert on a fresh install (task #136).
             quick_sort: crate::quick_sort::cleared_slots(),
+            album_slots: vec![String::new(); crate::quick_sort::SLOT_COUNT],
             export: crate::export_panel::ExportPrefs::default(),
             load_notice: false,
         }
@@ -538,7 +542,9 @@ fn keep_theirs(now: &mut toml::Table, base: &toml::Table, theirs: &toml::Table) 
                 keep_theirs(now, base, theirs);
             }
             (Some(Array(now)), Some(Array(base)), Some(Array(theirs)))
-                if key == "quick_sort" && now.len() == base.len() && now.len() == theirs.len() =>
+                if matches!(&*key, "quick_sort" | "album_slots")
+                    && now.len() == base.len()
+                    && now.len() == theirs.len() =>
             {
                 for ((now, base), theirs) in now.iter_mut().zip(base).zip(theirs) {
                     if now == base {
@@ -599,6 +605,8 @@ impl Settings {
         // Pad/trim the quick-sort slots so every `Action::QuickSort(i)` has somewhere to look.
         // A hand-edited file with three slots (or thirty) must not make an index a panic.
         self.quick_sort = crate::quick_sort::normalize_slots(std::mem::take(&mut self.quick_sort));
+        self.album_slots
+            .resize(crate::quick_sort::SLOT_COUNT, String::new());
     }
 
     /// The letterbox / background fill for a **resolved** dark/light flag (task #46).

@@ -62,6 +62,10 @@ pub trait PhotoLibrary: PhotoProvider {
     /// screen now, so the library goes on watching that one. Asked on the main thread: it's only what
     /// the library has already said.
     fn gone(&self, which: &CollectionId) -> Vec<Arc<str>>;
+    /// Whether it does any changes at all. Until it does, no command offers them.
+    fn can_change(&self) -> bool {
+        false
+    }
     /// Do this, and say what came of it. Never waits: the library may ask someone first. It may also
     /// never answer.
     fn change(&self, _change: Change, reply: Reply) {
@@ -79,6 +83,8 @@ pub struct Asked {
     pub(crate) photos: bool,
     pub(crate) answer: Receiver<Answer>,
     pub(crate) since: Instant,
+    /// The number key that the new album is for.
+    pub(crate) slot: Option<u8>,
     /// Its place among the commands that can be undone. `None`: it takes one back itself.
     pub(crate) undo_place: Option<u64>,
 }
@@ -168,6 +174,7 @@ pub struct LibraryView {
     pub(crate) gone: HashSet<usize>,
     /// Photos that leave because someone here said so. No need to say it again.
     pub(crate) leaving: HashSet<Arc<str>>,
+    pub(crate) choosing: Option<crate::library_change::Choosing>,
     /// Favorites that were changed since the deck on screen was read.
     pub(crate) favorites: HashMap<Arc<str>, bool>,
     /// The name of the spot the last photo was taken at. The window asks several times a second.
@@ -222,6 +229,7 @@ impl LibraryView {
             changes_seen: None,
             gone: HashSet::new(),
             leaving: HashSet::new(),
+            choosing: None,
             favorites: HashMap::new(),
         }
     }

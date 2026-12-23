@@ -28,6 +28,9 @@ impl AppCore {
     /// slot, an archive entry, an empty deck. A [`SortMode::Move`] retires the item and
     /// advances; a [`SortMode::Copy`] leaves the deck alone, because the photo is still there.
     pub fn quick_sort_to_slot(&mut self, index: u8) {
+        if self.library_can_change() {
+            return self.add_to_album_slot(index, false);
+        }
         let slot_number = index as usize + 1;
         let Some(slot) = self.settings.quick_sort.get(index as usize).cloned() else {
             // Only reachable from a hand-built action; `Settings::clamp` normalizes the list.

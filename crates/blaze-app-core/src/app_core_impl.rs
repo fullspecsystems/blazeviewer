@@ -704,6 +704,12 @@ impl AppCore {
             Action::ShowSelected => self.show_selected_cmd(),
             Action::DeselectAll => self.deselect_all(),
             Action::DeleteSelected => self.trash_selected(),
+            Action::AddToAlbum => self.choose_album(None, false),
+            Action::AddSelectedToAlbum => self.choose_album(None, true),
+            Action::RemoveFromAlbum => self.remove_from_album(false),
+            Action::RemoveSelectedFromAlbum => self.remove_from_album(true),
+            Action::ToggleFavorite => self.toggle_favorite(false),
+            Action::FavoriteSelected => self.toggle_favorite(true),
             Action::TogglePanels => self.toggle_panels(),
             Action::OpenParent => self.open_parent_cmd(),
             Action::PrevFolder => self.open_sibling_cmd(-1),
@@ -1042,6 +1048,9 @@ impl AppCore {
                 }
                 self.effects.push(E::CloseDialog);
                 self.pending_confirm_delete = None; // Esc / close = cancel the confirm
+                if let Some(view) = &mut self.library_view {
+                    view.choosing = None;
+                }
                 if kind == Some(DialogKind::CopyPrompt) {
                     self.answer_copy_prompt(false, false); // the clipboard stays as it is
                 }
@@ -1108,6 +1117,7 @@ impl AppCore {
             }
             R::QuitAnswered { quit, remember } => self.answer_quit_prompt(quit, remember),
             R::LoseSelectionAnswered(quit) => self.answer_lose_selection(quit),
+            R::AlbumChosen(album) => self.album_chosen(album),
             R::CopyAnswered {
                 with_file,
                 remember,

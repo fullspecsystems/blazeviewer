@@ -20,6 +20,8 @@ enum Mood {
     Silent,
     /// Does it, and says so only when `late` is let go.
     Slow,
+    /// Changes nothing for anyone, as Apple's library does here until that's been tried.
+    ReadOnly,
 }
 
 struct Lib(Mutex<(LibraryModel, Mood)>, Mutex<Vec<(Answer, Reply)>>);
@@ -67,11 +69,15 @@ impl PhotoLibrary for Lib {
     fn gone(&self, which: &CollectionId) -> Vec<Arc<str>> {
         self.0.lock().unwrap().0.gone(which)
     }
+    fn can_change(&self) -> bool {
+        self.0.lock().unwrap().1 != Mood::ReadOnly
+    }
     fn change(&self, change: Change, reply: Reply) {
         let mut held = self.0.lock().unwrap();
         let answer = match held.1 {
             Mood::Willing => held.0.apply(&change),
             Mood::Refuses => Answer::Refused,
+            Mood::ReadOnly => panic!("nobody may ask"),
             Mood::Fails => Answer::Failed("on purpose".into()),
             Mood::Slow => {
                 let answer = held.0.apply(&change);
@@ -404,6 +410,93 @@ fn a_no_changes_nothing() {
         r.lib.0.lock().unwrap().0.apply(&delete);
         assert_eq!(r.said(), "That photo is no longer here");
     }
+}
+
+#[test]
+fn a_library_that_cant_be_changed_is_never_asked_to() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.select("bd");
+    r.mood(Mood::ReadOnly);
+    r.core.effects.clear();
+    r.core.dispatch_action(Action::QuickSort(2));
+    assert_eq!(r.said(), "No folder set for Quick Sort 3", "as before");
+    for selected in [false, true] {
+        r.core.sort_selected(2);
+        r.core.choose_album(None, selected);
+        r.core.add_to_album(&album("p"), selected);
+        r.core.remove_from_album(selected);
+        r.core.toggle_favorite(selected);
+        r.core.new_album("Trip", true, selected);
+        r.core.delete_from_library(selected);
+    }
+    r.settle();
+    let list = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShowDialog(_));
+    assert!(!r.core.effects.iter().any(list) && r.core.library_changes.is_empty());
+    assert_eq!((r.deck(), r.core.undo_stack.len()), ("bdf".into(), 0));
+}
+
+/// The owner's number keys: in a library they add to albums.
+#[test]
+fn a_number_key_asks_once_which_album_it_is_for() {
+    let mut r = rig();
+    let asked = |r: &mut Rig| {
+        let effects = std::mem::take(&mut r.core.effects);
+        let list = contract::DialogKind::ChooseAlbum;
+        let show = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::ShowDialog(k) if *k == list);
+        effects.iter().any(show)
+    };
+    let choose = |r: &mut Rig, chosen| {
+        let answer = contract::DialogResult::AlbumChosen(chosen);
+        r.core.handle(contract::CoreEvent::DialogResolved(answer));
+    };
+    r.core.dispatch_action(Action::QuickSort(2));
+    assert!(asked(&mut r));
+    assert_eq!(r.core.choosing_for(), (1, "3".into()));
+    let names: Vec<_> = r
+        .core
+        .album_choices()
+        .into_iter()
+        .map(|c| c.title)
+        .collect();
+    assert_eq!(names, ["Puffins"], "nobody can add to Shared");
+    r.go("h"); // the list is about the photo it was opened for
+    choose(&mut r, AlbumChosen::Album("p".into()));
+    assert_eq!(r.said(), "Added to Puffins");
+    assert_eq!(r.holds(album("p")), "bdfa");
+    assert_eq!(r.core.album_choices()[0].key, "3");
+    // From now on it's one key.
+    asked(&mut r);
+    r.core.dispatch_action(Action::QuickSort(2));
+    assert!(!asked(&mut r));
+    assert_eq!(
+        (r.said(), r.holds(album("p"))),
+        ("Added to Puffins".into(), "bdfah".into())
+    );
+    // A new album for another key, with everything that's selected.
+    r.select("cd");
+    r.core.sort_selected(0);
+    assert!(asked(&mut r));
+    choose(&mut r, AlbumChosen::New("Trip".into()));
+    assert_eq!(r.said(), "Added 2 photos to the new album Trip");
+    asked(&mut r);
+    r.core.dispatch_action(Action::QuickSort(0));
+    assert!(!asked(&mut r));
+    assert_eq!(
+        (r.said(), r.holds(album("made 1"))),
+        ("Added to Trip".into(), "cdh".into())
+    );
+    // Undone, the album is gone, and the key asks again.
+    r.core.undo();
+    r.settle();
+    r.core.undo();
+    assert_eq!(r.said(), "The new album Trip is gone again");
+    r.core.dispatch_action(Action::QuickSort(0));
+    assert!(asked(&mut r));
+    let closed = contract::DialogResult::Dismissed(Some(contract::DialogKind::ChooseAlbum));
+    r.core.handle(contract::CoreEvent::DialogResolved(closed));
+    choose(&mut r, AlbumChosen::Album("p".into()));
+    assert_eq!(r.said(), "", "nobody is choosing any more");
 }
 
 /// The photo is already gone when the answer comes. One message is enough.

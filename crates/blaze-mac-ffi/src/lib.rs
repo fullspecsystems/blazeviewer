@@ -4603,6 +4603,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::Scanning => "scanning",
                     D::ExportSize => "export_size",
                     D::QuitPrompt => "quit",
+                    D::ChooseAlbum => "choose_album",
                     D::LoseSelection => "lose_selection",
                     D::CopyPrompt => "copy",
                 }

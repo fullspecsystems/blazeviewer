@@ -293,6 +293,18 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::ShowSelected,
             Action::DeselectAll,
             Action::DeleteSelected,
+            #[cfg(target_os = "macos")]
+            Action::AddToAlbum,
+            #[cfg(target_os = "macos")]
+            Action::AddSelectedToAlbum,
+            #[cfg(target_os = "macos")]
+            Action::RemoveFromAlbum,
+            #[cfg(target_os = "macos")]
+            Action::RemoveSelectedFromAlbum,
+            #[cfg(target_os = "macos")]
+            Action::ToggleFavorite,
+            #[cfg(target_os = "macos")]
+            Action::FavoriteSelected,
             Action::Undo,
             Action::OpenFile,
             Action::OpenFolder,
@@ -776,6 +788,12 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
             },
         ),
         (Action::DeleteSelected, vec![]),
+        (Action::AddToAlbum, vec![]),
+        (Action::AddSelectedToAlbum, vec![]),
+        (Action::RemoveFromAlbum, vec![]),
+        (Action::RemoveSelectedFromAlbum, vec![]),
+        (Action::ToggleFavorite, vec![]),
+        (Action::FavoriteSelected, vec![]),
         // Hide/show all rich panels without closing them (the Photoshop idiom) —
         // bare Tab (task #54); a no-op when no panel is open.
         one(Action::TogglePanels, "Tab"),

@@ -146,6 +146,14 @@ pub enum Action {
     /// Everything that's selected goes to the Trash. No default key: `Del` is for the photo on
     /// screen.
     DeleteSelected,
+    /// Choose an album of the Mac's Photos library for the photo on screen (task #258).
+    AddToAlbum,
+    AddSelectedToAlbum,
+    /// Out of the album on screen. The photo stays in the library.
+    RemoveFromAlbum,
+    RemoveSelectedFromAlbum,
+    ToggleFavorite,
+    FavoriteSelected,
     /// Toggle rich-panel visibility (`Tab`, task #54 — the Photoshop idiom): hides the
     /// Inspector/Help/folder-tree panels without closing them; pressing again (or any
     /// panel toggle) reveals. No-op with no panel open. The ephemeral HUD (toasts,
@@ -272,6 +280,12 @@ const BASE_ACTIONS: &[Action] = &[
     Action::ShowSelected,
     Action::DeselectAll,
     Action::DeleteSelected,
+    Action::AddToAlbum,
+    Action::AddSelectedToAlbum,
+    Action::RemoveFromAlbum,
+    Action::RemoveSelectedFromAlbum,
+    Action::ToggleFavorite,
+    Action::FavoriteSelected,
     Action::TogglePanels,
     Action::OpenParent,
     Action::PrevFolder,
@@ -436,6 +450,12 @@ impl Action {
             Action::ShowSelected => "show_selected",
             Action::DeselectAll => "deselect_all",
             Action::DeleteSelected => "delete_selected",
+            Action::AddToAlbum => "add_to_album",
+            Action::AddSelectedToAlbum => "add_selected_to_album",
+            Action::RemoveFromAlbum => "remove_from_album",
+            Action::RemoveSelectedFromAlbum => "remove_selected_from_album",
+            Action::ToggleFavorite => "toggle_favorite",
+            Action::FavoriteSelected => "favorite_selected",
             Action::TogglePanels => "toggle_panels",
             Action::OpenParent => "open_parent",
             Action::PrevFolder => "prev_folder",
@@ -553,6 +573,12 @@ impl Action {
             Action::ShowSelected => "Show selected",
             Action::DeselectAll => "Deselect all",
             Action::DeleteSelected => "Delete selected to Recycle Bin",
+            Action::AddToAlbum => "Add to album",
+            Action::AddSelectedToAlbum => "Add selected to album",
+            Action::RemoveFromAlbum => "Remove from album",
+            Action::RemoveSelectedFromAlbum => "Remove selected from album",
+            Action::ToggleFavorite => "Favorite",
+            Action::FavoriteSelected => "Favorite selected",
             Action::TogglePanels => "Hide/show panels",
             Action::OpenParent => "Open parent folder",
             Action::PrevFolder => "Previous folder",

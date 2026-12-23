@@ -128,6 +128,8 @@ pub enum DialogKind {
     GoToPage,
     /// A date in a photo library (task #267). Only the Mac has those.
     GoToDate,
+    /// Which album photos go into (task #258): `AppCore::album_choices`. Only the Mac has those.
+    ChooseAlbum,
     /// Esc in full screen asks before it quits (task #244).
     QuitPrompt,
     /// Quitting would lose what's selected (task #275).
@@ -385,6 +387,8 @@ pub enum DialogResult {
         quit: bool,
         remember: bool,
     },
+    /// The [`DialogKind::ChooseAlbum`] list answered.
+    AlbumChosen(crate::library_change::AlbumChosen),
     /// The [`CoreEffect::ShowLoseSelection`] question answered: `true` = quit.
     LoseSelectionAnswered(bool),
     /// The [`DialogKind::CopyPrompt`] answered: whether Copy includes the original file.

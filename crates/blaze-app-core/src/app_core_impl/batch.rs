@@ -40,6 +40,9 @@ impl AppCore {
 
     /// Everything that's selected goes to the folder of Quick Sort slot `index` (from 0).
     pub fn sort_selected(&mut self, index: u8) {
+        if self.library_can_change() {
+            return self.add_to_album_slot(index, true);
+        }
         let slot = self.settings.quick_sort.get(index as usize).cloned();
         let Some((slot, folder)) = slot
             .and_then(|s| Some((s.display_label(), s.folder?, s.mode)))

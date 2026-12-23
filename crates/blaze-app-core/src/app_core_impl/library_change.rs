@@ -5,7 +5,7 @@
 //! (`poll_library_changes`), and the answer only brings the message and the way back.
 
 use super::*;
-use crate::library_change::{Answer, Change, Changed, PhotoId};
+use crate::library_change::{AlbumChoice, AlbumChosen, Answer, Change, Changed, Choosing, PhotoId};
 use crate::library_tree::{title, LibraryTree};
 use crate::library_view::{Asked, Loaded, PhotoLibrary, Rest};
 use blaze_source::library::CollectionId;
@@ -34,6 +34,12 @@ impl Asked {
 }
 
 impl AppCore {
+    /// A photo library is on screen, and it can be changed.
+    pub fn library_can_change(&self) -> bool {
+        let view = self.library_view.as_ref();
+        self.source.remote() && view.is_some_and(|v| v.library.can_change())
+    }
+
     /// The photos a command is about: the selected ones, or the one on screen, and whether they can
     /// all be called photos.
     fn library_photos(&self, selected: bool) -> (Vec<PhotoId>, bool) {
@@ -48,7 +54,7 @@ impl AppCore {
         let items: Vec<_> = items.into_iter().filter(there).collect();
         let photos = items.iter().all(|&i| !self.item_is_video(i));
         let ids = items.iter().filter_map(|&i| self.source.stable_id(i));
-        match self.source.remote() {
+        match self.library_can_change() {
             true => (ids.map(Into::into).collect(), photos),
             false => (Vec::new(), true),
         }
@@ -64,7 +70,7 @@ impl AppCore {
     /// Whether [`remove_from_album`](Self::remove_from_album) means anything here.
     pub fn in_an_album_that_can_change(&self) -> bool {
         let here = self.library_view.as_ref().and_then(|v| v.current.as_ref());
-        self.source.remote() && here.is_some_and(|c| self.album_takes_photos(c))
+        self.library_can_change() && here.is_some_and(|c| self.album_takes_photos(c))
     }
 
     fn album_name(&self, album: &CollectionId) -> String {
@@ -81,9 +87,130 @@ impl AppCore {
         self.change_library(Change::Add { photos, to }, self.album_name(album), plain);
     }
 
+    /// The album that number key stands for, if the library still has it.
+    pub fn album_of_slot(&self, slot: u8) -> Option<CollectionId> {
+        let id = self.settings.album_slots.get(usize::from(slot))?;
+        let album = CollectionId::Album(id.as_str().into());
+        self.album_takes_photos(&album).then_some(album)
+    }
+
+    /// A number key, in a library. Without an album yet, it asks for one.
+    pub(super) fn add_to_album_slot(&mut self, slot: u8, selected: bool) {
+        match self.album_of_slot(slot) {
+            Some(album) => self.add_to_album(&album, selected),
+            None => self.choose_album(Some(slot), selected),
+        }
+    }
+
+    /// Bring up the list of albums, for these photos.
+    pub fn choose_album(&mut self, slot: Option<u8>, selected: bool) {
+        let (photos, plain) = self.library_photos(selected);
+        if photos.is_empty() {
+            return;
+        }
+        if let Some(view) = &mut self.library_view {
+            view.choosing = Some(Choosing {
+                photos,
+                plain,
+                slot,
+            });
+            let kind = contract::DialogKind::ChooseAlbum;
+            self.effects.push(contract::CoreEffect::ShowDialog(kind));
+        }
+    }
+
+    /// How many photos the list is for, and the number key it's for as well.
+    pub fn choosing_for(&self) -> (usize, String) {
+        let choosing = self.library_view.as_ref().and_then(|v| v.choosing.as_ref());
+        choosing.map_or((0, String::new()), |c| {
+            let key = |slot| self.shortcut_for(Action::QuickSort(slot));
+            (c.photos.len(), c.slot.map_or(String::new(), key))
+        })
+    }
+
+    /// The albums photos can go into, in the library's own order.
+    pub fn album_choices(&self) -> Vec<AlbumChoice> {
+        let Some(tree) = self.library_view.as_ref().map(|v| &v.tree) else {
+            return Vec::new();
+        };
+        let key = |id: &str| {
+            let slot = self.settings.album_slots.iter().position(|s| s == id);
+            let slot = slot.and_then(|s| u8::try_from(s).ok());
+            slot.map_or(String::new(), |s| self.shortcut_for(Action::QuickSort(s)))
+        };
+        let albums = tree.all().filter(|(c, _)| c.takes_photos);
+        let choice = |(c, inside): (&blaze_source::library::Collection, Vec<String>)| {
+            let CollectionId::Album(id) = &c.id else {
+                return None;
+            };
+            Some(AlbumChoice {
+                id: id.clone(),
+                title: title(c),
+                inside: inside.join(" / "),
+                key: key(id),
+            })
+        };
+        albums.filter_map(choice).collect()
+    }
+
+    pub(super) fn album_chosen(&mut self, chosen: AlbumChosen) {
+        self.effects.push(contract::CoreEffect::CloseDialog);
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        let (Some(choosing), library) = (view.choosing.take(), view.library.clone()) else {
+            return;
+        };
+        let (change, album) = match chosen {
+            AlbumChosen::Album(to) => {
+                let album = self.album_name(&CollectionId::Album(to.clone()));
+                if let Some(slot) = choosing.slot {
+                    self.set_album_slot(slot, &to);
+                }
+                let photos = choosing.photos;
+                (Change::Add { photos, to }, album)
+            }
+            AlbumChosen::New(title) => {
+                let title = title.trim().to_string();
+                if title.is_empty() {
+                    return;
+                }
+                let photos = choosing.photos;
+                (
+                    Change::NewAlbum {
+                        title: title.clone(),
+                        photos,
+                    },
+                    title,
+                )
+            }
+        };
+        let place = Some(self.undo_stack.reserve());
+        self.ask_library(library, change, album, choosing.plain, place);
+        if let Some(asked) = self.library_changes.last_mut() {
+            asked.slot = choosing.slot;
+        }
+    }
+
+    /// From now on, that number key adds to `album`. No other key does.
+    fn set_album_slot(&mut self, slot: u8, album: &str) {
+        for old in self.settings.album_slots.iter_mut().filter(|a| *a == album) {
+            old.clear();
+        }
+        if let Some(place) = self.settings.album_slots.get_mut(usize::from(slot)) {
+            *place = album.to_string();
+        }
+        if self.persist_prefs {
+            self.settings.save();
+        }
+    }
+
     /// Without photos it's an empty album.
     pub fn new_album(&mut self, title: &str, with_photos: bool, selected: bool) {
         let title = title.trim().to_string();
+        if !self.library_can_change() {
+            return;
+        }
         let (mut photos, plain) = self.library_photos(selected);
         if !with_photos {
             photos.clear();
@@ -112,6 +239,9 @@ impl AppCore {
             return;
         };
         let album = CollectionId::Album(from.clone());
+        if !self.library_can_change() {
+            return;
+        }
         if !self.album_takes_photos(&album) {
             let name = self.album_name(&album);
             self.show_toast(&format!("{name} can't be changed"));
@@ -193,6 +323,7 @@ impl AppCore {
             photos,
             answer,
             since: self.now,
+            slot: None,
             undo_place,
         });
     }
@@ -231,6 +362,7 @@ impl AppCore {
             album,
             photos,
             undo_place,
+            slot,
             ..
         } = asked;
         let icon = match undo_place {
@@ -263,6 +395,9 @@ impl AppCore {
                 photos,
             });
             self.undo_stack.settle(place, undo);
+        }
+        if let (Some(slot), Some(album)) = (slot, &did.album) {
+            self.set_album_slot(slot, album);
         }
         self.show_toast_icon(&change.said(&album, &did, photos), icon);
         self.library_has_changed(&change, &did);

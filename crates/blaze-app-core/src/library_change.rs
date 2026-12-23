@@ -10,6 +10,33 @@ use std::sync::Arc;
 
 pub type PhotoId = Arc<str>;
 
+/// The list of albums is up. The photos are the ones it was opened for, whatever comes on screen
+/// behind it.
+pub struct Choosing {
+    pub(crate) photos: Vec<PhotoId>,
+    pub(crate) plain: bool,
+    /// The number key that has no album yet. It gets the one that's chosen.
+    pub(crate) slot: Option<u8>,
+}
+
+/// One album in that list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumChoice {
+    pub id: Arc<str>,
+    pub title: String,
+    /// The folders it's in, for telling two albums of one name apart.
+    pub inside: String,
+    /// The key that adds to it.
+    pub key: String,
+}
+
+/// What someone chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlbumChosen {
+    Album(Arc<str>),
+    New(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     /// Into an album someone made. The ones that are already in it stay where they are.

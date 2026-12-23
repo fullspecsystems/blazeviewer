@@ -5853,7 +5853,7 @@ fn shell_dialog_kind(kind: contract::DialogKind) -> Option<dialog::DialogKind> {
         // here rather than silently opening the wrong window.
         contract::DialogKind::Scanning => None,
         // For photo libraries, which this shell doesn't open.
-        contract::DialogKind::GoToDate => None,
+        contract::DialogKind::GoToDate | contract::DialogKind::ChooseAlbum => None,
         contract::DialogKind::ExportSize => Some(dialog::DialogKind::ExportSize),
         contract::DialogKind::QuitPrompt => Some(dialog::DialogKind::QuitPrompt),
         contract::DialogKind::LoseSelection => Some(dialog::DialogKind::LoseSelection),

@@ -78,6 +78,19 @@ impl LibraryTree {
         self.entries.iter().position(|e| &e.collection.id == id)
     }
 
+    /// Everything in it, each with the names of the folders it's in.
+    pub fn all(&self) -> impl Iterator<Item = (&Collection, Vec<String>)> {
+        let mut folders: Vec<(usize, String)> = Vec::new();
+        self.entries.iter().map(move |e| {
+            folders.retain(|(depth, _)| *depth < e.depth);
+            let inside = folders.iter().map(|(_, name)| name.clone()).collect();
+            if matches!(e.collection.id, CollectionId::Folder(_)) {
+                folders.push((e.depth, title(&e.collection)));
+            }
+            (&e.collection, inside)
+        })
+    }
+
     pub fn get(&self, id: &CollectionId) -> Option<&Collection> {
         self.position(id).map(|i| &self.entries[i].collection)
     }
