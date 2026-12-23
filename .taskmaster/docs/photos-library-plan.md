@@ -1,6 +1,7 @@
 # Apple Photos library: plan (task #88)
 
-> Status: **approved for stage 1, 2026-12-22 (owner)**, after four Codex reviews and a prototype.
+> Status: **stages 1 to 3 are the first release, Mac only (owner, 2026-12-23).** Stage 1 is built, see
+> the Handoff. Approved after four Codex reviews and a prototype.
 > Until stage 2 ships, a photo library stays a closed item (#256).
 
 ## What the owner asked for
@@ -282,10 +283,12 @@ from these tests, not from the code.
    sizes table, failures, observers, basic Details.
    *Done when:* it holds up with and without all originals on the Mac, offline, throttled, and with
    permission taken away. Gate: Q2 and Q3 answered.
-3. **Videos, Live Photos, Years and media types, Text, Export.** Stages 1 to 3 are the first release.
+3. **Videos, Live Photos, Years and media types, Text, Export.** Stages 1 to 3 are the first release, on
+   the Mac.
    Loop, Bounce and Long Exposure play as Photos plays them, or show the still. Edited, slow-motion and
    cinematic videos play as edited.
-4. **Search**, in memory: captions, keywords, names, dates, kinds, albums. First piece of #205.
+4. **Search**, as part of the larger search project (#205), not of the first Photos release. In memory:
+   captions, keywords, names, dates, kinds, albums.
    Captions and keywords need macOS 27. The texts are read in the background after the first search
    (a few seconds for a large library), then each search takes about 30 ms.
 5. **Our own reader**, for other libraries on the Mac and for Windows and Linux. Files and edits that
@@ -309,7 +312,7 @@ from these tests, not from the code.
 | Q7 | Does the brightness jump when an HDR photo's Full replaces Middle | Stage 2 |
 | Q8 | What macOS reports when the library needs upgrading, or access is taken away | Stage 2 |
 
-## Owner's decisions (2026-12-22)
+## Owner's decisions (2026-12-22 and 23)
 
 - **All Photos starts at the newest photo**, and Space goes back in time. An option turns it around.
   Order by date added belongs with Sort By (#243): we found no way to read which order someone chose
@@ -317,7 +320,9 @@ from these tests, not from the code.
 - **A slightly soft picture is fine when the full one isn't there.** Be conservative with full
   pictures: nothing fetches one without the photo being used, on any screen, until we know how the
   disk space can be managed.
-- **Stage 1 may start.** Stages 1 to 3 as the first release, Mac only, is still a proposal.
+- **The first release is Mac only** (2026-12-23): stages 1 to 3. Windows and Linux come later, with our
+  own reader (stage 5).
+- **Search is a project of its own** (2026-12-23), for folders as well as Photos: #205.
 
 ## Handoff
 
