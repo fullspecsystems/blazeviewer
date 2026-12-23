@@ -517,8 +517,11 @@ from these tests, not from the code.
     says libraries aren't supported.
   - **Media types are built** (`MediaKind`): the library's own albums, in Photos' order and with its names, and only the
     ones that hold something. Newest first, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
-    On the owner's library the numbers seem to match Photos. Owed: how long counting them takes (15 requests when the
-    tree is read, and the photos wait for it). `photos_check` prints it as "tree".
+    On the owner's library the numbers seem to match Photos. Reading the whole
+    tree with them takes 45 to 55 ms there (Giz, three runs), so the photos can go on waiting for it.
+  - **Opening is too slow:** listing All Photos took 469 ms on the owner's library, and the first photo waits for it.
+    Giz measures which step takes the time. Two ways out: read the photos' properties on several threads, or show the
+    newest 100 first and the rest when they're there, the way a folder scan grows.
   - **Slides keep their pace** (Giz found a stutter at 0.1 s a slide: every slide waited for 250 ms before anything was
     prepared, and up to 3 s for a better picture). Measured by Giz: a 1024 px picture that's on the Mac takes 1.0 ms
     at the median and 4.9 ms at most. 24 of 100 photos that are only in iCloud have one too.
