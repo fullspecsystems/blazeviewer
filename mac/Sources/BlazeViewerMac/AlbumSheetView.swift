@@ -18,6 +18,49 @@ struct AlbumChoiceRow: Identifiable, Equatable {
     }
 }
 
+/// What's in the list, and what Return takes.
+struct AlbumSearch {
+    enum Choice: Hashable {
+        case new
+        case album(String)
+    }
+
+    var albums: [AlbumChoiceRow]
+    var typed = "" {
+        didSet { if typed != oldValue { chosen = nil } }
+    }
+    private var chosen: Choice?
+
+    init(_ albums: [AlbumChoiceRow]) { self.albums = albums }
+
+    var rows: [AlbumChoiceRow] { albums.filter { $0.matches(typed) } }
+    /// What was typed, as a name for a new album.
+    var name: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// What's highlighted: where the arrows went, or the first album. New Album is above that one, but
+    /// only comes by itself when there's no album. Otherwise the name of an album and Return would make
+    /// another one with that name.
+    var target: Choice {
+        let all = choices
+        if let chosen, all.contains(chosen) { return chosen }
+        return all.count > 1 ? all[1] : .new
+    }
+
+    private var choices: [Choice] { [.new] + rows.map { .album($0.id) } }
+
+    mutating func move(_ by: Int) {
+        let all = choices
+        let at = all.firstIndex(of: target) ?? 0
+        chosen = all[min(max(at + by, 0), all.count - 1)]
+    }
+
+    /// Photos allows several albums with the same name. That's rarely what someone wants.
+    static func isTaken(_ name: String, by albums: [AlbumChoiceRow]) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return albums.contains { $0.title.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+}
+
 /// Which album photos go into (task #258).
 struct AlbumSheetView: View {
     let model: CoreModel
@@ -30,8 +73,9 @@ struct AlbumSheetView: View {
     }
 }
 
-/// A list of albums. Typing narrows it, the arrows choose, Return takes what's highlighted. With
-/// `create`, a name nobody has used yet makes a new album.
+/// A list of albums. Typing narrows it, the arrows choose, Return takes what's highlighted. New Album…
+/// asks for the name in a dialog of its own, as New Folder does when saving a file: a field that both
+/// searched and named was confusing (the owner, 2026-12-23).
 struct AlbumPicker: View {
     let title: String
     var key = ""
@@ -39,64 +83,57 @@ struct AlbumPicker: View {
     let action: String
     let choices: [AlbumChoiceRow]
     let choose: (String) -> Void
-    var create: ((String) -> Void)?
+    let create: (String) -> Void
     let cancel: () -> Void
 
-    @State private var typed = ""
-    @State private var chosen: String?
+    @State private var search = AlbumSearch([])
+    @State private var naming = false
+    /// The name someone gave. The album is made when that dialog has gone, because this one goes then,
+    /// and a sheet can't leave under another.
+    @State private var named: String?
     @FocusState private var focused: Bool
 
-    private static let new = "new"
-
-    private var rows: [AlbumChoiceRow] { choices.filter { $0.matches(typed) } }
-    private var name: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    /// What Return does: the chosen row, or the first one.
-    private var target: String {
-        let rows = rows
-        if let chosen, chosen == Self.new || rows.contains(where: { $0.id == chosen }) {
-            return chosen
-        }
-        return rows.first?.id ?? Self.new
-    }
-
     var body: some View {
-        let rows = rows
-        let target = target
+        let rows = search.rows
+        let target = search.target
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(title).font(.headline)
                 if !key.isEmpty { KeyCap(key) }
             }
-            TextField(create == nil ? "Find an album" : "Find or name an album", text: $typed)
-                .focused($focused)
-                .onAppear { focused = true }
-                .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(.upArrow) { move(-1) }
-                .onChange(of: typed) { chosen = nil }
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(rows) { row in
-                            line(row.title, row.inside, "rectangle.stack", row.key, target == row.id)
+            searchField
+            VStack(spacing: 4) {
+                // Above the list, so that it's there however long that is.
+                line(newTitle, "", "plus", "", target == .new)
+                    .onTapGesture { naming = true }
+                    .accessibilityAction { naming = true }
+                Divider()
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(rows) { row in
+                                line(
+                                    row.title, row.inside, "rectangle.stack", row.key,
+                                    target == .album(row.id)
+                                )
                                 .id(row.id)
                                 .onTapGesture { choose(row.id) }
                                 .accessibilityAction { choose(row.id) }
-                        }
-                        if create != nil {
-                            line(
-                                name.isEmpty ? "New Album…" : "New Album “\(name)”", "", "plus", "",
-                                target == Self.new
-                            )
-                            .id(Self.new)
-                            .onTapGesture { take(Self.new) }
-                            .accessibilityAction { take(Self.new) }
+                            }
                         }
                     }
+                    .onChange(of: target) {
+                        if case .album(let id) = target { scroll.scrollTo(id) }
+                    }
                 }
-                .onChange(of: target) { scroll.scrollTo(target) }
+                .frame(height: 218)
+                .overlay {
+                    if rows.isEmpty {
+                        Text(choices.isEmpty ? "No albums yet" : "No albums found")
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
-            .frame(height: 232)
             if !note.isEmpty {
                 Text(note)
                     .font(.callout)
@@ -107,11 +144,64 @@ struct AlbumPicker: View {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                 Button(action) { takeHighlighted() }.keyboardShortcut(.defaultAction)
-                    .disabled(target == Self.new && (create == nil || name.isEmpty))
             }
         }
         .padding(20)
         .frame(width: 360)
+        .onAppear {
+            search = AlbumSearch(choices)
+            focused = true
+        }
+        .sheet(isPresented: $naming, onDismiss: namingEnded) {
+            NewAlbumView(
+                name: search.name, albums: choices,
+                create: {
+                    named = $0
+                    naming = false
+                },
+                cancel: { naming = false })
+        }
+    }
+
+    private func namingEnded() {
+        if let named {
+            create(named)
+        } else {
+            focused = true // back to the search
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search albums", text: $search.typed)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+            if !search.typed.isEmpty {
+                Button {
+                    search.typed = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear Search")
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(focused ? Color.accentColor : Color.secondary.opacity(0.4))
+        }
+    }
+
+    private var newTitle: String {
+        let looked = search.rows.isEmpty && !search.name.isEmpty
+        return looked ? "New Album “\(search.name)”…" : "New Album…"
     }
 
     private func line(
@@ -144,25 +234,47 @@ struct AlbumPicker: View {
     /// Return goes to a button that may still have the closure of an earlier drawing, with the album that
     /// was highlighted then. So what's highlighted is looked up here, when it's pressed.
     private func takeHighlighted() {
-        take(target)
-    }
-
-    private func take(_ id: String) {
-        guard id == Self.new else { return choose(id) }
-        if name.isEmpty {
-            chosen = Self.new // the name goes into the field above
-            focused = true
-        } else {
-            create?(name)
+        switch search.target {
+        case .new: naming = true
+        case .album(let id): choose(id)
         }
     }
 
     private func move(_ by: Int) -> KeyPress.Result {
-        let ids = rows.map(\.id) + (create == nil ? [] : [Self.new])
-        guard !ids.isEmpty else { return .handled }
-        let at = ids.firstIndex(of: target) ?? 0
-        chosen = ids[min(max(at + by, 0), ids.count - 1)]
+        search.move(by)
         return .handled
+    }
+}
+
+/// The name of a new album.
+private struct NewAlbumView: View {
+    @State var name: String
+    let albums: [AlbumChoiceRow]
+    let create: (String) -> Void
+    let cancel: () -> Void
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("New Album").font(.headline)
+            TextField("Name", text: $name)
+                .focused($focused)
+                .onAppear { focused = true }
+            Text(AlbumSearch.isTaken(name, by: albums) ? "You already have an album with this name." : " ")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Create") { if !trimmed.isEmpty { create(trimmed) } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 300)
     }
 }
 

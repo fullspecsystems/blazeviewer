@@ -42,6 +42,9 @@ final class CoreModel {
     private(set) var albumChoices: [AlbumChoiceRow] = []
     private(set) var choosingCount = 0
     private(set) var choosingKey = ""
+    /// Settings shows the albums of the keys, and something about them may have changed.
+    var watchesAlbumKeys = false
+    private(set) var albumKeyNews = 0
 
     /// What a date someone is typing means, or empty.
     func dateMeant(_ text: String) -> String { core.date_meant(text).toString() }
@@ -107,6 +110,13 @@ final class CoreModel {
     /// `album` is its id. Empty = none.
     func setAlbumSlot(_ slot: Int, _ album: String) {
         core.set_album_slot(UInt(slot), album)
+    }
+
+    /// An empty album, for that key.
+    func newAlbum(forKey slot: Int, _ title: String) {
+        core.new_album_for_key(UInt(slot), title)
+        kick()
+        drainEffects()
     }
 
     func clearAlbumSlots() {
@@ -3532,6 +3542,7 @@ final class CoreModel {
             canChangeLibrary = core.library_can_change()
             canRemoveFromAlbum = core.can_remove_from_album()
             syncAlbumCommands()
+            if watchesAlbumKeys { albumKeyNews &+= 1 }
             refreshInspector()
             refreshExportPanel()
             refreshTree()

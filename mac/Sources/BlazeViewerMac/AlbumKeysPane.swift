@@ -33,6 +33,8 @@ private struct AlbumKeysPane: View {
     @State private var slots: [CoreModel.AlbumSlotItem] = []
     @State private var choosing: CoreModel.AlbumSlotItem?
     @State private var confirmingClear = false
+    /// The names of albums made here, until the library lists them.
+    @State private var made: [Int: String] = [:]
 
     var body: some View {
         Form {
@@ -77,8 +79,13 @@ private struct AlbumKeysPane: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear(perform: reload)
+        .onAppear {
+            model.watchesAlbumKeys = true
+            reload()
+        }
+        .onDisappear { model.watchesAlbumKeys = false }
         .onChange(of: model.canChangeLibrary) { reload() }
+        .onChange(of: model.albumKeyNews) { reload() }
         .sheet(item: $choosing) { slot in
             AlbumPicker(
                 title: "Album for the Key", key: slot.chord, action: "Choose",
@@ -87,6 +94,11 @@ private struct AlbumKeysPane: View {
                     model.setAlbumSlot(slot.index, album)
                     choosing = nil
                     reload()
+                },
+                create: { name in
+                    made[slot.index] = name
+                    model.newAlbum(forKey: slot.index, name)
+                    choosing = nil
                 },
                 cancel: { choosing = nil })
         }
@@ -124,6 +136,7 @@ private struct AlbumKeysPane: View {
     private func name(_ slot: CoreModel.AlbumSlotItem) -> String {
         if !slot.title.isEmpty { return slot.title }
         guard slot.taken else { return "No album" }
+        if let name = made[slot.index] { return name }
         // An id without a name: the library isn't open, or the album is gone.
         return model.canChangeLibrary ? "This album is gone" : "An album"
     }

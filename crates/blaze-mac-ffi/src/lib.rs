@@ -2040,6 +2040,14 @@ impl AppCoreHandle {
         }
     }
 
+    /// A new empty album, which that key adds to from then on.
+    fn new_album_for_key(&mut self, slot: usize, title: &str) {
+        self.core.now = Instant::now();
+        if let Ok(slot) = u8::try_from(slot) {
+            self.core.new_album_for_key(slot, title);
+        }
+    }
+
     fn clear_album_slots(&mut self) {
         let mut s = self.core.settings.clone();
         s.album_slots.iter_mut().for_each(String::clear);
@@ -6356,6 +6364,7 @@ mod ffi {
         fn library_changes_offered(&self) -> bool;
         fn album_slot_taken(&self, slot: usize) -> bool;
         fn set_album_slot(&mut self, slot: usize, album: String);
+        fn new_album_for_key(&mut self, slot: usize, title: &str);
         fn clear_album_slots(&mut self);
         fn choosing_count(&self) -> usize;
         fn choosing_key(&self) -> String;

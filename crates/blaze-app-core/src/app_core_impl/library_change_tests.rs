@@ -491,6 +491,21 @@ fn a_change_while_the_list_is_being_read_counts_too() {
     assert_eq!((r.deck(), number(&r)), ("bdf".into(), Some(3)));
 }
 
+/// Settings > Quick Sort > Photos Library.
+#[test]
+fn a_key_can_get_a_new_album_in_settings() {
+    let mut r = rig();
+    r.core.new_album_for_key(2, " Trip ");
+    assert_eq!(r.said(), "New album: Trip");
+    let made = r.core.settings.album_slots[2].clone();
+    assert_ne!(made, "");
+    assert_eq!(r.holds(album(&made)), "", "no photo comes along");
+    r.core.dispatch_action(Action::QuickSort(2));
+    assert_eq!(r.said(), "Added to Trip");
+    r.core.new_album_for_key(3, "  ");
+    assert_eq!(r.core.settings.album_slots[3], "");
+}
+
 /// The owner's decision, 2026-12-23.
 #[test]
 fn the_delete_key_only_takes_a_photo_out_of_an_album() {

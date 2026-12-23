@@ -228,6 +228,15 @@ impl AppCore {
         );
     }
 
+    /// An empty album, which that number key adds to once it's there.
+    pub fn new_album_for_key(&mut self, slot: u8, title: &str) {
+        let asked = self.library_changes.len();
+        self.new_album(title, false, false);
+        if let Some(asked) = self.library_changes.get_mut(asked) {
+            asked.slot = Some(slot);
+        }
+    }
+
     /// Out of the album on screen. The photos stay in the library.
     pub fn remove_from_album(&mut self, selected: bool) {
         let here = self.library_view.as_ref().and_then(|v| v.current.clone());
