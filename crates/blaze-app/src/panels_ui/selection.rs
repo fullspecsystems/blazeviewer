@@ -299,7 +299,12 @@ fn command(
         fill = separator(p).gamma_multiply(1.7);
     }
     crate::sdf_rect::round_rect(ui, rect, 7.0, fill, 0.0, Color32::TRANSPARENT);
-    let color = if danger { p.danger } else { p.text };
+    let color = match (danger, p.dark) {
+        (false, _) => p.text,
+        (true, false) => p.danger,
+        // The palette's red is made for filling a button. As text on a dark one it disappears.
+        (true, true) => Color32::from_rgb(0xff, 0xa5, 0x9b),
+    };
     let center = rect.center();
     if foot == Foot::OneLine {
         blaze_ui::icon::paint_tinted(ui, sq(center.x, center.y, ICON), icon, color);
