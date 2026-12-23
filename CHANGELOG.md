@@ -30,6 +30,7 @@ with any pre-release suffix carried only by the tag.
   Photos Library, shows its internal copies or asks for access to all your photos. The library
   gets a card saying it isn't supported yet, and nothing in Blaze can move, change or delete a
   file inside one.
+- On the Mac, the slideshow time in the toolbar counts along while you hold [ or ].
 - The Text tab no longer says "Reading text…" forever for a file that can't be shown.
 - A screenful of photos that can't be read no longer keeps the other thumbnails from showing.
 - The Thumbnails panel always fills completely. With more than 24 thumbnails in view, some

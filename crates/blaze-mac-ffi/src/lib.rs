@@ -74,6 +74,8 @@ pub struct AppCoreHandle {
     /// The latest `SetMenuState` payload (the drain emits a `MenuStateChanged` marker; the
     /// host pulls the whole struct via `menu_state()` — same stash pattern as the clipboard).
     last_menu_state: contract::MenuState,
+    /// What the toolbar's slideshow button says. It counts along while `[` or `]` is held.
+    last_slide_interval: std::time::Duration,
     /// What chrome dialog the host is currently showing — the mirror of the winit shell's
     /// `self.dialog.kind()` checks, so kind-guarded closes (a finished scan closes only a
     /// *Scanning* dialog) and the password retry-in-place work identically. Maintained at
@@ -214,6 +216,7 @@ impl AppCoreHandle {
             core,
             pending_clipboard: None,
             last_menu_state: contract::MenuState::default(),
+            last_slide_interval: std::time::Duration::ZERO,
             shown_dialog: None,
             dialog_message: String::new(),
             password_error: String::new(),
@@ -3487,7 +3490,9 @@ impl AppCoreHandle {
             selection: self.core.selection_state(),
             ..next
         };
-        if self.last_menu_state == next {
+        let interval = self.core.slideshow.interval;
+        let before = std::mem::replace(&mut self.last_slide_interval, interval);
+        if self.last_menu_state == next && before == interval {
             return;
         }
         self.core
@@ -7206,6 +7211,42 @@ mod tests {
             h.core.geometry_save_at.is_none(),
             "the toggle owns the save — the debounce must not fire later"
         );
+    }
+
+    /// Owner report: the toolbar's "2.0s" stood still until the key came up.
+    #[test]
+    fn the_toolbar_counts_along_while_a_speed_key_is_held() {
+        let mut h = test_handle(800, 600, 1.0);
+        h.core.initial_delay = std::time::Duration::from_millis(100);
+        h.core.slideshow.interval = std::time::Duration::from_secs(4);
+        h.tick();
+        drain(&mut h);
+        let changed = |h: &mut _| {
+            let effects = drain(h);
+            let marker = |e: &_| matches!(e, ffi::CoreEffectFfi::MenuStateChanged);
+            effects.iter().any(marker)
+        };
+        h.core.slideshow_adjust_press(
+            blaze_app_core::BlazeKey::BracketLeft,
+            Action::SlideshowFaster,
+        );
+        let mut shown = vec![h.slideshow_interval_display()];
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.tick();
+            let now = h.slideshow_interval_display();
+            let told = changed(&mut h);
+            if shown.last() != Some(&now) {
+                assert!(told, "{now} never got to the toolbar");
+                shown.push(now);
+            }
+        }
+        assert!(shown.len() > 3, "{shown:?}");
+        h.core.held.clear();
+        h.tick();
+        changed(&mut h);
+        h.tick();
+        assert!(!changed(&mut h), "and quiet when nothing changes");
     }
 
     /// Owner report: "Save Rotation not implemented on the Mac version." Prove the FFI
