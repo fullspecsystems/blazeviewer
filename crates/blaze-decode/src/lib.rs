@@ -287,7 +287,7 @@ pub use export::{
 pub use ffmpeg::demux::{DemuxPacket, DemuxStreamInfo, DoviConfig, VideoCodec, VideoDemuxer};
 pub use image_backend::ImageCrateDecoder;
 #[cfg(target_os = "macos")]
-pub use imageio::ImageIoDecoder;
+pub use imageio::{picture_from_cgimage, ImageIoDecoder};
 pub use jxl::JxlDecoder;
 #[cfg(heic_libheif)]
 pub use libheif::LibHeifDecoder;

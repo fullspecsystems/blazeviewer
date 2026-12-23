@@ -31,6 +31,8 @@ members = [
     # are target-gated to macOS, so on Windows/Linux CI (`--workspace`) it builds an empty
     # staticlib — the winit `blaze-app` build is untouched.
     "crates/blaze-mac-ffi",
+    # The Mac's Photos library (task #88). Its PhotoKit bindings are target-gated the same way.
+    "crates/blaze-photos",
 ]
 # Throwaway measurement spikes have their own heavy deps; keep them out of the
 # clean core workspace.
@@ -58,6 +60,7 @@ blaze-source = { path = "crates/blaze-source" }
 blaze-dvd = { path = "crates/blaze-dvd" }
 blaze-render = { path = "crates/blaze-render" }
 blaze-fonts = { path = "crates/blaze-fonts" }
+blaze-photos = { path = "crates/blaze-photos" }
 blaze-ui = { path = "crates/blaze-ui" }
 blaze-hud = { path = "crates/blaze-hud" }
 blaze-app-core = { path = "crates/blaze-app-core" }

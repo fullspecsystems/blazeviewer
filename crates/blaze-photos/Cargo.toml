@@ -1,0 +1,63 @@
+[package]
+name = "blaze-photos"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The Mac's Photos library through Apple's PhotoKit (task #88): albums, the photos in them, and their pictures for blaze-app-core's library fetcher. macOS-only; empty on other targets."
+
+[dependencies]
+blaze-app-core = { workspace = true }
+blaze-decode = { workspace = true }
+blaze-source = { workspace = true }
+
+# The typed objc2 bindings and versions blaze-app-core's text recognition uses. PhotoKit is the
+# same framework on iPhone and iPad, so AppKit stays in one place (`kit.rs`, unwrapping an NSImage).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSError",
+    "NSObject",
+    "NSString",
+    "NSValue",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGImage",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-image-io = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGImageProperties",
+] }
+objc2-photos = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+    "objc2-image-io",
+    "PHAsset",
+    "PHCollection",
+    "PHFetchOptions",
+    "PHFetchResult",
+    "PHImageManager",
+    "PHObject",
+    "PHPhotoLibrary",
+    "PhotosTypes",
+] }

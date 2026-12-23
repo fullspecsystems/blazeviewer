@@ -26,6 +26,55 @@ pub struct LibraryItem {
     pub name: Option<Arc<str>>,
 }
 
+/// A place in the library: what its tree is made of and what opens as a deck. Known by its id,
+/// never by its title. Two albums can have one name, and a name can be empty or hold a slash.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CollectionId {
+    All,
+    Favorites,
+    Album(Arc<str>),
+    /// Holds albums and other folders, no photos of its own.
+    Folder(Arc<str>),
+}
+
+impl CollectionId {
+    pub fn holds_photos(&self) -> bool {
+        !matches!(self, CollectionId::Folder(_))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Collection {
+    pub id: CollectionId,
+    /// As the person named it. Empty for the ones that have no name of their own.
+    pub title: String,
+    /// How many photos, when the library knows without counting.
+    pub count: Option<usize>,
+}
+
+/// Which end of the whole library comes first. Albums always keep their own order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryOrder {
+    /// The owner's choice (2026-12-22): it's what most people come for.
+    #[default]
+    NewestFirst,
+    OldestFirst,
+}
+
+/// Sort by when each was taken. A library hands the whole lot over in no useful order, and many
+/// photos share a second, so the id settles ties and the deck comes out the same every time.
+/// Photos without a date go last either way.
+pub fn sort_by_date(items: &mut [LibraryItem], order: LibraryOrder) {
+    items.sort_unstable_by(|a, b| {
+        let dates = match (a.taken, b.taken) {
+            (Some(x), Some(y)) if order == LibraryOrder::NewestFirst => y.cmp(&x),
+            (Some(x), Some(y)) => x.cmp(&y),
+            (x, y) => y.is_some().cmp(&x.is_some()),
+        };
+        dates.then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 /// A photo's whole file, with its edits, in memory.
 #[derive(Debug, Clone)]
 pub struct HeldFile {
@@ -172,6 +221,25 @@ mod tests {
         assert!(deck.bytes(0).is_err(), "only that one");
         files.keep(|i| i == 0);
         assert!(deck.bytes(1).is_err());
+    }
+
+    #[test]
+    fn the_whole_library_goes_by_date_with_the_undated_last() {
+        let at = |id: &str, taken| LibraryItem { taken, ..photo(id) };
+        let mut items = vec![
+            at("d", None),
+            at("b", Some(5)),
+            at("e", Some(9)),
+            at("a", Some(5)),
+            at("c", None),
+            at("f", Some(-3)), // before 1970
+        ];
+        let ids =
+            |items: &[LibraryItem]| items.iter().map(|i| i.id.to_string()).collect::<String>();
+        sort_by_date(&mut items, LibraryOrder::NewestFirst);
+        assert_eq!(ids(&items), "eabfcd");
+        sort_by_date(&mut items, LibraryOrder::OldestFirst);
+        assert_eq!(ids(&items), "fabecd");
     }
 
     #[test]

@@ -1,0 +1,567 @@
+//! PhotoKit itself. Every rule here comes from Apple's headers or from measuring (task #88):
+//!
+//! - `requestImage` may answer on the calling thread before it returns, on the main thread later,
+//!   more than once, or never. So nothing here counts on an answer, and a handler only hands on what
+//!   it got.
+//! - **Always the photo as edited** (`version = .current`). The other versions can bring back
+//!   someone who was cropped out.
+//! - No predicates and no sort descriptors: PhotoKit throws an Objective-C exception for the ones it
+//!   doesn't know, and that ends the app.
+//! - A size that isn't on the Mac fails, or comes back tiny. PhotoKit doesn't step down by itself.
+
+use crate::workers::Workers;
+use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
+use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
+use blaze_decode::DecodedImage;
+use blaze_source::library::{
+    sort_by_date, Collection, CollectionId, HeldFile, LibraryItem, LibraryOrder,
+};
+use block2::RcBlock;
+use objc2::msg_send;
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2_app_kit::NSImage;
+use objc2_core_foundation::CGSize;
+use objc2_core_graphics::CGImage;
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString};
+use objc2_image_io::CGImagePropertyOrientation;
+use objc2_photos::{
+    PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
+    PHAuthorizationStatus, PHCollection, PHCollectionList, PHFetchResult, PHImageContentMode,
+    PHImageManager, PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
+    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
+    PHPhotoLibrary,
+};
+use std::collections::HashMap;
+use std::ptr::NonNull;
+use std::sync::{Arc, Mutex, Weak};
+
+/// Requests at a time that PhotoKit still answers quickly. Measured: 8 give about 6,000 small
+/// pictures a second, 16 hardly more.
+const THREADS: usize = 8;
+
+/// What PhotoKit says about access right now. Never brings up the system's question.
+pub fn access() -> Access {
+    // SAFETY: a class method without arguments that matter.
+    as_access(unsafe {
+        PHPhotoLibrary::authorizationStatusForAccessLevel(PHAccessLevel::ReadWrite)
+    })
+}
+
+fn as_access(status: PHAuthorizationStatus) -> Access {
+    match status {
+        PHAuthorizationStatus::NotDetermined => Access::NotAsked,
+        // `Limited` exists on iPhone only. There it means some of the photos.
+        PHAuthorizationStatus::Authorized | PHAuthorizationStatus::Limited => Access::Allowed,
+        PHAuthorizationStatus::Restricted => Access::Restricted,
+        _ => Access::Denied,
+    }
+}
+
+/// Bring up the system's question, if nobody has answered it yet. `done` hears the answer on
+/// another thread. Reading needs "read and write": PhotoKit has nothing between that and adding.
+pub fn ask_for_access(done: impl Fn(Access) + Send + 'static) {
+    let answer = RcBlock::new(move |status| done(as_access(status)));
+    // SAFETY: the block is copied by the call and may run on any thread, which `Send` allows.
+    unsafe {
+        PHPhotoLibrary::requestAuthorizationForAccessLevel_handler(
+            PHAccessLevel::ReadWrite,
+            &answer,
+        );
+    }
+}
+
+/// An Objective-C object that may cross threads. Only for what Apple marks as safe to share
+/// (`NS_SWIFT_SENDABLE`: the asset and image manager classes) or hands over for good.
+struct Shared<T: ?Sized>(Retained<T>);
+// SAFETY: see above; every use below names its reason.
+unsafe impl<T: ?Sized> Send for Shared<T> {}
+unsafe impl<T: ?Sized> Sync for Shared<T> {}
+
+/// A request that's out: PhotoKit's number for it, once there is one.
+#[derive(Clone, Copy)]
+enum Running {
+    /// Still on its way to PhotoKit.
+    Starting,
+    Asked(PHImageRequestID),
+}
+
+#[derive(Default)]
+struct State {
+    /// The photos of the last two collections that were listed. The deck on screen is the older one
+    /// until the window has switched.
+    assets: [HashMap<Arc<str>, Arc<Shared<PHAsset>>>; 2],
+    running: HashMap<u64, Running>,
+}
+
+/// The Mac's Photos library, open for looking.
+pub struct PhotosLibrary {
+    workers: Arc<Workers>,
+    state: Arc<Mutex<State>>,
+}
+
+impl PhotosLibrary {
+    /// Only when [`access`] is [`Access::Allowed`]. Otherwise PhotoKit shows an empty library, or
+    /// asks its question.
+    pub fn open() -> Option<Self> {
+        (access() == Access::Allowed).then(|| Self {
+            workers: Arc::new(Workers::new(THREADS)),
+            state: Arc::default(),
+        })
+    }
+
+    /// What's directly in `parent`, in the order Photos shows it. `None` = the top of the tree.
+    /// Takes milliseconds, but asks the system's photo service: not for the main thread.
+    pub fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
+        autoreleasepool(|_| match parent {
+            None => {
+                let plain = |id| Collection {
+                    id,
+                    title: String::new(),
+                    count: None,
+                };
+                let mut all = vec![plain(CollectionId::All), plain(CollectionId::Favorites)];
+                // SAFETY: a class method that takes nil options.
+                let top = unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) };
+                all.extend(listed(&top).iter().filter_map(|c| describe(c)));
+                all
+            }
+            Some(CollectionId::Folder(id)) => {
+                let Some(folder) = folder(id) else {
+                    return Vec::new();
+                };
+                // SAFETY: as above, with a folder PhotoKit just gave us.
+                let inside = unsafe {
+                    PHCollection::fetchCollectionsInCollectionList_options(&folder, None)
+                };
+                listed(&inside).iter().filter_map(|c| describe(c)).collect()
+            }
+            Some(_) => Vec::new(),
+        })
+    }
+
+    /// The photos and videos in `which`, and from here on the ones [`PhotoProvider::start`] knows.
+    /// Not for the main thread: a tenth of a second for a large library, and more when the service
+    /// is busy.
+    pub fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+        autoreleasepool(|_| {
+            // SAFETY: class methods with nil options, and collections PhotoKit just gave us. Nil
+            // options leave hidden photos out, and all but the chosen photo of a burst.
+            let found =
+                unsafe {
+                    match which {
+                        CollectionId::All => Some(PHAsset::fetchAssetsWithOptions(None)),
+                        CollectionId::Favorites => favorites()
+                            .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
+                        CollectionId::Album(id) => album(id)
+                            .map(|c| PHAsset::fetchAssetsInAssetCollection_options(&c, None)),
+                        CollectionId::Folder(_) => None,
+                    }
+                };
+            let mut assets = HashMap::new();
+            let mut items = Vec::new();
+            for asset in found.iter().flat_map(|f| listed(f)) {
+                // SAFETY: plain property reads.
+                unsafe {
+                    if asset.isHidden() {
+                        continue;
+                    }
+                    let id: Arc<str> = asset.localIdentifier().to_string().into();
+                    items.push(LibraryItem {
+                        id: id.clone(),
+                        width: asset.pixelWidth().try_into().unwrap_or(0),
+                        height: asset.pixelHeight().try_into().unwrap_or(0),
+                        taken: asset
+                            .creationDate()
+                            .map(|d| d.timeIntervalSince1970().floor() as i64),
+                        name: None,
+                    });
+                    assets.insert(id, Arc::new(Shared(asset)));
+                }
+            }
+            // An album's own order is how someone arranged it.
+            if !matches!(which, CollectionId::Album(_)) {
+                sort_by_date(&mut items, order);
+            }
+            let mut s = self.state.lock().unwrap();
+            s.assets.swap(0, 1);
+            s.assets[0] = assets;
+            drop(s);
+            items
+        })
+    }
+}
+
+fn listed<T: objc2::Message>(r: &PHFetchResult<T>) -> Vec<Retained<T>> {
+    // SAFETY: every index is below the count of a result that never changes.
+    unsafe { (0..r.count()).map(|i| r.objectAtIndex(i)).collect() }
+}
+
+/// An album or a folder. `None` for a kind we don't know: macOS returns some that aren't documented,
+/// and leaving one out beats showing something odd.
+fn describe(c: &PHCollection) -> Option<Collection> {
+    // SAFETY: plain property reads.
+    unsafe {
+        let id: Arc<str> = c.localIdentifier().to_string().into();
+        let title = c
+            .localizedTitle()
+            .map_or_else(String::new, |t| t.to_string());
+        if let Some(album) = c.downcast_ref::<PHAssetCollection>() {
+            if album.assetCollectionType() != PHAssetCollectionType::Album {
+                return None;
+            }
+            // `NSNotFound` when it would have to count.
+            let count = album.estimatedAssetCount();
+            return Some(Collection {
+                id: CollectionId::Album(id),
+                title,
+                count: (count < isize::MAX as usize).then_some(count),
+            });
+        }
+        c.downcast_ref::<PHCollectionList>()?;
+        Some(Collection {
+            id: CollectionId::Folder(id),
+            title,
+            count: None,
+        })
+    }
+}
+
+fn album(id: &str) -> Option<Retained<PHAssetCollection>> {
+    let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
+    // SAFETY: a class method with a list of strings.
+    let r =
+        unsafe { PHAssetCollection::fetchAssetCollectionsWithLocalIdentifiers_options(&ids, None) };
+    listed(&r).into_iter().next()
+}
+
+fn folder(id: &str) -> Option<Retained<PHCollectionList>> {
+    let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
+    // SAFETY: as in `album`.
+    let r =
+        unsafe { PHCollectionList::fetchCollectionListsWithLocalIdentifiers_options(&ids, None) };
+    listed(&r).into_iter().next()
+}
+
+fn favorites() -> Option<Retained<PHAssetCollection>> {
+    // SAFETY: a class method with constants.
+    let r = unsafe {
+        PHAssetCollection::fetchAssetCollectionsWithType_subtype_options(
+            PHAssetCollectionType::SmartAlbum,
+            PHAssetCollectionSubtype::SmartAlbumFavorites,
+            None,
+        )
+    };
+    listed(&r).into_iter().next()
+}
+
+impl PhotoProvider for PhotosLibrary {
+    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
+        let asset = {
+            let mut s = self.state.lock().unwrap();
+            let asset = s.assets.iter().find_map(|a| a.get(id)).cloned();
+            if asset.is_some() {
+                s.running.insert(token, Running::Starting);
+            }
+            asset
+        };
+        let request = Request {
+            token,
+            sink: sink.clone(),
+            state: Arc::downgrade(&self.state),
+            workers: Arc::downgrade(&self.workers),
+        };
+        let Some(asset) = asset else {
+            request.sink.send(token, Event::Failed);
+            return;
+        };
+        self.workers.run(move || {
+            autoreleasepool(|_| match want {
+                Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
+                Want::Middle if !network => {
+                    request.local(&asset, &[MIDDLE_EDGE, 512.0, QUICK_EDGE]);
+                }
+                Want::Middle => request.picture(&asset),
+                Want::Full => request.file(&asset, network),
+            });
+        });
+    }
+
+    fn cancel(&self, token: u64) {
+        let known = self.state.lock().unwrap().running.remove(&token);
+        // One that's still starting finds its place gone, and cancels itself.
+        if let Some(Running::Asked(number)) = known {
+            // Telling PhotoKit can stall too.
+            self.workers.run(move || stop(number));
+        }
+    }
+}
+
+fn stop(number: PHImageRequestID) {
+    // SAFETY: any number is fine, also one that's done.
+    unsafe { PHImageManager::defaultManager().cancelImageRequest(number) }
+}
+
+/// One request, wherever it is. The library may be closed any time: then nothing is left to do.
+#[derive(Clone)]
+struct Request {
+    token: u64,
+    sink: Sink,
+    state: Weak<Mutex<State>>,
+    workers: Weak<Workers>,
+}
+
+impl Request {
+    fn wanted(&self) -> bool {
+        self.state
+            .upgrade()
+            .is_some_and(|s| s.lock().unwrap().running.contains_key(&self.token))
+    }
+
+    /// Remember PhotoKit's number for this request, or cancel it if nobody wants it any more.
+    fn asked(&self, number: PHImageRequestID) {
+        let still = self.state.upgrade().is_some_and(|s| {
+            match s.lock().unwrap().running.get_mut(&self.token) {
+                Some(r) => {
+                    *r = Running::Asked(number);
+                    true
+                }
+                None => false,
+            }
+        });
+        if !still {
+            stop(number);
+        }
+    }
+
+    /// The last word on this request, if it's still wanted.
+    fn finish(&self, event: Event) {
+        let wanted = self
+            .state
+            .upgrade()
+            .is_some_and(|s| s.lock().unwrap().running.remove(&self.token).is_some());
+        if wanted {
+            self.sink.send(self.token, event);
+        }
+    }
+
+    /// What's on this Mac, the largest of `edges` that is.
+    fn local(&self, asset: &Shared<PHAsset>, edges: &[f64]) {
+        for (i, &edge) in edges.iter().enumerate() {
+            if !self.wanted() {
+                return;
+            }
+            let got: Arc<Mutex<Option<DecodedImage>>> = Arc::default();
+            let into = got.clone();
+            let full = size_of_asset(&asset.0);
+            let answer = RcBlock::new(move |img: *mut NSImage, _: *mut NSDictionary| {
+                // SAFETY: PhotoKit's image, or null, valid for this call.
+                *into.lock().unwrap() = unsafe { img.as_ref() }.and_then(|i| convert(i, full));
+            });
+            let options = options(false);
+            // SAFETY: a synchronous request answers once, on this thread, before it returns.
+            unsafe {
+                options.setSynchronous(true);
+                request_image(&asset.0, edge, &options, &answer);
+            }
+            let picture = got.lock().unwrap().take();
+            // PhotoKit hands out 64 pixels when it doesn't have the size.
+            let enough = |p: &DecodedImage| {
+                p.width.max(p.height) as f64 >= edge * 0.6
+                    || (p.width >= p.orig_width && p.height >= p.orig_height)
+            };
+            match picture {
+                Some(p) if enough(&p) || i + 1 == edges.len() => {
+                    return self.finish(Event::Picture(Box::new(p)));
+                }
+                _ => {}
+            }
+        }
+        self.finish(Event::Failed);
+    }
+
+    /// The middle picture, from iCloud if need be.
+    fn picture(&self, asset: &Shared<PHAsset>) {
+        let full = size_of_asset(&asset.0);
+        let me = self.clone();
+        let answer = RcBlock::new(move |img: *mut NSImage, info: *mut NSDictionary| {
+            // SAFETY: PhotoKit's own objects, or null, valid for this call.
+            let (img, rough) = unsafe { (Retained::retain(img), is_rough(info)) };
+            let Some(img) = img else {
+                if !rough {
+                    me.finish(Event::Failed);
+                }
+                return;
+            };
+            // This may be the main thread. The image is ours to keep, and drawing it can wait
+            // for a worker.
+            let (request, img) = (me.clone(), Shared(img));
+            let Some(workers) = me.workers.upgrade() else {
+                return;
+            };
+            workers.run(move || {
+                let img = img;
+                autoreleasepool(|_| match convert(&img.0, full) {
+                    Some(p) if rough => {
+                        if request.wanted() {
+                            request.sink.send(request.token, Event::Rough(Box::new(p)));
+                        }
+                    }
+                    Some(p) => request.finish(Event::Picture(Box::new(p))),
+                    None if rough => {}
+                    None => request.finish(Event::Failed),
+                });
+            });
+        });
+        let options = options(true);
+        self.report_progress(&options);
+        // SAFETY: the block and options are copied by the call.
+        let number = unsafe { request_image(&asset.0, MIDDLE_EDGE, &options, &answer) };
+        self.asked(number);
+    }
+
+    /// The whole file, with its edits.
+    fn file(&self, asset: &Shared<PHAsset>, network: bool) {
+        let me = self.clone();
+        let answer = RcBlock::new(
+            move |data: *mut NSData,
+                  uti: *mut NSString,
+                  _: CGImagePropertyOrientation,
+                  _: *mut NSDictionary| {
+                // SAFETY: PhotoKit's own objects, or null, valid for this call.
+                let (data, uti) = unsafe { (Retained::retain(data), uti.as_ref()) };
+                let (Some(data), Some(uti)) = (data, uti.map(|u| u.to_string())) else {
+                    return me.finish(Event::Failed);
+                };
+                // Copying tens of megabytes is a worker's job as well.
+                let (request, data) = (me.clone(), Shared(data));
+                if let Some(workers) = me.workers.upgrade() {
+                    workers.run(move || {
+                        let data = data;
+                        let ext = extension_of(&uti)
+                            .map(Arc::from)
+                            .or_else(|| system_extension(&uti))
+                            .unwrap_or_else(|| "jpg".into());
+                        request.finish(Event::File(HeldFile {
+                            bytes: Arc::new(data.0.to_vec()),
+                            ext,
+                        }));
+                    });
+                }
+            },
+        );
+        let options = options(network);
+        self.report_progress(&options);
+        // SAFETY: the block and options are copied by the call.
+        let number = unsafe {
+            PHImageManager::defaultManager()
+                .requestImageDataAndOrientationForAsset_options_resultHandler(
+                    &asset.0,
+                    Some(&options),
+                    &answer,
+                )
+        };
+        self.asked(number);
+    }
+
+    fn report_progress(&self, options: &PHImageRequestOptions) {
+        let me = self.clone();
+        let progress = RcBlock::new(
+            move |_: f64, _: *mut NSError, stop: NonNull<Bool>, _: *mut NSDictionary| {
+                if me.wanted() {
+                    me.sink.send(me.token, Event::Progress);
+                } else {
+                    // SAFETY: PhotoKit's own flag, valid for this call.
+                    unsafe { *stop.as_ptr() = Bool::YES };
+                }
+            },
+        );
+        // SAFETY: the setter copies the block.
+        unsafe { options.setProgressHandler(RcBlock::as_ptr(&progress)) };
+    }
+}
+
+fn options(network: bool) -> Retained<PHImageRequestOptions> {
+    // SAFETY: a fresh object and plain setters.
+    unsafe {
+        let o = PHImageRequestOptions::new();
+        o.setVersion(PHImageRequestOptionsVersion::Current);
+        o.setDeliveryMode(PHImageRequestOptionsDeliveryMode::HighQualityFormat);
+        o.setResizeMode(PHImageRequestOptionsResizeMode::Fast);
+        o.setNetworkAccessAllowed(network);
+        o
+    }
+}
+
+/// # Safety
+/// `answer` must be fine with running on any thread, now or later.
+unsafe fn request_image(
+    asset: &PHAsset,
+    edge: f64,
+    options: &PHImageRequestOptions,
+    answer: &RcBlock<dyn Fn(*mut NSImage, *mut NSDictionary)>,
+) -> PHImageRequestID {
+    PHImageManager::defaultManager()
+        .requestImageForAsset_targetSize_contentMode_options_resultHandler(
+            asset,
+            CGSize {
+                width: edge,
+                height: edge,
+            },
+            PHImageContentMode::AspectFit,
+            Some(options),
+            answer,
+        )
+}
+
+fn size_of_asset(asset: &PHAsset) -> (u32, u32) {
+    // SAFETY: plain property reads.
+    unsafe {
+        (
+            asset.pixelWidth().try_into().unwrap_or(0),
+            asset.pixelHeight().try_into().unwrap_or(0),
+        )
+    }
+}
+
+/// Whether this answer is a stopgap, with a better one to follow.
+///
+/// # Safety
+/// `info` must be PhotoKit's info dictionary, or null.
+unsafe fn is_rough(info: *mut NSDictionary) -> bool {
+    let Some(info) = info.as_ref() else {
+        return false;
+    };
+    let key: &AnyObject = PHImageResultIsDegradedKey.as_ref();
+    let value: Option<Retained<AnyObject>> = msg_send![info, objectForKey: key];
+    value
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .is_some_and(|n| n.boolValue())
+}
+
+/// The one place that knows an iPhone would hand over a `UIImage` here.
+fn convert(img: &NSImage, full: (u32, u32)) -> Option<DecodedImage> {
+    // SAFETY: no rect, context or hints: the image at its own size.
+    let cg: Retained<CGImage> =
+        unsafe { img.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None)? };
+    // SAFETY: a CGImage we hold for the length of the call.
+    unsafe {
+        blaze_decode::picture_from_cgimage(
+            Retained::as_ptr(&cg).cast::<std::ffi::c_void>(),
+            full,
+            "Photo",
+        )
+    }
+}
+
+/// What the system calls a type we don't name ourselves.
+fn system_extension(uti: &str) -> Option<Arc<str>> {
+    let class = AnyClass::get(c"UTType")?;
+    // SAFETY: `+typeWithIdentifier:` and `preferredFilenameExtension`, both nullable.
+    unsafe {
+        let t: Option<Retained<AnyObject>> =
+            msg_send![class, typeWithIdentifier: &*NSString::from_str(uti)];
+        let ext: Option<Retained<NSString>> = msg_send![&*t?, preferredFilenameExtension];
+        Some(ext?.to_string().into())
+    }
+}

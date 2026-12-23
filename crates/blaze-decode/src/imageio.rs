@@ -290,6 +290,35 @@ pub(crate) unsafe fn draw_cgimage_p3(img: CGImageRef) -> Option<(Vec<u8>, u32, u
     Some((buf, w as u32, h as u32))
 }
 
+/// A picture Apple's Photos hands over (task #88), as our own pixels: Display-P3, 8 bits, turned
+/// the way it was given. `full` is the photo's own size, which a smaller picture stands in for.
+///
+/// # Safety
+/// `img` must be a valid `CGImageRef` for the length of the call.
+pub unsafe fn picture_from_cgimage(
+    img: *const c_void,
+    full: (u32, u32),
+    codec: &'static str,
+) -> Option<DecodedImage> {
+    let (pixels, width, height) = draw_cgimage_p3(img)?;
+    Some(DecodedImage {
+        width,
+        height,
+        orig_width: full.0,
+        orig_height: full.1,
+        codec,
+        format: crate::PixelFormat::Rgba8,
+        pixels,
+        is_preview: false,
+        color: ColorTransform::from_cicp(12, 13, 0, true),
+        peak: 1.0,
+        animated: None,
+        pages: None,
+        model: None,
+        recovered: None,
+    })
+}
+
 /// Top-down premultiplied RGBA8. Fill with zero for transparent images, 255 for paper.
 /// The draw callback must not retain the context or its backing pixels.
 pub(crate) unsafe fn draw_p3(
