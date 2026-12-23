@@ -264,6 +264,16 @@ impl AppCore {
         self.change_library(Change::Favorite { photos, on }, String::new(), plain);
     }
 
+    /// The delete key (task #258, the owner's decision): in an album someone made it only takes the
+    /// photo out of that. Anywhere else it's the library's.
+    pub(super) fn delete_in_library(&mut self) {
+        let here = self.library_view.as_ref().and_then(|v| v.current.as_ref());
+        match here {
+            Some(CollectionId::Album(_)) => self.remove_from_album(false),
+            _ => self.delete_from_library(false),
+        }
+    }
+
     /// To Recently Deleted. The library asks first.
     pub fn delete_from_library(&mut self, selected: bool) {
         let (photos, plain) = self.library_photos(selected);

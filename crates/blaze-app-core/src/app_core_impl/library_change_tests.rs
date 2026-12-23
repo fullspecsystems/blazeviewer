@@ -240,7 +240,10 @@ fn a_photo_goes_into_an_album_and_out_again() {
         "only the first did anything"
     );
     r.core.undo();
-    assert_eq!(r.said(), "Removed from Puffins");
+    assert_eq!(
+        r.said(),
+        "Removed from Puffins. It's still in your library."
+    );
     assert_eq!(r.holds(album("p")), "bdf");
     r.core.undo();
     assert_eq!(r.said(), "Nothing to undo");
@@ -268,7 +271,7 @@ fn a_photo_taken_out_of_an_album_comes_back_to_its_place() {
     r.core.remove_from_album(false);
     assert_eq!(
         r.said(),
-        "Removed from Puffins",
+        "Removed from Puffins. It's still in your library.",
         "and nothing about a photo that's gone"
     );
     assert_eq!((r.deck(), r.here()), ("bf".into(), "f"));
@@ -282,7 +285,10 @@ fn a_photo_taken_out_of_an_album_comes_back_to_its_place() {
     assert_eq!((r.deck(), r.here()), ("bdf".into(), "d"));
     r.select("bf");
     r.core.remove_from_album(true);
-    assert_eq!(r.said(), "Removed 2 photos from Puffins");
+    assert_eq!(
+        r.said(),
+        "Removed 2 photos from Puffins. They're still in your library."
+    );
     assert_eq!((r.deck(), r.core.selection.len()), ("d".into(), 0));
     r.core.undo();
     assert_eq!(r.said(), "2 photos are back in Puffins");
@@ -412,6 +418,42 @@ fn a_no_changes_nothing() {
     }
 }
 
+/// The owner's decision, 2026-12-23.
+#[test]
+fn the_delete_key_only_takes_a_photo_out_of_an_album() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.core.dispatch_action(Action::Delete);
+    assert_eq!(
+        r.said(),
+        "Removed from Puffins. It's still in your library."
+    );
+    assert_eq!(
+        (r.deck(), r.holds(CollectionId::All)),
+        ("df".into(), "abcdefgh".into())
+    );
+    // Deleting it from the library is a command of its own there.
+    r.core.dispatch_action(Action::DeletePermanent);
+    assert_eq!(r.said(), "Deleted. It's in Recently Deleted in Photos.");
+    assert_eq!(
+        (r.deck(), r.holds(CollectionId::All)),
+        ("f".into(), "abcefgh".into())
+    );
+    // An album that takes no changes says so, and nothing goes from the library instead.
+    r.open(album("s"));
+    r.core.dispatch_action(Action::Delete);
+    assert_eq!(r.said(), "Shared can't be changed");
+    assert_eq!(r.holds(CollectionId::All), "abcefgh");
+    // All photos and favorites are the library itself.
+    r.open(CollectionId::All);
+    r.core.dispatch_action(Action::Delete);
+    assert_eq!(r.said(), "Deleted. It's in Recently Deleted in Photos.");
+    r.select("bc");
+    r.core.dispatch_action(Action::DeleteSelected);
+    r.settle();
+    assert_eq!(r.holds(CollectionId::All), "efgh");
+}
+
 #[test]
 fn a_library_that_cant_be_changed_is_never_asked_to() {
     let mut r = rig();
@@ -510,7 +552,10 @@ fn a_late_answer_is_the_only_message() {
     for (answer, reply) in std::mem::take(&mut *r.lib.1.lock().unwrap()) {
         reply(answer);
     }
-    assert_eq!(r.said(), "Removed from Puffins");
+    assert_eq!(
+        r.said(),
+        "Removed from Puffins. It's still in your library."
+    );
 }
 
 /// Developers report that deleting is sometimes never answered.

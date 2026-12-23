@@ -194,7 +194,12 @@ impl Change {
             Self::Add { .. } => many("Added", format!("to {album}")),
             Self::PutBack { .. } if n == 1 => format!("Back in {album}"),
             Self::PutBack { .. } => format!("{} are back in {album}", count(n, photos)),
-            Self::TakeOut { .. } => many("Removed", format!("from {album}")),
+            // The owner's wish: nobody may think it's been deleted.
+            Self::TakeOut { .. } => {
+                let still = if n == 1 { "It's" } else { "They're" };
+                let removed = many("Removed", format!("from {album}"));
+                format!("{removed}. {still} still in your library.")
+            }
             Self::NewAlbum { .. } if n == 0 => format!("New album: {album}"),
             Self::NewAlbum { .. } => many("Added", format!("to the new album {album}")),
             Self::DropAlbum { .. } => format!("The new album {album} is gone again"),

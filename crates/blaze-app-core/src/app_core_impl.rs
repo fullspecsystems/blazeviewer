@@ -703,6 +703,8 @@ impl AppCore {
             Action::ToggleSelected => self.toggle_selected(),
             Action::ShowSelected => self.show_selected_cmd(),
             Action::DeselectAll => self.deselect_all(),
+            // In a photo library that can be changed, deleting is the library's business.
+            Action::DeleteSelected if self.library_can_change() => self.delete_from_library(true),
             Action::DeleteSelected => self.trash_selected(),
             Action::AddToAlbum => self.choose_album(None, false),
             Action::AddSelectedToAlbum => self.choose_album(None, true),
@@ -811,6 +813,7 @@ impl AppCore {
             // is inverted too (#131 A.3): `request_delete_confirm` arms the pending item and
             // emits `ShowDeleteConfirm { name }`; the shell only renders the confirm, whose Yes
             // routes back through `ConfirmAnswered(true)` → the core `do_delete(.., true)`.
+            Action::Delete if self.library_can_change() => self.delete_in_library(),
             Action::Delete => self.delete_to_trash(),
             // Toggle borderless fullscreen ⇄ windowed (NS0 5.6): flip the live mode + the
             // persistent preference; the shell applies the window ops (and snapshots/persists the
@@ -854,6 +857,9 @@ impl AppCore {
             // the legacy `ShellFlowAction(DeletePermanent)` (macOS lever) — see
             // `request_delete_confirm`. The shell only renders the confirm; Yes routes back through
             // `ConfirmAnswered(true)`.
+            Action::DeletePermanent if self.library_can_change() => {
+                self.delete_from_library(false);
+            }
             Action::DeletePermanent => self.request_delete_confirm(),
             // Quick Sort (task #136): file the photo into slot `i`'s folder. The press itself
             // does no I/O — see `quick_sort_to_slot`.
