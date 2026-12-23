@@ -2702,6 +2702,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 270,
+        "title": "Photos library: the time on the clock where a photo was taken",
+        "description": "The owner wonders how Blaze should treat time zones (2026-12-23) and hasn't decided. Today every date uses the Mac's own zone (`date_text`, `utc_offset`), so a photo's time changes with a trip, and one from near midnight can move to another day. Giz's and Rowan's proposal, without a setting: (1) show the time on the clock where it was taken, everywhere (info line, Details, thumbnails, Go to Date); (2) name the zone only when its clock differed from the Mac's at that moment; (3) go on sorting by the actual moment; (4) without a known zone, the Mac's as now. Where the zone comes from, in this order: Photos itself, from macOS 27.3 (`PHAssetExtendedMetadata.timeZone`, untested); the nearest place in `places.bin`, which GeoNames has a zone for (measured: 93 KB more compressed, and for 0.39% of 20,000 towns the nearest other town has another clock); the Mac's. Days in a sorted list then don't always run in order, for example around a long flight: Go to Date can look with the Mac's zone a day wider on both sides, and check only those photos exactly.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
