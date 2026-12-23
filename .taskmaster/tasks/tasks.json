@@ -2675,6 +2675,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 267,
+        "title": "Get to a date in a photo library",
+        "description": "The owner, 2026-12-23: getting to a date in the distant past is a huge pain, and needs a way to navigate there, probably with search (#205). Giz and Rowan suggest not waiting for search: every photo's date is in memory already (`LibraryItem::taken`, and the list is sorted by it), so finding one asks Photos for nothing. In steps: (1) Go to Date...: type a year, a month or a day, and land on the first photo from then or the nearest one, with the whole library still open around it. (2) Years and months in the Albums panel, planned already as the next heading after Media Types (#88). (3) Later: keys for the previous and next day or month, and dates along the scroll bar of Thumbnails. Folders could use the same once they sort by date taken (#243). Mockups first.",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
