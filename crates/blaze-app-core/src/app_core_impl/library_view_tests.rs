@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
-use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
+use crate::app_core_impl::test_support::{
+    clipboard_text_effects, five_photos, rgba_full, test_core,
+};
 use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
@@ -555,4 +557,31 @@ fn a_video_brings_nothing_from_the_internet() {
     let pictures = r.fake.pictures.lock().unwrap();
     assert!(pictures.iter().any(|p| p.1 == Want::Middle), "{pictures:?}");
     assert!(!pictures.iter().any(|p| p.2), "{pictures:?}");
+}
+
+#[test]
+fn copied_details_say_what_the_panel_says() {
+    let mut r = opened();
+    r.forward();
+    r.core.dispatch_action(Action::CopyImageDetails);
+    let copied = clipboard_text_effects(&r.core)
+        .pop()
+        .expect("it's copied")
+        .0;
+    let lines: Vec<_> = copied.lines().collect();
+    let live = ["Kind: Live Photo", "Taken: day 5", "Favorite: Yes"];
+    assert_eq!(lines[..3], live, "{copied}");
+}
+
+/// A video refuses to be copied, and what was asked for before is still wanted.
+#[test]
+fn a_copy_thats_refused_calls_nothing_off() {
+    let mut r = opened();
+    r.forward();
+    r.core.dispatch_action(Action::Copy);
+    r.pass(50);
+    r.forward();
+    r.core.dispatch_action(Action::Copy);
+    r.core.dispatch_action(Action::CopyImageText);
+    assert_eq!(r.core.library.as_ref().unwrap().errands.len(), 1);
 }

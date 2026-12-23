@@ -27,6 +27,11 @@ impl AppCore {
             .map_or((None, "M2TS"), |(w, h, codec)| (Some((w, h)), codec))
     }
 
+    /// Whether this is the format of a library's own picture, not of the photo's file.
+    pub(super) fn stand_in(&self, codec: &str) -> bool {
+        self.source.remote() && codec == blaze_decode::LIBRARY_PICTURE
+    }
+
     /// One set of model fields for both Details and Copy Image Details.
     pub(super) fn model_fields(
         &self,
@@ -191,7 +196,7 @@ impl AppCore {
                 });
             }
             // A library's stand-in says nothing about the photo's own file.
-            if !(self.source.remote() && codec == blaze_decode::LIBRARY_PICTURE) {
+            if !self.stand_in(codec) {
                 rows.push(DetailRow::Pair {
                     label: "Codec".to_string(),
                     value: codec.to_uppercase(),

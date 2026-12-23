@@ -67,6 +67,12 @@ impl AppCore {
         }
     }
 
+    /// Whether a copy command will only say that it can't. It replaces nothing then.
+    pub(super) fn copy_is_refused(&self, action: Action) -> bool {
+        matches!(action, Action::Copy | Action::CopyImageText)
+            && self.displayed_item.is_some_and(|i| self.library_video(i))
+    }
+
     /// Someone copied something else: a copy that's still on its way must not replace it.
     pub(super) fn drop_copies_under_way(&mut self) {
         if let Some(lib) = &mut self.library {

@@ -61,7 +61,8 @@ impl AppCore {
         }
         let failed = &self.failed;
         let len = self.playlist.len();
-        if self.thumbs.plan_again(len, |i| failed.contains(&i)) {
+        let idle = !self.thumbs.working() && !self.pool.has_work();
+        if self.thumbs.plan_again(len, idle, |i| failed.contains(&i)) {
             self.request_prefetch();
         }
     }
@@ -931,5 +932,40 @@ mod tests {
         core.held.clear();
         core.fill_the_strip();
         assert_eq!(ordered(&core), 2, "ordered again");
+    }
+
+    /// A film's poster is its tile too, so nobody orders another one. When the scaler had no room
+    /// for it, someone has to.
+    #[test]
+    fn a_poster_the_scaler_had_no_room_for_is_ordered_again() {
+        let mut core = thumb_test_core();
+        core.source = photos_named(&["a.jpg", "film.mkv", "c.jpg", "d.jpg", "e.jpg", "f.jpg"]);
+        core.playlist = Playlist::new(6, 0).with_cursor(0);
+        core.thumbs.enable();
+        core.folder_tree_open = true;
+        core.left_tab = crate::overlay::LeftTab::Thumbnails;
+        core.thumbs.viewport = Some(((0, 5), (0, 5)));
+        core.fill_the_strip();
+        // Large ones, so that the scaler is still at the first when the poster comes.
+        for i in [0, 2, 3, 4, 5] {
+            core.thumbs.offer_tile(i, captured_img(6000, 4000));
+        }
+        core.thumbs_capture(Outcome::synthetic(
+            1,
+            core.epoch,
+            core.content_gen,
+            blaze_core::RepKind::Fit,
+            Ok(captured_img(128, 64)),
+        ));
+        assert!(!core.thumbs.pending_now(1), "it was turned away");
+        while core.thumbs.working() {
+            core.thumbs.poll(0);
+        }
+        let plans = |core: &mut AppCore| core.thumbs.plan_again(6, true, |_| false);
+        assert!(
+            plans(&mut core),
+            "one tile is missing, and nothing is on its way"
+        );
+        assert!(!plans(&mut core), "said once");
     }
 }

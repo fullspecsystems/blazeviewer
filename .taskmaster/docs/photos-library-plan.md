@@ -350,7 +350,7 @@ from these tests, not from the code.
     a decode finishing and its result being received (#257), the strip stopped after 24 tiles until
     someone scrolled, a screenful of broken photos kept the other tiles away, and a slow copy could
     replace a newer one.
-  - **Speed in ordinary folders is the same**, on the Mac (3 runs each, with everything in) and on
+  - **Speed in ordinary folders is the same**, on the Mac (3 runs each, with the change to the pool) and on
     Windows x64 (Ember, 5 runs each, 89e75271 against 575262ab, before the change to the pool).
   - Items have a kind (photo, Live Photo, video). A video shows its still, only from what's on the
     Mac, and never has its file fetched. Details shows kind, date, length and favorite without the

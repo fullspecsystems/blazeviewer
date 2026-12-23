@@ -596,6 +596,8 @@ impl AppCore {
             || self
                 .targets
                 .iter()
+                // A library's pictures wake the window when they come, if they come.
+                .filter(|_| !self.source.remote())
                 .any(|&t| {
                     self.display_slot(t).is_none()
                         && !self.failed.contains(&t)
@@ -622,7 +624,9 @@ impl AppCore {
                 | Action::CopyDescription
         ) {
             self.frame_capture.copy = None;
-            self.drop_copies_under_way();
+            if !self.copy_is_refused(action) {
+                self.drop_copies_under_way();
+            }
         }
         // Any command moves past an export notice (task #89) — except the one that acts on it.
         if action != Action::RevealLastExport {

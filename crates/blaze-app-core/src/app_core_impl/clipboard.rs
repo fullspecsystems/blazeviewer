@@ -127,7 +127,15 @@ impl AppCore {
                 return;
             }
         }
-        let mut lines: Vec<String> = vec![file_name_of(self.source.name(item)).to_string()];
+        // A library's photo often has no name.
+        let name = file_name_of(self.source.name(item)).to_string();
+        let mut lines: Vec<String> = Some(name).filter(|n| !n.is_empty()).into_iter().collect();
+        let nothing_yet = lines.len();
+        for row in self.library_rows(item) {
+            if let DetailRow::Pair { label, value } = row {
+                lines.push(format!("{label}: {value}"));
+            }
+        }
         if let Some(meta) = &self.current {
             if let Some(model) = &meta.model {
                 lines.extend(
@@ -147,7 +155,9 @@ impl AppCore {
                 } else if let Some((w, h)) = dimensions {
                     lines.push(format!("Dimensions: {w} × {h}"));
                 }
-                lines.push(format!("Codec: {}", codec.to_uppercase()));
+                if !self.stand_in(codec) {
+                    lines.push(format!("Codec: {}", codec.to_uppercase()));
+                }
             }
         }
         if let Some(details) = self.exif_cache.get(&item) {
@@ -193,7 +203,7 @@ impl AppCore {
             }
         }
         // Only the filename line means there was nothing worth copying.
-        if lines.len() <= 1 {
+        if lines.len() == nothing_yet {
             self.show_toast("No EXIF data");
             return;
         }

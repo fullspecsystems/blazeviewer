@@ -1004,15 +1004,22 @@ fn an_original_that_might_not_fit_isnt_fetched() {
 
 #[test]
 fn at_rest_the_window_sleeps() {
-    for (middle, most) in [(Does::Answers, 60), (Does::Never, 2100)] {
-        let mut r = rig(50, Does::Answers, middle, Does::Never, BIG);
+    let cases = [
+        (Does::Answers, Does::Answers, 60),
+        (Does::Answers, Does::Never, 2100),
+        // Nothing at all to show for it, like a video that's only in iCloud.
+        (Does::Never, Does::Never, 2100),
+        (Does::Fails, Does::Fails, 2100),
+    ];
+    for (quick, middle, most) in cases {
+        let mut r = rig(50, quick, middle, Does::Never, BIG);
         r.pass(400);
         let before = r.ticks;
         // Stuck: at most five seconds of the loading pie for each of three tries.
         r.pass(3600 * 1000);
         assert!(
             r.ticks - before < most,
-            "{} ticks: {middle:?}",
+            "{} ticks: {quick:?} {middle:?}",
             r.ticks - before
         );
     }
