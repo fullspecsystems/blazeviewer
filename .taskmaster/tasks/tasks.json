@@ -2693,6 +2693,15 @@
         "priority": "medium",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 269,
+        "title": "Details: camera data that reads like a photographer wrote it",
+        "description": "Giz's suggestion, 2026-12-23; the owner hasn't decided. In Details the numbers show their rounding (f/1.7799999713880652 for f/1.78), coordinates come as decimal degrees with empty minutes and seconds, unknown tags as Tag(Tiff, 316), names are raw (FNumber, PhotographicSensitivity), the date is there four times, and YCbCrPositioning comes before the exposure. Idea: a short block on top (camera, lens, \"1/700 s, f/1.78, ISO 64, 90 mm equivalent\", and digital zoom when there is any), with the full list below. The digital zoom would have explained at a glance why some of the owner's photos looked soft that day: heavy crops from a phone, scaled up to 12 MP. All shells. Mockup first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
