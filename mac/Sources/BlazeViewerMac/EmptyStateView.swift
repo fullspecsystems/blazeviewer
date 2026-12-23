@@ -2,14 +2,14 @@
 // blank canvas when no photos are loaded. It replaces the HUD "Press O to open" panel;
 // because it's a real SwiftUI view, its buttons carry their own hover/click (so the
 // cursor no longer leaks through an overlaid panel to a HUD hit-rect). Kept deliberately
-// minimal (owner calls 2026-07-05 and 2026-12-22): the two opens and drag-and-drop in the
+// minimal (owner calls 2026-07-05, 2026-12-22 and 23): the opens and drag-and-drop in the
 // middle, and the keys for moving through files at the bottom. The core owns visibility
 // (`open_panel_visible`) and the shortcut lookups (`action_shortcut`); this view just
 // composes them.
 
 import SwiftUI
 
-/// The wider of the two open buttons' natural content widths, so both size to it (equal
+/// The widest of the open buttons' natural content widths, so all size to it (equal
 /// width). Measured off the content itself — never a stretched frame — so there's no
 /// feedback loop.
 private struct OpenButtonWidth: PreferenceKey {
@@ -41,6 +41,12 @@ struct EmptyStateView: View {
                 openButton("Open Folder", icon: "folder", key: model.shortcut("open_folder")) {
                     model.openFolder()
                 }
+                openButton(
+                    "Open Photos Library", icon: "photo.on.rectangle.angled",
+                    key: model.shortcut("open_library")
+                ) {
+                    model.menuAction("open_library")
+                }
             }
             .onPreferenceChange(OpenButtonWidth.self) { openButtonWidth = $0 }
             // Once measured, the fixed frame BOUNDS the content, so the GeometryReader
@@ -49,7 +55,9 @@ struct EmptyStateView: View {
             // 2026-07-11). Re-enter measuring mode whenever the metrics' inputs change:
             // the backing scale (display move) or the keycap strings (keymap edit).
             .onChange(of: displayScale) { openButtonWidth = 0 }
-            .onChange(of: model.shortcut("open_file") + model.shortcut("open_folder")) {
+            .onChange(
+                of: ["open_file", "open_folder", "open_library"].map(model.shortcut).joined()
+            ) {
                 openButtonWidth = 0
             }
 
@@ -153,5 +161,20 @@ struct NavigationTipsView: View {
     /// Delete spelled out beside Space, for someone who doesn't know the symbol yet.
     static func keyName(_ shortcut: String) -> String {
         shortcut == "\u{232b}" ? "Delete" : shortcut
+    }
+}
+
+/// An album of the photo library with nothing in it (task #88). The panel beside it has the others.
+struct EmptyAlbumView: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "photo.on.rectangle")
+                .font(.system(size: 34))
+            Text(text).font(.title3)
+        }
+        .foregroundStyle(.secondary)
+        .allowsHitTesting(false)
     }
 }

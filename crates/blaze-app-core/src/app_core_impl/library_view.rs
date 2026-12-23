@@ -8,7 +8,7 @@
 use super::*;
 use crate::background::OpKind;
 use crate::library_fetch::{Errand, LibraryFetch, PIE_FOR};
-use crate::library_tree::LibraryTree;
+use crate::library_tree::{LibraryRow, LibraryTree};
 use crate::library_view::{
     LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS,
 };
@@ -31,6 +31,37 @@ impl AppCore {
         self.climb_anchor = None;
         let view = LibraryView::new(library, options, wake);
         self.load_collection(view, CollectionId::All, None);
+    }
+
+    /// Whether a photo library is what's open: the left panel shows its albums then.
+    pub fn library_open(&self) -> bool {
+        self.library_view
+            .as_ref()
+            .is_some_and(|v| v.current.is_some())
+    }
+
+    /// The albums, as the left panel shows them.
+    pub fn album_rows(&self) -> Vec<LibraryRow> {
+        let view = self.library_view.as_ref();
+        view.map_or_else(Vec::new, |v| v.tree.rows(v.current.as_ref()))
+    }
+
+    /// Open or close a folder of albums in the panel.
+    pub fn library_toggle(&mut self, folder: &CollectionId) {
+        if let Some(view) = &mut self.library_view {
+            view.tree.toggle(folder);
+            self.emit_panels_changed();
+        }
+    }
+
+    /// What to say about an album without photos, while one is open.
+    pub fn empty_album(&self) -> Option<&'static str> {
+        let view = self.library_view.as_ref()?;
+        let album = view.current.as_ref().filter(|_| self.source.is_empty())?;
+        Some(match album {
+            CollectionId::All => "No Photos in This Library",
+            _ => "No Photos in This Album",
+        })
     }
 
     /// Open one of the open library's albums, at the photo it was left at.
@@ -172,6 +203,7 @@ impl AppCore {
         };
         let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
         self.bg.finish(id);
+        let first = loaded.tree.is_some();
         if let Some(tree) = loaded.tree {
             view.tree = tree;
         }
@@ -186,6 +218,13 @@ impl AppCore {
         let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
         self.show_album(view, loaded.items, start, Vec::new());
         self.give_up_errands(waiting);
+        if first && self.windowed {
+            // The way to everything else in the library, so it doesn't have to be looked for.
+            self.panels.reveal();
+            self.folder_tree_open = true;
+            self.left_tab = crate::overlay::LeftTab::Folders;
+            self.emit_panels_changed();
+        }
     }
 
     /// Put `items` on screen as the open album, at `start`. `errands` go on, for the photos at
@@ -200,10 +239,13 @@ impl AppCore {
         if items.is_empty() {
             // An empty album is an album. Leaving the last one up would say it holds those photos.
             self.enter_empty_state();
-            self.show_toast(match view.current {
-                Some(CollectionId::All) => "No photos in this library",
-                _ => "No photos in this album",
-            });
+            // A host with a native blank window says it there, for as long as the album is open.
+            if !self.native_open {
+                self.show_toast(match view.current {
+                    Some(CollectionId::All) => "No photos in this library",
+                    _ => "No photos in this album",
+                });
+            }
         } else {
             let files = Arc::default();
             let deck = Arc::new(LibrarySource::new(items, Arc::clone(&files)));
@@ -354,21 +396,26 @@ impl AppCore {
             .is_some_and(|l| now.saturating_duration_since(l.since) < PIE_FOR)
     }
 
-    /// What the window is called with `item` on screen. A library's photo often has no name, and then
-    /// its album's says more than nothing.
+    /// What the window is called with `item` on screen. A library's photo often has no name. Then
+    /// it's when it was taken, as Photos has it, or its album.
     pub(super) fn window_title(&self, item: usize) -> String {
         let name = self.source.name(item);
-        let album = self
-            .library_view
-            .as_ref()
-            .filter(|_| name.is_empty() && self.source.remote())
-            .and_then(|v| v.tree.get(v.current.as_ref()?))
-            .map(crate::library_tree::title);
-        match album {
-            // Not a file name: a slash in it is just a slash.
-            Some(album) => format!("{album} ({}/{})", item + 1, self.source.len()),
-            None => title_for(name, item, self.source.len()),
+        if !name.is_empty() || !self.source.remote() {
+            return title_for(name, item, self.source.len());
         }
+        let view = self.library_view.as_ref();
+        let taken = self.source.library_item(item).and_then(|i| i.taken);
+        let date = view.zip(taken).and_then(|(v, t)| v.library.date_text(t));
+        // Not a file name: a slash in it is just a slash.
+        let title = date.or_else(|| self.album_title()).unwrap_or_default();
+        format!("{title} ({}/{})", item + 1, self.source.len())
+    }
+
+    /// The album that's open, for the line under the title. `None` outside of a library.
+    pub fn album_title(&self) -> Option<String> {
+        let view = self.library_view.as_ref()?;
+        let album = view.tree.get(view.current.as_ref()?)?;
+        Some(crate::library_tree::title(album))
     }
 
     /// Note the photo on screen as where its album was left.

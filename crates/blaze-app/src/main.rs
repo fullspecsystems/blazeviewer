@@ -4054,6 +4054,8 @@ impl App {
                     contract::CoreEffect::CancelArchiveLoad => self.cancel_archive_load(),
                     // Start the off-thread archive / folder-scan workers (NS0 5.6 Step 3c). The
                     // core routed the open; the shell owns the thread + progress dialog + generation.
+                    // Only the Mac has a Photos library.
+                    contract::CoreEffect::OpenPhotosLibrary => {}
                     contract::CoreEffect::BeginArchiveOpen { path, password } => {
                         self.begin_archive_open(path, password);
                     }

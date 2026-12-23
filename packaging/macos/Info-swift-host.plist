@@ -83,6 +83,11 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Blaze Viewer connects to the local AI model server you configure in Settings to describe images on your own machine or network.</string>
 
+	<!-- Opening the Mac's own Photos library (task #88). macOS asks with this text, and only after
+	     someone has chosen Open Photos Library. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Blaze Viewer shows the photos and albums in your library. It doesn't change them.</string>
+
 	<!-- File associations — the same Viewer/Alternate stance as the egui bundle (a
 	     candidate "Open With" handler, never silently the default). Delivered via
 	     application:open: (AppDelegate) → the classify-and-open path. JPEG-2000 is

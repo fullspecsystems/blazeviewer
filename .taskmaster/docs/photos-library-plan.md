@@ -2,7 +2,7 @@
 
 > Status: **stages 1 to 3 are the first release, Mac only (owner, 2026-12-23).** Stage 1 is built, see
 > the Handoff. Approved after four Codex reviews and a prototype.
-> Until stage 2 ships, a photo library stays a closed item (#256).
+> A photo library in a folder stays a closed item (#256): only the menu command opens the Mac's own.
 
 ## What the owner asked for
 
@@ -336,6 +336,8 @@ from these tests, not from the code.
      from the folders: in Settings ▸ Quick Sort, or by pressing a key that has no album yet. Same keys, menu, message and Undo (which takes the photo out again). It works
      like Quick Sort's Copy: the photo stays in the deck and on screen, so it can go into two albums in
      a row. Nothing is downloaded. Only albums someone made themselves can take photos.
+     **New Album…** in that list creates one by name (the owner asked, 2026-12-23). It comes with this step,
+     after the owner's go.
    - **Delete.** Photos go to Recently Deleted, on every device with iCloud Photos. macOS asks each time,
      once per batch, so marking photos and deleting them together fits better than one at a time. An app
      can't bring one back, so our Undo can't either, and it has to say so. Deleting in an album must say
@@ -420,3 +422,17 @@ from these tests, not from the code.
   long the slowest took: if every download counts as one, going through them has to stay cheap.
   A sixth Codex review found seven things. Six are fixed. Left alone: the removed photo stays up until the
   next one is there, at most the 100 ms until the card.
+- 2026-12-23, later (Rowan): **the Mac app can open the library.** The third button on the blank window, File ▸ Open
+  Photos Library (Option+Cmd+O), macOS's question, All Photos, Favorites, albums and folders of albums in the left
+  panel ("Albums"), thumbnails, the date as the title with the album under it, an empty album, and what to do
+  after Don't Allow. `blaze-mac-ffi/src/photos.rs` asks and opens, `Waker` wakes the frame pump from other threads.
+  The panel opens by itself with the library, in a window only.
+  - Tried on the test Mac with a pretend library: `src/pretend_library.rs`, in debug builds and with the
+    `pretend-library` feature, `BLAZE_PRETEND_LIBRARY=<folder>`. macOS's question comes up there too, unanswered.
+    **Not yet with a real library.**
+  - Loading Photos.framework costs 0.3 ms at launch (110 runs each), so it isn't put off.
+  - **Before a release can have this:** the `com.apple.security.personal-information.photos-library` entitlement in
+    `scripts/release-macos.sh`, with a trial of signing and notarizing. Without it a notarized app is refused
+    without a question. Then stage 3, and Show in Apple Photos.
+  - Still to do in stage 2: "Waiting for iCloud" and Try Again on screen, the download setting, Refresh, the card of
+    a library in a folder pointing to the menu, menus that make no sense in a library.

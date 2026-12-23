@@ -30,6 +30,9 @@ ffvideo = ["blaze-app-core/ffvideo"]
 # build-swift-host.sh turns both on; a bare build still exports PNG, JPEG, TIFF, AVIF, HEIC.
 export-codecs = ["blaze-app-core/export-codecs"]
 avif-asm = ["blaze-app-core/avif-asm"]
+# A folder that plays a photo library, for trying the windows (`src/pretend_library.rs`). Debug
+# builds have it anyway, and a release never does.
+pretend-library = []
 
 [dependencies]
 blaze-app-core = { workspace = true }
@@ -51,6 +54,8 @@ blaze-source = { workspace = true }
 # the SAME clap surface the winit shell uses — one source of truth for the flags.
 # macOS-target-only like swift-bridge (it's only used inside the cfg'd ffi module).
 blaze-cli = { workspace = true }
+# The Mac's Photos library through PhotoKit (task #88).
+blaze-photos = { workspace = true }
 swift-bridge = "0.1"
 # Apple's on-device Foundation Model (task #44.5): `on_device.rs` calls the Swift host's
 # `@objc` BlazeOnDeviceDescriber shim through the Objective-C runtime — the same typed objc2

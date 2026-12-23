@@ -423,6 +423,7 @@ final class MenuBar: NSObject {
         main.addItem(submenu("File", [
             item("open_file", "Open File…", key: "o"),
             item("open_folder", "Open Folder…", key: "O", mods: [.command, .shift]),
+            item("open_library", "Open Photos Library"),
             item("cancel_scan", "Stop Scanning", enabled: false),
             sep(),
             // Standard ⌘W: closes the key window (Settings, About, the viewer). Routed

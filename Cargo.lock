@@ -1025,6 +1025,7 @@ dependencies = [
  "blaze-cli",
  "blaze-core",
  "blaze-decode",
+ "blaze-photos",
  "blaze-render",
  "blaze-source",
  "objc2 0.6.4",

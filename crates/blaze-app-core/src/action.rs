@@ -122,6 +122,8 @@ pub enum Action {
     Undo,
     OpenFile,
     OpenFolder,
+    /// Open the Mac's own Photos library (task #88). Only the Mac has one.
+    OpenLibrary,
     // View toggles / panels.
     Info,
     FullExif,
@@ -257,6 +259,8 @@ const BASE_ACTIONS: &[Action] = &[
     Action::Undo,
     Action::OpenFile,
     Action::OpenFolder,
+    #[cfg(target_os = "macos")]
+    Action::OpenLibrary,
     Action::Info,
     Action::FullExif,
     Action::Help,
@@ -419,6 +423,7 @@ impl Action {
             Action::Undo => "undo",
             Action::OpenFile => "open_file",
             Action::OpenFolder => "open_folder",
+            Action::OpenLibrary => "open_library",
             Action::Info => "info",
             Action::FullExif => "full_exif",
             Action::Help => "help",
@@ -534,6 +539,7 @@ impl Action {
             Action::Undo => "Undo",
             Action::OpenFile => "Open file",
             Action::OpenFolder => "Open folder",
+            Action::OpenLibrary => "Open Photos library",
             Action::Info => "Info panel",
             Action::FullExif => "Detailed info panel",
             Action::Help => "Keyboard help",

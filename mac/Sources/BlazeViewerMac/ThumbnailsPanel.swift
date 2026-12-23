@@ -38,7 +38,11 @@ struct LeftPaneTabBar: View {
     var body: some View {
         HStack(spacing: 10) {
             HStack(spacing: 2) {
-                tab(0, "Folders", "folder")
+                if model.treeIsLibrary {
+                    tab(0, "Albums", "rectangle.stack")
+                } else {
+                    tab(0, "Folders", "folder")
+                }
                 tab(1, "Thumbnails", "photo.on.rectangle")
             }
             .frame(height: segTrackHeight - 2 * trackPad)

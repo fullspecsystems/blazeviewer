@@ -285,6 +285,10 @@ final class CoreModel {
     /// Whether the Finder tree (chevron expand/collapse, name-to-open) is active — else
     /// the flat v1 archive tree (click-to-activate). Drives the row rendering + actions.
     private(set) var treeUsesFs = false
+    /// The rows are a photo library's albums (task #88).
+    private(set) var treeIsLibrary = false
+    /// What to say about the album on screen when it has no photos, or "".
+    private(set) var emptyAlbum = ""
     /// The native Thumbnails strip (⇧T, task #83) — the left pane's second tab.
     /// Visibility + the virtual row count + the current highlight + the store's
     /// change counter, refreshed on `PanelsChanged` (`refreshThumbs`).
@@ -377,6 +381,8 @@ final class CoreModel {
             UInt32(frame.height * scale),
             Float(scale)
         )
+        core.set_waker(UInt(bitPattern: unsafeBitCast(wakeFramePump, to: Int.self)))
+        Self.awake = self
         log("AppCoreHandle created (\(Int(frame.width * scale))×\(Int(frame.height * scale)) @\(scale)x)")
 
         // Apply the CLI session overrides (task #78) IMMEDIATELY — before anything reads
@@ -965,7 +971,12 @@ final class CoreModel {
             let count = "\(idx) of \(n)"
             // Prepend the immediate parent folder when the photo is a real on-disk file
             // ("Pictures · 2 of 147"); archive entries have no path, so just the count.
-            let folder = folderLabel(for: core.current_photo_path().toString())
+            // A library's photo has its album there ("Lake Days · 2 of 20"), unless that's the title.
+            let album = core.album_title().toString()
+            let folder =
+                album.isEmpty
+                ? folderLabel(for: core.current_photo_path().toString())
+                : album == windowTitleText ? "" : album
             windowSubtitleText = folder.isEmpty ? count : "\(folder)  ·  \(count)"
         } else {
             windowTitleText = full
@@ -1317,7 +1328,8 @@ final class CoreModel {
                     loading: core.tree_row_loading(idx),
                     count: Int(core.tree_row_count_badge(idx)),
                     hasTarget: core.tree_row_has_target(idx),
-                    isArchive: core.tree_row_is_archive(idx)
+                    isArchive: core.tree_row_is_archive(idx),
+                    album: Int(core.tree_row_album(idx))
                 ))
         }
         treeRows = rows
@@ -1780,6 +1792,8 @@ final class CoreModel {
             presentConfirmAlert(core.dialog_message().toString())
         case "message":
             presentMessageAlert(core.dialog_message().toString())
+        case "photos_denied", "photos_restricted":
+            presentPhotosAccessAlert(denied: kind == "photos_denied")
         case "quit":
             presentQuitPrompt(core.dialog_message().toString())
         case "copy":
@@ -1987,6 +2001,28 @@ final class CoreModel {
             guard let self else { return }
             self.core.dialog_closed()
             self.drainEffects()
+        }
+    }
+
+    /// Blaze may not see the photos (task #88). Only System Settings can change that once someone
+    /// has said no, and with a restriction not even that.
+    private func presentPhotosAccessAlert(denied: Bool) {
+        let alert = NSAlert()
+        alert.messageText = "\(appName) Can’t See Your Photos"
+        if denied {
+            alert.informativeText =
+                "To open your Photos library, turn on \(appName) in System Settings, "
+                + "under Privacy & Security > Photos."
+            alert.addButton(withTitle: "Open System Settings")
+            alert.addButton(withTitle: "Cancel")
+        } else {
+            alert.informativeText = "This Mac doesn’t let apps see the Photos library."
+            alert.addButton(withTitle: "OK")
+        }
+        presentAlert(alert) { response in
+            guard denied, response == .alertFirstButtonReturn else { return }
+            let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos"
+            if let url = URL(string: page) { NSWorkspace.shared.open(url) }
         }
     }
 
@@ -2775,6 +2811,10 @@ final class CoreModel {
         framePump?.paused = false
     }
 
+    /// The model `wakeFramePump` is for. There's one per app.
+    fileprivate static weak var awake: CoreModel?
+    fileprivate func wake() { kick() }
+
     // PB_TRACE pump-load diagnostics: the main-thread pump's tick rate + cost. Before the
     // native-video `work_pending` fix (2026-07-15) this spun at the display refresh (120 Hz)
     // during OS-presented playback; this confirms it now idles, and flags any pump-duration
@@ -3266,6 +3306,8 @@ final class CoreModel {
             contextGuide = Documentation.Guide(rawValue: core.context_guide())
             refreshHelp()
             openPanelVisible = core.open_panel_visible()
+            emptyAlbum = core.empty_album().toString()
+            treeIsLibrary = core.tree_is_library()
             refreshInspector()
             refreshExportPanel()
             refreshTree()
@@ -4668,4 +4710,10 @@ final class CoreModel {
         core.set_content_top_inset(px)
         core.render() // repaint at the new inset
     }
+}
+
+/// The core calls this from other threads when something has arrived that no key press asked for,
+/// such as a picture from the photo library (task #88).
+private let wakeFramePump: @convention(c) () -> Void = {
+    DispatchQueue.main.async { MainActor.assumeIsolated { CoreModel.awake?.wake() } }
 }

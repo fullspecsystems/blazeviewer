@@ -236,6 +236,8 @@ impl AppCore {
                     // exists to teach; every Mac user already knows ⌘O and ⌘Q.
                     row("Open file", self.keymap_shortcut(Action::OpenFile)),
                     row("Open folder", self.keymap_shortcut(Action::OpenFolder)),
+                    #[cfg(target_os = "macos")]
+                    row("Open Photos library", sc(Action::OpenLibrary)),
                     row("Copy image", sc(Action::Copy)),
                     row("Copy file path", sc(Action::CopyPath)),
                     row("Save rotation", sc(Action::SaveRotation)),
@@ -343,7 +345,11 @@ impl AppCore {
     /// surface shown when no photos are loaded (and no scan is bootstrapping). The host
     /// reads this to show/hide its native view, gated on the native flag.
     pub fn open_panel_visible(&self) -> bool {
-        self.native_open && self.source.is_empty() && !self.scanning && !self.launching
+        self.native_open
+            && self.source.is_empty()
+            && !self.scanning
+            && !self.launching
+            && !self.library_open()
     }
 
     /// Push the [`CoreEffect::PanelsChanged`] marker so the host re-pulls the native

@@ -23,6 +23,8 @@ struct FolderTreeRow: Identifiable {
     let hasTarget: Bool
     /// An archive leaf row (task #108): draw a zipper icon; a click opens the archive.
     let isArchive: Bool
+    /// 1 all photos, 2 favorites, 3 an album, 4 a folder of albums, 0 none of these.
+    let album: Int
 }
 
 /// The floating folder-tree card: a titled panel over a scrollable, indented row list.
@@ -160,6 +162,13 @@ struct FolderTreePanelView: View {
 
     private func icon(_ row: FolderTreeRow) -> String {
         if row.isUp { return "arrow.up.left" }
+        switch row.album {
+        case 1: return "photo.on.rectangle"
+        case 2: return "heart"
+        case 3: return "rectangle.stack"
+        case 4: return "folder"
+        default: break
+        }
         if row.isArchive { return "doc.zipper" }  // task #108: archives as zipper leaves
         if row.isCurrent { return "folder.fill" }
         return "folder"

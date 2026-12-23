@@ -1,0 +1,154 @@
+//! A folder that plays a photo library (task #88), for trying the app's windows without touching
+//! anyone's photos. Only in debug builds or with the `pretend-library` feature, and only when `BLAZE_PRETEND_LIBRARY` names
+//! the folder: its pictures are All Photos, and each subfolder is an album. Pictures take
+//! `BLAZE_PRETEND_MS` to come from "iCloud" (300).
+
+use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
+use blaze_app_core::library_view::PhotoLibrary;
+use blaze_decode::FitBox;
+use blaze_source::library::{
+    Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder,
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub(crate) struct PretendLibrary(PathBuf);
+
+impl PretendLibrary {
+    pub(crate) fn from_env() -> Option<Self> {
+        std::env::var_os("BLAZE_PRETEND_LIBRARY").map(|dir| Self(dir.into()))
+    }
+}
+
+fn inside(dir: &Path, folders: bool) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<PathBuf> = entries.map(|e| e.path()).collect();
+    all.retain(|p| p.is_dir() == folders && !p.file_name().is_some_and(|n| n == ".DS_Store"));
+    all.sort();
+    all
+}
+
+fn picture(path: &Path, edge: Option<u32>) -> Option<Event> {
+    let bytes = std::fs::read(path).ok()?;
+    let name = path.file_name()?.to_str()?.to_owned();
+    let Some(edge) = edge else {
+        let ext = path.extension()?.to_str()?.into();
+        let bytes = Arc::new(bytes);
+        return Some(Event::File(HeldFile { bytes, ext }));
+    };
+    let fit = FitBox {
+        max_width: edge,
+        max_height: edge,
+    };
+    let image = blaze_decode::decode_named_bytes(&name, &bytes, Some(fit), false).ok()?;
+    Some(Event::Picture(Box::new(image)))
+}
+
+impl PhotoProvider for PretendLibrary {
+    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
+        let (path, sink) = (PathBuf::from(id), sink.clone());
+        std::thread::spawn(move || {
+            let edge = match want {
+                Want::Quick | Want::Tile => Some(256),
+                Want::Middle => Some(1024),
+                Want::Full => None,
+            };
+            if want.uses_network() {
+                if !network {
+                    return sink.send(token, Event::Failed);
+                }
+                let ms = std::env::var("BLAZE_PRETEND_MS").ok();
+                let ms = ms.and_then(|ms| ms.parse().ok()).unwrap_or(300);
+                sink.send(token, Event::Progress);
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+            sink.send(token, picture(&path, edge).unwrap_or(Event::Failed));
+        });
+    }
+
+    fn cancel(&self, _: u64) {}
+}
+
+impl PhotoLibrary for PretendLibrary {
+    fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
+        let own = |id| Collection {
+            id,
+            title: String::new(),
+            count: None,
+        };
+        let dir = match parent {
+            None => self.0.clone(),
+            Some(CollectionId::Folder(dir)) => PathBuf::from(&**dir),
+            Some(_) => return Vec::new(),
+        };
+        let mut all = match parent {
+            None => vec![own(CollectionId::All), own(CollectionId::Favorites)],
+            Some(_) => Vec::new(),
+        };
+        all.extend(inside(&dir, true).into_iter().map(|dir| {
+            let id: Arc<str> = dir.to_string_lossy().into();
+            let folder = !inside(&dir, true).is_empty();
+            let title = dir.file_name().unwrap_or_default().to_string_lossy().into();
+            Collection {
+                count: (!folder).then(|| inside(&dir, false).len()),
+                id: match folder {
+                    true => CollectionId::Folder(id),
+                    false => CollectionId::Album(id),
+                },
+                title,
+            }
+        }));
+        all
+    }
+
+    fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
+        let mut files = match which {
+            CollectionId::Album(dir) => inside(Path::new(&**dir), false),
+            _ => inside(&self.0, false),
+        };
+        if *which == CollectionId::Favorites {
+            files = files.into_iter().step_by(3).collect();
+        }
+        let size = |path: &Path| {
+            let bytes = std::fs::read(path).ok()?;
+            let name = path.file_name()?.to_str()?;
+            let image = blaze_decode::decode_named_bytes(name, &bytes, None, true).ok()?;
+            Some((image.orig_width, image.orig_height))
+        };
+        let mut items: Vec<LibraryItem> = files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, path)| {
+                let (width, height) = size(path)?;
+                Some(LibraryItem {
+                    id: path.to_string_lossy().into(),
+                    width,
+                    height,
+                    taken: Some(1_752_000_000 + i as i64 * 90_000),
+                    kind: LibraryKind::Photo,
+                    favorite: i % 3 == 0,
+                    name: None,
+                })
+            })
+            .collect();
+        if !matches!(which, CollectionId::Album(_)) {
+            blaze_source::library::sort_by_date(&mut items, order);
+        }
+        items
+    }
+
+    fn date_text(&self, taken: i64) -> Option<String> {
+        Some(format!("Day {}", (taken - 1_752_000_000) / 90_000 + 1))
+    }
+
+    fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
+
+    fn changes(&self) -> u64 {
+        0
+    }
+
+    fn gone(&self, _: &CollectionId) -> Vec<Arc<str>> {
+        Vec::new()
+    }
+}

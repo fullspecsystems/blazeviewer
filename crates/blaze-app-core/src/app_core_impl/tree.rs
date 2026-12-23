@@ -127,6 +127,7 @@ impl AppCore {
         if self.hud.is_none()
             || !self.panels.tree_visible(self.folder_tree_open)
             || self.tree_is_fs()
+            || self.library_open()
         {
             return;
         }

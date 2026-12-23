@@ -502,7 +502,7 @@ fn turning_the_library_around_counts_when_going_back_to_it() {
 }
 
 #[test]
-fn a_photo_without_a_name_goes_by_its_album() {
+fn a_photo_without_a_name_goes_by_its_date_or_its_album() {
     let mut r = opened();
     let title = |r: &mut Rig| {
         let mut titles = r.core.effects.drain(..).filter_map(|e| match e {
@@ -512,9 +512,13 @@ fn a_photo_without_a_name_goes_by_its_album() {
         titles.next_back()
     };
     r.forward();
-    assert_eq!(title(&mut r).as_deref(), Some("All Photos (2/6)"));
+    assert_eq!(title(&mut r).as_deref(), Some("day 5 (2/6)"));
+    assert_eq!(r.core.album_title().as_deref(), Some("All Photos"));
+    r.forward();
+    assert_eq!(title(&mut r).as_deref(), Some("All Photos (3/6)"));
     r.step(1);
-    assert_eq!(title(&mut r).as_deref(), Some("2025/26 (1/2)"));
+    assert_eq!(title(&mut r).as_deref(), Some("day 5 (1/2)"));
+    assert_eq!(r.core.album_title().as_deref(), Some("2025/26"));
 }
 
 #[test]
@@ -846,4 +850,42 @@ fn comparing_goes_back_and_forth_while_another_photo_goes() {
         r.pass(50);
         assert_eq!(r.at().1.as_deref(), Some(photo));
     }
+}
+
+/// The left panel lists the albums, and clicking around in it works like in a list of folders.
+#[test]
+fn the_panel_shows_the_albums() {
+    let mut r = opened();
+    r.core.native_tree = true;
+    r.core.native_open = true;
+    assert!(r.core.library_open() && r.core.empty_album().is_none());
+    let shown = |r: &Rig| -> Vec<(String, bool)> {
+        let rows = r.core.album_rows();
+        rows.into_iter().map(|l| (l.title, l.current)).collect()
+    };
+    let row = |name: &str, here| (name.to_string(), here);
+    let closed = [
+        row("All Photos", true),
+        row("2025/26", false),
+        row("Folder", false),
+    ];
+    assert_eq!(shown(&r), closed);
+    let folder = r.core.album_rows()[2].id.clone();
+    r.core.library_toggle(&folder);
+    assert_eq!(shown(&r).len(), 5);
+    r.core.library_toggle(&folder);
+    assert_eq!(shown(&r), closed);
+    r.core.open_collection(album("1"));
+    r.settle();
+    assert_eq!(shown(&r)[1], row("2025/26", true));
+    // An empty album says so. It isn't the blank window with its Open buttons.
+    r.core.open_collection(album("2"));
+    r.settle();
+    assert_eq!(r.core.empty_album(), Some("No Photos in This Album"));
+    assert!(r.core.library_open());
+    assert!(!r.core.open_panel_visible());
+    // Another place takes over, and its folders are back.
+    r.core
+        .rebuild_playlist(five_photos(), PathBuf::from("photos"), None, false, 0);
+    assert!(!r.core.library_open() && r.core.album_rows().is_empty());
 }

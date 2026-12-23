@@ -687,6 +687,9 @@ impl AppCore {
             Action::RevealInFileManager => self.reveal_in_file_manager(),
             Action::OpenFile => self.open_picker(false),
             Action::OpenFolder => self.open_picker(true),
+            Action::OpenLibrary => {
+                self.effects.push(contract::CoreEffect::OpenPhotosLibrary);
+            }
             Action::Info => self.toggle_info(false),
             Action::FullExif => self.toggle_info(true),
             Action::Help => self.toggle_help(),

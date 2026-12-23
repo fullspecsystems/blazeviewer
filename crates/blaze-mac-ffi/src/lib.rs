@@ -27,6 +27,9 @@
 
 mod on_device;
 mod pdf_text;
+mod photos;
+#[cfg(any(debug_assertions, feature = "pretend-library"))]
+mod pretend_library;
 use pdf_text::PdfTextInput;
 // The Quick Look extension's C ABI (task #172): beside the swift-bridge surface, not in it.
 pub mod preview;
@@ -138,6 +141,10 @@ pub struct AppCoreHandle {
     /// The never-consumed copy of the CLI launch paths (see `launch_path_count`) —
     /// the host's Apple-Event echo filter reads it after the stash is consumed.
     launch_paths_record: Vec<String>,
+    /// For what comes from other threads (task #88).
+    waker: std::sync::Arc<crate::photos::Waker>,
+    /// macOS is asking whether Blaze may see the photos.
+    photos_question: crate::photos::Asking,
 }
 
 /// One flattened folder-tree row for the native list. `path` is the disk path (Finder
@@ -156,6 +163,8 @@ struct TreeRowFfi {
     /// (the core's `fs_tree_open` routes it). Always `false` for folders and the up/legacy rows.
     is_archive: bool,
     path: std::path::PathBuf,
+    /// An album, or a folder of them (task #88).
+    album: Option<blaze_source::library::CollectionId>,
 }
 
 struct ChapterInput(Vec<blaze_decode::chapters::Chapter>);
@@ -220,6 +229,8 @@ impl AppCoreHandle {
             tree_snapshot: Vec::new(),
             pending_launch_paths: Vec::new(),
             launch_paths_record: Vec::new(),
+            waker: Default::default(),
+            photos_question: Default::default(),
         }
     }
 
@@ -636,13 +647,101 @@ impl AppCoreHandle {
     /// Whether the Finder tree (chevron expand/collapse, name-to-open) is active — else
     /// the flat v1 archive tree (click-to-activate) is.
     fn tree_uses_fs(&self) -> bool {
-        self.core.tree_is_fs()
+        self.core.tree_is_fs() || self.core.library_open()
+    }
+
+    /// The rows are a photo library's albums (task #88).
+    fn tree_is_library(&self) -> bool {
+        self.core.library_open()
+    }
+
+    /// What kind of place an album row is: 0 none, 1 all photos, 2 favorites, 3 an album, 4 a folder
+    /// of albums.
+    fn tree_row_album(&self, i: usize) -> u8 {
+        use blaze_source::library::CollectionId as C;
+        match self.tree_snapshot.get(i).and_then(|r| r.album.as_ref()) {
+            None => 0,
+            Some(C::All) => 1,
+            Some(C::Favorites) => 2,
+            Some(C::Album(_)) => 3,
+            Some(C::Folder(_)) => 4,
+        }
+    }
+
+    /// What to say about the album on screen when it has no photos, or "".
+    fn empty_album(&self) -> String {
+        self.core.empty_album().unwrap_or_default().to_string()
+    }
+
+    /// The host's function to wake its frame pump, callable from any thread. As a number: the
+    /// bridge has no type for it.
+    fn set_waker(&mut self, call: usize) {
+        self.waker.set(call);
+    }
+
+    /// Someone chose Open Photos Library. Returns the dialog to show when it can't be opened.
+    fn open_photos_library(&mut self) -> Option<&'static str> {
+        use crate::photos::Next;
+        #[cfg(any(debug_assertions, feature = "pretend-library"))]
+        if let Some(pretend) = crate::pretend_library::PretendLibrary::from_env() {
+            self.show_library(std::sync::Arc::new(pretend));
+            return None;
+        }
+        match self.photos_question.start(&self.waker) {
+            Next::Open => self.show_photos_library(),
+            Next::Wait => {}
+            Next::Explain(dialog) => return Some(dialog),
+        }
+        None
+    }
+
+    fn show_photos_library(&mut self) {
+        if let Some(library) = blaze_photos::PhotosLibrary::open() {
+            self.show_library(std::sync::Arc::new(library));
+        }
+    }
+
+    fn show_library(
+        &mut self,
+        library: std::sync::Arc<dyn blaze_app_core::library_view::PhotoLibrary>,
+    ) {
+        let waker = self.waker.clone();
+        let wake = std::sync::Arc::new(move || waker.wake());
+        self.core.open_library(library, Default::default(), wake);
+    }
+
+    /// The answer to the system's question.
+    fn poll_photos_question(&mut self) {
+        match self.photos_question.poll() {
+            None => {}
+            Some(blaze_photos::Access::Allowed) => self.show_photos_library(),
+            Some(_) => self
+                .core
+                .show_toast("Blaze Viewer can't show your Photos library without your permission"),
+        }
     }
 
     /// Snapshot the active tree's rows — call on a `PanelsChanged` marker before reading.
     fn tree_refresh(&mut self) {
         let mut rows: Vec<TreeRowFfi> = Vec::new();
-        if self.core.tree_is_fs() {
+        if self.core.library_open() {
+            for r in self.core.album_rows() {
+                rows.push(TreeRowFfi {
+                    name: r.title,
+                    depth: r.depth as u32,
+                    is_current: r.current,
+                    count: r.count.map_or(-1, |c| c as i64),
+                    has_children: r.expanded.is_some(),
+                    expanded: r.expanded == Some(true),
+                    loading: false,
+                    is_up: false,
+                    has_target: true,
+                    is_archive: false,
+                    path: std::path::PathBuf::new(),
+                    album: Some(r.id),
+                });
+            }
+        } else if self.core.tree_is_fs() {
             // A leading "up to <parent>" row (climbs a level on click), when not at the
             // filesystem root — the in-list affordance replacing a header button. It sits
             // at depth 0 (a level *above* the root), so the root + its subtree shift one
@@ -662,6 +761,7 @@ impl AppCoreHandle {
                     has_target: true,
                     is_archive: false,
                     path: std::path::PathBuf::new(),
+                    album: None,
                 });
             }
             for r in self.core.fs_tree_rows() {
@@ -677,6 +777,7 @@ impl AppCoreHandle {
                     has_target: true,
                     is_archive: r.is_archive,
                     path: r.path,
+                    album: None,
                 });
             }
         } else if let Some(p) = self.core.folder_tree_panel.as_ref() {
@@ -693,6 +794,7 @@ impl AppCoreHandle {
                     has_target: p.targets.get(i).map(|t| t.is_some()).unwrap_or(false),
                     is_archive: false,
                     path: std::path::PathBuf::new(),
+                    album: None,
                 });
             }
         }
@@ -986,6 +1088,11 @@ impl AppCoreHandle {
     /// off changes to this, so it fires only when the folder actually changes (not on an
     /// unrelated expand/collapse). Empty when nothing is loaded.
     fn tree_current_path(&self) -> String {
+        if self.core.library_open() {
+            let rows = self.core.album_rows();
+            let here = rows.into_iter().find(|r| r.current);
+            return here.map_or(String::new(), |r| format!("{:?}", r.id));
+        }
         self.core
             .current_folder_abs()
             .map(|p| p.to_string_lossy().into_owned())
@@ -999,7 +1106,13 @@ impl AppCoreHandle {
         let Some(row) = self.tree_snapshot.get(i) else {
             return;
         };
-        if self.core.tree_is_fs() {
+        if let Some(album) = row.album.clone() {
+            if album.holds_photos() {
+                self.core.open_collection(album);
+            } else {
+                self.core.library_toggle(&album);
+            }
+        } else if self.core.tree_is_fs() {
             if row.is_up {
                 self.core.fs_tree_extend_up();
             } else {
@@ -1034,7 +1147,9 @@ impl AppCoreHandle {
     /// Toggle a row's expansion (the chevron) — Finder tree only; browsing, no load.
     fn tree_toggle(&mut self, i: usize) {
         self.core.now = Instant::now();
-        if self.core.tree_is_fs() {
+        if let Some(album) = self.tree_snapshot.get(i).and_then(|r| r.album.clone()) {
+            self.core.library_toggle(&album);
+        } else if self.core.tree_is_fs() {
             if let Some(row) = self.tree_snapshot.get(i) {
                 let path = row.path.clone();
                 self.core.fs_tree_toggle(&path);
@@ -1290,6 +1405,11 @@ impl AppCoreHandle {
     /// pump's continuous-vs-on-demand decision, NS1 item 7).
     fn work_pending(&self) -> bool {
         self.core.work_pending()
+    }
+
+    /// The photo library's album on screen, or "" outside of one.
+    fn album_title(&self) -> String {
+        self.core.album_title().unwrap_or_default()
     }
 
     /// The displayed photo's on-disk path ("" for an archive entry or the empty deck) —
@@ -3278,7 +3398,9 @@ impl AppCoreHandle {
     /// `about_to_wait`, the shell's flow-polling runs first: finished scan/archive workers
     /// feed their results into the core before the tick evaluates pacing/prefetch.
     fn tick(&mut self) {
+        self.waker.heard();
         self.core.now = Instant::now();
+        self.poll_photos_question();
         self.poll_dir_scan();
         self.poll_archive_load();
         self.core.handle(CoreEvent::Tick(self.core.now));
@@ -3488,6 +3610,11 @@ impl AppCoreHandle {
                     remember_folder,
                 } => self.begin_dir_scan(source, cursor, remember_folder),
                 C::BeginArchiveOpen { path, password } => self.begin_archive_open(path, password),
+                C::OpenPhotosLibrary => {
+                    if let Some(dialog) = self.open_photos_library() {
+                        return Some(ffi::CoreEffectFfi::ShowDialog(dialog.to_string()));
+                    }
+                }
                 C::CancelScan => self.cancel_dir_scan(),
                 C::CancelArchiveLoad => self.cancel_archive_load(),
                 // #131 A.3: the permanent-delete confirm. The core has already flushed any
@@ -5668,6 +5795,7 @@ mod ffi {
         fn double_tap(&mut self);
         fn work_pending(&self) -> bool;
         fn toast(&mut self, msg: &str);
+        fn album_title(&self) -> String;
         fn current_photo_path(&self) -> String;
 
         // The WriteClipboard payload accessors (marker effect + pull — see the field doc).
@@ -5873,6 +6001,10 @@ mod ffi {
         fn tree_visible(&self) -> bool;
         fn tree_uses_fs(&self) -> bool;
         fn tree_refresh(&mut self);
+        fn tree_is_library(&self) -> bool;
+        fn tree_row_album(&self, i: usize) -> u8;
+        fn empty_album(&self) -> String;
+        fn set_waker(&mut self, call: usize);
         fn tree_row_count(&self) -> usize;
         fn tree_row_depth(&self, i: usize) -> u32;
         fn tree_row_name(&self, i: usize) -> String;

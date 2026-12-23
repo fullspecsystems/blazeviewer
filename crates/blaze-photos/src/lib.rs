@@ -8,8 +8,8 @@
 //! PhotoKit opens the Mac's own (system) library and no other. Asking for it is what brings up the
 //! system's question about access to photos, so only an explicit "open my library" may get here.
 //!
-//! ⚠ **Not yet run against a real library** (2026-12-22): it compiles, and its pure parts are
-//! tested. Nothing in the app uses it.
+//! ⚠ **Not yet run against a real library** (2026-12-23): it compiles, and its pure parts are
+//! tested.
 
 #[cfg(any(target_os = "macos", test))]
 mod changes;

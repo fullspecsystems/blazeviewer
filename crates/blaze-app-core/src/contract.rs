@@ -521,6 +521,9 @@ pub enum CoreEffect {
     /// (a `.zip` is synchronous; a `.7z` decompresses on a thread after a RAM pre-flight), holds
     /// the progress-dialog handle + generation, and feeds the result back as `ArchiveResolved` (or
     /// drives the failure dialogs). `password` is `Some` only on a re-open with an entered password.
+    /// Open the Mac's Photos library, after asking for access if nobody has yet (task #88). The
+    /// host answers with `AppCore::open_library`.
+    OpenPhotosLibrary,
     BeginArchiveOpen {
         path: PathBuf,
         /// A [`SecretString`](crate::SecretString) (zeroized, redacted `Debug`) so the password

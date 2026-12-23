@@ -295,6 +295,8 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::Undo,
             Action::OpenFile,
             Action::OpenFolder,
+            #[cfg(target_os = "macos")]
+            Action::OpenLibrary,
         ],
     ),
     // Every slot, not just the 14 with a default chord: binding one of the spares is exactly
@@ -751,6 +753,8 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         one(Action::Undo, "Ctrl+Z"),
         one(Action::OpenFile, "O"),
         one(Action::OpenFolder, "Shift+O"),
+        #[cfg(target_os = "macos")]
+        one(Action::OpenLibrary, "Alt+Cmd+O"),
         one(Action::Info, "I"),
         one(Action::FullExif, "Shift+I"),
         (Action::Help, vec![p("/"), p("Shift+/")]),

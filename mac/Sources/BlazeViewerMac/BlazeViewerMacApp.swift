@@ -325,7 +325,9 @@ struct ContentView: View {
             // loaded; hidden while Help is up (Help takes the center). A native view, so
             // its buttons own their hover/click — no HUD hit-rect leaks under a panel.
             .overlay(alignment: .center) {
-                if model.openPanelVisible && !model.helpVisible {
+                if !model.emptyAlbum.isEmpty && !model.helpVisible {
+                    EmptyAlbumView(text: model.emptyAlbum)
+                } else if model.openPanelVisible && !model.helpVisible {
                     EmptyStateView(model: model)
                         .transition(.opacity)
                 }
