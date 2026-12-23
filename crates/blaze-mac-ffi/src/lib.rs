@@ -687,7 +687,10 @@ impl AppCoreHandle {
             self.show_library(std::sync::Arc::new(pretend));
             return None;
         }
-        match self.photos_question.start(&self.waker) {
+        match self
+            .photos_question
+            .start(&self.waker, self.core.bg.latest())
+        {
             Next::Open => self.show_photos_library(),
             Next::Wait => {}
             Next::Explain(dialog) => return Some(dialog),
@@ -712,7 +715,7 @@ impl AppCoreHandle {
 
     /// The answer to the system's question.
     fn poll_photos_question(&mut self) {
-        match self.photos_question.poll() {
+        match self.photos_question.poll(self.core.bg.latest()) {
             None => {}
             Some(blaze_photos::Access::Allowed) => self.show_photos_library(),
             Some(_) => self

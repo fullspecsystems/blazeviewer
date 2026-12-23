@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 impl AppCore {
     /// Open a photo library at all of its photos. `wake` gets the window's attention from any
-    /// thread.
+    /// thread. There's one library, so if it's open already, that one is read again.
     pub fn open_library(
         &mut self,
         library: Arc<dyn PhotoLibrary>,
@@ -29,6 +29,13 @@ impl AppCore {
         }
         self.stay_open();
         self.climb_anchor = None;
+        // What's on screen needs its view for as long as it's up.
+        if let Some(mut view) = self.library_view.take_if(|v| v.current.is_some()) {
+            view.tree_due = true;
+            self.remember_place(&mut view);
+            let at = view.places.get(&CollectionId::All).cloned();
+            return self.load_collection(view, CollectionId::All, at);
+        }
         let view = LibraryView::new(library, options, wake);
         self.load_collection(view, CollectionId::All, None);
     }
@@ -139,11 +146,11 @@ impl AppCore {
         self.supersede(superseded);
         let (tx, answer) = std::sync::mpsc::channel();
         let (library, order, wake) = (view.library.clone(), view.options.order, view.wake.clone());
-        let (want_tree, asked) = (view.current.is_none(), what.clone());
+        let (first, want_tree, asked) = (view.current.is_none(), view.tree_due, what.clone());
         let reader = self.library_readers.clone();
         std::thread::spawn(move || {
             let _reader = reader;
-            if want_tree {
+            if first {
                 // Before the reading, so that nothing can leave unnoticed in between.
                 library.watch(wake.clone());
             }
@@ -167,6 +174,12 @@ impl AppCore {
 
     /// Put an album that has been read on screen.
     pub(super) fn poll_library_view(&mut self) {
+        if let Some(view) = &mut self.library_view {
+            if !view.said_low_space && view.library.low_space() {
+                view.said_low_space = true;
+                self.show_toast("Low disk space: photos aren't downloaded in full quality");
+            }
+        }
         self.poll_library_changes();
         let Some(loading) = self.library_view.as_mut().and_then(|v| v.loading.as_mut()) else {
             return;
@@ -203,9 +216,11 @@ impl AppCore {
         };
         let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
         self.bg.finish(id);
-        let first = loaded.tree.is_some();
-        if let Some(tree) = loaded.tree {
+        let first = view.current.is_none();
+        if let Some(mut tree) = loaded.tree {
+            tree.keep_open(&view.tree);
             view.tree = tree;
+            view.tree_due = false;
         }
         self.remember_place(&mut view);
         view.tree.reveal(&what);
@@ -238,7 +253,15 @@ impl AppCore {
     ) {
         if items.is_empty() {
             // An empty album is an album. Leaving the last one up would say it holds those photos.
-            self.enter_empty_state();
+            // Like any other album, it's not under a folder, and nothing in it is missing.
+            (self.root, self.scan_root, self.recursive) = (PathBuf::new(), None, false);
+            self.disc_fallback = None;
+            self.library = None;
+            self.empty_deck(Arc::new(LibrarySource::new(items, Arc::default())));
+            let title = view.current.as_ref().and_then(|c| view.tree.get(c));
+            if let Some(title) = title.map(crate::library_tree::title) {
+                self.effects.push(contract::CoreEffect::SetTitle(title));
+            }
             // A host with a native blank window says it there, for as long as the album is open.
             if !self.native_open {
                 self.show_toast(match view.current {

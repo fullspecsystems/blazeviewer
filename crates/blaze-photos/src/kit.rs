@@ -39,6 +39,7 @@ use objc2_photos::{
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// PhotoKit's synchronous requests, for pictures that are on this Mac. Measured: 8 threads get about
@@ -47,6 +48,8 @@ use std::sync::{Arc, Mutex, Weak};
 const LOCAL_THREADS: usize = 8;
 /// For starting a download. PhotoKit does the waiting for it.
 const ASKING_THREADS: usize = 2;
+/// What to look for on this Mac when a middle picture may not be downloaded.
+const MIDDLE_HERE: &[f64] = &[MIDDLE_EDGE, 512.0, QUICK_EDGE];
 /// Cancels in line. More means Photos doesn't even take those any more, and a download that nobody
 /// could stop isn't started.
 const MAX_STOPPING: usize = 8;
@@ -135,6 +138,7 @@ pub struct PhotosLibrary {
     pools: Arc<Pools>,
     state: Arc<Mutex<State>>,
     watch: Arc<Watch>,
+    low_space: Arc<AtomicBool>,
 }
 
 impl PhotosLibrary {
@@ -145,6 +149,7 @@ impl PhotosLibrary {
             pools: Arc::new(Pools::new()),
             state: Arc::default(),
             watch: Arc::default(),
+            low_space: Arc::default(),
         })
     }
 
@@ -276,8 +281,10 @@ impl PhotoLibrary for PhotosLibrary {
             }
             let mut s = self.state.lock().unwrap();
             s.assets.swap(0, 1);
-            s.assets[0] = assets;
+            let old = std::mem::replace(&mut s.assets[0], assets);
             drop(s);
+            // Letting go of a whole library takes a while, and the main thread uses that lock.
+            drop(old);
             items
         })
     }
@@ -377,6 +384,7 @@ impl PhotoProvider for PhotosLibrary {
             true => &self.pools.local,
             false => &self.pools.asking,
         };
+        let low_space = self.low_space.clone();
         pool.run(token, move || {
             if !request.wanted() {
                 return;
@@ -386,13 +394,26 @@ impl PhotoProvider for PhotosLibrary {
             };
             match want {
                 Want::Quick | Want::Tile => request.local(&asset, &[QUICK_EDGE]),
-                Want::Middle if !network => {
-                    request.local(&asset, &[MIDDLE_EDGE, 512.0, QUICK_EDGE]);
+                Want::Middle if !network => request.local(&asset, MIDDLE_HERE),
+                Want::Middle => {
+                    let low = !crate::space::enough();
+                    low_space.store(low, Ordering::Relaxed);
+                    match request.pools.upgrade() {
+                        Some(pools) if low => {
+                            let token = request.token;
+                            let local = move || request.local(&asset, MIDDLE_HERE);
+                            pools.local.run(token, local);
+                        }
+                        _ => request.picture(&asset),
+                    }
                 }
-                Want::Middle => request.picture(&asset),
                 Want::Full => request.file(&asset, network),
             }
         });
+    }
+
+    fn low_space(&self) -> bool {
+        self.low_space.load(Ordering::Relaxed)
     }
 
     fn cancel(&self, token: u64) {

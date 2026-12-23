@@ -16,6 +16,8 @@ mod changes;
 #[cfg(target_os = "macos")]
 mod kit;
 #[cfg(target_os = "macos")]
+mod space;
+#[cfg(target_os = "macos")]
 mod watcher;
 #[cfg(target_os = "macos")]
 mod workers;

@@ -13,9 +13,21 @@ fn main() {
     println!("The Photos library is on the Mac.");
 }
 
+/// PhotoKit gives some of its answers on the main thread, so that one has to be free, as it is in
+/// the app. The check waits for them on another.
 #[cfg(target_os = "macos")]
 fn main() {
-    mac::run();
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRunLoopRun();
+    }
+    let check = std::thread::spawn(mac::run);
+    std::thread::spawn(move || std::process::exit(i32::from(check.join().is_err())));
+    loop {
+        // SAFETY: no arguments, and this is the main thread's own run loop.
+        unsafe { CFRunLoopRun() };
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[cfg(target_os = "macos")]

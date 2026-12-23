@@ -111,6 +111,15 @@ impl LibraryTree {
         }
     }
 
+    /// Folders that were open in `before`, an earlier reading, stay open.
+    pub fn keep_open(&mut self, before: &Self) {
+        for e in &before.entries {
+            if !before.closed.contains(&e.collection.id) {
+                self.closed.remove(&e.collection.id);
+            }
+        }
+    }
+
     /// Open every folder `id` is in, so its line can be seen.
     pub fn reveal(&mut self, id: &CollectionId) {
         let mut at = id.clone();

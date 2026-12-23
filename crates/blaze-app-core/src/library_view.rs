@@ -70,7 +70,7 @@ pub(crate) struct Loading {
 }
 
 pub(crate) struct Loaded {
-    /// With the first album comes the whole tree.
+    /// With the first album comes the whole tree, and when the library is opened again.
     pub tree: Option<LibraryTree>,
     pub items: Vec<LibraryItem>,
 }
@@ -79,6 +79,10 @@ pub struct LibraryView {
     pub(crate) library: Arc<dyn PhotoLibrary>,
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     pub tree: LibraryTree,
+    /// The tree is still to be read, or read again.
+    pub(crate) tree_due: bool,
+    /// Someone has been told why pictures stay small.
+    pub(crate) said_low_space: bool,
     /// The album on screen. `None` until the first one is read: the last deck is still up.
     pub current: Option<CollectionId>,
     pub options: LibraryOptions,
@@ -104,6 +108,8 @@ impl LibraryView {
             library,
             wake,
             tree: LibraryTree::default(),
+            tree_due: true,
+            said_low_space: false,
             current: None,
             options,
             read_as: options.order,

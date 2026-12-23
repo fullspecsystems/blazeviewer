@@ -115,6 +115,11 @@ pub trait PhotoProvider: Send + Sync {
     fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink);
     /// Nobody wants this one any more. An answer that still comes is ignored.
     fn cancel(&self, token: u64);
+    /// Whether the last picture for browsing was left where it is because the disk is nearly full.
+    /// Asked on every tick.
+    fn low_space(&self) -> bool {
+        false
+    }
 }
 
 /// An answer from the library.

@@ -98,6 +98,12 @@ impl BackgroundOps {
         self.active.map(|o| (o.id, o.kind))
     }
 
+    /// The latest one begun, whether it's done or not. If it's the same as before, nothing else
+    /// has been opened since.
+    pub fn latest(&self) -> OpId {
+        OpId(self.next)
+    }
+
     /// Whether `id` is still the current operation — **the staleness gate every worker
     /// result must pass** before it is allowed to touch app state.
     pub fn is_current(&self, id: OpId) -> bool {

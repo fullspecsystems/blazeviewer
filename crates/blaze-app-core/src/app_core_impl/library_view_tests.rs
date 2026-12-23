@@ -27,6 +27,10 @@ struct Fake {
     changes: AtomicU64,
     /// The photos that pictures were asked for.
     whose: Mutex<Vec<String>>,
+    /// Someone has made one more album.
+    one_more: std::sync::atomic::AtomicBool,
+    /// There's hardly any room on the disk.
+    full: std::sync::atomic::AtomicBool,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -65,6 +69,10 @@ impl PhotoProvider for Fake {
         }
     }
 
+    fn low_space(&self) -> bool {
+        self.full.load(Ordering::Relaxed)
+    }
+
     fn cancel(&self, token: u64) {
         self.cancelled.lock().unwrap().push(token);
     }
@@ -97,7 +105,13 @@ impl PhotoLibrary for Fake {
                 c(album("1"), "2025/26"),
                 c(CollectionId::Folder("f".into()), "Folder"),
             ],
-            Some(_) => vec![c(album("2"), "Same name"), c(album("3"), "Same name")],
+            Some(_) => {
+                let mut all = vec![c(album("2"), "Same name"), c(album("3"), "Same name")];
+                if self.one_more.load(Ordering::Relaxed) {
+                    all.push(c(album("4"), "New"));
+                }
+                all
+            }
         }
     }
 
@@ -888,4 +902,94 @@ fn the_panel_shows_the_albums() {
     r.core
         .rebuild_playlist(five_photos(), PathBuf::from("photos"), None, false, 0);
     assert!(!r.core.library_open() && r.core.album_rows().is_empty());
+}
+
+/// Opening the library again reads it again, and goes on watching the one that's open meanwhile.
+#[test]
+fn opening_the_library_again_keeps_what_is_open() {
+    let mut r = opened();
+    r.step(1);
+    let again = |r: &mut Rig| {
+        let (fake, options) = (r.fake.clone(), LibraryOptions::default());
+        r.core.open_library(fake, options, Arc::new(|| {}));
+    };
+    r.fake.shut(CollectionId::All);
+    again(&mut r);
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.fake.times_asked() < 3 {
+        assert!(Instant::now() < end, "nobody read it again");
+        std::thread::yield_now();
+    }
+    r.pass(100);
+    assert!(r.core.library_open(), "the panel keeps its albums");
+    assert_eq!(r.at(), (Some(album("1")), Some("b".into())));
+    // Something else is opened, and turns out to have nothing in it.
+    let (id, _) = r.core.bg.begin(OpKind::DirScan, r.core.now);
+    r.pass(100);
+    r.core.bg.finish(id);
+    r.fake.lose("b");
+    r.pass(100);
+    assert_eq!(r.at(), (Some(album("1")), Some("d".into())), "b was hidden");
+    r.fake.open(&CollectionId::All);
+    let folder = CollectionId::Folder("f".into());
+    r.core.library_toggle(&folder);
+    r.fake.one_more.store(true, Ordering::Relaxed);
+    again(&mut r);
+    r.settle();
+    assert_eq!(r.at().0, Some(CollectionId::All));
+    assert_eq!(r.fake.times_asked(), 4);
+    let rows = r.core.album_rows();
+    assert_eq!(rows.len(), 6, "an open folder stays open: {rows:?}");
+    assert_eq!(rows[5].title, "New", "the list of albums is new too");
+}
+
+#[test]
+fn an_empty_album_leaves_the_computer_alone_and_the_selection_as_it_was() {
+    let mut r = opened();
+    r.core.toggle_selected();
+    assert_eq!(r.core.selection.len(), 1);
+    assert!(!r.core.targets.is_empty());
+    r.core.open_collection(album("2"));
+    r.settle();
+    assert_eq!(r.core.empty_album(), Some("No Photos in This Album"));
+    r.pass(1000);
+    assert!(!r.core.work_pending(), "nothing to wait for");
+    r.core.open_collection(CollectionId::All);
+    r.settle();
+    assert_eq!(r.core.selection.len(), 1, "still selected");
+}
+
+#[test]
+fn an_empty_library_has_nothing_to_do_with_the_folder_before_it() {
+    let mut r = opening();
+    r.core.scan_root = Some(PathBuf::from("folder"));
+    r.core.recursive = true;
+    // The first album is one without photos.
+    let v = r.core.library_view.take().unwrap();
+    let (library, options, wake) = (v.library.clone(), v.options, v.wake.clone());
+    drop(v);
+    let v = LibraryView::new(library, options, wake);
+    r.core.load_collection(v, album("2"), None);
+    r.settle();
+    assert!(r.core.empty_album().is_some());
+    assert_eq!((&r.core.scan_root, r.core.recursive), (&None, false));
+    assert_eq!(r.core.root, PathBuf::new());
+    r.core.effects.clear();
+    r.core.toggle_recursive();
+    let scans = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
+    assert!(!r.core.effects.iter().any(scans));
+}
+
+#[test]
+fn a_full_disk_is_said_once() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    assert_eq!(r.said(), None);
+    r.fake.full.store(true, Ordering::Relaxed);
+    r.pass(50);
+    let said = "Low disk space: photos aren't downloaded in full quality";
+    assert_eq!(r.said(), Some(said));
+    r.core.toast_native = None;
+    r.step(1);
+    assert_eq!(r.said(), None);
 }

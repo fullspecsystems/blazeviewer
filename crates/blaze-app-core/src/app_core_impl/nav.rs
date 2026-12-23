@@ -19,10 +19,16 @@ impl AppCore {
     /// Clear to the "no images" placeholder after the last photo is deleted. Mirrors
     /// the bare-launch empty state (a test pattern + title; `O`/drag-drop reopen).
     pub fn enter_empty_state(&mut self) {
+        self.empty_deck(Arc::new(FsSource::new(Vec::new())));
+    }
+
+    /// [`enter_empty_state`](Self::enter_empty_state), with the deck that has nothing in it.
+    pub(super) fn empty_deck(&mut self, source: Arc<dyn ItemSource>) {
         self.pending_delete = None;
         self.stop_playback(); // the deleted photo may have been playing (#37)
         self.restore_pdf_pane();
-        self.source = Arc::new(FsSource::new(Vec::new()));
+        self.source = source;
+        self.targets.clear(); // or it waits for the old deck's pictures, awake for ever
         self.archive_scope = None; // the empty deck is not an archive
         self.library_view = None; // nor a library's (an empty album puts it back)
         if self.archive_pdf.as_ref().is_some_and(|a| a.entered) {
@@ -647,6 +653,15 @@ mod tests {
 
     /// A deck rebuild drops the in-flight probe and bumps the generation, so nothing from
     /// the old deck can land.
+    #[test]
+    fn an_empty_window_waits_for_nothing() {
+        let mut core = test_core();
+        core.source = five_photos();
+        core.targets = vec![1, 2];
+        core.enter_empty_state();
+        assert!(!core.work_pending());
+    }
+
     #[test]
     fn entering_the_empty_state_cancels_the_probe_and_bumps_the_generation() {
         let mut core = test_core();
