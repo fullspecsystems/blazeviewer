@@ -31,6 +31,7 @@ mod frame_capture;
 mod image_text;
 mod item_kind;
 mod library_fetch;
+mod library_file;
 mod library_view;
 mod live_model;
 mod live_photo;

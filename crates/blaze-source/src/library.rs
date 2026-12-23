@@ -119,6 +119,20 @@ impl LibrarySource {
         Self { items, files }
     }
 
+    /// A deck of one photo that brings its own file.
+    pub fn just(file: HeldFile) -> Self {
+        let item = LibraryItem {
+            id: "".into(),
+            width: 0,
+            height: 0,
+            taken: None,
+            name: None,
+        };
+        let files = HeldFiles::default();
+        files.put(0, file);
+        Self::new(vec![item], Arc::new(files))
+    }
+
     pub fn item(&self, i: usize) -> Option<&LibraryItem> {
         self.items.get(i)
     }

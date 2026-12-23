@@ -373,7 +373,7 @@ impl AppCore {
                 );
             }
             LibraryItemKind::Image => {
-                if let Ok(bytes) = self.source.bytes(item) {
+                if let Ok(bytes) = self.source.shared_bytes(item) {
                     let fields = read_exif_fields(&bytes);
                     // Generation metadata (task #137), from the same read. A
                     // chunk-header walk plus one bounded JSON parse — see

@@ -7,6 +7,7 @@
 //! Every method moved byte-identically; see `scripts/verify-pure-move.py`.
 
 use super::*;
+use crate::library_fetch::Errand;
 
 impl AppCore {
     /// **Copy Text from Image** (Edit / context menu, task #45): put the text
@@ -41,6 +42,10 @@ impl AppCore {
             .is_some_and(|s| s.item == item && s.frame == key)
         {
             let frame = self.frame_target(item);
+            let rot = self.capture_rotation(item, &frame);
+            if self.file_not_here(item) && self.run_errand(item, Errand::CopyText(rot)) {
+                return;
+            }
             self.start_text_scan(item, frame);
         }
         if let Some(scan) = self.text_scan.as_mut() {
@@ -73,7 +78,8 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
-        if self.frame_is_moving(item) {
+        // An open tab is no reason to download each photo that goes by.
+        if self.frame_is_moving(item) || self.file_not_here(item) {
             return;
         }
         let key = self.frame_key(item);
@@ -96,6 +102,20 @@ impl AppCore {
     /// cached from a *different* frame is dropped first, so the panel shows "Reading text…"
     /// rather than the old frame's text.
     fn start_text_scan(&mut self, item: usize, frame: crate::frame_capture::FrameSource) {
+        // Bake the in-RAM rotation override: OCR wants the pixels upright as shown.
+        let rot = self.capture_rotation(item, &frame);
+        self.scan_text_in(Arc::clone(&self.source), item, item, frame, rot);
+    }
+
+    /// Read photo `at` of `source`, for `item` of the deck on screen.
+    pub(super) fn scan_text_in(
+        &mut self,
+        source: Arc<dyn ItemSource>,
+        at: usize,
+        item: usize,
+        frame: crate::frame_capture::FrameSource,
+        rot: Rotation,
+    ) {
         let key = frame.key();
         if self
             .recognized_text
@@ -105,14 +125,11 @@ impl AppCore {
             self.recognized_text.remove(&item);
         }
         let gen = self.text_gen;
-        let source = Arc::clone(&self.source);
-        // Bake the in-RAM rotation override: OCR wants the pixels upright as shown.
-        let rot = self.capture_rotation(item, &frame);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(crate::image_text::scan_job(
                 source.as_ref(),
-                item,
+                at,
                 &frame,
                 rot,
             ));

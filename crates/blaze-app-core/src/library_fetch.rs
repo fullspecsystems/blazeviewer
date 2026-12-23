@@ -18,7 +18,7 @@
 
 use blaze_core::RepKind;
 use blaze_decode::DecodedImage;
-use blaze_render::ScaleMode;
+use blaze_render::{Rotation, ScaleMode};
 use blaze_source::library::{HeldFile, HeldFiles};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -56,6 +56,20 @@ pub enum Size {
     Quick,
     Middle,
     Full,
+}
+
+/// Something to do with a photo's whole file once it's here, even if someone has moved on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Errand {
+    /// Copy the picture, turned the way it was when they asked.
+    Copy(Rotation),
+    CopyText(Rotation),
+}
+
+impl Errand {
+    pub fn same_kind(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
 }
 
 /// What a request is for.
@@ -193,6 +207,8 @@ pub struct LibraryFetch {
     pub(crate) staged: HashMap<(usize, RepKind), Size>,
     /// The photo whose full file is with the decode pool.
     pub(crate) decoding: Option<usize>,
+    /// Waiting for their photo's file, first come, first served.
+    pub(crate) errands: Vec<(usize, Errand)>,
     /// Failed or stuck: how often, and when to ask again.
     waits: HashMap<(usize, Want), (usize, Instant)>,
     /// The deck all of this is about ([`content_gen`](crate::AppCore::content_gen)).
@@ -226,6 +242,7 @@ impl LibraryFetch {
             best: HashMap::new(),
             staged: HashMap::new(),
             decoding: None,
+            errands: Vec::new(),
             waits: HashMap::new(),
             deck: None,
             visit: Visit::default(),
@@ -306,6 +323,14 @@ impl LibraryFetch {
         stuck
     }
 
+    /// Take out the errands for one photo.
+    pub(crate) fn errands_for(&mut self, item: usize) -> Vec<Errand> {
+        let mine = |e: &(usize, Errand)| (e.0 == item).then_some(e.1);
+        let found = self.errands.iter().filter_map(mine).collect();
+        self.errands.retain(|e| e.0 != item);
+        found
+    }
+
     pub(crate) fn failed(&mut self, item: usize, want: Want, now: Instant) {
         let n = self.waits.get(&(item, want)).map_or(0, |w| w.0);
         let wait = RETRY_AFTER.get(n).copied().unwrap_or_default();
@@ -357,6 +382,7 @@ impl LibraryFetch {
         self.cancel_unless(|_| false);
         self.best.clear();
         self.staged.clear();
+        self.errands.clear();
         self.decoding = None;
         self.waits.clear();
         self.visit = Visit::default();

@@ -1,0 +1,289 @@
+//! Commands that read a library photo's own file (task #88): Copy and Copy Text wait for it.
+//!
+//! The file is usually not here, and only browsing's rules bring it. So such a command keeps the
+//! photo it was given, has its file fetched, and finishes for that photo even if someone has moved
+//! on. What isn't built for libraries yet says so.
+
+use super::*;
+use crate::frame_capture::{CopyJob, FrameSource};
+use crate::library_fetch::{Errand, Want};
+use blaze_source::library::{HeldFile, LibrarySource};
+
+const NO_FILE: &str = "Couldn't get the original photo";
+pub(super) const NO_DESCRIPTIONS: &str = "Descriptions don't work in photo libraries yet.";
+pub(super) const NO_EXPORT: &str = "Exporting from a photo library isn't supported yet";
+pub(super) const TEXT_NEEDS_FILE: &str =
+    "Text is read from the original photo. Zoom in to load it.";
+
+impl AppCore {
+    /// Whether `item` is a library's photo whose file isn't in memory.
+    pub(super) fn file_not_here(&self, item: usize) -> bool {
+        self.source.remote() && self.source.size_hint(item).is_none()
+    }
+
+    /// Do `errand` for the photo `item`, now if its file is here. Returns false outside a library.
+    /// A newer one of the same kind takes the place of one that's still waiting.
+    pub(super) fn run_errand(&mut self, item: usize, errand: Errand) -> bool {
+        if !self.source.remote() {
+            return false;
+        }
+        let Some(lib) = self.library.as_mut() else {
+            self.show_toast(NO_FILE);
+            return true;
+        };
+        lib.errands.retain(|(_, e)| !e.same_kind(&errand));
+        match lib.files.get(item) {
+            Some(file) => self.finish_errand(item, errand, file),
+            None => {
+                // Someone asked, so earlier failures don't count.
+                lib.worked(item, Want::Full);
+                lib.errands.push((item, errand));
+                self.show_toast("Loading the original photo…");
+            }
+        }
+        true
+    }
+
+    /// The file is here. The worker gets a deck of its own with just this photo, because the file
+    /// leaves the real one as soon as someone moves on.
+    pub(super) fn finish_errand(&mut self, item: usize, errand: Errand, file: HeldFile) {
+        let deck: Arc<dyn ItemSource> = Arc::new(LibrarySource::just(file));
+        match errand {
+            Errand::Copy(rot) => {
+                let job = CopyJob {
+                    source: deck,
+                    item: 0,
+                    rot,
+                    with_file: false,
+                    seen: None,
+                };
+                self.start_copy(job, FrameSource::Still);
+            }
+            Errand::CopyText(rot) => {
+                self.scan_text_in(deck, 0, item, FrameSource::Still, rot);
+                if let Some(scan) = self.text_scan.as_mut() {
+                    scan.copy_when_done = true;
+                }
+                self.show_toast("Reading text…");
+            }
+        }
+    }
+
+    /// Someone waits for these, and their file won't come.
+    pub(super) fn give_up_errands(&mut self, lost: usize) {
+        if lost > 0 {
+            self.show_toast(NO_FILE);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_core_impl::library_fetch::tests::{rig, Does, Rig, LAPTOP};
+    use crate::library_fetch::Event;
+
+    fn file(width: u32) -> Event {
+        let mut bytes = Vec::new();
+        let mut e = png::Encoder::new(&mut bytes, width, 10);
+        e.set_color(png::ColorType::Rgb);
+        let pixels = vec![200; width as usize * 30];
+        let mut w = e.write_header().unwrap();
+        w.write_image_data(&pixels).unwrap();
+        w.finish().unwrap();
+        Event::File(HeldFile {
+            bytes: Arc::new(bytes),
+            ext: "png".into(),
+        })
+    }
+
+    /// Browsing answers, originals only when a test sends one.
+    fn browsing() -> Rig {
+        let mut r = rig(50, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+        r.core.native_toast = true;
+        r.pass(400);
+        assert!(r.started(Want::Full).is_empty());
+        r
+    }
+
+    fn toast(r: &Rig) -> String {
+        let t = r.core.toast_native.as_ref();
+        t.map_or(String::new(), |t| t.message.clone())
+    }
+
+    /// Let real workers finish, and say how wide the picture on the clipboard is.
+    fn copied(r: &mut Rig) -> Option<u32> {
+        for _ in 0..2000 {
+            r.core.poll_frame_copy();
+            for e in &r.core.effects {
+                if let contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
+                    w,
+                    ..
+                }) = e
+                {
+                    return Some(*w);
+                }
+            }
+            r.core.frame_capture.copy.as_ref()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        None
+    }
+
+    #[test]
+    fn a_copy_finishes_for_its_own_photo_however_far_someone_has_gone() {
+        let mut r = browsing();
+        r.core.copy_image();
+        r.pass(50);
+        assert_eq!(toast(&r), "Loading the original photo…");
+        assert_eq!(r.started(Want::Full), vec![0]);
+        for _ in 0..30 {
+            r.core.advance(Nav::Forward);
+            r.pass(50);
+        }
+        assert_eq!(
+            r.started(Want::Full),
+            vec![0],
+            "asked once, and only for it"
+        );
+        let before = r.core.displayed_item;
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.core.tick();
+        assert_eq!(copied(&mut r), Some(30));
+        assert_eq!(r.core.displayed_item, before);
+        assert!(!r.files.has(0), "it isn't kept for a photo that's gone");
+        r.pass(1000);
+        assert_eq!(r.started(Want::Full), vec![0]);
+    }
+
+    #[test]
+    fn a_copy_of_the_photo_on_screen_makes_it_sharp_as_well() {
+        let mut r = browsing();
+        r.core.copy_image();
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.core.tick();
+        assert_eq!(copied(&mut r), Some(30));
+        r.pass(100);
+        assert_eq!(r.on_screen(), Some((0, LAPTOP.0)), "cut from the original");
+        // The next one needs no download.
+        r.core.effects.clear();
+        r.core.copy_image();
+        assert_eq!(copied(&mut r), Some(30));
+        assert_eq!(r.started(Want::Full), vec![0]);
+    }
+
+    #[test]
+    fn a_file_that_wont_come_is_said_and_the_next_copy_tries_again() {
+        let mut r = browsing();
+        r.core.copy_image();
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], Event::Failed);
+        r.pass(50);
+        assert_eq!(toast(&r), NO_FILE);
+        r.pass(120_000);
+        assert_eq!(r.started(Want::Full).len(), 1, "nobody asked again");
+        // Silence is a failure too, also for a photo that's gone.
+        r.core.copy_image();
+        r.pass(50);
+        assert_eq!(r.started(Want::Full).len(), 2);
+        r.core.advance(Nav::Forward);
+        let said = (0..30).any(|_| {
+            r.pass(1000);
+            toast(&r) == NO_FILE
+        });
+        assert!(said);
+        assert!(r.fetch().errands.is_empty());
+    }
+
+    #[test]
+    fn the_last_copy_wins() {
+        let mut r = browsing();
+        r.core.copy_image();
+        r.pass(50);
+        let first = r.tokens(Want::Full)[0];
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        r.core.copy_image();
+        r.pass(50);
+        assert_eq!(r.started(Want::Full), vec![0, 1]);
+        r.send(first, file(30));
+        r.pass(50);
+        assert_eq!(copied(&mut r), None);
+        r.send(r.tokens(Want::Full)[1], file(40));
+        r.core.tick();
+        assert_eq!(copied(&mut r), Some(40));
+    }
+
+    #[test]
+    fn another_album_calls_a_copy_off_and_says_so() {
+        let mut r = browsing();
+        r.core.copy_image();
+        r.pass(50);
+        r.open_album(50, 0);
+        r.pass(50);
+        assert_eq!(toast(&r), NO_FILE);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.pass(50);
+        assert_eq!(copied(&mut r), None);
+    }
+
+    /// Copying is asking for this one photo, so the setting for browsing doesn't matter.
+    #[test]
+    fn a_copy_may_use_the_internet_when_browsing_may_not() {
+        let mut r = browsing();
+        r.fetch().downloads = false;
+        r.core.copy_image();
+        r.pass(50);
+        assert_eq!(r.started(Want::Full), vec![0]);
+    }
+
+    #[test]
+    fn an_open_tab_downloads_nothing_and_says_what_it_needs() {
+        let mut r = browsing();
+        r.core.settings.describe_auto = true;
+        for _ in 0..5 {
+            r.core.ensure_text_scan();
+            r.core.ensure_describe_scan(None);
+            r.core.advance(Nav::Forward);
+            r.pass(400);
+        }
+        assert!(r.core.text_scan.is_none() && r.core.describe_scan.is_none());
+        assert!(r.started(Want::Full).is_empty());
+        let TextBody::Ready { ocr_error, .. } = r.core.text_panel().body else {
+            panic!("it would say \"Reading text…\" for good");
+        };
+        assert_eq!(ocr_error.as_deref(), Some(TEXT_NEEDS_FILE));
+        r.core.ensure_describe_scan(None);
+        let DescribeBody::Error(why) = r.core.describe_panel().body else {
+            panic!("it has to say why");
+        };
+        assert_eq!(why, NO_DESCRIPTIONS);
+        let item = r.core.displayed_item.unwrap();
+        assert_eq!(r.core.export_blocked(item).as_deref(), Some(NO_EXPORT));
+    }
+
+    #[test]
+    fn copying_text_reads_the_original() {
+        let mut r = browsing();
+        r.core.copy_image_text();
+        r.pass(50);
+        assert_eq!(r.started(Want::Full), vec![0]);
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], file(30));
+        r.core.tick();
+        let scan = r.core.text_scan.as_ref().expect("it's being read");
+        assert!(scan.copy_when_done && scan.item == 0);
+    }
+
+    /// A library's photo has no path and often no name, and an empty clipboard helps nobody.
+    #[test]
+    fn there_is_no_path_to_copy() {
+        let mut r = browsing();
+        r.core.copy_path();
+        assert_eq!(toast(&r), "Photos in a library don't have a file path");
+        let wrote = |e: &_| matches!(e, contract::CoreEffect::WriteClipboard(_));
+        assert!(!r.core.effects.iter().any(wrote));
+    }
+}

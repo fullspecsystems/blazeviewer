@@ -127,6 +127,13 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
+        // Folders and the photo library are two decisions: turning descriptions on for one says
+        // nothing about the other.
+        if self.source.remote() {
+            let why = Err(super::library_file::NO_DESCRIPTIONS.to_string());
+            self.descriptions.insert(item, why);
+            return;
+        }
         let key = self.frame_key(item);
         let cached_key = self
             .frame_capture

@@ -18,9 +18,11 @@ impl AppCore {
     fn take_library(&mut self) -> Option<LibraryFetch> {
         let mut lib = self.library.take()?;
         if !self.source.remote() {
+            self.give_up_errands(lib.errands.len());
             return None;
         }
         if lib.deck != Some(self.content_gen) {
+            self.give_up_errands(lib.errands.len());
             lib.reset(self.content_gen);
         }
         if lib.visit.item != self.target_item || lib.visit.since.is_none() {
@@ -72,6 +74,7 @@ impl AppCore {
         let Some(mut lib) = self.take_library() else {
             return;
         };
+        let (mut ready, mut lost) = (Vec::new(), 0);
         while let Ok((token, event)) = lib.answers.try_recv() {
             let Some((item, want)) = lib.asked(token) else {
                 continue;
@@ -105,16 +108,29 @@ impl AppCore {
                 }
                 Event::File(file) => {
                     lib.finish(token);
-                    lib.files.put(item, file);
-                    lib.staged.insert((item, RepKind::Original), Size::Full);
+                    for errand in lib.errands_for(item) {
+                        ready.push((item, errand, file.clone()));
+                    }
+                    // It came for the photo on screen, or only for an errand. Either way that one
+                    // may as well be sharp now.
+                    if lib.visit.item == Some(item)
+                        && (lib.visit.used || self.library_has_room(item))
+                    {
+                        lib.files.put(item, file);
+                        lib.staged.insert((item, RepKind::Original), Size::Full);
+                    }
                     continue;
                 }
                 Event::Failed => {
                     lib.finish(token);
                     lib.failed(item, want, now);
-                    if want == Want::Tile {
-                        self.retry_fail(item);
-                        self.thumbs.failed.insert(item);
+                    match want {
+                        Want::Tile => {
+                            self.retry_fail(item);
+                            self.thumbs.failed.insert(item);
+                        }
+                        Want::Full => lost += lib.errands_for(item).len(),
+                        _ => {}
                     }
                     continue;
                 }
@@ -138,12 +154,20 @@ impl AppCore {
             self.stage_library_picture(item, kind, size, *img);
         }
         for (item, want) in lib.drop_stuck(now) {
-            if want == Want::Tile {
-                self.retry_fail(item);
-                self.thumbs.failed.insert(item);
+            match want {
+                Want::Tile => {
+                    self.retry_fail(item);
+                    self.thumbs.failed.insert(item);
+                }
+                Want::Full => lost += lib.errands_for(item).len(),
+                _ => {}
             }
         }
         self.library = Some(lib);
+        for (item, errand, file) in ready {
+            self.finish_errand(item, errand, file);
+        }
+        self.give_up_errands(lost);
         self.decode_library_files();
     }
 
@@ -321,6 +345,10 @@ impl AppCore {
                     wants.push((next, Want::Middle));
                 }
             }
+        }
+        // One at a time, so the photo on screen always has a place of its own.
+        if let Some(&(item, _)) = lib.errands.first() {
+            wants.push((item, Want::Full));
         }
         if parked && self.thumbs.enabled && self.thumbs_visible() {
             if let Some(cur) = self.playlist.current() {

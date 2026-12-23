@@ -21,6 +21,10 @@ impl AppCore {
         }
         if let Some(item) = self.displayed_item {
             let frame = self.frame_target(item);
+            let rot = self.capture_rotation(item, &frame);
+            if frame.is_still() && self.run_errand(item, crate::library_fetch::Errand::Copy(rot)) {
+                return;
+            }
             self.copy_frame(item, frame);
         }
     }
@@ -35,6 +39,10 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return; // empty state — nothing to copy
         };
+        if self.source.remote() {
+            self.show_toast("Photos in a library don't have a file path");
+            return;
+        }
         // A page has no editable path. Copy the PDF's path without making pages
         // targets for file commands.
         // A PDF from an archive has no path of its own: its pages copy the entry's name, as

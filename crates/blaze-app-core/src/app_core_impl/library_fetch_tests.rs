@@ -10,13 +10,13 @@ use blaze_source::library::{HeldFile, HeldFiles, LibraryItem, LibrarySource};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-const LAPTOP: (u32, u32) = (2560, 1664);
+pub(crate) const LAPTOP: (u32, u32) = (2560, 1664);
 const BIG: (u32, u32) = (5120, 2880);
 const SMALL: (u32, u32) = (900, 600);
 const PHOTO: (u32, u32) = (4032, 3024);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Does {
+pub(crate) enum Does {
     Answers,
     Never,
     Fails,
@@ -241,17 +241,17 @@ impl blaze_render::Renderer for Recorder {
     }
 }
 
-struct Rig {
-    core: AppCore,
+pub(crate) struct Rig {
+    pub(crate) core: AppCore,
     fake: Arc<Fake>,
-    files: Arc<HeldFiles>,
+    pub(crate) files: Arc<HeldFiles>,
     seen: Arc<Mutex<Seen>>,
     wakes: Arc<AtomicUsize>,
     noticed: usize,
     ticks: usize,
 }
 
-fn rig(n: usize, quick: Does, middle: Does, full: Does, fit: (u32, u32)) -> Rig {
+pub(crate) fn rig(n: usize, quick: Does, middle: Does, full: Does, fit: (u32, u32)) -> Rig {
     rig_with(n, quick, middle, full, fit, None)
 }
 
@@ -283,7 +283,7 @@ fn rig_with(
         1 << 30,
         Arc::new(|src, item, fit, _, _, _| {
             assert_eq!(fit, None);
-            assert_eq!(src.decode_name(item).as_deref(), Some("photo.heic"));
+            assert!(src.decode_name(item).unwrap().starts_with("photo."));
             src.bytes(item).expect("a pool job without its file");
             Ok(rgba_full(PHOTO.0, PHOTO.1, PHOTO.0, PHOTO.1))
         }),
@@ -323,7 +323,7 @@ fn rig_with(
 impl Rig {
     /// Let time pass the way a window does: a frame at a time while the core asks for frames,
     /// otherwise asleep until its next deadline or an answer.
-    fn pass(&mut self, ms: u64) {
+    pub(crate) fn pass(&mut self, ms: u64) {
         let end = self.core.now + Duration::from_millis(ms);
         loop {
             self.core.tick();
@@ -359,7 +359,7 @@ impl Rig {
         }
     }
 
-    fn started(&self, want: Want) -> Vec<usize> {
+    pub(crate) fn started(&self, want: Want) -> Vec<usize> {
         let l = self.fake.started.lock().unwrap();
         l.iter()
             .filter(|s| s.want == want)
@@ -367,7 +367,7 @@ impl Rig {
             .collect()
     }
 
-    fn tokens(&self, want: Want) -> Vec<u64> {
+    pub(crate) fn tokens(&self, want: Want) -> Vec<u64> {
         let l = self.fake.started.lock().unwrap();
         l.iter()
             .filter(|s| s.want == want)
@@ -375,13 +375,13 @@ impl Rig {
             .collect()
     }
 
-    fn send(&self, token: u64, event: Event) {
+    pub(crate) fn send(&self, token: u64, event: Event) {
         let sink = self.fake.sink.lock().unwrap().clone().unwrap();
         sink.send(token, event);
     }
 
     /// Whose picture is on screen, and how wide it is.
-    fn on_screen(&self) -> Option<(usize, u32)> {
+    pub(crate) fn on_screen(&self) -> Option<(usize, u32)> {
         let s = self.seen.lock().unwrap();
         s.bound.map(|(id, w, _)| {
             assert_eq!(
@@ -396,7 +396,7 @@ impl Rig {
         self.core.library.as_ref().unwrap().best.get(&i).copied()
     }
 
-    fn fetch(&mut self) -> &mut LibraryFetch {
+    pub(crate) fn fetch(&mut self) -> &mut LibraryFetch {
         self.core.library.as_mut().unwrap()
     }
 
@@ -440,7 +440,7 @@ impl Rig {
         self.core.held.insert(BlazeKey::Space, action);
     }
 
-    fn open_album(&mut self, n: usize, start: usize) {
+    pub(crate) fn open_album(&mut self, n: usize, start: usize) {
         let deck = album(n, &self.files);
         self.core
             .install_playlist(deck, "x".into(), None, false, start, false);

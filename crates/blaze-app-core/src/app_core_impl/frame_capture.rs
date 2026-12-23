@@ -176,7 +176,7 @@ impl AppCore {
         self.start_copy(job, frame);
     }
 
-    fn start_copy(&mut self, job: CopyJob, frame: FrameSource) {
+    pub(super) fn start_copy(&mut self, job: CopyJob, frame: FrameSource) {
         let still = frame.is_still();
         let (source, item, rot) = (Arc::clone(&job.source), job.item, job.rot);
         let (with_file, seen) = (job.with_file, job.seen);
