@@ -9,10 +9,13 @@
 //!   doesn't know, and that ends the app.
 //! - A size that isn't on the Mac fails, or comes back tiny. PhotoKit doesn't step down by itself.
 
+use crate::connection::Watching;
 use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
-use blaze_app_core::library_fetch::{DiskSpace, Event, Known, PhotoProvider, Sink, Want};
+use blaze_app_core::library_fetch::{
+    Connection, DiskSpace, Event, Known, PhotoProvider, Sink, Want,
+};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
@@ -139,6 +142,7 @@ pub struct PhotosLibrary {
     state: Arc<Mutex<State>>,
     watch: Arc<Watch>,
     disk: Arc<Mutex<DiskSpace>>,
+    connection: Watching,
 }
 
 impl PhotosLibrary {
@@ -150,6 +154,7 @@ impl PhotosLibrary {
             state: Arc::default(),
             watch: Arc::default(),
             disk: Arc::new(Mutex::new(crate::space::left())),
+            connection: Watching::start(),
         })
     }
 
@@ -171,6 +176,7 @@ impl Drop for PhotosLibrary {
 
 impl PhotoLibrary for PhotosLibrary {
     fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.connection.wake_with(wake.clone());
         Watch::start(&self.watch, wake);
     }
 
@@ -455,6 +461,10 @@ impl PhotoProvider for PhotosLibrary {
 
     fn disk_space(&self) -> DiskSpace {
         *self.disk.lock().unwrap()
+    }
+
+    fn connection(&self) -> Connection {
+        self.connection.now()
     }
 
     fn cancel(&self, token: u64) {

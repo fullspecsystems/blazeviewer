@@ -50,6 +50,10 @@ Sizes: macOS counts in GiB inside. 10 GiB = 10.7 GB. Blaze's settings are in GB.
   `/System/Library/CacheDelete/com.apple.photolibraryd.CacheDelete.plist` lists only `CACHE_DELETE_PURGE_NOTIFICATION`)
 - The mark is set as soon as a download finishes. **[System]** (`PLCloudPhotoLibraryManager`, the code that
   records a finished download, calls `markResourceAsPurgeable:withUrgency:`)
+- **Our measurements don't show that yet.** After 4 originals (35 MB), and after 27 requests (about 102 MB received),
+  the "important" number fell exactly as far as `f_bavail`: 34 and 135 MB. For purgeable files it should hardly have
+  moved. **[Ours]** Perhaps the mark or the count comes later, the number is a cached one, or Optimize Mac Storage
+  was off there (not checked). The amounts are close to that disk's normal drift. A run of some 50 GB is planned.
 
 **The levels**, read from the startup disk with the same requests macOS uses:
 
@@ -161,7 +165,8 @@ these from its servers) For the health of the SSD one author advises 10 percent.
   `PHAssetResourceRequestOptions` and both cancel methods say nothing about where the file goes, how long it stays
   or how to remove it. **[Apple]** ([image](https://developer.apple.com/documentation/photos/phimagerequestoptions/isnetworkaccessallowed),
   [resource](https://developer.apple.com/documentation/photos/phassetresourcerequestoptions/isnetworkaccessallowed))
-- Cancelling before the end leaves nothing behind. **[Ours]**, one download.
+- Cancelling at the first sign of progress left nothing behind. **[Ours]**, one photo and one video. Later than
+  that: not tried yet.
 - Low Data Mode, a metered network and low disk space turn low-priority downloads into background ones.
   High-priority ones, which PhotoKit requests appear to be, skip that check. **[System]** ("On constrained
   network. Will download resource in background") So Blaze should look at Low Data Mode itself

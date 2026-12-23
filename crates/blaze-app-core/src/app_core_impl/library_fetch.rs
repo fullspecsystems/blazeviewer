@@ -44,6 +44,7 @@ impl AppCore {
             lib.visit.sharp_at = lib.visit.since.filter(|_| here);
         }
         lib.touched.get_or_insert(self.now);
+        lib.follow_connection();
         let v = &mut lib.visit;
         if v.mode != Some(self.view.mode) {
             (v.mode, v.used) = (Some(self.view.mode), true);

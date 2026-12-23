@@ -147,6 +147,22 @@ pub trait PhotoProvider: Send + Sync {
     fn disk_space(&self) -> DiskSpace {
         DiskSpace::Fair
     }
+    /// What kind of connection there is. Asked on every tick.
+    fn connection(&self) -> Connection {
+        Connection::Free
+    }
+}
+
+/// What a download costs the person. It's about their money and their data, so it counts for more
+/// than the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Connection {
+    #[default]
+    Free,
+    /// A phone's hotspot, for one.
+    Metered,
+    /// Someone has turned on Low Data Mode, so nothing comes that they didn't ask for.
+    LowData,
 }
 
 /// Room on the disk the library is on. Whatever it downloads for us stays there for as long as it
@@ -305,6 +321,8 @@ pub struct LibraryFetch {
     pub look_ahead: bool,
     /// Whether each of the last three photos got a [`LOOK`], the latest in the lowest bit.
     pub(crate) looks: u8,
+    /// The connection when we last looked.
+    connection: Connection,
     /// The last key, click or movement.
     pub(crate) touched: Option<Instant>,
 }
@@ -338,6 +356,7 @@ impl LibraryFetch {
             downloads: Downloads::default(),
             look_ahead: true,
             looks: 0,
+            connection: Connection::default(),
             touched: None,
         }
     }
@@ -364,7 +383,8 @@ impl LibraryFetch {
             },
         );
         self.sink.open.lock().unwrap().insert(token, false);
-        let network = want == Want::Full || (want == Want::Middle && away);
+        let may = self.provider.connection() != Connection::LowData;
+        let network = want == Want::Full || (want == Want::Middle && away && may);
         self.provider.start(token, id, want, network, &self.sink);
     }
 
@@ -383,7 +403,13 @@ impl LibraryFetch {
 
     /// Whether browsing may download whole files at all.
     pub(crate) fn may_download(&self) -> bool {
-        self.downloads != Downloads::Conserve && self.provider.disk_space() != DiskSpace::Low
+        let enough = match self.provider.connection() {
+            Connection::Free => self.downloads != Downloads::Conserve,
+            // Only for someone who has chosen it over everything else.
+            Connection::Metered => self.downloads == Downloads::Full,
+            Connection::LowData => false,
+        };
+        enough && self.provider.disk_space() != DiskSpace::Low
     }
 
     /// Whether it may do so for a photo nobody may ever look at.
@@ -448,6 +474,20 @@ impl LibraryFetch {
             self.failed(item, want, now);
         }
         stuck
+    }
+
+    /// The connection has changed. What couldn't come before may come now.
+    pub(crate) fn follow_connection(&mut self) {
+        let is = self.provider.connection();
+        if std::mem::replace(&mut self.connection, is) != is {
+            self.waits.retain(|(_, want), _| !want.uses_network());
+            // One that's under way was asked for with the old answer.
+            self.cancel_unless(|r| r.want != Want::Middle);
+            // What this computer had to offer may have been much smaller than it should be.
+            for size in self.best.values_mut().filter(|s| **s == Size::Middle) {
+                *size = Size::Quick;
+            }
+        }
     }
 
     /// How many photos to look at ahead of time.

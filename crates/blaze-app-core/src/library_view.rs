@@ -73,6 +73,7 @@ pub struct LibraryView {
     pub(crate) tree_due: bool,
     /// Someone has been told why pictures stay small.
     pub(crate) said_low_space: bool,
+    pub(crate) said_low_data: bool,
     /// The album on screen. `None` until the first one is read: the last deck is still up.
     pub current: Option<CollectionId>,
     pub options: LibraryOptions,
@@ -100,6 +101,7 @@ impl LibraryView {
             tree: LibraryTree::default(),
             tree_due: true,
             said_low_space: false,
+            said_low_data: false,
             current: None,
             options,
             read_as: options.order,

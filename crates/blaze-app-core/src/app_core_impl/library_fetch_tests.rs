@@ -6,7 +6,8 @@ use super::*;
 use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
 use crate::decode_pool::DecodePool;
 use crate::library_fetch::{
-    DiskSpace, Downloads, PhotoProvider, Sink, MAX_NETWORK, MAX_QUICK, MAX_TILES, UNATTENDED,
+    Connection, DiskSpace, Downloads, PhotoProvider, Sink, MAX_NETWORK, MAX_QUICK, MAX_TILES,
+    UNATTENDED,
 };
 use blaze_source::library::{HeldFile, HeldFiles, LibraryItem, LibraryKind, LibrarySource};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -47,6 +48,7 @@ struct Fake {
     /// Photos keeps what it downloads for us.
     kept: Mutex<std::collections::HashSet<usize>>,
     disk: Mutex<DiskSpace>,
+    connection: Mutex<Connection>,
     /// Only this photo misbehaves; the others answer.
     only: Option<usize>,
     /// From now on everything answers.
@@ -127,6 +129,10 @@ impl PhotoProvider for Fake {
 
     fn disk_space(&self) -> DiskSpace {
         *self.disk.lock().unwrap()
+    }
+
+    fn connection(&self) -> Connection {
+        *self.connection.lock().unwrap()
     }
 
     fn cancel(&self, _token: u64) {
@@ -298,6 +304,7 @@ fn rig_with(
         on_mac: AtomicBool::new(false),
         kept: Mutex::default(),
         disk: Mutex::new(DiskSpace::Fair),
+        connection: Mutex::default(),
         only,
         well: AtomicBool::new(false),
         started: Mutex::default(),
@@ -738,6 +745,72 @@ fn a_photo_ahead_that_wont_come_gives_way() {
     r.core.advance(Nav::Forward);
     r.pass(16);
     assert_eq!(r.on_screen(), Some((1, 2048)));
+}
+
+/// Data someone pays for, or has asked every app to save.
+#[test]
+fn a_metered_connection_and_low_data_mode_are_spared() {
+    let networked = |r: &Rig| {
+        let l = r.fake.started.lock().unwrap();
+        let on = l.iter().filter(|s| s.network);
+        on.map(|s| (s.want, s.item)).collect::<Vec<_>>()
+    };
+    let visit = |r: &mut Rig| {
+        for _ in 0..3 {
+            r.pass(2500);
+            r.core.advance(Nav::Forward);
+        }
+        r.pass(2500);
+    };
+    let on = |connection, downloads| {
+        let mut r = whole(50, Does::Answers, Does::Answers, false);
+        *r.fake.connection.lock().unwrap() = connection;
+        *r.fake.disk.lock().unwrap() = DiskSpace::Plenty;
+        r.fetch().downloads = downloads;
+        r
+    };
+    // The step in between, and nothing ahead.
+    let mut r = on(Connection::Metered, Downloads::Automatic);
+    visit(&mut r);
+    let middle = |i| (Want::Middle, i);
+    assert_eq!(networked(&r), [0, 1, 2, 3].map(middle));
+    // Someone has said they want it all.
+    let mut r = on(Connection::Metered, Downloads::Full);
+    r.pass(2500);
+    assert_eq!(r.started(Want::Full), vec![0, 1, 2, 3]);
+    // Low Data Mode is about every app, so it wins.
+    for downloads in [Downloads::Conserve, Downloads::Automatic, Downloads::Full] {
+        let mut r = on(Connection::LowData, downloads);
+        visit(&mut r);
+        assert_eq!(networked(&r), [], "{downloads:?}");
+        r.core.view.zoom = 2.0;
+        r.pass(100);
+        assert_eq!(networked(&r), [(Want::Full, 3)], "using a photo is asking");
+        // Back on a good connection, the photo on screen gets what it missed, without a key.
+        r.core.advance(Nav::Forward);
+        r.pass(2500);
+        *r.fake.connection.lock().unwrap() = Connection::Free;
+        r.wakes.fetch_add(1, Ordering::Relaxed);
+        r.pass(1000);
+        let better = match downloads {
+            Downloads::Conserve => (Want::Middle, 4),
+            _ => (Want::Full, 4),
+        };
+        assert!(networked(&r).contains(&better), "{:?}", networked(&r));
+    }
+}
+
+#[test]
+fn another_connection_is_worth_another_try() {
+    let mut r = whole(1, Does::Fails, Does::Fails, false);
+    *r.fake.connection.lock().unwrap() = Connection::Metered;
+    r.fetch().downloads = Downloads::Full;
+    r.pass(3600 * 1000);
+    assert_eq!(r.started(Want::Full).len(), 3, "it has given up");
+    *r.fake.connection.lock().unwrap() = Connection::Free;
+    r.wakes.fetch_add(1, Ordering::Relaxed);
+    r.pass(100);
+    assert_eq!(r.started(Want::Full).len(), 4);
 }
 
 /// The same when they come in the middle of a quick run, where nothing else is fetched at once.
@@ -1475,6 +1548,7 @@ fn random_day(seed: u64) {
     r.fake.on_mac.store(on_mac, Ordering::Relaxed);
     *r.fake.disk.lock().unwrap() = disk;
     r.fetch().downloads = [Downloads::Conserve, Downloads::Automatic, Downloads::Full][rnd(3)];
+    let connections = [Connection::Free, Connection::Metered, Connection::LowData];
     r.core.initial_delay = Duration::from_millis(250);
     let mut story = Vec::new();
     for _ in 0..60 {
@@ -1504,6 +1578,7 @@ fn random_day(seed: u64) {
             11 => r.seen.lock().unwrap().refuse_uploads = rnd(3) == 0,
             12 => r.seen.lock().unwrap().refuse_derives = rnd(2) == 0,
             13 => r.core.compare_pin = (rnd(2) == 0).then(|| rnd(n)),
+            14 => *r.fake.connection.lock().unwrap() = connections[rnd(3)],
             _ => {
                 // Any request ever made, running or not, may answer now.
                 for _ in 0..3 {

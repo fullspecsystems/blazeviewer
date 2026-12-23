@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::background::OpKind;
-use crate::library_fetch::{DiskSpace, Downloads, Errand, LibraryFetch, PIE_FOR};
+use crate::library_fetch::{Connection, DiskSpace, Downloads, Errand, LibraryFetch, PIE_FOR};
 use crate::library_tree::{LibraryRow, LibraryTree};
 use crate::library_view::{
     LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, MAX_READERS,
@@ -175,7 +175,10 @@ impl AppCore {
     /// Put an album that has been read on screen.
     pub(super) fn poll_library_view(&mut self) {
         if let Some(view) = &mut self.library_view {
-            if !view.said_low_space && view.library.disk_space() == DiskSpace::Low {
+            if !view.said_low_data && view.library.connection() == Connection::LowData {
+                view.said_low_data = true;
+                self.show_toast("Low Data Mode: photos aren't downloaded in full quality");
+            } else if !view.said_low_space && view.library.disk_space() == DiskSpace::Low {
                 view.said_low_space = true;
                 self.show_toast("Low disk space: photos aren't downloaded in full quality");
             }

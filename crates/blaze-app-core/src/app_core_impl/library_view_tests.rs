@@ -7,7 +7,7 @@ use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{
     clipboard_text_effects, five_photos, rgba_full, test_core,
 };
-use crate::library_fetch::{DiskSpace, Downloads, Event, PhotoProvider, Sink, Want};
+use crate::library_fetch::{Connection, DiskSpace, Downloads, Event, PhotoProvider, Sink, Want};
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +31,7 @@ struct Fake {
     one_more: std::sync::atomic::AtomicBool,
     /// There's hardly any room on the disk.
     full: std::sync::atomic::AtomicBool,
+    connection: Mutex<Connection>,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -77,6 +78,10 @@ impl PhotoProvider for Fake {
             true => DiskSpace::Low,
             false => DiskSpace::Fair,
         }
+    }
+
+    fn connection(&self) -> Connection {
+        *self.connection.lock().unwrap()
     }
 
     fn cancel(&self, token: u64) {
@@ -998,6 +1003,19 @@ fn an_empty_library_has_nothing_to_do_with_the_folder_before_it() {
     r.core.toggle_recursive();
     let scans = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::BeginDirScan { .. });
     assert!(!r.core.effects.iter().any(scans));
+}
+
+#[test]
+fn low_data_mode_is_said_once() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    *r.fake.connection.lock().unwrap() = Connection::LowData;
+    r.pass(50);
+    let said = "Low Data Mode: photos aren't downloaded in full quality";
+    assert_eq!(r.said(), Some(said));
+    r.core.toast_native = None;
+    r.step(1);
+    assert_eq!(r.said(), None);
 }
 
 #[test]

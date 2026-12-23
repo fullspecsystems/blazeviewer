@@ -112,8 +112,10 @@ research of 2026-12-22. Details are in task #88.
   a minute. After that only on the next visit, or with Try Again. Any progress restarts the 20 s, so
   a slow connection isn't cut off. Q3b checks these times against a throttled connection.
 - When a photo was used and Full fails: "Couldn't get the full photo from iCloud", with Try Again.
-- Offline or in Low Data Mode: nothing is fetched by itself. (**Not built.** PhotoKit's own check seems to skip
-  requests like ours, so Blaze has to look at `NWPath.isConstrained` itself.) Using a photo
+- Offline or in Low Data Mode: nothing is fetched by itself, whatever the setting, and that's said once. On a
+  metered connection, such as a phone's hotspot, Automatic does what Conserve does, and Full quality goes on
+  (`Connection`, from `NWPathMonitor` in `blaze-photos/src/connection.rs`, because PhotoKit's own check seems to
+  skip requests like ours). When the connection gets better, the photo on screen gets what it missed. Using a photo
   still tries.
 
 ### Opening
@@ -496,3 +498,5 @@ from these tests, not from the code.
     two questions in the signed app.
   - **Loading ahead and the setting are built** (rules above). Checked with 2,400 random days and thirteen deliberate
     breakages. With a real library: owed, on a Mac with less room than photos.
+  - **Low Data Mode and metered connections are built.** Checked with made-up connections and against the real system
+    call on one Mac with a free connection. Owed: a look on a hotspot, and with Low Data Mode on.

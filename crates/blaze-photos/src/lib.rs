@@ -14,6 +14,8 @@
 #[cfg(any(target_os = "macos", test))]
 mod changes;
 #[cfg(target_os = "macos")]
+mod connection;
+#[cfg(target_os = "macos")]
 mod kit;
 #[cfg(target_os = "macos")]
 mod space;
