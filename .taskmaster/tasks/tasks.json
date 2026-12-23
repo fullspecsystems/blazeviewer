@@ -2684,6 +2684,15 @@
         "priority": "high",
         "dependencies": [],
         "subtasks": []
+      },
+      {
+        "id": 268,
+        "title": "The date while blazing through a photo library",
+        "description": "The owner's idea, 2026-12-23, still open: while someone moves very fast, show the date of the photos going by, in place of the info line (or above it) and with its alignment. Year, month and day keep fixed positions and the digits a fixed width, so the year and month stay legible at any speed. Today the info line stays up while blazing, but its text changes width and it's centered, so it jitters. More for a photo library than for a folder of downloads. Rowan's suggestion: in place of the info line, only while a key is held (or a slideshow is very fast), gone about a second after letting go, so nothing is added to the screen at rest; year and month large, the day quieter, no time of day; on by default in lists sorted by date, with one switch in Settings, and not tied to I. The owner has a moving mockup of two versions and chooses. It must cost nothing on the blaze path: measure frames with and without it.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
       }
     ],
     "metadata": {
