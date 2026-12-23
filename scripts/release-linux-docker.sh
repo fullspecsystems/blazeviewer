@@ -76,6 +76,7 @@ build_arch() {
     -v "blazeviewer-target-2204-$arch:/cargo-target" \
     -v "blazeviewer-cargo-registry:/opt/cargo/registry" \
     -e CARGO_TARGET_DIR=/cargo-target \
+    -e CARGO_INCREMENTAL=0 \
     -e APPIMAGE_EXTRACT_AND_RUN=1 \
     "$image" bash scripts/release-linux.sh
 }

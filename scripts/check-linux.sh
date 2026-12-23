@@ -57,6 +57,7 @@ FEATURES="blaze-app/ffvideo,blaze-app/livephoto,blaze-app/libheif,blaze-app/linu
   -v "blazeviewer-target-2204-$ARCH:/cargo-target" \
   -v "blazeviewer-cargo-registry:/opt/cargo/registry" \
   -e CARGO_TARGET_DIR=/cargo-target \
+  -e CARGO_INCREMENTAL=0 \
   "$IMAGE" bash -euo pipefail -c "
     echo '== toolchain (must match rust-toolchain.toml) =='
     rustc --version

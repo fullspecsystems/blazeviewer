@@ -115,6 +115,9 @@ cargo test --locked -p blaze-core -p blaze-app-core
 cargo clippy --locked -p blaze-core -p blaze-app-core --all-targets -- -D warnings
 ```
 
+Cargo never removes old build output, and it once filled 1.5 TB. `scripts/clean-caches.sh` shows how
+large the caches are, and `--delete` empties those over 100 GB. Run it about once a week.
+
 Use property tests for navigation and cache invariants, headless render comparisons for
 pixel changes and fuzz targets for untrusted formats. The coverage goal is above 80% using
 `cargo llvm-cov`. Run relevant ignored or device tests explicitly and report skips.
