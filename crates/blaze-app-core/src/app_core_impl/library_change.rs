@@ -1,0 +1,353 @@
+//! Changing someone's photo library (task #258): the `AppCore` half of [`crate::library_change`].
+//!
+//! Nothing on screen waits for the library. Its answer may take a while, because macOS asks about some
+//! changes, and it may never come. So a photo leaves the deck the way any photo does that's gone
+//! (`poll_library_changes`), and the answer only brings the message and the way back.
+
+use super::*;
+use crate::library_change::{Answer, Change, Changed, PhotoId};
+use crate::library_tree::{title, LibraryTree};
+use crate::library_view::{Asked, Loaded, PhotoLibrary, Rest};
+use blaze_source::library::CollectionId;
+use std::collections::HashSet;
+
+/// Undo waits for a change that's under way, or something older would be undone instead. Not for
+/// longer than this: the library may never answer.
+const UNDO_WAITS: Duration = Duration::from_secs(10);
+
+impl Asked {
+    /// These are no longer in the album on screen. When that's all this was to do, it's done.
+    pub(super) fn note_gone(&mut self, left: &HashSet<Arc<str>>) {
+        let Change::Delete { photos } = &self.change else {
+            return; // the others say more than that, such as the places for Undo
+        };
+        if photos.iter().all(|id| left.contains(id)) {
+            let (tx, answer) = std::sync::mpsc::channel();
+            let photos = photos.clone();
+            let _ = tx.send(Answer::Done(Changed {
+                photos,
+                ..Changed::default()
+            }));
+            self.answer = answer;
+        }
+    }
+}
+
+impl AppCore {
+    /// The photos a command is about: the selected ones, or the one on screen, and whether they can
+    /// all be called photos.
+    fn library_photos(&self, selected: bool) -> (Vec<PhotoId>, bool) {
+        let items = match selected {
+            true => self.selection.items().to_vec(),
+            // What's on screen may have left the deck already.
+            false if self.next_not_shown_yet() => Vec::new(),
+            false => self.displayed_item.into_iter().collect(),
+        };
+        let gone = self.library_view.as_ref().map(|v| &v.gone);
+        let there = |i: &usize| !gone.is_some_and(|g| g.contains(i));
+        let items: Vec<_> = items.into_iter().filter(there).collect();
+        let photos = items.iter().all(|&i| !self.item_is_video(i));
+        let ids = items.iter().filter_map(|&i| self.source.stable_id(i));
+        match self.source.remote() {
+            true => (ids.map(Into::into).collect(), photos),
+            false => (Vec::new(), true),
+        }
+    }
+
+    /// Whether photos can be put into `album` and taken out again.
+    pub fn album_takes_photos(&self, album: &CollectionId) -> bool {
+        let tree = self.library_view.as_ref().map(|v| &v.tree);
+        tree.and_then(|t| t.get(album))
+            .is_some_and(|c| c.takes_photos)
+    }
+
+    /// Whether [`remove_from_album`](Self::remove_from_album) means anything here.
+    pub fn in_an_album_that_can_change(&self) -> bool {
+        let here = self.library_view.as_ref().and_then(|v| v.current.as_ref());
+        self.source.remote() && here.is_some_and(|c| self.album_takes_photos(c))
+    }
+
+    fn album_name(&self, album: &CollectionId) -> String {
+        let tree = self.library_view.as_ref().map(|v| &v.tree);
+        tree.and_then(|t| t.get(album)).map_or(String::new(), title)
+    }
+
+    pub fn add_to_album(&mut self, album: &CollectionId, selected: bool) {
+        let CollectionId::Album(to) = album else {
+            return;
+        };
+        let (photos, plain) = self.library_photos(selected);
+        let to = to.clone();
+        self.change_library(Change::Add { photos, to }, self.album_name(album), plain);
+    }
+
+    /// Without photos it's an empty album.
+    pub fn new_album(&mut self, title: &str, with_photos: bool, selected: bool) {
+        let title = title.trim().to_string();
+        let (mut photos, plain) = self.library_photos(selected);
+        if !with_photos {
+            photos.clear();
+        }
+        let Some(library) = self.library_view.as_ref().map(|v| v.library.clone()) else {
+            return;
+        };
+        if title.is_empty() {
+            return;
+        }
+        let name = title.clone();
+        let place = Some(self.undo_stack.reserve());
+        self.ask_library(
+            library,
+            Change::NewAlbum { title, photos },
+            name,
+            plain,
+            place,
+        );
+    }
+
+    /// Out of the album on screen. The photos stay in the library.
+    pub fn remove_from_album(&mut self, selected: bool) {
+        let here = self.library_view.as_ref().and_then(|v| v.current.clone());
+        let Some(CollectionId::Album(from)) = here else {
+            return;
+        };
+        let album = CollectionId::Album(from.clone());
+        if !self.album_takes_photos(&album) {
+            let name = self.album_name(&album);
+            self.show_toast(&format!("{name} can't be changed"));
+            return;
+        }
+        let (photos, plain) = self.library_photos(selected);
+        self.change_library(
+            Change::TakeOut { photos, from },
+            self.album_name(&album),
+            plain,
+        );
+    }
+
+    /// A favorite, or no longer one. For several: when all of them are, none is afterwards.
+    pub fn toggle_favorite(&mut self, selected: bool) {
+        let on = match selected {
+            true => {
+                let items = self.selection.items();
+                !items.iter().all(|&i| self.is_favorite(i))
+            }
+            false => !self.displayed_item.is_some_and(|i| self.is_favorite(i)),
+        };
+        let (photos, plain) = self.library_photos(selected);
+        self.change_library(Change::Favorite { photos, on }, String::new(), plain);
+    }
+
+    /// To Recently Deleted. The library asks first.
+    pub fn delete_from_library(&mut self, selected: bool) {
+        let (photos, plain) = self.library_photos(selected);
+        self.change_library(Change::Delete { photos }, String::new(), plain);
+    }
+
+    pub fn is_favorite(&self, item: usize) -> bool {
+        let Some(known) = self.source.library_item(item) else {
+            return false;
+        };
+        let since = self
+            .library_view
+            .as_ref()
+            .and_then(|v| v.favorites.get(&known.id));
+        since.copied().unwrap_or(known.favorite)
+    }
+
+    /// A command. It can be undone when it's done, in the order the commands were given.
+    fn change_library(&mut self, change: Change, album: String, photos: bool) {
+        let library = self.library_view.as_ref().map(|v| v.library.clone());
+        let Some(library) = library.filter(|_| !change.photos().is_empty()) else {
+            return;
+        };
+        let place = Some(self.undo_stack.reserve());
+        self.ask_library(library, change, album, photos, place);
+    }
+
+    pub(super) fn ask_library(
+        &mut self,
+        library: Arc<dyn PhotoLibrary>,
+        change: Change,
+        album: String,
+        photos: bool,
+        undo_place: Option<u64>,
+    ) {
+        if let (Change::TakeOut { photos, .. } | Change::Delete { photos }, Some(view)) =
+            (&change, &mut self.library_view)
+        {
+            view.leaving.extend(photos.iter().cloned());
+        }
+        let (tx, answer) = std::sync::mpsc::channel();
+        let wake = self.library_view.as_ref().map(|v| v.wake.clone());
+        let reply = move |answer| {
+            if let (Ok(()), Some(wake)) = (tx.send(answer), wake) {
+                wake();
+            }
+        };
+        library.change(change.clone(), Box::new(reply));
+        self.library_changes.push(Asked {
+            library,
+            change,
+            album,
+            photos,
+            answer,
+            since: self.now,
+            undo_place,
+        });
+    }
+
+    /// A change is under way that Undo would be about.
+    pub(super) fn library_change_due(&self) -> bool {
+        self.library_changes.iter().any(|asked| {
+            let waited = self.now.saturating_duration_since(asked.since);
+            !matches!(asked.change, Change::Delete { .. }) && waited < UNDO_WAITS
+        })
+    }
+
+    /// What the library has said about the changes it was asked for.
+    pub(super) fn poll_library_answers(&mut self) {
+        let mut at = 0;
+        while at < self.library_changes.len() {
+            let answer = match self.library_changes[at].answer.try_recv() {
+                Ok(answer) => answer,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    at += 1;
+                    continue;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Answer::Failed("no answer".into())
+                }
+            };
+            let asked = self.library_changes.remove(at);
+            self.library_answered(asked, answer);
+        }
+    }
+
+    fn library_answered(&mut self, asked: Asked, answer: Answer) {
+        let Asked {
+            library,
+            change,
+            album,
+            photos,
+            undo_place,
+            ..
+        } = asked;
+        let icon = match undo_place {
+            Some(_) => ToastIcon::None,
+            None => ToastIcon::Undo,
+        };
+        let Answer::Done(did) = answer else {
+            if let Some(place) = undo_place {
+                self.undo_stack.settle(place, None);
+            }
+            if let Some(view) = &mut self.library_view {
+                for id in change.photos() {
+                    view.leaving.remove(&id);
+                }
+            }
+            if let Answer::Failed(why) = &answer {
+                eprintln!("the photo library couldn't do it: {why}");
+            }
+            self.show_toast(&change.not_done(&album, &answer));
+            return;
+        };
+        if let Some(place) = undo_place {
+            let title = change.undo_title(&album, &did, photos);
+            let undo = change.undone_by(&did).zip(title);
+            let undo = undo.map(|(change, title)| UndoAction::Library {
+                library: library.clone(),
+                title,
+                change,
+                album: album.clone(),
+                photos,
+            });
+            self.undo_stack.settle(place, undo);
+        }
+        self.show_toast_icon(&change.said(&album, &did, photos), icon);
+        self.library_has_changed(&change, &did);
+        self.effects.push(contract::CoreEffect::RequestRender);
+        self.emit_panels_changed();
+    }
+
+    /// Bring what's on screen up to date with a change that's done. Photos that left are seen to by
+    /// [`poll_library_changes`](Self::poll_library_changes).
+    fn library_has_changed(&mut self, change: &Change, did: &Changed) {
+        match change {
+            Change::TakeOut { .. } | Change::Delete { .. } => {
+                let left: HashSet<&str> = did.photos.iter().map(|id| &**id).collect();
+                let source = self.source.clone();
+                let there = (0..source.len()).filter_map(|i| Some((i, source.stable_id(i)?)));
+                let gone = there.filter(|(_, id)| left.contains(id));
+                self.selection.leave_at(gone.map(|(i, id)| (i, id.into())));
+                self.selection_changed();
+            }
+            Change::PutBack { .. } => {
+                let ids = did.photos.iter().map(|id| id.to_string());
+                self.selection.come_back(ids);
+            }
+            _ => {}
+        }
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        if let Change::Favorite { on, .. } = change {
+            let changed = did.photos.iter().map(|id| (id.clone(), *on));
+            view.favorites.extend(changed);
+        }
+        let here = view.current.clone();
+        let came_here = match change {
+            Change::PutBack { to, .. } | Change::Add { to, .. } => {
+                here == Some(CollectionId::Album(to.clone()))
+            }
+            Change::Favorite { on: true, .. } => here == Some(CollectionId::Favorites),
+            _ => false,
+        };
+        view.tree_due = true;
+        if let (true, Some(here)) = (came_here && !did.photos.is_empty(), here) {
+            let first = did.photos.first().cloned();
+            self.read_album_again(here, first);
+        } else {
+            self.read_tree_again();
+        }
+    }
+
+    /// Photos have come into the album on screen. It's read again, and opens at `at`.
+    fn read_album_again(&mut self, what: CollectionId, at: Option<PhotoId>) {
+        let Some(mut view) = self.library_view.take() else {
+            return;
+        };
+        if view.loading.is_some() || view.rest.as_ref().is_some_and(|r| r.items_due) {
+            self.library_view = Some(view); // it's being read as it is
+            return;
+        }
+        self.remember_place(&mut view);
+        self.load_collection(view, what, at);
+    }
+
+    /// The names and numbers in the Albums panel.
+    fn read_tree_again(&mut self) {
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        if view.rest.is_some() || view.loading.is_some() {
+            return; // the next album brings it along
+        }
+        let (tx, answer) = std::sync::mpsc::channel();
+        let (library, wake) = (view.library.clone(), view.wake.clone());
+        view.rest = Some(Rest {
+            answer,
+            items_due: false,
+        });
+        std::thread::spawn(move || {
+            let tree = LibraryTree::read(|p| library.collections(p));
+            if tx.send(Loaded::Tree(tree)).is_ok() {
+                wake();
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "library_change_tests.rs"]
+mod tests;

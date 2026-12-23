@@ -93,6 +93,16 @@ impl Selection {
         }
     }
 
+    /// The same, while the deck still has them for a moment: they don't count any more.
+    pub(crate) fn leave_at(&mut self, gone: impl Iterator<Item = (usize, String)>) {
+        let mut now: HashSet<usize> = self.items.iter().copied().collect();
+        for (item, id) in gone {
+            now.remove(&item);
+            self.leave(std::iter::once(id));
+        }
+        self.place_at(now);
+    }
+
     /// These come back by an undo, or because the command failed.
     pub(crate) fn come_back(&mut self, ids: impl Iterator<Item = String>) {
         for id in ids {

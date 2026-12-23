@@ -135,6 +135,8 @@ pub struct Collection {
     pub title: String,
     /// How many photos, when the library knows without counting.
     pub count: Option<usize>,
+    /// Someone made it, so photos can be put in and taken out.
+    pub takes_photos: bool,
 }
 
 /// Which end of the whole library comes first. Albums always keep their own order.

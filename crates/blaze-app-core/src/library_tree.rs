@@ -186,6 +186,7 @@ mod tests {
             id: CollectionId::Album(id.into()),
             title: title.into(),
             count,
+            takes_photos: false,
         }
     }
 
@@ -194,6 +195,7 @@ mod tests {
             id: CollectionId::Folder(id.into()),
             title: title.into(),
             count: None,
+            takes_photos: false,
         }
     }
 
@@ -202,6 +204,7 @@ mod tests {
             id,
             title: String::new(),
             count: None,
+            takes_photos: false,
         }
     }
 

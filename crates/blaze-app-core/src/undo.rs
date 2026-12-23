@@ -137,6 +137,15 @@ pub enum UndoAction {
         photos: bool,
         entries: Vec<UndoAction>,
     },
+    /// Undo a change to a photo library (task #258), by asking it for the opposite.
+    Library {
+        library: std::sync::Arc<dyn crate::library_view::PhotoLibrary>,
+        /// "Add to Puffins"
+        title: String,
+        change: crate::library_change::Change,
+        album: String,
+        photos: bool,
+    },
 }
 
 impl UndoAction {
@@ -153,7 +162,9 @@ impl UndoAction {
             }
             UndoAction::Deletion { name, .. } => format!("Undo Delete {}", elide_name(name)),
             UndoAction::Sorted { name, .. } => format!("Undo Sort {}", elide_name(name)),
-            UndoAction::Batch { title, .. } => format!("Undo {title}"),
+            UndoAction::Batch { title, .. } | UndoAction::Library { title, .. } => {
+                format!("Undo {title}")
+            }
         }
     }
 }

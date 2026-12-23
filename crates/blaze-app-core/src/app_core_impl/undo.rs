@@ -15,7 +15,7 @@ impl AppCore {
     /// restore the file's previous EXIF Orientation and refresh the caches like the save did. On
     /// an I/O failure the file is untouched, so the entry is pushed back for a retry.
     pub fn undo(&mut self) {
-        if self.batch_running() {
+        if self.batch_running() || self.library_change_due() {
             // Its own undo doesn't exist yet, and undoing something older instead would surprise.
             self.show_toast("Still working on the last command");
             return;
@@ -149,6 +149,13 @@ impl AppCore {
             UndoAction::Batch {
                 photos, entries, ..
             } => self.undo_batch(photos, entries),
+            UndoAction::Library {
+                library,
+                change,
+                album,
+                photos,
+                ..
+            } => self.ask_library(library, change, album, photos, None),
         }
     }
 

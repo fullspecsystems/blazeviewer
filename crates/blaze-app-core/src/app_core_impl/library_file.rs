@@ -171,7 +171,7 @@ impl AppCore {
             let length = crate::export_panel::clock_label(seconds.into());
             rows.push(pair("Length", length));
         }
-        if known.favorite {
+        if self.is_favorite(item) {
             rows.push(pair("Favorite", "Yes".into()));
         }
         rows

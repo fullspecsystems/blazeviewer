@@ -32,6 +32,7 @@ mod export_preview;
 mod frame_capture;
 mod image_text;
 mod item_kind;
+mod library_change;
 mod library_fetch;
 mod library_file;
 mod library_view;
@@ -395,6 +396,7 @@ impl AppCore {
             hud: None,
             renderer: None,
             undo_stack: Default::default(),
+            library_changes: Vec::new(),
             playback: None,
             anim_frame_shown_at: None,
             anim_decode: None,

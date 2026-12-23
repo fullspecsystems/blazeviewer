@@ -1,0 +1,284 @@
+//! Changes to someone's photo library (task #258): what can be asked of it, what it answers, and what
+//! takes a change back. The `AppCore` half is `app_core_impl/library_change.rs`.
+//!
+//! Each one happens only on an explicit command. The library does a change whole or not at all, and
+//! what it says is what counts: a photo leaves the deck when the library no longer has it there, not
+//! when we asked.
+
+use crate::batch::count;
+use std::sync::Arc;
+
+pub type PhotoId = Arc<str>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// Into an album someone made. The ones that are already in it stay where they are.
+    Add {
+        photos: Vec<PhotoId>,
+        to: Arc<str>,
+    },
+    /// Back into an album, each to where it was among the others ([`place_back`]). `order` = the whole
+    /// album as it was then.
+    PutBack {
+        photos: Vec<PhotoId>,
+        to: Arc<str>,
+        order: Vec<PhotoId>,
+    },
+    /// Out of an album. They stay in the library.
+    TakeOut {
+        photos: Vec<PhotoId>,
+        from: Arc<str>,
+    },
+    NewAlbum {
+        title: String,
+        photos: Vec<PhotoId>,
+    },
+    /// Only to take back [`NewAlbum`](Self::NewAlbum): the album goes, its photos stay. Not when it
+    /// holds anything but `photos` by now, for someone has put that there.
+    DropAlbum {
+        album: Arc<str>,
+        photos: Vec<PhotoId>,
+    },
+    Favorite {
+        photos: Vec<PhotoId>,
+        on: bool,
+    },
+    /// To Recently Deleted, on every device. The library itself asks first, and nothing here can take
+    /// it back.
+    Delete {
+        photos: Vec<PhotoId>,
+    },
+}
+
+/// What the library says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Done(Changed),
+    /// The library asked, and someone said no.
+    Refused,
+    /// The library doesn't let anyone change this album or these photos.
+    NotAllowed,
+    /// For the console. Not for people.
+    Failed(String),
+}
+
+/// What really changed. Asking for what's already so changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changed {
+    /// The photos it changed something for.
+    pub photos: Vec<PhotoId>,
+    /// For [`Change::TakeOut`]: the whole album before.
+    pub order: Vec<PhotoId>,
+    /// The album that was made.
+    pub album: Option<Arc<str>>,
+}
+
+/// Where a photo goes back into an album: behind the nearest one before it in `order` that's still
+/// there. Numbers wouldn't do, for others may have left or come since.
+pub fn place_back(album: &[PhotoId], order: &[PhotoId], photo: &PhotoId) -> usize {
+    let was = order.iter().position(|id| id == photo).unwrap_or(0);
+    let before = order[..was].iter().rev();
+    let place = |id: &PhotoId| album.iter().position(|there| there == id);
+    before.filter_map(place).next().map_or(0, |at| at + 1)
+}
+
+/// Called once, on any thread.
+pub type Reply = Box<dyn FnOnce(Answer) + Send>;
+
+impl Change {
+    pub fn photos(&self) -> Vec<PhotoId> {
+        match self {
+            Self::Add { photos, .. }
+            | Self::PutBack { photos, .. }
+            | Self::TakeOut { photos, .. }
+            | Self::NewAlbum { photos, .. }
+            | Self::DropAlbum { photos, .. }
+            | Self::Favorite { photos, .. }
+            | Self::Delete { photos } => photos.clone(),
+        }
+    }
+
+    /// The change that takes this one back, now that it's known what it did. Only what it did: a
+    /// photo that was in the album before stays in it.
+    pub fn undone_by(&self, did: &Changed) -> Option<Self> {
+        let ids = || did.photos.clone();
+        if did.photos.is_empty() && did.album.is_none() {
+            return None;
+        }
+        match self {
+            Self::Add { to, .. } | Self::PutBack { to, .. } => Some(Self::TakeOut {
+                photos: ids(),
+                from: to.clone(),
+            }),
+            Self::TakeOut { from, .. } => Some(Self::PutBack {
+                photos: ids(),
+                to: from.clone(),
+                order: did.order.clone(),
+            }),
+            Self::NewAlbum { photos, .. } => Some(Self::DropAlbum {
+                album: did.album.clone()?,
+                photos: photos.clone(),
+            }),
+            Self::Favorite { on, .. } => Some(Self::Favorite {
+                photos: ids(),
+                on: !on,
+            }),
+            Self::DropAlbum { .. } | Self::Delete { .. } => None,
+        }
+    }
+
+    /// For "Undo …" in the Edit menu. `album` = what people call it. `None`: there's no undoing it.
+    pub fn undo_title(&self, album: &str, did: &Changed, photos: bool) -> Option<String> {
+        let what = match did.photos.len() {
+            1 => String::new(),
+            n => format!(" {}", count(n, photos)),
+        };
+        Some(match self {
+            Self::Add { .. } => format!("Add{what} to {album}"),
+            Self::TakeOut { .. } => format!("Remove{what} from {album}"),
+            Self::NewAlbum { .. } => format!("New Album {album}"),
+            Self::Favorite { on: true, .. } => format!("Add{what} to Favorites"),
+            Self::Favorite { on: false, .. } => format!("Remove{what} from Favorites"),
+            Self::PutBack { .. } | Self::DropAlbum { .. } | Self::Delete { .. } => return None,
+        })
+    }
+
+    /// The message when it's done. `photos`: they all are, so they can be called that.
+    pub fn said(&self, album: &str, did: &Changed, photos: bool) -> String {
+        let (asked, n) = (self.photos().len(), did.photos.len());
+        let many = |verb: &str, rest: String| match n {
+            1 => format!("{verb} {rest}"),
+            n => format!("{verb} {} {rest}", count(n, photos)),
+        };
+        match self {
+            Self::Add { .. } if n == 0 && asked == 1 => format!("Already in {album}"),
+            Self::Add { .. } if n == 0 => format!("They're all in {album} already"),
+            _ if n == 0 && !matches!(self, Self::NewAlbum { .. } | Self::DropAlbum { .. }) => {
+                "Nothing was changed".into()
+            }
+            Self::Add { .. } if n < asked => {
+                let rest = asked - n;
+                let were = if rest == 1 { "was" } else { "were" };
+                format!(
+                    "{}. {rest} {were} in it already.",
+                    many("Added", format!("to {album}"))
+                )
+            }
+            Self::Add { .. } => many("Added", format!("to {album}")),
+            Self::PutBack { .. } if n == 1 => format!("Back in {album}"),
+            Self::PutBack { .. } => format!("{} are back in {album}", count(n, photos)),
+            Self::TakeOut { .. } => many("Removed", format!("from {album}")),
+            Self::NewAlbum { .. } if n == 0 => format!("New album: {album}"),
+            Self::NewAlbum { .. } => many("Added", format!("to the new album {album}")),
+            Self::DropAlbum { .. } => format!("The new album {album} is gone again"),
+            Self::Favorite { on: true, .. } => many("Added", "to Favorites".into()),
+            Self::Favorite { on: false, .. } => many("Removed", "from Favorites".into()),
+            Self::Delete { .. } if n == 1 => "Deleted. It's in Recently Deleted in Photos.".into(),
+            Self::Delete { .. } => format!(
+                "Deleted {}. They're in Recently Deleted in Photos.",
+                count(n, photos)
+            ),
+        }
+    }
+
+    /// The message when the library didn't do it.
+    pub fn not_done(&self, album: &str, answer: &Answer) -> String {
+        match (answer, self) {
+            (Answer::Refused, Self::Delete { .. }) => "Nothing was deleted".into(),
+            (Answer::Refused, _) => "Nothing was changed".into(),
+            (Answer::NotAllowed, Self::Favorite { .. }) => "Photos can't change that one".into(),
+            (Answer::NotAllowed, Self::Delete { .. }) => "Photos can't delete that".into(),
+            (Answer::NotAllowed, Self::DropAlbum { .. }) => {
+                format!("{album} has changed since, so it was left alone")
+            }
+            (Answer::NotAllowed, _) => format!("{album} can't be changed"),
+            _ => "Photos couldn't do that".into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(names: &str) -> Vec<PhotoId> {
+        names.chars().map(|c| c.to_string().into()).collect()
+    }
+
+    fn did(photos: &str) -> Changed {
+        Changed {
+            photos: ids(photos),
+            ..Changed::default()
+        }
+    }
+
+    #[test]
+    fn a_change_is_taken_back_only_as_far_as_it_went() {
+        let add = Change::Add {
+            photos: ids("abc"),
+            to: "p".into(),
+        };
+        let back = Change::TakeOut {
+            photos: ids("b"),
+            from: "p".into(),
+        };
+        assert_eq!(
+            add.undone_by(&did("b")),
+            Some(back.clone()),
+            "a and c were in it"
+        );
+        assert_eq!(add.undone_by(&did("")), None, "they all were");
+        let was = Changed {
+            order: ids("abc"),
+            ..did("b")
+        };
+        let put = Change::PutBack {
+            photos: ids("b"),
+            to: "p".into(),
+            order: ids("abc"),
+        };
+        assert_eq!(back.undone_by(&was), Some(put));
+        let delete = Change::Delete { photos: ids("a") };
+        assert_eq!(delete.undone_by(&did("a")), None);
+    }
+
+    #[test]
+    fn a_photo_goes_back_behind_its_neighbour() {
+        let place = |album: &str, order: &str| place_back(&ids(album), &ids(order), &"d".into());
+        assert_eq!(place("abc", "abcde"), 3);
+        assert_eq!(place("abce", "abcde"), 3);
+        assert_eq!(
+            place("aexy", "abcde"),
+            1,
+            "b and c have left, x and y are new"
+        );
+        assert_eq!(place("exy", "abcde"), 0);
+        assert_eq!(place("", "d"), 0);
+    }
+
+    #[test]
+    fn what_was_done_is_said_plainly() {
+        let add = |n: &str| Change::Add {
+            photos: ids(n),
+            to: "p".into(),
+        };
+        let say = |c: &Change, d: &str| c.said("Puffins", &did(d), true);
+        assert_eq!(say(&add("a"), "a"), "Added to Puffins");
+        assert_eq!(say(&add("a"), ""), "Already in Puffins");
+        assert_eq!(say(&add("abc"), "abc"), "Added 3 photos to Puffins");
+        assert_eq!(
+            say(&add("abc"), "ab"),
+            "Added 2 photos to Puffins. 1 was in it already."
+        );
+        assert_eq!(say(&add("abc"), ""), "They're all in Puffins already");
+        let delete = Change::Delete { photos: ids("ab") };
+        assert_eq!(
+            say(&delete, "ab"),
+            "Deleted 2 photos. They're in Recently Deleted in Photos."
+        );
+        assert_eq!(delete.not_done("", &Answer::Refused), "Nothing was deleted");
+        assert_eq!(delete.undo_title("", &did("ab"), true), None);
+        let title = add("abc").undo_title("Puffins", &did("ab"), true);
+        assert_eq!(title.as_deref(), Some("Add 2 photos to Puffins"));
+    }
+}

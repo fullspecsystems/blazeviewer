@@ -310,6 +310,7 @@ impl PhotoLibrary for PhotosLibrary {
                     id,
                     title: String::new(),
                     count: None,
+                    takes_photos: false,
                 };
                 let mut all = vec![plain(CollectionId::All), plain(CollectionId::Favorites)];
                 if !own_collections().is_empty() {
@@ -338,6 +339,7 @@ impl PhotoLibrary for PhotosLibrary {
                     id: CollectionId::Media(kind),
                     title: String::new(),
                     count: Some(how_many(kind)),
+                    takes_photos: false,
                 })
                 .filter(|c| c.count != Some(0)) // Photos doesn't list the empty ones either
                 .collect(),
@@ -453,6 +455,7 @@ fn describe(c: &PHCollection) -> Option<Collection> {
                 id: CollectionId::Album(id),
                 title,
                 count: (count < isize::MAX as usize).then_some(count),
+                takes_photos: false,
             });
         }
         c.downcast_ref::<PHCollectionList>()?;
@@ -460,6 +463,7 @@ fn describe(c: &PHCollection) -> Option<Collection> {
             id: CollectionId::Folder(id),
             title,
             count: None,
+            takes_photos: false,
         })
     }
 }

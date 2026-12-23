@@ -424,7 +424,10 @@ impl AppCore {
                 movie,
                 batch: id,
             }),
-            UndoAction::SaveRotation { .. } | UndoAction::Batch { .. } => None, // never in one
+            // Never in one.
+            UndoAction::SaveRotation { .. }
+            | UndoAction::Batch { .. }
+            | UndoAction::Library { .. } => None,
         };
         let work: Vec<_> = entries.into_iter().filter_map(work).collect();
         self.open_batch(id, What::Undo, work.len(), photos);

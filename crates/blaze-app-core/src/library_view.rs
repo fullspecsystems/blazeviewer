@@ -6,6 +6,7 @@
 //! written down.
 
 use crate::background::OpId;
+use crate::library_change::{Answer, Change, Reply};
 use crate::library_fetch::{Downloads, PhotoProvider, Trouble};
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
@@ -61,6 +62,25 @@ pub trait PhotoLibrary: PhotoProvider {
     /// screen now, so the library goes on watching that one. Asked on the main thread: it's only what
     /// the library has already said.
     fn gone(&self, which: &CollectionId) -> Vec<Arc<str>>;
+    /// Do this, and say what came of it. Never waits: the library may ask someone first. It may also
+    /// never answer.
+    fn change(&self, _change: Change, reply: Reply) {
+        reply(Answer::NotAllowed);
+    }
+}
+
+/// A change on its way (`app_core_impl/library_change.rs`).
+pub struct Asked {
+    pub(crate) library: Arc<dyn PhotoLibrary>,
+    pub(crate) change: Change,
+    /// What people call the album it's about.
+    pub(crate) album: String,
+    /// They're all photos, and can be called that.
+    pub(crate) photos: bool,
+    pub(crate) answer: Receiver<Answer>,
+    pub(crate) since: Instant,
+    /// Its place among the commands that can be undone. `None`: it takes one back itself.
+    pub(crate) undo_place: Option<u64>,
 }
 
 /// What someone chose for their library. Kept by the host, and good for every album.
@@ -146,6 +166,10 @@ pub struct LibraryView {
     /// Photos in the deck on screen that the library doesn't have any more. They're skipped from
     /// now on, and leave the deck with the next step.
     pub(crate) gone: HashSet<usize>,
+    /// Photos that leave because someone here said so. No need to say it again.
+    pub(crate) leaving: HashSet<Arc<str>>,
+    /// Favorites that were changed since the deck on screen was read.
+    pub(crate) favorites: HashMap<Arc<str>, bool>,
     /// The name of the spot the last photo was taken at. The window asks several times a second.
     pub(crate) spot: RefCell<Option<(Arc<str>, Option<String>)>>,
     /// And its date.
@@ -161,6 +185,7 @@ fn own(id: CollectionId) -> Collection {
         id,
         title: String::new(),
         count: None,
+        takes_photos: false,
     }
 }
 
@@ -196,6 +221,8 @@ impl LibraryView {
             spots: RefCell::default(),
             changes_seen: None,
             gone: HashSet::new(),
+            leaving: HashSet::new(),
+            favorites: HashMap::new(),
         }
     }
 

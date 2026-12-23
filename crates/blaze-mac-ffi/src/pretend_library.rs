@@ -169,6 +169,7 @@ impl PhotoLibrary for PretendLibrary {
             id,
             title: String::new(),
             count: None,
+            takes_photos: false,
         };
         let dir = match parent {
             None => self.0.clone(),
@@ -180,6 +181,7 @@ impl PhotoLibrary for PretendLibrary {
                     let count = self.list(&id, LibraryOrder::default()).len();
                     Collection {
                         count: Some(count),
+                        takes_photos: false,
                         ..own(id)
                     }
                 };
@@ -205,6 +207,7 @@ impl PhotoLibrary for PretendLibrary {
             let title = dir.file_name().unwrap_or_default().to_string_lossy().into();
             Collection {
                 count: (!folder).then(|| inside(&dir, false).len()),
+                takes_photos: false,
                 id: match folder {
                     true => CollectionId::Folder(id),
                     false => CollectionId::Album(id),

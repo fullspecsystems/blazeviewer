@@ -161,6 +161,7 @@ impl PhotoLibrary for Fake {
             id,
             title: title.into(),
             count: None,
+            takes_photos: false,
         };
         match parent {
             None => vec![

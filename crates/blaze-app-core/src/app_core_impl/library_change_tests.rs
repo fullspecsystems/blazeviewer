@@ -1,0 +1,548 @@
+//! Changing a photo library (task #258), with one in memory that does what it's told, refuses, fails or
+//! never answers.
+
+use super::*;
+use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
+use crate::app_core_impl::test_support::{rgba_full, test_core};
+use crate::library_change::Reply;
+use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
+use crate::library_model::{Album, LibraryModel};
+use crate::library_view::LibraryOptions;
+use blaze_source::library::{Collection, LibraryItem, LibraryOrder};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mood {
+    Willing,
+    Refuses,
+    Fails,
+    /// Does it, and never says so.
+    Silent,
+    /// Does it, and says so only when `late` is let go.
+    Slow,
+}
+
+struct Lib(Mutex<(LibraryModel, Mood)>, Mutex<Vec<(Answer, Reply)>>);
+
+impl PhotoProvider for Lib {
+    fn start(&self, token: u64, _: &str, want: Want, _: bool, sink: &Sink) {
+        if matches!(want, Want::Quick | Want::Tile) {
+            let picture = rgba_full(256, 192, 4032, 3024);
+            sink.send(token, Event::Picture(Box::new(picture)));
+        }
+    }
+    fn cancel(&self, _: u64) {}
+}
+
+impl PhotoLibrary for Lib {
+    fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
+        let c = |id, title: &str, takes_photos| Collection {
+            id,
+            title: title.into(),
+            count: None,
+            takes_photos,
+        };
+        if parent.is_some() {
+            return Vec::new();
+        }
+        let mut all = vec![
+            c(CollectionId::All, "", false),
+            c(CollectionId::Favorites, "", false),
+        ];
+        let model = &self.0.lock().unwrap().0;
+        let albums = model.albums.iter();
+        all.extend(albums.map(|a| c(CollectionId::Album(a.id.clone()), &a.title, !a.locked)));
+        all
+    }
+    fn items(&self, which: &CollectionId, _: LibraryOrder) -> Vec<LibraryItem> {
+        self.0.lock().unwrap().0.read(which)
+    }
+    fn date_text(&self, _: i64, _: Option<&str>) -> Option<String> {
+        None
+    }
+    fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
+    fn changes(&self) -> u64 {
+        self.0.lock().unwrap().0.changes()
+    }
+    fn gone(&self, which: &CollectionId) -> Vec<Arc<str>> {
+        self.0.lock().unwrap().0.gone(which)
+    }
+    fn change(&self, change: Change, reply: Reply) {
+        let mut held = self.0.lock().unwrap();
+        let answer = match held.1 {
+            Mood::Willing => held.0.apply(&change),
+            Mood::Refuses => Answer::Refused,
+            Mood::Fails => Answer::Failed("on purpose".into()),
+            Mood::Slow => {
+                let answer = held.0.apply(&change);
+                self.1.lock().unwrap().push((answer, reply));
+                return;
+            }
+            Mood::Silent => {
+                held.0.apply(&change);
+                std::mem::forget(reply); // it stays open, as PhotoKit's does
+                return;
+            }
+        };
+        drop(held);
+        reply(answer);
+    }
+}
+
+struct Rig {
+    core: AppCore,
+    lib: Arc<Lib>,
+}
+
+fn album(id: &str) -> CollectionId {
+    CollectionId::Album(id.into())
+}
+
+/// Photos a to h, one letter each. Puffins has b, d and f, Shared has a and takes no changes.
+fn rig() -> Rig {
+    let photo = |c: char| LibraryItem {
+        id: c.to_string().into(),
+        width: 4032,
+        height: 3024,
+        favorite: c == 'c',
+        ..Default::default()
+    };
+    let make = |id: &str, title: &str, photos: &str, locked| Album {
+        id: id.into(),
+        title: title.into(),
+        photos: photos.chars().map(|c| c.to_string().into()).collect(),
+        locked,
+    };
+    let model = LibraryModel::new(
+        "abcdefgh".chars().map(photo).collect(),
+        vec![
+            make("p", "Puffins", "bdf", false),
+            make("s", "Shared", "a", true),
+        ],
+    );
+    let lib = Arc::new(Lib(Mutex::new((model, Mood::Willing)), Mutex::default()));
+    let mut core = test_core();
+    core.native_toast = true;
+    core.ring = ResidentRing::new(24);
+    core.fit = Some(FitBox {
+        max_width: 2560,
+        max_height: 1664,
+    });
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    core.renderer = Some(Box::new(Recorder(seen)));
+    core.open_library(lib.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    let mut r = Rig { core, lib };
+    r.settle();
+    r
+}
+
+impl Rig {
+    fn pass(&mut self, ms: u64) {
+        for _ in 0..ms.div_ceil(8) {
+            self.core.now += Duration::from_millis(8);
+            self.core.tick();
+        }
+    }
+
+    fn settle(&mut self) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let reading = |c: &AppCore| {
+            let v = c.library_view.as_ref().unwrap();
+            v.loading.is_some() || v.rest.is_some()
+        };
+        self.pass(8);
+        while reading(&self.core) {
+            self.pass(8);
+            assert!(std::time::Instant::now() < end, "it never came");
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        self.pass(50);
+    }
+
+    fn open(&mut self, what: CollectionId) {
+        self.core.open_collection(what);
+        self.settle();
+    }
+
+    fn go(&mut self, id: &str) {
+        let at = self.deck().find(id).unwrap();
+        self.core.thumb_jump(at);
+        self.pass(50);
+    }
+
+    /// The photos of the album on screen, without those that are gone.
+    fn deck(&self) -> String {
+        let gone = &self.core.library_view.as_ref().unwrap().gone;
+        let there = (0..self.core.source.len()).filter(|i| !gone.contains(i));
+        there
+            .filter_map(|i| self.core.source.stable_id(i))
+            .collect()
+    }
+
+    fn here(&self) -> &str {
+        let at = self.core.displayed_item.unwrap();
+        self.core.source.stable_id(at).unwrap()
+    }
+
+    /// What the library itself has in an album now.
+    fn holds(&self, which: CollectionId) -> String {
+        let held = self.lib.0.lock().unwrap();
+        held.0
+            .list(&which)
+            .iter()
+            .map(|i| i.id.to_string())
+            .collect()
+    }
+
+    fn mood(&self, mood: Mood) {
+        self.lib.0.lock().unwrap().1 = mood;
+    }
+
+    fn select(&mut self, ids: &str) {
+        for c in ids.chars() {
+            let at = self.deck().find(c).unwrap();
+            self.core.click_selected(at, false);
+        }
+        self.core.toast_native = None;
+    }
+
+    /// The message, once the change is through.
+    fn said(&mut self) -> String {
+        self.settle();
+        let toast = self.core.toast_native.take();
+        toast.map_or(String::new(), |t| t.message)
+    }
+
+    fn undo_label(&self) -> String {
+        let last = self.core.undo_stack.last();
+        last.map_or(String::new(), UndoAction::menu_label)
+    }
+}
+
+#[test]
+fn a_photo_goes_into_an_album_and_out_again() {
+    let mut r = rig();
+    r.go("c");
+    r.core.add_to_album(&album("p"), false);
+    assert_eq!(r.said(), "Added to Puffins");
+    assert_eq!((r.holds(album("p")), r.here()), ("bdfc".into(), "c"));
+    r.core.add_to_album(&album("p"), false);
+    assert_eq!(r.said(), "Already in Puffins");
+    assert_eq!(
+        r.undo_label(),
+        "Undo Add to Puffins",
+        "only the first did anything"
+    );
+    r.core.undo();
+    assert_eq!(r.said(), "Removed from Puffins");
+    assert_eq!(r.holds(album("p")), "bdf");
+    r.core.undo();
+    assert_eq!(r.said(), "Nothing to undo");
+    // Several at once. The one that was in it before stays when that's undone.
+    r.select("abg");
+    r.core.add_to_album(&album("p"), true);
+    assert_eq!(r.said(), "Added 2 photos to Puffins. 1 was in it already.");
+    assert_eq!(
+        r.core.selection.len(),
+        3,
+        "they may go into another one as well"
+    );
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.holds(album("p")), "bdf");
+    r.core.add_to_album(&album("s"), false);
+    assert_eq!(r.said(), "Shared can't be changed");
+}
+
+#[test]
+fn a_photo_taken_out_of_an_album_comes_back_to_its_place() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.go("d");
+    r.core.remove_from_album(false);
+    assert_eq!(
+        r.said(),
+        "Removed from Puffins",
+        "and nothing about a photo that's gone"
+    );
+    assert_eq!((r.deck(), r.here()), ("bf".into(), "f"));
+    assert_eq!(
+        r.holds(CollectionId::All),
+        "abcdefgh",
+        "it stays in the library"
+    );
+    r.core.undo();
+    assert_eq!(r.said(), "Back in Puffins");
+    assert_eq!((r.deck(), r.here()), ("bdf".into(), "d"));
+    r.select("bf");
+    r.core.remove_from_album(true);
+    assert_eq!(r.said(), "Removed 2 photos from Puffins");
+    assert_eq!((r.deck(), r.core.selection.len()), ("d".into(), 0));
+    r.core.undo();
+    assert_eq!(r.said(), "2 photos are back in Puffins");
+    assert_eq!((r.deck(), r.core.selection.len()), ("bdf".into(), 2));
+    // Not from an album that takes no changes, and not from all photos.
+    r.open(album("s"));
+    r.core.remove_from_album(false);
+    assert_eq!(r.said(), "Shared can't be changed");
+    r.open(CollectionId::All);
+    r.core.remove_from_album(false);
+    assert_eq!((r.said(), r.deck()), (String::new(), "abcdefgh".into()));
+}
+
+#[test]
+fn favorites_come_and_go() {
+    let mut r = rig();
+    let favorite = |r: &Rig| {
+        let at = r.core.displayed_item.unwrap();
+        r.core.is_favorite(at)
+    };
+    assert!(!favorite(&r));
+    r.core.toggle_favorite(false);
+    assert_eq!(r.said(), "Added to Favorites");
+    assert!(favorite(&r) && r.holds(CollectionId::Favorites) == "ac");
+    r.core.toggle_favorite(false);
+    assert_eq!(r.said(), "Removed from Favorites");
+    r.core.undo();
+    r.settle();
+    assert!(favorite(&r));
+    // Not all of these are, so all of them become favorites, and Undo knows which one was.
+    r.select("bcd");
+    r.core.toggle_favorite(true);
+    r.settle();
+    assert_eq!(r.holds(CollectionId::Favorites), "abcd");
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.holds(CollectionId::Favorites), "ac");
+    // In the album of favorites itself, it leaves.
+    r.open(CollectionId::Favorites);
+    r.core.toggle_favorite(false);
+    r.settle();
+    assert_eq!((r.deck(), r.here()), ("c".into(), "c"));
+    r.core.undo();
+    r.settle();
+    assert_eq!((r.deck(), r.here()), ("ac".into(), "a"));
+}
+
+#[test]
+fn a_new_album_can_be_taken_back_until_someone_else_uses_it() {
+    let mut r = rig();
+    r.select("ab");
+    r.core.new_album("  Trip ", true, true);
+    assert_eq!(r.said(), "Added 2 photos to the new album Trip");
+    assert_eq!(r.holds(album("made 1")), "ab");
+    assert!(
+        r.core.album_takes_photos(&album("made 1")),
+        "it's in the panel"
+    );
+    r.core.undo();
+    assert_eq!(r.said(), "The new album Trip is gone again");
+    assert!(!r.core.album_takes_photos(&album("made 1")));
+    r.core.new_album("Trip", false, false);
+    assert_eq!(r.said(), "New album: Trip");
+    let add = Change::Add {
+        photos: vec!["h".into()],
+        to: "made 2".into(),
+    };
+    r.lib.0.lock().unwrap().0.apply(&add); // on another device
+    r.core.undo();
+    assert_eq!(r.said(), "Trip has changed since, so it was left alone");
+    assert_eq!(r.holds(album("made 2")), "h");
+    r.core.new_album("   ", false, false);
+    assert_eq!(r.said(), "", "no name, no album");
+}
+
+#[test]
+fn deleted_photos_leave_and_are_out_of_the_selection() {
+    let mut r = rig();
+    r.core.toggle_favorite(false);
+    r.settle();
+    r.select("bcdefg");
+    assert!(r.core.asks_about_selection());
+    r.core.delete_from_library(true);
+    let said = "Deleted 6 photos. They're in Recently Deleted in Photos.";
+    assert_eq!(r.said(), said);
+    assert_eq!(
+        (r.deck(), r.holds(album("p"))),
+        ("ah".into(), String::new())
+    );
+    assert_eq!(r.core.selection.len(), 0);
+    assert!(
+        !r.core.asks_about_selection(),
+        "there's nothing left to lose"
+    );
+    assert_eq!(
+        r.undo_label(),
+        "Undo Add to Favorites",
+        "deleting can't be undone here"
+    );
+    // The one on screen.
+    r.core.delete_from_library(false);
+    assert_eq!(r.said(), "Deleted. It's in Recently Deleted in Photos.");
+    assert_eq!((r.deck(), r.here()), ("h".into(), "h"));
+}
+
+#[test]
+fn a_no_changes_nothing() {
+    for (mood, said) in [
+        (Mood::Refuses, "Nothing was deleted"),
+        (Mood::Fails, "Photos couldn't do that"),
+    ] {
+        let mut r = rig();
+        r.select("bcdef");
+        r.mood(mood);
+        r.core.delete_from_library(true);
+        assert_eq!(r.said(), said);
+        assert_eq!((r.deck(), r.core.selection.len()), ("abcdefgh".into(), 5));
+        assert!(r.core.library_changes.is_empty() && r.core.undo_stack.is_empty());
+        // It goes later, on another device. That's news here.
+        r.mood(Mood::Willing);
+        r.go("b");
+        let delete = Change::Delete {
+            photos: vec!["b".into()],
+        };
+        r.lib.0.lock().unwrap().0.apply(&delete);
+        assert_eq!(r.said(), "That photo is no longer here");
+    }
+}
+
+/// The photo is already gone when the answer comes. One message is enough.
+#[test]
+fn a_late_answer_is_the_only_message() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.mood(Mood::Slow);
+    r.core.remove_from_album(false);
+    assert_eq!((r.said(), r.deck()), (String::new(), "df".into()));
+    for (answer, reply) in std::mem::take(&mut *r.lib.1.lock().unwrap()) {
+        reply(answer);
+    }
+    assert_eq!(r.said(), "Removed from Puffins");
+}
+
+/// Developers report that deleting is sometimes never answered.
+#[test]
+fn deleting_is_done_when_the_photos_are_gone_whatever_the_library_says() {
+    let mut r = rig();
+    r.select("bcd");
+    r.mood(Mood::Silent);
+    r.core.delete_from_library(true);
+    let said = "Deleted 3 photos. They're in Recently Deleted in Photos.";
+    assert_eq!(r.said(), said);
+    assert_eq!((r.deck(), r.core.selection.len()), ("aefgh".into(), 0));
+    assert!(r.core.library_changes.is_empty());
+    // Another change without an answer doesn't keep Undo waiting for good.
+    r.mood(Mood::Willing);
+    r.core.toggle_favorite(false);
+    r.settle();
+    r.mood(Mood::Silent);
+    r.core.add_to_album(&album("p"), false);
+    r.pass(50);
+    r.mood(Mood::Willing);
+    r.core.undo();
+    assert_eq!(r.said(), "Still working on the last command");
+    r.pass(UNDO_WAITS.as_millis() as u64);
+    r.core.undo();
+    assert_eq!(r.said(), "Removed from Favorites");
+}
+
+/// Any commands in any order, on any album: undone one by one, everything is as it was. Only what was
+/// deleted stays away.
+#[test]
+fn nothing_random_is_left_after_undoing_it_all() {
+    let number = |name: &str| std::env::var(name).ok()?.parse::<u64>().ok();
+    let from = number("BLAZE_CHANGE_FROM").unwrap_or(0);
+    let runs = number("BLAZE_CHANGE_RUNS").unwrap_or(40);
+    for run in from..from + runs {
+        let mut r = rig();
+        let state = |r: &Rig| {
+            let deleted = r.lib.0.lock().unwrap().0.deleted.concat();
+            let of = |which| {
+                let mut all = r.holds(which);
+                all.retain(|c| !deleted.contains(c));
+                all
+            };
+            (of(CollectionId::Favorites), of(album("p")), of(album("s")))
+        };
+        let start = rig();
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(run + 1);
+        let mut random = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for _ in 0..25 {
+            let selected = random(2) == 0;
+            let what = random(12);
+            if runs == 1 {
+                let v = r.core.library_view.as_ref().unwrap();
+                eprintln!(
+                    "{what} sel={selected} at {:?} deck={} here={:?} fav={} p={} undo={}",
+                    v.current,
+                    r.deck(),
+                    r.core.displayed_item,
+                    r.holds(CollectionId::Favorites),
+                    r.holds(album("p")),
+                    r.core.undo_stack.len()
+                );
+            }
+            match what {
+                0 | 1 => r.core.add_to_album(&album("p"), selected),
+                2 | 3 => r.core.remove_from_album(selected),
+                4 | 5 => r.core.toggle_favorite(selected),
+                6 => r.core.new_album("Trip", selected, selected),
+                7 => r.open(
+                    [CollectionId::All, CollectionId::Favorites, album("p")][random(3) as usize]
+                        .clone(),
+                ),
+                8 | 9 => {
+                    let len = r.deck().len() as u64;
+                    if len > 0 {
+                        r.core.click_selected(random(len) as usize, false);
+                    }
+                }
+                10 if random(4) == 0 => r.core.delete_from_library(selected),
+                10 => r.core.undo(),
+                _ => {
+                    r.core.advance(Nav::Forward);
+                }
+            }
+            if random(3) == 0 {
+                r.settle();
+            }
+            // What's on screen is a photo the library has there.
+            r.settle();
+            assert_eq!(
+                r.core.displayed_item.is_none(),
+                r.deck().is_empty(),
+                "run {run}"
+            );
+            if let Some(at) = r.core.displayed_item {
+                let view = r.core.library_view.as_ref().unwrap();
+                let id = r.core.source.stable_id(at).unwrap().to_owned();
+                let here = view.current.clone().unwrap();
+                assert!(r.holds(here).contains(&id), "run {run}: {id}");
+            }
+        }
+        while r.undo_label() != "" {
+            let label = r.undo_label();
+            r.core.undo();
+            let said = r.said();
+            if runs == 1 {
+                eprintln!(
+                    "{label}: {said} fav={} p={}",
+                    r.holds(CollectionId::Favorites),
+                    r.holds(album("p"))
+                );
+            }
+        }
+        let deleted = r.lib.0.lock().unwrap().0.deleted.concat();
+        let mut was = state(&start);
+        for of in [&mut was.0, &mut was.1, &mut was.2] {
+            of.retain(|c| !deleted.contains(c));
+        }
+        assert_eq!(state(&r), was, "run {run}");
+        assert_eq!(r.lib.0.lock().unwrap().0.albums.len(), 2, "run {run}");
+    }
+}

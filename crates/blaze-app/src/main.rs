@@ -1245,6 +1245,7 @@ impl App {
             hud: Hud::load(),
             renderer: None,
             undo_stack: Default::default(),
+            library_changes: Vec::new(),
             playback: None,
             anim_frame_shown_at: None,
             anim_decode: None,

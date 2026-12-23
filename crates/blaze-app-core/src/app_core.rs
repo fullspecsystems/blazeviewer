@@ -973,6 +973,8 @@ pub struct AppCore {
     /// a playlist/source change. The native "Undo" menu item stays shell-owned (a muda handle,
     /// enabled/disabled from this state).
     pub undo_stack: crate::undo::UndoStack,
+    /// Changes to a photo library that it hasn't answered yet (task #258).
+    pub library_changes: Vec<crate::library_view::Asked>,
 
     // --- Animation / Live Photo playback (NS0 5.5 / Phase A4) ---
     /// Active animation playback (the frame cursor + timing), or `None` when showing a still.

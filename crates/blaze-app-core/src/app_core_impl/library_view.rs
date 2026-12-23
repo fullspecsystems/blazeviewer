@@ -167,7 +167,12 @@ impl AppCore {
 
     /// Read `what` on a worker. `view` moves back in, so a library that's being opened over another
     /// one takes its place at once.
-    fn load_collection(&mut self, mut view: LibraryView, what: CollectionId, at: Option<Arc<str>>) {
+    pub(super) fn load_collection(
+        &mut self,
+        mut view: LibraryView,
+        what: CollectionId,
+        at: Option<Arc<str>>,
+    ) {
         let on_screen = view.current.as_ref() == Some(&what) && view.read_as == view.options.order;
         if let Some(loading) = view.loading.take_if(|_| on_screen) {
             // Back before the next album came: this one never left.
@@ -259,6 +264,7 @@ impl AppCore {
         }
         self.poll_library_rest();
         self.poll_library_changes();
+        self.poll_library_answers();
         let Some(loading) = self.library_view.as_mut().and_then(|v| v.loading.as_mut()) else {
             return;
         };
@@ -314,6 +320,8 @@ impl AppCore {
         view.current = Some(what);
         view.read_as = read_as;
         view.going_to = None;
+        view.leaving.clear();
+        view.favorites.clear();
         view.up_since = Some(self.now);
 
         let start = at
@@ -470,6 +478,10 @@ impl AppCore {
         if left.is_empty() {
             return;
         }
+        // Some changes are never answered. The photos that are gone say it as well.
+        for asked in &mut self.library_changes {
+            asked.note_gone(&left);
+        }
         let new: Vec<usize> = (0..self.source.len())
             .filter(|&i| self.source.stable_id(i).is_some_and(|id| left.contains(id)))
             .filter(|&i| view.gone.insert(i))
@@ -480,6 +492,8 @@ impl AppCore {
         let at = self.playlist.current();
         let is_gone = |i: Option<usize>| i.is_some_and(|i| view.gone.contains(&i));
         let shown = is_gone(self.displayed_item);
+        let id = self.displayed_item.and_then(|i| self.source.stable_id(i));
+        let ours = id.is_some_and(|id| view.leaving.contains(id));
         // As after deleting: the one after it, or before it at the end.
         let to = (shown || is_gone(at)).then(|| {
             let at = at.unwrap_or(0);
@@ -503,7 +517,7 @@ impl AppCore {
         self.emit_panels_changed();
         if let Some(to) = to {
             self.drop_gone(to);
-            if shown && to.is_some() {
+            if shown && to.is_some() && !ours {
                 self.show_toast("That photo is no longer here");
             }
         }
@@ -602,7 +616,7 @@ impl AppCore {
     }
 
     /// Note the photo on screen as where its album was left.
-    fn remember_place(&self, view: &mut LibraryView) {
+    pub(super) fn remember_place(&self, view: &mut LibraryView) {
         let photo = self
             .displayed_item
             .filter(|_| self.source.remote())

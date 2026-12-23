@@ -1,0 +1,165 @@
+//! A photo library in memory that behaves like Apple's when it's changed (task #258): for tests, and for
+//! the pretend library that people can click through. Nobody's real photos are ever in here.
+
+use crate::library_change::{place_back, Answer, Change, Changed, PhotoId};
+use blaze_source::library::{CollectionId, LibraryItem};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Album {
+    pub id: Arc<str>,
+    pub title: String,
+    pub photos: Vec<PhotoId>,
+    /// Shared albums and others that take no changes.
+    pub locked: bool,
+}
+
+#[derive(Default)]
+pub struct LibraryModel {
+    /// Newest first.
+    pub photos: Vec<LibraryItem>,
+    pub albums: Vec<Album>,
+    pub deleted: Vec<PhotoId>,
+    /// What each collection held when it was last read, for telling what has left it.
+    read: HashMap<CollectionId, Vec<PhotoId>>,
+    changes: u64,
+    made: usize,
+}
+
+impl LibraryModel {
+    pub fn new(photos: Vec<LibraryItem>, albums: Vec<Album>) -> Self {
+        Self {
+            photos,
+            albums,
+            ..Self::default()
+        }
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    fn album(&self, id: &str) -> Option<&Album> {
+        self.albums.iter().find(|a| *a.id == *id)
+    }
+
+    /// The photos of a collection now.
+    pub fn list(&self, which: &CollectionId) -> Vec<LibraryItem> {
+        let find = |id: &PhotoId| self.photos.iter().find(|p| p.id == *id).cloned();
+        match which {
+            CollectionId::All => self.photos.clone(),
+            CollectionId::Favorites => {
+                let favorite = self.photos.iter().filter(|p| p.favorite);
+                favorite.cloned().collect()
+            }
+            CollectionId::Album(id) => {
+                let photos = self.album(id).map(|a| a.photos.iter());
+                photos.into_iter().flatten().filter_map(find).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn read(&mut self, which: &CollectionId) -> Vec<LibraryItem> {
+        let items = self.list(which);
+        let ids = items.iter().map(|i| i.id.clone()).collect();
+        self.read.insert(which.clone(), ids);
+        items
+    }
+
+    pub fn gone(&self, which: &CollectionId) -> Vec<PhotoId> {
+        let now: HashSet<_> = self.list(which).into_iter().map(|i| i.id).collect();
+        let read = self.read.get(which).into_iter().flatten();
+        read.filter(|id| !now.contains(*id)).cloned().collect()
+    }
+
+    /// The whole change, or nothing.
+    pub fn apply(&mut self, change: &Change) -> Answer {
+        // A photo that has left the library is passed over, as in Photos.
+        let known: HashSet<_> = self.photos.iter().map(|p| p.id.clone()).collect();
+        let mut did = Changed::default();
+        match change {
+            Change::Add { photos, to } => {
+                let Some(album) = self.albums.iter_mut().find(|a| a.id == *to) else {
+                    return Answer::Failed("no such album".into());
+                };
+                if album.locked {
+                    return Answer::NotAllowed;
+                }
+                for id in photos {
+                    if known.contains(id) && !album.photos.contains(id) {
+                        did.photos.push(id.clone());
+                        album.photos.push(id.clone());
+                    }
+                }
+            }
+            Change::PutBack { photos, to, order } => {
+                let Some(album) = self.albums.iter_mut().find(|a| a.id == *to) else {
+                    return Answer::Failed("no such album".into());
+                };
+                for id in photos {
+                    if known.contains(id) && !album.photos.contains(id) {
+                        let at = place_back(&album.photos, order, id);
+                        album.photos.insert(at, id.clone());
+                        did.photos.push(id.clone());
+                    }
+                }
+            }
+            Change::TakeOut { photos, from } => {
+                let Some(album) = self.albums.iter_mut().find(|a| a.id == *from) else {
+                    return Answer::Failed("no such album".into());
+                };
+                if album.locked {
+                    return Answer::NotAllowed;
+                }
+                let there = |id: &&PhotoId| album.photos.contains(*id);
+                did.photos = photos.iter().filter(there).cloned().collect();
+                did.order = album.photos.clone();
+                album.photos.retain(|id| !photos.contains(id));
+            }
+            Change::NewAlbum { title, photos } => {
+                let photos = photos.iter().filter(|id| known.contains(*id)).cloned();
+                let photos: Vec<_> = photos.collect();
+                self.made += 1;
+                let id: Arc<str> = format!("made {}", self.made).into();
+                self.albums.push(Album {
+                    id: id.clone(),
+                    title: title.clone(),
+                    photos: photos.clone(),
+                    locked: false,
+                });
+                did.photos = photos;
+                did.album = Some(id);
+            }
+            Change::DropAlbum { album, photos } => {
+                let Some(at) = self.albums.iter().position(|a| a.id == *album) else {
+                    return Answer::Failed("no such album".into());
+                };
+                if self.albums[at].photos.iter().any(|id| !photos.contains(id)) {
+                    return Answer::NotAllowed;
+                }
+                self.albums.remove(at);
+            }
+            Change::Favorite { photos, on } => {
+                for p in &mut self.photos {
+                    if photos.contains(&p.id) && p.favorite != *on {
+                        p.favorite = *on;
+                        did.photos.push(p.id.clone());
+                    }
+                }
+            }
+            Change::Delete { photos } => {
+                self.photos.retain(|p| !photos.contains(&p.id));
+                for album in &mut self.albums {
+                    album.photos.retain(|id| !photos.contains(id));
+                }
+                let gone = photos.iter().filter(|id| known.contains(*id)).cloned();
+                did.photos = gone.collect();
+                self.deleted.extend(did.photos.iter().cloned());
+            }
+        }
+        self.changes += 1;
+        Answer::Done(did)
+    }
+}
