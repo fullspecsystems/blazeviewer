@@ -180,6 +180,18 @@ struct SettingsView: View {
                 labeledSlider(
                     "Hold delay", value: $draft.holdDelayMs, in: 0...2000, format: "%.0f ms"
                 )
+                Picker(selection: $draft.passingDate) {
+                    Text("Off").tag(PassingDateFormat.Style.off.rawValue)
+                    Text("System format (\(PassingDateFormat(.system).example))")
+                        .tag(PassingDateFormat.Style.system.rawValue)
+                    ForEach([PassingDateFormat.Style.iso, .monthFirst, .dayFirst], id: \.rawValue) {
+                        Text(PassingDateFormat($0).example).tag($0.rawValue)
+                    }
+                } label: {
+                    Text("Dates while moving fast")
+                    Text("When you hold a key in the Photos library.")
+                }
+                .pickerStyle(.menu)
                 Picker("Scroll wheel", selection: $draft.scrollAction) {
                     Text("Pan").tag(0)
                     Text("Zoom").tag(1)
@@ -282,15 +294,6 @@ struct SettingsView: View {
                 } label: {
                     Text("Photos from iCloud")
                     Text(libraryDownloadsNote)
-                }
-                .pickerStyle(.menu)
-                Picker("Dates while moving fast", selection: $draft.passingDate) {
-                    Text("Off").tag(PassingDateFormat.Style.off.rawValue)
-                    Text("System format (\(PassingDateFormat(.system).example))")
-                        .tag(PassingDateFormat.Style.system.rawValue)
-                    ForEach([PassingDateFormat.Style.iso, .monthFirst, .dayFirst], id: \.rawValue) {
-                        Text(PassingDateFormat($0).example).tag($0.rawValue)
-                    }
                 }
                 .pickerStyle(.menu)
             }
