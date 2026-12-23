@@ -35,9 +35,11 @@ impl AppCore {
         }
     }
 
-    /// What someone typed, at the time `now`.
+    /// What someone typed, at the time `now`. A time of day alone is of the day the photo on screen
+    /// was taken.
     pub fn date_typed(&self, text: &str, now: i64) -> Option<When> {
-        When::parse(text, now + self.offset_here(now))
+        let here = self.playlist.current().and_then(|i| self.library_local(i));
+        When::parse(text, now + self.offset_here(now), here)
     }
 
     /// Whether only the first photos of the album are here so far.
@@ -78,6 +80,8 @@ impl AppCore {
         }
         match found {
             Some(Found::Here(i)) => self.thumb_jump(i),
+            // There's hardly ever a photo from that very minute. One from the same day will do.
+            Some(Found::Nearest(i)) if when.moment && self.same_day(i, &when) => self.thumb_jump(i),
             Some(Found::Nearest(i)) => {
                 self.thumb_jump(i);
                 self.show_toast(&format!(
@@ -87,6 +91,12 @@ impl AppCore {
             }
             None => self.show_toast("These photos have no dates"),
         }
+    }
+
+    fn same_day(&self, item: usize, when: &When) -> bool {
+        let day = |t: i64| t.div_euclid(86_400);
+        let there = self.library_local(item);
+        there.is_some_and(|t| day(t) == day(when.span().0))
     }
 
     /// Which way time goes in the album that's open: 0 = newest first, 1 = oldest first, 2 = neither,
@@ -164,7 +174,7 @@ mod tests {
             id: format!("{i}").into(),
             width: 4032,
             height: 3024,
-            taken: When::parse(date, NOW).map(|w| w.span().0 + 3600),
+            taken: When::parse(date, NOW, None).map(|w| w.span().0 + 3600),
             ..Default::default()
         };
         let items = dates.iter().enumerate().map(item).collect();
@@ -278,7 +288,7 @@ mod tests {
         let (day, time) = text.split_once(' ').unwrap();
         let (hours, minutes) = time.split_once(':').unwrap();
         let clock = hours.parse::<i64>().unwrap() * 60 + minutes.parse::<i64>().unwrap();
-        When::parse(day, NOW).unwrap().span().0 + 60 * clock
+        When::parse(day, NOW, None).unwrap().span().0 + 60 * clock
     }
 
     impl crate::library_fetch::PhotoProvider for World {
@@ -407,6 +417,31 @@ mod tests {
         let start = std::time::Instant::now();
         core.step_month(false);
         println!("a month back: {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_time_leads_to_the_closest_photo_of_that_day() {
+        let mut core = around(&[
+            ("2019-08-24 21:30", ROME),
+            ("2019-08-24 13:20", ROME),
+            ("2019-08-24 12:40", ROME),
+            ("2019-08-24 07:15", ROME),
+            ("2019-08-23 20:00", VANCOUVER),
+        ]);
+        let mut go = |text: &str| {
+            let when = core.date_typed(text, NOW).unwrap();
+            core.toast_native = None;
+            core.go_to_date(core.content_gen, when);
+            core.displayed_item = core.playlist.current(); // there's no screen here
+            (core.displayed_item.unwrap(), core.toast_native.is_some())
+        };
+        // Three in the afternoon in Rome is between the second and the third.
+        assert_eq!(go("aug 24 2019 3pm"), (1, false));
+        assert_eq!(go("2:45 pm"), (2, false), "of the same day");
+        assert_eq!(go("morning"), (3, false));
+        assert_eq!(go("evening"), (1, true), "there are none");
+        assert_eq!(go("aug 23 2019 1pm"), (4, false));
+        assert_eq!(go("aug 25 2019 1am"), (0, true), "from the day before");
     }
 
     /// New Year in Rome: half past midnight there, and still the afternoon before in Vancouver.

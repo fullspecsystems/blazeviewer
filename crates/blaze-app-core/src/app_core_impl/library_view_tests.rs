@@ -1360,7 +1360,7 @@ fn the_newest_photo_is_waited_for_when_its_at_the_end() {
 #[test]
 fn a_date_further_down_is_gone_to_as_soon_as_its_photo_is_there() {
     let mut r = opening_quickly(1);
-    let when = crate::dates::When::parse("1969", 1_798_032_600).unwrap();
+    let when = crate::dates::When::parse("1969", 1_798_032_600, None).unwrap();
     r.core.go_to_date(r.core.content_gen, when.clone());
     r.pass(50);
     assert_eq!(r.at().1.as_deref(), Some("a"), "not the closest of a few");

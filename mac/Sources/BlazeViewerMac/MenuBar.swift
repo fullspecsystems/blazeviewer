@@ -155,7 +155,7 @@ final class MenuBar: NSObject {
         "open_parent": ("Enclosing Folder", "All Photos"),
         "prev_folder": ("Previous Folder", "Previous Album"),
         "next_folder": ("Next Folder", "Next Album"),
-        "go_to_page": ("Go to Page…", "Go to Date…"),
+        "go_to_page": ("Go to Page…", "Go to Date/Time…"),
     ]
     /// Commands that make no sense in a photo library, or don't work there yet.
     static let notInLibrary: Set<String> = [

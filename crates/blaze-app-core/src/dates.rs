@@ -59,13 +59,67 @@ pub fn year_of(local: i64) -> i64 {
     civil(local.div_euclid(DAY)).0
 }
 
-/// Some days in a row, such as a month, with what people call them.
+/// Some days in a row, such as a month, or a time of one day, with what people call them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct When {
     from: i64,
     to: i64,
     /// US English, for a message.
     pub text: String,
+    /// It's one minute of a day. Then the closest photo is what someone wants: there's hardly ever one
+    /// from that very minute.
+    pub moment: bool,
+}
+
+/// A time of day, or a part of it: from and to in seconds since midnight, and how it's said after
+/// the day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Clock {
+    from: i64,
+    to: i64,
+    text: String,
+}
+
+/// The parts of a day, in hours.
+const PARTS: [(&str, i64, i64); 4] = [
+    ("morning", 5, 12),
+    ("afternoon", 12, 17),
+    ("evening", 17, 21),
+    ("night", 21, 24),
+];
+
+impl Clock {
+    /// `half` is the a or p after a time on a twelve hour clock.
+    fn at(hour: i64, minute: i64, half: Option<char>) -> Option<Self> {
+        let hour = match half {
+            None => hour,
+            Some(_) if !(1..=12).contains(&hour) => return None,
+            Some('a') => hour % 12,
+            Some(_) => hour % 12 + 12,
+        };
+        if !(0..24).contains(&hour) || !(0..60).contains(&minute) {
+            return None;
+        }
+        let from = 3600 * hour + 60 * minute;
+        let (twelve, half) = ((hour + 11) % 12 + 1, if hour < 12 { "AM" } else { "PM" });
+        Some(Self {
+            from,
+            to: from + 60,
+            text: format!(" at {twelve}:{minute:02} {half}"),
+        })
+    }
+
+    fn word(word: &str) -> Option<Self> {
+        if word == "noon" {
+            return Self::at(12, 0, None);
+        }
+        let &(name, from, to) = PARTS.iter().find(|p| p.0 == word)?;
+        Some(Self {
+            from: 3600 * from,
+            to: 3600 * to,
+            text: format!(", {name}"),
+        })
+    }
 }
 
 /// Spring starts in March and winter in December, as on the northern half of the earth.
@@ -120,8 +174,8 @@ const WEEKDAYS: [&str; 19] = [
     "jeu", "jue", "ven", "vie", "sam", "dim",
 ];
 
-const FILLERS: [&str; 15] = [
-    "the", "of", "in", "on", "at", "and", "a", "day", "de", "du", "del", "le", "la", "el", "s",
+const FILLERS: [&str; 16] = [
+    "the", "of", "in", "on", "at", "à", "and", "a", "day", "de", "du", "del", "le", "la", "el", "s",
 ];
 
 /// A number someone typed, and whether it can only be a year: `'19`, `19年`.
@@ -144,24 +198,27 @@ impl When {
         // The 30th of February comes out as the 1st or 2nd of March.
         let real = (1..=12).contains(&m) && (1..=31).contains(&d) && civil(from) == (y, m, d);
         real.then(|| Self {
-            from,
-            to: from + 1,
+            moment: false,
+            from: from * DAY,
+            to: (from + 1) * DAY,
             text: format!("{} {d}, {y}", MONTHS[m as usize - 1]),
         })
     }
 
     fn month(y: i64, m: i64) -> Option<Self> {
         (1..=12).contains(&m).then(|| Self {
-            from: days(y, m, 1),
-            to: days(y, m + 1, 1),
+            moment: false,
+            from: days(y, m, 1) * DAY,
+            to: days(y, m + 1, 1) * DAY,
             text: format!("{} {y}", MONTHS[m as usize - 1]),
         })
     }
 
     fn year(y: i64) -> Self {
         Self {
-            from: days(y, 1, 1),
-            to: days(y + 1, 1, 1),
+            moment: false,
+            from: days(y, 1, 1) * DAY,
+            to: days(y + 1, 1, 1) * DAY,
             text: y.to_string(),
         }
     }
@@ -169,8 +226,9 @@ impl When {
     fn season(y: i64, i: usize) -> Self {
         let m = 3 + 3 * i as i64;
         Self {
-            from: days(y, m, 1),
-            to: days(y, m + 3, 1),
+            moment: false,
+            from: days(y, m, 1) * DAY,
+            to: days(y, m + 3, 1) * DAY,
             text: format!("{} {y}", SEASONS[i]),
         }
     }
@@ -182,15 +240,42 @@ impl When {
     ///
     /// The rules for days are those of the owner's own `parseDate` (@jdlien/validator-utils): a month
     /// comes before its day unless it can't.
-    pub fn parse(text: &str, now: i64) -> Option<Self> {
+    ///
+    /// A time goes with a day: "aug 24 2019 3pm", "yesterday evening". On its own it's of the day
+    /// `here`, which is when the photo on screen was taken.
+    pub fn parse(text: &str, now: i64, here: Option<i64>) -> Option<Self> {
+        let (numbers, words, clock) = read(text)?;
+        let when = match (&clock, here) {
+            (Some(_), Some(here)) if numbers.is_empty() && words.is_empty() => {
+                let (y, m, d) = civil(here.div_euclid(DAY));
+                Self::day(y, m, d)?
+            }
+            // Last night.
+            (Some(_), _) if numbers.is_empty() && matches!(&*words, [last] if last == "last") => {
+                let (y, m, d) = civil(now.div_euclid(DAY) - 1);
+                Self::day(y, m, d)?
+            }
+            _ => Self::understand(&numbers, &words, now)?,
+        };
         // Nobody took a photo before that.
-        Self::understand(text, now).filter(|w| w.from >= days(1800, 1, 1))
+        if when.from < days(1800, 1, 1) * DAY {
+            return None;
+        }
+        let Some(clock) = clock else {
+            return Some(when);
+        };
+        // Not every day of a month at three.
+        (when.to - when.from == DAY).then(|| Self {
+            from: when.from + clock.from,
+            to: when.from + clock.to,
+            text: when.text + &clock.text,
+            moment: clock.to - clock.from == 60,
+        })
     }
 
-    fn understand(text: &str, now: i64) -> Option<Self> {
+    fn understand(numbers: &[Number], words: &[String], now: i64) -> Option<Self> {
         let today = now.div_euclid(DAY);
         let (this_year, this_month, _) = civil(today);
-        let (numbers, words) = read(text)?;
         let full = |n: Number| match n.n {
             y if n.digits > 2 => y,
             y if 2000 + y <= this_year => 2000 + y,
@@ -201,7 +286,8 @@ impl When {
             .is_some_and(|w| w == "last" || w == "previous");
         // The latest that has begun, or with "last" the one before if that's still going on.
         let latest = |of: &dyn Fn(i64) -> Option<Self>| {
-            let begun = |w: &Self| w.from <= today && !(last && today < w.to);
+            let midnight = today * DAY;
+            let begun = |w: &Self| w.from <= midnight && !(last && midnight < w.to);
             // Eight years back there's a February 29 for sure, even around 1900.
             (0..=8).filter_map(|back| of(this_year - back)).find(begun)
         };
@@ -209,13 +295,13 @@ impl When {
         let phrase = words[usize::from(last)..].join(" ");
         let month = MONTH_WORDS.iter().find(|(m, _)| phrase.starts_with(m));
         let month = month.map(|&(_, m)| m);
-        let year = || match *numbers.as_slice() {
+        let year = || match *numbers {
             [] => Some(None),
             [n] if n.is_year() || n.digits == 2 => Some(Some(full(n))),
             _ => None,
         };
 
-        match (&*phrase, numbers.as_slice()) {
+        match (&*phrase, numbers) {
             ("", []) => return None,
             ("today" | "now", []) => {
                 let (y, m, d) = civil(today);
@@ -235,7 +321,7 @@ impl When {
             _ => {}
         }
         if let [unit, "ago"] | [_, unit, "ago"] = *words.as_slice() {
-            let n = match (numbers.as_slice(), words.len()) {
+            let n = match (numbers, words.len()) {
                 ([n], 2) => n.n,
                 ([], 2) => 1,
                 ([], 3) => 1 + COUNT.iter().position(|w| *w == words[0])? as i64,
@@ -281,7 +367,7 @@ impl When {
             if phrase.contains(' ') {
                 return None;
             }
-            return match *numbers.as_slice() {
+            return match *numbers {
                 [] => latest(&|y| Self::month(y, m)),
                 [n] if n.is_year() => Self::month(full(n), m),
                 [d] => latest(&|y| Self::day(y, m, d.n)),
@@ -293,7 +379,7 @@ impl When {
         if !phrase.is_empty() || last {
             return None;
         }
-        match *numbers.as_slice() {
+        match *numbers {
             [n] if n.digits == 8 => Self::day(n.n / 10_000, n.n / 100 % 100, n.n % 100),
             [n] if n.digits == 6 => {
                 let (y, rest) = (n.n / 100, n.n % 100);
@@ -327,7 +413,7 @@ impl When {
 
     /// From its first second to its last, on the local clock.
     pub fn span(&self) -> Span {
-        (self.from * DAY, self.to * DAY)
+        (self.from, self.to)
     }
 }
 
@@ -336,11 +422,11 @@ const COUNT: [&str; 12] = [
     "twelve",
 ];
 
-/// The numbers and the words in `text`, without what says nothing: the weekday, the time of day,
-/// "the" and "of". `None` when a number is too long to be one.
-fn read(text: &str) -> Option<(Vec<Number>, Vec<String>)> {
+/// The numbers, the words and the time of day in `text`, without what says nothing: the weekday,
+/// "the" and "of". `None` when a number is too long to be one, or a time isn't any.
+fn read(text: &str) -> Option<(Vec<Number>, Vec<String>, Option<Clock>)> {
     let text: Vec<char> = text.to_lowercase().replace('’', "'").chars().collect();
-    let (mut numbers, mut words) = (Vec::new(), Vec::new());
+    let (mut numbers, mut words, mut clock) = (Vec::new(), Vec::new(), None);
     let mut i = 0;
     let run = |from: usize, is: &dyn Fn(char) -> bool| {
         text[from..].iter().take_while(|&&c| is(c)).count()
@@ -352,19 +438,50 @@ fn read(text: &str) -> Option<(Vec<Number>, Vec<String>)> {
             let n = text[i..i + digits].iter().collect::<String>();
             let quoted = i > 0 && text[i - 1] == '\'' && digits == 2;
             i += digits;
-            if text.get(i) == Some(&':') {
-                i += run(i, &|c| c == ':' || c.is_ascii_digit()); // 14:05
+            // 14:05, 14:05:09, 2:05 pm, 2pm, 2p, 14h, 14h05. Not the 3a of 3 août.
+            let colon = matches!(text.get(i), Some(':' | 'h')) && digits <= 2;
+            let mut end = i;
+            let mut minute = 0;
+            if colon {
+                let two = run(i + 1, &|c| c.is_ascii_digit());
+                if two > 0 || text[i] == 'h' {
+                    let m = text[i + 1..i + 1 + two].iter().collect::<String>();
+                    minute = if two == 0 { 0 } else { m.parse().ok()? };
+                    end = i + 1 + two;
+                    end += run(end, &|c| c == ':' || c.is_ascii_digit()); // seconds
+                }
+            }
+            let space = run(end, &char::is_whitespace);
+            let half = text
+                .get(end + space)
+                .copied()
+                .filter(|c| matches!(c, 'a' | 'p'));
+            let after = &text[(end + space + 1).min(text.len())..];
+            let dotted = after
+                .iter()
+                .filter(|c| **c != '.')
+                .take(2)
+                .collect::<Vec<_>>();
+            let half = half.filter(|_| match dotted.as_slice() {
+                [] => true,
+                [c, ..] if !c.is_alphanumeric() => true,
+                [&'m', rest @ ..] => rest.first().is_none_or(|c| !c.is_alphanumeric()),
+                _ => false,
+            });
+            if digits <= 2 && (end > i || half.is_some()) {
+                if half.is_some() {
+                    end += space + 1;
+                    end += run(end, &|c| c == '.' || c == 'm');
+                }
+                if clock.is_some() {
+                    return None;
+                }
+                clock = Some(Clock::at(n.parse().ok()?, minute, half)?);
+                i = end;
                 continue;
             }
             let space = run(i, &char::is_whitespace);
             let unit = text.get(i + space);
-            if digits <= 2
-                && matches!(unit, Some('a' | 'p'))
-                && text.get(i + space + 1) == Some(&'m')
-            {
-                i += space + 2; // 2 pm
-                continue;
-            }
             let year = quoted || matches!(unit, Some('年' | '년'));
             if matches!(unit, Some('年' | '년' | '月' | '월' | '日' | '일')) {
                 i += space + 1;
@@ -383,8 +500,11 @@ fn read(text: &str) -> Option<(Vec<Number>, Vec<String>)> {
             let after_number = i > 0 && text[i - 1].is_ascii_digit();
             i += letters;
             let ordinal = after_number && matches!(&*word, "st" | "nd" | "rd" | "th" | "er");
-            let time = matches!(&*word, "am" | "pm")
-                || (after_number && matches!(&*word, "t" | "a" | "p"));
+            let time = after_number && word == "t";
+            if let (Some(part), None) = (Clock::word(&word), &clock) {
+                clock = Some(part);
+                continue;
+            }
             // "mar" is March, "mardi" and "martes" are Tuesdays.
             let weekday =
                 WEEKDAYS.iter().any(|d| word.starts_with(d)) && !word.starts_with("month");
@@ -395,7 +515,7 @@ fn read(text: &str) -> Option<(Vec<Number>, Vec<String>)> {
             i += 1;
         }
     }
-    Some((numbers, words))
+    Some((numbers, words, clock))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -490,7 +610,7 @@ mod tests {
     const NOW: i64 = 1_798_032_600;
 
     fn when(text: &str) -> When {
-        When::parse(text, NOW).unwrap_or_else(|| panic!("{text}"))
+        When::parse(text, NOW, None).unwrap_or_else(|| panic!("{text}"))
     }
 
     fn at(text: &str) -> i64 {
@@ -546,9 +666,6 @@ mod tests {
             ("2019年8月", "August 2019"),
             ("19年8月", "August 2019"),
             ("2019-08-24", "August 24, 2019"),
-            ("2019-08-24 14:05", "August 24, 2019"),
-            ("2019-08-24T14:05:09", "August 24, 2019"),
-            ("24 aug 2019, 2 pm", "August 24, 2019"),
             ("August 24, 2019", "August 24, 2019"),
             ("Saturday 24 Aug. 2019", "August 24, 2019"),
             ("le mardi 3 mars 2019", "March 3, 2019"),
@@ -584,7 +701,7 @@ mod tests {
             ("halloween", "October 31, 2026"),
             ("Canada Day 2017", "July 1, 2017"),
         ] {
-            let when = When::parse(text, NOW).map(|w| w.text);
+            let when = When::parse(text, NOW, None).map(|w| w.text);
             assert_eq!(when.as_deref(), Some(means), "{text}");
         }
         for text in [
@@ -605,11 +722,116 @@ mod tests {
             "2019 aug sep",
             "5000 years ago",
             "13:30",
+            "aug 2019 3pm",
+            "2019-08-24 25:00",
+            "2019-08-24 13 pm",
+            "2019-08-24 3pm 4pm",
             "٢٠١٩",
             "99999999999999999999",
         ] {
-            assert_eq!(When::parse(text, NOW), None, "{text}");
+            assert_eq!(When::parse(text, NOW, None), None, "{text}");
         }
+    }
+
+    /// The owner's idea: a time as well, without getting in the way of a date.
+    #[test]
+    fn a_time_goes_with_a_day() {
+        // The photo on screen is from the first of May, at ten to nine in the evening.
+        let here = Some(at("2019-05-01") + 20 * 3600 + 50 * 60);
+        for (text, means, from, minutes) in [
+            (
+                "2019-08-24 14:05",
+                "August 24, 2019 at 2:05 PM",
+                "2019-08-24 14:05",
+                1,
+            ),
+            (
+                "2019-08-24T14:05:09",
+                "August 24, 2019 at 2:05 PM",
+                "2019-08-24 14:05",
+                1,
+            ),
+            (
+                "aug 24 2019 3pm",
+                "August 24, 2019 at 3:00 PM",
+                "2019-08-24 15:00",
+                1,
+            ),
+            (
+                "3 p.m. on august 24, 2019",
+                "August 24, 2019 at 3:00 PM",
+                "2019-08-24 15:00",
+                1,
+            ),
+            (
+                "8/24/19 2:05p",
+                "August 24, 2019 at 2:05 PM",
+                "2019-08-24 14:05",
+                1,
+            ),
+            (
+                "24 août 2019, 14h05",
+                "August 24, 2019 at 2:05 PM",
+                "2019-08-24 14:05",
+                1,
+            ),
+            (
+                "le 3 août 2019 à 14h",
+                "August 3, 2019 at 2:00 PM",
+                "2019-08-03 14:00",
+                1,
+            ),
+            (
+                "aug 24 2019 12 am",
+                "August 24, 2019 at 12:00 AM",
+                "2019-08-24 00:00",
+                1,
+            ),
+            (
+                "aug 24 2019 noon",
+                "August 24, 2019 at 12:00 PM",
+                "2019-08-24 12:00",
+                1,
+            ),
+            (
+                "2001-04-20 4:00p",
+                "April 20, 2001 at 4:00 PM",
+                "2001-04-20 16:00",
+                1,
+            ),
+            (
+                "yesterday 9:30 pm",
+                "December 22, 2026 at 9:30 PM",
+                "2026-12-22 21:30",
+                1,
+            ),
+            (
+                "christmas morning",
+                "December 25, 2025, morning",
+                "2025-12-25 05:00",
+                420,
+            ),
+            (
+                "the evening of 2019-08-24",
+                "August 24, 2019, evening",
+                "2019-08-24 17:00",
+                240,
+            ),
+            (
+                "last night",
+                "December 22, 2026, night",
+                "2026-12-22 21:00",
+                180,
+            ),
+            ("3pm", "May 1, 2019 at 3:00 PM", "2019-05-01 15:00", 1),
+            ("morning", "May 1, 2019, morning", "2019-05-01 05:00", 420),
+        ] {
+            let when = When::parse(text, NOW, here).unwrap_or_else(|| panic!("{text}"));
+            let (a, b) = when.span();
+            assert_eq!((&*when.text, &*stamp(a)), (means, from), "{text}");
+            assert_eq!((b - a, when.moment), (60 * minutes, minutes == 1), "{text}");
+        }
+        assert!(!when("aug 3 2019").moment && !when("3 août 2019").moment);
     }
 
     /// The owner's own parser, whose rules these are (@jdlien/validator-utils), and its tests. Years
@@ -638,7 +860,6 @@ mod tests {
             ("12-30", 2025, 12, 30),
             ("Saturday 30 Jan 2001", 2001, 1, 30),
             ("30 Jan 2001 Mon", 2001, 1, 30),
-            ("2001-04-20 4:00p", 2001, 4, 20),
             ("25 12 2022", 2022, 12, 25),
             ("25-12-23", 2023, 12, 25),
             ("85-01-02", 1985, 1, 2),
@@ -648,7 +869,7 @@ mod tests {
             ("2024 年 1 月 15 日", 2024, 1, 15),
             ("2024年1月15", 2024, 1, 15),
         ] {
-            assert_eq!(When::parse(text, NOW), When::day(y, m, d), "{text}");
+            assert_eq!(When::parse(text, NOW, None), When::day(y, m, d), "{text}");
         }
     }
 
@@ -695,8 +916,14 @@ mod tests {
         ];
         for _ in 0..200_000 {
             let text: String = (0..rnd(8)).map(|_| bits[rnd(bits.len())]).collect();
-            if let Some(w) = When::parse(&text, NOW) {
+            if let Some(w) = When::parse(&text, NOW, None) {
                 assert!(w.from < w.to && !w.text.is_empty(), "{text}");
+                assert!(
+                    w.from % DAY == 0
+                        || w.text.contains(" at ")
+                        || w.text.matches(',').count() == 2,
+                    "{text}"
+                );
             }
         }
     }

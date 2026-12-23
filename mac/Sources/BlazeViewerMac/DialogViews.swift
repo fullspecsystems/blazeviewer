@@ -180,8 +180,8 @@ struct DateSheetView: View {
     var body: some View {
         let meant = model.dateMeant(input)
         VStack(alignment: .leading, spacing: 12) {
-            Text("Go to Date").font(.headline)
-            TextField("Enter any date", text: $input)
+            Text("Go to Date/Time").font(.headline)
+            TextField("Enter any date or time", text: $input)
                 .focused($focused)
                 .onAppear { focused = true }
             // Always one line, so the sheet doesn't jump while someone types.
