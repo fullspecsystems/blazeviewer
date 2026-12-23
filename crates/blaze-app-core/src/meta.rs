@@ -38,6 +38,8 @@ pub struct PhotoMeta {
     /// into a file learns it was non-conforming. `None` for a clean decode. Derived
     /// from [`blaze_decode::DecodedImage::recovered`]; RAM-only, never persisted.
     pub recovered: Option<String>,
+    /// [`blaze_decode::DecodedImage::taken`], for the dates going by (task #274).
+    pub taken: Option<i64>,
 }
 
 pub(crate) fn model_number(value: f64) -> String {

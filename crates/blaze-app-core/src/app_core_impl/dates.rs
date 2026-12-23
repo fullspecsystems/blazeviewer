@@ -120,28 +120,44 @@ impl AppCore {
         // Random photos have random dates, and nobody could read those.
         let along = self.playlist.last_direction() != Direction::Random;
         let (item, now) = (self.displayed_item, self.now);
-        if let Some(view) = self.library_view.as_mut().filter(|_| along) {
-            view.passing.look(item, blazing || rush, now);
+        if along {
+            self.passing.look(item, blazing || rush, now);
         }
+        let date = self.passing.is_up(now) && item.is_some_and(|i| self.item_stamp(i).is_some());
+        self.passing.note(date, now);
     }
 
     /// When the date going by comes down.
     pub(super) fn passing_wake(&self) -> Option<Instant> {
-        let view = self.library_view.as_ref()?;
-        view.passing.until.filter(|_| view.passing.is_up(self.now))
+        self.passing.until.filter(|_| self.passing.is_up(self.now))
     }
 
-    /// The date of the photo going by, "2019-08-24 14:05", while someone moves fast through a list
-    /// that's sorted by date. It takes the place of the info line, whether that's open or not. The host
-    /// writes it as `settings.passing_date` says, so that every part stays where it is.
+    /// The date of the photo going by, "2019-08-24 14:05", while someone moves fast. It takes the place
+    /// of the info line, whether that's open or not. The host writes it as `settings.passing_date` says,
+    /// so that every part stays where it is. Empty: this one has no date, and others did, so the place
+    /// stays.
+    ///
+    /// An album someone arranged isn't sorted by date, so its dates would only jump about. A folder may
+    /// not be either, but photos from a camera mostly are, by their names.
     pub fn date_passing(&self) -> Option<String> {
-        let up = self.library_view.as_ref()?.passing.is_up(self.now)
+        let up = self.shows_dates
+            && self.passing.is_up(self.now)
+            && self.passing.dated
             && self.settings.passing_date != PassingDate::Off
             && !self.panels.hidden
             && self.video_osd.is_none()
-            && self.album_order() != 2
-            && self.source.remote();
-        self.library_stamp(self.displayed_item.filter(|_| up)?)
+            && !(self.source.remote() && self.album_order() == 2);
+        let stamp = || self.item_stamp(self.displayed_item?);
+        up.then(|| stamp().unwrap_or_default())
+    }
+
+    /// When a photo was taken, or for a file that doesn't say, when it was last changed.
+    fn item_stamp(&self, item: usize) -> Option<String> {
+        if self.source.remote() {
+            return self.library_stamp(item);
+        }
+        let taken = self.meta_cache.get(&item)?.taken?;
+        Some(crate::dates::stamp(taken))
     }
 
     /// To the photo taken last. It may be at the end of the list, and that's not always here yet.
@@ -495,6 +511,59 @@ mod tests {
         assert_eq!(go("evening"), (1, true), "there are none");
         assert_eq!(go("aug 23 2019 1pm"), (4, false));
         assert_eq!(go("aug 25 2019 1am"), (0, true), "from the day before");
+    }
+
+    /// Folders as well (task #274). Every photo's date comes with its picture.
+    #[test]
+    fn dates_go_by_in_a_folder() {
+        let mut core = super::super::test_support::test_core();
+        core.now = std::time::Instant::now();
+        let photo = |taken: Option<i64>| crate::meta::PhotoMeta {
+            rel: "a.jpg".into(),
+            w: 40,
+            h: 30,
+            size: None,
+            codec: "JPEG",
+            animated: None,
+            pages: None,
+            model: None,
+            recovered: None,
+            taken,
+        };
+        let dates = [
+            None,
+            Some("2019-08-24 14:05"),
+            None,
+            Some("2019-08-25 09:00"),
+        ];
+        for (i, date) in dates.into_iter().enumerate() {
+            core.meta_cache.insert(i, photo(date.map(utc)));
+        }
+        let mut hold = |item: usize, held: bool| {
+            core.now += Duration::from_millis(16);
+            core.displayed_item = Some(item);
+            core.tick_passing(held);
+            core.date_passing()
+        };
+        assert_eq!(hold(1, true), None, "the shell doesn't show dates");
+        core.shows_dates = true;
+        let mut hold = |item: usize, held: bool| {
+            core.now += Duration::from_millis(16);
+            core.displayed_item = Some(item);
+            core.tick_passing(held);
+            core.date_passing()
+        };
+        assert_eq!(hold(1, true).as_deref(), Some("2019-08-24 14:05"));
+        assert_eq!(hold(2, true).as_deref(), Some(""), "the place stays");
+        assert_eq!(hold(3, false).as_deref(), Some("2019-08-25 09:00"));
+        core.now += Duration::from_secs(2);
+        core.tick_passing(false);
+        assert_eq!(core.date_passing(), None);
+        // Nothing with a date yet, so the info line stays.
+        core.now += Duration::from_millis(16);
+        core.displayed_item = Some(0);
+        core.tick_passing(true);
+        assert_eq!(core.date_passing(), None);
     }
 
     /// New Year in Rome: half past midnight there, and still the afternoon before in Vancouver.

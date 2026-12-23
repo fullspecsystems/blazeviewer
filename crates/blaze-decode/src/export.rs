@@ -94,6 +94,7 @@ pub fn display_from_export_image(img: &blaze_encode::ExportImage) -> DecodedImag
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     }
 }
 

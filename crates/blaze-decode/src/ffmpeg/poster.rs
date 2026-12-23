@@ -469,6 +469,7 @@ fn assemble_poster(
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     })
 }
 

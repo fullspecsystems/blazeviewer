@@ -74,6 +74,7 @@ pub(super) fn rgba_full(w: u32, h: u32, orig_w: u32, orig_h: u32) -> blaze_decod
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     }
 }
 
@@ -172,6 +173,7 @@ pub(super) fn poster_payload(item: usize, fitted: (u32, u32)) -> blaze_decode::P
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     };
     blaze_decode::PosterSelection {
         choice: blaze_decode::PosterChoice {

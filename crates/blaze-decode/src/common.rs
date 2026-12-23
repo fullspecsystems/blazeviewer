@@ -142,6 +142,7 @@ pub(crate) fn finalize_oriented(
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     })
 }
 
@@ -208,6 +209,7 @@ pub(crate) fn pack_hdr_scrgb(
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     })
 }
 

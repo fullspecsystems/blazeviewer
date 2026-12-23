@@ -108,8 +108,7 @@ final class CoreModel {
     /// The one-line info readout (`i`) — the last HUD element to go native. `rel · W×H ·
     /// CODEC[· Live]`, in a small bottom-corner pill; `align` is 0 left / 1 center / 2 right.
     private(set) var infoLineVisible = false
-    /// The date of the photo going by while someone moves fast through a photo library. It keeps the
-    /// last one while it fades.
+    /// The date of the photo going by while someone moves fast. It keeps the last one while it fades.
     private(set) var datePassing = PassingDateFormat.Written()
     @ObservationIgnored private var datePassingStamp = ""
     @ObservationIgnored private var datePassingFormat = PassingDateFormat(.iso, date: "", time: "")
@@ -2687,9 +2686,13 @@ final class CoreModel {
                 datePassingStamp = ""
                 infoLineAlign = Int(core.info_line_align())
             }
-            if passing != datePassingStamp, let written = datePassingFormat.write(passing) {
+            if passing != datePassingStamp {
                 datePassingStamp = passing
-                datePassing = written
+                if let written = datePassingFormat.write(passing) {
+                    datePassing = written
+                } else {
+                    datePassing.isKnown = false  // a photo without a date among others
+                }
             }
         }
         if passing.isEmpty == datePassingVisible {

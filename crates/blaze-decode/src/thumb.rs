@@ -55,6 +55,7 @@ fn derive_rgba8(img: DecodedImage, fit: FitBox) -> Result<DecodedImage, DecodeEr
         pages: img.pages,
         model: None,
         recovered: None,
+        taken: None,
     })
 }
 
@@ -117,6 +118,7 @@ fn derive_f16(img: DecodedImage, fit: FitBox) -> Option<DecodedImage> {
         pages: img.pages,
         model: None,
         recovered: None,
+        taken: None,
     })
 }
 
@@ -320,6 +322,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         }
     }
 
@@ -429,6 +432,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         let t = derive_thumbnail(img, 512).unwrap();
         assert_eq!(t.format, PixelFormat::Rgba8);
@@ -475,6 +479,7 @@ mod tests {
                 pages: None,
                 model: None,
                 recovered: None,
+                taken: None,
             };
             let tile = derive_thumbnail(img, 512).unwrap().pixels;
             for (name, got) in [("tile", tile), ("motion", motion)] {
@@ -516,6 +521,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         let t = derive_f16(
             img,
@@ -548,6 +554,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         assert!(derive_thumbnail(img, 512).is_none());
     }

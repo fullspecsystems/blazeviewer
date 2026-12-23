@@ -548,6 +548,7 @@ pub fn meta_for(
         pages: img.pages,
         model: img.model.clone(),
         recovered: img.recovered.clone(),
+        taken: img.taken,
     }
 }
 
@@ -776,6 +777,29 @@ pub fn decode_item_for(
     purpose: crate::decode_pool::Purpose,
     cancel: &AtomicBool,
 ) -> Result<DecodedImage, DecodeError> {
+    let mut img = decode_for_purpose(source, item, fit, allow_preview, purpose, cancel)?;
+    if purpose == crate::decode_pool::Purpose::Display && img.taken.is_none() {
+        img.taken = file_date(source, item);
+    }
+    Ok(img)
+}
+
+/// When an item's file was last changed. Pages of a PDF all have the same one, which says nothing,
+/// and what's in an archive has none of its own. Asks the disk, so only on a worker.
+fn file_date(source: &dyn ItemSource, item: usize) -> Option<i64> {
+    let path = source.path(item).filter(|_| source.page(item).is_none())?;
+    let changed = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(blaze_decode::local_time(changed))
+}
+
+fn decode_for_purpose(
+    source: &dyn ItemSource,
+    item: usize,
+    fit: Option<FitBox>,
+    allow_preview: bool,
+    purpose: crate::decode_pool::Purpose,
+    cancel: &AtomicBool,
+) -> Result<DecodedImage, DecodeError> {
     // Preview-first for big JPEGs (#106.5): a `Display` preview want shows the embedded
     // EXIF thumbnail from a bounded ~256 KB prefix read INSTANTLY, then the full decode
     // (the sharpen/`allow_preview = false` want) upgrades it in place — turning a 7 s black
@@ -791,7 +815,8 @@ pub fn decode_item_for(
         )
     {
         if let Ok(prefix) = source.bytes_prefix(item, PREVIEW_PREFIX_BYTES) {
-            if let Some(img) = blaze_decode::jpeg_preview_first(&prefix) {
+            if let Some(mut img) = blaze_decode::jpeg_preview_first(&prefix) {
+                img.taken = blaze_decode::date_taken(&prefix);
                 return Ok(img);
             }
         }
@@ -1059,6 +1084,7 @@ pub fn decode_item_cancellable(
     // worker (or the sync first-paint), never on the event loop. The pixels stay the
     // still first frame; only `decode_animation` (on `P`) decodes the whole sequence.
     img.animated = blaze_decode::detect_animation(&bytes);
+    img.taken = blaze_decode::date_taken(&bytes);
     Ok(img)
 }
 
@@ -1087,6 +1113,7 @@ pub fn video_placeholder(container: crate::video::VideoContainer) -> DecodedImag
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     }
 }
 
@@ -1267,6 +1294,7 @@ pub fn archive_placeholder(kind: blaze_source::ArchiveKind) -> DecodedImage {
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     }
 }
 
@@ -2435,5 +2463,33 @@ mod tests {
         ] {
             assert!(!archive_placeholder(kind).codec.is_empty(), "{kind:?}");
         }
+    }
+
+    /// The date taken when the photo says it, and otherwise when its file was last changed (task #274).
+    #[test]
+    fn a_picture_brings_its_date() {
+        use crate::decode_pool::Purpose;
+        let dir = tempfile::tempdir().unwrap();
+        // A bitmap of one pixel.
+        let mut bmp =
+            b"BM\x3A\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+        bmp.resize(58, 0);
+        let plain = dir.path().join("a.bmp");
+        std::fs::write(&plain, bmp).unwrap();
+        let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_566_655_509);
+        let file = std::fs::File::options().write(true).open(&plain).unwrap();
+        file.set_modified(changed).unwrap();
+        drop(file);
+        let source = blaze_source::FsSource::new(vec![plain]);
+        let get = |purpose| {
+            decode_item_for(&source, 0, None, true, purpose, &AtomicBool::new(false)).unwrap()
+        };
+        assert_eq!(
+            get(Purpose::Display).taken,
+            Some(blaze_decode::local_time(changed))
+        );
+        assert_eq!(get(Purpose::Thumb).taken, None, "nobody asks for it there");
+        // On the main thread the disk isn't asked. The worker's picture adds it later.
+        assert_eq!(decode_item(&source, 0, None, true).unwrap().taken, None);
     }
 }

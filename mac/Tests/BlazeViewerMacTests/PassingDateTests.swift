@@ -32,6 +32,7 @@ final class PassingDateTests: XCTestCase {
         XCTAssertEqual(time("00:30", "a h:mm"), ["12:30", "AM"])
         XCTAssertEqual(time("12:30", "h:mm a"), ["12:30", "PM"])
         XCTAssertNil(PassingDateFormat(.iso).write("yesterday"))
+        XCTAssertNil(PassingDateFormat(.iso).write("-"), "what the core says for a photo without a date")
     }
 
     func testTheListInSettings() {

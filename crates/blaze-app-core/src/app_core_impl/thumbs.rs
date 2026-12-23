@@ -123,6 +123,7 @@ impl AppCore {
                         pages: e.payload.pages,
                         model: None,
                         recovered: None,
+                        taken: None,
                     };
                     let rep_kind = self.display_kind();
                     self.pending_uploads
@@ -510,6 +511,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.thumbs_capture(Outcome::synthetic(
             2,
@@ -550,6 +552,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         }
     }
 

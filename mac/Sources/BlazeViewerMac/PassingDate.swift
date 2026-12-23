@@ -17,6 +17,8 @@ struct PassingDateFormat: Equatable {
         /// "14:05", or "\u{2007}2:05" with AM or PM.
         var time = ""
         var half = ""
+        /// Otherwise it's the last photo's, which only holds the place.
+        var isKnown = true
 
         var text: String { before + month + after }
     }
@@ -188,6 +190,7 @@ struct DatePassingView: View {
             .font(Font(Self.timeFont))
             .foregroundStyle(.secondary)
         }
+        .opacity(date.isKnown ? 1 : 0)
         .lineLimit(1)
         .fixedSize()
         .padding(.horizontal, 14)

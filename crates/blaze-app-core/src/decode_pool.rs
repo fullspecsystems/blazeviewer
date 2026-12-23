@@ -1107,6 +1107,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         }
     }
 

@@ -1274,6 +1274,7 @@ fn the_date_goes_by_while_a_key_is_held() {
     };
     let mut r = opening_with(|fake| fake.dated.store(true, Ordering::Relaxed));
     r.settle();
+    r.core.shows_dates = true;
     r.pass(1000);
     assert_eq!(r.core.date_passing(), None, "nobody is moving");
     r.forward();

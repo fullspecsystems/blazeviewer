@@ -208,6 +208,7 @@ impl AppCoreHandle {
         core.native_thumbs = true; // the SwiftUI Thumbnails strip (task #83)
         core.native_toast = true;
         core.native_info = true;
+        core.shows_dates = true;
         core.native_play = true;
         // AI describe / Ask can use Apple's on-device model (macOS 27+, task #44.5); the
         // core's policy asks it whether it's available each time.
@@ -2633,9 +2634,11 @@ impl AppCoreHandle {
         self.core.info_line_visible()
     }
 
-    /// The date going by while someone moves fast through a photo library, or empty (task #268).
+    /// The date going by while someone moves fast, or empty (task #268). "-" = this one has no date,
+    /// but the place stays.
     fn date_passing(&self) -> String {
-        self.core.date_passing().unwrap_or_default()
+        let date = self.core.date_passing();
+        date.map_or(String::new(), |d| if d.is_empty() { "-".into() } else { d })
     }
 
     /// How to write it, as in the settings form.

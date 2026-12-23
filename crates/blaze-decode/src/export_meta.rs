@@ -61,7 +61,7 @@ fn tiff_structured(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
 }
 
 /// A JPEG XL container's `Exif` box payload, past its 4-byte TIFF-header offset.
-fn jxl_exif(bytes: &[u8]) -> Option<&[u8]> {
+pub(crate) fn jxl_exif(bytes: &[u8]) -> Option<&[u8]> {
     const SIGNATURE: &[u8] = b"\0\0\0\x0CJXL \r\n\x87\n";
     if !bytes.starts_with(SIGNATURE) {
         return None;

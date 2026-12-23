@@ -6,6 +6,8 @@
 //!
 //! Times are seconds since 1970. A span is a from and a to, without the to itself.
 
+use std::time::{Duration, Instant};
+
 const DAY: i64 = 86_400;
 const MONTHS: [&str; 12] = [
     "January",
@@ -602,6 +604,48 @@ pub fn clock_name(zone: &str) -> String {
     format!("{} time", city.replace('_', " "))
 }
 
+/// Whether someone is moving fast, for the dates going by (tasks #268 and #274).
+#[derive(Default)]
+pub struct Passing {
+    seen: Option<usize>,
+    /// When the last few photos came up, latest first.
+    changes: [Option<Instant>; 4],
+    /// The date stays up until then.
+    pub until: Option<Instant>,
+    /// One of them had a date. Until then there's nothing to show.
+    pub dated: bool,
+}
+
+impl Passing {
+    /// How long the date stays after the last fast step.
+    const LINGER: Duration = Duration::from_secs(1);
+
+    /// `item` is on screen. `fast` while a key is held, or slides rush by. Tapping a key quickly is as
+    /// good: four photos in a second.
+    pub fn look(&mut self, item: Option<usize>, fast: bool, now: Instant) {
+        let changed = self.seen != item;
+        if changed {
+            self.seen = item;
+            self.changes.rotate_right(1);
+            self.changes[0] = Some(now);
+        }
+        let since = |t: Instant| now.saturating_duration_since(t);
+        let tapped = changed && self.changes[3].is_some_and(|t| since(t) <= Duration::from_secs(1));
+        if fast || tapped {
+            self.until = Some(now + Self::LINGER);
+        }
+    }
+
+    /// The photo on screen has a date, or it doesn't.
+    pub fn note(&mut self, date: bool, now: Instant) {
+        self.dated = self.is_up(now) && (self.dated || date);
+    }
+
+    pub fn is_up(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1015,5 +1059,30 @@ mod tests {
             clock_name("America/Argentina/Buenos_Aires"),
             "Buenos Aires time"
         );
+    }
+
+    #[test]
+    fn fast_is_a_held_key_or_four_photos_in_a_second() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // One photo a third of a second.
+        let mut p = Passing::default();
+        for (i, ms) in [0, 400, 800, 1200, 1600].into_iter().enumerate() {
+            p.look(Some(i), false, at(ms));
+            assert!(!p.is_up(at(ms)), "{ms}");
+        }
+        // Four a second. It goes one second after the last.
+        let mut p = Passing::default();
+        for (i, ms) in [0, 300, 600].into_iter().enumerate() {
+            p.look(Some(i), false, at(ms));
+            assert!(!p.is_up(at(ms)), "{ms}");
+        }
+        p.look(Some(3), false, at(900));
+        p.look(Some(3), false, at(950));
+        assert!(p.is_up(at(1899)) && !p.is_up(at(1900)));
+        // A held key.
+        let mut p = Passing::default();
+        p.look(Some(0), true, at(0));
+        assert!(p.is_up(at(999)) && !p.is_up(at(1000)));
     }
 }

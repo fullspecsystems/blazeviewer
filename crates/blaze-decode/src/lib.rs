@@ -152,9 +152,11 @@ pub fn fuzz_dovi_nal(data: &[u8]) {
 // Shared ISOBMFF/`colr` parsing for the HEVC/AV1 container backends (WIC, Image I/O,
 // libheif). Only compiled where one of them is — keeps non-HEIC targets (e.g. a
 // libheif-less Linux bench build) dead-code-free.
+mod date_taken;
 #[cfg(any(windows, target_os = "macos", heic_libheif))]
 mod isobmff;
 mod jxl;
+
 // The CPU libheif HEVC backend: Windows (vcpkg static) and Linux (system shared
 // lib). `heic_libheif` is set by build.rs when the `libheif` feature is on for a
 // supported target — a single flag so the gates below don't repeat the cfg.
@@ -279,6 +281,7 @@ pub use ffmpeg::video_producer::run_ff_video_producer;
 // macOS AVSampleBufferDisplayLayer presenter compressed access units + the
 // hvcC/avcC/DoVi config a CMVideoFormatDescription needs.
 pub use common::exif_orientation;
+pub use date_taken::{date_taken, local_time};
 pub use export::{
     decode_named_bytes_for_export, decode_named_bytes_for_export_at, export_source_from_decoded,
     read_export_metadata, ExportDecodeError,
@@ -485,6 +488,9 @@ pub struct DecodedImage {
     /// details-panel notice so a user digging into a file learns the full story. `None`
     /// for a clean decode. RAM-only, never persisted (privacy).
     pub recovered: Option<String>,
+    /// When the photo was taken, on the camera's clock (see [`date_taken`]). Or, for a file that
+    /// doesn't say, when it was last changed, on this computer's.
+    pub taken: Option<i64>,
 }
 
 impl DecodedImage {
@@ -678,6 +684,7 @@ impl ImageDecoder for SolidColorDecoder {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         })
     }
 

@@ -827,6 +827,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         });
         core.target_item = Some(0);
         core.mark_resolved(0);

@@ -227,6 +227,7 @@ impl AppCore {
             animated: None,
             model: None,
             recovered: None,
+            taken: None,
         }))
     }
 
@@ -279,6 +280,7 @@ mod readout_tests {
             animated: None,
             model: None,
             recovered: None,
+            taken: None,
         });
         assert_eq!(
             c.info_line_content().unwrap(),

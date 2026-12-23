@@ -370,6 +370,8 @@ impl AppCore {
             toast_native: None,
             toast_seq: 0,
             nav_tip: Default::default(),
+            passing: Default::default(),
+            shows_dates: false,
             wait_started: None,
             pie_finish: None,
             pie_glow_started: None,
@@ -3099,6 +3101,7 @@ impl AppCore {
                                 pages: p.pages,
                                 model: None,
                                 recovered: None,
+                                taken: None,
                             }
                         });
                         match tile {
@@ -4769,6 +4772,9 @@ impl AppCore {
                 }
                 continue;
             }
+            if let Some(m) = self.meta_cache.get_mut(&item).filter(|m| m.taken.is_none()) {
+                m.taken = img.taken; // the first picture comes without asking the disk
+            }
             if !self.meta_cache.contains_key(&item) {
                 let m = meta_for(self.source.as_ref(), item, &self.root, img);
                 self.meta_cache.insert(item, m);
@@ -5717,6 +5723,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         // Fill a regenerable cache past the high-water mark, and a user-edit map alongside it.
         for i in 0..6000 {
@@ -5805,6 +5812,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.meta_cache.insert(0, preview.clone());
         core.current = Some(preview);
@@ -5890,6 +5898,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         });
         core.displayed_item = Some(0);
         core.dispatch_action(Action::Info); // line on
@@ -6649,6 +6658,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         });
         core.invalidate_geometry();
         assert_eq!(
@@ -6704,6 +6714,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         }
     }
 
@@ -7022,6 +7033,7 @@ mod tests {
                 pages: None,
                 model: None,
                 recovered: None,
+                taken: None,
             }
         };
         let mut p0 = poster_payload(0, (800, 450));
@@ -9115,6 +9127,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(
             Outcome::synthetic(
@@ -9177,6 +9190,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9510,6 +9524,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9568,6 +9583,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -9618,6 +9634,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,

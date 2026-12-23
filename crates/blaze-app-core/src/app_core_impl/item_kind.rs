@@ -342,6 +342,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,
@@ -408,6 +409,7 @@ mod tests {
             pages: None,
             model: None,
             recovered: None,
+            taken: None,
         };
         core.pending_uploads.push(Outcome::synthetic(
             0,

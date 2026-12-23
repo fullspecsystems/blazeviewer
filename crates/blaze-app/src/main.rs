@@ -1218,6 +1218,8 @@ impl App {
             toast_native: None,
             toast_seq: 0,
             nav_tip: Default::default(),
+            passing: Default::default(),
+            shows_dates: false, // not drawn here yet (task #274)
             wait_started: None,
             pie_finish: None,
             pie_glow_started: None,

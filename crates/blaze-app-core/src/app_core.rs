@@ -887,6 +887,10 @@ pub struct AppCore {
     pub toast_seq: u64,
     /// Two dead key presses in a row name the keys that change photos (task #242).
     pub nav_tip: crate::nav_tip::NavTip,
+    /// Whether someone is moving fast, for the dates going by ([`AppCore::date_passing`]).
+    pub passing: crate::dates::Passing,
+    /// The shell can show those dates. Without that the info line stays as it is.
+    pub shows_dates: bool,
     /// When the current decode-wait started, for the delayed loading pie.
     pub wait_started: Option<Instant>,
     /// When the loading pie should finish its sweep.

@@ -457,6 +457,7 @@ pub fn rgba8_image(
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     }
 }
 

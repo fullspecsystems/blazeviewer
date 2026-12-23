@@ -189,7 +189,7 @@ struct SettingsView: View {
                     }
                 } label: {
                     Text("Dates while moving fast")
-                    Text("When you hold a key in the Photos library.")
+                    Text("When a photo was taken, or its file was last changed.")
                 }
                 .pickerStyle(.menu)
                 Picker("Scroll wheel", selection: $draft.scrollAction) {

@@ -164,6 +164,7 @@ fn frame_at_inner(
         pages: None,
         model: None,
         recovered: None,
+        taken: None,
     })
 }
 
