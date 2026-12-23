@@ -235,6 +235,7 @@ impl AppCore {
             self.view.zoom = 1.0;
             self.view.pan = [0.0, 0.0];
         }
+        self.view.logical = self.source.logical_size(item);
         self.view
     }
 

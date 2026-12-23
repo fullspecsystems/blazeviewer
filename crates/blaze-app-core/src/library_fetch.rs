@@ -1,0 +1,384 @@
+//! Pictures from a photo library, which come later, in steps, or never (task #88).
+//!
+//! **Nothing here waits.** The deck of a library ([`LibrarySource`]) can't be read on demand, so its
+//! photos never go to the decode pool the way files do. This asks the library's own service
+//! ([`PhotoProvider`]) and reads the answers from a channel. A lost answer costs a picture its
+//! sharpness, and nothing else: the keys keep working, and every other photo keeps loading.
+//!
+//! Three sizes, and the rule for each is the owner's (2026-12-22):
+//! - [`Size::Quick`], a small picture that's on the computer already, for every photo in reach.
+//! - [`Size::Middle`], what the internet copy gives cheaply, once someone stops on a photo.
+//! - [`Size::Full`], the photo's whole file, only once someone *uses* the photo: zooms in, or
+//!   changes how it fits. Never by itself, so browsing doesn't fill the disk.
+//!
+//! This file is the state and the rules about one request. When to ask for what is
+//! `app_core_impl/library_fetch.rs`. The plan is `.taskmaster/docs/photos-library-plan.md`.
+//!
+//! [`LibrarySource`]: blaze_source::library::LibrarySource
+
+use blaze_core::RepKind;
+use blaze_decode::DecodedImage;
+use blaze_render::ScaleMode;
+use blaze_source::library::{HeldFile, HeldFiles};
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How long someone rests on a photo before the internet is used for it.
+pub const SETTLE: Duration = Duration::from_millis(250);
+/// Without even a quick picture by now, a plain card goes up, so the next key works.
+pub const CARD_AFTER: Duration = Duration::from_millis(100);
+/// The loading pie stops after this long without a word. The request itself goes on.
+pub const PIE_FOR: Duration = Duration::from_secs(5);
+/// A request without a word for this long is given up. Progress starts it over, so a slow
+/// connection isn't cut off.
+pub const STUCK_AFTER: Duration = Duration::from_secs(20);
+const QUICK_STUCK_AFTER: Duration = Duration::from_secs(1);
+/// The waits before the second and third try. Then not until the next visit.
+pub const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(60)];
+/// Requests at a time, each kind on its own, so none can use up another's places.
+pub const MAX_QUICK: usize = 8;
+pub const MAX_TILES: usize = 4;
+pub const MAX_NETWORK: usize = 2;
+/// Decoded pictures waiting for the GPU. Above this nothing new is asked for.
+pub const MAX_WAITING_BYTES: usize = 128 << 20;
+/// A middle picture no larger than this is a refusal: libraries hand out a tiny one when they
+/// don't have the right one.
+pub const QUICK_EDGE: u32 = 256;
+
+/// How good a picture is. Ordered: a photo only ever gets a better one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Size {
+    /// A stopgap the library hands out before its real answer. Never asked for.
+    Rough,
+    Quick,
+    Middle,
+    Full,
+}
+
+/// What a request is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Want {
+    Quick,
+    Middle,
+    Full,
+    /// A [`Quick`](Want::Quick) for the Thumbnails panel, which looks far beyond the photo on
+    /// screen.
+    Tile,
+}
+
+impl Want {
+    fn stuck_after(self) -> Duration {
+        match self {
+            Want::Quick | Want::Tile => QUICK_STUCK_AFTER,
+            Want::Middle | Want::Full => STUCK_AFTER,
+        }
+    }
+
+    pub fn uses_network(self) -> bool {
+        matches!(self, Want::Middle | Want::Full)
+    }
+
+    fn most(self) -> usize {
+        match self {
+            Want::Quick => MAX_QUICK,
+            Want::Tile => MAX_TILES,
+            Want::Middle | Want::Full => MAX_NETWORK,
+        }
+    }
+}
+
+/// A photo library's service. Neither call may wait, and `start` may answer before it returns:
+/// that's why the token is ours.
+pub trait PhotoProvider: Send + Sync {
+    /// Get a picture of the photo called `id`. Answers go to `sink` under `token`: any number of
+    /// [`Event::Progress`] and [`Event::Rough`], then one of the others. With `network` off, only
+    /// what's on this computer.
+    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink);
+    /// Nobody wants this one any more. An answer that still comes is ignored.
+    fn cancel(&self, token: u64);
+}
+
+/// An answer from the library.
+pub enum Event {
+    /// Still coming.
+    Progress,
+    /// Something to look at while the real answer is on its way.
+    Rough(Box<DecodedImage>),
+    Picture(Box<DecodedImage>),
+    /// The whole file ([`Want::Full`]), for the ordinary decoders.
+    File(HeldFile),
+    Failed,
+}
+
+/// Where a provider leaves its answers, from any thread.
+#[derive(Clone)]
+pub struct Sink {
+    tx: Sender<(u64, Event)>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Sink {
+    /// Never waits. Wakes the window: it may be asleep, with nothing else to wake it.
+    pub fn send(&self, token: u64, event: Event) {
+        if self.tx.send((token, event)).is_ok() {
+            (self.wake)();
+        }
+    }
+}
+
+pub(crate) struct Request {
+    pub item: usize,
+    pub want: Want,
+    /// When we last heard anything.
+    pub heard: Instant,
+}
+
+/// One stay on one photo. Coming back later is another.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Visit {
+    pub item: Option<usize>,
+    pub since: Option<Instant>,
+    /// Zoomed in, or its fit changed. The only thing that brings a [`Want::Full`].
+    pub used: bool,
+    /// The geometry a plain card is up for, when not even the quick picture came.
+    pub card: Option<u64>,
+    /// When it got as sharp as it gets without being used.
+    pub sharp_at: Option<Instant>,
+    pub mode: Option<ScaleMode>,
+}
+
+impl Visit {
+    pub fn lasted(&self, now: Instant) -> Duration {
+        self.since
+            .map_or(Duration::ZERO, |t| now.saturating_duration_since(t))
+    }
+}
+
+/// An open library's requests, and what they've brought.
+pub struct LibraryFetch {
+    provider: Arc<dyn PhotoProvider>,
+    pub(crate) sink: Sink,
+    pub(crate) answers: Receiver<(u64, Event)>,
+    pub(crate) files: Arc<HeldFiles>,
+    next_token: u64,
+    running: HashMap<u64, Request>,
+    /// The best fitted picture in the ring, per photo.
+    pub(crate) best: HashMap<usize, Size>,
+    /// On its way into the ring: handed to the drain, or (a full file) to the decode pool.
+    pub(crate) staged: HashMap<(usize, RepKind), Size>,
+    /// The photo whose full file is with the decode pool.
+    pub(crate) decoding: Option<usize>,
+    /// Failed or stuck: how often, and when to ask again.
+    waits: HashMap<(usize, Want), (usize, Instant)>,
+    /// The deck all of this is about ([`content_gen`](crate::AppCore::content_gen)).
+    pub(crate) deck: Option<u64>,
+    pub(crate) visit: Visit,
+    /// Whether browsing may use the internet. Using a photo always may.
+    pub downloads: bool,
+    /// Whether the next photo's middle picture is fetched ahead too. Off until we know that what
+    /// a library downloads for us doesn't pile up on the disk (the plan's Q2).
+    pub look_ahead: bool,
+}
+
+impl LibraryFetch {
+    /// `wake` gets the window's attention from any thread. `files` is the one the deck reads.
+    pub fn new(
+        provider: Arc<dyn PhotoProvider>,
+        files: Arc<HeldFiles>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let (tx, answers) = channel();
+        Self {
+            provider,
+            sink: Sink { tx, wake },
+            answers,
+            files,
+            next_token: 1,
+            running: HashMap::new(),
+            best: HashMap::new(),
+            staged: HashMap::new(),
+            decoding: None,
+            waits: HashMap::new(),
+            deck: None,
+            visit: Visit::default(),
+            downloads: true,
+            look_ahead: false,
+        }
+    }
+
+    pub(crate) fn start(&mut self, item: usize, id: &str, want: Want, now: Instant) {
+        let running = self
+            .running
+            .values()
+            .filter(|r| r.want == want || (r.want.uses_network() && want.uses_network()));
+        if running.count() >= want.most()
+            || self.is_running(item, want)
+            || !self.may_ask(item, want, now)
+        {
+            return;
+        }
+        let token = self.next_token;
+        self.next_token += 1;
+        self.running.insert(
+            token,
+            Request {
+                item,
+                want,
+                heard: now,
+            },
+        );
+        let network = want == Want::Full || (want == Want::Middle && self.downloads);
+        self.provider.start(token, id, want, network, &self.sink);
+    }
+
+    /// The request an answer belongs to. `None` for one that's late, double, or cancelled.
+    pub(crate) fn heard(&mut self, token: u64, now: Instant) -> Option<(usize, Want)> {
+        let r = self.running.get_mut(&token)?;
+        r.heard = now;
+        Some((r.item, r.want))
+    }
+
+    pub(crate) fn finish(&mut self, token: u64) {
+        self.running.remove(&token);
+    }
+
+    /// Stop every request `keep` doesn't want. Its place is free at once, whatever the library
+    /// does with the news.
+    pub(crate) fn cancel_unless(&mut self, keep: impl Fn(&Request) -> bool) {
+        let provider = &self.provider;
+        self.running.retain(|&token, r| {
+            let stays = keep(r);
+            if !stays {
+                provider.cancel(token);
+            }
+            stays
+        });
+    }
+
+    /// The requests that have gone quiet, given up.
+    pub(crate) fn drop_stuck(&mut self, now: Instant) -> Vec<(usize, Want)> {
+        let quiet = |r: &Request| now.saturating_duration_since(r.heard) >= r.want.stuck_after();
+        let stuck: Vec<_> = self
+            .running
+            .values()
+            .filter(|r| quiet(r))
+            .map(|r| (r.item, r.want))
+            .collect();
+        self.cancel_unless(|r| !quiet(r));
+        for &(item, want) in &stuck {
+            self.failed(item, want, now);
+        }
+        stuck
+    }
+
+    pub(crate) fn failed(&mut self, item: usize, want: Want, now: Instant) {
+        let n = self.waits.get(&(item, want)).map_or(0, |w| w.0);
+        let wait = RETRY_AFTER.get(n).copied().unwrap_or_default();
+        self.waits.insert((item, want), (n + 1, now + wait));
+    }
+
+    pub(crate) fn worked(&mut self, item: usize, want: Want) {
+        self.waits.remove(&(item, want));
+    }
+
+    /// Out of tries is out of tries, however long ago that was, until the next visit.
+    pub(crate) fn may_ask(&self, item: usize, want: Want, now: Instant) -> bool {
+        self.waits
+            .get(&(item, want))
+            .is_none_or(|w| w.0 <= RETRY_AFTER.len() && now >= w.1)
+    }
+
+    /// The best fitted picture there is, or that's on its way into the ring.
+    pub(crate) fn fit(&self, item: usize) -> Option<Size> {
+        self.best
+            .get(&item)
+            .max(self.staged.get(&(item, RepKind::Fit)))
+            .copied()
+    }
+
+    pub(crate) fn is_running(&self, item: usize, want: Want) -> bool {
+        self.running
+            .values()
+            .any(|r| r.item == item && r.want == want)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running_count(&self, of: impl Fn(Want) -> bool) -> usize {
+        self.running.values().filter(|r| of(r.want)).count()
+    }
+
+    /// Whether something better is really coming for `item`: a request that has said something
+    /// lately.
+    pub fn is_loading(&self, item: usize, now: Instant) -> bool {
+        self.running.values().any(|r| {
+            r.item == item
+                && r.want.uses_network()
+                && now.saturating_duration_since(r.heard) < PIE_FOR
+        })
+    }
+
+    /// Forget everything: another deck, whose photo 3 is another photo.
+    pub(crate) fn reset(&mut self, deck: u64) {
+        self.cancel_unless(|_| false);
+        self.best.clear();
+        self.staged.clear();
+        self.decoding = None;
+        self.waits.clear();
+        self.visit = Visit::default();
+        self.files.keep(|_| false);
+        self.deck = Some(deck);
+    }
+
+    /// Someone came to `item`. Every photo gets new tries on a new visit, and the list of waits
+    /// stays as short as the window.
+    pub(crate) fn arrive(
+        &mut self,
+        item: Option<usize>,
+        mode: ScaleMode,
+        now: Instant,
+        near: impl Fn(usize) -> bool,
+    ) {
+        self.visit = Visit {
+            item,
+            since: Some(now),
+            mode: Some(mode),
+            ..Visit::default()
+        };
+        self.waits.retain(|&(i, _), _| Some(i) != item && near(i));
+        self.files.keep(|i| Some(i) == item);
+    }
+
+    /// When to look again if nothing happens by itself: a request that may be stuck, a retry, the
+    /// end of the settle, the plain card. `next` is the photo likely to come after this one.
+    pub fn wake(&self, now: Instant, next: Option<usize>) -> Option<Instant> {
+        let stuck = self
+            .running
+            .values()
+            .map(|r| r.heard + r.want.stuck_after());
+        let retries = self
+            .waits
+            .iter()
+            .filter(|((item, want), (n, _))| {
+                *n <= RETRY_AFTER.len()
+                    && (Some(*item) == self.visit.item || Some(*item) == next)
+                    && (*want != Want::Full || self.visit.used)
+            })
+            .map(|(_, w)| w.1);
+        let visit = self
+            .visit
+            .since
+            .into_iter()
+            .flat_map(|t| [t + CARD_AFTER, t + SETTLE]);
+        stuck.chain(retries).chain(visit).filter(|&t| t > now).min()
+    }
+}
+
+/// Closing the library leaves nothing running.
+impl Drop for LibraryFetch {
+    fn drop(&mut self) {
+        self.cancel_unless(|_| false);
+        self.files.keep(|_| false);
+    }
+}

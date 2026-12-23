@@ -5,7 +5,7 @@
 //! index into the **raw encoded bytes** to hand `blaze_decode::decode_named_bytes`,
 //! plus a display name (and, for real files, a path the info panel can stat).
 //!
-//! Four implementations ship today:
+//! Four implementations read on demand (a photo library's, [`library`], can't):
 //! * [`FsSource`] — a plain, already-scanned filesystem listing (today's behavior
 //!   behind the seam): `bytes(i)` is a `std::fs::read`.
 //! * [`ZipSource`] — a ZIP archive read **per entry, on demand, into RAM**. ZIP's
@@ -55,6 +55,7 @@ use zip::ZipArchive;
 pub mod bluray;
 pub use blaze_dvd as dvd;
 mod kind;
+pub mod library;
 pub mod order;
 mod rar;
 mod rar4;
@@ -114,6 +115,31 @@ pub trait ItemSource: Send + Sync {
 
     /// Session-only document unlocks, attached when a folder or archive deck is installed.
     fn document_passwords(&self) -> Option<&std::sync::OnceLock<Arc<dyn DocumentPasswords>>> {
+        None
+    }
+
+    /// Whether these are a photo library's pictures, which arrive when they arrive, in several
+    /// sizes, and perhaps never (task #88). They come through `blaze-app-core`'s library fetcher.
+    /// [`bytes`](Self::bytes) must then answer at once, with an error: a decode worker that waits
+    /// for a download is a worker the photo on screen can't have.
+    fn remote(&self) -> bool {
+        false
+    }
+
+    /// What names item `i` for as long as the source is open, when that isn't its path or name.
+    /// Two photos in a library can both be `IMG_0001.HEIC`.
+    fn stable_id(&self, _i: usize) -> Option<&str> {
+        None
+    }
+
+    /// The name to decode item `i` by, when its own name doesn't say what its bytes are.
+    fn decode_name(&self, _i: usize) -> Option<String> {
+        None
+    }
+
+    /// Item `i`'s own size as it's shown (turned upright), when the source knows it before any
+    /// picture is loaded, and a loaded picture may be a smaller stand-in for it.
+    fn logical_size(&self, _i: usize) -> Option<(u32, u32)> {
         None
     }
 

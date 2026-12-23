@@ -1,0 +1,1015 @@
+//! The library fetcher against a photo library that misbehaves (task #88): slow, stuck, silent,
+//! answering twice, late, roughly, or before it was asked properly. The renderer remembers what is
+//! really on screen, and the window sleeps between events like a real one.
+
+use super::*;
+use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
+use crate::decode_pool::DecodePool;
+use crate::library_fetch::{PhotoProvider, Sink, MAX_NETWORK, MAX_QUICK, MAX_TILES};
+use blaze_source::library::{HeldFile, HeldFiles, LibraryItem, LibrarySource};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+const LAPTOP: (u32, u32) = (2560, 1664);
+const BIG: (u32, u32) = (5120, 2880);
+const SMALL: (u32, u32) = (900, 600);
+const PHOTO: (u32, u32) = (4032, 3024);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Does {
+    Answers,
+    Never,
+    Fails,
+    Twice,
+    /// A tiny picture at once, and then nothing.
+    RoughOnly,
+    RoughFirst,
+    /// A tiny picture as the final answer.
+    Tiny,
+}
+
+struct Started {
+    token: u64,
+    item: usize,
+    want: Want,
+    network: bool,
+}
+
+/// A made-up photo library.
+struct Fake {
+    quick: Does,
+    middle: Does,
+    full: Does,
+    /// Only this photo misbehaves; the others answer.
+    only: Option<usize>,
+    /// From now on everything answers.
+    well: AtomicBool,
+    started: Mutex<Vec<Started>>,
+    cancelled: AtomicUsize,
+    sink: Mutex<Option<Sink>>,
+}
+
+fn answer(want: Want) -> Event {
+    let small = |w, h| Box::new(rgba_full(w, h, PHOTO.0, PHOTO.1));
+    match want {
+        Want::Quick | Want::Tile => Event::Picture(small(256, 192)),
+        Want::Middle => Event::Picture(small(2048, 1536)),
+        Want::Full => Event::File(HeldFile {
+            bytes: Arc::new(b"photo".to_vec()),
+            ext: "heic".into(),
+        }),
+    }
+}
+
+fn tiny() -> Box<blaze_decode::DecodedImage> {
+    Box::new(rgba_full(64, 48, PHOTO.0, PHOTO.1))
+}
+
+impl PhotoProvider for Fake {
+    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
+        let item = id.rsplit('-').next().unwrap().parse().unwrap();
+        self.started.lock().unwrap().push(Started {
+            token,
+            item,
+            want,
+            network,
+        });
+        *self.sink.lock().unwrap() = Some(sink.clone());
+        let does = match want {
+            _ if self.only.is_some_and(|i| i != item) || self.well.load(Ordering::Relaxed) => {
+                Does::Answers
+            }
+            Want::Quick | Want::Tile => self.quick,
+            Want::Middle => self.middle,
+            Want::Full => self.full,
+        };
+        // Before `start` returns, the way PhotoKit may.
+        match does {
+            Does::Never => {}
+            Does::Fails => sink.send(token, Event::Failed),
+            Does::Answers => sink.send(token, answer(want)),
+            Does::RoughOnly => sink.send(token, Event::Rough(tiny())),
+            Does::RoughFirst => {
+                sink.send(token, Event::Rough(tiny()));
+                sink.send(token, answer(want));
+            }
+            Does::Tiny => sink.send(token, Event::Picture(tiny())),
+            Does::Twice => {
+                sink.send(token, answer(want));
+                sink.send(token, answer(want));
+            }
+        }
+    }
+
+    fn cancel(&self, _token: u64) {
+        self.cancelled.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn album(n: usize, files: &Arc<HeldFiles>) -> Arc<dyn ItemSource> {
+    static ALBUM: AtomicUsize = AtomicUsize::new(0);
+    let a = ALBUM.fetch_add(1, Ordering::Relaxed);
+    let items = (0..n)
+        .map(|i| LibraryItem {
+            id: format!("{a}-{i}").into(),
+            width: PHOTO.0,
+            height: PHOTO.1,
+            taken: None,
+            // All alike on purpose: nothing may go by a photo's name.
+            name: Some("IMG_0001.HEIC".into()),
+        })
+        .collect();
+    Arc::new(LibrarySource::new(items, files.clone()))
+}
+
+/// Remembers what is really on screen, and can refuse.
+#[derive(Default)]
+struct Seen {
+    slots: std::collections::HashMap<usize, (blaze_core::SlotIdentity, u32, u32)>,
+    bound: Option<(blaze_core::SlotIdentity, u32, u32)>,
+    refuse_uploads: bool,
+    refuse_derives: bool,
+}
+struct Recorder(Arc<Mutex<Seen>>);
+
+impl blaze_render::Renderer for Recorder {
+    fn resize(&mut self, _: u32, _: u32) {}
+    fn set_image(
+        &mut self,
+        _: &[u8],
+        _: u32,
+        _: u32,
+        _: blaze_render::ColorTransform,
+        _: bool,
+        _: f32,
+    ) {
+    }
+    fn clear_image(&mut self) {
+        self.0.lock().unwrap().bound = None;
+    }
+    fn set_view(&mut self, _: blaze_render::ViewTransform) {}
+    fn set_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: u32) {}
+    fn set_info_line(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: blaze_render::HAlign) {}
+    fn reserve_ring(&mut self, _: usize, _: u32, _: u32) {
+        self.0.lock().unwrap().slots.clear();
+    }
+    fn remap_ring(&mut self, _: usize, remaps: &[blaze_core::SlotRemap]) -> Vec<usize> {
+        let mut s = self.0.lock().unwrap();
+        let mut old = std::mem::take(&mut s.slots);
+        remaps
+            .iter()
+            .filter_map(|m| {
+                s.slots.insert(m.to, old.remove(&m.from)?);
+                Some(m.to)
+            })
+            .collect()
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn upload_slot(
+        &mut self,
+        slot: usize,
+        _: &[u8],
+        w: u32,
+        h: u32,
+        _: blaze_render::ColorTransform,
+        _: bool,
+        _: f32,
+        _: bool,
+        id: blaze_core::SlotIdentity,
+    ) -> bool {
+        let mut s = self.0.lock().unwrap();
+        if s.refuse_uploads {
+            return false;
+        }
+        s.slots.insert(slot, (id, w, h));
+        true
+    }
+    fn derive_fit(
+        &mut self,
+        _source: blaze_render::DeriveSource,
+        dst: usize,
+        fit_w: u32,
+        fit_h: u32,
+        _kernel: u32,
+        _mip_bias: i32,
+        id: blaze_core::SlotIdentity,
+    ) -> Option<blaze_render::DerivedFit> {
+        let mut s = self.0.lock().unwrap();
+        if s.refuse_derives {
+            return None;
+        }
+        s.slots.insert(dst, (id, fit_w, fit_h));
+        Some(blaze_render::DerivedFit {
+            w: fit_w,
+            h: fit_h,
+            bytes: fit_w as u64 * fit_h as u64 * 8,
+        })
+    }
+    fn present_slot(&mut self, slot: usize, id: blaze_core::SlotIdentity) -> bool {
+        let mut s = self.0.lock().unwrap();
+        let Some(&(have, w, h)) = s.slots.get(&slot).filter(|x| x.0 == id) else {
+            return false;
+        };
+        s.bound = Some((have, w, h));
+        true
+    }
+    fn surface_size(&self) -> (u32, u32) {
+        (0, 0)
+    }
+    fn set_letterbox(&mut self, _: [u8; 3]) {}
+    fn set_toast(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+    fn set_pie(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+    fn set_tree(&mut self, _: Option<(&[u8], u32, u32)>, _: u32) {}
+    fn set_subtitle_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: [f32; 4]) {}
+    fn device(&self) -> &blaze_render::wgpu::Device {
+        unreachable!("headless test double")
+    }
+    fn queue(&self) -> &blaze_render::wgpu::Queue {
+        unreachable!("headless test double")
+    }
+    fn set_egui_overlay(&mut self, _: Option<&blaze_render::wgpu::Texture>) {}
+    fn image_size(&self) -> (u32, u32) {
+        (0, 0)
+    }
+    fn set_edr_headroom(&mut self, _: f32) {}
+    fn hdr_surface_wants_edr(&self) -> Option<bool> {
+        None
+    }
+    fn poll(&self) {}
+    fn render(&mut self) -> Result<bool, blaze_render::RenderError> {
+        Ok(true)
+    }
+}
+
+struct Rig {
+    core: AppCore,
+    fake: Arc<Fake>,
+    files: Arc<HeldFiles>,
+    seen: Arc<Mutex<Seen>>,
+    wakes: Arc<AtomicUsize>,
+    noticed: usize,
+    ticks: usize,
+}
+
+fn rig(n: usize, quick: Does, middle: Does, full: Does, fit: (u32, u32)) -> Rig {
+    rig_with(n, quick, middle, full, fit, None)
+}
+
+fn rig_with(
+    n: usize,
+    quick: Does,
+    middle: Does,
+    full: Does,
+    fit: (u32, u32),
+    only: Option<usize>,
+) -> Rig {
+    let fake = Arc::new(Fake {
+        quick,
+        middle,
+        full,
+        only,
+        well: AtomicBool::new(false),
+        started: Mutex::default(),
+        cancelled: AtomicUsize::new(0),
+        sink: Mutex::default(),
+    });
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = wakes.clone();
+    let files = Arc::new(HeldFiles::default());
+    let mut core = test_core();
+    // The real pool. A photo gets here only once its whole file is in memory.
+    let (pool, results) = DecodePool::new(
+        2,
+        1 << 30,
+        Arc::new(|src, item, fit, _, _, _| {
+            assert_eq!(fit, None);
+            assert_eq!(src.decode_name(item).as_deref(), Some("photo.heic"));
+            src.bytes(item).expect("a pool job without its file");
+            Ok(rgba_full(PHOTO.0, PHOTO.1, PHOTO.0, PHOTO.1))
+        }),
+    );
+    (core.pool, core.results) = (pool, results);
+    core.source = album(n, &files);
+    core.playlist = Playlist::new(n, 0).with_cursor(0);
+    core.ring = ResidentRing::new(24);
+    core.ahead = 12;
+    core.behind = 4;
+    core.fit = Some(FitBox {
+        max_width: fit.0,
+        max_height: fit.1,
+    });
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    core.renderer = Some(Box::new(Recorder(seen.clone())));
+    core.library = Some(LibraryFetch::new(
+        fake.clone(),
+        files.clone(),
+        Arc::new(move || {
+            w.fetch_add(1, Ordering::Relaxed);
+        }),
+    ));
+    core.target_item = Some(0);
+    core.request_prefetch();
+    Rig {
+        core,
+        fake,
+        files,
+        seen,
+        wakes,
+        noticed: 0,
+        ticks: 0,
+    }
+}
+
+impl Rig {
+    /// Let time pass the way a window does: a frame at a time while the core asks for frames,
+    /// otherwise asleep until its next deadline or an answer.
+    fn pass(&mut self, ms: u64) {
+        let end = self.core.now + Duration::from_millis(ms);
+        loop {
+            self.core.tick();
+            self.ticks += 1;
+            let wake = self.core.effects.iter().rev().find_map(|e| match e {
+                contract::CoreEffect::SetWake(w) => Some(*w),
+                _ => None,
+            });
+            self.core.effects.clear();
+            let lib = self.core.library.as_ref().expect("the library stays open");
+            assert!(lib.running_count(|w| w.uses_network()) <= MAX_NETWORK);
+            assert!(lib.running_count(|w| w == Want::Quick) <= MAX_QUICK);
+            assert!(lib.running_count(|w| w == Want::Tile) <= MAX_TILES);
+            if self.core.pool.has_work() {
+                // Real workers, made-up time: let them finish before it moves on.
+                std::thread::sleep(Duration::from_micros(50));
+                continue;
+            }
+            if self.core.now >= end {
+                return;
+            }
+            let frame = self.core.now + Duration::from_millis(8);
+            let woken = self.wakes.load(Ordering::Relaxed);
+            let next = if woken != self.noticed {
+                self.noticed = woken;
+                frame
+            } else {
+                wake.flatten()
+                    .unwrap_or(end)
+                    .max(self.core.now + Duration::from_millis(1))
+            };
+            self.core.now = next.min(end);
+        }
+    }
+
+    fn started(&self, want: Want) -> Vec<usize> {
+        let l = self.fake.started.lock().unwrap();
+        l.iter()
+            .filter(|s| s.want == want)
+            .map(|s| s.item)
+            .collect()
+    }
+
+    fn tokens(&self, want: Want) -> Vec<u64> {
+        let l = self.fake.started.lock().unwrap();
+        l.iter()
+            .filter(|s| s.want == want)
+            .map(|s| s.token)
+            .collect()
+    }
+
+    fn send(&self, token: u64, event: Event) {
+        let sink = self.fake.sink.lock().unwrap().clone().unwrap();
+        sink.send(token, event);
+    }
+
+    /// Whose picture is on screen, and how wide it is.
+    fn on_screen(&self) -> Option<(usize, u32)> {
+        let s = self.seen.lock().unwrap();
+        s.bound.map(|(id, w, _)| {
+            assert_eq!(
+                id.content_gen, self.core.content_gen,
+                "another deck's picture"
+            );
+            (id.item, w)
+        })
+    }
+
+    fn best(&self, i: usize) -> Option<Size> {
+        self.core.library.as_ref().unwrap().best.get(&i).copied()
+    }
+
+    fn fetch(&mut self) -> &mut LibraryFetch {
+        self.core.library.as_mut().unwrap()
+    }
+
+    /// Where everything stands, for a failure's message.
+    fn state(&self) -> String {
+        let c = &self.core;
+        let l = c.library.as_ref().unwrap();
+        let i = c.target_item.unwrap_or(0);
+        format!(
+            "photo {i}: on screen {:?} as {:?}, wants {:?}, best {:?}, staged {:?}, decoding {:?}, \
+             fit slot {:?}, original slot {:?}, a preview {}, used {}, card {:?}, zoom {} {:?}, \
+             may ask for middle {}, full {}, ring denies fit {}, full {}, room {}, running {}, \
+             epoch {:?}/{}",
+            self.seen.lock().unwrap().bound,
+            c.presented_kind,
+            c.present_kind(i),
+            l.best.get(&i),
+            l.staged,
+            l.decoding,
+            c.ring.slot_for(i),
+            c.ring.original_slot(i),
+            c.preview_resident.contains(&i),
+            l.visit.used,
+            l.visit.card,
+            c.view.zoom,
+            c.view.mode,
+            l.may_ask(i, Want::Middle, c.now),
+            l.may_ask(i, Want::Full, c.now),
+            c.ring.denied(i, RepKind::Fit),
+            c.ring.denied(i, RepKind::Original),
+            c.library_has_room(i),
+            l.running_count(|_| true),
+            c.presented_epoch,
+            c.epoch,
+        )
+    }
+
+    fn hold(&mut self, action: Action) {
+        self.core.initial_delay = Duration::ZERO;
+        self.core.hold_start = Some(self.core.now);
+        self.core.held.insert(BlazeKey::Space, action);
+    }
+
+    fn open_album(&mut self, n: usize, start: usize) {
+        let deck = album(n, &self.files);
+        self.core
+            .install_playlist(deck, "x".into(), None, false, start, false);
+    }
+
+    /// Like a finished window resize.
+    fn resize(&mut self, fit: (u32, u32)) {
+        self.core.fit = Some(FitBox {
+            max_width: fit.0,
+            max_height: fit.1,
+        });
+        self.core.invalidate_geometry();
+        self.core.request_prefetch();
+    }
+}
+
+#[test]
+fn stopping_brings_the_middle_picture_and_never_the_original() {
+    for fit in [LAPTOP, BIG] {
+        for ahead in [false, true] {
+            let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, fit);
+            r.fetch().look_ahead = ahead;
+            r.pass(16);
+            assert_eq!(r.on_screen(), Some((0, 256)));
+            assert!(
+                r.started(Want::Middle).is_empty(),
+                "not before it's settled"
+            );
+            r.pass(400);
+            assert_eq!(r.on_screen(), Some((0, 2048)));
+            r.pass(20_000);
+            assert!(r.started(Want::Full).is_empty(), "{fit:?}");
+            // Once each, and no chain to the photos after.
+            let most = if ahead { vec![0, 1] } else { vec![0] };
+            assert_eq!(r.started(Want::Middle), most, "{fit:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stuck_library_never_holds_the_keys_up() {
+    let mut r = rig(1000, Does::Answers, Does::Never, Does::Never, BIG);
+    r.pass(16);
+    for i in 1..1000 {
+        r.core.advance(Nav::Forward);
+        r.pass(16);
+        assert_eq!(r.on_screen(), Some((i, 256)));
+    }
+    assert!(
+        r.started(Want::Middle).is_empty(),
+        "passing by doesn't download"
+    );
+    r.pass(400);
+    assert_eq!(r.started(Want::Middle), vec![999]);
+}
+
+#[test]
+fn holding_a_key_never_uses_the_internet_and_keeps_moving() {
+    let mut r = rig(2000, Does::Answers, Does::Never, Does::Never, BIG);
+    r.core.settings.ramp_secs = 0.0;
+    r.core.settings.start_speed = 120.0;
+    r.hold(Action::Next);
+    r.pass(4000);
+    let there = r.core.displayed_item.unwrap();
+    assert!(there > 200, "only {there} photos in 4 s");
+    let l = r.fake.started.lock().unwrap();
+    assert!(l.iter().all(|s| s.want == Want::Quick && !s.network));
+}
+
+#[test]
+fn a_photo_nobody_can_show_is_passed_like_any_other() {
+    // Everything stuck, and one stuck photo between good ones.
+    for only in [None, Some(0)] {
+        let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, only);
+        for nav in [Nav::Forward, Nav::Backward].repeat(4) {
+            r.pass(120);
+            let before = r.core.target_item;
+            r.core.advance(nav);
+            assert_ne!(r.core.target_item, before, "only {only:?}");
+        }
+    }
+    // Also held, right after a resize took the card down.
+    let mut r = rig(50, Does::Never, Does::Never, Does::Never, LAPTOP);
+    r.pass(150);
+    r.resize(SMALL);
+    r.hold(Action::Next);
+    r.pass(1500);
+    assert!(r.core.target_item.unwrap() > 5);
+}
+
+#[test]
+fn a_late_picture_replaces_the_card_on_its_own_photo_only() {
+    let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, Some(0));
+    r.pass(120);
+    assert!(r.core.target_caught_up(), "a card is up");
+    assert_eq!(r.on_screen(), None);
+    let late = r.tokens(Want::Quick)[0];
+    r.send(late, answer(Want::Quick));
+    r.pass(16);
+    assert_eq!(r.on_screen(), Some((0, 256)));
+
+    let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, Some(0));
+    r.pass(120);
+    let late = r.tokens(Want::Quick)[0];
+    r.core.advance(Nav::Forward);
+    r.pass(120);
+    r.send(late, answer(Want::Quick));
+    r.core.poll_library(r.core.now);
+    assert!(r.core.target_caught_up(), "photo 1 came down for photo 0");
+    assert_eq!(r.on_screen(), Some((1, 256)));
+}
+
+#[test]
+fn middle_doesnt_wait_for_quick() {
+    let mut r = rig(3, Does::Fails, Does::Answers, Does::Never, LAPTOP);
+    r.pass(600);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+}
+
+#[test]
+fn a_rough_answer_isnt_the_answer() {
+    // Better than a card, and still open to a real one.
+    let mut r = rig(3, Does::Never, Does::RoughOnly, Does::Never, LAPTOP);
+    r.pass(400);
+    assert_eq!(r.on_screen(), Some((0, 64)));
+    r.pass(2500);
+    let quick = *r.tokens(Want::Quick).last().unwrap();
+    let whose = *r.started(Want::Quick).last().unwrap();
+    r.send(quick, answer(Want::Quick));
+    r.pass(16);
+    if whose == 0 {
+        assert_eq!(r.on_screen(), Some((0, 256)));
+    }
+
+    let mut r = rig(3, Does::Answers, Does::RoughFirst, Does::Never, LAPTOP);
+    r.pass(400);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+
+    // A tiny picture as the last word is a failure, and never replaces a better one.
+    let mut r = rig(3, Does::Answers, Does::Tiny, Does::Never, LAPTOP);
+    r.pass(120_000);
+    assert_eq!(r.on_screen(), Some((0, 256)));
+    assert_eq!(r.started(Want::Middle).len(), 3, "a few tries");
+}
+
+#[test]
+fn late_double_and_foreign_answers_change_nothing() {
+    let mut r = rig(50, Does::Twice, Does::Never, Does::Never, LAPTOP);
+    r.pass(400);
+    let old = r.tokens(Want::Middle)[0];
+    r.core.advance(Nav::Forward);
+    r.pass(400);
+    r.send(old, answer(Want::Middle));
+    r.send(9999, answer(Want::Full));
+    r.pass(16);
+    assert_eq!(r.on_screen(), Some((1, 256)));
+    assert!(r.core.pending_uploads.is_empty());
+    assert!(!r.files.has(0) && !r.files.has(1));
+}
+
+#[test]
+fn another_albums_answers_never_show_up() {
+    let mut r = rig(50, Does::Never, Does::Never, Does::Never, LAPTOP);
+    r.pass(50);
+    let old = r.tokens(Want::Quick);
+    r.open_album(50, 0);
+    r.pass(16);
+    for t in old {
+        r.send(t, answer(Want::Quick));
+    }
+    r.pass(50);
+    assert_eq!(r.on_screen(), None, "photo 0 of the old album");
+    assert!(
+        r.tokens(Want::Quick).len() > MAX_QUICK,
+        "the new album asks for its own"
+    );
+}
+
+#[test]
+fn closing_the_library_ends_its_fetcher() {
+    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    r.pass(400);
+    assert_eq!(r.on_screen(), Some((0, 256)));
+    let (asked, cancelled) = (
+        r.fake.started.lock().unwrap().len(),
+        r.fake.cancelled.load(Ordering::Relaxed),
+    );
+    r.core
+        .install_playlist(five_photos(), "x".into(), None, false, 0, false);
+    for _ in 0..50 {
+        r.core.now += Duration::from_millis(8);
+        r.core.tick();
+    }
+    assert!(r.core.library.is_none());
+    assert_eq!(
+        r.fake.started.lock().unwrap().len(),
+        asked,
+        "asked for a folder's photos"
+    );
+    assert!(r.fake.cancelled.load(Ordering::Relaxed) > cancelled);
+}
+
+#[test]
+fn using_a_photo_brings_its_original_to_the_screen_and_no_other() {
+    for (mode, zoom, refuse) in [
+        (ScaleMode::Fit, 2.0, false),
+        (ScaleMode::Fit, 2.0, true),
+        (ScaleMode::Fill, 1.0, false),
+        (ScaleMode::Original, 1.0, true),
+    ] {
+        // A window larger than the photo too: there a fitted picture isn't the photo either.
+        for fit in [LAPTOP, (6000, 4000)] {
+            let why = format!("{mode:?} {zoom} {refuse} {fit:?}");
+            let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, fit);
+            r.seen.lock().unwrap().refuse_derives = refuse;
+            r.pass(400);
+            assert_eq!(r.on_screen(), Some((0, 2048)), "{why}");
+            r.core.view.mode = mode;
+            r.core.view.zoom = zoom;
+            r.pass(40);
+            assert_eq!(r.on_screen(), Some((0, 4032)), "{why}");
+            assert_eq!(r.started(Want::Full), vec![0], "{why}");
+            assert!(r.files.has(0), "Copy and Details can read it now");
+            r.core.advance(Nav::Forward);
+            r.pass(40);
+            assert!(!r.files.has(0), "let go of on the way out");
+        }
+    }
+}
+
+#[test]
+fn a_zoomed_photo_seen_again_is_just_a_photo() {
+    let mut r = rig(200, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
+    r.pass(400);
+    r.core.view.zoom = 2.0;
+    r.pass(40);
+    for nav in [Nav::Forward, Nav::Backward] {
+        for _ in 0..60 {
+            r.core.advance(nav);
+            r.pass(16);
+        }
+    }
+    r.pass(1000);
+    assert_eq!(r.started(Want::Full).len(), 1);
+}
+
+#[test]
+fn the_last_photos_zoom_isnt_this_ones() {
+    let mut r = rig_with(50, Does::Never, Does::Never, Does::Never, LAPTOP, Some(1));
+    r.pass(400);
+    r.core.view.zoom = 3.0;
+    r.pass(40);
+    r.core.advance(Nav::Forward);
+    r.pass(3000);
+    assert!(!r.started(Want::Full).contains(&1));
+}
+
+#[test]
+fn a_slideshow_waits_a_little_for_sharp_slides_and_never_fetches_originals() {
+    let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
+    r.core.slideshow.on = true;
+    r.core.slideshow.interval = Duration::from_secs(2);
+    r.core.view.mode = ScaleMode::Original;
+    r.pass(20_000);
+    assert!(r.core.displayed_item.unwrap() >= 7);
+    assert!(r.started(Want::Full).is_empty());
+
+    // With nothing sharper coming, a slide gets its wait and then its time.
+    let mut r = rig(50, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    r.core.slideshow.on = true;
+    r.core.slideshow.interval = Duration::from_secs(2);
+    r.pass(4900);
+    assert_eq!(r.core.displayed_item, Some(0));
+    r.pass(200);
+    assert_eq!(r.core.displayed_item, Some(1));
+}
+
+#[test]
+fn stuck_and_failed_requests_get_a_few_tries_and_no_more() {
+    for middle in [Does::Never, Does::Fails] {
+        let mut r = rig(3, Does::Answers, middle, Does::Never, LAPTOP);
+        r.pass(130_000);
+        assert_eq!(r.started(Want::Middle).len(), 3, "{middle:?}");
+        r.pass(5 * 3600 * 1000);
+        assert_eq!(r.started(Want::Middle).len(), 3, "hours later: {middle:?}");
+        assert!(r.core.failed.is_empty(), "the photo isn't broken");
+        assert_eq!(r.on_screen(), Some((0, 256)));
+        // Coming back is a new visit.
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        r.core.advance(Nav::Backward);
+        r.pass(400);
+        assert!(r.started(Want::Middle).len() > 3);
+    }
+}
+
+#[test]
+fn progress_keeps_a_slow_download_alive() {
+    let mut r = rig(3, Does::Answers, Does::Never, Does::Never, LAPTOP);
+    r.pass(400);
+    for _ in 0..20 {
+        let t = *r.tokens(Want::Middle).last().unwrap();
+        r.send(t, Event::Progress);
+        r.pass(15_000);
+    }
+    assert_eq!(r.started(Want::Middle).len(), 1);
+    let t = r.tokens(Want::Middle)[0];
+    r.send(t, answer(Want::Middle));
+    r.pass(16);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+}
+
+#[test]
+fn what_the_ring_refuses_isnt_asked_for_over_and_over() {
+    // No room for an original.
+    let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
+    r.core.ring = ResidentRing::new_with_budget(24, 20 << 20);
+    r.pass(400);
+    r.core.view.zoom = 2.0;
+    r.pass(60_000);
+    assert!(r.started(Want::Full).len() <= 1);
+    // The GPU takes nothing.
+    let mut r = rig(3, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
+    r.pass(400);
+    r.seen.lock().unwrap().refuse_uploads = true;
+    r.core.view.zoom = 2.0;
+    r.pass(600_000);
+    assert_eq!(r.started(Want::Full).len(), 3);
+}
+
+#[test]
+fn a_refused_upload_isnt_counted_as_shown() {
+    let mut r = rig(3, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.pass(100);
+    r.seen.lock().unwrap().refuse_uploads = true;
+    r.pass(400);
+    assert_eq!(r.best(0), Some(Size::Quick));
+    r.seen.lock().unwrap().refuse_uploads = false;
+    r.core.advance(Nav::Forward);
+    r.pass(400);
+    r.core.advance(Nav::Backward);
+    r.pass(2000);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+}
+
+#[test]
+fn evicted_and_resized_pictures_come_back() {
+    let mut r = rig(200, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.pass(400);
+    for _ in 0..60 {
+        r.core.advance(Nav::Forward);
+        r.pass(16);
+    }
+    assert_eq!(r.best(0), None, "evicted");
+    for i in (0..60).rev() {
+        r.core.advance(Nav::Backward);
+        r.pass(16);
+        assert_eq!(r.on_screen().unwrap().0, i);
+    }
+    r.pass(400);
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+    r.resize(BIG);
+    r.pass(400);
+    assert!(r.core.target_caught_up());
+    assert_eq!(r.on_screen(), Some((0, 2048)));
+}
+
+#[test]
+fn the_compare_pin_isnt_the_next_photo() {
+    let mut r = rig(50, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.fetch().look_ahead = true;
+    r.core.compare_pin = Some(9);
+    r.pass(400);
+    assert_eq!(r.started(Want::Middle), vec![0, 1]);
+}
+
+#[test]
+fn browsing_stays_off_the_internet_when_asked_to() {
+    let mut r = rig(50, Does::Answers, Does::Answers, Does::Answers, LAPTOP);
+    r.fetch().downloads = false;
+    r.pass(400);
+    r.core.view.zoom = 2.0;
+    r.pass(100);
+    let l = r.fake.started.lock().unwrap();
+    let nets: Vec<_> = l.iter().filter(|s| s.network).map(|s| s.want).collect();
+    assert_eq!(nets, vec![Want::Full], "only for the photo someone used");
+}
+
+/// The Thumbnails panel looks far beyond the photos in reach.
+#[test]
+fn thumbnails_get_their_tiles_and_never_an_original() {
+    let mut r = rig(500, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    r.core.thumbs.viewport = Some(((300, 310), (290, 320)));
+    assert!(r.core.thumbs_visible(), "the panel is open");
+    r.pass(3000);
+    let tiles = r.started(Want::Tile);
+    assert!((300..310).all(|i| tiles.contains(&i)), "{tiles:?}");
+    assert!(r.started(Want::Full).is_empty());
+    // The panel opened on photos that were already here: they need tiles as well.
+    let mut r = rig(50, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+    r.pass(3000);
+    assert!(r.started(Want::Tile).is_empty(), "the panel is closed");
+    r.core.thumbs.enable();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    r.pass(3000);
+    assert!(r.started(Want::Tile).contains(&0));
+}
+
+#[test]
+fn at_rest_the_window_sleeps() {
+    for (middle, most) in [(Does::Answers, 60), (Does::Never, 2100)] {
+        let mut r = rig(50, Does::Answers, middle, Does::Never, BIG);
+        r.pass(400);
+        let before = r.ticks;
+        // Stuck: at most five seconds of the loading pie for each of three tries.
+        r.pass(3600 * 1000);
+        assert!(
+            r.ticks - before < most,
+            "{} ticks: {middle:?}",
+            r.ticks - before
+        );
+    }
+}
+
+/// Made-up days: keys, holds, zooms, resizes, other albums, refusals, and answers that are late,
+/// rough, tiny, double, foreign or missing. The rules hold after every step, and once the library
+/// is well again the next visit gets the picture it should.
+#[test]
+fn nothing_random_breaks_it() {
+    let runs: u64 = std::env::var("BLAZE_LIBRARY_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8);
+    let from: u64 = std::env::var("BLAZE_LIBRARY_FROM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    for seed in from..from + runs {
+        random_day(seed);
+    }
+}
+
+fn random_day(seed: u64) {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut rnd = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        ((x >> 11) % n as u64) as usize
+    };
+    let fits = [LAPTOP, BIG, SMALL];
+    let n = [1, 2, 7, 60][rnd(4)];
+    let kinds = [
+        Does::Never,
+        Does::Never,
+        Does::Answers,
+        Does::Fails,
+        Does::RoughOnly,
+        Does::Tiny,
+    ];
+    let (q, m, f) = (kinds[rnd(6)], kinds[rnd(6)], kinds[rnd(6)]);
+    let mut r = rig(n, q, m, f, fits[rnd(3)]);
+    r.fetch().look_ahead = rnd(2) == 0;
+    r.core.initial_delay = Duration::from_millis(250);
+    let mut story = Vec::new();
+    for _ in 0..60 {
+        let event = rnd(17);
+        story.push(event);
+        match event {
+            0..=2 => r.core.advance(Nav::Forward),
+            3 => r.core.advance(Nav::Backward),
+            4 => r.core.advance(Nav::Random),
+            5 => {
+                r.core.hold_start = Some(r.core.now);
+                r.core.held.insert(BlazeKey::Space, Action::Next);
+            }
+            6 => r.core.held.clear(),
+            7 => {
+                r.core.view.zoom = [1.0, 2.0, 5.0][rnd(3)];
+                r.core.reconcile_zoom_rep();
+            }
+            8 => {
+                r.core.view.mode = [ScaleMode::Fit, ScaleMode::Fill, ScaleMode::Original][rnd(3)];
+            }
+            9 => r.resize(fits[rnd(3)]),
+            10 if rnd(3) == 0 => {
+                let start = rnd(n);
+                r.open_album(n, start);
+            }
+            11 => r.seen.lock().unwrap().refuse_uploads = rnd(3) == 0,
+            12 => r.seen.lock().unwrap().refuse_derives = rnd(2) == 0,
+            13 => r.core.compare_pin = (rnd(2) == 0).then(|| rnd(n)),
+            _ => {
+                // Any request ever made, running or not, may answer now.
+                for _ in 0..3 {
+                    let (token, want) = {
+                        let l = r.fake.started.lock().unwrap();
+                        let s = &l[rnd(l.len())];
+                        (s.token, s.want)
+                    };
+                    let event = match rnd(5) {
+                        0 => Event::Failed,
+                        1 => Event::Progress,
+                        2 => Event::Rough(tiny()),
+                        _ => answer(want),
+                    };
+                    r.send(token, event);
+                }
+            }
+        }
+        r.pass([8, 16, 120, 300, 2000, 25_000][rnd(6)]);
+        // What's bound is the photo it says it is, or nothing is.
+        let bound = r.seen.lock().unwrap().bound;
+        if let (Some((id, _, _)), true) = (bound, r.core.target_caught_up()) {
+            let shown = (Some(id.item), id.content_gen);
+            let expected = (r.core.displayed_item, r.core.content_gen);
+            assert_eq!(shown, expected, "seed {seed}, {story:?}");
+        }
+    }
+    let story = format!("seed {seed}, {n} photos, {q:?} {m:?} {f:?}, {story:?}");
+    // A key always works after a moment.
+    r.core.held.clear();
+    for nav in [Nav::Forward, Nav::Backward, Nav::Forward] {
+        r.pass(200);
+        let before = r.core.target_item;
+        r.core.advance(nav);
+        let at_an_end = !r.core.playlist.wraps();
+        assert!(
+            n == 1 || at_an_end || r.core.target_item != before,
+            "the keys are stuck: {story}"
+        );
+    }
+    // The library gets well, and someone visits a photo again.
+    r.fake.well.store(true, Ordering::Relaxed);
+    {
+        let mut s = r.seen.lock().unwrap();
+        (s.refuse_uploads, s.refuse_derives) = (false, false);
+    }
+    r.pass(200);
+    if n > 1 {
+        r.core.advance(Nav::Backward);
+        r.pass(200);
+        r.core.advance(Nav::Forward);
+    } else {
+        r.fetch().visit = Default::default();
+    }
+    r.pass(2500);
+    let before = r.fake.started.lock().unwrap().len();
+    r.pass(120_000);
+    let story = format!("{story}\n{}", r.state());
+    let (item, width) = r
+        .on_screen()
+        .unwrap_or_else(|| panic!("nothing on screen: {story}"));
+    assert_eq!(Some(item), r.core.target_item, "{story}");
+    assert!(width >= 900, "still {width} px: {story}");
+    if r.core.view.mode == ScaleMode::Original {
+        assert_eq!(width, PHOTO.0, "100% without the original: {story}");
+    }
+    let mut asked = std::collections::HashMap::new();
+    for s in &r.fake.started.lock().unwrap()[before..] {
+        *asked.entry((s.item, s.want)).or_insert(0) += 1;
+    }
+    let worst = asked.iter().max_by_key(|a| a.1);
+    assert!(
+        worst.is_none_or(|w| *w.1 <= 2),
+        "asks without end, {worst:?}: {story}"
+    );
+}

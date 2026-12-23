@@ -1,7 +1,7 @@
 # Apple Photos library: plan (task #88)
 
-> Status: **draft 3, 2026-12-22**, after four Codex reviews and a prototype. Not approved for
-> building: the owner sees it first. Until stage 2 ships, a photo library stays a closed item (#256).
+> Status: **approved for stage 1, 2026-12-22 (owner)**, after four Codex reviews and a prototype.
+> Until stage 2 ships, a photo library stays a closed item (#256).
 
 ## What the owner asked for
 
@@ -309,20 +309,28 @@ from these tests, not from the code.
 | Q7 | Does the brightness jump when an HDR photo's Full replaces Middle | Stage 2 |
 | Q8 | What macOS reports when the library needs upgrading, or access is taken away | Stage 2 |
 
-## Decisions for the owner
+## Owner's decisions (2026-12-22)
 
-- **D1.** All Photos starts at the newest photo, and Space goes back in time. (Recommended.) Photos
-  can also order by date added, but we found no way to read which one someone chose. That belongs with
-  Sort By (#243).
-- **D2.** Middle looks soft on a 5K screen, where a landscape photo is enlarged almost twice. Leave it
-  until the photo is used (recommended for the first version, then judge by eye), or fetch Full after
-  about 2 s of looking.
-- **D3.** Stages 1 to 3 are the first release, Mac only. (Recommended.)
+- **All Photos starts at the newest photo**, and Space goes back in time. An option turns it around.
+  Order by date added belongs with Sort By (#243): we found no way to read which order someone chose
+  in Photos.
+- **A slightly soft picture is fine when the full one isn't there.** Be conservative with full
+  pictures: nothing fetches one without the photo being used, on any screen, until we know how the
+  disk space can be managed.
+- **Stage 1 may start.** Stages 1 to 3 as the first release, Mac only, is still a proposal.
 
 ## Handoff
 
 - 2026-12-22 (Rowan): draft 1 from the code map, the research and Giz's measurements. Two Codex
   reviews (against the code, against PhotoKit) led to draft 2: edits, best-effort Middle, tokens,
   wake-ups, hidden photos, Describe, the single fork. Draft 3 has Giz's no-download timings and a
-  prototype that went through two more reviews. Nothing is built in the app. Next: the owner's
-  decisions, then Giz's Q2 and Q3.
+  prototype that went through two more reviews. The owner approved stage 1 the same evening.
+- 2026-12-22, night (Rowan): **stage 1, first piece, on main.** `blaze-source/src/library.rs` (the deck and
+  the held files), `library_fetch.rs` with its `app_core_impl` half and tests, `ViewTransform::logical`
+  for the photo's own size, `ItemSource::{remote, stable_id, decode_name, logical_size}`. Nothing in
+  the app can open a library yet. Written fresh, with three changes from the prototype: a full file
+  is held in memory and goes through the ordinary decoders, a slide waits up to 3 s for its middle
+  picture, and thumbnails have their own requests. Middle pictures aren't fetched ahead until Q2 is
+  answered. `examples/nav_bench.rs` compares two builds in an ordinary folder: no difference on this
+  Mac in 5 runs each. More random days: `BLAZE_LIBRARY_RUNS=2000 cargo test -p blaze-app-core --lib
+  nothing_random`.

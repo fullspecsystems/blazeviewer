@@ -986,6 +986,8 @@ pub struct AppCore {
     pub vector_detail: crate::vector_detail::DetailState,
     /// OpenSCAD refresh (task #171): the watch on the design on screen.
     pub scad_watch: crate::scad_watch::WatchState,
+    /// The open photo library's fetcher (task #88). `None` for every other deck.
+    pub library: Option<crate::library_fetch::LibraryFetch>,
     /// An in-flight **streaming** Live Photo motion decode (task #69) — frames play as they
     /// arrive. Set on every platform with a motion decoder: the Linux FFmpeg, macOS
     /// AVAssetReader, and Windows Media Foundation paths.

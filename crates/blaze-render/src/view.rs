@@ -89,6 +89,11 @@ pub struct ViewTransform {
     pub zoom: f32,
     /// Pan offset from centered, in screen pixels (clamped to image bounds).
     pub pan: [f32; 2],
+    /// The picture's own size (unrotated) when the texture on screen may only be a smaller
+    /// stand-in for it: a photo library's picture arrives in steps (task #88). Everything here
+    /// then goes by this size instead of the texture's, so a sharper one swaps in without moving,
+    /// and 100% means 100% of the photo. `None` = the texture is the picture.
+    pub logical: Option<(u32, u32)>,
 }
 
 impl Default for ViewTransform {
@@ -98,6 +103,7 @@ impl Default for ViewTransform {
             rotation: Rotation::R0,
             zoom: 1.0,
             pan: [0.0, 0.0],
+            logical: None,
         }
     }
 }
@@ -116,6 +122,7 @@ pub struct Placement {
 impl ViewTransform {
     /// The rotated image dimensions (width/height swapped for 90°/270°).
     fn rotated_dims(&self, img_w: u32, img_h: u32) -> (f32, f32) {
+        let (img_w, img_h) = self.logical.unwrap_or((img_w, img_h));
         if self.rotation.swaps_axes() {
             (img_h as f32, img_w as f32)
         } else {
@@ -297,6 +304,53 @@ impl ViewTransform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A photo library hands over a small picture first and the real one later. Nothing may move
+    /// when they swap, in any mode, turned or not, and 100% means the photo's own size.
+    #[test]
+    fn a_stand_in_sits_exactly_where_the_photo_will() {
+        let (photo, stand_in, screen) = ((4032, 3024), (256, 192), (1600, 1000));
+        for mode in [ScaleMode::Fit, ScaleMode::Fill, ScaleMode::Original] {
+            for rotation in [Rotation::R0, Rotation::R90] {
+                for zoom in [1.0, 3.0] {
+                    let mut plain = ViewTransform {
+                        mode,
+                        rotation,
+                        zoom,
+                        pan: [120.0, -60.0],
+                        ..Default::default()
+                    };
+                    let mut known = ViewTransform {
+                        logical: Some(photo),
+                        ..plain
+                    };
+                    let real = plain.placement(photo.0, photo.1, screen.0, screen.1);
+                    let small = known.placement(stand_in.0, stand_in.1, screen.0, screen.1);
+                    assert_eq!(real, small, "{mode:?} {rotation:?} {zoom}");
+                    assert_eq!(
+                        plain.max_pan(photo.0, photo.1, screen.0, screen.1),
+                        known.max_pan(stand_in.0, stand_in.1, screen.0, screen.1)
+                    );
+                    plain.zoom_about(1.5, [300.0, 200.0], photo.0, photo.1, screen.0, screen.1);
+                    known.zoom_about(
+                        1.5,
+                        [300.0, 200.0],
+                        stand_in.0,
+                        stand_in.1,
+                        screen.0,
+                        screen.1,
+                    );
+                    assert_eq!((plain.zoom, plain.pan), (known.zoom, known.pan));
+                }
+            }
+        }
+        // Without it a 100% view shows the stand-in at its own size, which is the point.
+        let v = ViewTransform {
+            mode: ScaleMode::Original,
+            ..Default::default()
+        };
+        assert_eq!(v.placement(256, 192, 1600, 1000).w, 256.0);
+    }
 
     #[test]
     fn uv_and_quad_positions_invert_for_every_rotation() {
@@ -613,6 +667,7 @@ mod tests {
                         rotation,
                         zoom,
                         pan: [0.0, 0.0],
+                        ..Default::default()
                     };
                     let (fit_w, fit_h) = v.displayed_size(fw, fh, sw, sh);
                     let (org_w, org_h) = v.displayed_size(ow, oh, sw, sh);

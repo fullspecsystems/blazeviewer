@@ -15,6 +15,9 @@ pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
     if let (Some(page), Some(path)) = (source.page(item), source.container()) {
         return format!("{}\0{page}", path.display());
     }
+    if let Some(id) = source.stable_id(item) {
+        return id.to_string();
+    }
     match source.path(item) {
         // Linux allows names that aren't text. Those have to stay apart too.
         Some(p) => p.to_str().map_or_else(|| format!("{p:?}"), str::to_string),

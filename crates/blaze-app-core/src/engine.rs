@@ -1387,7 +1387,10 @@ pub fn decode_name<'a>(name: &'a str, path: Option<&'a Path>) -> std::borrow::Co
 
 /// [`decode_name`] for `item` of `source`.
 pub fn item_decode_name(source: &dyn ItemSource, item: usize) -> std::borrow::Cow<'_, str> {
-    decode_name(source.name(item), source.path(item))
+    match source.decode_name(item) {
+        Some(name) => name.into(),
+        None => decode_name(source.name(item), source.path(item)),
+    }
 }
 
 /// The file name of a path-like source name (strips any directory prefix).

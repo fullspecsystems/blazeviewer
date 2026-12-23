@@ -30,6 +30,7 @@ mod export_preview;
 mod frame_capture;
 mod image_text;
 mod item_kind;
+mod library_fetch;
 mod live_model;
 mod live_photo;
 mod menu;
@@ -393,6 +394,7 @@ impl AppCore {
             live_model: Default::default(),
             vector_detail: Default::default(),
             scad_watch: Default::default(),
+            library: None,
             anim_stream: None,
             video: None,
             movie_volume: 100,
@@ -1515,8 +1517,11 @@ impl AppCore {
         self.poll_export();
         self.tick_export_notice();
         self.tick_export_prefs();
-        // 1. Absorb finished decodes (uploads; presents the target if it arrived).
+        // 1. Absorb finished decodes (uploads; presents the target if it arrived). A photo
+        // library's pictures join them, and what's still missing is asked for after.
+        self.poll_library(now);
         self.drain_results();
+        self.request_library();
         // 1a. A poster walk that outlived a resize: its Fit was dropped as the wrong size and
         // nothing else will plan again, so plan now to recut it from the choice (#190).
         if self.poster_sel.recut_pending() {
@@ -1660,8 +1665,7 @@ impl AppCore {
         if slideshow_running {
             let caught_up = self.target_caught_up();
             let since_shown = self
-                .slideshow
-                .dwell_anchor(self.last_present)
+                .slide_anchor(now)
                 .map(|t| now.saturating_duration_since(t))
                 .unwrap_or(Duration::ZERO);
             if caught_up && self.slideshow.is_due(since_shown) {
@@ -2070,13 +2074,11 @@ impl AppCore {
         } else if slideshow_running {
             // Sleep until the next slide is due; clamp into the future so a just-passed deadline
             // still schedules a wake (we advance on the following tick).
-            Some(
-                self.slideshow
-                    .dwell_anchor(self.last_present)
-                    .map(|t| t + self.slideshow.interval)
-                    .unwrap_or(now + self.frame_interval)
-                    .max(now + Duration::from_millis(1)),
-            )
+            match self.slide_anchor(now) {
+                Some(t) => Some((t + self.slideshow.interval).max(now + Duration::from_millis(1))),
+                None if self.source.remote() => None, // the fetcher wakes us
+                None => Some(now + self.frame_interval),
+            }
         } else {
             None
         };
@@ -2126,6 +2128,7 @@ impl AppCore {
             live_facts_wake,
             osd_wake,
             watchdog_wake,
+            self.library_wake(now),
         ]
         .into_iter()
         .flatten()
@@ -2885,6 +2888,16 @@ impl AppCore {
                 self.thumbs.failed.remove(&it);
             }
         }
+        // A photo library's pictures come through its fetcher (task #88). The pool gets nothing it
+        // would have to wait for, and none of what follows is about them: it's all for sources
+        // whose items can be read.
+        if self.source.remote() {
+            let dk = self.display_kind();
+            self.preview_resident
+                .retain(|i| self.ring.slot_for_rep(*i, dk).is_some());
+            self.request_library();
+            return;
+        }
         let fit = self.decode_fit();
         let dk = self.display_kind();
         // Drop tier bookkeeping for items no longer resident (evicted) in the display rep.
@@ -3410,7 +3423,13 @@ impl AppCore {
     /// The decode-to-fit target for the current mode: the display size in Fit mode
     /// (downscale large photos), or full resolution for Fill / Original (so Fill
     /// isn't upscale-blurry and Original is pixel-exact).
+    ///
+    /// A photo library has fitted pictures in every mode: the full one only comes when a photo is
+    /// used, and until then Fill and 100% show the best there is.
     pub fn decode_fit(&self) -> Option<FitBox> {
+        if self.source.remote() {
+            return self.fit;
+        }
         match self.view.mode {
             ScaleMode::Fit => self.fit,
             ScaleMode::Fill | ScaleMode::Original => None,
@@ -3502,6 +3521,21 @@ impl AppCore {
     /// scale `k` and both reps display at the same size (pinned by
     /// `fit_and_original_reps_display_at_the_same_size` in `blaze-render`).
     pub fn present_kind(&self, item: usize) -> blaze_core::RepKind {
+        // A library's fitted picture is whatever has come so far, so the original wins as soon as
+        // it's here, except over a fit the GPU made from it.
+        if self.source.remote() {
+            let sharp_fit = self.view.mode == ScaleMode::Fit
+                && self.view.zoom <= 1.0 + Self::ZOOM_REP_EPS
+                && self
+                    .ring
+                    .slot_for_rep(item, blaze_core::RepKind::Fit)
+                    .is_some()
+                && !self.preview_resident.contains(&item);
+            return match self.ring.original_slot(item) {
+                Some(_) if !sharp_fit => blaze_core::RepKind::Original,
+                _ => blaze_core::RepKind::Fit,
+            };
+        }
         // 1. Fill/Original already display the Original; only Fit mode has anything to switch.
         if self.view.mode != ScaleMode::Fit {
             return self.display_kind();
@@ -3663,6 +3697,10 @@ impl AppCore {
     /// better decode to pull. `None` while blazing (sharpening a frame that's about to
     /// change is pointless) and `None` once it's already full.
     pub fn sharpen_now(&self) -> Option<usize> {
+        // As in `fulls_wanted`: here it would keep the loading pie turning.
+        if self.source.remote() {
+            return None;
+        }
         // A fired watchdog overrides the blazing gate (ADR-024, level-triggered): a photo that
         // has lingered as a resident preview past the deadline means the "held" key is a lie
         // (the lost-key-up race) — a real blaze advances long before the watchdog fires.
@@ -3935,6 +3973,11 @@ impl AppCore {
     /// All items we currently want decoded to full (sharpen + ahead-ring), for the
     /// idle pump's change-detection and "keep ticking while sharpening" gate.
     pub fn fulls_wanted(&self) -> Vec<usize> {
+        // A library's fetcher decides what's still to come. Its pictures can stay smaller than the
+        // window for good, and waiting for sharper ones would keep the display link running.
+        if self.source.remote() {
+            return Vec::new();
+        }
         let mut v = Vec::new();
         if let Some(d) = self.sharpen_now() {
             v.push(d);
@@ -4087,6 +4130,8 @@ impl AppCore {
             .failed_reason
             .get(&item)
             .is_some_and(|r| r.nothing_to_show)
+            // A library's photo that hasn't come yet isn't broken.
+            || self.source.remote()
         {
             ""
         } else {
@@ -4747,6 +4792,7 @@ impl AppCore {
                     continue;
                 }
                 self.ring.set_slot_bytes(item, rep.kind(), item_bytes);
+                self.library_landed(item, rk);
                 if self.decode_is_definitive_full(img) {
                     self.preview_resident.remove(&item);
                     // The fresh full for a resize-held photo has landed — release the quality-monotonic
@@ -4847,6 +4893,7 @@ impl AppCore {
                     self.thumbs_capture(outcome);
                     continue;
                 }
+                self.library_landed(item, rk);
                 self.retry_recover(item);
                 // `preview_resident` and the cache metrics track the DISPLAY texture only; a
                 // parked Original (rk != dk) is held silently and must not touch either.
@@ -4931,7 +4978,7 @@ impl AppCore {
         let Some(idx) = self.playlist.current() else {
             return;
         };
-        if blaze_decode::pdf::is_pdf(self.source.name(idx)) {
+        if self.source.remote() || blaze_decode::pdf::is_pdf(self.source.name(idx)) {
             self.request_prefetch();
             return;
         }
@@ -5125,6 +5172,7 @@ impl AppCore {
         match self
             .playlist
             .current()
+            .filter(|_| !self.source.remote())
             .filter(|&i| !blaze_decode::pdf::is_pdf(self.source.name(i)))
         {
             // Preview-first (see `load_current_sync`): this runs synchronously while the

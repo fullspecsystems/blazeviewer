@@ -1,0 +1,187 @@
+//! A photo library's pictures as a deck (task #88).
+//!
+//! Unlike a folder or an archive, nothing here can be read on demand: the pictures come from the
+//! library's own service, in several sizes, sometimes from the internet, and sometimes not at all.
+//! So [`LibrarySource`] only knows *what* there is. `blaze-app-core`'s library fetcher brings the
+//! pictures, and leaves a photo's whole file in [`HeldFiles`] once it has it. From then on that one
+//! photo can be read like any other.
+
+use crate::ItemSource;
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+/// One photo or video, as the library lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryItem {
+    /// The library's own name for it, good for as long as the library is open.
+    pub id: Arc<str>,
+    /// Its size as it's shown, turned upright.
+    pub width: u32,
+    pub height: u32,
+    /// When it was taken, in seconds since 1970. The library may not know.
+    pub taken: Option<i64>,
+    /// Its file name, when the library gives it for free. It's only for people to read: nothing
+    /// may tell what an item is, or which one, by its name.
+    pub name: Option<Arc<str>>,
+}
+
+/// A photo's whole file, with its edits, in memory.
+#[derive(Debug, Clone)]
+pub struct HeldFile {
+    pub bytes: Arc<Vec<u8>>,
+    /// The extension its format goes by. Not the one in the photo's name: an edited HEIC can come
+    /// as a JPEG.
+    pub ext: Arc<str>,
+}
+
+/// The whole files in memory, shared by a deck and what fetches for it. Few and short-lived: the
+/// library keeps its own copy, so getting one again is cheap.
+#[derive(Debug, Default)]
+pub struct HeldFiles(Mutex<HashMap<usize, HeldFile>>);
+
+impl HeldFiles {
+    pub fn get(&self, item: usize) -> Option<HeldFile> {
+        self.0.lock().unwrap().get(&item).cloned()
+    }
+
+    pub fn has(&self, item: usize) -> bool {
+        self.0.lock().unwrap().contains_key(&item)
+    }
+
+    pub fn put(&self, item: usize, file: HeldFile) {
+        self.0.lock().unwrap().insert(item, file);
+    }
+
+    /// Let go of every file but these.
+    pub fn keep(&self, wanted: impl Fn(usize) -> bool) {
+        self.0.lock().unwrap().retain(|&i, _| wanted(i));
+    }
+}
+
+/// An album, or all of a library.
+pub struct LibrarySource {
+    items: Vec<LibraryItem>,
+    files: Arc<HeldFiles>,
+}
+
+impl LibrarySource {
+    pub fn new(items: Vec<LibraryItem>, files: Arc<HeldFiles>) -> Self {
+        Self { items, files }
+    }
+
+    pub fn item(&self, i: usize) -> Option<&LibraryItem> {
+        self.items.get(i)
+    }
+
+    fn file(&self, i: usize) -> io::Result<HeldFile> {
+        self.files.get(i).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "the photo's file hasn't been fetched",
+            )
+        })
+    }
+}
+
+impl ItemSource for LibrarySource {
+    fn remote(&self) -> bool {
+        true
+    }
+
+    fn stable_id(&self, i: usize) -> Option<&str> {
+        self.items.get(i).map(|x| &*x.id)
+    }
+
+    fn logical_size(&self, i: usize) -> Option<(u32, u32)> {
+        self.items
+            .get(i)
+            .map(|x| (x.width, x.height))
+            .filter(|&(w, h)| w > 0 && h > 0)
+    }
+
+    fn decode_name(&self, i: usize) -> Option<String> {
+        Some(format!("photo.{}", self.files.get(i)?.ext))
+    }
+
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn name(&self, i: usize) -> &str {
+        self.items
+            .get(i)
+            .and_then(|x| x.name.as_deref())
+            .unwrap_or("")
+    }
+
+    fn bytes(&self, i: usize) -> io::Result<Vec<u8>> {
+        self.file(i).map(|f| f.bytes.as_ref().clone())
+    }
+
+    fn shared_bytes(&self, i: usize) -> io::Result<Arc<Vec<u8>>> {
+        self.file(i).map(|f| f.bytes)
+    }
+
+    fn bytes_prefix(&self, i: usize, max: usize) -> io::Result<Vec<u8>> {
+        let f = self.file(i)?;
+        Ok(f.bytes[..f.bytes.len().min(max)].to_vec())
+    }
+
+    fn size_hint(&self, i: usize) -> Option<u64> {
+        self.files.get(i).map(|f| f.bytes.len() as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo(id: &str) -> LibraryItem {
+        LibraryItem {
+            id: id.into(),
+            width: 4032,
+            height: 3024,
+            taken: Some(0),
+            name: Some("IMG_0001.HEIC".into()),
+        }
+    }
+
+    #[test]
+    fn a_photo_can_be_read_only_while_its_file_is_held() {
+        let files = Arc::new(HeldFiles::default());
+        let deck = LibrarySource::new(vec![photo("a"), photo("b")], files.clone());
+        assert!(deck.remote());
+        for i in [0, 1, 2] {
+            assert!(deck.bytes(i).is_err());
+            assert!(deck.bytes_prefix(i, 4).is_err());
+            assert!(deck.shared_bytes(i).is_err());
+            assert_eq!(deck.size_hint(i), None);
+            assert_eq!(deck.decode_name(i), None);
+        }
+        // An edited HEIC comes as a JPEG, whatever its name says.
+        let file = HeldFile {
+            bytes: Arc::new(b"\xff\xd8jpeg".to_vec()),
+            ext: "jpg".into(),
+        };
+        files.put(1, file);
+        assert_eq!(deck.bytes(1).unwrap(), b"\xff\xd8jpeg");
+        assert_eq!(deck.bytes_prefix(1, 2).unwrap(), b"\xff\xd8");
+        assert_eq!(deck.decode_name(1).as_deref(), Some("photo.jpg"));
+        assert_eq!(deck.size_hint(1), Some(6));
+        assert!(deck.bytes(0).is_err(), "only that one");
+        files.keep(|i| i == 0);
+        assert!(deck.bytes(1).is_err());
+    }
+
+    #[test]
+    fn two_photos_with_one_name_stay_two() {
+        let deck = LibrarySource::new(vec![photo("a"), photo("b")], Arc::default());
+        assert_eq!(deck.name(0), deck.name(1));
+        assert_ne!(deck.stable_id(0), deck.stable_id(1));
+        assert_eq!(deck.path(0), None);
+        assert_eq!(deck.container(), None);
+        assert_eq!(deck.logical_size(0), Some((4032, 3024)));
+        assert_eq!((deck.name(9), deck.stable_id(9)), ("", None));
+    }
+}
