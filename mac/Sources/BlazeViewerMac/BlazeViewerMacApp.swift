@@ -264,6 +264,17 @@ struct ContentView: View {
         return (contentSize.height - infoLineFrame.minY) + edge
     }
 
+    /// Something that comes and goes over the picture. Its animation stays in here: on the window's own
+    /// chain it covers the canvas as well, and when that got its size at launch it grew from the top
+    /// left, one redraw after another.
+    private func passing<Shown: Equatable, Content: View>(
+        _ animation: Animation, _ shown: Shown, @ViewBuilder _ content: () -> Content
+    ) -> some View {
+        ZStack { content() }
+            .animation(animation, value: shown)
+            .animation(.easeInOut(duration: 0.2), value: toastBottomInset)
+    }
+
     /// The keys at the bottom of the empty window. Whatever else appears there takes their place.
     private var navigationTipsVisible: Bool {
         model.openPanelVisible && !model.helpVisible && !model.toastVisible
@@ -333,14 +344,15 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if navigationTipsVisible {
-                    NavigationTipsView(model: model)
-                        .padding(.bottom, toastBottomInset)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
+                passing(.easeInOut(duration: 0.2), navigationTipsVisible) {
+                    if navigationTipsVisible {
+                        NavigationTipsView(model: model)
+                            .padding(.bottom, toastBottomInset)
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: navigationTipsVisible)
             // The archive door card (task #105) is **content chrome**: it stands in for the
             // photo that isn't there (a door's frame is a 1×1 transparent sentinel), so it
             // draws here — above the empty canvas, below every real panel, which then
@@ -471,30 +483,31 @@ struct ContentView: View {
             // photos while it walks. Shown only past the reveal delay (no flash on a fast
             // folder). Ignores the safe area so it clears the transparent titlebar strip.
             .overlay(alignment: .top) {
-                if let notice = model.discNotice, !model.helpVisible {
-                    HStack(spacing: 12) {
-                        Image(systemName: "opticaldisc")
-                        Text(notice.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
-                        Button("Browse Clips") { model.answerDiscNotice(notice.id, browse: true) }
-                            .buttonStyle(.borderedProminent)
-                        Button { model.answerDiscNotice(notice.id, browse: false) } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                passing(.easeInOut(duration: 0.2), model.scanPillVisible) {
+                    if let notice = model.discNotice, !model.helpVisible {
+                        HStack(spacing: 12) {
+                            Image(systemName: "opticaldisc")
+                            Text(notice.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            Button("Browse Clips") { model.answerDiscNotice(notice.id, browse: true) }
+                                .buttonStyle(.borderedProminent)
+                            Button { model.answerDiscNotice(notice.id, browse: false) } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Dismiss")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .panelBackground(opacity: model.panelOpacity)
+                        .arrowCursorOnHover()
+                        .padding(edge)
+                    } else if model.scanPillVisible {
+                        ScanPillView(model: model)
+                            .padding(.top, edge)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .panelBackground(opacity: model.panelOpacity)
-                    .arrowCursorOnHover()
-                    .padding(edge)
-                } else if model.scanPillVisible {
-                    ScanPillView(model: model)
-                        .padding(.top, edge)
-                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: model.scanPillVisible)
             // The native one-line info readout (`i`), in the bottom corner the Settings
             // alignment picks (right by default). Non-interactive; the toast rides above it.
             .overlay(alignment: infoLineAlignment(model.infoLineAlign)) {
@@ -524,48 +537,51 @@ struct ContentView: View {
             // line. Unlike the toast it IS interactive (hover holds it, click plays), so it
             // keeps hit-testing. They rarely co-occur; the toast layers above it when they do.
             .overlay(alignment: .bottom) {
-                if model.playHintVisible {
-                    PlayHintView(model: model)
-                        .padding(.bottom, toastBottomInset)
-                        .transition(.opacity)
+                passing(.easeInOut(duration: 0.22), model.playHintVisible) {
+                    if model.playHintVisible {
+                        PlayHintView(model: model)
+                            .padding(.bottom, toastBottomInset)
+                            .transition(.opacity)
+                    }
                 }
             }
-            .animation(.easeInOut(duration: 0.22), value: model.playHintVisible)
             // The export notice (task #89): the clickable "Exported name.png" pill — same
             // bottom-center spot; interactive (hover holds it, click shows it in Finder).
             .overlay(alignment: .bottom) {
-                if model.exportNoticeVisible {
-                    ExportNoticeView(model: model)
-                        .id(model.exportNoticeSeq)
-                        .padding(.bottom, toastBottomInset)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                passing(.easeOut(duration: 0.22), model.exportNoticeVisible) {
+                    if model.exportNoticeVisible {
+                        ExportNoticeView(model: model)
+                            .id(model.exportNoticeSeq)
+                            .padding(.bottom, toastBottomInset)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             }
-            .animation(.easeOut(duration: 0.22), value: model.exportNoticeVisible)
             // The unified native toast rides the bottom-center, above where the info line
             // sits, and topmost so transient feedback (copy, rotate, "Scan stopped", …) is
             // never occluded by a panel. Non-interactive; it fades itself out.
             .overlay(alignment: .bottom) {
-                if model.toastVisible {
-                    ToastView(model: model)
-                        .padding(.bottom, toastBottomInset)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .allowsHitTesting(false)
+                passing(.easeOut(duration: 0.22), model.toastVisible) {
+                    if model.toastVisible {
+                        ToastView(model: model)
+                            .padding(.bottom, toastBottomInset)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .animation(.easeOut(duration: 0.22), value: model.toastVisible)
-            .animation(.easeInOut(duration: 0.2), value: toastBottomInset)
             // The "Press F to exit fullscreen" hint — bottom-center (like the toast), shown
             // when speed mode is entered by mouse. Non-interactive; the model fades it after 6s.
             .overlay(alignment: .bottom) {
-                if model.fullscreenHintVisible {
-                    FullscreenHintView(model: model)
-                        .padding(.bottom, toastBottomInset)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
+                passing(.easeInOut(duration: 0.3), model.fullscreenHintVisible) {
+                    if model.fullscreenHintVisible {
+                        FullscreenHintView(model: model)
+                            .padding(.bottom, toastBottomInset)
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .animation(.easeInOut(duration: 0.3), value: model.fullscreenHintVisible)
             // Help last = topmost: it's an ephemeral reference sheet centered over the
             // photo, so it should occlude the tree/inspector (which it overlaps) rather
             // than slide under them.
