@@ -59,10 +59,15 @@ patent and licence review is due before anything ships.
    choice and can move out.
 8. **Codecs, licences and the website.** After phase 3 measures the real Windows package (§10):
    - which of TAK, Shorten, Speex and GSM to add (the chart in §10 has each one's size and merits).
-     **JD is leaning (2026-12-24, via Rowan), not final:** "I'm tempted to do Shorten, GSM and...
-     Speex... mayybe. TAK is kinda fun but that 32KB seems hard to justify for the download". So
-     Shorten and GSM lean yes, Speex is open (the largest of the four, 48 KB), TAK leans no. Settled
-     once phase 3 has measured the real Windows package;
+     **JD, 2026-12-24 (via Rowan):** first "I'm tempted to do Shorten, GSM and... Speex...
+     mayybe", then on TAK: "let's add it if support is basically free anyways. I wouldn't put
+     significant engineering effort into making it work on multiple platforms unless someone asks
+     about it." So the plan counts **all four in**: TAK decided, Shorten and GSM leaning yes, Speex
+     counted in unless JD says no (the largest, 48 KB; keep it one line in the port's list so it
+     comes out easily). **The limit, for all four:** turn on FFmpeg's decoder, demuxer and parser
+     and let each go the way the other formats go. If one needs work of its own on any platform,
+     it stays out there and the plan says so; a user asking for it would change that. Phase 3's
+     size measurement and the patent and licence review still apply;
    - whether Mac and Linux, whose FFmpeg already decodes nearly everything, should refuse the formats
      Windows doesn't play, so a file plays the same everywhere (recommended: yes, by the format list
      Blaze accepts, not by rebuilding FFmpeg);
@@ -700,7 +705,7 @@ containers behave as today.
   pcm_s16le_planar, adpcm_ima_wav, adpcm_g722, adpcm_g726, adpcm_g726le, adpcm_yamaha, adpcm_swf`;
   demuxers `aiff, ape, wv, tta, mpc, mpc8, dsf, iff, w64, caf, au, voc, amr, eac3, dts, dtshd,
   truehd, mlp, loas`; parsers `mlp, amr`.
-- **B, optional (JD's call, §1.1.8)**: TAK (`tak` decoder, demuxer and parser), Shorten (`shorten`),
+- **B, border (in, with §1.1.8's limit: FFmpeg's own support only)**: TAK (`tak` decoder, demuxer and parser), Shorten (`shorten`),
   Speex (`speex`), GSM (`gsm, gsm_ms` decoders, `gsm` demuxer and parser).
 - **C**: decoders `atrac1, atrac3, atrac3al, atrac3p, atrac3pal, atrac9, cook, ra_144, ra_288, sipr,
   nellymoser, qdm2, mace3, mace6, qcelp, evrc, g723_1, g729, ilbc, truespeech, metasound, twinvq,
@@ -743,10 +748,10 @@ That is FFmpeg's view; phase 3's harness checks Blaze's.
 | DSD (DSF, DFF) | 42 KB | hi-res downloads | mature | unverified | in |
 | TTA | 7 KB | rare | mature | none found | in |
 | AIFF, CAF, W64, AU, VOC; raw E-AC-3, DTS, TrueHD, MLP, AMR | 2–6 KB each | common enough | mature | — | in |
-| TAK | 32 KB | niche; closed Windows-only encoder | reverse-engineered | none found | JD: leaning no |
-| Shorten | 17 KB | 1990s concert trading | mature | none found | JD: leaning yes |
-| Speex | 48 KB | old podcasts, VoIP | mature | royalty-free | JD: open |
-| GSM 06.10 | 18 KB | voicemail, old phones | mature | expired | JD: leaning yes |
+| TAK | 32 KB | niche; closed Windows-only encoder | reverse-engineered | none found | in, no own work (JD) |
+| Shorten | 17 KB | 1990s concert trading | mature | none found | in, leaning (JD) |
+| Speex | 48 KB | old podcasts, VoIP | mature | royalty-free | in unless JD says no |
+| GSM 06.10 | 18 KB | voicemail, old phones | mature | expired | in, leaning (JD) |
 | ATRAC 1/3/3+/9 | 872 KB | MiniDisc, PlayStation | — | 3+ and 9 unverified | out |
 | RealAudio | 98 KB | 1990s web | — | unverified | out |
 | QDM2, Nellymoser, MACE | 115 KB | old QuickTime, Flash | — | — | out |
@@ -908,6 +913,12 @@ for anything shared with films, and the numbers in its Handoff entry.
 Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Ember · 2026-12-24 · revision 10d: TAK in, all four border codecs counted in (Windows x64)
+
+JD decided TAK: in, "if support is basically free", with no engineering of its own on any platform
+unless someone asks. The plan counts all four border codecs in under that limit (§1.1.8, §10), Speex
+unless JD says no; phase 3's measurement and the licence review still apply.
 
 ### Ember · 2026-12-24 · revision 10c: the border codecs, leaning (Windows x64)
 
