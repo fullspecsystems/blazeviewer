@@ -525,9 +525,12 @@ from these tests, not from the code.
     "timed out". The cause isn't known. So Blaze asks for a new item after 10 s without a picture or anything
     more loaded, and gives up with a message 20 s after that (`FirstPictureWait`). Until the first picture, the arrows
     and Space lead on to other photos. Tried on the test Mac with a pretend video that never sends anything.
-    On Buzz (macOS 27.2, a different Mac and connection) 48 of 48 played the same night, half of them within 1.6 s and
-    all within 2.9 s (`scripts/photos-video-check.sh --play 40`). So the stalls belong to that Mac, its connection or the program that
-    measured them. **Next:** the same script on Gizmo. It also shows whether waiting longer works as well as asking again.
+    A second program then played 48 of 48 on Buzz and 40 of 40 on Gizmo, the slowest after 4 s. So stalls look rare,
+    and may have come from the first program. The retry stays: it costs nothing.
+  - **A test that cost 5 GB:** those 40 plays took 5.2 GB of free space on Gizmo, about 130 MB each. Unlike Blaze, that program
+    asked `requestAVAsset` for the highest quality with the network off, to see whether a video was here, and cancelled each request
+    after its answer. The first program did neither, and its 10 videos cost 0.16 GB. It isn't in the repo any more. **Open:** whether
+    the space comes back, and a look at the free space around watching videos in Blaze itself.
   - **Cancelling an original saves no disk space** (Giz, macOS 27, five RAWs of 21 to 50 MB): two were on the Mac in full 12 s
     after they were cancelled at 0.3 s. The other three had fetched 12 MB at most and still took their full size, and nothing had come
     back 28 minutes later. Cancelling only stops the delivery to Blaze. So every original that's started counts as its
