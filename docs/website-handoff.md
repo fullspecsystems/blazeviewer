@@ -28,8 +28,8 @@ The largest news of the next release. It needs a guide of its own, and a place o
   Remove from Album. The **+** beside Albums makes an empty album, and a right-click on an album offers Rename, Quick Sort
   Key and New Album (New Album and Rename Album are in the File menu too). Undo works for all of these. After undoing a new
   album, macOS asks before it goes.
-- **Right-click in the Folders panel** (Mac only, not just for libraries): Show in Finder, Copy Path and Quick Sort Key. Choosing
-  the key that's checked takes it away.
+- **Right-click in the Folders panel** (Mac and Windows, not just for libraries): Show in Finder or Show in File Explorer, Copy
+  Path and Quick Sort Key. Choosing the key that's checked takes it away. Linux doesn't have this menu yet.
 - **Deleting, in words nobody can misread:** ⌘⌫ in an album only takes the photo out of that album. In All Photos and
   Favorites it deletes from the library, and in an album that's **⌥⌘⌫**. macOS asks. With iCloud Photos the photo goes from every
   device, and in an iCloud Shared Photo Library for everyone in it. Blaze can't tell shared photos from
@@ -136,12 +136,14 @@ entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.
 - Next Folder and Previous Folder stop at discs too.
 - Guides: DVD and Blu-ray say to open the disc's own folder. Its parent works now.
 
-**Unreleased · Rowan · Copying an animation copies all of it (Mac)**
+**Unreleased · Rowan · Copying an animation copies all of it (Mac and Windows)**
 
 - **Copy** on an animated GIF or PNG puts the whole animation on the clipboard, with the frame on screen beside it for apps
   that can't show one. Which of the two an app takes is up to the app. The message says "Copied animation".
 - Comments and camera data in the file are left out, as from any photo. When it's rotated, or a WebP, it's one frame as before.
-- For one frame, pause and **Export**. Windows still copies the frame.
+- For one frame, pause and **Export**.
+- **Windows:** GIFs only, and an animated PNG copies its frame. Word pastes the whole GIF (tried). Edge still pastes one frame, and
+  so should other browsers, Teams and the new Outlook, which weren't tried. Linux copies the frame.
 - Guide: Copy and Reveal.
 
 **Unreleased · Rowan · Copy leaves the original file out (Mac and Windows)**

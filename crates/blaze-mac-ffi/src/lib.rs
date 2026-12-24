@@ -763,17 +763,20 @@ impl AppCoreHandle {
 
     /// Give it that key, or with -1 none.
     fn set_key_of_place(&mut self, place: &str, is_album: bool, slot: i64) {
+        let slot = usize::try_from(slot).ok();
+        if !is_album {
+            self.core.now = Instant::now();
+            let folder = std::path::Path::new(place);
+            return self.core.set_folder_key(folder, slot);
+        }
         let mut s = self.core.settings.clone();
-        let folder = std::path::Path::new(place);
-        match (usize::try_from(slot), is_album) {
-            (Ok(slot), true) => s.give_album_key(slot, place),
-            (Ok(slot), false) => s.give_folder_key(slot, folder),
-            (Err(_), true) => s.album_slots.iter_mut().for_each(|a| {
+        match slot {
+            Some(slot) => s.give_album_key(slot, place),
+            None => s.album_slots.iter_mut().for_each(|a| {
                 if a == place {
                     a.clear();
                 }
             }),
-            (Err(_), false) => s.take_folder_key(folder),
         }
         if s != self.core.settings {
             self.push_settings(s);

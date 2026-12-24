@@ -60,8 +60,8 @@ with any pre-release suffix carried only by the tag.
 ### Changed
 
 - Copying an animated GIF copies the whole animation, not just one frame. On the Mac an animated PNG does
-  too. To save a single frame, pause and choose Export. On Windows, Word and the rest of Office paste the
-  whole GIF. Browsers, Teams and the new Outlook still paste one frame.
+  too. To save a single frame, pause and choose Export. On Windows, Word pastes the whole GIF,
+  and browsers still paste one frame.
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
   Navigation heading.
 
