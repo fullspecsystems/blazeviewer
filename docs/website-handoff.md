@@ -153,6 +153,16 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - The website shows 0.9.1, so its pictures of the blank window stay as they are until
   the next release. Both need retaking then, Mac and Windows.
 
+**Unreleased · Rowan · Copying an animation copies all of it (Mac and Windows)**
+
+- **Copy** on an animated GIF or PNG puts the whole animation on the clipboard, with the frame on screen beside it for apps
+  that can't show one. Which of the two an app takes is up to the app. The message says "Copied animation".
+- Comments and camera data in the file are left out, as from any photo. When it's rotated, or a WebP, it's one frame as before.
+- For one frame, pause and **Export**.
+- **Windows:** GIFs only, and an animated PNG copies its frame. Word pastes the whole GIF (tried). Edge still pastes one frame, and
+  so should other browsers, Teams and the new Outlook, which weren't tried. Linux copies the frame.
+- Guide: Copy and Reveal.
+
 **0.9.1 is released (December 22).** The app is tagged `v0.9.1` at `1f1fbd3b`. The
 site is live at `7b15b0a`, with the text and the new Mac and Windows pictures. Every
 entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.
@@ -168,16 +178,6 @@ entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.
   ordinary one, and its subfolders aren't searched for discs.
 - Next Folder and Previous Folder stop at discs too.
 - Guides: DVD and Blu-ray say to open the disc's own folder. Its parent works now.
-
-**Unreleased · Rowan · Copying an animation copies all of it (Mac and Windows)**
-
-- **Copy** on an animated GIF or PNG puts the whole animation on the clipboard, with the frame on screen beside it for apps
-  that can't show one. Which of the two an app takes is up to the app. The message says "Copied animation".
-- Comments and camera data in the file are left out, as from any photo. When it's rotated, or a WebP, it's one frame as before.
-- For one frame, pause and **Export**.
-- **Windows:** GIFs only, and an animated PNG copies its frame. Word pastes the whole GIF (tried). Edge still pastes one frame, and
-  so should other browsers, Teams and the new Outlook, which weren't tried. Linux copies the frame.
-- Guide: Copy and Reveal.
 
 **Unreleased · Rowan · Copy leaves the original file out (Mac and Windows)**
 
