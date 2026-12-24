@@ -37,6 +37,18 @@ final class LibraryFilmTests: XCTestCase {
         XCTAssertEqual(stops?.at, 50)
     }
 
+    func testAFailureSaysWhatItWasAbout() {
+        let late = NSError(
+            domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+            userInfo: [NSLocalizedDescriptionKey: "The request timed out."])
+        XCTAssertEqual(
+            NativeVideoPlayer.failure(late, streamed: true),
+            "Couldn’t play this video: The request timed out.")
+        XCTAssertEqual(NativeVideoPlayer.failure(nil, streamed: true), "Couldn’t play this video")
+        XCTAssertEqual(
+            NativeVideoPlayer.failure(late, streamed: false), "The request timed out.")
+    }
+
     /// A window nobody sees may never get a picture.
     func testAWindowOutOfSightWaits() {
         XCTAssertNil(ends(FirstPictureWait(again: false, at: start), visible: { _ in false }))

@@ -60,6 +60,14 @@ final class NativeVideoPlayer {
     /// video honors 8/9/0 like a still. Zoom/pan/rotation parity is a later increment.
     private var scaleMode: UInt8
 
+    /// What to say about a playback failure. The system's words for one of iCloud's, such as "The
+    /// request timed out.", don't say what it was about.
+    nonisolated static func failure(_ error: Error?, streamed: Bool) -> String {
+        guard streamed else { return error?.localizedDescription ?? "Video playback failed" }
+        let what = "Couldn’t play this video"
+        return error.map { "\(what): \($0.localizedDescription)" } ?? what
+    }
+
     /// Classify a playback failure for the FFmpeg-fallback decision (task #84
     /// §8a level 2): demux/codec-shaped failures are worth retrying through the
     /// FFmpeg session; missing-file / permission / network / DRM failures are
@@ -195,7 +203,7 @@ final class NativeVideoPlayer {
                 case .readyToPlay:
                     Task { await self.openOrHandOver() }
                 case .failed:
-                    let msg = item.error?.localizedDescription ?? "Video playback failed"
+                    let msg = Self.failure(item.error, streamed: self.streamed)
                     blazeTrace("native video \(self.sessionId): FAILED \(msg)")
                     self.model?.nativeVideoFailed(
                         self.sessionId, error: msg,

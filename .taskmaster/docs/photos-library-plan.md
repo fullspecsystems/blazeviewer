@@ -193,8 +193,8 @@ asks for access.
 ### Disk space
 
 - Full for each photo someone rests on: about 4 GB for 1,000 photos that are only in iCloud. Photos keeps
-  every one that arrives, also when it's streamed through `PHAssetResourceManager` (4 of 4, Giz). The one
-  that was cancelled wasn't kept.
+  every one that arrives, also when it's streamed through `PHAssetResourceManager` (4 of 4, Giz). Cancelling
+  one saves nothing: it still takes its full size, and sometimes comes anyway.
 - Nothing by itself with less than 16 GB free on the disk with the home folder (`blaze-photos/src/space.rs`).
   A library on another disk isn't covered until Q1 is solved. Counting the fullest disk would stop everyone
   with a Time Machine disk, which is nearly full by design.
@@ -519,16 +519,18 @@ from these tests, not from the code.
     A video that was only watched hadn't left its original on the Mac a day later. Whether a cancelled
     video download gives its space back couldn't be told.
     What happens on a nearly full disk is still open (Q2).
-  - **A video that never comes** (2026-12-23, evening): one of four iCloud videos got its `AVPlayerItem` in 0.2 s and
-    then showed no picture in 30 s, without an error. Asked for again, it played after 1.2 s (Giz; the cause isn't known).
-    So Blaze asks for a new item after 10 s without a picture or anything more loaded, and gives up with a message 20 s
-    after that (`FirstPictureWait`). Until the first picture, the arrows and Space lead on to other photos. Tried on the test Mac
-    with a pretend video that never sends anything. **Owed:** seeing the second try work on a real stall. The three that
-    played took 1.2 to 1.7 s to the first picture, and 0.15 to 1.3 s to seek.
-  - **A cancelled original costs its whole size on disk** (Giz, macOS 27): three RAWs of 21 to 49 MB, cancelled after 0.2 to
-    1 s, took 124 MB of free space, however little had arrived. It hadn't come back 4 minutes after the program had quit. Blaze starts an
-    original after 250 to 500 ms and cancels it when someone moves on. **Open:** does the space come back later, and does
-    asking for the same photo again use what was set aside? Until that's known, when to cancel stays as it is.
+  - **A video that never comes** (2026-12-23, evening; Giz, macOS 27): three of 14 iCloud videos got their `AVPlayerItem` in
+    under 0.2 s and then loaded nothing in 10 s, without an error (status unknown, no loaded ranges). The other 11 had
+    a picture within 2 s. A second item played for two of the three, after 1.2 and 9.9 s. The third failed after 17 s with
+    "timed out". The cause isn't known. So Blaze asks for a new item after 10 s without a picture or anything
+    more loaded, and gives up with a message 20 s after that (`FirstPictureWait`). Until the first picture, the arrows
+    and Space lead on to other photos. Tried on the test Mac with a pretend video that never sends anything.
+    **Open:** whether waiting longer for the first item works as well as asking again. **Owed:** a real stall in Blaze itself.
+  - **Cancelling an original saves no disk space** (Giz, macOS 27, five RAWs of 21 to 50 MB): two were on the Mac in full 12 s
+    after they were cancelled at 0.3 s. The other three had fetched 12 MB at most and still took their full size, and nothing had come
+    back 28 minutes later. Cancelling only stops the delivery to Blaze. So every original that's started counts as its
+    full size, also when someone moves on. That's what "Full for each photo someone rests on" above already
+    assumes, and the brake at 16 GB looks at the free space itself.
   - A 2048 px box: 0.4 s in the middle and 0.7 s at most for 12 iCloud photos of 2 to 7 MB. No softer than the original at
     that size, by the numbers. The original came along for one of them.
   - **Refresh is built**, for folders too (`refresh_cmd`): it reads the album and the list of albums again and stays at

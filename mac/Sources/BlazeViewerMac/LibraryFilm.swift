@@ -3,9 +3,9 @@ import Photos
 
 /// How long to wait for the first picture of a video that streams from iCloud.
 ///
-/// Photos can hand over an item that never gets anywhere and never fails either: no picture in 30
-/// seconds, once in four plays (macOS 27, 2026-12-23). Asked again, the same video played after about
-/// a second. So after a silence Photos is asked for a new item, once.
+/// Photos can hand over an item that never gets anywhere and doesn't fail either: nothing loaded in 10
+/// seconds, three times in 14 (macOS 27, 2026-12-23), where the others had a picture within 2. A
+/// second item played for two of the three. So after a silence Photos is asked for a new one, once.
 struct FirstPictureWait {
     enum Next { case wait, askAgain, giveUp }
 
