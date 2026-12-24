@@ -1766,6 +1766,7 @@ impl App {
             playing,
             slideshow: ms.slideshow,
             slideshow_interval,
+            slide: self.core.slide_progress().map(toolbar::SlideFill::new),
             info_basic: ms.info_basic,
             info_full: ms.info_full,
             tree_visible,
@@ -4337,6 +4338,8 @@ impl App {
                     | contract::CoreEffect::PlayVideoBytes { .. }
                     | contract::CoreEffect::PlayLibraryVideo { .. }
                     | contract::CoreEffect::PrepareLibraryVideo(_)
+                    // The toolbar here asks when it's drawn.
+                    | contract::CoreEffect::SlideProgress(_)
                     | contract::CoreEffect::PlaySampleBuffer { .. }
                     | contract::CoreEffect::RequestVideoPoster { .. }
                     | contract::CoreEffect::PauseVideo { .. }

@@ -51,7 +51,12 @@ fn quiet(r: &Rig) {
 /// The Mac's player runs from `from` to `to`, in milliseconds.
 fn plays(r: &mut Rig, session: u64, from: u64, to: u64) {
     r.core.native_video_state_changed(session, 2);
-    for ms in (from..to).step_by(50) {
+    let begun = r.core.now;
+    loop {
+        let ms = from + (r.core.now - begun).as_millis() as u64;
+        if ms >= to {
+            return;
+        }
         r.core
             .native_video_progress(session, ms as f64 / 1000.0, 75.0);
         r.pass(50);
@@ -212,6 +217,59 @@ fn the_next_film_is_asked_for_while_this_slide_is_up() {
     r.core.effects.clear();
     r.pass(50);
     assert_eq!(ahead(&mut r), ["b true false"]);
+}
+
+/// What the slideshow's button was told, in percent and tenths of a second. `-1`: no progress any more.
+fn told(r: &mut Rig) -> Vec<(i32, Option<i32>)> {
+    let tell = |e: &contract::CoreEffect| match e {
+        contract::CoreEffect::SlideProgress(p) => Some(p.map_or((-1, None), |p| {
+            let left = p.left.map(|l| (l * 10.0).round() as i32);
+            ((p.part * 100.0).round() as i32, left)
+        })),
+        _ => None,
+    };
+    let all = r.core.effects.iter().filter_map(tell).collect();
+    r.core.effects.clear();
+    all
+}
+
+#[test]
+fn the_button_hears_once_for_each_slide() {
+    let mut r = show("a");
+    assert_eq!(told(&mut r), [(0, Some(40))]);
+    r.pass(1100);
+    assert_eq!(told(&mut r), [(0, None)], "the film is on its way");
+    r.pass(500);
+    let (live, ..) = {
+        r.core.slideshow.interval = Duration::from_secs(4);
+        (
+            r.core
+                .video
+                .as_ref()
+                .unwrap()
+                .as_native()
+                .unwrap()
+                .session_id
+                .0,
+            (),
+        )
+    };
+    r.core.native_video_opened(live, 3000, false);
+    plays(&mut r, live, 0, 3000);
+    assert_eq!(told(&mut r), [(0, Some(70))], "film and photo are one");
+    r.core.native_video_ended(live);
+    r.pass(4100);
+    assert_eq!(here(&r), "c");
+    assert_eq!(told(&mut r), [(0, None)], "the photo's part needed no word");
+    r.core.dispatch_action(Action::SlideshowToggle);
+    r.pass(50);
+    assert_eq!(told(&mut r), [(-1, None)]);
+    // Too fast to follow.
+    let mut r = opened();
+    r.core.slideshow.interval = Duration::from_millis(1900);
+    r.core.dispatch_action(Action::SlideshowToggle);
+    r.pass(3000);
+    assert_eq!(told(&mut r), []);
 }
 
 /// Photos makes a film of an hour from a Live Photo that repeats.

@@ -17,7 +17,10 @@ the published manual. Use the Git history of this file for earlier releases.
 - Nothing holds it up: a video that isn't moving after 6 seconds makes way, without a message. Sound follows Mute (M).
 - Photos library (Mac): the next slide's video starts loading while the slide before it is up. An hour after the last key, click or movement, no more videos are fetched from iCloud. Those already on the Mac
   still play. The same goes for Conserve disk space, Low Data Mode and a nearly full disk.
-- Screenshot affected: Settings ▸ General.
+- **The slideshow button in the toolbar fills from the left** as the slide goes by. For a video it shows how far the video is, and it
+  stands still while that's paused. Not with an interval under 2 seconds. On the Mac the color is the system's: the accent color, or
+  gray before macOS 26 and in a background window.
+- Screenshots affected: Settings ▸ General, and any of the toolbar with a slideshow running.
 
 **Unreleased · Rowan · The Apple Photos library (Mac only)**
 

@@ -58,6 +58,7 @@ with any pre-release suffix carried only by the tag.
   then shows its photo for the usual time, and an animated image plays at least once through. A video that
   doesn't start or gets stuck makes way for the next photo. Left alone for an hour, a slideshow of your
   Photos library doesn't load any more videos from iCloud.
+- The slideshow button in the toolbar fills up as the slide goes by. During a video, it shows how far the video is.
 - **Dates while moving fast.** Hold a key to race through your photos, and once they fly past too fast to
   see, the date goes by: when each one was taken, or when its file was last changed. Choose the format, or turn it off,
   in Settings > General. On Linux, the system format is 2019-08-24 with 24 hours.

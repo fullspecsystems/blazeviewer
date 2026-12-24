@@ -3220,11 +3220,22 @@
       {
         "id": 292,
         "title": "Slideshow button: show how far the slide is",
-        "description": "The owner, 2026-12-24: \"some kind of progress indicator on slideshows might be nice\", in the toolbar button only. From three mock-ups they chose the blue filling up from the left, \"without some horrible custom thing you're fighting the OS to maintain forever\"; a thin bar inside the button's lower edge is the fallback, also for one macOS version alone. The two blues close together: \"it shouldn't look switched off when it's on\". For a video it shows how far the video is. Paused, it stands still. Not below 2 s a slide. No layout shift, and no redraws while the toolbar is hidden. Giz tried it on macOS 27.2.1: two more NSButtons of the same kind over the real one, the upper one with a rectangular mask, so all drawing stays with macOS. Check 15.8, light mode and Increase Contrast.",
-        "status": "in-progress",
+        "description": "The owner, 2026-12-24: \"some kind of progress indicator on slideshows might be nice\", in the toolbar button only. From three mock-ups they chose the blue filling up from the left, \"without some horrible custom thing you're fighting the OS to maintain forever\"; a thin bar inside the button's lower edge is the fallback, also for one macOS version alone. The two blues close together: \"it shouldn't look switched off when it's on\". For a video it shows how far the video is. Paused, it stands still. Not below 2 s a slide. No layout shift, and no redraws while the toolbar is hidden. Giz tried it on macOS 27.2.1: two more NSButtons of the same kind over the real one, the upper one with a rectangular mask, so all drawing stays with macOS. Check 15.8, light mode and Increase Contrast. || BUILT 2026-12-24 on all systems, with the filling button everywhere. Mac: SlideshowButton.swift, the copies take the size the toolbar gives the real button (.large on 15.8, seen there in light and dark; .extraLarge on 26 and later as Giz found). Windows and Linux: a darker accent color for the rest, in steps of 2 px, seen in pictures from Linux. The core says how far a slide is only when that changes other than by the time that passes (slide_progress, CoreEffect::SlideProgress). STILL TO LOOK AT: macOS 27 with real glass in both appearances, and a Windows screen.",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           217
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 293,
+        "title": "Subtitles for audio and video from a transcript made on this computer",
+        "description": "The owner, 2026-12-24: \"I also _really_ like the idea of a feature that uses some kind of decent transcription model (probably a separate install with homebrew or whatever) and can show subtitles for audio... especially neat for podcasts.\" Pinned for later. The speech-to-text model runs on the device and is installed separately, so the download stays small and nothing leaves the computer: whisper.cpp or WhisperKit on the Mac, whisper.cpp or faster-whisper elsewhere (also look at Apple's own SpeechAnalyzer on macOS 26 and later, which needs no install). The transcript stays in RAM like other derived content, and is only saved by an explicit export. It draws through the existing subtitle path, and the Subtitles button in the playback row offers it. A cancellable low-priority worker that stays ahead of the playhead. See audio-plan.md 1.1.11.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          179
         ],
         "subtasks": []
       }

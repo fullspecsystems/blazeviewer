@@ -66,6 +66,8 @@ pub struct ToolbarState {
     /// `Copy + Eq`, so the snapshot still diffs cleanly and never jitters (it changes only on an
     /// explicit adjust), while carrying the decisecond precision the old whole-`u32` dropped.
     pub slideshow_interval: Duration,
+    /// How far the slide on screen is, while that's worth showing (task #292).
+    pub slide: Option<SlideFill>,
     /// Info line (`i`) shown.
     pub info_basic: bool,
     /// Inspector open on its Details/EXIF tab.
@@ -74,6 +76,42 @@ pub struct ToolbarState {
     pub tree_visible: bool,
     /// The current item is an individual file that can be deleted.
     pub can_delete: bool,
+}
+
+/// How far the accent color has filled the slideshow's button, in its own steps: the state is compared each
+/// turn, and only a step that can be seen is worth drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlideFill {
+    steps: u8,
+    /// Until the next one, while it moves.
+    next: Option<Duration>,
+}
+
+impl SlideFill {
+    const STEPS: f32 = (BTN + LABEL_W) / 2.0;
+
+    pub fn new(slide: blaze_app_core::slide_motion::Progress) -> Self {
+        let next = slide.left.map(|left| {
+            let whole = left / (1.0 - slide.part).max(0.001);
+            // Rounded, or it would differ from one look to the next.
+            let ms = (whole * 100.0 / Self::STEPS).ceil() as u64 * 10;
+            Duration::from_millis(ms.max(60))
+        });
+        Self {
+            steps: (slide.part.clamp(0.0, 1.0) * Self::STEPS).round() as u8,
+            next,
+        }
+    }
+
+    fn part(self) -> f32 {
+        (f32::from(self.steps) / Self::STEPS).min(1.0)
+    }
+}
+
+/// What stands beside the glyph, and how much of the button is in the full accent color.
+struct Label<'a> {
+    text: &'a str,
+    fill: Option<f32>,
 }
 
 /// Which optional groups the width plan keeps. The always-on groups (nav, playback, panels,
@@ -167,7 +205,7 @@ fn icon_button(
     active: bool,
     enabled: bool,
     mirror: bool,
-    label: Option<&str>,
+    label: Option<Label>,
     tip: &str,
 ) -> egui::Response {
     // A fixed reserved width (not one scaled to the string) so the slideshow interval label
@@ -211,7 +249,22 @@ fn icon_button(
         None
     };
     if let Some(c) = bg {
-        ui.painter().rect_filled(rect, blaze_ui::RADIUS_CONTROL, c);
+        let fill = label.as_ref().and_then(|l| l.fill).filter(|_| active);
+        // The rest stays close to it, so that the button never looks switched off. Darker, because the
+        // label is white, and a paler color takes its contrast in the light theme.
+        let rest = match fill {
+            Some(_) => mix(c, Color32::BLACK, 0.24),
+            None => c,
+        };
+        ui.painter()
+            .rect_filled(rect, blaze_ui::RADIUS_CONTROL, rest);
+        if let Some(part) = fill {
+            let mut done = rect;
+            done.set_width(rect.width() * part);
+            ui.painter()
+                .with_clip_rect(done.intersect(ui.clip_rect()))
+                .rect_filled(rect, blaze_ui::RADIUS_CONTROL, c);
+        }
     }
 
     let tint = if !enabled {
@@ -231,7 +284,7 @@ fn icon_button(
     } else {
         icon::paint_tinted(ui, glyph_box, icon, tint);
     }
-    if let Some(text) = label {
+    if let Some(Label { text, .. }) = label {
         let text_pos = egui::pos2(rect.left() + BTN, rect.center().y);
         ui.painter().text(
             text_pos,
@@ -401,6 +454,9 @@ pub fn toolbar(
                 } else {
                     format!("{}.{}s", deci / 10, deci % 10)
                 };
+                if let Some(next) = st.slide.and_then(|s| s.next) {
+                    ui.ctx().request_repaint_after(next);
+                }
                 if icon_button(
                     ui,
                     &p,
@@ -408,7 +464,10 @@ pub fn toolbar(
                     st.slideshow,
                     true,
                     false,
-                    Some(&interval),
+                    Some(Label {
+                        text: &interval,
+                        fill: st.slide.map(SlideFill::part),
+                    }),
                     &tip("Slideshow", Action::SlideshowToggle),
                 )
                 .clicked()
@@ -555,9 +614,45 @@ pub fn toolbar(
     }
 }
 
+/// The strip as it looks with a slideshow at its start, halfway and paused near its end, for a picture.
+pub fn toolbar_shot(ctx: &egui::Context, dark: bool, part: f32) {
+    let slide = blaze_app_core::slide_motion::Progress { part, left: None };
+    let st = ToolbarState {
+        dark,
+        alpha: 255,
+        counter: Some((12, 340)),
+        has_motion: false,
+        playing: false,
+        slideshow: part >= 0.0,
+        slideshow_interval: Duration::from_secs(4),
+        slide: (part >= 0.0).then(|| SlideFill::new(slide)),
+        info_basic: false,
+        info_full: true,
+        tree_visible: false,
+        can_delete: true,
+    };
+    let keymap = Keymap::defaults();
+    toolbar(ctx, &st, &keymap, &mut None, &mut Vec::new());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slideshow_button_fills_in_steps_that_can_be_seen() {
+        let at = |part, left| SlideFill::new(blaze_app_core::slide_motion::Progress { part, left });
+        assert_eq!(at(0.0, Some(4.0)).part(), 0.0);
+        assert_eq!(at(1.0, None).part(), 1.0);
+        // A moment later it's still the same picture.
+        assert_eq!(at(0.5, Some(2.0)), at(0.504, Some(1.984)));
+        assert_ne!(at(0.5, Some(2.0)), at(0.54, Some(1.84)));
+        // Drawn 9 times a second for a photo of 4 s, once in 1.7 s for one of a minute, not at all when it's
+        // paused.
+        assert_eq!(at(0.5, Some(2.0)).next, Some(Duration::from_millis(110)));
+        assert_eq!(at(0.5, Some(30.0)).next, Some(Duration::from_millis(1650)));
+        assert_eq!(at(0.5, None).next, None);
+    }
 
     #[test]
     fn plan_collapses_folder_nav_first_then_rotate_then_random() {

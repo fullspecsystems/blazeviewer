@@ -101,10 +101,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                     b.state = playing ? .on : .off // light up while playing
                 }
             case .slideshow:
-                if let b = item.view as? NSButton {
-                    b.state = s.slideshow ? .on : .off
-                    b.title = "  \(slideshowInterval)"
-                }
+                (item.view as? SlideshowButton)?.sync(
+                    running: s.slideshow, title: "  \(slideshowInterval)", fill: slideFill)
             case .saveRotation:
                 item.isEnabled = s.save_rotation_enabled
             case .compare:
@@ -122,6 +120,17 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             default:
                 break
             }
+        }
+    }
+
+    /// How far the slide on screen is, for as long as that's worth showing.
+    private var slideFill: SlideshowButton.Fill?
+
+    /// `part` below 0: nothing to show.
+    func slideProgress(part: Double, left: Double) {
+        slideFill = part < 0 ? nil : .init(part: part, left: left)
+        for case let b as SlideshowButton in toolbar.items.map(\.view) {
+            b.sync(running: b.isRunning, title: b.title, fill: slideFill)
         }
     }
 
@@ -420,8 +429,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     /// also shows the live interval. Fixed width so the button doesn't jiggle as the interval
     /// changes with `[` / `]`. The one custom view (no native item shows a live value).
     private func slideshowControl(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {
-        let b = NSButton(title: "  4s", image: symbol("play.square.stack"), target: self,
-                         action: #selector(toggleFired(_:)))
+        let b = SlideshowButton(title: "  4s", image: symbol("play.square.stack"), target: self,
+                                action: #selector(toggleFired(_:)))
         b.setButtonType(.pushOnPushOff)
         b.bezelStyle = .texturedRounded
         b.imagePosition = .imageLeading

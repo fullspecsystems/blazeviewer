@@ -4,7 +4,7 @@
 use super::*;
 use crate::ends::Step;
 use crate::library_fetch::UNATTENDED;
-use crate::slide_motion::{Kind, Next, Sees, Slide};
+use crate::slide_motion::{Kind, Next, Progress, Sees, Slide, WORTH_SHOWING};
 use crate::video::VideoSessionState as State;
 
 /// Photos makes one long film of a Live Photo that repeats. Its own film is never longer than this.
@@ -236,6 +236,57 @@ impl AppCore {
         self.video.as_ref().is_some_and(|v| {
             v.is_live_photo() && v.duration().is_some_and(|d| d > LIVE_PHOTO_AT_MOST)
         })
+    }
+
+    /// How far the slide on screen is. Nothing without a slideshow, or when the slides go by too fast for it.
+    pub fn slide_progress(&self) -> Option<Progress> {
+        let time = self.slideshow.interval;
+        let (now, from) = (self.now, self.slideshow.adjusted_at);
+        let item = self
+            .displayed_item
+            .filter(|_| self.slideshow.on && time >= WORTH_SHOWING)?;
+        Some(match &self.slides.here {
+            Some(slide) => {
+                let film = match (&self.playback, &self.video) {
+                    (Some(pb), _) => (pb.elapsed(), Some(pb.total_duration())),
+                    (_, Some(v)) => {
+                        let lasts = match self.live_photo_repeats() {
+                            true => Some(REPEATED_ONCE),
+                            false => v.duration(),
+                        };
+                        (v.position(now).unwrap_or_default(), lasts)
+                    }
+                    _ => (Duration::ZERO, None),
+                };
+                slide.progress(self.slide_sees(item), film, time, from, now)
+            }
+            // It may be a film's.
+            None if self.slide_wake().is_some() => Progress::new(Duration::ZERO, time, false),
+            None => {
+                let up = self.slideshow.dwell_anchor(self.last_present);
+                let up = up.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+                Progress::new(up, time, true)
+            }
+        })
+    }
+
+    /// The button fills up by itself, and only has to know when that's no longer true.
+    pub(super) fn tell_slide_progress(&mut self) {
+        let key = (self.content_gen, self.displayed_item.unwrap_or_default());
+        let progress = self.slide_progress();
+        let news = match (&self.slides.told, &progress) {
+            (None, None) => false,
+            (Some((slide, told, at)), Some(p)) => {
+                let ago = self.now.saturating_duration_since(*at);
+                *slide != key || p.is_news(told, ago)
+            }
+            _ => true,
+        };
+        if news {
+            self.slides.told = progress.map(|p| (key, p, self.now));
+            self.effects
+                .push(contract::CoreEffect::SlideProgress(progress));
+        }
     }
 
     /// It never came, or got stuck.

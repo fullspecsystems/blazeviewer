@@ -3547,6 +3547,8 @@ final class CoreModel {
             playLibraryVideo(
                 id: id.toString(), motion: motion, mayDownload: mayDownload, sessionId: sessionId,
                 startSecs: startSecs)
+        case .SlideProgress(let part, let left):
+            toolbarController?.slideProgress(part: Double(part), left: Double(left))
         case .PrepareLibraryVideo(let id, let motion, let mayDownload):
             prepareLibraryVideo(id: id.toString(), motion: motion, mayDownload: mayDownload)
         case .PlaySampleBuffer(let sessionId, let muted, let startSecs):

@@ -167,6 +167,9 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
                     path_bar_shot_body(ui, dark);
                 } else if tab == "selection" {
                     panels_ui::selection_shot(ctx, dark);
+                } else if let Some(part) = tab.strip_prefix("toolbar-") {
+                    let part = part.parse().unwrap_or(50.0);
+                    crate::toolbar::toolbar_shot(ctx, dark, part / 100.0);
                 } else {
                     crate::dialog::settings_shot_body(ui, dark, tab);
                 }

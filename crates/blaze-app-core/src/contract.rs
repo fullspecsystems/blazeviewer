@@ -724,6 +724,8 @@ pub enum CoreEffect {
     /// Play a video of the open photo library, or with `motion` the film of a Live Photo (task #88).
     /// There's no file: the shell asks Photos for `id`, which may take a while or fail, and says so
     /// through `native_video_failed`. A [`Self::StopVideo`] calls that off as well.
+    /// How far the slide on screen is, when that has changed other than by the time that has passed.
+    SlideProgress(Option<crate::slide_motion::Progress>),
     /// The next slide's, or none any more. It's got ready, and only shown when it's played.
     PrepareLibraryVideo(Option<FilmAhead>),
     PlayLibraryVideo {

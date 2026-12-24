@@ -2224,6 +2224,7 @@ impl AppCore {
         .into_iter()
         .flatten()
         .min();
+        self.tell_slide_progress();
         self.effects.push(contract::CoreEffect::SetWake(wake));
     }
 

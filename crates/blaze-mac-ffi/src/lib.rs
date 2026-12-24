@@ -4822,6 +4822,10 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             muted,
             start_secs,
         } => E::PlayVideoBytes(name, session_id.0, muted, start_secs),
+        C::SlideProgress(p) => match p {
+            Some(p) => E::SlideProgress(p.part, p.left.unwrap_or(0.0)),
+            None => E::SlideProgress(-1.0, 0.0),
+        },
         C::PrepareLibraryVideo(film) => {
             let film = film.unwrap_or_default();
             E::PrepareLibraryVideo(film.id, film.motion, film.may_download)
@@ -5850,6 +5854,8 @@ mod ffi {
         // start_secs): the host asks Photos for it (task #88).
         PlayLibraryVideo(String, bool, bool, u64, bool, f64),
         PrepareLibraryVideo(String, bool, bool),
+        /// How full, and the seconds until it's full: 0 = it stands still. Below 0, none.
+        SlideProgress(f32, f32),
         // Sample-buffer video (video-overhaul Phase 3): open the clip in the
         // AVSampleBufferDisplayLayer presenter (session_id, muted, start_secs). FFmpeg
         // (Rust) demuxes; the host opens the demuxer via open_stashed_demux(session_id)

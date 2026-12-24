@@ -60,6 +60,50 @@ pub struct Slides {
     pub(crate) looked: Option<Key>,
     /// The one whose film was asked for ahead.
     pub(crate) ahead: Option<Key>,
+    /// What the toolbar's button was told, about which slide, and when.
+    pub(crate) told: Option<(Key, Progress, Instant)>,
+}
+
+/// How far the slide on screen is, for the slideshow's button (task #292).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    /// 0 to 1.
+    pub part: f32,
+    /// Seconds until it's 1. `None`: it stands still.
+    pub left: Option<f32>,
+}
+
+/// A slide shorter than this has no progress. It would only flicker.
+pub(crate) const WORTH_SHOWING: Duration = Duration::from_secs(2);
+/// Until its film is here, nobody knows.
+const LIVE_PHOTO: Duration = Duration::from_secs(3);
+
+impl Progress {
+    pub(crate) fn new(at: Duration, whole: Duration, runs: bool) -> Self {
+        let (at, whole) = (at.as_secs_f32(), whole.as_secs_f32().max(0.001));
+        Self {
+            part: (at / whole).min(1.0),
+            left: (runs && at < whole).then_some(whole - at),
+        }
+    }
+
+    /// What someone who was told this some time ago can see by now.
+    fn after(&self, time: Duration) -> f32 {
+        self.left.map_or(self.part, |left| {
+            let run = (time.as_secs_f32() / left).min(1.0);
+            self.part + (1.0 - self.part) * run
+        })
+    }
+
+    /// Whether that's no longer good enough.
+    pub(crate) fn is_news(&self, told: &Progress, ago: Duration) -> bool {
+        if self.left.is_some() != told.left.is_some() {
+            // It has arrived by itself.
+            return !(self.part >= 1.0 && told.after(ago) >= 0.99);
+        }
+        // A player says where it is a little early or late.
+        self.left.is_some() && (self.part - told.after(ago)).abs() > 0.03
+    }
 }
 
 /// The slide on screen, when there's something that moves on it.
@@ -149,6 +193,40 @@ impl Slide {
                     over(self.up)
                 }
             },
+        }
+    }
+
+    /// `film` = where it is, and how long it is, as far as anyone knows.
+    pub(crate) fn progress(
+        &self,
+        sees: Sees,
+        film: (Duration, Option<Duration>),
+        slide: Duration,
+        from: Option<Instant>,
+        now: Instant,
+    ) -> Progress {
+        let runs = matches!(sees, Sees::Moving { .. });
+        let live = self.kind == Kind::LivePhoto;
+        if let Some(since) = self.still {
+            // The film was the first part of it.
+            let film = match self.moving.filter(|_| live) {
+                Some(moving) => since.saturating_duration_since(moving),
+                None => Duration::ZERO,
+            };
+            let up = now.saturating_duration_since(since.max(from.unwrap_or(since)));
+            return Progress::new(film + up, film + slide, true);
+        }
+        match (self.kind, film) {
+            (Kind::Video, (at, Some(lasts))) => Progress::new(at, lasts, runs),
+            (Kind::Video, _) => Progress::new(Duration::ZERO, slide, false),
+            (Kind::LivePhoto, (at, lasts)) => {
+                Progress::new(at, lasts.unwrap_or(LIVE_PHOTO) + slide, runs)
+            }
+            (Kind::Repeats, (_, once)) => {
+                let up = |since| now.saturating_duration_since(since);
+                let up = self.moving.map_or(Duration::ZERO, up);
+                Progress::new(up, once.unwrap_or(slide).min(LONGEST).max(slide), runs)
+            }
         }
     }
 
@@ -311,6 +389,90 @@ mod tests {
         show.moves(7000, 10_000, false);
         assert_eq!(show.at(10_000, Sees::Nothing), Next::Wait);
         assert_eq!(show.at(14_000, Sees::Nothing), Next::GoOn);
+    }
+
+    #[test]
+    fn the_progress_goes_once_from_start_to_end() {
+        let ms = Duration::from_millis;
+        let whole = |p: Progress| (p.part * 1000.0).round() as u32;
+        // A Live Photo: 3 s of film and 4 s of photo are one slide.
+        let mut show = Show::new(Kind::LivePhoto);
+        let film = |at| (ms(at), Some(ms(3000)));
+        let far = |show: &Show, sees, at| {
+            let now = show.start + ms(at);
+            show.slide
+                .progress(sees, film(at.min(3000)), SLIDE, None, now)
+        };
+        assert_eq!(
+            far(&show, Sees::Waiting, 0),
+            Progress {
+                part: 0.0,
+                left: None
+            }
+        );
+        show.moves(0, 3000, false);
+        let sees = Sees::Moving {
+            sign: 1,
+            through: false,
+        };
+        let halfway = far(&show, sees, 1500);
+        assert_eq!((whole(halfway), halfway.left), (214, Some(5.5)));
+        show.at(3000, Sees::Nothing);
+        assert_eq!(whole(far(&show, Sees::Nothing, 3000)), 429);
+        assert_eq!(whole(far(&show, Sees::Nothing, 5000)), 714);
+        assert_eq!(whole(far(&show, Sees::Nothing, 7000)), 1000);
+        // A video shows where it is, and stands still when it's paused.
+        let show = Show::new(Kind::Video);
+        let video = (ms(15_000), Some(ms(60_000)));
+        let far = |sees| show.slide.progress(sees, video, SLIDE, None, show.start);
+        assert_eq!(
+            far(sees),
+            Progress {
+                part: 0.25,
+                left: Some(45.0)
+            }
+        );
+        assert_eq!(
+            far(Sees::Paused),
+            Progress {
+                part: 0.25,
+                left: None
+            }
+        );
+        // An animated picture that takes longer than the slide.
+        let mut show = Show::new(Kind::Repeats);
+        show.moves(0, 5000, false);
+        let once = (ms(0), Some(ms(10_000)));
+        let now = show.start + ms(5000);
+        assert_eq!(
+            whole(show.slide.progress(sees, once, SLIDE, None, now)),
+            500
+        );
+    }
+
+    #[test]
+    fn the_button_only_hears_of_it_when_its_guess_is_off() {
+        let ms = Duration::from_millis;
+        let told = Progress {
+            part: 0.0,
+            left: Some(4.0),
+        };
+        let at = |part, left| Progress { part, left };
+        assert!(!at(0.5, Some(2.0)).is_news(&told, ms(2000)));
+        assert!(!at(0.52, Some(1.9)).is_news(&told, ms(2000)));
+        assert!(
+            at(0.25, Some(3.0)).is_news(&told, ms(2000)),
+            "it was slower"
+        );
+        assert!(at(0.5, None).is_news(&told, ms(2000)), "paused");
+        assert!(
+            !at(1.0, None).is_news(&told, ms(4000)),
+            "it got there by itself"
+        );
+        assert!(at(0.0, Some(4.0)).is_news(&told, ms(4000)), "the next one");
+        let paused = at(0.5, None);
+        assert!(!at(0.5, None).is_news(&paused, ms(9000)));
+        assert!(at(0.5, Some(2.0)).is_news(&paused, ms(9000)));
     }
 
     #[test]
