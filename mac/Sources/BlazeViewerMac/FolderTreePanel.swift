@@ -23,8 +23,21 @@ struct FolderTreeRow: Identifiable {
     let hasTarget: Bool
     /// An archive leaf row (task #108): draw a zipper icon; a click opens the archive.
     let isArchive: Bool
-    /// 1 all photos, 2 favorites, 3 an album, 4 a folder of albums, 0 none of these.
+    /// 1 all photos, 2 favorites, 3 an album, 4 a folder of albums, 5 a heading, 6 the one with a + for
+    /// a new album, from 10 on media types, 0 none of these.
     let album: Int
+    /// The id of an album that can be changed, or empty.
+    let ownAlbum: String
+    /// The path of a folder on disk, or empty.
+    let folder: String
+}
+
+/// A number key that the panel's menu can give to a place.
+struct PlaceKey: Identifiable {
+    let slot: Int
+    let title: String
+    let on: Bool
+    var id: Int { slot }
 }
 
 /// The floating folder-tree card: a titled panel over a scrollable, indented row list.
@@ -84,6 +97,9 @@ struct FolderTreePanelView: View {
                         proxy.scrollTo(current.id)
                     }
                 }
+                .onChange(of: model.treeReveals) { _, _ in
+                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(model.treeReveal) }
+                }
             }
         }
         .frame(width: min(model.treeWidth, maxWidth))
@@ -100,7 +116,24 @@ struct FolderTreePanelView: View {
 
     @ViewBuilder
     private func rowView(_ row: FolderTreeRow) -> some View {
-        if row.album == 5 { heading(row) } else { placeRow(row) }
+        if row.album == 5 {
+            heading(row)
+        } else if row.album == 6 {
+            // On top of the heading, so a click anywhere else folds it up.
+            heading(row).overlay(alignment: .bottomTrailing) {
+                PanelIconButton(
+                    icon: "plus", width: 22, help: "New Album", label: "New Album"
+                ) { model.askForAlbumName() }
+                .padding(.trailing, 12)
+                .padding(.bottom, 3)
+            }
+        } else if !row.ownAlbum.isEmpty || !row.folder.isEmpty {
+            // Anywhere on the row, and in the thin gap to the next one.
+            placeRow(row).contentShape(Rectangle().inset(by: -0.5))
+                .contextMenu { PlaceMenu(model: model, row: row) }
+        } else {
+            placeRow(row)
+        }
     }
 
     /// Albums and Media Types in a photo library, as in Photos: a click anywhere folds it up.
@@ -190,13 +223,13 @@ struct FolderTreePanelView: View {
         if model.treeWidth < Self.narrow {
             // No room for one more. The name says which album this is, and the icon doesn't.
             HStack(spacing: 6) {
-                NewestArrow(down: down, width: 16, help: help, action: go)
+                newest(down, width: 16, help, go)
                 placeButton(row, icon: false) {
                     name(row).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         } else {
-            let arrow = NewestArrow(down: down, width: 22, help: help, action: go)
+            let arrow = newest(down, width: 22, help, go)
             let count = Button(action: { model.activateTreeRow(row.id) }) { badge(row) }
                 .buttonStyle(.plain)
             ViewThatFits(in: .horizontal) {
@@ -216,6 +249,15 @@ struct FolderTreePanelView: View {
                 }
             }
         }
+    }
+
+    /// Back to the newest photo (the owner's wish, 2026-12-23).
+    private func newest(
+        _ down: Bool, width: CGFloat, _ help: String, _ go: @escaping () -> Void
+    ) -> some View {
+        PanelIconButton(
+            icon: down ? "arrow.down.to.line" : "arrow.up.to.line", width: width, help: help,
+            label: "Go to Newest Photo", action: go)
     }
 
     private func named(_ name: some View) -> some View {
@@ -319,18 +361,54 @@ private struct TreeContentHeight: PreferenceKey {
     }
 }
 
-/// Back to the newest photo (the owner's wish, 2026-12-23). It's no taller than the text beside it, so
-/// the rows stay where they are when it comes and goes.
-private struct NewestArrow: View {
-    let down: Bool
+/// What a right-click on a folder or an album offers (task #286, the owner's list). A view of its own, so
+/// nothing is looked up before the menu opens.
+private struct PlaceMenu: View {
+    let model: CoreModel
+    let row: FolderTreeRow
+
+    var body: some View {
+        if row.ownAlbum.isEmpty {
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.folder)])
+            }
+            Button("Copy Path") { model.copyFolderPath(row.folder) }
+            Divider()
+            keys
+        } else {
+            Button("Rename…") { model.askForAlbumName(row.ownAlbum) }
+            keys
+            Divider()
+            Button("New Album…") { model.askForAlbumName() }
+        }
+    }
+
+    /// The one it has is checked. Choosing that again takes it away.
+    private var keys: some View {
+        Menu("Quick Sort Key") {
+            ForEach(model.keysToGive(row)) { key in
+                Toggle(
+                    key.title,
+                    isOn: Binding(
+                        get: { key.on }, set: { model.giveKey($0 ? key.slot : nil, to: row) }))
+            }
+        }
+    }
+}
+
+/// A small button at the end of a row. It's no taller than the text beside it, so the rows stay where
+/// they are when it comes and goes.
+private struct PanelIconButton: View {
+    let icon: String
     let width: CGFloat
     let help: String
+    let label: String
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: down ? "arrow.down.to.line" : "arrow.up.to.line")
+            Image(systemName: icon)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(hovered ? Color.white : Color.accentColor)
                 .frame(width: width, height: 16)
@@ -342,6 +420,6 @@ private struct NewestArrow: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .help(help)
-        .accessibilityLabel("Go to Newest Photo")
+        .accessibilityLabel(label)
     }
 }

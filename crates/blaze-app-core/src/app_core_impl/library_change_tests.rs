@@ -443,6 +443,118 @@ fn a_new_album_can_be_taken_back_until_someone_else_uses_it() {
     assert_eq!(r.said(), "", "no name, no album");
 }
 
+/// The question for a name answered.
+fn named(r: &mut Rig, title: &str) {
+    r.core.effects.clear();
+    let answer = contract::DialogResult::AlbumNamed(title.into());
+    r.core.handle(contract::CoreEvent::DialogResolved(answer));
+}
+
+/// Whether the core has asked for a name, and the one that's there.
+fn asks_for_a_name(r: &mut Rig) -> Option<Option<String>> {
+    let name = contract::DialogKind::NameAlbum;
+    let show =
+        |e: contract::CoreEffect| matches!(e, contract::CoreEffect::ShowDialog(k) if k == name);
+    let asked = std::mem::take(&mut r.core.effects).into_iter().any(show);
+    asked.then(|| r.core.naming())
+}
+
+/// The row of an album in the panel, if it should scroll there.
+fn reveal(r: &mut Rig) -> Option<String> {
+    let rows = r.core.library_view.as_ref().unwrap().tree.rows(None);
+    let row = r
+        .core
+        .take_album_to_reveal(rows.iter().map(|r| Some(r.id.clone())))?;
+    Some(rows[row].title.clone())
+}
+
+/// The + beside Albums (the owner, 2026-12-24).
+#[test]
+fn a_new_album_from_the_panel_is_empty_and_leaves_everything_as_it_is() {
+    let mut r = rig();
+    r.core.native_tree = true;
+    r.go("c");
+    r.select("ab");
+    r.core.dispatch_action(Action::NewAlbum);
+    assert_eq!(
+        asks_for_a_name(&mut r),
+        Some(None),
+        "nothing is there to rename"
+    );
+    // Folded up, nobody would see it.
+    let albums = CollectionId::Albums;
+    r.core.library_view.as_mut().unwrap().tree.toggle(&albums);
+    named(&mut r, " Trip ");
+    assert_eq!(r.said(), "New album: Trip");
+    assert_eq!((r.holds(album("made 1")), r.here()), (String::new(), "c"));
+    assert_eq!(r.core.selection.len(), 2);
+    r.settle();
+    assert_eq!(reveal(&mut r).as_deref(), Some("Trip"));
+    assert_eq!(reveal(&mut r), None, "once");
+    assert_eq!(r.undo_label(), "Undo New Album Trip");
+    r.core.undo();
+    assert_eq!(r.said(), "The new album Trip is gone again");
+    r.settle();
+    assert!(!r.core.album_takes_photos(&album("made 1")));
+    // No name, or nobody asked: nothing happens.
+    r.core.dispatch_action(Action::NewAlbum);
+    named(&mut r, "  ");
+    named(&mut r, "Trip");
+    r.settle();
+    assert_eq!(r.said(), "");
+    r.core.dispatch_action(Action::NewAlbum);
+    let closed = contract::DialogResult::Dismissed(Some(contract::DialogKind::NameAlbum));
+    r.core.handle(contract::CoreEvent::DialogResolved(closed));
+    named(&mut r, "Trip");
+    assert_eq!(r.said(), "", "that was cancelled");
+}
+
+#[test]
+fn an_album_gets_another_name_and_its_old_one_back() {
+    let mut r = rig();
+    let name = |r: &Rig| r.core.album_name(&album("p"));
+    r.core.dispatch_action(Action::RenameAlbum);
+    assert_eq!(
+        asks_for_a_name(&mut r),
+        None,
+        "All Photos has no name to change"
+    );
+    r.open(album("p"));
+    r.core.dispatch_action(Action::RenameAlbum);
+    assert_eq!(asks_for_a_name(&mut r), Some(Some("Puffins".into())));
+    named(&mut r, " Birds ");
+    assert_eq!(r.said(), "Renamed to Birds");
+    r.settle();
+    assert_eq!(
+        (name(&r), r.undo_label()),
+        ("Birds".into(), "Undo Rename Puffins".into())
+    );
+    // From the panel, whatever is open. The same name changes nothing.
+    r.open(CollectionId::All);
+    r.core.name_album(Some("p".into()));
+    named(&mut r, "Birds");
+    assert_eq!((r.said(), r.core.undo_stack.len()), (String::new(), 1));
+    r.core.undo();
+    assert_eq!(r.said(), "Renamed to Puffins");
+    r.settle();
+    assert_eq!(
+        (name(&r), r.undo_label()),
+        ("Puffins".into(), String::new())
+    );
+    // One that others share can't be renamed, and isn't offered.
+    r.core.effects.clear();
+    r.core.name_album(Some("s".into()));
+    assert_eq!(asks_for_a_name(&mut r), None);
+    // It's gone by the time there's a name.
+    r.core.name_album(Some("p".into()));
+    r.elsewhere(|m| m.albums.retain(|a| &*a.id != "p"));
+    named(&mut r, "Cliffs");
+    assert_eq!(r.said(), "Puffins can't be renamed");
+    r.mood(Mood::ReadOnly);
+    r.core.dispatch_action(Action::NewAlbum);
+    assert_eq!(asks_for_a_name(&mut r), None);
+}
+
 #[test]
 fn deleted_photos_leave_and_are_out_of_the_selection() {
     let mut r = rig();
@@ -1256,6 +1368,11 @@ fn nothing_random_is_left_after_undoing_it_all() {
                     r.core.rotate(random(2) == 0);
                     r.core.save_rotation();
                 }
+                11 => {
+                    let title = ["Puffins", "Birds", "Cliffs"][random(3) as usize];
+                    r.core.name_album(Some("p".into()));
+                    named(&mut r, title);
+                }
                 // In Photos, or on a phone.
                 12 => {
                     let photo = LibraryItem {
@@ -1326,6 +1443,7 @@ fn nothing_random_is_left_after_undoing_it_all() {
                 );
             }
         }
+        assert_eq!(r.core.album_name(&album("p")), "Puffins", "run {run}");
         let deleted = r.lib.0.lock().unwrap().0.deleted.concat();
         let mut was = state(&start);
         for of in [&mut was.0, &mut was.1, &mut was.2] {
@@ -1375,4 +1493,18 @@ fn it_knows_when_all_of_the_selected_photos_are_favorites() {
     r.core.toggle_favorite(true);
     r.settle();
     assert_eq!(r.holds(CollectionId::Favorites), "");
+}
+
+/// The menu of an album in the panel shows its key, so the panel has to hear about another one. Also
+/// when the photo that came with it isn't added.
+#[test]
+fn a_key_chosen_in_the_list_reaches_the_panel() {
+    let mut r = rig();
+    r.mood(Mood::Silent);
+    r.core.dispatch_action(Action::QuickSort(2));
+    r.core.effects.clear();
+    let chosen = contract::DialogResult::AlbumChosen(AlbumChosen::Album("p".into()));
+    r.core.handle(contract::CoreEvent::DialogResolved(chosen));
+    let mark = |e: &contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    assert!(r.core.effects.iter().any(mark));
 }

@@ -709,6 +709,8 @@ impl AppCore {
             Action::DeleteSelected if self.library_can_change() => self.delete_from_library(true),
             Action::DeleteSelected => self.trash_selected(),
             Action::AddToAlbum => self.choose_album(None, false),
+            Action::NewAlbum => self.name_album(None),
+            Action::RenameAlbum => self.rename_album_here(),
             Action::AddSelectedToAlbum => self.choose_album(None, true),
             Action::RemoveFromAlbum => self.remove_from_album(false),
             Action::RemoveSelectedFromAlbum => self.remove_from_album(true),
@@ -1059,6 +1061,7 @@ impl AppCore {
                 self.pending_confirm_delete = None; // Esc / close = cancel the confirm
                 if let Some(view) = &mut self.library_view {
                     view.choosing = None;
+                    view.naming = None;
                 }
                 if kind == Some(DialogKind::CopyPrompt) {
                     self.answer_copy_prompt(false, false); // the clipboard stays as it is
@@ -1127,6 +1130,7 @@ impl AppCore {
             R::QuitAnswered { quit, remember } => self.answer_quit_prompt(quit, remember),
             R::LoseSelectionAnswered(quit) => self.answer_lose_selection(quit),
             R::AlbumChosen(album) => self.album_chosen(album),
+            R::AlbumNamed(title) => self.album_named(&title),
             R::CopyAnswered {
                 with_file,
                 remember,

@@ -20,8 +20,9 @@ with any pre-release suffix carried only by the tag.
 - In the library, Command-G goes to a date or time. Type it any way you like, such as "aug 2019" or
   "yesterday evening". The date and place a photo was taken show in the info line and in Details, in the
   local time of that place. Blaze looks places up on your Mac, not on the internet.
-- Add photos to your albums from a list or with the Quick Sort number keys, make new albums, mark
-  favorites, and take photos out of an album. Undo takes back each of these.
+- Add photos to your albums from a list or with the Quick Sort number keys, mark favorites, and take
+  photos out of an album. Make a new album with the + beside Albums, or right-click an album to rename
+  it. Undo takes back each of these.
 - Command-Delete in an album only takes the photo out of that album. Anywhere else it deletes the photo
   from your library, and macOS asks first. With iCloud Photos, that deletes it on all your
   devices, and in a shared library for everyone. For about 30 days, you can recover it in Photos,
@@ -47,6 +48,8 @@ with any pre-release suffix carried only by the tag.
 - **Dates while moving fast.** Hold a key to race through your photos, and once they fly past too fast to
   see, the date goes by: when each one was taken, or when its file was last changed. Choose the format, or turn it off,
   in Settings > General. On Linux, the system format is 2019-08-24 with 24 hours.
+- On the Mac, right-click a folder in the Folders panel to show it in Finder, copy its path or give it a
+  Quick Sort key.
 - **Refresh**, in the View menu, reads the folder again and stays at the photo you're on. Use it when files
   were added or changed while Blaze was open. The key is F5, or Option-Command-R on a Mac.
 - **Home** goes to the first photo of a folder or archive, or to the first page of a PDF. It's in the

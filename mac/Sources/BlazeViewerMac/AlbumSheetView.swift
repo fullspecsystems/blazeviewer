@@ -246,9 +246,21 @@ struct AlbumPicker: View {
     }
 }
 
-/// The name of a new album.
+/// The + beside Albums, and Rename (tasks #285 and #286).
+struct AlbumNameSheetView: View {
+    let model: CoreModel
+
+    var body: some View {
+        NewAlbumView(
+            name: model.renaming, was: model.renaming, albums: model.albumChoices,
+            create: model.albumNamed, cancel: model.closeAlbumSheet)
+    }
+}
+
+/// The name of a new album, or another one for an album that's there.
 private struct NewAlbumView: View {
     @State var name: String
+    var was = ""
     let albums: [AlbumChoiceRow]
     let create: (String) -> Void
     let cancel: () -> Void
@@ -256,19 +268,25 @@ private struct NewAlbumView: View {
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Its own name is no surprise, also with other capitals.
+    private var taken: Bool {
+        (was.isEmpty || trimmed.localizedCaseInsensitiveCompare(was) != .orderedSame)
+            && AlbumSearch.isTaken(name, by: albums)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("New Album").font(.headline)
+            Text(was.isEmpty ? "New Album" : "Rename Album").font(.headline)
             TextField("Name", text: $name)
                 .focused($focused)
                 .onAppear { focused = true }
-            Text(AlbumSearch.isTaken(name, by: albums) ? "You already have an album with this name." : " ")
+            Text(taken ? "You already have an album with this name." : " ")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Create") { if !trimmed.isEmpty { create(trimmed) } }
+                Button(was.isEmpty ? "Create" : "Rename") { if !trimmed.isEmpty { create(trimmed) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }

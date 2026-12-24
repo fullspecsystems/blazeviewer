@@ -207,7 +207,7 @@ final class MenuBar: NSObject {
     private var canChangeAlbums = false
     private var fileMenu: NSMenu?
     private static let albumCommands = [
-        "toggle_favorite", "add_to_album",
+        "toggle_favorite", "add_to_album", "new_album", "rename_album",
         "favorite_selected", "add_selected_to_album", "remove_selected_from_album",
     ]
 
@@ -231,6 +231,7 @@ final class MenuBar: NSObject {
         for id in Self.albumCommands { items[id]?.isHidden = !change }
         guard change else { return }
         items["toggle_favorite"]?.title = favorite ? "Remove from Favorites" : "Favorite"
+        items["rename_album"]?.isEnabled = remove
         items["favorite_selected"]?.isEnabled = selected > 0
         items["favorite_selected"]?.title =
             allFavorites ? "Remove Selected from Favorites" : "Favorite Selected"
@@ -591,6 +592,8 @@ final class MenuBar: NSObject {
             item("favorite_selected", "Favorite Selected"),
             item("add_selected_to_album", "Add Selected to Album…"),
             item("remove_selected_from_album", "Remove Selected from Album"),
+            item("new_album", "New Album…"),
+            item("rename_album", "Rename Album…"),
             sep(),
             // Finder idioms: Move to Trash = ⌘⌫, Delete Immediately = ⌥⌘⌫ (⇧⌘⌫ is
             // Finder's Empty Trash). ⌘-chords, so no double-fire vs the bare Del keys.

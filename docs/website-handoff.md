@@ -24,8 +24,12 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - **iCloud:** a small picture shows at once, the original after about half a second on a photo. Photos keeps what it
   downloads. Say this plainly: 1,000 photos you stop at are about 4 GB. **Settings ▸ General ▸ Photos from
   iCloud**: Conserve disk space, Automatic, Full quality. Under 16 GB free, nothing is downloaded for browsing.
-- **Changing it:** only on a command. Number keys (Quick Sort) add to albums, and Add to Album lists them all. Also Favorite, New
-  Album and Remove from Album. Undo works for all of these.
+- **Changing it:** only on a command. Number keys (Quick Sort) add to albums, and Add to Album lists them all. Also Favorite and
+  Remove from Album. The **+** beside Albums makes an empty album, and a right-click on an album offers Rename, Quick Sort
+  Key and New Album (New Album and Rename Album are in the File menu too). Undo works for all of these. After undoing a new
+  album, macOS asks before it goes.
+- **Right-click in the Folders panel** (Mac only, not just for libraries): Show in Finder, Copy Path and Quick Sort Key. Choosing
+  the key that's checked takes it away.
 - **Deleting, in words nobody can misread:** ⌘⌫ in an album only takes the photo out of that album. In All Photos and
   Favorites it deletes from the library, and in an album that's **⌥⌘⌫**. macOS asks. With iCloud Photos the photo goes from every
   device, and in an iCloud Shared Photo Library for everyone in it. Blaze can't tell shared photos from

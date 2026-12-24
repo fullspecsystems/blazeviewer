@@ -35,6 +35,7 @@ pub(crate) enum Step {
     Insert(Retained<PHAssetCollection>, Vec<(usize, Photo)>),
     TakeOut(Retained<PHAssetCollection>, Vec<Photo>),
     New(String, Vec<Photo>),
+    Rename(Retained<PHAssetCollection>, String),
     Drop(Retained<PHAssetCollection>),
     Favorite(Vec<Photo>, bool),
     Delete(Vec<Photo>),
@@ -170,6 +171,10 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
         Change::NewAlbum { title, photos: ids } => {
             Step::New(title.clone(), only(photos(ids), &|_, _| true))
         }
+        Change::Rename { album, title, .. } => {
+            did.album = Some(album.clone());
+            Step::Rename(album_for(album, Op::Rename)?, title.clone())
+        }
         Change::DropAlbum { album, photos: ids } => {
             let album = album_for(album, Op::Delete)?;
             if inside(&album).iter().any(|id| !ids.contains(id)) {
@@ -201,7 +206,9 @@ fn nothing_to_do(step: &Step) -> bool {
             p.is_empty()
         }
         Step::Insert(_, p) => p.is_empty(),
-        Step::New(..) | Step::Drop(_) | Step::Turn(..) | Step::Revert(_) => false,
+        Step::New(..) | Step::Rename(..) | Step::Drop(_) | Step::Turn(..) | Step::Revert(_) => {
+            false
+        }
     }
 }
 
@@ -229,7 +236,7 @@ pub(crate) fn perform(step: Step, did: Changed, reply: Reply) {
             return reply(Answer::NotAllowed);
         }
         if ok.as_bool() {
-            did.album = made.album;
+            did.album = made.album.or(did.album);
             return reply(Answer::Done(did));
         }
         // SAFETY: PhotoKit passes an error or nil.
@@ -305,6 +312,11 @@ unsafe fn request(step: &Step, made: &Mutex<Made>) {
             }
             let id = new.placeholderForCreatedAssetCollection().localIdentifier();
             lock(made).album = Some(id.to_string().into());
+        }
+        Step::Rename(album, title) => {
+            if let Some(edit) = edit(album) {
+                edit.setTitle(&NSString::from_str(title));
+            }
         }
         Step::Drop(album) => {
             let one = NSArray::from_retained_slice(std::slice::from_ref(album));

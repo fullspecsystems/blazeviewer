@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// NSAlert sheets (native buttons + Return/Esc for free); About is the standard NSApp
 /// panel; Settings is its own window — none of those ride through here.
 enum SheetKind: String, Identifiable {
-    case password, ask, page, date, album, loading, scanning
+    case password, ask, page, date, album, albumName, loading, scanning
     var id: String { rawValue }
 }
 
@@ -135,6 +135,22 @@ final class CoreModel {
 
     func nameAlbum(_ title: String) {
         core.new_album_named(title)
+        kick()
+        drainEffects()
+    }
+
+    /// The album that gets another name. Empty = the name is for a new one.
+    private(set) var renaming = ""
+
+    /// Ask for it: "" = for a new album.
+    func askForAlbumName(_ album: String = "") {
+        core.name_album(album)
+        kick()
+        drainEffects()
+    }
+
+    func albumNamed(_ title: String) {
+        core.album_named(title)
         kick()
         drainEffects()
     }
@@ -1471,10 +1487,56 @@ final class CoreModel {
                     count: Int(core.tree_row_count_badge(idx)),
                     hasTarget: core.tree_row_has_target(idx),
                     isArchive: core.tree_row_is_archive(idx),
-                    album: Int(core.tree_row_album(idx))
+                    album: Int(core.tree_row_album(idx)),
+                    ownAlbum: core.tree_row_own_album(idx).toString(),
+                    folder: core.tree_row_folder(idx).toString()
                 ))
         }
         treeRows = rows
+        let keys = core.keys_of_places_stamp()
+        if keys != placeKeys { placeKeys = keys }
+        let reveal = core.tree_take_reveal()
+        if reveal >= 0 {
+            treeReveal = Int(reveal)
+            treeReveals += 1
+        }
+    }
+
+    /// A row to scroll to, such as a new album's, and how often there's been one.
+    private(set) var treeReveal = 0
+    private(set) var treeReveals = 0
+
+    /// Changes with the Quick Sort keys, so that a menu showing them does as well. The core itself can't
+    /// be observed.
+    private var placeKeys: UInt64 = 0
+
+    /// The Quick Sort keys to give a folder or an album in the panel's menu: the first row of them, with
+    /// what each has now.
+    func keysToGive(_ row: FolderTreeRow) -> [PlaceKey] {
+        _ = placeKeys
+        let album = !row.ownAlbum.isEmpty
+        let its = core.key_of_place(album ? row.ownAlbum : row.folder, album)
+        return quickSortSlots().prefix(7).filter { !$0.chord.isEmpty }.map { slot in
+            let i = Int(slot.index)
+            let other = album ? core.album_slot_title(UInt(i)).toString() : slot.displayLabel
+            let taken = its != Int64(i) && !other.isEmpty
+            return PlaceKey(
+                slot: i, title: taken ? "\(slot.chord) (\(other))" : slot.chord, on: its == Int64(i))
+        }
+    }
+
+    /// `slot` = `nil` takes its key away.
+    func giveKey(_ slot: Int?, to row: FolderTreeRow) {
+        let album = !row.ownAlbum.isEmpty
+        core.set_key_of_place(album ? row.ownAlbum : row.folder, album, Int64(slot ?? -1))
+        kick()
+        drainEffects()
+    }
+
+    func copyFolderPath(_ path: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        toast(pb.setString(path, forType: .string) ? "Copied folder path" : "Copy failed")
     }
 
     /// Open a folder-tree row (a name click): load its photos / re-scope the archive.
@@ -1978,6 +2040,10 @@ final class CoreModel {
             choosingCount = Int(core.choosing_count())
             choosingKey = core.choosing_key().toString()
             activeSheet = .album
+        case "name_album":
+            albumChoices = readAlbumChoices()
+            renaming = core.naming().toString()
+            activeSheet = .albumName
         case "ask_image":
             askEntry = "" // each Ask starts blank
             activeSheet = .ask

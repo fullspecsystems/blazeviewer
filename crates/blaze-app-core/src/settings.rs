@@ -609,6 +609,24 @@ impl Settings {
             .resize(crate::quick_sort::SLOT_COUNT, String::new());
     }
 
+    /// That number key sorts into `folder` from now on, and no other key does (task #286). What it does
+    /// with a photo, move or copy, stays as it was.
+    pub fn give_folder_key(&mut self, slot: usize, folder: &std::path::Path) {
+        self.take_folder_key(folder);
+        if let Some(place) = self.quick_sort.get_mut(slot) {
+            place.folder = Some(folder.to_path_buf());
+            place.label = Default::default(); // that was the other folder's
+        }
+    }
+
+    pub fn take_folder_key(&mut self, folder: &std::path::Path) {
+        let its = |s: &&mut crate::quick_sort::QuickSortSlot| s.folder.as_deref() == Some(folder);
+        for old in self.quick_sort.iter_mut().filter(its) {
+            old.folder = None;
+            old.label = Default::default();
+        }
+    }
+
     /// That number key adds to `album` from now on, and no other key does. Empty = to none.
     pub fn give_album_key(&mut self, slot: usize, album: &str) {
         for old in self.album_slots.iter_mut().filter(|a| *a == album) {
@@ -1504,5 +1522,30 @@ mod tests {
             MIN_VISIBLE_W,
             MIN_VISIBLE_H
         ));
+    }
+
+    #[test]
+    fn a_folder_has_one_key_and_a_key_has_one_folder() {
+        use crate::quick_sort::SortMode;
+        let mut s = Settings::default();
+        let folder = |s: &Settings, i: usize| s.quick_sort[i].folder.clone();
+        s.give_folder_key(1, Path::new("/Keepers"));
+        s.quick_sort[1].label = "Best".into();
+        s.quick_sort[3].mode = SortMode::Copy;
+        // To another key: the first one is free again, and the new one goes on copying.
+        s.give_folder_key(3, Path::new("/Keepers"));
+        assert_eq!(
+            (folder(&s, 1), folder(&s, 3)),
+            (None, Some("/Keepers".into()))
+        );
+        assert!(s.quick_sort[1].label.is_empty());
+        assert_eq!(s.quick_sort[3].mode, SortMode::Copy);
+        // Another folder takes it over, without the name someone gave the old one.
+        s.quick_sort[3].label = "Best".into();
+        s.give_folder_key(3, Path::new("/Rejects"));
+        assert_eq!(s.quick_sort[3].display_label(), "Rejects");
+        s.take_folder_key(Path::new("/Rejects"));
+        s.give_folder_key(99, Path::new("/Rejects"));
+        assert!(s.quick_sort.iter().all(|s| s.folder.is_none()));
     }
 }

@@ -3115,8 +3115,8 @@
       {
         "id": 285,
         "title": "Apple Photos: New Album beside the Albums heading (Mac)",
-        "description": "The owner, 2026-12-24, with a screenshot of Photos' sidebar: a + at the right end of the Albums heading, with the dialog for the name that's there already. An empty album, whatever is on screen or selected (Giz's suggestion), and the photo on screen stays. Only where the library can be changed. With a tooltip, a label for VoiceOver and a command in the menu bar. Undo removes the album.",
-        "status": "pending",
+        "description": "The owner, 2026-12-24, with a screenshot of Photos' sidebar: a + at the right end of the Albums heading, with the dialog for the name that's there already. An empty album, whatever is on screen or selected (Giz's suggestion), and the photo on screen stays. Only where the library can be changed. With a tooltip, a label for VoiceOver and a command in the menu bar. Undo removes the album. BUILT 2026-12-24 and tried with Apple's library on the test Mac: an empty album, the photo on screen and the selection stay, the list opens and scrolls to it. File > New Album… too. Undoing it brings macOS's question about deleting an album. For the owner to try.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           258
@@ -3126,8 +3126,8 @@
       {
         "id": 286,
         "title": "A right-click menu in the side panel, with Rename for albums (Mac)",
-        "description": "Approved by the owner, 2026-12-24 (\"that list looks right\"). An album someone made: Rename…, Quick Sort Key (1 to 7, with a check at the current one), New Album…. A folder on disk: Show in Finder, Copy Path, Quick Sort Key (1 to 7). All Photos, Favorites and media types have none of the album items, and no empty menu. LEFT OUT for now: Delete Album (people may think it deletes the photos, and Undo would have to rebuild it), and renaming or deleting folders on disk. Rename uses the New Album dialog with the old name in it, and Undo brings that back. TO CHECK: PhotoKit has a permission of its own for renaming; no empty names; two albums may share one. Also a command in the menu bar for the open album. Windows and Linux: the folder part could follow in egui.",
-        "status": "pending",
+        "description": "Approved by the owner, 2026-12-24 (\"that list looks right\"). An album someone made: Rename…, Quick Sort Key (1 to 7, with a check at the current one), New Album…. A folder on disk: Show in Finder, Copy Path, Quick Sort Key (1 to 7). All Photos, Favorites and media types have none of the album items, and no empty menu. LEFT OUT for now: Delete Album (people may think it deletes the photos, and Undo would have to rebuild it), and renaming or deleting folders on disk. Rename uses the New Album dialog with the old name in it, and Undo brings that back. TO CHECK: PhotoKit has a permission of its own for renaming; no empty names; two albums may share one. Also a command in the menu bar for the open album. Windows and Linux: the folder part could follow in egui. BUILT 2026-12-24 for the Mac, tried on the test Mac with Apple's library and with folders. A key that has another folder or album says so, and choosing the checked one takes it away. File > Rename Album… for the open album. LEFT: the folder part for Windows and Linux in egui.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           285
@@ -3148,8 +3148,8 @@
       {
         "id": 288,
         "title": "Apple Photos: the first Save Rotation of a photo takes a few seconds (Mac)",
-        "description": "The owner, 2026-12-24: \"It's slow the first time you save a particular photo, but you can save it again later much more quickly.\" Not on every one. Probably the original coming from iCloud first, not proven. TO DO: times for the wait for Photos' editing input, drawing and saving under PB_TRACE, a first and a second save on the test Mac, and then the owner's own. Resting on a photo brings its original anyway, so a save soon after arriving would be the slow one.",
-        "status": "pending",
+        "description": "The owner, 2026-12-24: \"It's slow the first time you save a particular photo, but you can save it again later much more quickly.\" Not on every one. Probably the original coming from iCloud first, not proven. TO DO: times for the wait for Photos' editing input, drawing and saving under PB_TRACE, a first and a second save on the test Mac, and then the owner's own. Resting on a photo brings its original anyway, so a save soon after arriving would be the slow one. 2026-12-24: PB_PERF=1 prints the wait for the original, drawing and Photos' own time. On the test Mac, with everything on the disk, a 24-megapixel Live Photo takes 0.6 to 0.85 s, the first time like the next. So it's most likely iCloud. NEXT: the owner's numbers. If it is, bring what Photos needs as soon as someone rotates.",
+        "status": "in-progress",
         "priority": "medium",
         "dependencies": [
           258

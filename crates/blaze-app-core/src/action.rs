@@ -151,6 +151,10 @@ pub enum Action {
     /// Choose an album of the Mac's Photos library for the photo on screen (task #258).
     AddToAlbum,
     AddSelectedToAlbum,
+    /// An empty one. The photo on screen stays there (task #285).
+    NewAlbum,
+    /// The one on screen.
+    RenameAlbum,
     /// Out of the album on screen. The photo stays in the library.
     RemoveFromAlbum,
     RemoveSelectedFromAlbum,
@@ -287,6 +291,8 @@ const BASE_ACTIONS: &[Action] = &[
     Action::DeleteSelected,
     Action::AddToAlbum,
     Action::AddSelectedToAlbum,
+    Action::NewAlbum,
+    Action::RenameAlbum,
     Action::RemoveFromAlbum,
     Action::RemoveSelectedFromAlbum,
     Action::ToggleFavorite,
@@ -458,6 +464,8 @@ impl Action {
             Action::DeselectAll => "deselect_all",
             Action::DeleteSelected => "delete_selected",
             Action::AddToAlbum => "add_to_album",
+            Action::NewAlbum => "new_album",
+            Action::RenameAlbum => "rename_album",
             Action::AddSelectedToAlbum => "add_selected_to_album",
             Action::RemoveFromAlbum => "remove_from_album",
             Action::RemoveSelectedFromAlbum => "remove_selected_from_album",
@@ -589,6 +597,8 @@ impl Action {
             Action::DeleteSelected if cfg!(target_os = "macos") => "Delete selected",
             Action::DeleteSelected => "Delete selected to Recycle Bin",
             Action::AddToAlbum => "Add to album",
+            Action::NewAlbum => "New album",
+            Action::RenameAlbum => "Rename album",
             Action::AddSelectedToAlbum => "Add selected to album",
             Action::RemoveFromAlbum => "Remove from album",
             Action::RemoveSelectedFromAlbum => "Remove selected from album",

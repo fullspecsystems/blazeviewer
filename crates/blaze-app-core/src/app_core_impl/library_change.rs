@@ -238,6 +238,7 @@ impl AppCore {
     /// From now on, that number key adds to `album`. No other key does.
     fn set_album_slot(&mut self, slot: u8, album: &str) {
         self.settings.give_album_key(usize::from(slot), album);
+        self.emit_panels_changed();
         if self.persist_prefs {
             self.settings.save();
         }
@@ -268,6 +269,73 @@ impl AppCore {
             plain,
             place,
         );
+    }
+
+    /// Ask for a name: `album` gets another one, or `None` = there will be a new one (tasks #285 and
+    /// #286).
+    pub fn name_album(&mut self, album: Option<Arc<str>>) {
+        let known = |id: &Arc<str>| self.album_takes_photos(&CollectionId::Album(id.clone()));
+        if !self.library_can_change() || !album.as_ref().is_none_or(known) {
+            return;
+        }
+        if let Some(view) = &mut self.library_view {
+            view.naming = Some(album);
+            let kind = contract::DialogKind::NameAlbum;
+            self.effects.push(contract::CoreEffect::ShowDialog(kind));
+        }
+    }
+
+    /// The album on screen.
+    pub(super) fn rename_album_here(&mut self) {
+        let here = self.library_view.as_ref().and_then(|v| v.current.clone());
+        if let Some(CollectionId::Album(id)) = here {
+            self.name_album(Some(id));
+        }
+    }
+
+    /// The name of the album that gets another one. `None`: it's for a new one.
+    pub fn naming(&self) -> Option<String> {
+        let album = self.library_view.as_ref()?.naming.clone()??;
+        Some(self.album_name(&CollectionId::Album(album)))
+    }
+
+    pub(super) fn album_named(&mut self, title: &str) {
+        self.effects.push(contract::CoreEffect::CloseDialog);
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        let (Some(naming), library) = (view.naming.take(), view.library.clone()) else {
+            return;
+        };
+        let Some(album) = naming else {
+            let asked = self.library_changes.len();
+            self.new_album(title, false, false);
+            if let Some(asked) = self.library_changes.get_mut(asked) {
+                asked.reveal = true;
+            }
+            return;
+        };
+        let was = self.album_name(&CollectionId::Album(album.clone()));
+        let title = title.trim().to_string();
+        if title.is_empty() || title == was {
+            return;
+        }
+        let place = Some(self.undo_stack.reserve());
+        let name = was.clone();
+        let change = Change::Rename { album, title, was };
+        self.ask_library(library, change, name, true, place);
+    }
+
+    /// The row the panel should scroll to, among these. Said once.
+    pub fn take_album_to_reveal(
+        &mut self,
+        rows: impl Iterator<Item = Option<CollectionId>>,
+    ) -> Option<usize> {
+        let view = self.library_view.as_mut()?;
+        let which = view.reveal.as_ref()?;
+        let row = rows.into_iter().position(|id| id.as_ref() == Some(which))?;
+        view.reveal = None;
+        Some(row)
     }
 
     /// An empty album, which that number key adds to once it's there.
@@ -455,6 +523,7 @@ impl AppCore {
             gone: None,
             since: self.now,
             slot: None,
+            reveal: false,
             undo_place,
             undoing: None,
         });
@@ -526,6 +595,7 @@ impl AppCore {
             undo_place,
             undoing,
             slot,
+            reveal,
             ..
         } = asked;
         let turned = matches!(change, Change::Turn { .. });
@@ -591,6 +661,12 @@ impl AppCore {
         }
         if let (Some(slot), Some(album)) = (slot, &did.album) {
             self.set_album_slot(slot, album);
+        }
+        let reveal = reveal && self.tree_panel_visible();
+        if let (true, Some(new), Some(view)) = (reveal, &did.album, &mut self.library_view) {
+            let new = CollectionId::Album(new.clone());
+            view.tree.reveal(&new); // the list may have it already
+            view.reveal = Some(new);
         }
         let said = match undone && turned {
             true => "Rotation undone".into(),

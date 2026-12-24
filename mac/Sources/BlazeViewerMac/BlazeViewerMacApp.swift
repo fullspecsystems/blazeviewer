@@ -676,6 +676,7 @@ struct ContentView: View {
                 case .page: PageSheetView(model: model)
                 case .date: DateSheetView(model: model)
                 case .album: AlbumSheetView(model: model)
+                case .albumName: AlbumNameSheetView(model: model)
                 case .loading: LoadingSheetView(model: model)
                 case .scanning: ScanningSheetView(model: model)
                 }

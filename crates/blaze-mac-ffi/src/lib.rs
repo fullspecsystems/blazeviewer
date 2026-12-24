@@ -663,7 +663,8 @@ impl AppCoreHandle {
     }
 
     /// What kind of place an album row is: 0 none, 1 all photos, 2 favorites, 3 an album, 4 a folder
-    /// of albums, 5 a heading, and from 10 on the media types, in the order of `MediaKind::ALL`.
+    /// of albums, 5 a heading, 6 the one that new albums can be made under, and from 10 on the media
+    /// types, in the order of `MediaKind::ALL`.
     fn tree_row_album(&self, i: usize) -> u8 {
         use blaze_source::library::{CollectionId as C, MediaKind};
         match self.tree_snapshot.get(i).and_then(|r| r.album.as_ref()) {
@@ -672,6 +673,7 @@ impl AppCoreHandle {
             Some(C::Favorites) => 2,
             Some(C::Album(_)) => 3,
             Some(C::Folder(_)) => 4,
+            Some(C::Albums) if self.core.library_can_change() => 6,
             Some(C::Albums | C::MediaTypes) => 5,
             Some(C::Media(kind)) => {
                 let at = MediaKind::ALL.iter().position(|k| k == kind);
@@ -683,6 +685,99 @@ impl AppCoreHandle {
     /// What to say about the album on screen when it has no photos, or "".
     fn empty_album(&self) -> String {
         self.core.empty_album().unwrap_or_default().to_string()
+    }
+
+    /// The album of a row, if it can be renamed and have photos put in. For [`name_album`].
+    ///
+    /// [`name_album`]: Self::name_album
+    fn tree_row_own_album(&self, i: usize) -> String {
+        let album = self.tree_snapshot.get(i).and_then(|r| r.album.as_ref());
+        let own = |a: &&blaze_source::library::CollectionId| {
+            self.core.library_can_change() && self.core.album_takes_photos(a)
+        };
+        match album.filter(own) {
+            Some(blaze_source::library::CollectionId::Album(id)) => id.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// The folder on disk that a row is. "" for anything else.
+    fn tree_row_folder(&self, i: usize) -> String {
+        let row = self.tree_snapshot.get(i).filter(|r| !r.is_archive);
+        row.map_or(String::new(), |r| r.path.to_string_lossy().into_owned())
+    }
+
+    /// The row the panel should scroll to, or -1. Said once.
+    fn tree_take_reveal(&mut self) -> i64 {
+        let rows = self.tree_snapshot.iter().map(|r| r.album.clone());
+        let row = self.core.take_album_to_reveal(rows);
+        row.map_or(-1, |r| r as i64)
+    }
+
+    /// Ask for another name for this album. "" = for the name of a new one.
+    fn name_album(&mut self, album: String) {
+        self.core.now = Instant::now();
+        let album = Some(album).filter(|a| !a.is_empty());
+        self.core.name_album(album.map(Into::into));
+    }
+
+    /// The name of the album that gets another one, "" for a new album.
+    fn naming(&self) -> String {
+        self.core.naming().unwrap_or_default()
+    }
+
+    fn album_named(&mut self, title: String) {
+        self.core.now = Instant::now();
+        let answer = contract::DialogResult::AlbumNamed(title);
+        self.core.handle(CoreEvent::DialogResolved(answer));
+    }
+
+    /// The Quick Sort key of a folder on disk or of an album, by its place, or -1.
+    fn key_of_place(&self, place: &str, is_album: bool) -> i64 {
+        let s = &self.core.settings;
+        let at = match is_album {
+            true => s.album_slots.iter().position(|a| a == place),
+            false => {
+                let folder = Some(std::path::Path::new(place));
+                s.quick_sort
+                    .iter()
+                    .position(|s| s.folder.as_deref() == folder)
+            }
+        };
+        at.map_or(-1, |i| i as i64)
+    }
+
+    /// Another number as soon as any of those keys, or what they sort into, is another.
+    fn keys_of_places_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = DefaultHasher::new();
+        for i in 0..blaze_app_core::quick_sort::DEFAULT_BOUND_SLOTS {
+            self.quick_sort_slot_chord(i).hash(&mut stamp);
+            self.quick_sort_slot_folder(i).hash(&mut stamp);
+            self.quick_sort_slot_label(i).hash(&mut stamp);
+            self.album_slot_title(i).hash(&mut stamp);
+            self.core.settings.album_slots.get(i).hash(&mut stamp);
+        }
+        stamp.finish()
+    }
+
+    /// Give it that key, or with -1 none.
+    fn set_key_of_place(&mut self, place: &str, is_album: bool, slot: i64) {
+        let mut s = self.core.settings.clone();
+        let folder = std::path::Path::new(place);
+        match (usize::try_from(slot), is_album) {
+            (Ok(slot), true) => s.give_album_key(slot, place),
+            (Ok(slot), false) => s.give_folder_key(slot, folder),
+            (Err(_), true) => s.album_slots.iter_mut().for_each(|a| {
+                if a == place {
+                    a.clear();
+                }
+            }),
+            (Err(_), false) => s.take_folder_key(folder),
+        }
+        if s != self.core.settings {
+            self.push_settings(s);
+        }
     }
 
     /// The file behind a video or a Live Photo's film when a folder plays the photo library, "" for a
@@ -4765,6 +4860,7 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
                     D::ExportSize => "export_size",
                     D::QuitPrompt => "quit",
                     D::ChooseAlbum => "choose_album",
+                    D::NameAlbum => "name_album",
                     D::LoseSelection => "lose_selection",
                     D::CopyPrompt => "copy",
                 }
@@ -6332,6 +6428,15 @@ mod ffi {
         fn tree_refresh(&mut self);
         fn tree_is_library(&self) -> bool;
         fn tree_row_album(&self, i: usize) -> u8;
+        fn tree_row_own_album(&self, i: usize) -> String;
+        fn tree_row_folder(&self, i: usize) -> String;
+        fn tree_take_reveal(&mut self) -> i64;
+        fn name_album(&mut self, album: String);
+        fn naming(&self) -> String;
+        fn album_named(&mut self, title: String);
+        fn key_of_place(&self, place: &str, is_album: bool) -> i64;
+        fn keys_of_places_stamp(&self) -> u64;
+        fn set_key_of_place(&mut self, place: &str, is_album: bool, slot: i64);
         fn empty_album(&self) -> String;
         fn set_waker(&mut self, call: usize);
         fn pretend_film(&self, id: &str, motion: bool) -> String;

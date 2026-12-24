@@ -300,6 +300,10 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             #[cfg(target_os = "macos")]
             Action::AddSelectedToAlbum,
             #[cfg(target_os = "macos")]
+            Action::NewAlbum,
+            #[cfg(target_os = "macos")]
+            Action::RenameAlbum,
+            #[cfg(target_os = "macos")]
             Action::RemoveFromAlbum,
             #[cfg(target_os = "macos")]
             Action::RemoveSelectedFromAlbum,
@@ -800,6 +804,8 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         (Action::DeleteSelected, vec![]),
         (Action::AddToAlbum, vec![]),
         (Action::AddSelectedToAlbum, vec![]),
+        (Action::NewAlbum, vec![]),
+        (Action::RenameAlbum, vec![]),
         (Action::RemoveFromAlbum, vec![]),
         (Action::RemoveSelectedFromAlbum, vec![]),
         (Action::ToggleFavorite, vec![]),

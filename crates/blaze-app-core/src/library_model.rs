@@ -185,6 +185,16 @@ impl LibraryModel {
                 did.photos = photos;
                 did.album = Some(id);
             }
+            Change::Rename { album, title, .. } => {
+                let Some(there) = self.albums.iter_mut().find(|a| a.id == *album) else {
+                    return Answer::NotAllowed;
+                };
+                if there.locked {
+                    return Answer::NotAllowed;
+                }
+                there.title = title.clone();
+                did.album = Some(album.clone());
+            }
             Change::DropAlbum { album, photos } => {
                 let Some(at) = self.albums.iter().position(|a| a.id == *album) else {
                     return Answer::Failed("no such album".into());

@@ -105,6 +105,8 @@ pub struct Asked {
     pub(crate) since: Instant,
     /// The number key that the new album is for.
     pub(crate) slot: Option<u8>,
+    /// Made in the list of albums, so that's where people look for it.
+    pub(crate) reveal: bool,
     /// Its place among the commands that can be undone. `None`: it takes one back itself.
     pub(crate) undo_place: Option<u64>,
     pub(crate) undoing: Option<Undoing>,
@@ -238,6 +240,10 @@ pub struct LibraryView {
     /// Photos that leave because someone here said so. No need to say it again.
     pub(crate) leaving: HashSet<Arc<str>>,
     pub(crate) choosing: Option<crate::library_change::Choosing>,
+    /// Someone is asked for the name of an album: this one, or a new one's.
+    pub(crate) naming: Option<Option<Arc<str>>>,
+    /// The panel scrolls to this album as soon as it's in the list.
+    pub(crate) reveal: Option<CollectionId>,
     /// Rotations that were saved since the deck on screen was read.
     pub(crate) turned: Vec<Turned>,
     /// How many have been saved, and how many of them the deck on screen has.
@@ -305,6 +311,8 @@ impl LibraryView {
             gone: HashSet::new(),
             leaving: HashSet::new(),
             choosing: None,
+            naming: None,
+            reveal: None,
             turned: Vec::new(),
             turns: 0,
             turns_here: 0,

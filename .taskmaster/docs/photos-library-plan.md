@@ -582,5 +582,11 @@ from these tests, not from the code.
     sound, and a Bounce has its way back in it (Giz compared frames). An export to a folder has nothing that says so.
     **Built:** `RepeatedFilm` puts the film end to end for an hour, one long film to the player. After that, the photo is back.
     Long Exposure isn't checked yet: it should stay a still.
+  - **The + beside Albums and the right-click menu** (#285 and #286, 2026-12-24). One name dialog for a new album and for
+    another name (`name_album`, `AlbumNamed`). `Change::Rename` asks PhotoKit's own permission for that. Tried on the test Mac:
+    new, renamed, and both taken back. macOS asks before a new album goes again, as for any album.
+    SwiftUI makes a context menu ahead of time, so it only shows new keys because `keysToGive` reads `placeKeys`.
+  - **What a saved rotation spends its time on** (#288): `PB_PERF=1` prints the wait for the original, drawing, and Photos. On the
+    test Mac, with everything there, the first save of a photo takes no longer than the next.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
     Giz's idea for later: let the 1 s line follow how long recent downloads really took.

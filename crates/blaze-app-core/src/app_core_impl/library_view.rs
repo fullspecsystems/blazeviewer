@@ -361,6 +361,9 @@ impl AppCore {
             match rest.answer.try_recv() {
                 Ok(Loaded::Tree(mut tree)) => {
                     tree.keep_open(&view.tree);
+                    if let Some(new) = &view.reveal {
+                        tree.reveal(new);
+                    }
                     if let Some(current) = &view.current {
                         tree.reveal(current);
                     }

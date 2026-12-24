@@ -61,6 +61,12 @@ pub enum Change {
         title: String,
         photos: Vec<PhotoId>,
     },
+    /// `was` = its name until now, for Undo.
+    Rename {
+        album: Arc<str>,
+        title: String,
+        was: String,
+    },
     /// Only to take back [`NewAlbum`](Self::NewAlbum): the album goes, its photos stay. Not when it
     /// holds anything but `photos` by now, for someone has put that there.
     DropAlbum {
@@ -181,6 +187,7 @@ impl Change {
             | Self::Favorite { photos, .. }
             | Self::Delete { photos } => photos.clone(),
             Self::Turn { photo, .. } => vec![photo.clone()],
+            Self::Rename { .. } => Vec::new(),
         }
     }
 
@@ -191,6 +198,7 @@ impl Change {
             Self::Add { to: album, .. }
             | Self::PutBack { to: album, .. }
             | Self::TakeOut { from: album, .. }
+            | Self::Rename { album, .. }
             | Self::DropAlbum { album, .. } => Some(album),
             Self::Favorite { .. } => Some(""),
             Self::Turn { photo, .. } => Some(photo),
@@ -219,6 +227,11 @@ impl Change {
                 album: did.album.clone()?,
                 photos: ids(),
             }),
+            Self::Rename { album, title, was } => Some(Self::Rename {
+                album: album.clone(),
+                title: was.clone(),
+                was: title.clone(),
+            }),
             Self::Favorite { on, .. } => Some(Self::Favorite {
                 photos: ids(),
                 on: !on,
@@ -244,6 +257,7 @@ impl Change {
             Self::Favorite { on: true, .. } => format!("Add{what} to Favorites"),
             Self::Favorite { on: false, .. } => format!("Remove{what} from Favorites"),
             Self::Turn { .. } => "Rotate Photo".into(),
+            Self::Rename { was, .. } => format!("Rename {was}"),
             Self::PutBack { .. } | Self::DropAlbum { .. } | Self::Delete { .. } => return None,
         })
     }
@@ -257,6 +271,7 @@ impl Change {
         };
         let is = |n: usize| if n == 1 { "is" } else { "are" };
         match self {
+            Self::Rename { title, .. } => format!("Renamed to {title}"),
             Self::Add { .. } if did.missing > 0 => {
                 let (gone, there) = (did.missing, asked.saturating_sub(n + did.missing));
                 let left = "no longer in your library";
@@ -326,6 +341,7 @@ impl Change {
             (Answer::NotAllowed, Self::DropAlbum { .. }) => {
                 format!("{album} has changed since, so it was left alone")
             }
+            (Answer::NotAllowed, Self::Rename { .. }) => format!("{album} can't be renamed"),
             (Answer::NotAllowed, _) => format!("{album} can't be changed"),
             _ => "Photos couldn't do that".into(),
         }
