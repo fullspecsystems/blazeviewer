@@ -180,9 +180,10 @@ The mockups (§1.2) decide the details:
 - **Playing.** The info line gains its playback row exactly as for a video (`panels_ui.rs:1486`):
   volume, previous and next item, previous and next chapter, play/pause, the thin bar with chapter
   ticks and the chapter readout on hover. The Subtitles and Audio track buttons show only when the
-  file has something to pick (lyrics, more than one stream). The canvas waveform under the cover
-  becomes the large view of the same timeline: played part in the accent colour, chapters as ticks,
-  a playhead, click or drag to seek. A chapter's picture replaces the cover while it plays (§1.1.7).
+  file has something to pick (lyrics, more than one stream). JD: "basically the same UI that the
+  video player uses". So the cover and waveform are the *picture*, as a film's frame is: the
+  waveform shows the played part in the accent colour, chapters as ticks and a playhead, but it is
+  not a second control. Seeking is the bar, the keys and the chapter buttons, as for a video. A chapter's picture replaces the cover while it plays (§1.1.7).
   With the spectrogram chosen (View ▸ Audio Visual: Waveform, Spectrogram, Cover Only) it takes the
   waveform's place. Keys as §1.1.1. The window never goes dark.
 - **Thumbnails strip.** Covers or cards, with an audio badge.
@@ -888,7 +889,8 @@ Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 JD approved the mockups with three changes, all made on the canvas: tracks use the standard info
 line (§3: duration in the resolution slot, a music mark, the codec badge; tags stay in Details);
 no caption about the waveform filling in; the waveform keeps its set width. The playing view now
-reuses the video playback row unchanged, with the canvas waveform as the large seekable view. No
+reuses the video player's UI unchanged; JD then asked for exactly that, so the waveform is part of
+the picture, not a second seek control. No
 spectrogram mockup; measured instead (§7.1): 0.3 to 0.6 s of CPU an hour on top of decoding, and
 it uses FFmpeg's FFT, since `realfft` would add 340 KB gzipped. Phase 0 is done; slice 1 is next.
 
