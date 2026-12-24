@@ -451,13 +451,13 @@ impl PhotoLibrary for PhotosLibrary {
     }
 
     /// Photos sorts by the date and stops after `most`, which takes 3 ms for 100 photos of a large
-    /// library. Listing all of it takes 300 to 650 ms (measured 2026-12-23). How many there are, it knows
-    /// at once.
+    /// library. Listing all of it takes 300 to 650 ms (measured 2026-12-23). How many there are takes it 5,
+    /// or 40 while it's busy, so it's asked for both at once.
     fn opening(&self, which: &CollectionId, order: LibraryOrder, most: usize) -> Option<Opening> {
         if matches!(which, CollectionId::Burst(_)) {
             return None; // it's short
         }
-        autoreleasepool(|_| {
+        let first = || {
             // SAFETY: setters, on options that are ours. `creationDate` is one of the keys Apple's
             // documentation lists; PhotoKit throws for any other.
             let options = unsafe {
@@ -475,13 +475,30 @@ impl PhotoLibrary for PhotosLibrary {
             let found = photos_in(which, Some(&options))?;
             let (items, assets) = described(listed(&found).into_iter());
             self.keep(assets);
-            // SAFETY: a plain property read.
-            let total = photos_in(which, None).map_or(0, |all| unsafe { all.count() });
-            match which.goes_by_date() {
-                true => Opening::newest_of(items, total, order),
-                false => Opening::first_of(items, total),
+            Some(items)
+        };
+        // SAFETY: a plain property read.
+        let all = || photos_in(which, None).map_or(0, |all| unsafe { all.count() });
+        let start = Instant::now();
+        let (items, total) = std::thread::scope(|s| {
+            let total = s.spawn(|| autoreleasepool(|_| all()));
+            let items = autoreleasepool(|_| first());
+            let came = start.elapsed();
+            let total = total.join().unwrap_or(0);
+            if blaze_app_core::perf::env_enabled() {
+                eprintln!(
+                    "[perf] library: {}: the ones people see first after {} ms, how many there are {} ms later",
+                    which.kind(),
+                    came.as_millis(),
+                    (start.elapsed() - came).as_millis()
+                );
             }
-        })
+            (items, total)
+        });
+        match which.goes_by_date() {
+            true => Opening::newest_of(items?, total, order),
+            false => Opening::first_of(items?, total),
+        }
     }
 
     /// The photos and videos in `which`. A tenth of a second for a large library, and more when
