@@ -158,9 +158,10 @@ struct NavigationTipsView: View {
         }
     }
 
-    /// Delete spelled out beside Space, for someone who doesn't know the symbol yet.
+    /// A word beside Space, for someone who doesn't know the symbol. Never "Delete": on most
+    /// keyboards that's the other key, the one that deletes the photo (owner, 2026-12-24).
     static func keyName(_ shortcut: String) -> String {
-        shortcut == "\u{232b}" ? "Delete" : shortcut
+        shortcut == "\u{232b}" ? "Backspace" : shortcut
     }
 }
 
