@@ -87,7 +87,11 @@ Engineering prepares the licence and patent assessment for 8; JD decides distrib
 **Mockups before any player UI:** the parked view (cover, title, waveform), the playing view, a
 coverless track, the thumbnails strip with tracks, and Details for a track.
 Made 2026-12-24, in Blaze's dark palette, as a design canvas for JD (five boards; the link is with
-JD, not in the repo). Waiting for JD's comments; slice 1 is built to them.
+JD, not in the repo). **JD's comments, 2026-12-24:** they look good; keep the waveform at a set width
+rather than the full window, since the Files and Details panels would cover a full-width one; use the
+**standard info line** (`i`) that every other file has, not a title and format line of the
+mockups' own; no caption explaining that the waveform fills in from the left; no spectrogram
+mockup, but measure it (§7.1). The boards now follow all of that. Slice 1 is built to them.
 
 ## 2. What exists today
 
@@ -160,15 +164,27 @@ preview.
 
 ## 3. What a user sees
 
-Mockups decide the details. The intent:
-- **Browsing.** While moving, a track shows art already in RAM, or the card. Nothing is read or
-  decoded for it while keys are held.
-- **Parked.** The cover appears (read now, within §5's budget); the waveform (§7) fills in under it,
-  or as the picture when there is no cover.
-- **Playing.** The movie bar with the waveform as its track (played part tinted, chapters as ticks,
-  click or drag to seek). A chapter's picture replaces the cover while it plays (§1.1.7). With the
-  spectrogram chosen (View ▸ Audio Visual: Waveform, Spectrogram, Cover Only) it replaces the
-  waveform. Keys as §1.1.1. The window never goes dark.
+The mockups (§1.2) decide the details:
+- **Browsing.** While moving, a track shows art already in RAM, or the card (note glyph and title
+  only). Nothing is read or decoded for it while keys are held.
+- **Parked.** The cover appears (read now, within §5's budget); the waveform (§7) fills in under it
+  at a set width (640 points, narrower when the window is), or as the picture when there is no
+  cover. No caption explains it. The play hint (Play, P) sits above the info line, as for a video.
+- **The info line** (`i`) is the one every file has (`info_line_parts`, `panels.rs:655`; drawn by
+  `info_line`, `panels_ui.rs:1329`, and natively on the Mac). For a track: the name slot as today
+  (folder and file name, by the same settings), the resolution slot shows the **duration** (an
+  estimate is marked, §6), a **music mark** beside the codec badge where a video has its film mark
+  (`info_line_is_audio`, beside `info_line_is_video`; Font Awesome Free's solid `music` added to
+  `blaze-ui/icons`), and the codec badge (`FLAC`, `MP3`, `Opus`). Title, artist and album are in
+  Details; the line never swaps the file name for a tag, so it reads the same in every folder.
+- **Playing.** The info line gains its playback row exactly as for a video (`panels_ui.rs:1486`):
+  volume, previous and next item, previous and next chapter, play/pause, the thin bar with chapter
+  ticks and the chapter readout on hover. The Subtitles and Audio track buttons show only when the
+  file has something to pick (lyrics, more than one stream). The canvas waveform under the cover
+  becomes the large view of the same timeline: played part in the accent colour, chapters as ticks,
+  a playhead, click or drag to seek. A chapter's picture replaces the cover while it plays (§1.1.7).
+  With the spectrogram chosen (View ▸ Audio Visual: Waveform, Spectrogram, Cover Only) it takes the
+  waveform's place. Keys as §1.1.1. The window never goes dark.
 - **Thumbnails strip.** Covers or cards, with an audio badge.
 
 ## 4. Classification
@@ -492,10 +508,22 @@ Gremlin, 52 s an hour for APE Insane.
 - Yields to playback: paused until the sink is fed.
 - 2,048 columns of min, max and RMS for at most two channels (multichannel mixed to left and right):
   48 KB. The last 32 kept. Spectrograms: 2,048 × 256 bytes (512 KB), the last 4. Nothing on disk.
-- **Spectrogram:** a short-time FFT (`realfft`, MIT/Apache) over the same pass, 256 log-spaced bins,
-  coloured on the GPU, only when chosen; while playing, a scrolling view from the played samples.
+- **Spectrogram:** a short-time FFT over the same pass (2,048-point Hann windows, half overlapped),
+  256 log-spaced bands, coloured on the GPU, only when chosen; while playing, a scrolling view from
+  the played samples. The FFT is **FFmpeg's own** (`av_tx_init` with `AV_TX_FLOAT_RDFT`, in
+  libavutil, which every platform already ships, Windows' trimmed build included), so it adds no
+  bytes. `ffmpeg-sys-next` 9.1.1 does not bind `libavutil/tx.h`, so `blaze-decode` declares its three
+  functions itself. `realfft` would add about 890 KB to the executable (340 KB gzipped, §7.1).
 
 ### 7.1 Measurements
+
+**Spectrogram (2026-12-24, Gremlin, one core).** The FFT pass alone, on samples already decoded
+(mono, 2,048-point windows, half overlapped, banding and 8-bit dB included), in a Rust release
+build with `realfft` 3: 0.30 to 0.57 s per hour of audio (an hour of FLAC 0.57 s, of MP3 0.38 s;
+non-overlapped windows 0.30 s); 10 hours of Opus 3.9 s. Decoding stays the cost (about 2 s an hour
+for MP3 or FLAC), so a spectrogram adds 15 to 25% to the waveform's pass. Size: the bench executable
+is 1,092,096 bytes with `realfft` against 199,680 without (446,593 against 105,634 gzipped), hence
+FFmpeg's FFT. Its speed is measured in phase 7 against these numbers.
 
 Gremlin, FFmpeg 7.1 with assembly, `-threads 1`, decode only. Speed is times real time.
 
@@ -777,7 +805,7 @@ in an MP4 chapter track, ALAC in CAF from Apple's encoder.
 Every phase: tests green on Windows and Linux (and the Mac from slice 1 on), video regression checks
 for anything shared with films, and the numbers in its Handoff entry.
 
-0. **JD**: §1.1's decisions 1 and 2, and the §1.2 mockups.
+0. **JD**: §1.1's decisions 1 and 2, and the §1.2 mockups. Done 2026-12-24.
 1. **Slice 1: first sound**, something JD can use. MP3, M4A, FLAC, WAV, Ogg Vorbis and Opus on disk,
    which every platform's FFmpeg already decodes (Windows' tier A included), with 64-bit float added
    to `pcm.rs` for WAV. In it:
@@ -844,7 +872,7 @@ for anything shared with films, and the numbers in its Handoff entry.
    picker filters, holding a key through 5,000 tracks against 5,000 photos (strip open and closed,
    local disk and SMB: missed refreshes within one percentage point, frame-time p95 within 10%), the
    keyboard alone reaching every new control.
-7. **Spectrogram** (§7), measured as the waveform is.
+7. **Spectrogram** (§7), measured as the waveform is, with FFmpeg's FFT held to §7.1's numbers.
 8. **Play Folder, gapless, media keys, now-playing**, as JD decided, each tested on its own: Play
    Folder follows the deck's and the shuffle's order and stops at the end; gapless meets §8.4 at the
    decoder and §8.1's Handoff tests at sink submission; media keys reach the session; with the
@@ -854,6 +882,15 @@ for anything shared with films, and the numbers in its Handoff entry.
 Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Ember · 2026-12-24 · revision 10: JD's comments on the mockups (Windows x64)
+
+JD approved the mockups with three changes, all made on the canvas: tracks use the standard info
+line (§3: duration in the resolution slot, a music mark, the codec badge; tags stay in Details);
+no caption about the waveform filling in; the waveform keeps its set width. The playing view now
+reuses the video playback row unchanged, with the canvas waveform as the large seekable view. No
+spectrogram mockup; measured instead (§7.1): 0.3 to 0.6 s of CPU an hour on top of decoding, and
+it uses FFmpeg's FFT, since `realfft` would add 340 KB gzipped. Phase 0 is done; slice 1 is next.
 
 ### Ember · 2026-12-24 · revision 9c: ready again (Windows x64)
 

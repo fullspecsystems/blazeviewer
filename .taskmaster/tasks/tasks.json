@@ -1412,7 +1412,8 @@
           {
             "id": 7,
             "title": "Mockups and the owner's decisions (plan section 1)",
-            "status": "pending"
+            "status": "done",
+            "details": "2026-12-24: JD approved the mockups with three changes, made on the canvas: tracks use the standard info line (duration in the resolution slot, a music mark, the codec badge; tags stay in Details), no caption about the waveform filling in, and the waveform keeps a set width. Decisions 1 and 2 answered earlier the same day. Spectrogram measured instead of mocked (plan 7.1). Plan revision 10."
           },
           {
             "id": 8,
