@@ -82,6 +82,17 @@ patent and licence review is due before anything ships.
 
 Engineering prepares the licence and patent assessment for 8; JD decides distribution and risk.
 
+10. **Where audio settings live.** JD wondered about an Audio tab, or Audio/Video. The Video tab
+    (`dialog.rs:88`, `video_tab`) already holds settings that are really about playback: Night mode
+    is an audio setting, and subtitles will apply to tracks too (a transcript, §1.1.11).
+    Recommendation: rename the tab **Playback**, matching the Playback menu, with groups for
+    Playback, Audio (audio picture, Play Folder, what the system sees) and Subtitles. One tab, a
+    short name, and nothing moves for video users. The settings-shot `--tab=video` keeps working as
+    an alias. The Mac's pane follows.
+11. **Subtitles for audio from a transcript** (JD, 2026-12-24, pinned for later, not in this plan):
+    a local speech-to-text model, installed separately, shows subtitles for a podcast or any track.
+    Rowan is pinning it as its own task.
+
 ### 1.2 Process gate
 
 **Mockups before any player UI:** the parked view (cover, title, waveform), the playing view, a
@@ -184,7 +195,7 @@ The mockups (§1.2) decide the details:
   video player uses". So the cover and waveform are the *picture*, as a film's frame is: the
   waveform shows the played part in the accent colour, chapters as ticks and a playhead, but it is
   not a second control. Seeking is the bar, the keys and the chapter buttons, as for a video. A chapter's picture replaces the cover while it plays (§1.1.7).
-  With the spectrogram chosen (a saved preference, **waveform by default**: Settings ▸ General, "Audio picture: Waveform, Spectrogram, Cover only", mirrored as View ▸ Audio Picture) it takes the
+  With the spectrogram chosen (a saved preference, **waveform by default**: Settings ▸ Video, renamed Playback (§1.1.10), "Audio picture: Waveform, Spectrogram, Cover only", mirrored as View ▸ Audio Picture) it takes the
   waveform's place. Keys as §1.1.1. The window never goes dark.
 - **Thumbnails strip.** Covers or cards, with an audio badge.
 
