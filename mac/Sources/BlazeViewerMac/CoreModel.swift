@@ -4754,6 +4754,8 @@ final class CoreModel {
         let file = core.clipboard_image_file().toString()
         let icc = core.clipboard_image_profile()
         let profile = icc.len() == 0 ? nil : Data(bytes: UnsafeRawPointer(icc.as_ptr()), count: icc.len())
+        let moves = core.clipboard_animation_type().toString()
+        let whole = core.take_clipboard_animation()
         let rgba = core.take_clipboard_image()
         guard w > 0, h > 0, rgba.len() == w * h * 4 else { return }
         let data = Data(bytes: UnsafeRawPointer(rgba.as_ptr()), count: rgba.len())
@@ -4761,14 +4763,11 @@ final class CoreModel {
             core.copy_failed()
             return
         }
-        let item = NSPasteboardItem()
-        item.setData(tiff, forType: .tiff)
-        if !file.isEmpty {
-            item.setString(URL(fileURLWithPath: file).absoluteString, forType: .fileURL)
-        }
+        let animation = moves.isEmpty ? nil
+            : (moves, Data(bytes: UnsafeRawPointer(whole.as_ptr()), count: whole.len()))
         pb.clearContents()
-        if pb.writeObjects([item]) {
-            toast("Copied image")
+        if pb.writeObjects([ClipboardImage.item(tiff: tiff, animation: animation, file: file)]) {
+            toast(animation == nil ? "Copied image" : "Copied animation")
         } else {
             core.copy_failed()
         }

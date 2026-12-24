@@ -193,18 +193,47 @@ fn profiled_still(
     Some((img, icc))
 }
 
+/// The whole animation `frame` belongs to, without what its file says about whoever made it (the owner,
+/// 2026-12-24: copying a GIF means all of it, and Export is for one frame). Not when it's turned: the
+/// file can't say that, and the frame should be the way it's on screen.
+fn whole_animation(
+    source: &dyn ItemSource,
+    item: usize,
+    frame: &FrameSource,
+    rot: blaze_render::Rotation,
+) -> Option<(blaze_decode::AnimationKind, Vec<u8>)> {
+    /// Other programs hold on to what's copied.
+    const MOST: u64 = 100 << 20;
+    let name = source.name(item).to_ascii_lowercase();
+    // A library's photo often has no name, and its file is in memory.
+    let maybe = name.is_empty()
+        || source.remote()
+        || [".gif", ".png", ".apng"]
+            .iter()
+            .any(|ext| name.ends_with(ext));
+    let moves = matches!(frame, FrameSource::Still | FrameSource::Animation { .. });
+    if !(CAN_COPY_ANIMATION && moves && maybe && rot == blaze_render::Rotation::R0)
+        || source.size_hint(item).is_some_and(|size| size > MOST)
+    {
+        return None;
+    }
+    blaze_decode::animation_to_share(&source.bytes(item).ok()?)
+}
+
 pub(crate) fn copy_pixels(
     source: &dyn ItemSource,
     item: usize,
     frame: &FrameSource,
     rot: blaze_render::Rotation,
 ) -> Result<crate::contract::ClipboardPayload, String> {
-    let still = frame.is_still()
-        && matches!(
-            crate::video::item_kind(source, item),
-            crate::video::LibraryItemKind::Image
-        )
-        && !blaze_decode::pdf::is_pdf(source.name(item));
+    let picture = matches!(
+        crate::video::item_kind(source, item),
+        crate::video::LibraryItemKind::Image
+    ) && !blaze_decode::pdf::is_pdf(source.name(item));
+    let still = frame.is_still() && picture;
+    let animation = picture
+        .then(|| whole_animation(source, item, frame, rot))
+        .flatten();
     let file = if still {
         source.path(item).map(std::path::Path::to_path_buf)
     } else {
@@ -218,6 +247,7 @@ pub(crate) fn copy_pixels(
                 h: img.height,
                 file,
                 icc: (!profile.is_empty()).then_some(profile),
+                animation,
             });
         }
     }
@@ -231,11 +261,16 @@ pub(crate) fn copy_pixels(
         h,
         file,
         icc: None,
+        animation,
     })
 }
 
 /// Whether Copy can offer the original file beside the picture. Linux copies only the picture.
 pub const CAN_COPY_FILE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Whether Copy can offer a whole animation beside the picture. On Windows apps take one from a file
+/// or as "GIF", each in its own way, and nobody has tried which (task #282).
+pub const CAN_COPY_ANIMATION: bool = cfg!(target_os = "macos");
 
 /// The question after copying a photo, and what it means. The answers are "Image Only", the
 /// default, and "Complete Original File".

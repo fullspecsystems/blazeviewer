@@ -52,6 +52,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- On the Mac, copying an animated GIF or PNG copies the whole animation, not just one frame. To save a
+  single frame, pause and choose Export.
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
   Navigation heading.
 

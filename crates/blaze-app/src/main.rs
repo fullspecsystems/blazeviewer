@@ -3940,6 +3940,7 @@ impl App {
                 h,
                 file,
                 icc,
+                animation: _, // only made on the Mac so far
             } => {
                 let wrote = clipboard::set_image(w, h, &rgba, file.as_deref(), icc.as_deref());
                 match wrote {

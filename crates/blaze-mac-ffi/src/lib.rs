@@ -1542,6 +1542,32 @@ impl AppCoreHandle {
         }
     }
 
+    /// What the system calls the format of the animation that goes along, or "" for none.
+    fn clipboard_animation_type(&self) -> &'static str {
+        use blaze_decode::AnimationKind::{Apng, Gif, Heif, LivePhoto, Webp};
+        match &self.pending_clipboard {
+            Some(contract::ClipboardPayload::Image {
+                animation: Some((kind, _)),
+                ..
+            }) => match kind {
+                Gif => "com.compuserve.gif",
+                Apng => "public.png",
+                Webp | Heif | LivePhoto => "", // nobody takes those
+            },
+            _ => "",
+        }
+    }
+
+    /// And its file. Leaves the picture for [`Self::take_clipboard_image`].
+    fn take_clipboard_animation(&mut self) -> Vec<u8> {
+        match &mut self.pending_clipboard {
+            Some(contract::ClipboardPayload::Image { animation, .. }) => {
+                animation.take().map(|a| a.1).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The pending image's RGBA8 pixels (`w*h*4`; empty if none). Consumes the payload.
     fn take_clipboard_image(&mut self) -> Vec<u8> {
         match self.pending_clipboard.take() {
@@ -6092,6 +6118,8 @@ mod ffi {
         fn clipboard_image_height(&self) -> u32;
         fn clipboard_image_profile(&self) -> Vec<u8>;
         fn clipboard_image_file(&self) -> String;
+        fn clipboard_animation_type(&self) -> &'static str;
+        fn take_clipboard_animation(&mut self) -> Vec<u8>;
         fn take_clipboard_image(&mut self) -> Vec<u8>;
 
         // The native menu (NS1 item 8): clicks in by Action id, state out by pull.

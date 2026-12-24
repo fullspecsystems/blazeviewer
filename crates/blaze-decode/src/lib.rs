@@ -16,6 +16,7 @@
 //! `turbojpeg` vs `zune-jpeg` purely through this seam.
 
 pub mod animation;
+mod animation_share;
 #[cfg(test)]
 mod claimed_sizes;
 mod color;
@@ -229,6 +230,7 @@ pub use animation::{
     decode_animation, decode_animation_cancellable, detect_animation, AnimFrame, Animation,
     AnimationKind, MotionChunk, MotionHeader,
 };
+pub use animation_share::animation_to_share;
 #[cfg(target_os = "macos")]
 pub use av_poster::decode_video_poster;
 pub use color::ColorTransform;

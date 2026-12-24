@@ -130,6 +130,14 @@ entry below marked Unreleased, down to the 0.9.0 ones, shipped in it.
 - Next Folder and Previous Folder stop at discs too.
 - Guides: DVD and Blu-ray say to open the disc's own folder. Its parent works now.
 
+**Unreleased · Rowan · Copying an animation copies all of it (Mac)**
+
+- **Copy** on an animated GIF or PNG puts the whole animation on the clipboard, with the frame on screen beside it for apps
+  that can't show one. Which of the two an app takes is up to the app. The message says "Copied animation".
+- Comments and camera data in the file are left out, as from any photo. When it's rotated, or a WebP, it's one frame as before.
+- For one frame, pause and **Export**. Windows still copies the frame.
+- Guide: Copy and Reveal.
+
 **Unreleased · Rowan · Copy leaves the original file out (Mac and Windows)**
 
 - **Copy** puts only the picture on the clipboard. Before, the original file went

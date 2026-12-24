@@ -735,6 +735,30 @@ mod tests {
         assert_eq!(plays(&mut r), (false, 1));
     }
 
+    /// Also one that was only in iCloud. Its file has to come anyway.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn copying_an_animation_takes_the_whole_file() {
+        let mut r = animated(false);
+        r.core.copy_image();
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], gif());
+        r.core.tick();
+        assert!(copied(&mut r).is_some());
+        let whole = r.core.effects.drain(..).find_map(|e| match e {
+            contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
+                animation,
+                ..
+            }) => animation,
+            _ => None,
+        });
+        let Event::File(file) = gif() else {
+            unreachable!()
+        };
+        let gif = blaze_decode::AnimationKind::Gif;
+        assert_eq!(whole, Some((gif, file.bytes.to_vec())));
+    }
+
     #[test]
     fn an_animation_that_someone_has_left_doesnt_start() {
         let mut r = animated(false);

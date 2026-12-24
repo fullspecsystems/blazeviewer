@@ -178,7 +178,11 @@ impl AppCore {
     }
 
     pub(super) fn start_copy(&mut self, job: CopyJob, frame: FrameSource) {
-        let still = frame.is_still();
+        // An animation goes whole, unless it's turned.
+        let whole = crate::frame_capture::CAN_COPY_ANIMATION
+            && matches!(frame, FrameSource::Animation { .. })
+            && job.rot == Rotation::R0;
+        let one_frame = !frame.is_still() && !whole;
         let (source, item, rot) = (Arc::clone(&job.source), job.item, job.rot);
         let (with_file, seen) = (job.with_file, job.seen);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -201,7 +205,7 @@ impl AppCore {
         }
         // A second Copy replaces the first (its receiver drops; that worker's send fails).
         self.frame_capture.copy = Some(crate::frame_capture::CopyCapture { rx, job });
-        if !still {
+        if one_frame {
             self.show_toast("Copying frame…");
         }
     }
@@ -254,11 +258,18 @@ impl AppCore {
     ) {
         use crate::settings::CopyPhoto;
         let mut ask = false;
-        if let contract::ClipboardPayload::Image { file, .. } = &mut payload {
+        if let contract::ClipboardPayload::Image {
+            file, animation, ..
+        } = &mut payload
+        {
             let include = job.with_file || self.settings.copy_photo == CopyPhoto::WithFile;
             if !(can_copy_file && include) {
                 let had_file = file.take().is_some();
-                ask = had_file && can_copy_file && self.settings.copy_photo == CopyPhoto::Ask;
+                // An animation is all there, and hardly ever has anything to ask about.
+                ask = had_file
+                    && can_copy_file
+                    && animation.is_none()
+                    && self.settings.copy_photo == CopyPhoto::Ask;
             }
         }
         self.effects
@@ -365,6 +376,7 @@ mod tests {
             h: 1,
             file: file.map(PathBuf::from),
             icc: None,
+            animation: None,
         };
         // The setting, whether this system can copy a file, and whether this copy was asked to.
         for (setting, can, wanted, expected) in [
@@ -493,6 +505,7 @@ mod tests {
                 h: 1,
                 file: None,
                 icc: None,
+                animation: None,
             }),
             None,
         ));
@@ -552,11 +565,13 @@ mod tests {
             h,
             file,
             icc,
+            animation,
         } = payload
         else {
             panic!("image expected")
         };
         assert_eq!((*w, *h), (1, 2));
+        assert!(animation.is_none());
         let offered = crate::frame_capture::CAN_COPY_FILE.then_some(&path);
         assert_eq!(file.as_ref(), offered);
         if cfg!(any(windows, target_os = "macos")) {
@@ -726,6 +741,69 @@ mod tests {
             _ => None,
         });
         assert_eq!(red, Some(20.0));
+    }
+
+    /// A GIF of three frames of one pixel, each its own grey, with a comment in it.
+    #[cfg(target_os = "macos")]
+    fn write_gif(path: &Path) {
+        let mut bytes = b"GIF89a\x01\0\x01\0\0\0\0".to_vec();
+        for grey in [10, 90, 200] {
+            bytes.extend(b"\x21\xF9\x04\0\x32\0\0\0\x2C\0\0\0\0\x01\0\x01\0\x80");
+            bytes.extend([grey, grey, grey, 0, 0, 0]);
+            bytes.extend(b"\x02\x02\x44\x01\0");
+        }
+        bytes.extend(b"\x21\xFE\x06secret\0\x3B");
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// "If we copy an animated gif we probably want to copy all of it" (the owner, 2026-12-24).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn copying_an_animation_takes_all_of_it_and_the_frame_on_screen() {
+        let path = std::env::temp_dir().join(format!("blaze-copy-{}.gif", std::process::id()));
+        write_gif(&path);
+        let file = std::fs::read(&path).unwrap();
+        let copy = |playing: bool, rot: Rotation| {
+            let mut core = test_core();
+            core.native_toast = true;
+            core.source = Arc::new(FsSource::new(vec![path.clone()]));
+            core.mark_resolved(0);
+            core.rotations.insert(0, rot);
+            if playing {
+                let anim = blaze_decode::decode_animation(&file, None).unwrap();
+                let mut pb = crate::animation::Playback::new(anim, false);
+                pb.step(2);
+                core.playback = Some(pb);
+            }
+            core.copy_image();
+            let said = core.toast_native.as_ref().map(|t| t.message.clone());
+            pump(&mut core, |c| c.frame_capture.copy.is_none());
+            let asked = core.frame_capture.asked.is_some();
+            let copied = core.effects.drain(..).find_map(|e| match e {
+                contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
+                    rgba,
+                    animation,
+                    ..
+                }) => Some((mean_red(&rgba).round(), animation)),
+                _ => None,
+            });
+            (copied.unwrap(), asked, said)
+        };
+        for (playing, grey) in [(false, 10.0), (true, 200.0)] {
+            let ((red, animation), asked, said) = copy(playing, Rotation::R0);
+            let (kind, whole) = animation.expect("all of it");
+            assert_eq!((red, kind), (grey, blaze_decode::AnimationKind::Gif));
+            let again = blaze_decode::decode_animation(&whole, None).unwrap();
+            assert_eq!(again.frames.len(), 3);
+            assert!(!whole.windows(6).any(|w| w == b"secret"));
+            assert_eq!((asked, said), (false, None), "nothing to ask or to say yet");
+        }
+        // Turned, its file would come out the wrong way around.
+        let ((red, animation), asked, said) = copy(true, Rotation::R90);
+        assert_eq!((red, animation, asked), (200.0, None, false));
+        assert_eq!(said.as_deref(), Some("Copying frame…"));
+        assert!(copy(false, Rotation::R90).1, "a picture without its file");
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// Export a paused video frame end to end: the suggested name carries the time, and the
