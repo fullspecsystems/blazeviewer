@@ -222,17 +222,17 @@ final class MenuBar: NSObject {
     /// nothing of them shows.
     func syncAlbums(
         change: Bool, remove: Bool, favorite: Bool, selected: Int, allFavorites: Bool,
-        delete: [String]
+        delete: [String], sort: String
     ) {
         lastAlbums = { [weak self] in
             self?.syncAlbums(
                 change: change, remove: remove, favorite: favorite, selected: selected,
-                allFavorites: allFavorites, delete: delete)
+                allFavorites: allFavorites, delete: delete, sort: sort)
         }
         canChangeAlbums = change
         // The same number keys, for folders or for albums.
         sortSelectedMenu?.supermenu?.items.first { $0.submenu === sortSelectedMenu }?.title =
-            change ? "Add Selected To" : "Move Selected To"
+            change ? "Add Selected To" : sort
         (deleteInLibrary, selectedCount) = (delete, selected)
         syncDelete()
         for id in Self.albumCommands { items[id]?.isHidden = !change }
@@ -613,7 +613,7 @@ final class MenuBar: NSObject {
         fileMenu?.delegate = self
         syncAlbums(
             change: false, remove: false, favorite: false, selected: 0, allFavorites: false,
-            delete: [])
+            delete: [], sort: "Move Selected To")
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
             textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),
@@ -895,7 +895,7 @@ extension MenuBar: NSMenuDelegate {
             let configure = NSMenuItem(
                 title: "Configure Slots…", action: #selector(fire(_:)), keyEquivalent: "")
             configure.target = self
-            configure.representedObject = "settings"
+            configure.representedObject = CoreModel.configureSlots
             menu.addItem(configure)
             return
         }
@@ -910,12 +910,10 @@ extension MenuBar: NSMenuDelegate {
             menu.addItem(.separator())
             // Always present, even with every slot configured: this is how the feature is
             // discovered at all. Someone who has never pressed a digit finds it here.
-            // Fires the plain `settings` id — the Settings window reopens on whichever tab
-            // it was last showing, which is Quick Sort once you have been there.
             let configure = NSMenuItem(
                 title: "Configure Slots…", action: #selector(fire(_:)), keyEquivalent: "")
             configure.target = self
-            configure.representedObject = "settings"
+            configure.representedObject = CoreModel.configureSlots
             menu.addItem(configure)
             return
         }

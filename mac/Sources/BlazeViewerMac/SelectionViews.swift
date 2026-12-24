@@ -391,7 +391,7 @@ struct SelectionFoot: View {
     /// All of them behind one button.
     private var more: some View {
         Menu {
-            Menu(model.canChangeLibrary ? "Add to" : "Move to") { places }
+            Menu(model.canChangeLibrary ? "Add to" : copies ? "Copy to" : "Move to") { places }
             if model.canChangeLibrary {
                 if model.canRemoveFromAlbum {
                     Button("Remove from Album") { model.menuAction("remove_selected_from_album") }
@@ -425,9 +425,11 @@ struct SelectionFoot: View {
             Button("Choose Album…") { model.menuAction("add_selected_to_album") }
         } else {
             Divider()
-            Button("Configure Slots…") { model.menuAction("settings") }
+            Button("Configure Slots…") { model.menuAction(CoreModel.configureSlots) }
         }
     }
+
+    private var copies: Bool { model.sortSelectedButton.hasPrefix("Copy") }
 
     /// When they all are favorites, the button takes them out, as in Photos.
     private var favorite: (title: String, icon: String, help: String) {
@@ -470,11 +472,11 @@ struct SelectionFoot: View {
             Menu {
                 places
             } label: {
-                FootLabel(title: "Move to…", icon: "folder", style: style)
+                FootLabel(title: model.sortSelectedButton, icon: "folder", style: style)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .help("Move Selected To")
+            .help(copies ? "Copy Selected To" : "Move Selected To")
             Button { model.menuAction("delete_selected") } label: {
                 FootLabel(title: "Trash", icon: "trash", style: style, tint: .red)
             }

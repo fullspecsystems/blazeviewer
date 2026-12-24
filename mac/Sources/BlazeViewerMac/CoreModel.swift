@@ -56,7 +56,8 @@ final class CoreModel {
             favorite: canChangeLibrary && core.is_favorite_here(), selected: selectedCount,
             allFavorites: selectedAreFavorites,
             delete: canChangeLibrary
-                ? (0..<3).map { core.library_delete_title(UInt($0)).toString() } : [])
+                ? (0..<3).map { core.library_delete_title(UInt($0)).toString() } : [],
+            sort: core.sort_selected_title(false).toString())
     }
 
     /// The command for the selected photos takes them out of the favorites.
@@ -444,6 +445,8 @@ final class CoreModel {
     private(set) var selectionChanges: UInt64 = 0
     private(set) var selectedCount = 0
     private(set) var selectedOnly = false
+    /// "Move to…", or "Copy to…" when all of Quick Sort's folders get copies.
+    private(set) var sortSelectedButton = "Move to…"
     /// Some of them are files, so they can be moved.
     private(set) var selectedFiles = false
     /// An open photo library that can be changed (task #258), and whether photos can be taken out of the
@@ -1010,10 +1013,15 @@ final class CoreModel {
         dispatchMenuAction(id)
     }
 
+    /// Settings, on the tab with Quick Sort's folders.
+    nonisolated static let configureSlots = "configure_slots"
+    var settingsTab = SettingsTab.general
+
     private func dispatchMenuAction(_ id: String) {
         flushExportSizeEdit()
         if id == "fullscreen" { fullscreenHintFromMouse = true }
-        core.menu_action(id)
+        if id == Self.configureSlots { settingsTab = .quickSort }
+        core.menu_action(id == Self.configureSlots ? "settings" : id)
         kick()
         drainEffects()
         syncToolbar()
@@ -1604,6 +1612,7 @@ final class CoreModel {
             selectedCount = Int(core.selection_count())
             selectedFiles = core.selection_has_files()
             selectedWords = core.selection_words().toString()
+            refreshSortSelected()
         }
         let count = core.selection_count_shown()
         let here = core.selected_here()
@@ -1984,7 +1993,7 @@ final class CoreModel {
                 title: "Configure Slots…", action: #selector(self.contextItemFired(_:)),
                 keyEquivalent: "")
             configure.target = self
-            configure.representedObject = "settings"
+            configure.representedObject = Self.configureSlots
             sub.addItem(configure)
             holder.submenu = sub
             menu.addItem(holder)
@@ -2684,11 +2693,18 @@ final class CoreModel {
     func quickSortSetSlot(_ slot: QuickSortSlotItem) {
         core.quick_sort_set_slot(
             UInt(slot.index), slot.folder, slot.label, slot.copies ? 1 : 0)
+        refreshSortSelected()
+    }
+
+    private func refreshSortSelected() {
+        let title = core.sort_selected_title(true).toString()
+        if sortSelectedButton != title { sortSelectedButton = title }
     }
 
     /// Settings ▸ Quick Sort ▸ Clear All — empties every destination in one action.
     func quickSortClearAll() {
         core.quick_sort_clear_all()
+        refreshSortSelected()
     }
 
     /// One row of the File ▸ Quick Sort flyout (and its context-menu twin).

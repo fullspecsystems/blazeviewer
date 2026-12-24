@@ -3335,6 +3335,15 @@ impl AppCoreHandle {
             .unwrap_or_default()
     }
 
+    /// What moving or copying the selected photos is called, on a button and in the menu.
+    fn sort_selected_title(&self, button: bool) -> String {
+        let verb = blaze_app_core::quick_sort::selection_verb(&self.core.settings.quick_sort);
+        match button {
+            true => verb.selection_button().into(),
+            false => verb.selection_menu().into(),
+        }
+    }
+
     /// `0` = Move, `1` = Copy.
     fn quick_sort_slot_mode(&self, i: usize) -> u8 {
         match self.core.settings.quick_sort.get(i).map(|s| s.mode) {
@@ -6727,6 +6736,7 @@ mod ffi {
         fn quick_sort_slot_folder(&self, i: usize) -> String;
         fn quick_sort_slot_label(&self, i: usize) -> String;
         fn quick_sort_slot_mode(&self, i: usize) -> u8;
+        fn sort_selected_title(&self, button: bool) -> String;
         // The chord currently bound to this slot, formatted for display ("1", "⇧ 2"), or ""
         // when unbound. Read from the LIVE keymap, not the defaults table, so a slot the user
         // rebound in Shortcuts shows what it actually answers to.

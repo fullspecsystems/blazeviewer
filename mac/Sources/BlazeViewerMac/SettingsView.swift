@@ -3,10 +3,12 @@ import BlazeMacFfi
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SettingsTab { case general, appearance, video, ai, quickSort, shortcuts }
+
 /// The Settings window auto-saves form changes after a short debounce.
 /// Shortcuts commit immediately. Closing the window flushes pending edits.
 struct SettingsView: View {
-    let model: CoreModel
+    @Bindable var model: CoreModel
 
     /// Shared form draft for General, Appearance, Video and AI (Swift value types for clean SwiftUI bindings).
     @State private var draft = SettingsDraft()
@@ -51,30 +53,36 @@ struct SettingsView: View {
         // One fixed size for every tab (`settingsTab`, task #58) — grouped Forms resist
         // auto-measuring, so this is the pragmatic call over per-tab hand-tuning. The window
         // stays put when switching tabs.
-        TabView {
+        TabView(selection: $model.settingsTab) {
             generalPane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("General", symbol: "slider.horizontal.3") }
+                .tag(SettingsTab.general)
             appearancePane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Appearance", symbol: "paintbrush") }
+                .tag(SettingsTab.appearance)
             VideoPane(
                 model: model, deinterlace: $draft.deinterlace,
                 movieNightMode: $draft.movieNightMode, continuousEpisodes: $draft.continuousEpisodes)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Video", symbol: "film") }
+                .tag(SettingsTab.video)
             aiPane
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("AI", symbol: "sparkles") }
+                .tag(SettingsTab.ai)
             // Its own pane + its own pull/push (task #136): sixteen folder rows is a
             // screen's worth of content, and folding it into General would both blow that
             // tab's height and bury a feature you configure once and then use for hours.
             QuickSortTabs(model: model)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Quick Sort", symbol: "tray.full") }
+                .tag(SettingsTab.quickSort)
             ShortcutsPane(model: model)
                 .settingsTab(cap: settingsHeightCap)
                 .tabItem { tabLabel("Shortcuts", symbol: "keyboard") }
+                .tag(SettingsTab.shortcuts)
         }
         .onAppear {
             if !loaded {

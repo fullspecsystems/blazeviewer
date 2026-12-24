@@ -82,8 +82,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
-- On Windows and Linux, Configure Slots… in the Quick Sort menus opens Settings on its Quick Sort tab,
-  not General.
+- Configure Slots… in the Quick Sort menus always opens Settings on its Quick Sort tab.
 - On Windows, a folder whose name has an "&" in it shows its name in full in the Quick Sort menus. The
   "&" went missing and the next letter was underlined.
 - On Windows, clicking a panel right after closing a right-click menu works without moving the mouse
