@@ -3451,10 +3451,9 @@ final class CoreModel {
             playNativeVideoBytes(
                 name: name.toString(), sessionId: sessionId, muted: muted, startSecs: startSecs)
         case .PlayLibraryVideo(
-            let id, let motion, let sessionId, let muted, let startSecs):
+            let id, let motion, let sessionId, _, let startSecs):
             playLibraryVideo(
-                id: id.toString(), motion: motion, sessionId: sessionId, muted: muted,
-                startSecs: startSecs)
+                id: id.toString(), motion: motion, sessionId: sessionId, startSecs: startSecs)
         case .PlaySampleBuffer(let sessionId, let muted, let startSecs):
             playSampleBufferVideo(sessionId: sessionId, muted: muted, startSecs: startSecs)
         case .RequestVideoPoster(let requestId, let item, let name, let maxEdge):
@@ -4064,37 +4063,45 @@ final class CoreModel {
     }
 
     /// `CoreEffect::PlayLibraryVideo` (task #88): ask Photos for the video, then play it like any
-    /// other. The photo stays up with the loading pie until the first picture.
+    /// other. The photo stays up with the loading pie until the first picture. `again`: Photos has
+    /// handed over an item that never got there.
     private func playLibraryVideo(
-        id: String, motion: Bool, sessionId: UInt64, muted: Bool, startSecs: Double
+        id: String, motion: Bool, sessionId: UInt64, startSecs: Double, again: Bool = false
     ) {
         libraryFilm?.cancel()
         libraryFilm = nil
         nativeVideo?.stop()
         nativeVideo = nil
         resetVideoControls()
-        // A folder that plays a library, in test builds only.
-        let file = core.pretend_film(id, motion).toString()
-        if !file.isEmpty {
-            return playNativeVideo(
-                path: file, sessionId: sessionId, muted: muted, startSecs: startSecs)
-        }
-        libraryFilm = LibraryFilm(id: id, motion: motion, sessionId: sessionId) {
-            [weak self] found in
+        let play = { [weak self] (found: LibraryFilm.Found) in
             guard let self else { return }
             self.libraryFilm = nil
             guard let canvas = self.canvasView else { return }
-            let scale = self.core.menu_state().scale
+            let menu = self.core.menu_state()
+            // As it is now: Photos may have taken a while, and M works meanwhile.
+            let muted = menu.mute_live_audio
             switch found {
             case .video(let item):
-                self.nativeVideo = NativeVideoPlayer(
+                let player = NativeVideoPlayer(
                     item: item, loader: nil, muted: muted, sessionId: sessionId,
-                    scaleMode: scale, canvas: canvas, model: self, startSecs: startSecs,
+                    scaleMode: menu.scale, canvas: canvas, model: self, startSecs: startSecs,
                     streamed: true)
+                self.nativeVideo = player
+                player.expectFirstPicture(again: again) { [weak self, weak player] next in
+                    guard let self, let player, self.nativeVideo === player else { return }
+                    if next == .askAgain {
+                        return self.playLibraryVideo(
+                            id: id, motion: motion, sessionId: sessionId, startSecs: startSecs,
+                            again: true)
+                    }
+                    self.nativeVideoFailed(
+                        sessionId, error: "Couldn’t play this video: nothing came from iCloud",
+                        recoverable: false)
+                }
             case .film(let data):
                 self.nativeVideo = NativeVideoPlayer(
                     data: data, name: "film.mov", muted: muted, sessionId: sessionId,
-                    scaleMode: scale, canvas: canvas, model: self)
+                    scaleMode: menu.scale, canvas: canvas, model: self)
             case .nothing(let why):
                 let what = motion ? "Couldn’t get this Live Photo’s video" : "Couldn’t get this video"
                 self.nativeVideoFailed(
@@ -4102,6 +4109,12 @@ final class CoreModel {
             }
             self.kick()
         }
+        // A folder that plays a library, in test builds only.
+        let file = core.pretend_film(id, motion).toString()
+        guard file.isEmpty else {
+            return play(.video(PretendStream.item(file, again: again)))
+        }
+        libraryFilm = LibraryFilm(id: id, motion: motion, sessionId: sessionId, answer: play)
     }
 
     /// `CoreEffect::RequestVideoPoster` (macOS archive-video posters, task #30): pull the

@@ -1684,6 +1684,47 @@ fn a_video_plays_from_the_library_and_nothing_else_reads_it() {
     assert!(stopped && r.core.video.is_none());
 }
 
+/// One that iCloud never sends would otherwise hold on to the keys that lead away from it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_keys_go_on_while_a_video_is_still_coming() {
+    use crate::BlazeKey;
+    let press = |r: &mut Rig, key| {
+        let mods = crate::contract::Modifiers::NONE;
+        let repeat = false;
+        r.core
+            .handle(contract::CoreEvent::KeyDown { key, mods, repeat });
+        r.core.handle(contract::CoreEvent::KeyUp { key });
+        r.pass(50);
+    };
+    let at = |r: &Rig| r.at().1.unwrap();
+    for (key, to) in [
+        (BlazeKey::ArrowLeft, "b"),
+        (BlazeKey::ArrowRight, "d"),
+        (BlazeKey::Space, "d"),
+    ] {
+        let mut r = opened();
+        r.jump("c");
+        r.pass(50);
+        r.core.toggle_play_pause();
+        assert!(r.core.video.is_some());
+        press(&mut r, key);
+        assert_eq!(at(&r), to, "{key:?}");
+        assert!(r.core.video.is_none());
+        // Once there's a picture, they're the video's.
+        r.jump("c");
+        r.pass(50);
+        films(&mut r);
+        r.core.toggle_play_pause();
+        let id = films(&mut r)[0].2;
+        r.core.native_video_opened(id, 75_000, true);
+        r.core.native_video_state_changed(id, 2);
+        press(&mut r, key);
+        assert_eq!(at(&r), "c", "{key:?}");
+        assert!(r.core.video.is_some());
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_live_photo_plays_once_and_is_a_photo_again() {

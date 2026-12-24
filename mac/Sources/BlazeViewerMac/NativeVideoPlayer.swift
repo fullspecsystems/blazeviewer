@@ -40,6 +40,10 @@ final class NativeVideoPlayer {
     /// animates the knob between updates). Removed on stop/deinit (it retains the player).
     private var timeObserver: Any?
     private var revealed = false
+    /// The first picture is up, and it plays.
+    private var started = false
+    /// Watches for a stream that never gets there.
+    private var firstPicture: Task<Void, Never>?
     private var reportedOpened = false
     /// Torn down: whatever still comes back about this clip isn't about the one on screen.
     private var stopped = false
@@ -244,10 +248,32 @@ final class NativeVideoPlayer {
     /// Unhide the layer (poster → video, no black flash) and start playback. Called
     /// once, from the first-frame reveal — directly, or after the resume seek lands.
     private func revealAndPlay() {
+        started = true
+        firstPicture?.cancel()
         canvas?.revealVideoLayer()
         player.play()
         blazeTrace("native video \(sessionId): revealed + playing from "
             + String(format: "%.3f", CMTimeGetSeconds(player.currentTime())))
+    }
+
+    /// Call `otherwise` when nothing comes of this item (see `FirstPictureWait`).
+    func expectFirstPicture(again: Bool, otherwise: @escaping (FirstPictureWait.Next) -> Void) {
+        firstPicture = Task { [weak self] in
+            var wait = FirstPictureWait(again: again)
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, !self.stopped, !self.started else { return }
+                let loaded = self.item.loadedTimeRanges.map { $0.timeRangeValue.duration.seconds }
+                let sign = FirstPictureWait.Sign(
+                    ready: self.item.status == .readyToPlay,
+                    loaded: loaded.filter(\.isFinite).reduce(0, +))
+                let visible = self.canvas?.window?.occlusionState.contains(.visible) ?? false
+                let next = wait.next(sign, visible: visible, at: .now)
+                guard next != .wait else { continue }
+                blazeTrace("native video \(self.sessionId): no picture, \(sign) -> \(next)")
+                return otherwise(next)
+            }
+        }
     }
 
     /// Push the current position/duration/playing to the model for the scrubber row.
@@ -580,6 +606,7 @@ final class NativeVideoPlayer {
     /// Tear down fully: pause, drop every observer, detach the layer. Idempotent.
     func stop() {
         stopped = true
+        firstPicture?.cancel()
         chapterTask?.cancel()
         chapterTask = nil
         player.pause()

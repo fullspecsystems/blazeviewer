@@ -2110,9 +2110,15 @@ impl AppCore {
 
     /// The displayed item's session when it plays a **video**: what movie chrome keys on
     /// (timeline, track and subtitle menus, media keys, Space-to-pause, the info line).
-    /// A Live Photo's motion session (task #216) is not a movie.
+    /// A Live Photo's motion session (task #216) is not a movie, and a library's video isn't one
+    /// before its first picture: it may take long to come from iCloud, or never come, and there's
+    /// nothing to seek or pause. Until then ←, → and Space lead away from it.
     pub(super) fn displayed_movie(&self) -> Option<&ActiveVideoBackend> {
-        self.displayed_video().filter(|v| !v.is_live_photo())
+        let coming = |v: &ActiveVideoBackend| {
+            self.source.remote() && v.state() == crate::video::VideoSessionState::Opening
+        };
+        self.displayed_video()
+            .filter(|v| !v.is_live_photo() && !coming(v))
     }
 
     /// A Live Photo motion session for the displayed item, in any state but Failed or

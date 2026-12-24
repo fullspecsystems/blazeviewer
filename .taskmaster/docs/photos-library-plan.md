@@ -519,6 +519,18 @@ from these tests, not from the code.
     A video that was only watched hadn't left its original on the Mac a day later. Whether a cancelled
     video download gives its space back couldn't be told.
     What happens on a nearly full disk is still open (Q2).
+  - **A video that never comes** (2026-12-23, evening): one of four iCloud videos got its `AVPlayerItem` in 0.2 s and
+    then showed no picture in 30 s, without an error. Asked for again, it played after 1.2 s (Giz; the cause isn't known).
+    So Blaze asks for a new item after 10 s without a picture or anything more loaded, and gives up with a message 20 s
+    after that (`FirstPictureWait`). Until the first picture, the arrows and Space lead on to other photos. Tried on the test Mac
+    with a pretend video that never sends anything. **Owed:** seeing the second try work on a real stall. The three that
+    played took 1.2 to 1.7 s to the first picture, and 0.15 to 1.3 s to seek.
+  - **A cancelled original costs its whole size on disk** (Giz, macOS 27): three RAWs of 21 to 49 MB, cancelled after 0.2 to
+    1 s, took 124 MB of free space, however little had arrived. It hadn't come back 4 minutes after the program had quit. Blaze starts an
+    original after 250 to 500 ms and cancels it when someone moves on. **Open:** does the space come back later, and does
+    asking for the same photo again use what was set aside? Until that's known, when to cancel stays as it is.
+  - A 2048 px box: 0.4 s in the middle and 0.7 s at most for 12 iCloud photos of 2 to 7 MB. No softer than the original at
+    that size, by the numbers. The original came along for one of them.
   - **Refresh is built**, for folders too (`refresh_cmd`): it reads the album and the list of albums again and stays at
     the photo. A library on Windows or Linux would get it for free.
   - Owed before a release: the changelog and the website handoff for the library itself, and the Fixed entry that

@@ -1,6 +1,42 @@
 import AVFoundation
 import Photos
 
+/// How long to wait for the first picture of a video that streams from iCloud.
+///
+/// Photos can hand over an item that never gets anywhere and never fails either: no picture in 30
+/// seconds, once in four plays (macOS 27, 2026-12-23). Asked again, the same video played after about
+/// a second. So after a silence Photos is asked for a new item, once.
+struct FirstPictureWait {
+    enum Next { case wait, askAgain, giveUp }
+
+    /// What shows that something is still coming.
+    struct Sign: Equatable {
+        var ready = false
+        /// Seconds of the video that are here.
+        var loaded = 0.0
+    }
+
+    /// This is the second item.
+    let again: Bool
+    private var last = Sign()
+    private var lastWord: SuspendingClock.Instant
+
+    init(again: Bool, at now: SuspendingClock.Instant = .now) {
+        self.again = again
+        lastWord = now
+    }
+
+    /// A window nobody can see may not get a picture at all, so that time doesn't count.
+    mutating func next(_ sign: Sign, visible: Bool, at now: SuspendingClock.Instant) -> Next {
+        if sign != last || !visible {
+            last = sign
+            lastWord = now
+        }
+        guard now - lastWord >= .seconds(again ? 20 : 10) else { return .wait }
+        return again ? .giveUp : .askAgain
+    }
+}
+
 /// A video of the open photo library, or a Live Photo's film, on its way from Photos (task #88).
 ///
 /// Photos may have to fetch it from iCloud, may take its time, and sometimes never answers. So this
@@ -18,7 +54,7 @@ final class LibraryFilm {
 
     let sessionId: UInt64
     private var answer: ((Found) -> Void)?
-    private var lastWord = ContinuousClock.now
+    private var lastWord = SuspendingClock.now
     private var lookup: Task<Void, Never>?
     private var patience: Task<Void, Never>?
     private var cancelRequest: (() -> Void)?
@@ -45,7 +81,7 @@ final class LibraryFilm {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, self.answer != nil else { return }
-                if ContinuousClock.now - self.lastWord > Self.silence {
+                if SuspendingClock.now - self.lastWord > Self.silence {
                     self.finish(.nothing("Photos didn’t answer"))
                     return
                 }
@@ -135,5 +171,28 @@ final class LibraryFilm {
         }
 
         var whole: Data { lock.withLock { data } }
+    }
+}
+
+/// A video of the folder that plays a library in test builds. One named "stuck" never gets anywhere,
+/// and one named "stuck once" only plays when it's asked for again.
+enum PretendStream {
+    private final class Silence: NSObject, AVAssetResourceLoaderDelegate {
+        func resourceLoader(
+            _ loader: AVAssetResourceLoader,
+            shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
+        ) -> Bool { true }
+    }
+
+    private static let silence = Silence()
+
+    static func item(_ path: String, again: Bool) -> AVPlayerItem {
+        let name = (path as NSString).lastPathComponent
+        guard name.contains("stuck"), !(again && name.contains("once")) else {
+            return AVPlayerItem(url: URL(fileURLWithPath: path))
+        }
+        let asset = AVURLAsset(url: URL(string: "blaze-silence://video.mov")!)
+        asset.resourceLoader.setDelegate(silence, queue: .global())
+        return AVPlayerItem(asset: asset)
     }
 }
