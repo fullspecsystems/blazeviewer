@@ -412,7 +412,10 @@ from these tests, not from the code.
 
 ## Owner's decisions (2026-12-22 and 23)
 
-- **All Photos starts at the newest photo**, and Space goes back in time. An option turns it around.
+- **All Photos starts at the newest photo**, and Space goes back in time. An option to turn it around was agreed and never
+  built: `LibraryOrder::OldestFirst` is only used by tests. **In question since 2026-12-24:** oldest first, still opening at the
+  newest photo, so Space goes forward in time. It would need a message at the ends (today both go round without a word),
+  and opening with the last 400 photos and not the first. Nothing is built before the owner decides.
   Order by date added belongs with Sort By (#243): we found no way to read which order someone chose
   in Photos.
 - **Resting on a photo brings the full one** (2026-12-23, after a first look around): no step in between
