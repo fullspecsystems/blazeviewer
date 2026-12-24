@@ -319,8 +319,8 @@ mod mac {
         c.is("it's gone", listed.iter().any(|a| a.id == album), false);
         let answer = c.ask(&add, 20);
         c.is(
-            "adding to it fails",
-            matches!(answer, Some(Answer::Failed(_))),
+            "adding to it isn't allowed",
+            matches!(answer, Some(Answer::NotAllowed)),
             true,
         );
     }

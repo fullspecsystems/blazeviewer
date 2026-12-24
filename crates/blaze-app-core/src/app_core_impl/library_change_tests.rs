@@ -443,11 +443,12 @@ fn deleted_photos_leave_and_are_out_of_the_selection() {
         !r.core.asks_about_selection(),
         "there's nothing left to lose"
     );
-    assert_eq!(
-        r.undo_label(),
-        "Undo Add to Favorites",
-        "deleting can't be undone here"
-    );
+    // It can't be undone here. Undo says so once, instead of taking back something older.
+    let recover = "Blaze can't undo this. Recover them in Photos, under Recently Deleted.";
+    assert_eq!(r.undo_label(), "Undo Delete…");
+    r.core.undo();
+    assert_eq!(r.said(), recover);
+    assert_eq!(r.undo_label(), "Undo Add to Favorites");
     // The one on screen.
     r.core.delete_from_library(false);
     assert_eq!(r.said(), "Deleted. It's in Recently Deleted in Photos.");
@@ -1072,4 +1073,42 @@ fn nothing_random_is_left_after_undoing_it_all() {
         assert_eq!(state(&r), was, "run {run}");
         assert_eq!(r.lib.0.lock().unwrap().0.albums.len(), 2, "run {run}");
     }
+}
+
+/// Help calls the keys what they do here. In a folder it's about files.
+#[test]
+fn help_says_what_the_delete_keys_do_here() {
+    let deletes = |r: &Rig| -> Vec<String> {
+        let sections = r.core.help_panel().sections;
+        let rows = sections.into_iter().flat_map(|s| s.rows);
+        let about = |s: &String| {
+            ["Delete", "Remove", "Move to"]
+                .iter()
+                .any(|w| s.starts_with(w))
+        };
+        rows.map(|(what, _)| what).filter(about).collect()
+    };
+    let mut r = rig();
+    assert_eq!(deletes(&r), ["Delete from library"]);
+    r.open(album("p"));
+    assert_eq!(deletes(&r), ["Remove from album", "Delete from library"]);
+    r.mood(Mood::ReadOnly);
+    assert!(deletes(&r).contains(&"Delete permanently".to_string()));
+}
+
+/// The command takes them out when they all are favorites, so it has to be called that.
+#[test]
+fn it_knows_when_all_of_the_selected_photos_are_favorites() {
+    let mut r = rig();
+    assert!(!r.core.selected_are_favorites(), "nothing is selected");
+    r.select("c");
+    assert!(r.core.selected_are_favorites());
+    r.select("a");
+    assert!(!r.core.selected_are_favorites());
+    r.core.toggle_favorite(true);
+    r.settle();
+    assert!(r.core.selected_are_favorites());
+    r.core.toggle_favorite(true);
+    r.settle();
+    assert_eq!(r.holds(CollectionId::Favorites), "");
 }

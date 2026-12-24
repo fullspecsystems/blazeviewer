@@ -154,6 +154,9 @@ pub enum UndoAction {
         /// It has failed once already.
         again: bool,
     },
+    /// So many photos were deleted from a photo library. Only its own app can bring them back. This is
+    /// here to say so: without it, Undo right after deleting would take back something older.
+    LibraryDelete(usize),
 }
 
 impl UndoAction {
@@ -173,6 +176,7 @@ impl UndoAction {
             UndoAction::Batch { title, .. } | UndoAction::Library { title, .. } => {
                 format!("Undo {title}")
             }
+            UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }
     }
 }

@@ -15,6 +15,15 @@
 
 use super::*;
 
+/// A menu's title for a list of keys: "Delete from Library…" is "Delete from library" there.
+fn sentence_case(title: &str) -> String {
+    let title = title.trim_end_matches('…');
+    match title.split_once(' ') {
+        Some((first, rest)) => format!("{first} {}", rest.to_lowercase()),
+        None => title.to_string(),
+    }
+}
+
 impl AppCore {
     pub fn context_guide(&self) -> Option<crate::documentation::Guide> {
         use crate::documentation::Guide;
@@ -144,7 +153,12 @@ impl AppCore {
         let trash = "Move to Trash";
         #[cfg(not(target_os = "macos"))]
         let trash = "Delete to Recycle Bin";
-        let trash = self.delete_titles().map_or(trash, |titles| titles[0]);
+        // In a photo library they're about that, and there may be only one.
+        let deletes = self.delete_titles().map(|t| t.map(sentence_case));
+        let (trash, for_good) = match deletes {
+            Some([first, all, _]) => (first, all),
+            None => (trash.to_string(), "Delete permanently".to_string()),
+        };
 
         let section = |title: &str, rows: Vec<(String, String)>| HelpSection {
             title: title.to_string(),
@@ -250,8 +264,8 @@ impl AppCore {
                     row("Show selected", sc(Action::ShowSelected)),
                     row("Deselect all", sc(Action::DeselectAll)),
                     row("Undo", sc(Action::Undo)),
-                    row(trash, sc(Action::Delete)),
-                    row("Delete permanently", sc(Action::DeletePermanent)),
+                    row(&trash, sc(Action::Delete)),
+                    row(&for_good, sc(Action::DeletePermanent)),
                     row("Recursive (this folder)", sc(Action::Recursive)),
                     row("Refresh", sc(Action::Refresh)),
                     row("Info panel", sc(Action::Info)),
@@ -288,6 +302,10 @@ impl AppCore {
                 ],
             ),
         ];
+        let mut sections = sections;
+        for section in &mut sections {
+            section.rows.retain(|(what, _)| !what.is_empty());
+        }
         HelpPanel {
             guide: self.context_guide(),
             sections,

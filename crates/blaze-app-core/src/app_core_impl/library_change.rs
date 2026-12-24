@@ -298,14 +298,17 @@ impl AppCore {
     /// A favorite, or no longer one. For several: when all of them are, none is afterwards.
     pub fn toggle_favorite(&mut self, selected: bool) {
         let on = match selected {
-            true => {
-                let items = self.selection.items();
-                !items.iter().all(|&i| self.is_favorite(i))
-            }
+            true => !self.selected_are_favorites(),
             false => !self.displayed_item.is_some_and(|i| self.is_favorite(i)),
         };
         let (photos, plain) = self.library_photos(selected);
         self.change_library(Change::Favorite { photos, on }, String::new(), plain);
+    }
+
+    /// They all are, so the command for the selected photos takes them out.
+    pub fn selected_are_favorites(&self) -> bool {
+        let items = self.selection.items();
+        !items.is_empty() && items.iter().all(|&i| self.is_favorite(i))
     }
 
     /// The delete key (task #258, the owner's decision): in an album someone made it only takes the
@@ -513,6 +516,10 @@ impl AppCore {
                 photos,
                 again: false,
             });
+            let undo = match (&change, did.photos.len()) {
+                (Change::Delete { .. }, n) if n > 0 => Some(UndoAction::LibraryDelete(n)),
+                _ => undo,
+            };
             self.undo_stack.settle(place, undo);
         }
         if let Some(undoing) = undoing {

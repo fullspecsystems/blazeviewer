@@ -177,6 +177,7 @@ struct FolderTreePanelView: View {
         }
         .buttonStyle(.plain)
         .disabled(!row.hasTarget)
+        .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
     }
 
     /// The open album, away from its newest photo. The arrow is a button of its own, so the number

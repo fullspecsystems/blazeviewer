@@ -14,6 +14,7 @@ const NO_FILE: &str = "Couldn't get the original photo";
 pub(super) const NO_DESCRIPTIONS: &str = "Descriptions don't work in photo libraries yet.";
 pub(super) const NO_VIDEO_EXPORT: &str = "Exporting from a library's videos isn't supported yet";
 const LOADING: &str = "Loading the original photo…";
+const NO_VIDEO_TEXT: &str = "Text can't be read from a library's videos yet.";
 pub(super) const TEXT_NEEDS_FILE: &str =
     "Text is read from the original photo. Zoom in to load it.";
 
@@ -195,6 +196,7 @@ impl AppCore {
         let coming = lib
             .is_some_and(|l| l.visit.wants_full && Some(l.visit.item) == Some(self.displayed_item));
         match self.displayed_item.and_then(|i| self.waits_for_file(i)) {
+            _ if self.displayed_item.is_some_and(|i| self.library_video(i)) => NO_VIDEO_TEXT,
             Some(why) if coming => why,
             _ => TEXT_NEEDS_FILE,
         }
@@ -211,6 +213,12 @@ impl AppCore {
 
     pub(super) fn text_tab_open(&self) -> bool {
         !self.panels.hidden && self.panels.inspector == Some(InspectorTab::Text)
+    }
+
+    /// What a library's photo is called as a file, as far as someone has looked.
+    pub(super) fn library_file_name(&self, item: usize) -> Option<&str> {
+        let lib = self.library.as_ref().filter(|_| self.source.remote())?;
+        lib.formats.get(&item)?.name.as_deref()
     }
 
     /// The name an export of `item` goes by, with the extension its file is decoded as. A library's

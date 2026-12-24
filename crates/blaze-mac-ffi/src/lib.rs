@@ -748,7 +748,7 @@ impl AppCoreHandle {
             Some(blaze_photos::Access::Allowed) => self.show_photos_library(),
             Some(_) => self
                 .core
-                .show_toast("Blaze Viewer can't show your Photos library without your permission"),
+                .show_toast("Blaze can't show your photos without your permission. Open the library again to change that."),
         }
     }
 
@@ -2008,6 +2008,10 @@ impl AppCoreHandle {
     fn is_favorite_here(&self) -> bool {
         let here = self.core.displayed_item;
         here.is_some_and(|i| self.core.is_favorite(i))
+    }
+
+    fn selected_are_favorites(&self) -> bool {
+        self.core.selected_are_favorites()
     }
 
     /// The album a number key adds to, by name. Empty = none yet.
@@ -6363,6 +6367,7 @@ mod ffi {
         fn library_delete_title(&self, which: usize) -> &'static str;
         fn newest_arrow(&self) -> u8;
         fn is_favorite_here(&self) -> bool;
+        fn selected_are_favorites(&self) -> bool;
         fn album_slot_title(&self, slot: usize) -> String;
         fn library_changes_offered(&self) -> bool;
         fn album_slot_taken(&self, slot: usize) -> bool;

@@ -149,6 +149,12 @@ impl AppCore {
             UndoAction::Batch {
                 photos, entries, ..
             } => self.undo_batch(photos, entries),
+            UndoAction::LibraryDelete(photos) => {
+                let what = if photos == 1 { "it" } else { "them" };
+                self.show_toast(&format!(
+                    "Blaze can't undo this. Recover {what} in Photos, under Recently Deleted."
+                ));
+            }
             UndoAction::Library {
                 library,
                 title,

@@ -100,7 +100,12 @@ final class MenuBar: NSObject {
     @discardableResult
     func reassert() -> Bool {
         guard !isInstalled else { return false }
+        // A new menu is a folder's until it hears otherwise. `sync` does the rest.
+        let (library, order, albums) = (inLibrary, albumOrder, lastAlbums)
+        (inLibrary, albumOrder) = (false, Self.noOrder)
         install(build())
+        syncPlace(library: library, order: order)
+        albums?()
         return true
     }
 
@@ -163,7 +168,10 @@ final class MenuBar: NSObject {
         "recursive", "show_archives", "copy_path", "describe", "ask_image", "copy_description",
     ]
     private var inLibrary = false
-    private var albumOrder: UInt8 = 2
+    private static let noOrder: UInt8 = 2
+    private var albumOrder = noOrder
+    /// The last `syncAlbums`, for a menu that had to be built again.
+    private var lastAlbums: (() -> Void)?
 
     /// The two month commands go along the list, like Previous and Next. Where that leads in time
     /// depends on how the list is sorted: 0 = newest first, 1 = oldest first, 2 = neither.
@@ -206,15 +214,26 @@ final class MenuBar: NSObject {
     /// The commands that change a photo library. In a folder, and in a library that can't be changed,
     /// nothing of them shows.
     func syncAlbums(
-        change: Bool, remove: Bool, favorite: Bool, selected: Int, delete: [String]
+        change: Bool, remove: Bool, favorite: Bool, selected: Int, allFavorites: Bool,
+        delete: [String]
     ) {
+        lastAlbums = { [weak self] in
+            self?.syncAlbums(
+                change: change, remove: remove, favorite: favorite, selected: selected,
+                allFavorites: allFavorites, delete: delete)
+        }
         canChangeAlbums = change
+        // The same number keys, for folders or for albums.
+        sortSelectedMenu?.supermenu?.items.first { $0.submenu === sortSelectedMenu }?.title =
+            change ? "Add Selected To" : "Move Selected To"
         (deleteInLibrary, selectedCount) = (delete, selected)
         syncDelete()
         for id in Self.albumCommands { items[id]?.isHidden = !change }
         guard change else { return }
         items["toggle_favorite"]?.title = favorite ? "Remove from Favorites" : "Favorite"
         items["favorite_selected"]?.isEnabled = selected > 0
+        items["favorite_selected"]?.title =
+            allFavorites ? "Remove Selected from Favorites" : "Favorite Selected"
         items["add_selected_to_album"]?.isEnabled = selected > 0
         items["remove_selected_from_album"]?.isEnabled = selected > 0 && remove
     }
@@ -425,12 +444,17 @@ final class MenuBar: NSObject {
     /// `1` would let the menu swallow the digit from every text field in the app and fire
     /// while another window is key. The badge is read from the LIVE keymap, so rebinding a
     /// slot in Shortcuts updates the menu with no extra plumbing.
+    /// The number keys stand for albums in a photo library that can be changed.
+    static func noSlots(_ model: CoreModel) -> String {
+        model.canChangeLibrary ? "No Albums Configured" : "No Folders Configured"
+    }
+
     static func quickSortRows(
         model: CoreModel, enabled: Bool, target: AnyObject, selector: Selector
     ) -> [NSMenuItem] {
         let rows = model.quickSortMenuRows()
         guard !rows.isEmpty else {
-            let none = NSMenuItem(title: "No Folders Configured", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: noSlots(model), action: nil, keyEquivalent: "")
             none.isEnabled = false
             return [none]
         }
@@ -577,7 +601,9 @@ final class MenuBar: NSObject {
 
         fileMenu = main.items.last?.submenu
         fileMenu?.delegate = self
-        syncAlbums(change: false, remove: false, favorite: false, selected: 0, delete: [])
+        syncAlbums(
+            change: false, remove: false, favorite: false, selected: 0, allFavorites: false,
+            delete: [])
         main.addItem(submenu("Edit", [
             item("undo", "Undo", key: "z"),
             textItem("Redo", Selector(("redo:")), key: "z", mods: [.command, .shift]),
@@ -845,13 +871,13 @@ extension MenuBar: NSMenuDelegate {
         if menu === sortSelectedMenu {
             menu.removeAllItems()
             let rows = model.quickSortMenuRows()
-            if rows.isEmpty { menu.addItem(note("No Folders Configured")) }
+            if rows.isEmpty { menu.addItem(note(Self.noSlots(model))) }
             for row in rows {
                 let item = NSMenuItem(
                     title: row.title, action: #selector(sortSelected(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = row.slot
-                item.isEnabled = canSortSelected
+                item.isEnabled = canSortSelected || (canChangeAlbums && selectedCount > 0)
                 menu.addItem(item)
             }
             menu.addItem(.separator())

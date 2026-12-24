@@ -86,7 +86,7 @@
 	<!-- Opening the Mac's own Photos library (task #88). macOS asks with this text, and only after
 	     someone has chosen Open Photos Library. -->
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Blaze Viewer shows the photos and albums in your library. It doesn't change them.</string>
+	<string>Blaze Viewer shows the photos and albums in your library. It only changes them when you tell it to, such as when you add a photo to an album or delete one.</string>
 
 	<!-- Show in Apple Photos (task #88), through Photos' own AppleScript command. -->
 	<key>NSAppleEventsUsageDescription</key>

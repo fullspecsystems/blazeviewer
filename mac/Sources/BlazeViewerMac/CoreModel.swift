@@ -54,9 +54,13 @@ final class CoreModel {
         menuBar?.syncAlbums(
             change: canChangeLibrary, remove: canRemoveFromAlbum,
             favorite: canChangeLibrary && core.is_favorite_here(), selected: selectedCount,
+            allFavorites: selectedAreFavorites,
             delete: canChangeLibrary
                 ? (0..<3).map { core.library_delete_title(UInt($0)).toString() } : [])
     }
+
+    /// The command for the selected photos takes them out of the favorites.
+    var selectedAreFavorites: Bool { canChangeLibrary && core.selected_are_favorites() }
 
     /// What the toolbar's Delete button does here.
     var deleteTitle: String {

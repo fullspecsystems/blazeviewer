@@ -107,7 +107,10 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return Vec::new();
         };
-        let name = self.source.name(item);
+        let name = match self.source.name(item) {
+            "" => self.library_file_name(item).unwrap_or_default(),
+            name => name,
+        };
         let mut rows = Vec::new();
         // Identity header: filename (bold) over its folder (the filename is already
         // shown above, so the path row is the parent directory only).

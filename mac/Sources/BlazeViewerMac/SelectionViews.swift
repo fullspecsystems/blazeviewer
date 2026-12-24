@@ -70,7 +70,8 @@ struct SelectButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .accessibilityLabel("Selected")
+        // Which photo, and then whether it is. The same name as the thumbnail's.
+        .accessibilityLabel("Select \(model.thumbName(item))")
         .accessibilityAddTraits(on ? .isSelected : [])
         .help(on ? "Deselect" : "Select")
     }
@@ -157,9 +158,13 @@ struct SelectionFoot: View {
     let model: CoreModel
     /// In a low window: everything in one line, the commands as icons.
     let oneLine: Bool
+    /// An album has one command more than fits beside each other in the narrowest panel.
+    private var narrow: Bool {
+        model.canChangeLibrary && model.canRemoveFromAlbum && model.treeWidth < 156
+    }
 
     var body: some View {
-        if oneLine {
+        if oneLine || narrow {
             HStack(spacing: 6) {
                 SelectionMark(size: 18)
                 ViewThatFits(in: .horizontal) {
@@ -167,7 +172,12 @@ struct SelectionFoot: View {
                     count("\(model.selectedCount)")
                 }
                 Spacer(minLength: 4)
-                if model.selectedFiles || model.canChangeLibrary { buttons(.icon).fixedSize() }
+                if model.selectedFiles || model.canChangeLibrary {
+                    ViewThatFits(in: .horizontal) {
+                        buttons(.icon).fixedSize()
+                        more
+                    }
+                }
                 deselect(short: true)
             }
             .padding(.leading, 4)
@@ -191,6 +201,7 @@ struct SelectionFoot: View {
                 ViewThatFits(in: .horizontal) {
                     buttons(.wide)
                     buttons(.stacked)
+                    buttons(.icon)
                 }
             }
         }
@@ -237,16 +248,59 @@ struct SelectionFoot: View {
         if model.canChangeLibrary { albumButtons(style) } else { fileButtons(style) }
     }
 
+    /// All of them behind one button.
+    private var more: some View {
+        Menu {
+            Menu(model.canChangeLibrary ? "Add to" : "Move to") { places }
+            if model.canChangeLibrary {
+                if model.canRemoveFromAlbum {
+                    Button("Remove from Album") { model.menuAction("remove_selected_from_album") }
+                }
+                Button(favorite.help) { model.menuAction("favorite_selected") }
+                Divider()
+                Button("Delete from Library…") { model.menuAction("delete_selected") }
+            } else {
+                Divider()
+                Button("Move to Trash") { model.menuAction("delete_selected") }
+            }
+        } label: {
+            FootLabel(title: "More", icon: "ellipsis.circle", style: .icon)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("What to Do with the Selected Photos")
+    }
+
+    /// The number keys' albums or folders.
+    @ViewBuilder private var places: some View {
+        let rows = model.quickSortMenuRows()
+        if rows.isEmpty, !model.canChangeLibrary { Text("No Folders Configured") }
+        ForEach(rows) { row in
+            Button(row.title) { model.sortSelected(row.slot) }
+        }
+        if model.canChangeLibrary {
+            if !rows.isEmpty { Divider() }
+            Button("Choose Album…") { model.menuAction("add_selected_to_album") }
+        } else {
+            Divider()
+            Button("Configure Slots…") { model.menuAction("settings") }
+        }
+    }
+
+    /// When they all are favorites, the button takes them out, as in Photos.
+    private var favorite: (title: String, icon: String, help: String) {
+        model.selectedAreFavorites
+            ? ("Unfavorite", "heart.slash", "Remove from Favorites")
+            : ("Favorite", "heart", "Add to Favorites")
+    }
+
     /// For the photos of a library (task #258).
     private func albumButtons(_ style: FootLabel.Style) -> some View {
         HStack(spacing: 6) {
             Menu {
-                let rows = model.quickSortMenuRows()
-                ForEach(rows) { row in
-                    Button(row.title) { model.sortSelected(row.slot) }
-                }
-                if !rows.isEmpty { Divider() }
-                Button("Choose Album…") { model.menuAction("add_selected_to_album") }
+                places
             } label: {
                 FootLabel(title: "Add to…", icon: "rectangle.stack.badge.plus", style: style)
             }
@@ -260,9 +314,9 @@ struct SelectionFoot: View {
                 .help(model.withShortcut("Remove Selected from Album", "remove_selected_from_album"))
             }
             Button { model.menuAction("favorite_selected") } label: {
-                FootLabel(title: "Favorite", icon: "heart", style: style)
+                FootLabel(title: favorite.title, icon: favorite.icon, style: style)
             }
-            .help(model.withShortcut("Favorite Selected", "favorite_selected"))
+            .help(model.withShortcut(favorite.help, "favorite_selected"))
             Button { model.menuAction("delete_selected") } label: {
                 FootLabel(title: "Delete", icon: "trash", style: style, tint: .red)
             }
@@ -274,13 +328,7 @@ struct SelectionFoot: View {
     private func fileButtons(_ style: FootLabel.Style) -> some View {
         HStack(spacing: 6) {
             Menu {
-                let rows = model.quickSortMenuRows()
-                if rows.isEmpty { Text("No Folders Configured") }
-                ForEach(rows) { row in
-                    Button(row.title) { model.sortSelected(row.slot) }
-                }
-                Divider()
-                Button("Configure Slots…") { model.menuAction("settings") }
+                places
             } label: {
                 FootLabel(title: "Move to…", icon: "folder", style: style)
             }

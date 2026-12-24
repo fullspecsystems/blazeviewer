@@ -562,7 +562,12 @@ impl Action {
                     "Show last export in File Explorer"
                 }
             }
+            // On the Mac they're also about photos in a library (task #258).
+            Action::Delete if cfg!(target_os = "macos") => "Move to Trash, or out of an album",
             Action::Delete => "Delete to Recycle Bin",
+            Action::DeletePermanent if cfg!(target_os = "macos") => {
+                "Delete permanently, or from the library"
+            }
             Action::DeletePermanent => "Delete permanently",
             Action::Undo => "Undo",
             Action::OpenFile => "Open file",
@@ -576,6 +581,7 @@ impl Action {
             Action::ToggleSelected => "Select or deselect",
             Action::ShowSelected => "Show selected",
             Action::DeselectAll => "Deselect all",
+            Action::DeleteSelected if cfg!(target_os = "macos") => "Delete selected",
             Action::DeleteSelected => "Delete selected to Recycle Bin",
             Action::AddToAlbum => "Add to album",
             Action::AddSelectedToAlbum => "Add selected to album",

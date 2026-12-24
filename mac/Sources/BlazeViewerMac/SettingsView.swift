@@ -325,8 +325,8 @@ struct SettingsView: View {
     private var libraryDownloadsNote: String {
         switch draft.libraryDownloads {
         case 0: "Shows smaller copies. The original loads when you zoom in or use a photo."
-        case 2: "Loads the original of each photo you view and the next three. Uses the most disk space."
-        default: "Loads the original of each photo you view, and the next one when it's likely to help."
+        case 2: "Loads the original of each photo you view and the next three. Photos keeps them on this Mac."
+        default: "Loads the original of each photo you view, and often the next. Photos keeps them on this Mac."
         }
     }
 
