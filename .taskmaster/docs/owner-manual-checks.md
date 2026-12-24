@@ -110,6 +110,9 @@ and paths go in `.taskmaster/local/notes.md`, never here.
   - [ ] Select a few photos with the panel closed. Point at the small count in the corner. *Expect* an X
     on its left, a label underneath that says what a click does, and nothing else to move. Click the
     circle: the photo is selected or taken out. Click the X: an Undo in the message. (#283)
+  - [ ] Turn on Settings > General > Play videos and Live Photos in slideshows, and run one at 4 s through
+    photos, a video and a GIF. *Expect* each video to play to its end, the next slide right after it, and the
+    slideshow button to fill up from the left. Space goes on during a video, P pauses it. (#217, #292)
   - [ ] Hold an arrow key in a folder with many photos. *Expect* the date going by when they're too fast to
     see, and gone soon after you let go. (#268)
   - [ ] Copy an animated GIF, and then a JPEG. Paste each into a Teams chat with yourself and into a mail in

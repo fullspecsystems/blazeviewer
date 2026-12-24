@@ -382,6 +382,22 @@ never part of viewing.
 
 ## 10. Later: Live Photos in slideshows (task #217)
 
+**Built 2026-12-24, for videos and animated pictures too (#217, #80), and the owner has tried it.** What was decided and where it is:
+
+- One switch, `slideshow_motion`, off by default. The rules and their tests are in `blaze-app-core/src/slide_motion.rs`, what
+  watches the screen and presses play in `app_core_impl/slide_motion.rs`. It plays by the same calls as P. It runs before the
+  slideshow's own clock (tick step 3c), which only looks after slides without anything that moves.
+- The core sleeps until the slide's end. So a slide that came up after this tick's look asks for one more tick
+  (`slide_wake`), or a video begins when it should be over.
+- A slide that doesn't move for `PATIENCE` (6 s) gives way. Messages about films that won't play are held back meanwhile.
+- In a photo library the next film is asked for ahead (`PrepareLibraryVideo`, `FilmAhead` in the Mac app). An `AVPlayerItem` can't
+  change players, so the player goes along with it. After 3 s of silence a second item is asked for.
+- The toolbar's button (#292) gets `SlideProgress` only when the time that has passed doesn't explain the change.
+- **Owed:** a Windows screen; macOS 27's glass for the button, in light mode above all; on the owner's library the stall, the second
+  request and the hour without a touch haven't come up yet. Audio files: Ember's plan has them skipped (`slide_kind`).
+
+The notes from before:
+
 Owner idea 2026-12-21, backlog task #217, not part of #216. A setting (off by default) that
 plays a Live Photo's motion when the slideshow lands on it, then advances after it reverts. This
 plan must not preclude it: an engaged Live Photo session already suspends the slideshow until
