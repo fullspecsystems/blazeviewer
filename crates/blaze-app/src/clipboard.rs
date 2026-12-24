@@ -68,9 +68,9 @@ mod win {
     const LCS_SRGB: u32 = 0x7352_4742;
 
     /// `gif` is the whole animation the picture is a frame of (task #282), under the registered
-    /// format "GIF". Word and the rest of Office paste it whole; an app that doesn't know it takes
-    /// the picture as before. Tried in Word and Edge: Chromium, and so Teams and the new Outlook,
-    /// reads no "GIF" and keeps pasting the picture.
+    /// format "GIF". Word pastes it whole; an app that doesn't know it takes the picture as before.
+    /// Tried in Word and Edge: Chromium reads no "GIF" and keeps pasting the picture. Teams and
+    /// the new Outlook, which are built on it, haven't been tried.
     pub fn set(
         width: u32,
         height: u32,

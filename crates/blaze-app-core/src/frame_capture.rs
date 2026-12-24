@@ -273,7 +273,7 @@ pub const CAN_COPY_FILE: bool = cfg!(any(windows, target_os = "macos"));
 pub const CAN_COPY_ANIMATION: bool = cfg!(any(windows, target_os = "macos"));
 
 /// The files whose animation goes with Copy. Windows has a clipboard format for a GIF, which Word
-/// and the rest of Office take whole, and none for an animated PNG: it copies the frame.
+/// takes whole, and none for an animated PNG: it copies the frame.
 const ANIMATIONS_TO_COPY: &[&str] = if cfg!(windows) {
     &[".gif"]
 } else {
