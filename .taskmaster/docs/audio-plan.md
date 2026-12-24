@@ -52,7 +52,7 @@ patent and licence review is due before anything ships.
    show title, artist and cover, and on a Mac other devices see them too. The Mac app deliberately
    publishes only the media type today (`MediaPlaybackControls.swift:47`). Recommendation: media keys
    yes; title, artist and cover only with a setting, off by default.
-7. **Scope of v1.** Recommendation: in v1, the spectrogram (behind a View choice), chapter pictures
+7. **Scope of v1.** Recommendation: in v1, the spectrogram (a setting; JD 2026-12-24: the waveform is the default "for ninety percent of people", the spectrogram a setting to enable since it costs no download), chapter pictures
    *replacing* the cover while their chapter plays, WavPack hybrid playing its lossy part (FFmpeg
    ignores the `.wvc`, and Details says so), the Mac downmixing to stereo, and a chained Ogg playing
    link after link (or, if that proves fragile, its first link with a note). Each is a product
@@ -184,7 +184,7 @@ The mockups (§1.2) decide the details:
   video player uses". So the cover and waveform are the *picture*, as a film's frame is: the
   waveform shows the played part in the accent colour, chapters as ticks and a playhead, but it is
   not a second control. Seeking is the bar, the keys and the chapter buttons, as for a video. A chapter's picture replaces the cover while it plays (§1.1.7).
-  With the spectrogram chosen (View ▸ Audio Visual: Waveform, Spectrogram, Cover Only) it takes the
+  With the spectrogram chosen (a saved preference, **waveform by default**: Settings ▸ General, "Audio picture: Waveform, Spectrogram, Cover only", mirrored as View ▸ Audio Picture) it takes the
   waveform's place. Keys as §1.1.1. The window never goes dark.
 - **Thumbnails strip.** Covers or cards, with an audio badge.
 
@@ -883,6 +883,11 @@ for anything shared with films, and the numbers in its Handoff entry.
 Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Ember · 2026-12-24 · revision 10b: the spectrogram is a setting (Windows x64)
+
+JD: the waveform is the right default for most people; the spectrogram is a setting to enable,
+since it adds nothing to the download (§3, §1.1.7). The player is the video player's UI (§3).
 
 ### Ember · 2026-12-24 · revision 10: JD's comments on the mockups (Windows x64)
 
