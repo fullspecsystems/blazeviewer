@@ -1,7 +1,9 @@
 //! One command for everything that's selected (task #259): the `AppCore` half of [`crate::batch`].
 //!
 //! The photos leave the deck at once, as with one photo, and the worker does the rest. One that
-//! couldn't be moved comes back, still selected. The whole command is one entry for Undo.
+//! couldn't be moved comes back, still selected. The whole command is one entry for Undo. The one
+//! exception: a Delete that would delete for good on a drive without a Trash asks first, and
+//! nothing leaves until the answer.
 
 use super::compare::{item_id, path_id};
 use super::*;
@@ -35,7 +37,39 @@ impl AppCore {
     /// Everything that's selected goes to the Trash.
     pub fn trash_selected(&mut self) {
         self.flush_pending_delete();
-        self.start_batch(What::Trash, None, self.selected_files(), HashMap::new());
+        let files = self.selected_files();
+        // A drive that deletes for good instead (Windows says so beforehand): ask first, as `Del`
+        // does for one photo, and let nothing leave or move until the answer.
+        let (bin, nobin): (Vec<Placed>, Vec<Placed>) = files
+            .into_iter()
+            .partition(|(_, path)| crate::delete::will_recycle(path));
+        if nobin.is_empty() || self.dialog_open || self.quitting() {
+            return self.start_batch(
+                What::Trash,
+                None,
+                bin.into_iter().chain(nobin).collect(),
+                HashMap::new(),
+            );
+        }
+        let photos = nobin.iter().all(|&(i, _)| self.is_picture(i));
+        let refused: Vec<Refused> = nobin
+            .into_iter()
+            .map(|(_, path)| Refused {
+                seen: FileStamp::of(&path),
+                movie: crate::live_pair::live_photo_movie(&path),
+                path,
+            })
+            .collect();
+        let (many, name) = match &refused[..] {
+            [one] => (false, refused_name(one)),
+            all => (true, count(all.len(), photos)),
+        };
+        self.selection.refused = refused;
+        self.selection.recycle_after = bin.into_iter().map(|(_, path)| path).collect();
+        self.pending_confirm_delete = None;
+        self.dialog_open = true;
+        self.effects
+            .push(contract::CoreEffect::ShowDeleteConfirm { name, many });
     }
 
     /// Everything that's selected goes to the folder of Quick Sort slot `index` (from 0).
@@ -333,12 +367,7 @@ impl AppCore {
             // As for one photo: offer the only thing that's left. It can come a while after the
             // command, so never on top of something else.
             let (many, name) = match &b.refused[..] {
-                [one] => {
-                    let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
-                    let movie = one.movie.as_ref();
-                    let movie = movie.map_or(String::new(), |(m, _)| format!(" + {}", name(m)));
-                    (false, name(&one.path) + &movie)
-                }
+                [one] => (false, refused_name(one)),
                 all => (true, count(all.len(), b.photos)),
             };
             self.selection.refused = std::mem::take(&mut b.refused);
@@ -368,11 +397,16 @@ impl AppCore {
     /// The answer to "Permanently delete 3 photos?". Returns false when the question was about one.
     pub(super) fn answer_batch_confirm(&mut self, confirmed: bool) -> bool {
         let refused = std::mem::take(&mut self.selection.refused);
+        let recycle = std::mem::take(&mut self.selection.recycle_after);
         if refused.is_empty() {
             return false;
         }
         if !confirmed {
-            return true; // they're back in the deck, and still selected
+            return true; // they're in the deck, and still selected
+        }
+        if !recycle.is_empty() {
+            // Asked before anything left: the others go to the Trash now, with the question's.
+            self.recycle_after_answer(recycle);
         }
         // Those, wherever they are in the deck by now. An edited one isn't what the question was about.
         // The worker looks at each of them once more right before.
@@ -390,6 +424,20 @@ impl AppCore {
         files.sort();
         self.start_batch(What::Delete, None, files, asked);
         true
+    }
+
+    /// The files the Trash can take, from a question asked before anything left, wherever they are
+    /// in the deck by now.
+    fn recycle_after_answer(&mut self, paths: Vec<PathBuf>) {
+        let mut paths: HashSet<PathBuf> = paths.into_iter().collect();
+        let place = |i: usize| {
+            let path = self.source.path(i)?;
+            paths.remove(path).then(|| (i, path.to_path_buf()))
+        };
+        let files: Vec<Placed> = (0..self.source.len()).filter_map(place).collect();
+        if !files.is_empty() {
+            self.start_batch(What::Trash, None, files, HashMap::new());
+        }
     }
 
     /// Undo a command for many files.
@@ -457,3 +505,11 @@ impl AppCore {
 #[cfg(test)]
 #[path = "batch_tests.rs"]
 mod tests;
+
+/// How the question names one file: "IMG_1.jpg", or "IMG_1.jpg + IMG_1.mov" for a Live Photo.
+fn refused_name(one: &Refused) -> String {
+    let name = |p: &Path| crate::engine::file_name_of(&p.to_string_lossy());
+    let movie = one.movie.as_ref();
+    let movie = movie.map_or(String::new(), |(m, _)| format!(" + {}", name(m)));
+    name(&one.path) + &movie
+}

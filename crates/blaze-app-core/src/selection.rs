@@ -45,6 +45,9 @@ pub struct Selection {
     pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
     pub(crate) refused: Vec<crate::batch::Refused>,
+    /// With that question asked before anything left (a drive that deletes for good, known
+    /// beforehand): the others, which go to the Trash only if the answer is yes.
+    pub(crate) recycle_after: Vec<std::path::PathBuf>,
 }
 
 impl Selection {

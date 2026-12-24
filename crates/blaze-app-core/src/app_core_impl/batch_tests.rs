@@ -750,3 +750,46 @@ fn check(r: &Rig, names: &[&str], about: &str) {
     assert_eq!(all.len(), names.len(), "{about}: {all:?}");
     assert!(all.values().all(|&n| n == 1), "{about}: {all:?}");
 }
+
+/// On a drive that deletes for good instead of using the Recycle Bin (Windows can tell beforehand,
+/// as `Del` does), Delete asks first, and nothing leaves the deck or moves until the answer is yes.
+/// It used to take them out at once and ask only when the bin refused them.
+#[test]
+fn a_drive_without_a_bin_asks_before_anything_leaves() {
+    let names = ["a.jpg", "b-nobin.jpg", "c-nobin.jpg", "d.jpg", "e.jpg"];
+    let mut r = rig("asks_first", &names);
+    r.core.playlist.jump_to(1);
+    r.shown();
+    r.select(&["b-nobin.jpg", "c-nobin.jpg", "d.jpg"]);
+    r.core.trash_selected();
+    assert_eq!(r.asked().as_deref(), Some("2 photos"));
+    assert_eq!(r.deck(), names, "nothing leaves before the answer");
+    assert_eq!(r.here().as_deref(), Some("b-nobin.jpg"), "nor moves");
+    assert!(!r.core.batch_running());
+    // No: nothing happened, and they're still selected.
+    r.answer(false);
+    r.settle();
+    assert_eq!(
+        (r.deck(), r.files("photos")),
+        (
+            names.map(String::from).to_vec(),
+            names.map(String::from).to_vec()
+        )
+    );
+    assert_eq!(r.selected(), ["b-nobin.jpg", "c-nobin.jpg", "d.jpg"]);
+    assert_eq!(r.here().as_deref(), Some("b-nobin.jpg"));
+    // Yes: the two go for good, and the one the bin can take goes there.
+    r.core.trash_selected();
+    assert_eq!(r.asked().as_deref(), Some("2 photos"));
+    r.answer(true);
+    r.settle();
+    assert_eq!(r.deck(), ["a.jpg", "e.jpg"]);
+    assert_eq!(r.files("photos"), ["a.jpg", "e.jpg"]);
+    assert_eq!(r.files("photos/.test-trash"), ["d.jpg"]);
+    // One alone names itself.
+    let mut r = rig("asks_first_one", &["a.jpg", "b-nobin.jpg"]);
+    r.select(&["b-nobin.jpg"]);
+    r.core.trash_selected();
+    assert_eq!(r.asked().as_deref(), Some("b-nobin.jpg"));
+    assert_eq!(r.deck(), ["a.jpg", "b-nobin.jpg"]);
+}

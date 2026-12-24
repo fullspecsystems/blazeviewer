@@ -58,14 +58,23 @@ pub fn delete_permanently(path: &Path) -> Result<(), String> {
 /// permanent-delete confirmation instead (see `AppCore::do_delete`).
 #[cfg(windows)]
 pub fn will_recycle(path: &Path) -> bool {
+    if cfg!(test) && test_nobin(path) {
+        return false;
+    }
     win::will_recycle(path).unwrap_or(true)
 }
 
 /// Non-Windows: the Trash is always used, so a recycle always recycles (a failure is a loud
 /// error, never a silent permanent delete — see the Windows doc above).
 #[cfg(not(windows))]
-pub fn will_recycle(_path: &Path) -> bool {
-    true
+pub fn will_recycle(path: &Path) -> bool {
+    !(cfg!(test) && test_nobin(path))
+}
+
+/// In tests, a file with "nobin" in its path is on a drive that deletes for good, and Blaze
+/// knows it beforehand (Windows' per-volume setting). "stuck" (`test_trash`) is found out after.
+fn test_nobin(path: &Path) -> bool {
+    path.to_string_lossy().contains("nobin")
 }
 
 /// The pure Recycle-Bin decision given the two registry signals: the group-policy
@@ -270,7 +279,7 @@ fn split_ext(name: &str) -> (&str, &str) {
 /// with "stuck" in its path is on a drive without one.
 #[cfg(test)]
 pub(crate) fn test_trash(path: &Path) -> Result<Option<RestoreHandle>, String> {
-    if path.to_string_lossy().contains("stuck") {
+    if path.to_string_lossy().contains("stuck") || test_nobin(path) {
         return Err("no Trash here".into());
     }
     let to = path.with_file_name(".test-trash");

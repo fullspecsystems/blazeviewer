@@ -95,6 +95,7 @@ impl AppCore {
             );
         }
         self.selection.refused.clear(); // the question is about this photo now
+        self.selection.recycle_after.clear();
         self.pending_confirm_delete = Some(crate::app_core::PendingDelete { stamp, path, movie });
         self.effects
             .push(contract::CoreEffect::ShowDeleteConfirm { name, many: false });
