@@ -12,7 +12,7 @@
 //! wrong thing.
 
 use super::*;
-use crate::Viewport;
+use crate::{LeftTab, Viewport};
 
 pub(super) fn test_core() -> AppCore {
     AppCore::headless(Viewport {
@@ -559,3 +559,134 @@ pub(super) const ARCHIVE: &[&str] = &[
     "a/four.jpg",
     "top.jpg",
 ];
+
+/// A window that draws the panels itself, as both shells do: it looks again when it's told to, and
+/// otherwise keeps what it has.
+pub(super) struct Window {
+    shows: Panes,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Panes {
+    folders: bool,
+    thumbnails: bool,
+    only_selected: bool,
+    inspector: bool,
+    help: bool,
+    export: bool,
+    info: bool,
+}
+
+impl Panes {
+    fn of(core: &AppCore) -> Self {
+        let thumbnails = core.thumbs_visible();
+        Panes {
+            folders: core.tree_panel_visible(),
+            thumbnails,
+            only_selected: thumbnails && core.selection.only,
+            inspector: core.inspector_panel_visible(),
+            help: core.help_panel_visible(),
+            export: core.export_panel_visible(),
+            info: core.info_line_snapshot().is_some(),
+        }
+    }
+}
+
+impl Window {
+    pub(super) fn of(core: &mut AppCore) -> Self {
+        core.native_help = true;
+        core.native_open = true;
+        core.native_inspector = true;
+        core.native_tree = true;
+        core.native_thumbs = true;
+        core.native_toast = true;
+        core.native_info = true;
+        let mut window = Window {
+            shows: Panes::of(core),
+        };
+        window.a_while(core);
+        window.shows = Panes::of(core);
+        window
+    }
+
+    fn hears(&mut self, core: &mut AppCore) {
+        let mut effects = core.effects.drain(..);
+        if effects.any(|e| matches!(e, contract::CoreEffect::PanelsChanged)) {
+            drop(effects);
+            self.shows = Panes::of(core);
+        }
+    }
+
+    fn a_while(&mut self, core: &mut AppCore) {
+        self.hears(core);
+        for _ in 0..3 {
+            core.now += std::time::Duration::from_millis(8);
+            core.tick();
+            self.hears(core);
+        }
+    }
+
+    /// Do it, and the window must show what's open after it.
+    pub(super) fn after(&mut self, core: &mut AppCore, action: Action, so_far: &str) {
+        core.dispatch_action(action);
+        self.a_while(core);
+        let should = Panes::of(core);
+        assert_eq!(self.shows, should, "after {so_far} {action:?}");
+    }
+
+    /// Tab hides everything that's open and brings it back, whatever that is.
+    pub(super) fn tab_works_with_any_panels(&mut self, core: &mut AppCore) {
+        for left in [None, Some(LeftTab::Folders), Some(LeftTab::Thumbnails)] {
+            for others in 0..8 {
+                let on = |bit: u8| others & bit != 0;
+                core.panels = crate::overlay::Panels::default();
+                core.folder_tree_open = left.is_some();
+                core.left_tab = left.unwrap_or(LeftTab::Folders);
+                core.info_line = on(1);
+                if on(2) {
+                    core.panels.open_inspector(InspectorTab::Details);
+                }
+                core.selection.only = on(4);
+                core.emit_panels_changed();
+                self.a_while(core);
+                let open = self.shows;
+                assert_eq!(open, Panes::of(core));
+                self.after(core, Action::TogglePanels, &format!("{open:?}"));
+                let seen = self.shows;
+                assert!(
+                    !(seen.folders || seen.thumbnails || seen.inspector || seen.info),
+                    "{open:?} left {seen:?}"
+                );
+                self.after(core, Action::TogglePanels, &format!("{open:?}, hidden,"));
+                assert_eq!(self.shows, open);
+            }
+        }
+    }
+
+    /// Any panel's key after any other.
+    pub(super) fn any_order_works(&mut self, core: &mut AppCore) {
+        const KEYS: [Action; 9] = [
+            Action::TogglePanels,
+            Action::TogglePanels,
+            Action::FolderTree,
+            Action::Thumbnails,
+            Action::ShowSelected,
+            Action::Info,
+            Action::FullExif,
+            Action::Help,
+            Action::ExportMode,
+        ];
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut pressed = Vec::new();
+        for _ in 0..2_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let key = KEYS[(x >> 11) as usize % KEYS.len()];
+            let from = pressed.len().saturating_sub(6);
+            let so_far = format!("{:?}", &pressed[from..]);
+            self.after(core, key, &so_far);
+            pressed.push(key);
+        }
+    }
+}

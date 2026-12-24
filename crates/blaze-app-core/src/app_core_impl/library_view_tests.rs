@@ -5,7 +5,7 @@
 use super::*;
 use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{
-    clipboard_text_effects, five_photos, rgba_full, test_core,
+    clipboard_text_effects, five_photos, rgba_full, test_core, Window,
 };
 use crate::library_fetch::{Connection, DiskSpace, Downloads, Event, PhotoProvider, Sink, Want};
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
@@ -1030,6 +1030,14 @@ fn the_panel_shows_the_albums() {
     r.core
         .rebuild_playlist(five_photos(), PathBuf::from("photos"), None, false, 0);
     assert!(!r.core.library_open() && r.core.album_rows().is_empty());
+}
+
+#[test]
+fn the_window_hears_of_every_panel_that_comes_or_goes_in_a_library() {
+    let mut r = opened();
+    let mut window = Window::of(&mut r.core);
+    window.tab_works_with_any_panels(&mut r.core);
+    window.any_order_works(&mut r.core);
 }
 
 /// Opening the library again reads it again, and goes on watching the one that's open meanwhile.

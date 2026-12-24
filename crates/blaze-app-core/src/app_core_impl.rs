@@ -359,7 +359,7 @@ impl AppCore {
             last_inspector_snap: None,
             native_thumbs: false,
             native_tree: false,
-            last_tree_visible: false,
+            last_left_pane: None,
             last_breadcrumb_snap: None,
             overlay_shown: false,
             overlay_item: None,
@@ -1910,10 +1910,10 @@ impl AppCore {
                     self.fs_tree_io = None;
                 }
             }
-            // Visibility (open/close, Tab-hide).
-            let vis = self.tree_panel_visible();
-            if vis != self.last_tree_visible {
-                self.last_tree_visible = vis;
+            // Visibility (open/close, Tab-hide), whichever tab is up.
+            let pane = self.left_pane_visible();
+            if pane != self.last_left_pane {
+                self.last_left_pane = pane;
                 self.emit_panels_changed();
             }
         }

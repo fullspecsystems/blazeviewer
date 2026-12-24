@@ -967,7 +967,7 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_core_impl::test_support::{photos_named, test_core};
+    use crate::app_core_impl::test_support::{five_photos, photos_named, test_core, Window};
     use crate::contract::CoreEvent;
     use crate::Viewport;
 
@@ -1372,6 +1372,17 @@ mod tests {
             "…and the Text panel stays open — no longer mutually exclusive"
         );
         assert_eq!(core.slot_content(), Some(SlotContent::Text));
+    }
+
+    /// The Mac's Thumbnails panel once stayed up after Tab: nothing had told the window.
+    #[test]
+    fn the_window_hears_of_every_panel_that_comes_or_goes() {
+        let mut core = test_core();
+        core.rebuild_playlist(five_photos(), "photos".into(), None, false, 0);
+        core.displayed_item = Some(0);
+        let mut window = Window::of(&mut core);
+        window.tab_works_with_any_panels(&mut core);
+        window.any_order_works(&mut core);
     }
 
     #[test]

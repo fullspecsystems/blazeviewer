@@ -846,8 +846,9 @@ pub struct AppCore {
     /// native list scrolls, so the HUD's windowing / "… n more" paging is dropped.
     /// Default `false` (winit keeps the CPU tree). The macOS host sets it at construction.
     pub native_tree: bool,
-    /// The last folder-tree visibility the tick emitted a marker for.
-    pub last_tree_visible: bool,
+    /// The left pane's tab that the tick last emitted a marker for, `None` while the pane is closed
+    /// or hidden.
+    pub last_left_pane: Option<crate::overlay::LeftTab>,
     /// The last folder or PDF path the tick emitted a marker for on behalf of the **Thumbnails
     /// breadcrumb** (task #129) — the folder path bar tracks the *displayed* photo's folder even
     /// when the Folders tab is hidden, so it can't ride `drive_fs_tree` (Folders-only). Snapshot-

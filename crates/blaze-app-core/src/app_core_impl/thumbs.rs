@@ -20,6 +20,12 @@ impl AppCore {
             && !self.panels.hidden
     }
 
+    /// The left pane's tab on screen, if the pane is.
+    pub(super) fn left_pane_visible(&self) -> Option<crate::overlay::LeftTab> {
+        let visible = self.panels.tree_visible(self.folder_tree_open);
+        visible.then_some(self.left_tab)
+    }
+
     /// `Shift+T` (task #83) — the Inspector's per-tab semantics for the left
     /// pane's Thumbnails tab: open the pane on it, switch to it if Folders is
     /// showing, close the pane if it's already showing. While Tab-hidden:

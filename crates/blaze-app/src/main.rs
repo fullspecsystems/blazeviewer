@@ -1207,7 +1207,7 @@ impl App {
             // opens the left pane's second tab; the shell renders + hit-tests the cells.
             native_thumbs: true,
             native_tree: true,
-            last_tree_visible: false,
+            last_left_pane: None,
             last_breadcrumb_snap: None,
             overlay_shown: false,
             overlay_item: None,
