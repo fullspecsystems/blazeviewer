@@ -27,14 +27,14 @@ pub trait PhotoLibrary: PhotoProvider {
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection>;
     /// The photos in `which`. `order` is for the library's own collections. Albums have theirs.
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem>;
-    /// The first `most` of [`items`](Self::items), when the library can tell without reading them
-    /// all. Fewer than `most` means that's everything.
-    fn first_items(
+    /// The part of [`items`](Self::items) that people see first, some `most` photos, when the library
+    /// can tell without reading them all.
+    fn opening(
         &self,
         _which: &CollectionId,
         _order: LibraryOrder,
         _most: usize,
-    ) -> Option<Vec<LibraryItem>> {
+    ) -> Option<Opening> {
         None
     }
     /// A time in seconds since 1970, the way people here write dates. Asked on the main thread.
@@ -128,11 +128,74 @@ pub(crate) struct Undoing {
     pub again: bool,
 }
 
+/// The part of a long list that people see first: its newest photos, or where an album begins. With how
+/// many there are around it, so that nothing has to move when the others come.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub before: usize,
+    pub items: Vec<LibraryItem>,
+    pub after: usize,
+}
+
+impl Opening {
+    /// The start of a list of `total` photos that has an order of its own.
+    pub fn first_of(items: Vec<LibraryItem>, total: usize) -> Option<Self> {
+        Some(Self {
+            before: 0,
+            after: total.checked_sub(items.len())?,
+            items,
+        })
+    }
+
+    /// The newest photos of a list by date. `items` are those, in any order.
+    pub fn newest_of(
+        mut items: Vec<LibraryItem>,
+        total: usize,
+        order: LibraryOrder,
+    ) -> Option<Self> {
+        if items.len() < total {
+            // Photos of the same second come in our own order, and these may not be all of that one.
+            let edge = items.iter().map(|i| i.taken).min()?;
+            items.retain(|i| i.taken > edge);
+        }
+        blaze_source::library::sort_by_date(&mut items, order);
+        let others = total.checked_sub(items.len())?;
+        let (before, after) = match order {
+            LibraryOrder::NewestFirst => (0, others),
+            LibraryOrder::OldestFirst => (others, 0),
+        };
+        (!items.is_empty()).then_some(Self {
+            before,
+            items,
+            after,
+        })
+    }
+
+    /// The whole list, with places for the photos that aren't known yet.
+    pub(crate) fn list(self) -> Vec<LibraryItem> {
+        let mut all = vec![LibraryItem::default(); self.before];
+        all.extend(self.items);
+        all.resize(all.len() + self.after, LibraryItem::default());
+        all
+    }
+}
+
 /// What someone chose for their library. Kept by the host, and good for every album.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LibraryOptions {
     pub order: LibraryOrder,
     pub downloads: Downloads,
+}
+
+#[cfg(test)]
+impl LibraryOptions {
+    /// For tests from before the owner's choice of 2026-12-24, whose subject isn't the order.
+    pub fn newest_first() -> Self {
+        Self {
+            order: LibraryOrder::NewestFirst,
+            ..Default::default()
+        }
+    }
 }
 
 /// An album a worker is reading.
@@ -162,8 +225,8 @@ pub(crate) struct Turned {
 /// What a worker finds, in this order. Listing a large library takes half a second, and nobody should
 /// wait for that to see the first photo.
 pub(crate) enum Loaded {
-    /// The first photos. The others come behind them.
-    First(Vec<LibraryItem>),
+    /// The photos that people see first, this many, in their places. The other places are empty.
+    First(Vec<LibraryItem>, usize),
     All(Vec<LibraryItem>),
     /// The whole tree, with the first album, and when the library is read again.
     Tree(LibraryTree),
@@ -180,7 +243,7 @@ pub(crate) struct Timed {
 /// What's still to come for the album on screen.
 pub(crate) struct Rest {
     pub answer: Receiver<Loaded>,
-    /// Only its first photos are here.
+    /// Only the ones people see first are here.
     pub items_due: bool,
 }
 

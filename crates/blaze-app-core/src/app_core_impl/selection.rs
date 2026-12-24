@@ -315,8 +315,16 @@ impl AppCore {
 
     /// The deck has grown at its end, from `first` on.
     pub(super) fn selection_grows(&mut self, first: usize) {
-        let source = self.source.clone();
-        let ids = || (first..source.len()).map(|i| item_id(source.as_ref(), i));
+        self.selection_learns(first..self.source.len());
+    }
+
+    /// Only now it's known which photos these are.
+    pub(super) fn selection_learns(&mut self, new: std::ops::Range<usize>) {
+        if new.is_empty() {
+            return;
+        }
+        let (source, first) = (self.source.clone(), new.start);
+        let ids = || new.map(|i| item_id(source.as_ref(), i));
         let before = self.selection.len();
         self.selection.grow(first, ids);
         if self.selection.len() != before {

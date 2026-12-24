@@ -18,7 +18,7 @@ use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
 use blaze_app_core::library_fetch::{
     Connection, DiskSpace, Event, Known, PhotoProvider, Reach, Sink, Want,
 };
-use blaze_app_core::library_view::PhotoLibrary;
+use blaze_app_core::library_view::{Opening, PhotoLibrary};
 use blaze_decode::DecodedImage;
 use blaze_source::library::{
     sort_by_date, Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder,
@@ -214,11 +214,6 @@ impl PhotosLibrary {
 fn clock(zone: Option<&str>) -> Retained<NSTimeZone> {
     let known = zone.and_then(|z| NSTimeZone::timeZoneWithName(&NSString::from_str(z)));
     known.unwrap_or_else(NSTimeZone::localTimeZone)
-}
-
-/// An album's own order is how someone arranged it. Everything else goes by date.
-fn by_date(which: &CollectionId) -> bool {
-    !matches!(which, CollectionId::Album(_) | CollectionId::Burst(_))
 }
 
 /// PhotoKit's list of the photos in `which`. Without options it leaves out hidden photos, and all but
@@ -456,13 +451,9 @@ impl PhotoLibrary for PhotosLibrary {
     }
 
     /// Photos sorts by the date and stops after `most`, which takes 3 ms for 100 photos of a large
-    /// library. Listing all of it takes 300 to 650 ms (measured 2026-12-23).
-    fn first_items(
-        &self,
-        which: &CollectionId,
-        order: LibraryOrder,
-        most: usize,
-    ) -> Option<Vec<LibraryItem>> {
+    /// library. Listing all of it takes 300 to 650 ms (measured 2026-12-23). How many there are, it knows
+    /// at once.
+    fn opening(&self, which: &CollectionId, order: LibraryOrder, most: usize) -> Option<Opening> {
         if matches!(which, CollectionId::Burst(_)) {
             return None; // it's short
         }
@@ -472,23 +463,24 @@ impl PhotoLibrary for PhotosLibrary {
             let options = unsafe {
                 let options = PHFetchOptions::new();
                 options.setFetchLimit(most);
-                if by_date(which) {
+                if which.goes_by_date() {
                     let date = NSSortDescriptor::sortDescriptorWithKey_ascending(
                         Some(&NSString::from_str("creationDate")),
-                        order == LibraryOrder::OldestFirst,
+                        false,
                     );
                     options.setSortDescriptors(Some(&NSArray::from_retained_slice(&[date])));
                 }
                 options
             };
             let found = photos_in(which, Some(&options))?;
-            let (mut items, assets) = described(listed(&found).into_iter());
-            if by_date(which) {
-                // Photos that share a second come in our own order.
-                sort_by_date(&mut items, order);
-            }
+            let (items, assets) = described(listed(&found).into_iter());
             self.keep(assets);
-            Some(items)
+            // SAFETY: a plain property read.
+            let total = photos_in(which, None).map_or(0, |all| unsafe { all.count() });
+            match which.goes_by_date() {
+                true => Opening::newest_of(items, total, order),
+                false => Opening::first_of(items, total),
+            }
         })
     }
 
@@ -515,7 +507,7 @@ impl PhotoLibrary for PhotosLibrary {
                 self.watch.read(number, |id| assets.contains_key(id));
             }
             // An album's own order is how someone arranged it.
-            if by_date(which) {
+            if which.goes_by_date() {
                 sort_by_date(&mut items, order);
             }
             match which {

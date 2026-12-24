@@ -70,7 +70,8 @@ impl Selection {
     /// Select these, or take them out.
     pub(crate) fn set(&mut self, items: impl Iterator<Item = (usize, String)>, on: bool) {
         let mut now: HashSet<usize> = self.items.iter().copied().collect();
-        for (item, id) in items {
+        // A photo that isn't known yet has no id. It joins when it is.
+        for (item, id) in items.filter(|(_, id)| !id.is_empty()) {
             if on {
                 now.insert(item);
                 self.ids.insert(id);
@@ -193,7 +194,8 @@ impl Selection {
         self.anchor = None;
         if let Some(but) = &self.all {
             // The same folder or album, listed anew while it was still being read.
-            let all = ids().enumerate().filter(|(_, id)| !but.contains(id));
+            let all = ids().enumerate();
+            let all = all.filter(|(_, id)| !id.is_empty() && !but.contains(id));
             let (at, ids): (HashSet<_>, Vec<_>) = all.unzip();
             self.ids.extend(ids);
             self.place_at(at);

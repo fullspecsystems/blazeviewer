@@ -10,7 +10,7 @@
 use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
 use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Reach, Sink, Want};
 use blaze_app_core::library_model::{Album, LibraryModel};
-use blaze_app_core::library_view::PhotoLibrary;
+use blaze_app_core::library_view::{Opening, PhotoLibrary};
 use blaze_decode::FitBox;
 use blaze_source::library::{
     Collection, CollectionId, HeldFile, LibraryItem, LibraryKind, LibraryOrder, MediaKind,
@@ -301,17 +301,16 @@ impl PhotoLibrary for PretendLibrary {
         all
     }
 
-    /// With `BLAZE_PRETEND_LIST_MS`, three photos come at once and the whole list only then.
-    fn first_items(
-        &self,
-        which: &CollectionId,
-        order: LibraryOrder,
-        _: usize,
-    ) -> Option<Vec<LibraryItem>> {
+    /// With `BLAZE_PRETEND_LIST_MS`, a few photos come at once and the whole list only then.
+    fn opening(&self, which: &CollectionId, order: LibraryOrder, _: usize) -> Option<Opening> {
         list_takes()?;
-        let mut items = self.list(which, order);
-        items.truncate(3);
-        Some(items)
+        let mut items = self.list(which, LibraryOrder::NewestFirst);
+        let total = items.len();
+        items.truncate(4);
+        match which.goes_by_date() {
+            true => Opening::newest_of(items, total, order),
+            false => Opening::first_of(items, total),
+        }
     }
 
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {

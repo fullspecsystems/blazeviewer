@@ -16,6 +16,9 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - **Finding your way:** the Albums panel has All Photos, Favorites, your albums and folders, and media types. ⌘← and ⌘→ go
   from album to album, and Open Parent (**All Photos** in the Go menu) shows the photo among all the others. **Home**, or the
   small arrow beside the open album, goes to the newest photo.
+- **The order:** All Photos, Favorites and the media types go from oldest to newest, like in Apple's Photos, and open at the newest
+  photo. Space goes forward in time, ⌫ back. At either end, the first press stops with a message ("This is the newest photo. ⌫ goes
+  back, Space starts from the oldest."), and a second one goes round. Albums keep the order from Photos and start at their first photo.
 - **Dates:** ⌘G takes a date or time as people write it: "aug 24 2019 3pm", "last summer", "2 years ago". ⌥⌘← and ⌥⌘→ go
   month by month. Times are local to where the photo was taken. Places come from a list inside the app (GeoNames),
   so nothing is sent anywhere.
@@ -55,6 +58,11 @@ The largest news of the next release. It needs a guide of its own, and a place o
   all the others in Blaze, and Shared Albums don't show at all.
 - Pictures: the library with the Albums panel, Go to Date/Time, the bar for selected photos. Only with test
   photos, never someone's own library.
+
+**Unreleased · Rowan · The ends of a folder (all platforms)**
+
+- Next after the last photo still leads to the first, and Previous from the first to the last. Now a short message says so: "Back to
+  the beginning" or "Jumped to the end". Not with three photos or fewer, and not in a slideshow.
 
 **Unreleased · Rowan · Selecting photos (all platforms)**
 

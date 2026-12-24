@@ -13,6 +13,9 @@ with any pre-release suffix carried only by the tag.
   browse it at Blaze's speed, with your albums, favorites and media types in the panel on the left.
   Videos, Live Photos and animated images play, and a Live Photo set to Loop or Bounce repeats. macOS
   asks for your permission first. Hidden photos stay hidden.
+- All Photos goes from the oldest photo to the newest, like in Photos, and opens at your newest one. Space
+  goes forward in time and Backspace (⌫) back. At either end Blaze stops and tells you, and pressing the
+  same key again takes you to the other end.
 - Photos that are only in iCloud show right away in a smaller size, and the original loads when you
   stay on one for a moment. Photos keeps what it downloads on your Mac. With less than 16 GB free,
   Blaze stops loading originals as you browse. To use less space, or to load more ahead, change
@@ -62,6 +65,7 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
+- When you go past the last photo in a folder, Blaze still starts over at the first, and now it says so.
 - Copying an animated GIF copies the whole animation, not just one frame. On the Mac an animated PNG does
   too. To save a single frame, pause and choose Export. On Windows, Word pastes the whole GIF,
   and browsers still paste one frame.

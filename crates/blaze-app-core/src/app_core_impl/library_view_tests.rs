@@ -10,6 +10,7 @@ use crate::app_core_impl::test_support::{
 use crate::library_fetch::{
     Connection, DiskSpace, Downloads, Event, PhotoProvider, Reach, Sink, Want,
 };
+use crate::library_view::Opening;
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +43,10 @@ struct Fake {
     spots_asked: std::sync::atomic::AtomicUsize,
     /// Every photo has a date, not only the second.
     dated: std::sync::atomic::AtomicBool,
+    /// The oldest one is gone.
+    shorter: std::sync::atomic::AtomicBool,
+    /// And `a` is the newest, `n` aside.
+    in_order: std::sync::atomic::AtomicBool,
     /// The second and third photo have changed places.
     swapped: std::sync::atomic::AtomicBool,
     /// Someone has put the second photo's time right (1), and then its place (2).
@@ -108,9 +113,13 @@ impl Fake {
     /// What's in an album, without waiting for anyone.
     fn list(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         let ids = match which {
-            CollectionId::All if self.arrived.load(Ordering::Relaxed) => "nabcdef",
+            CollectionId::All if self.arrived.load(Ordering::Relaxed) => match order {
+                LibraryOrder::NewestFirst => "nabcdef",
+                LibraryOrder::OldestFirst => "fedcban",
+            },
             CollectionId::All if self.swapped.load(Ordering::Relaxed) => "acbdef",
             CollectionId::All if order == LibraryOrder::NewestFirst => "abcdef",
+            CollectionId::All if self.shorter.load(Ordering::Relaxed) => "edcba",
             CollectionId::All => "fedcba",
             c if *c == album("1") => "bd",
             c if *c == album("3") => "fa",
@@ -121,6 +130,8 @@ impl Fake {
             width: 4032,
             height: 3024,
             taken: match c {
+                'n' if self.in_order.load(Ordering::Relaxed) => Some(86_400 * 300),
+                c if self.in_order.load(Ordering::Relaxed) => Some(86_400 * (200 - c as i64)),
                 'b' if self.corrected.load(Ordering::Relaxed) > 0 => Some(9),
                 'b' => Some(5),
                 c if self.dated.load(Ordering::Relaxed) => Some(86_400 * i64::from(c as u32)),
@@ -188,17 +199,22 @@ impl PhotoLibrary for Fake {
         }
     }
 
-    fn first_items(
-        &self,
-        which: &CollectionId,
-        order: LibraryOrder,
-        _: usize,
-    ) -> Option<Vec<LibraryItem>> {
+    fn opening(&self, which: &CollectionId, order: LibraryOrder, _: usize) -> Option<Opening> {
         let quick = self.quick.load(Ordering::Relaxed);
-        (quick > 0).then(|| {
-            let mut items = self.list(which, order);
-            items.truncate(quick);
-            items
+        let mut items = self.list(which, order);
+        let others = items.len().saturating_sub(quick);
+        let newest_last = order == LibraryOrder::OldestFirst && which.goes_by_date();
+        (quick > 0).then(|| match newest_last {
+            true => Opening {
+                before: others,
+                items: items.split_off(others),
+                after: 0,
+            },
+            false => Opening {
+                before: 0,
+                items: items.drain(..quick.min(items.len())).collect(),
+                after: others,
+            },
         })
     }
 
@@ -238,7 +254,11 @@ fn opening_with(set: impl FnOnce(&Fake)) -> Rig {
     });
     let seen = Arc::new(Mutex::new(Seen::default()));
     core.renderer = Some(Box::new(Recorder(seen.clone())));
-    core.open_library(fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    core.open_library(
+        fake.clone(),
+        LibraryOptions::newest_first(),
+        Arc::new(|| {}),
+    );
     Rig { core, fake, seen }
 }
 
@@ -460,8 +480,11 @@ fn a_library_that_never_opens_leaves_the_folder_alone() {
     let mut r = opening();
     r.fake.shut(CollectionId::All);
     // The first read may have got through before the gate shut: start over.
-    r.core
-        .open_library(r.fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    r.core.open_library(
+        r.fake.clone(),
+        LibraryOptions::newest_first(),
+        Arc::new(|| {}),
+    );
     r.pass(20_000);
     assert!(r.reading());
     assert!(!r.core.source.remote());
@@ -493,8 +516,11 @@ fn a_stuck_library_gets_no_more_than_a_few_threads() {
     assert_eq!(r.at().1.as_deref(), Some("a"));
     // Opening the library once more is no way around it.
     for _ in 0..20 {
-        r.core
-            .open_library(r.fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+        r.core.open_library(
+            r.fake.clone(),
+            LibraryOptions::newest_first(),
+            Arc::new(|| {}),
+        );
         r.core.open_collection(album("1"));
         r.pass(16);
     }
@@ -607,8 +633,11 @@ fn a_photo_just_deleted_doesnt_call_off_opening_the_library() {
         .rebuild_playlist(five_photos(), PathBuf::from("folder"), None, false, 0);
     r.fake.shut(CollectionId::All);
     r.core.pending_delete = Some((r.core.now + Duration::from_millis(300), 0));
-    r.core
-        .open_library(r.fake.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    r.core.open_library(
+        r.fake.clone(),
+        LibraryOptions::newest_first(),
+        Arc::new(|| {}),
+    );
     r.pass(1000);
     assert_eq!(
         r.core.source.len(),
@@ -1071,7 +1100,7 @@ fn opening_the_library_again_keeps_what_is_open() {
     let mut r = opened();
     r.step(1);
     let again = |r: &mut Rig| {
-        let (fake, options) = (r.fake.clone(), LibraryOptions::default());
+        let (fake, options) = (r.fake.clone(), LibraryOptions::newest_first());
         r.core.open_library(fake, options, Arc::new(|| {}));
     };
     r.fake.shut(CollectionId::All);
@@ -1147,7 +1176,12 @@ fn an_empty_library_has_nothing_to_do_with_the_folder_before_it() {
 fn a_library_opens_with_its_first_photos_and_the_others_follow() {
     let mut r = opening_quickly(3);
     assert_eq!(r.at(), (Some(CollectionId::All), Some("a".into())));
-    assert_eq!(r.core.source.len(), 3);
+    assert_eq!(
+        r.core.source.len(),
+        6,
+        "it knows how many before it knows which"
+    );
+    assert_eq!(r.core.source.stable_id(3), None);
     let rows = r.core.album_rows();
     let titles: Vec<_> = rows.iter().map(|row| &*row.title).collect();
     assert_eq!(
@@ -1920,7 +1954,11 @@ impl PhotoLibrary for Huge {
 fn how_long_it_takes_with_a_huge_library() {
     let huge = Arc::new(Huge::default());
     let mut core = test_core();
-    core.open_library(huge.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    core.open_library(
+        huge.clone(),
+        LibraryOptions::newest_first(),
+        Arc::new(|| {}),
+    );
     while core.source.len() < 100_000 {
         core.tick();
         std::thread::sleep(Duration::from_millis(1));
@@ -2035,4 +2073,216 @@ fn a_slideshow_goes_round_a_library_and_says_so() {
         said.contains(&"Back to the newest photo".into()),
         "{said:?}"
     );
+}
+
+/// What the owner chose on 2026-12-24, and what every library opens with. `n`: this many of the newest
+/// photos come at once, and the others when the library opens up. 0 = all at once.
+fn opened_at_the_newest(n: usize) -> Rig {
+    let fake = Arc::new(Fake::default());
+    fake.in_order.store(true, Ordering::Relaxed);
+    fake.quick.store(n, Ordering::Relaxed);
+    if n > 0 {
+        fake.shut(CollectionId::All);
+    }
+    let mut r = opening();
+    r.core.library_view = None;
+    r.fake = fake;
+    r.core.native_toast = true;
+    let options = LibraryOptions::default();
+    r.core
+        .open_library(r.fake.clone(), options, Arc::new(|| {}));
+    if n > 0 {
+        r.until(|r| r.at().0.is_some());
+        r.pass(50);
+    } else {
+        r.settle();
+    }
+    assert_eq!(r.at(), (Some(CollectionId::All), Some("a".into())));
+    r
+}
+
+#[test]
+fn a_library_opens_at_its_newest_photo_and_next_goes_forward_in_time() {
+    let mut r = opened_at_the_newest(0);
+    assert_eq!(r.core.playlist.current(), Some(5));
+    let step = |r: &mut Rig, nav| {
+        r.core.advance(nav);
+        r.pass(50);
+        r.at().1.unwrap()
+    };
+    assert_eq!(step(&mut r, Nav::Backward), "b");
+    assert_eq!(step(&mut r, Nav::Backward), "c");
+    assert_eq!(step(&mut r, Nav::Forward), "b");
+    // Home and the arrow go by date, not by place.
+    assert_eq!(r.core.newest_arrow(), 2);
+    r.core.dispatch_action(Action::GoToFirst);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    assert_eq!(r.core.newest_arrow(), 0);
+    // An album is as someone arranged it, and begins at the beginning.
+    r.core.open_collection(album("3"));
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("f"));
+}
+
+/// The first Next after opening always lands here.
+#[test]
+fn the_newest_photo_says_that_it_is_the_newest() {
+    let mut r = opened_at_the_newest(0);
+    let key = |a| r.core.keymap.menu_hint(a, false).unwrap().shortcut_label();
+    let (next, prev) = (key(Action::Next), key(Action::Prev));
+    r.core.advance(Nav::Forward);
+    r.pass(900);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    let said =
+        format!("This is the newest photo. {prev} goes back, {next} starts from the oldest.");
+    assert_eq!(r.said(), Some(&*said));
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("f"));
+}
+
+/// The others go in front of it, and nothing moves.
+#[test]
+fn the_older_photos_take_their_places_while_the_newest_is_up() {
+    let mut r = opened_at_the_newest(2);
+    let (deck, up) = (r.core.content_gen, r.seen.lock().unwrap().bound);
+    assert_eq!(
+        (r.core.source.len(), r.core.playlist.current()),
+        (6, Some(5))
+    );
+    assert_eq!(r.core.source.stable_id(4), Some("b"));
+    assert_eq!(r.core.source.stable_id(3), None);
+    assert_eq!(r.core.newest_arrow(), 0, "it's the newest, whatever comes");
+    // Nobody asks a library for a photo that isn't known.
+    assert!(r.fake.whose.lock().unwrap().iter().all(|id| !id.is_empty()));
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.core.content_gen, deck, "nothing started over");
+    assert_eq!(r.seen.lock().unwrap().bound, up);
+    let ids: String = (0..6).filter_map(|i| r.core.source.stable_id(i)).collect();
+    assert_eq!(ids, "fedcba");
+    let whose = r.fake.whose.lock().unwrap().concat();
+    assert!(whose.contains('c'), "the next one is on its way: {whose}");
+}
+
+#[test]
+fn someone_who_is_faster_than_the_list_waits_for_their_photo() {
+    let mut r = opened_at_the_newest(1);
+    r.core.advance(Nav::Backward);
+    r.pass(300);
+    assert_eq!(r.core.target_item, Some(4));
+    assert!(r.seen.lock().unwrap().bound.is_none(), "b isn't known yet");
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+}
+
+#[test]
+fn everything_is_selected_with_the_photos_still_to_come() {
+    let mut r = opened_at_the_newest(2);
+    r.core.select_all();
+    assert_eq!(r.core.selection.len(), 2);
+    r.core.click_selected(5, false); // but not that one
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(*r.core.selection.items(), [0, 1, 2, 3, 4]);
+    // One that was selected before the list came, and nothing else.
+    let mut r = opened_at_the_newest(2);
+    r.core.click_selected(4, false);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(*r.core.selection.items(), [4]);
+}
+
+/// Something has changed while the list was on its way, so the places are others.
+#[test]
+fn a_list_that_doesnt_fit_starts_over_at_the_photo_on_screen() {
+    let mut r = opened_at_the_newest(2);
+    r.fake.arrived.store(true, Ordering::Relaxed);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    assert_eq!(r.core.source.len(), 7);
+    assert!((0..7).all(|i| r.core.source.stable_id(i).is_some()));
+    // The same when it's shorter than the library said, because one has left.
+    let mut r = opened_at_the_newest(2);
+    r.fake.shorter.store(true, Ordering::Relaxed);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    let ids: String = (0..5).filter_map(|i| r.core.source.stable_id(i)).collect();
+    assert_eq!((r.core.source.len(), &*ids), (5, "edcba"));
+}
+
+#[test]
+fn a_list_that_never_comes_leaves_no_empty_places() {
+    let mut r = opened_at_the_newest(2);
+    r.core.only_whats_known();
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+    let ids: Vec<_> = (0..2).map(|i| r.core.source.stable_id(i)).collect();
+    assert_eq!((r.core.source.len(), ids), (2, vec![Some("b"), Some("a")]));
+    r.fake.open(&CollectionId::All);
+}
+
+/// Next at the newest photo, a moment after someone has taken another one.
+#[test]
+fn the_newest_photo_isnt_the_end_when_a_newer_one_has_come() {
+    let mut r = opened_at_the_newest(0);
+    r.fake.arrived.store(true, Ordering::Relaxed);
+    let what = r.fake.list(&CollectionId::All, LibraryOrder::OldestFirst);
+    let view = r.core.library_view.as_mut().unwrap();
+    view.news.here = Some(crate::library_news::Fresh {
+        of: CollectionId::All,
+        turns: 0,
+        what,
+    });
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    assert_eq!((r.at().1.as_deref(), r.said()), (Some("n"), None));
+}
+
+/// People walk back from the newest photo. After deleting one, they don't want to see the last one again.
+#[test]
+fn after_a_deletion_it_goes_on_the_way_someone_was_going() {
+    let mut r = opened_at_the_newest(0);
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+    r.fake.lose("c");
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("d"));
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+    r.fake.lose("b");
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+}
+
+/// The month someone asks for may begin among the photos that aren't known yet.
+#[test]
+fn a_date_waits_for_the_photos_before_it() {
+    let april = |r: &mut Rig| {
+        let when = r.core.date_typed("april 1970", 1_798_032_600).unwrap();
+        r.core.go_to_date(r.core.content_gen, when);
+        r.pass(50);
+    };
+    let mut r = opened_at_the_newest(0);
+    april(&mut r);
+    let first = r.at().1;
+    // c, b and a are from later in the same month than d.
+    let mut r = opened_at_the_newest(3);
+    april(&mut r);
+    assert_eq!(
+        r.at().1.as_deref(),
+        Some("a"),
+        "c isn't the first one, as far as anyone knows"
+    );
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert_eq!(r.at().1, first);
 }

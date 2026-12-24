@@ -172,7 +172,7 @@ differs follows from the place. The keys and the way of moving stay the same.
 | Next, Previous, Random, zoom, fit, rotate on screen, compare, slideshow, fullscreen, panels | | The same |
 | Left panel | Folders | Albums. Thumbnails are the same |
 | Next Folder, Previous Folder, Open Parent | Folders | Albums, All Photos (built) |
-| First photo and order | By name | Newest first, albums in their own order (built) |
+| First photo and order | By name | Oldest first and opening at the newest, albums in their own order (built) |
 | Title | File name | File name if there is one. Otherwise the date, with the album under it |
 | Quick Sort keys | Move or copy to a folder | Add to an album |
 | Trash | To the Trash, with Undo | "Delete from Library": every device, macOS asks, no Undo in Blaze. In an album, taking it out of the album is the other choice |
@@ -412,10 +412,13 @@ from these tests, not from the code.
 
 ## Owner's decisions (2026-12-22 and 23)
 
-- **All Photos starts at the newest photo**, and Space goes back in time. An option to turn it around was agreed and never
-  built: `LibraryOrder::OldestFirst` is only used by tests. **In question since 2026-12-24:** oldest first, still opening at the
-  newest photo, so Space goes forward in time. It would need a message at the ends (today both go round without a word),
-  and opening with the last 400 photos and not the first. Nothing is built before the owner decides.
+- **All Photos goes from the oldest photo to the newest and opens at the newest** (2026-12-24, #291; until then it was newest first,
+  and Space went back in time, which someone who tried it didn't expect). The same for Favorites and the media types. Home and the
+  arrow go by date, so they still lead to the newest photo. There's no option to turn it around: `LibraryOrder::NewestFirst` is only
+  used by tests.
+- **The ends** (the same day): a list by date stops at each end and says so, and a second press goes round (`ends.rs`). It names the keys
+  that are set. Presses within 0.6 s of the message don't count, and holding the key doesn't either. Folders and albums go
+  round at once and say so. A slideshow goes round too, in the direction someone last went.
   Order by date added belongs with Sort By (#243): we found no way to read which order someone chose
   in Photos.
 - **Resting on a photo brings the full one** (2026-12-23, after a first look around): no step in between
@@ -563,12 +566,13 @@ from these tests, not from the code.
   - Owed before a release: the changelog and the website handoff for the library itself, and the Fixed entry that
     says libraries aren't supported.
   - **Media types are built** (`MediaKind`): the library's own albums, in Photos' order and with its names, and only the
-    ones that hold something. Newest first, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
+    ones that hold something. By date, like All Photos. Spatial needs macOS 15. Tried with a pretend library.
     On the owner's library the numbers seem to match Photos. Reading the whole
     tree with them takes 45 to 55 ms there (Giz, three runs), so the photos can go on waiting for it.
   - **Opening:** listing all of the owner's library took 330 to 650 ms, and the first photo waited for it. Nearly all
     of that is taking the photos out of PhotoKit's result one at a time (Giz, 2026-12-23). A sorted request for the
-    newest 100 takes 3 ms. So an album opens with its first 400 photos, the others follow behind them in place, and
+    newest 100 takes 3 ms, and how many there are takes 5 (Giz, 2026-12-24, on the owner's library). So a list opens at its full
+    length with only the 400 photos people see first in their places, the others take theirs when they come (`Opening`), and
     the album list comes last. Nothing on screen moves, unless something changed in between: then the deck starts over
     at the photo on screen.
   - **Black until the whole photo was there** (the owner, 2026-12-23, most of all with X): in a library a whole photo

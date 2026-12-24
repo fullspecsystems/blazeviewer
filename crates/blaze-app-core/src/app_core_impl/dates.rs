@@ -50,6 +50,11 @@ impl AppCore {
         rest.is_some_and(|rest| rest.items_due)
     }
 
+    /// Whether the photo before this one isn't known yet. Then this one may not be the first of its month.
+    fn follows_a_gap(&self, item: usize) -> bool {
+        self.more_coming() && item > 0 && self.source.stable_id(item - 1).is_none()
+    }
+
     /// The years of the photos here, for someone who doesn't know where to begin.
     pub fn dates_here(&self) -> String {
         let dated = || self.taken().enumerate().filter_map(|(i, t)| Some((t?, i)));
@@ -73,7 +78,8 @@ impl AppCore {
         let edges = |t| near_an_edge(t, span);
         let local = |i| self.local_for(i, rough, edges);
         let found = find((0..self.source.len()).map(local), span);
-        if !matches!(found, Some(Found::Here(_))) && self.more_coming() {
+        let sure = matches!(found, Some(Found::Here(i)) if !self.follows_a_gap(i));
+        if !sure && self.more_coming() {
             // It's probably among those still being read.
             if let Some(view) = &mut self.library_view {
                 view.going_to = Some(Going::To(when));
@@ -159,9 +165,9 @@ impl AppCore {
         Some(crate::dates::stamp(taken))
     }
 
-    /// To the photo taken last. It may be at the end of the list, and that's not always here yet.
+    /// To the photo taken last. In an album it may be anywhere, and that's not always here yet.
     pub(super) fn go_to_newest(&mut self) {
-        if self.album_order() != 0 && self.more_coming() {
+        if self.album_order() == 2 && self.more_coming() {
             if let Some(view) = &mut self.library_view {
                 view.going_to = Some(Going::Newest);
             }
@@ -207,7 +213,7 @@ impl AppCore {
         let Some(at) = self.playlist.current() else {
             return 0;
         };
-        if self.album_order() != 0 && self.more_coming() {
+        if self.album_order() == 2 && self.more_coming() {
             return 2; // among the ones that aren't here yet
         }
         match self.newest_here() {
@@ -244,7 +250,8 @@ impl AppCore {
             1 => Some(false),
             _ => None,
         };
-        match step_month(self.source.len(), at, forward, newest_first, month) {
+        let there = step_month(self.source.len(), at, forward, newest_first, month);
+        match there.filter(|&i| !self.follows_a_gap(i)) {
             Some(i) => {
                 let there = self.local_for(i, rough, |_| true);
                 self.thumb_jump(i);
@@ -469,7 +476,7 @@ mod tests {
         let mut core = super::super::test_support::test_core();
         core.native_toast = true;
         let library = Arc::new(World(photos.to_vec()));
-        core.open_library(library, LibraryOptions::default(), Arc::new(|| {}));
+        core.open_library(library, LibraryOptions::newest_first(), Arc::new(|| {}));
         let start = std::time::Instant::now();
         while core
             .library_view

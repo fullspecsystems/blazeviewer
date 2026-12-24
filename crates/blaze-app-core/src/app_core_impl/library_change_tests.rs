@@ -208,7 +208,7 @@ pub(crate) fn rig() -> Rig {
     });
     let seen = Arc::new(Mutex::new(Seen::default()));
     core.renderer = Some(Box::new(Recorder(seen.clone())));
-    core.open_library(lib.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    core.open_library(lib.clone(), LibraryOptions::newest_first(), Arc::new(|| {}));
     let mut r = Rig { core, lib, seen };
     r.settle();
     r
@@ -1373,6 +1373,16 @@ fn nothing_random_is_left_after_undoing_it_all() {
     let runs = number("BLAZE_CHANGE_RUNS").unwrap_or(40);
     for run in from..from + runs {
         let mut r = with_a_burst();
+        if run % 2 == 1 {
+            // Then `h` is the newest, and people walk back from there.
+            let view = r.core.library_view.as_mut().unwrap();
+            view.options.order = LibraryOrder::OldestFirst;
+            view.read_as = LibraryOrder::OldestFirst;
+            r.core.thumb_jump(7);
+            r.pass(50);
+            r.core.advance(Nav::Backward);
+            r.pass(50);
+        }
         let state = |r: &Rig| {
             let deleted = r.lib.0.lock().unwrap().0.deleted.concat();
             let of = |which| {
@@ -1490,6 +1500,10 @@ fn nothing_random_is_left_after_undoing_it_all() {
         if !r.deck().is_empty() {
             r.core.advance(Nav::Forward);
             r.settle();
+            if r.said().starts_with("This is the ") {
+                r.core.advance(Nav::Backward); // it was the last one, and stayed
+                r.settle();
+            }
         }
         let view = r.core.library_view.as_ref().unwrap();
         let mut there = r.holds(view.current.clone().unwrap());

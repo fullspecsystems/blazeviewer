@@ -13,6 +13,7 @@ use crate::library_view::{
     Going, LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, Rest, Timed, FIRST,
     MAX_READERS,
 };
+use blaze_core::Direction;
 use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder, LibrarySource};
 use std::collections::HashSet;
 
@@ -228,11 +229,12 @@ impl AppCore {
                 }
             };
             let quickly = quickly && ready.is_none();
-            let start = quickly.then(|| library.first_items(&asked, order, FIRST));
+            let start = quickly.then(|| library.opening(&asked, order, FIRST));
             match start.flatten() {
                 _ if ready.is_some() => tell(Loaded::All(ready.unwrap_or_default())),
-                Some(items) if !items.is_empty() => {
-                    tell(Loaded::First(items));
+                Some(start) if !start.items.is_empty() => {
+                    let known = start.items.len();
+                    tell(Loaded::First(start.list(), known));
                     // Also when that was all: a library only watches what it has listed in full.
                     tell(Loaded::All(library.items(&asked, order)));
                 }
@@ -302,16 +304,19 @@ impl AppCore {
             self.drop_library_load();
             return;
         }
-        let (items, all) = match loading.answer.try_recv() {
-            Ok(Loaded::All(items)) => (items, true),
-            // Someone who comes back to a photo further down waits for that one.
-            Ok(Loaded::First(items))
+        let (items, count, all) = match loading.answer.try_recv() {
+            Ok(Loaded::All(items)) => {
+                let count = items.len();
+                (items, count, true)
+            }
+            // Someone who comes back to a photo further off waits for that one.
+            Ok(Loaded::First(items, known))
                 if loading
                     .at
                     .as_ref()
                     .is_none_or(|at| items.iter().any(|i| i.id == *at)) =>
             {
-                (items, false)
+                (items, known, false)
             }
             Ok(_) => return self.poll_library_view(),
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -338,7 +343,10 @@ impl AppCore {
         };
         let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
         let (since, clock) = (loading.since, self.perf.enabled().then(Instant::now));
-        let (count, kind) = (items.len(), what.kind());
+        let kind = what.kind();
+        // A list by date opens at its newest photo, wherever that is.
+        let newest_last = read_as == LibraryOrder::OldestFirst && what.goes_by_date();
+        let last = items.len().saturating_sub(1);
         let how = match &view.current {
             None => "the library opens",
             Some(current) if *current == what => "read again",
@@ -365,9 +373,14 @@ impl AppCore {
 
         let start = at
             .and_then(|at| items.iter().position(|i| i.id == at))
-            .unwrap_or(0);
+            .unwrap_or(if newest_last { last } else { 0 });
         let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
         self.show_album(view, items, start, Vec::new());
+        if newest_last && start == last && start > 0 {
+            // From there, there's only one way to go.
+            self.playlist.step_to(start, Direction::Backward);
+            self.request_prefetch();
+        }
         self.scroll_thumbs_here();
         self.give_up_errands(waiting);
         if let Some(clock) = clock {
@@ -398,7 +411,7 @@ impl AppCore {
         }
     }
 
-    /// What comes after the first photos: the others, behind them, and the tree.
+    /// What comes after the first photos: the others, in their places, and the tree.
     fn poll_library_rest(&mut self) {
         loop {
             let Some(view) = &mut self.library_view else {
@@ -450,6 +463,7 @@ impl AppCore {
                     let lost = rest.items_due;
                     view.rest = None;
                     if lost {
+                        self.only_whats_known();
                         self.show_toast("Couldn't list the whole album");
                     }
                     return self.read_once_more();
@@ -458,13 +472,14 @@ impl AppCore {
         }
     }
 
-    /// The whole album, for a deck that has its first photos. Those keep their places, so nothing on
-    /// screen changes. When they don't, because something has changed in between, the deck starts
+    /// The whole album, for a deck that has only the photos people see first. Those keep their places, so
+    /// nothing on screen changes. When they don't, because something has changed in between, the deck starts
     /// over at the photo on screen, or (`may_wait`) with the next step when a video is playing.
     fn grow_album(&mut self, items: Vec<LibraryItem>, may_wait: bool) {
         let len = self.source.len();
+        let known = |i: usize| self.source.stable_id(i);
         let same =
-            items.len() >= len && (0..len).all(|i| self.source.stable_id(i) == Some(&*items[i].id));
+            items.len() == len && (0..len).all(|i| known(i).is_none_or(|id| *id == *items[i].id));
         let Some(view) = &mut self.library_view else {
             return;
         };
@@ -490,10 +505,32 @@ impl AppCore {
             self.give_up_errands(waiting);
             return;
         }
-        if let Some(files) = self.library.as_ref().map(|l| l.files.clone()) {
-            self.extend_playlist(Arc::new(LibrarySource::new(items, files)));
-            self.emit_panels_changed();
-        }
+        let Some(files) = self.library.as_ref().map(|l| l.files.clone()) else {
+            return;
+        };
+        view.newest.set(None);
+        let first = (0..len).find(|&i| known(i).is_some()).unwrap_or(len);
+        let end = (first..len).find(|&i| known(i).is_none()).unwrap_or(len);
+        self.source = Arc::new(LibrarySource::new(items, files));
+        self.selection_learns(0..first);
+        self.selection_learns(end..len);
+        // Someone may be waiting for one of them already.
+        self.request_prefetch();
+        self.refresh_title();
+        self.emit_panels_changed();
+    }
+
+    /// The others never came. A place without a photo would wait for one forever.
+    fn only_whats_known(&mut self) {
+        let Some(view) = self.library_view.take() else {
+            return;
+        };
+        let known = |i: &usize| self.source.stable_id(*i).is_some();
+        let at = self.displayed_item.filter(known).unwrap_or(0);
+        let start = (0..at).filter(known).count();
+        let items = (0..self.source.len()).filter_map(|i| self.source.library_item(i).cloned());
+        let items = items.collect();
+        self.put_up_again(view, items, start, Vec::new(), None);
     }
 
     /// Put `items` on screen as the open album, at `start`. `errands` go on, for the photos at
@@ -606,11 +643,17 @@ impl AppCore {
         let shown = is_gone(self.displayed_item);
         let id = self.displayed_item.and_then(|i| self.source.stable_id(i));
         let ours = id.is_some_and(|id| view.leaving.contains(id));
-        // As after deleting: the one after it, or before it at the end.
+        // The next one the way someone is going, or else the closest: people open a library at its newest
+        // photo and walk back from there.
+        let back = self.playlist.last_direction() == Direction::Backward;
         let to = (shown || is_gone(at)).then(|| {
             let at = at.unwrap_or(0);
-            let mut near = (at..self.source.len()).chain((0..at).rev());
-            near.find(|&i| !is_gone(Some(i)))
+            let (on, before) = (at..self.source.len(), (0..at).rev());
+            let left = |i: &usize| !is_gone(Some(*i));
+            match back {
+                true => before.chain(on).find(left),
+                false => on.chain(before).find(left),
+            }
         });
         let mut lost = 0;
         if let Some(lib) = &mut self.library {
@@ -679,7 +722,7 @@ impl AppCore {
         let place = |i: usize| (0..i).filter(stays).count();
         let items = (0..self.source.len())
             .filter(stays)
-            .filter_map(|i| self.source.library_item(i).cloned())
+            .map(|i| self.source.library_item(i).cloned().unwrap_or_default())
             .collect();
         // A copy of a photo that stays goes on.
         let errands = self

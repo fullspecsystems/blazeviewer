@@ -25,6 +25,9 @@ pub(super) fn item_id(source: &dyn ItemSource, item: usize) -> String {
     if let Some(id) = source.stable_id(item) {
         return id.to_string();
     }
+    if source.remote() {
+        return String::new(); // the library hasn't said yet which photo that is
+    }
     match source.path(item) {
         Some(p) => path_id(p),
         // Two discs in different folders can both be called "Disc 1".

@@ -7,7 +7,7 @@ use blaze_source::library::CollectionId;
 
 impl AppCore {
     /// Which way time goes, in a list the library sorts by date. Not in a burst: that's a moment.
-    fn time_goes(&self) -> Option<Time> {
+    pub(super) fn time_goes(&self) -> Option<Time> {
         if !self.source.remote() || self.in_burst() || self.among_selected() {
             return None;
         }

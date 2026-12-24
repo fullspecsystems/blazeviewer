@@ -570,7 +570,8 @@ impl AppCore {
                     random(true),
                 )
             } else {
-                let wraps = self.playlist.wraps();
+                // Past the end of a list by date it takes two presses, and hardly anyone goes there.
+                let wraps = self.playlist.wraps() && self.time_goes().is_none();
                 (
                     (c + 1 < len).then_some(c + 1).or(wraps.then_some(0)),
                     c.checked_sub(1).or(wraps.then(|| len - 1)),

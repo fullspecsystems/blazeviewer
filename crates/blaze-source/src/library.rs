@@ -41,6 +41,14 @@ pub struct LibraryItem {
     pub name: Option<Arc<str>>,
 }
 
+impl LibraryItem {
+    /// `false` for a place in the list whose photo the library hasn't named yet, which is what
+    /// [`Default`] makes.
+    pub fn is_known(&self) -> bool {
+        !self.id.is_empty()
+    }
+}
+
 /// A place in the library: what its tree is made of and what opens as a deck. Known by its id,
 /// never by its title. Two albums can have one name, and a name can be empty or hold a slash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -123,6 +131,14 @@ impl MediaKind {
 }
 
 impl CollectionId {
+    /// The library's own lists. An album is as someone arranged it, and a burst as it was taken.
+    pub fn goes_by_date(&self) -> bool {
+        matches!(
+            self,
+            CollectionId::All | CollectionId::Favorites | CollectionId::Media(_)
+        )
+    }
+
     pub fn holds_photos(&self) -> bool {
         !matches!(self, CollectionId::Folder(_)) && !self.is_heading()
     }
@@ -156,24 +172,26 @@ pub struct Collection {
     pub takes_photos: bool,
 }
 
-/// Which end of the whole library comes first. Albums always keep their own order.
+/// Which end of the library's own lists comes first. Albums always keep their own order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LibraryOrder {
-    /// The owner's choice (2026-12-22): it's what most people come for.
-    #[default]
     NewestFirst,
+    /// The owner's choice (2026-12-24), as in Apple's Photos: Next goes forward in time. People come
+    /// for the newest ones, so a list opens at its end.
+    #[default]
     OldestFirst,
 }
 
 /// Sort by when each was taken. A library hands the whole lot over in no useful order, and many
 /// photos share a second, so the id settles ties and the deck comes out the same every time.
-/// Photos without a date go last either way.
+/// Photos without a date go to the end where the oldest are, or a list would open at one of those.
 pub fn sort_by_date(items: &mut [LibraryItem], order: LibraryOrder) {
     items.sort_unstable_by(|a, b| {
         let dates = match (a.taken, b.taken) {
             (Some(x), Some(y)) if order == LibraryOrder::NewestFirst => y.cmp(&x),
             (Some(x), Some(y)) => x.cmp(&y),
-            (x, y) => y.is_some().cmp(&x.is_some()),
+            (x, y) if order == LibraryOrder::NewestFirst => y.is_some().cmp(&x.is_some()),
+            (x, y) => x.is_some().cmp(&y.is_some()),
         };
         dates.then_with(|| a.id.cmp(&b.id))
     });
@@ -227,7 +245,16 @@ impl LibrarySource {
     pub fn just(file: HeldFile) -> Self {
         let files = HeldFiles::default();
         files.put(0, file);
-        Self::new(vec![LibraryItem::default()], Arc::new(files))
+        let photo = LibraryItem {
+            id: "file".into(),
+            ..Default::default()
+        };
+        Self::new(vec![photo], Arc::new(files))
+    }
+
+    /// The photo at `i`, once the library has said which one that is.
+    fn known(&self, i: usize) -> Option<&LibraryItem> {
+        self.items.get(i).filter(|item| item.is_known())
     }
 
     fn file(&self, i: usize) -> io::Result<HeldFile> {
@@ -246,11 +273,11 @@ impl ItemSource for LibrarySource {
     }
 
     fn library_item(&self, i: usize) -> Option<&LibraryItem> {
-        self.items.get(i)
+        self.known(i)
     }
 
     fn stable_id(&self, i: usize) -> Option<&str> {
-        self.items.get(i).map(|x| &*x.id)
+        self.known(i).map(|x| &*x.id)
     }
 
     fn logical_size(&self, i: usize) -> Option<(u32, u32)> {
@@ -336,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_library_goes_by_date_with_the_undated_last() {
+    fn the_whole_library_goes_by_date_with_the_undated_among_the_oldest() {
         let at = |id: &str, taken| LibraryItem { taken, ..photo(id) };
         let mut items = vec![
             at("d", None),
@@ -351,7 +378,18 @@ mod tests {
         sort_by_date(&mut items, LibraryOrder::NewestFirst);
         assert_eq!(ids(&items), "eabfcd");
         sort_by_date(&mut items, LibraryOrder::OldestFirst);
-        assert_eq!(ids(&items), "fabecd");
+        assert_eq!(ids(&items), "cdfabe");
+    }
+
+    /// Listing a large library takes half a second, and people see its newest photos before that.
+    #[test]
+    fn a_place_whose_photo_isnt_known_yet_is_only_a_place() {
+        let deck = LibrarySource::new(vec![LibraryItem::default(), photo("b")], Arc::default());
+        assert_eq!(deck.len(), 2);
+        assert_eq!((deck.stable_id(0), deck.name(0)), (None, ""));
+        assert!(deck.library_item(0).is_none() && deck.logical_size(0).is_none());
+        assert!(deck.bytes(0).is_err());
+        assert_eq!(deck.stable_id(1), Some("b"));
     }
 
     #[test]
