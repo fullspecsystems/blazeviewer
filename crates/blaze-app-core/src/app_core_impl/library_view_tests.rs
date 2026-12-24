@@ -18,7 +18,7 @@ use std::sync::{Condvar, Mutex};
 
 /// All: a to f. Album 1: b, d. Folder { album 2: empty and doesn't say so, album 3: f, a }.
 #[derive(Default)]
-struct Fake {
+pub(in crate::app_core_impl) struct Fake {
     shut: Mutex<HashSet<CollectionId>>,
     opened: Condvar,
     asked: Mutex<Vec<(CollectionId, LibraryOrder)>>,
@@ -53,7 +53,7 @@ struct Fake {
     corrected: std::sync::atomic::AtomicUsize,
 }
 
-fn album(n: &str) -> CollectionId {
+pub(in crate::app_core_impl) fn album(n: &str) -> CollectionId {
     CollectionId::Album(n.into())
 }
 
@@ -229,9 +229,9 @@ impl PhotoLibrary for Fake {
     }
 }
 
-struct Rig {
-    core: AppCore,
-    fake: Arc<Fake>,
+pub(in crate::app_core_impl) struct Rig {
+    pub(in crate::app_core_impl) core: AppCore,
+    pub(in crate::app_core_impl) fake: Arc<Fake>,
     seen: Arc<Mutex<Seen>>,
 }
 
@@ -262,7 +262,7 @@ fn opening_with(set: impl FnOnce(&Fake)) -> Rig {
     Rig { core, fake, seen }
 }
 
-fn opened() -> Rig {
+pub(in crate::app_core_impl) fn opened() -> Rig {
     let mut r = opening();
     r.settle();
     assert_eq!(r.at(), (Some(CollectionId::All), Some("a".into())));
@@ -281,7 +281,7 @@ fn opening_quickly(n: usize) -> Rig {
 }
 
 impl Rig {
-    fn jump(&mut self, id: &str) {
+    pub(in crate::app_core_impl) fn jump(&mut self, id: &str) {
         let core = &mut self.core;
         let at = (0..core.source.len()).find(|&i| core.source.stable_id(i) == Some(id));
         core.thumb_jump(at.unwrap());
@@ -317,7 +317,7 @@ impl Rig {
         v.is_some_and(|v| v.loading.is_some() || v.rest.is_some())
     }
 
-    fn pass(&mut self, ms: u64) {
+    pub(in crate::app_core_impl) fn pass(&mut self, ms: u64) {
         for _ in 0..ms.div_ceil(8) {
             self.core.now += Duration::from_millis(8);
             self.core.tick();
@@ -325,7 +325,7 @@ impl Rig {
     }
 
     /// The album that's open, and the photo on screen: whose picture is really there.
-    fn at(&self) -> (Option<CollectionId>, Option<String>) {
+    pub(in crate::app_core_impl) fn at(&self) -> (Option<CollectionId>, Option<String>) {
         let photo = self.seen.lock().unwrap().bound.map(|(id, _, _)| {
             assert_eq!(
                 id.content_gen, self.core.content_gen,
@@ -358,7 +358,7 @@ impl Rig {
         all
     }
 
-    fn said(&self) -> Option<&str> {
+    pub(in crate::app_core_impl) fn said(&self) -> Option<&str> {
         Some(self.core.toast_native.as_ref()?.message.as_str())
     }
 

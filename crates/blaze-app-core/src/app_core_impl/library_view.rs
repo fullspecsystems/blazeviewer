@@ -220,41 +220,40 @@ impl AppCore {
         let timed = self.perf.enabled().then(Instant::now);
         std::thread::spawn(move || {
             let _reader = reader;
-            let begun = timed.map(|t| t.elapsed());
-            if first {
-                // Before the reading, so that nothing can leave unnoticed in between.
-                library.watch(wake.clone());
-            }
-            let watching = timed.map(|t| t.elapsed());
             let tell = |loaded| {
                 if tx.send(loaded).is_ok() {
                     wake();
                 }
             };
-            let quickly = quickly && ready.is_none();
-            let start = quickly.then(|| library.opening(&asked, order, FIRST));
-            match start.flatten() {
-                _ if ready.is_some() => tell(Loaded::All(ready.unwrap_or_default())),
-                Some(start) if !start.items.is_empty() => {
-                    let known = start.items.len();
-                    let found = timed.map(|t| t.elapsed());
-                    tell(Loaded::First(start.list(), known));
-                    if let (Some(t), Some(a), Some(b), Some(c)) = (timed, begun, watching, found) {
-                        eprintln!(
-                            "[perf] library: {}: the worker began after {} ms, watched after {} ms, had the \
-                             first ones after {} ms, and passed them on after {} ms",
-                            asked.kind(),
-                            a.as_millis(),
-                            b.as_millis(),
-                            c.as_millis(),
-                            t.elapsed().as_millis()
-                        );
-                    }
-                    // Also when that was all: a library only watches what it has listed in full.
-                    tell(Loaded::All(library.items(&asked, order)));
+            let took = |what: &str| {
+                if let Some(t) = timed {
+                    let (kind, ms) = (asked.kind(), t.elapsed().as_millis());
+                    eprintln!("[perf] library: {kind}: {what} after {ms} ms");
                 }
-                _ => tell(Loaded::All(library.items(&asked, order))),
-            }
+            };
+            // Getting ready to watch takes a tenth of a second when the library opens. What people see
+            // first doesn't wait for that. All of it is read afterwards, so nothing leaves unnoticed.
+            std::thread::scope(|s| {
+                if first {
+                    s.spawn(|| {
+                        library.watch(wake.clone());
+                        took("watching");
+                    });
+                }
+                let start = (quickly && ready.is_none())
+                    .then(|| library.opening(&asked, order, FIRST))
+                    .flatten();
+                if let Some(start) = start.filter(|s| !s.items.is_empty()) {
+                    let known = start.items.len();
+                    tell(Loaded::First(start.list(), known));
+                    took("passed the first ones on");
+                }
+            });
+            // Also when that was all: a library only watches what it has listed in full.
+            tell(Loaded::All(match ready {
+                Some(items) => items,
+                None => library.items(&asked, order),
+            }));
             // For the line at the foot of the window. The tree is news enough to draw it again.
             crate::places::load();
             if want_tree {
@@ -870,4 +869,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "library_view_tests.rs"]
-mod tests;
+pub(super) mod tests;
