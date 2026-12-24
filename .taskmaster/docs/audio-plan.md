@@ -91,7 +91,14 @@ Engineering prepares the licence and patent assessment for 8; JD decides distrib
     an alias. The Mac's pane follows.
 11. **Subtitles for audio from a transcript** (JD, 2026-12-24, pinned for later, not in this plan):
     a local speech-to-text model, installed separately, shows subtitles for a podcast or any track.
-    Rowan is pinning it as its own task.
+    Rowan pinned it as task #293 (audio and video), with Apple's SpeechAnalyzer (macOS 26) to look at
+    since it needs no install.
+12. **Tracks in a slideshow.** Since #217, a slideshow can play videos and Live Photos (Settings ▸
+    General, off by default); `slide_kind()` (`slide_motion.rs:160`) decides, and today a track would
+    go by as its cover, like a photo. Recommendation: slideshows **skip** tracks, whatever that
+    setting says. A cover for the interval looks like a stray picture, and a whole song stops the
+    show. Music *under* a slideshow (a folder's tracks playing behind the photos) is a different
+    feature, for later if JD wants it.
 
 ### 1.2 Process gate
 
