@@ -2568,7 +2568,7 @@
           {
             "id": 3,
             "title": "Save a rotation as an edit Photos can revert",
-            "description": "Needs the original. Say what happens to earlier edits. Live Photos and videos come later or are left out. || 2026-12-24, the owner: \"would be good to land now\". Built and tried in Apple's library on the test Mac (examples/photos_turn.rs): JPEG, HEIC with HDR, Live Photos, PNG, Undo, a photo another app edited. Open: a photo whose original is only in iCloud, and a real RAW and spatial photo.",
+            "description": "Needs the original. Say what happens to earlier edits. Live Photos and videos come later or are left out. || 2026-12-24, the owner: \"would be good to land now\". Built and tried in Apple's library on the test Mac (examples/photos_turn.rs): JPEG, HEIC with HDR, Live Photos, PNG, Undo, a photo another app edited. Open: a photo whose original is only in iCloud, and a real RAW and spatial photo. || The owner tried RAW photos in their own library: refused, as it should be.",
             "status": "review"
           },
           {
@@ -2592,8 +2592,8 @@
           {
             "id": 7,
             "title": "Select All, with its count",
-            "description": "",
-            "status": "pending"
+            "description": "2026-12-24: Cmd+A (Ctrl+A), in folders and archives too. A message says how many. What a folder or album is still reading joins.",
+            "status": "done"
           },
           {
             "id": 8,
@@ -2965,7 +2965,7 @@
           {
             "id": 23,
             "title": "V11: A photo that leaves elsewhere costs time on the main thread in a large library",
-            "description": "Not needed. Measured with 100,000 photos (how_long_one_photo_less_takes): under 2 ms when one leaves and under 3 ms with the next step, once each.",
+            "description": "Not needed. Measured with 100,000 photos (how_long_it_takes_with_a_huge_library): under 2 ms when one leaves and under 3 ms with the next step, once each.",
             "status": "cancelled"
           },
           {
@@ -3065,6 +3065,17 @@
         "description": "The owner, 2026-12-24: \"I think we just show one image for those, and not like, all 30 from the burst, right?\" Right, and nothing in Blaze says so. Deleting that one deletes the whole burst (measured, see the plan), and only macOS's question gives the number. IDEAS: \"Burst of 30\" in Details and a small mark on the thumbnail, and \"Deleted a burst of 30\" afterwards. PhotoKit: representsBurst, burstIdentifier, and includeAllBurstAssets for the number. The owner sees a mockup first. Looking through a burst's photos and keeping the best would be a feature of its own.",
         "status": "pending",
         "priority": "medium",
+        "dependencies": [
+          88
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 281,
+        "title": "Apple Photos: animated images play (Mac)",
+        "description": "The owner, 2026-12-24: \"animated images (other than live photos) like gifs don't play in Blaze from a Photos Library\", and P does nothing. The cause: what the file says about it came after the small preview had filled in the photo's facts, and was dropped. Fixed: PHAsset's playbackStyle makes it LibraryKind::Animated, so the hint and P know at once. A file on this Mac is fetched when someone rests on the photo, one in iCloud when they press P.",
+        "status": "review",
+        "priority": "high",
         "dependencies": [
           88
         ],

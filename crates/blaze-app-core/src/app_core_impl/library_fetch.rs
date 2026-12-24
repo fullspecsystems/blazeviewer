@@ -393,7 +393,9 @@ impl AppCore {
             // but only look for it on this computer: they can be open for a whole evening of browsing.
             let reads = !lib.files.has(c) && !self.library_video(c);
             let export = reads && self.export_mode_active();
-            let tab = self.text_tab_open() || self.details_lack_the_file(c);
+            // An animation's pictures are only in there, and P should play them right away.
+            let tab =
+                self.text_tab_open() || self.details_lack_the_file(c) || self.library_animation(c);
             let here = (could || export || (reads && tab))
                 && !lib.has_failed(c, Want::Here)
                 && !coming_already;

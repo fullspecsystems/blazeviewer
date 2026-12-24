@@ -46,6 +46,49 @@ impl AppCore {
         }
     }
 
+    /// All there is in the open folder, archive or album. What's still being read joins them.
+    pub fn select_all(&mut self) {
+        // In the Selected view they are already, and nobody would see the others.
+        if !self.selection.only {
+            let source = self.source.clone();
+            let all = (0..source.len()).map(|i| (i, item_id(source.as_ref(), i)));
+            self.selection.set(all, true);
+            self.selection.all = self.deck_grows().then(Default::default);
+            self.selection_changed();
+        }
+        match self.selection.all {
+            Some(_) => self.show_toast("Selecting everything…"),
+            None => self.say_all_selected(),
+        }
+    }
+
+    /// The one moment to see how many that is, before anyone does something with them all.
+    fn say_all_selected(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let words = self.selection_words();
+        let key = self.shortcut_for(Action::ShowSelected);
+        self.show_toast(&match self.thumbs_visible() || key.is_empty() {
+            true => format!("{words} selected"),
+            false => format!("{words} selected. {key} shows what's selected."),
+        });
+    }
+
+    /// More of this folder or album is on its way.
+    fn deck_grows(&self) -> bool {
+        let rest = self.library_view.as_ref().and_then(|v| v.rest.as_ref());
+        self.scanning || rest.is_some_and(|r| r.items_due)
+    }
+
+    /// Someone has selected everything, and now it's all here.
+    pub(super) fn all_is_here(&mut self) {
+        if self.selection.all.is_some() && !self.deck_grows() {
+            self.selection.all = None;
+            self.say_all_selected();
+        }
+    }
+
     pub fn deselect_all(&mut self) {
         self.selection.clear();
         self.selection_changed();
@@ -81,7 +124,10 @@ impl AppCore {
             "item"
         };
         let s = if items.len() == 1 { "" } else { "s" };
-        let words = format!("{} {noun}{s}", items.len());
+        let words = format!(
+            "{} {noun}{s}",
+            blaze_hud::hud::format_thousands(items.len() as u64)
+        );
         *known = Some((changes, words.clone()));
         words
     }

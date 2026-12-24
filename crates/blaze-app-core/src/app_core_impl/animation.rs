@@ -161,7 +161,7 @@ impl AppCore {
             return;
         }
         if self.has_motion(item) {
-            self.start_animation_decode(item, AnimWant::Play);
+            self.want_animation(item, AnimWant::Play);
         } else {
             self.dead_press();
         }
@@ -209,7 +209,17 @@ impl AppCore {
             return;
         }
         if self.has_motion(item) {
-            self.start_animation_decode(item, AnimWant::Step(delta));
+            self.want_animation(item, AnimWant::Step(delta));
+        }
+    }
+
+    /// Someone asked for it. A photo library may have to send the file first.
+    fn want_animation(&mut self, item: usize, want: AnimWant) {
+        if self.file_not_here(item) {
+            self.anim_hint_shown_for = Some(item); // engaged
+            self.run_errand(item, crate::library_fetch::Errand::Animate(want));
+        } else {
+            self.start_animation_decode(item, want);
         }
     }
 
@@ -696,7 +706,17 @@ impl AppCore {
     /// Whether item `item` has an on-demand motion component to play on `P` — either an
     /// animated container (GIF/APNG/WebP/HEIF sequence) or a Live Photo's `.mov`.
     pub fn has_motion(&mut self, item: usize) -> bool {
-        self.current_is_animated(item) || self.live_motion_path(item).is_some()
+        self.current_is_animated(item)
+            || self.library_animation(item)
+            || self.live_motion_path(item).is_some()
+    }
+
+    /// Whether the photo on screen is an animated image: by its file, or because the library says so.
+    pub(super) fn shows_animation(&self) -> bool {
+        self.current.as_ref().is_some_and(|m| m.animated.is_some())
+            || self
+                .displayed_item
+                .is_some_and(|i| self.library_animation(i))
     }
 
     /// Whether the currently displayed item has a playable motion component — the macOS
@@ -894,7 +914,7 @@ impl AppCore {
         if self.eager_prep_failed == Some(item) {
             return None; // failed once here; `P` retries, the idle loop doesn't
         }
-        if !self.has_motion(item) {
+        if !self.has_motion(item) || self.file_not_here(item) {
             return None;
         }
         // A session-route Live Photo never decodes its whole clip ahead (task #216): it

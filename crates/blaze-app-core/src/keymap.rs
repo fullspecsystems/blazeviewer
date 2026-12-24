@@ -292,6 +292,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::DeletePermanent,
             Action::ToggleSelected,
             Action::ShowSelected,
+            Action::SelectAll,
             Action::DeselectAll,
             Action::DeleteSelected,
             #[cfg(target_os = "macos")]
@@ -780,6 +781,14 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
         // V looks like the checkmark it makes (task #259).
         one(Action::ToggleSelected, "V"),
         one(Action::ShowSelected, "Shift+V"),
+        one(
+            Action::SelectAll,
+            if cfg!(target_os = "macos") {
+                "Cmd+A"
+            } else {
+                "Ctrl+A"
+            },
+        ),
         one(
             Action::DeselectAll,
             if cfg!(target_os = "macos") {

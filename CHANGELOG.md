@@ -11,7 +11,7 @@ with any pre-release suffix carried only by the tag.
 
 - **Your Apple Photos library, on the Mac.** Choose File > Open Photos Library (Option-Command-O) to
   browse it at Blaze's speed, with your albums, favorites and media types in the panel on the left.
-  Videos and Live Photos play. macOS asks for your permission first. Hidden photos stay hidden.
+  Videos, Live Photos and animated images play. macOS asks for your permission first. Hidden photos stay hidden.
 - Photos that are only in iCloud show right away in a smaller size, and the original loads when you
   stay on one for a moment. Photos keeps what it downloads on your Mac. With less than 16 GB free,
   Blaze stops loading originals as you browse. To use less space, or to load more ahead, change
@@ -37,6 +37,8 @@ with any pre-release suffix carried only by the tag.
 - The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
   slideshow then go through those alone. The buttons below send files to one of your Quick Sort
   folders or to the Trash, and one Undo brings them all back.
+- **Select All** (Command-A, or Ctrl+A on Windows and Linux) selects everything in the open folder,
+  archive or album, and says how many that is.
 - Each folder keeps its selection until you quit. Nothing about it is saved, so Blaze asks before
   it quits when five or more photos are selected.
 - **Dates while moving fast.** The date goes by while you hold a key to race through your photos:

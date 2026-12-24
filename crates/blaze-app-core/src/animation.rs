@@ -249,7 +249,7 @@ impl Playback {
 }
 
 /// What to do with an animation decode once it lands.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimWant {
     /// Eager prep on dwell: stash it ready (no visible change; `P` is then instant).
     Eager,

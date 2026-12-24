@@ -611,11 +611,12 @@ final class MenuBar: NSObject {
             textItem("Cut", #selector(NSText.cut(_:)), key: "x"),
             item("copy", "Copy", key: "c"),
             textItem("Paste", #selector(NSText.paste(_:)), key: "v"),
-            textItem("Select All", #selector(NSText.selectAll(_:)), key: "a"),
             sep(),
-            // The photos with a checkmark (task #259). Their keys (V, ⇧V, ⇧⌘A) are the keymap's.
+            // The photos with a checkmark (task #259). The keys V, ⇧V and ⇧⌘A are the keymap's. In
+            // text, Select All is about the text (`TextFocus`).
             item("toggle_selected", "Select", enabled: false),
             item("show_selected", "Show Selected"),
+            item("select_all", "Select All", key: "a"),
             item("deselect_all", "Deselect All", enabled: false),
             sep(),
             item("copy_path", "Copy File Path", key: "C", mods: [.command, .shift]),

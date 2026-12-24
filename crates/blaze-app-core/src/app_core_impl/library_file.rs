@@ -34,6 +34,12 @@ impl AppCore {
         known.is_some_and(|i| i.kind == LibraryKind::LivePhoto)
     }
 
+    /// Whether the library says it's animated. Its file, with all the pictures, may not be here.
+    pub(super) fn library_animation(&self, item: usize) -> bool {
+        let known = self.source.library_item(item);
+        known.is_some_and(|i| i.kind == LibraryKind::Animated)
+    }
+
     /// What kind of file the photo on screen is, going by what the library says. Its own file may
     /// not be here.
     pub(super) fn library_format(&self) -> Option<std::borrow::Cow<'static, str>> {
@@ -163,6 +169,7 @@ impl AppCore {
         let kind = match known.kind {
             LibraryKind::Photo => "Photo",
             LibraryKind::LivePhoto => "Live Photo",
+            LibraryKind::Animated => "Animated Image",
             LibraryKind::Video { .. } => "Video",
         };
         rows.push(pair("Kind", kind.into()));
@@ -331,6 +338,13 @@ impl AppCore {
                 }
                 self.show_toast("Reading text…");
             }
+            // Whoever has moved on since doesn't want it any more.
+            Errand::Animate(want) => {
+                let here = self.displayed_item == Some(item) && self.target_item == Some(item);
+                if here && self.playback.is_none() {
+                    self.start_animation_decode(item, want);
+                }
+            }
         }
     }
 
@@ -348,6 +362,7 @@ mod tests {
     use crate::app_core_impl::library_fetch::tests::{rig, Does, Rig, LAPTOP};
     use crate::app_core_impl::test_support::{clipboard_text_effects, text_result};
     use crate::library_fetch::{Downloads, Event};
+    use blaze_source::library::LibraryItem;
 
     fn file(width: u32) -> Event {
         let mut bytes = Vec::new();
@@ -425,6 +440,145 @@ mod tests {
         );
         r.pass(1000);
         assert_eq!(r.started(Want::Full), vec![0]);
+    }
+
+    /// Two pictures of one pixel each, half a second apart.
+    fn gif() -> Event {
+        let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\xFF\0\0\0\0\xFF".to_vec();
+        for color in [b"\x02\x02\x44\x01\0", b"\x02\x02\x4C\x01\0"] {
+            bytes.extend(b"!\xF9\x04\0\x32\0\0\0,\0\0\0\0\x01\0\x01\0\0");
+            bytes.extend(color);
+        }
+        bytes.push(b';');
+        Event::File(HeldFile {
+            bytes: Arc::new(bytes),
+            ext: "gif".into(),
+        })
+    }
+
+    /// Three that the library calls animated. Their files come when a test sends them.
+    fn animated(on_mac: bool) -> Rig {
+        let mut r = rig(3, Does::Answers, Does::Answers, Does::Never, LAPTOP);
+        r.core.native_toast = true;
+        r.on_mac(on_mac);
+        let item = |i: usize| LibraryItem {
+            id: format!("a-{i}").into(),
+            width: 240,
+            height: 180,
+            kind: LibraryKind::Animated,
+            ..Default::default()
+        };
+        let deck = LibrarySource::new((0..3).map(item).collect(), r.files.clone());
+        let deck = Arc::new(deck);
+        r.core
+            .install_playlist(deck, "x".into(), None, false, 0, false);
+        r.pass(1500);
+        r
+    }
+
+    /// Until `there` says so. The worker with the pictures is a real one, and slow the first time.
+    fn wait_for(r: &mut Rig, there: impl Fn(&AppCore) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !there(&r.core) {
+            assert!(Instant::now() < end, "it never came");
+            std::thread::sleep(Duration::from_millis(1));
+            r.pass(1);
+        }
+    }
+
+    fn plays(r: &mut Rig) -> (bool, usize) {
+        wait_for(r, |core| core.playback.is_some());
+        let playback = r.core.playback.as_ref().unwrap();
+        (playback.is_playing(), playback.index())
+    }
+
+    #[test]
+    fn p_plays_an_animation_from_icloud_once_its_file_is_here() {
+        let mut r = animated(false);
+        assert_eq!(
+            r.core.play_hint_kind(),
+            2,
+            "it can be told without the file"
+        );
+        assert!(r.core.play_hint_seq > 0 && r.core.current_has_motion());
+        assert!(r.started(Want::Full).is_empty() && r.core.info_line_is_animated());
+        r.core.toggle_play_pause();
+        r.pass(50);
+        assert_eq!(toast(&r), "Loading the original photo…");
+        assert_eq!(r.started(Want::Full), vec![0]);
+        r.send(r.tokens(Want::Full)[0], gif());
+        assert_eq!(plays(&mut r), (true, 0));
+        assert_eq!(r.core.play_hint_kind(), 0);
+    }
+
+    #[test]
+    fn an_animation_on_this_mac_is_ready_before_anyone_presses_p() {
+        let mut r = animated(true);
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif());
+        wait_for(&mut r, |core| core.prepared.is_some());
+        assert!(r.core.playback.is_none(), "nothing starts by itself");
+        r.core.toggle_play_pause();
+        assert!(r.core.playback.as_ref().unwrap().is_playing(), "at once");
+        assert_eq!(toast(&r), "");
+        assert!(r.started(Want::Full).is_empty());
+    }
+
+    /// The library calls it a photo. Its file says otherwise, once it's here.
+    #[test]
+    fn a_file_can_turn_out_to_be_animated() {
+        let mut r = browsing();
+        assert!(!r.core.current_has_motion() && r.core.play_hint_kind() == 0);
+        let mut image = crate::app_core_impl::test_support::rgba_full(480, 360, 480, 360);
+        image.animated = Some(blaze_decode::AnimationKind::Webp);
+        let (epoch, deck) = (r.core.epoch, r.core.content_gen);
+        let whole = blaze_core::RepKind::Original;
+        let landed = Outcome::synthetic(0, epoch, deck, whole, Ok(image));
+        r.core.pending_uploads.push(landed);
+        r.pass(50);
+        assert!(r.core.current_has_motion() && r.core.play_hint_kind() == 2);
+    }
+
+    /// Its picture came ahead of time, so nothing else would fetch the file for it.
+    #[test]
+    fn the_next_animation_is_ready_soon_after_someone_gets_there() {
+        let mut r = animated(true);
+        let asked = |r: &Rig, i| r.started(Want::Here).iter().filter(|&&n| n == i).count();
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif());
+        wait_for(&mut r, |core| core.prepared.is_some());
+        r.pass(3000);
+        assert_eq!(asked(&r, 1), 1, "ahead of time");
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif());
+        r.pass(500);
+        r.files.keep(|_| false);
+        r.core.advance(Nav::Forward);
+        r.pass(1000);
+        assert_eq!((r.core.displayed_item, asked(&r, 1)), (Some(1), 2));
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif());
+        wait_for(&mut r, |core| {
+            core.prepared.as_ref().is_some_and(|p| p.item == 1)
+        });
+    }
+
+    #[test]
+    fn a_step_shows_the_next_picture_and_stays_there() {
+        let mut r = animated(false);
+        r.core.frame_step(1);
+        r.pass(50);
+        r.send(r.tokens(Want::Full)[0], gif());
+        assert_eq!(plays(&mut r), (false, 1));
+    }
+
+    #[test]
+    fn an_animation_that_someone_has_left_doesnt_start() {
+        let mut r = animated(false);
+        r.core.toggle_play_pause();
+        r.pass(50);
+        r.core.advance(Nav::Forward);
+        r.pass(400);
+        r.send(r.tokens(Want::Full)[0], gif());
+        r.pass(1000);
+        assert!(r.core.playback.is_none() && r.core.anim_decode.is_none());
+        assert_eq!(r.core.displayed_item, Some(1));
     }
 
     /// The photo on screen is being used, and an earlier one's file arrives for its copy.

@@ -28,6 +28,9 @@ pub struct Selection {
     items: Arc<[usize]>,
     /// The Thumbnails panel shows only these, and Next goes from one to the next.
     pub only: bool,
+    /// Someone has selected them all while the deck was still being read. The rest joins, but for
+    /// those that were taken out since.
+    pub(crate) all: Option<HashSet<String>>,
     /// The last one that was clicked, for Shift.
     anchor: Option<usize>,
     changes: u64,
@@ -74,6 +77,9 @@ impl Selection {
             } else {
                 now.remove(&item);
                 self.ids.remove(&id);
+                if let Some(but) = &mut self.all {
+                    but.insert(id);
+                }
             }
         }
         self.place_at(now);
@@ -125,6 +131,7 @@ impl Selection {
         self.ids.clear();
         self.place_at(HashSet::new());
         self.only = false;
+        self.all = None;
         self.anchor = None;
     }
 
@@ -161,9 +168,18 @@ impl Selection {
             self.left.clear();
             self.ids = self.elsewhere.remove(place).unwrap_or_default();
             self.only = false;
+            self.all = None;
         }
         self.anchor = None;
-        self.find(0, HashSet::new(), ids);
+        if let Some(but) = &self.all {
+            // The same folder or album, listed anew while it was still being read.
+            let all = ids().enumerate().filter(|(_, id)| !but.contains(id));
+            let (at, ids): (HashSet<_>, Vec<_>) = all.unzip();
+            self.ids.extend(ids);
+            self.place_at(at);
+        } else {
+            self.find(0, HashSet::new(), ids);
+        }
     }
 
     /// Whether this place is one where nothing can be done with a selection.
@@ -194,7 +210,10 @@ impl Selection {
         first: usize,
         ids: impl FnOnce() -> I,
     ) {
-        if self.missing {
+        if self.all.is_some() {
+            let new = ids().enumerate().map(|(i, id)| (first + i, id));
+            self.set(new, true);
+        } else if self.missing {
             self.find(first, self.items.iter().copied().collect(), ids);
         }
     }

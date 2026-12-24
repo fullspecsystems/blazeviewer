@@ -17,6 +17,8 @@ pub enum LibraryKind {
     Photo,
     /// A photo with a moment of video around it.
     LivePhoto,
+    /// A GIF and the like. The pictures it's made of are in its file.
+    Animated,
     Video {
         seconds: u32,
     },

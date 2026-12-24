@@ -405,6 +405,11 @@ impl Rig {
         }
     }
 
+    /// Whether the photos' files are on this computer.
+    pub(crate) fn on_mac(&self, on: bool) {
+        self.fake.on_mac.store(on, Ordering::Relaxed);
+    }
+
     pub(crate) fn started(&self, want: Want) -> Vec<usize> {
         let l = self.fake.started.lock().unwrap();
         l.iter()

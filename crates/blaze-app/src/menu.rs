@@ -294,7 +294,7 @@ pub enum MenuAction {
     /// File ▸ Quick Sort ▸ *slot* (task #136) — carries the slot index, since the flyout's
     /// rows are built from the user's configured folders rather than a fixed item list.
     QuickSort(u8),
-    /// Select, Show Selected, Deselect All and Delete Selected (task #259).
+    /// Select, Show Selected, Select All, Deselect All and Delete Selected (task #259).
     Selection(Action),
     /// File ▸ Move Selected To ▸ *slot*.
     SortSelected(u8),
@@ -511,6 +511,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
             Some(
                 a @ (Action::ToggleSelected
                 | Action::ShowSelected
+                | Action::SelectAll
                 | Action::DeselectAll
                 | Action::DeleteSelected),
             ) => MenuAction::Selection(a),
@@ -777,6 +778,7 @@ pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::Qu
 pub struct SelectionItems {
     toggle: MenuItem,
     show: CheckMenuItem,
+    all: MenuItem,
     deselect: MenuItem,
     delete: MenuItem,
     /// File ▸ Move Selected To.
@@ -793,6 +795,7 @@ impl SelectionItems {
         Self {
             toggle: new(Action::ToggleSelected, "Select"),
             show: check_item(show.id(), &labeled(keymap, "Show Selected", show)),
+            all: new(Action::SelectAll, "Select All"),
             deselect: new(Action::DeselectAll, "Deselect All"),
             delete: new(Action::DeleteSelected, "Delete Selected"),
             sort: Submenu::new("Move Selected To", true),
@@ -805,6 +808,7 @@ impl SelectionItems {
             .set_text(labeled(keymap, label, Action::ToggleSelected));
         self.toggle.set_enabled(s.compare_pin_enabled); // a photo is on screen
         self.show.set_checked(s.selection.only);
+        self.all.set_enabled(s.compare_pin_enabled);
         self.deselect.set_enabled(s.selection.count > 0);
         self.delete.set_enabled(s.selection.files);
     }
@@ -877,6 +881,7 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
         &sep(),
         &selection.toggle,
         &selection.show,
+        &selection.all,
         &selection.deselect,
         &sep(),
         &item(ids::COPY, "Copy\tCtrl+C"),
@@ -1293,6 +1298,11 @@ pub fn menu_bar_spec(
                     &l("Show Selected", Action::ShowSelected),
                     true,
                     s.selection.only,
+                ),
+                item(
+                    MenuAction::Selection(Action::SelectAll),
+                    &l("Select All", Action::SelectAll),
+                    s.compare_pin_enabled,
                 ),
                 item(
                     MenuAction::Selection(Action::DeselectAll),
@@ -2144,7 +2154,11 @@ mod tests {
             "documentation"
         );
         assert_eq!(action_for(ids::ABOUT), Some(MenuAction::About));
-        for action in [Action::ToggleSelected, Action::DeleteSelected] {
+        for action in [
+            Action::ToggleSelected,
+            Action::SelectAll,
+            Action::DeleteSelected,
+        ] {
             assert_eq!(action_for(action.id()).unwrap().to_action(), action);
         }
         assert_eq!(

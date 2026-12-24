@@ -54,9 +54,7 @@ impl AppCore {
             3
         } else if self.is_live_photo(item) || self.library_live_photo(item) {
             1
-        } else if self.current.as_ref().is_some_and(|m| m.animated.is_some())
-            || self.item_is_video(item)
-        {
+        } else if self.shows_animation() || self.item_is_video(item) {
             2
         } else if self.live_model_ready() && !self.live_model.active {
             4

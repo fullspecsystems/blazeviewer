@@ -142,6 +142,8 @@ pub enum Action {
     ToggleSelected,
     /// Show only the selected photos in the Thumbnails panel, or all of them again (`Shift+V`).
     ShowSelected,
+    /// Everything in the open folder, archive or album (`Ctrl+A`, ⌘A on a Mac).
+    SelectAll,
     DeselectAll,
     /// Everything that's selected goes to the Trash. No default key: `Del` is for the photo on
     /// screen.
@@ -280,6 +282,7 @@ const BASE_ACTIONS: &[Action] = &[
     Action::Thumbnails,
     Action::ToggleSelected,
     Action::ShowSelected,
+    Action::SelectAll,
     Action::DeselectAll,
     Action::DeleteSelected,
     Action::AddToAlbum,
@@ -451,6 +454,7 @@ impl Action {
             Action::Thumbnails => "thumbnails",
             Action::ToggleSelected => "toggle_selected",
             Action::ShowSelected => "show_selected",
+            Action::SelectAll => "select_all",
             Action::DeselectAll => "deselect_all",
             Action::DeleteSelected => "delete_selected",
             Action::AddToAlbum => "add_to_album",
@@ -580,6 +584,7 @@ impl Action {
             Action::Thumbnails => "Thumbnails",
             Action::ToggleSelected => "Select or deselect",
             Action::ShowSelected => "Show selected",
+            Action::SelectAll => "Select all",
             Action::DeselectAll => "Deselect all",
             Action::DeleteSelected if cfg!(target_os = "macos") => "Delete selected",
             Action::DeleteSelected => "Delete selected to Recycle Bin",

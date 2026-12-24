@@ -91,6 +91,8 @@ pub(crate) enum Errand {
     /// Copy the picture, turned the way it was when they asked.
     Copy(Rotation),
     CopyText(Rotation),
+    /// Play the animation, or go to its next picture.
+    Animate(crate::animation::AnimWant),
 }
 
 impl Errand {

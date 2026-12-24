@@ -12,6 +12,8 @@ enum TextFocus {
         switch id {
         case "copy" where text.selectedRange().length > 0 || text.isEditable:
             text.copy(nil)
+        case "select_all":
+            text.selectAll(nil)
         case "undo" where text.isEditable:
             text.undoManager?.undo()
         default:

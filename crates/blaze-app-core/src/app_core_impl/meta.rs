@@ -531,7 +531,7 @@ impl AppCore {
         // A Live Photo (its pairing is resolved into `live_motion_cache` when the panel
         // opens) or an animated container. Neither → nothing to add.
         let is_live = self.is_live_photo(item);
-        let is_animated = self.current.as_ref().and_then(|m| m.animated).is_some();
+        let is_animated = self.shows_animation();
         // Frame/timing detail needs a decoded sequence — the live playback, or the one
         // eagerly prepped for this item.
         let detail: Option<(usize, usize, Duration, u32)> = if let Some(pb) = &self.playback {

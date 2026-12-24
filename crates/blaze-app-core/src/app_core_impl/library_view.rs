@@ -331,6 +331,8 @@ impl AppCore {
         view.leaving.clear();
         view.favorites.clear();
         view.up_since = Some(self.now);
+        // All of the last album, that was. To a selection the whole library is one place.
+        self.selection.all = None;
 
         let start = at
             .and_then(|at| items.iter().position(|i| i.id == at))

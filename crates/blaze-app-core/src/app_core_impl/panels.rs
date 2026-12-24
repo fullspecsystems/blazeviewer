@@ -262,6 +262,7 @@ impl AppCore {
                     row("Export: show the original", sc(Action::CompareToggle)),
                     row("Select or deselect", sc(Action::ToggleSelected)),
                     row("Show selected", sc(Action::ShowSelected)),
+                    row("Select all", sc(Action::SelectAll)),
                     row("Deselect all", sc(Action::DeselectAll)),
                     row("Undo", sc(Action::Undo)),
                     row(&trash, sc(Action::Delete)),
@@ -760,7 +761,7 @@ impl AppCore {
     /// the native shell shows a motion mark by the codec. Distinct from a Live Photo, which has
     /// its own mark (`info_line_is_live`).
     pub fn info_line_is_animated(&self) -> bool {
-        !self.info_line_is_live() && self.current.as_ref().is_some_and(|m| m.animated.is_some())
+        !self.info_line_is_live() && self.current.is_some() && self.shows_animation()
     }
 
     /// Whether the displayed item is a video (task 79.9): the info line shows a film

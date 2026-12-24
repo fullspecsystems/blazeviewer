@@ -50,6 +50,8 @@ The largest news of the next release. It needs a guide of its own, and a place o
   corner shows that it's selected. It's a sign, not a button.
 - A thumbnail shows a circle in its top right corner when the pointer is over it, to click.
   **Shift-click** selects everything from the last click to this one.
+- **Select All** (⌘A, Ctrl+A; Edit menu) selects everything in the open folder, archive or album. A message says
+  how many. While a large folder is still being read, the rest joins. In a text field, the key selects the text.
 - **All | Selected** at the top of the Thumbnails panel, also **Shift+V**. While it shows Selected, Next,
   Previous, Random and the slideshow go through those only.
 - At the panel's foot: how many, **Deselect** (⇧⌘A, Ctrl+Shift+A), **Move to…** with the Quick Sort folders

@@ -1889,8 +1889,8 @@ impl PhotoLibrary for Huge {
 }
 
 #[test]
-#[ignore = "a measurement: cargo test --release -p blaze-app-core one_photo_less -- --ignored --nocapture"]
-fn how_long_one_photo_less_takes() {
+#[ignore = "a measurement: cargo test --release -p blaze-app-core huge_library -- --ignored --nocapture"]
+fn how_long_it_takes_with_a_huge_library() {
     let huge = Arc::new(Huge::default());
     let mut core = test_core();
     core.open_library(huge.clone(), LibraryOptions::default(), Arc::new(|| {}));
@@ -1916,5 +1916,8 @@ fn how_long_one_photo_less_takes() {
             c.displayed_item = c.playlist.current();
             c.advance(Nav::Forward);
         });
+        time("select all", &|c| c.select_all());
+        time("take one out", &|c| c.toggle_selected());
+        time("deselect all", &|c| c.deselect_all());
     }
 }

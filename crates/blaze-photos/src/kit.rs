@@ -37,11 +37,12 @@ use objc2_foundation::{
 use objc2_image_io::CGImagePropertyOrientation;
 use objc2_photos::{
     PHAccessLevel, PHAsset, PHAssetCollection, PHAssetCollectionSubtype, PHAssetCollectionType,
-    PHAssetMediaSubtype, PHAssetMediaType, PHAssetResource, PHAssetResourceType,
-    PHAuthorizationStatus, PHCollection, PHCollectionEditOperation, PHCollectionList,
-    PHFetchOptions, PHFetchResult, PHImageContentMode, PHImageManager, PHImageRequestID,
-    PHImageRequestOptions, PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode,
-    PHImageRequestOptionsVersion, PHImageResultIsDegradedKey, PHPhotoLibrary,
+    PHAssetMediaSubtype, PHAssetMediaType, PHAssetPlaybackStyle, PHAssetResource,
+    PHAssetResourceType, PHAuthorizationStatus, PHCollection, PHCollectionEditOperation,
+    PHCollectionList, PHFetchOptions, PHFetchResult, PHImageContentMode, PHImageManager,
+    PHImageRequestID, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode,
+    PHImageRequestOptionsResizeMode, PHImageRequestOptionsVersion, PHImageResultIsDegradedKey,
+    PHPhotoLibrary,
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -258,6 +259,9 @@ fn described(photos: impl Iterator<Item = Retained<PHAsset>>) -> (Vec<LibraryIte
                         .contains(PHAssetMediaSubtype::PhotoLive) =>
                     {
                         LibraryKind::LivePhoto
+                    }
+                    _ if asset.playbackStyle() == PHAssetPlaybackStyle::ImageAnimated => {
+                        LibraryKind::Animated
                     }
                     _ => LibraryKind::Photo,
                 },

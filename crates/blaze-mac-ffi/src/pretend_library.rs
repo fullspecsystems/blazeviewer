@@ -191,6 +191,7 @@ fn item(i: usize, path: &Path) -> Option<LibraryItem> {
     let kind = match () {
         () if is_film(path) => LibraryKind::Video { seconds: 5 },
         () if path.with_extension("mov").exists() => LibraryKind::LivePhoto,
+        () if path.extension().is_some_and(|e| e == "gif") => LibraryKind::Animated,
         () => LibraryKind::Photo,
     };
     let known = is_film(path).then_some((1280, 720));

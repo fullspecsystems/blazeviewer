@@ -63,6 +63,57 @@ fn v_selects_the_photo_on_screen_and_takes_it_out_again() {
     assert_eq!(core.selection_state(), Default::default());
 }
 
+#[test]
+fn select_all_says_how_many() {
+    let mut core = five();
+    core.dispatch_action(Action::SelectAll);
+    assert_eq!(*core.selection.items(), [0, 1, 2, 3, 4]);
+    let shown = said(&core).unwrap().to_string();
+    assert!(shown.starts_with("5 photos selected. "), "{shown}");
+    // With the panel open, its foot says how to go on.
+    core.dispatch_action(Action::Thumbnails);
+    core.dispatch_action(Action::SelectAll);
+    assert_eq!(said(&core), Some("5 photos selected"));
+    // In the Selected view, nobody sees the others.
+    core.dispatch_action(Action::DeselectAll);
+    core.click_selected(2, false);
+    core.dispatch_action(Action::ShowSelected);
+    core.dispatch_action(Action::SelectAll);
+    assert_eq!(*core.selection.items(), [2]);
+    assert_eq!(said(&core), Some("1 photo selected"));
+}
+
+/// A large folder is still being read. Everything means what comes later as well, but nothing that
+/// turns up once it has been read.
+#[test]
+fn select_all_goes_on_while_the_folder_is_read() {
+    let names = |n: usize| {
+        let names: Vec<_> = (0..n).map(|i| format!("{i:04}.jpg")).collect();
+        photos_named(&names.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let mut core = test_core();
+    core.native_toast = true;
+    core.scanning = true;
+    core.rebuild_playlist(names(10), PathBuf::from("photos"), None, false, 0);
+    core.dispatch_action(Action::SelectAll);
+    assert_eq!(said(&core), Some("Selecting everything…"));
+    core.extend_playlist(names(1200));
+    assert_eq!(core.selection.len(), 1200);
+    core.click_selected(3, false); // not that one
+    core.deck_reordered = true;
+    core.extend_playlist(names(1300)); // listed anew, in the final order
+    assert_eq!(core.selection.len(), 1299);
+    assert!(!core.is_selected(3), "still not that one");
+    core.toast_native = None;
+    core.tick();
+    assert_eq!(said(&core), None, "it isn't read to its end");
+    core.handle(contract::CoreEvent::ScanDone);
+    core.tick();
+    assert!(said(&core).unwrap().starts_with("1,299 photos selected"));
+    core.extend_playlist(names(1301));
+    assert_eq!(core.selection.len(), 1299);
+}
+
 /// Someone presses a key and V in one go: the check goes to the photo they see.
 #[test]
 fn a_photo_thats_on_its_way_isnt_selected_yet() {

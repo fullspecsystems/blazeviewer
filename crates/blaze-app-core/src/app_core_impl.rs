@@ -703,6 +703,7 @@ impl AppCore {
             Action::Thumbnails => self.toggle_thumbnails(),
             Action::ToggleSelected => self.toggle_selected(),
             Action::ShowSelected => self.show_selected_cmd(),
+            Action::SelectAll => self.select_all(),
             Action::DeselectAll => self.deselect_all(),
             // In a photo library that can be changed, deleting is the library's business.
             Action::DeleteSelected if self.library_can_change() => self.delete_from_library(true),
@@ -1583,6 +1584,7 @@ impl AppCore {
         // 1. Absorb finished decodes (uploads; presents the target if it arrived). A photo
         // library's pictures join them, and what's still missing is asked for after.
         self.poll_library_view();
+        self.all_is_here();
         self.poll_library(now);
         self.drain_results();
         self.request_library();
@@ -4824,6 +4826,16 @@ impl AppCore {
                 // Every poster cut carries the clip's display size, so take it. Videos only:
                 // a model's decode reports its render size, which differs per fit.
                 self.adopt_full_size(item, img);
+            } else if img.animated.is_some() {
+                // A photo library's first picture comes without a file, which is what tells.
+                if let Some(m) = self.meta_cache.get_mut(&item) {
+                    m.animated = img.animated;
+                }
+                if self.displayed_item == Some(item) {
+                    if let Some(cur) = self.current.as_mut() {
+                        cur.animated = img.animated;
+                    }
+                }
             } else if img.recovered.is_some() {
                 // The cache was seeded by whichever decode landed FIRST — for the parked
                 // target that's usually the preview (often a clean embedded thumbnail),
