@@ -55,6 +55,7 @@ final class LibraryFilm {
     let sessionId: UInt64
     private var answer: ((Found) -> Void)?
     private var lastWord = SuspendingClock.now
+    private var furthest = -1.0
     private var lookup: Task<Void, Never>?
     private var patience: Task<Void, Never>?
     private var cancelRequest: (() -> Void)?
@@ -89,6 +90,12 @@ final class LibraryFilm {
         }
     }
 
+    /// Photos may report the same again and again. Only more is a sign of life.
+    private func heard(_ part: Double) {
+        guard part > furthest else { return }
+        (furthest, lastWord) = (part, .now)
+    }
+
     /// Nobody waits for it any more.
     func cancel() {
         answer = nil
@@ -120,8 +127,8 @@ final class LibraryFilm {
         options.version = .current  // as edited, never the version from before
         options.isNetworkAccessAllowed = true
         options.deliveryMode = .automatic
-        options.progressHandler = { [weak self] _, _, _, _ in
-            Task { @MainActor in self?.lastWord = .now }
+        options.progressHandler = { [weak self] part, _, _, _ in
+            Task { @MainActor in self?.heard(part) }
         }
         let request = PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) {
             [weak self] item, info in
@@ -144,8 +151,8 @@ final class LibraryFilm {
     private func requestFilm(_ film: PHAssetResource) {
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        options.progressHandler = { [weak self] _ in
-            Task { @MainActor in self?.lastWord = .now }
+        options.progressHandler = { [weak self] part in
+            Task { @MainActor in self?.heard(part) }
         }
         let parts = Parts()
         let request = PHAssetResourceManager.default().requestData(for: film, options: options) {

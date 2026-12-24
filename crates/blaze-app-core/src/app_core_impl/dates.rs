@@ -403,7 +403,7 @@ mod tests {
             _: u64,
             _: &str,
             _: crate::library_fetch::Want,
-            _: bool,
+            _: crate::library_fetch::Reach,
             _: &crate::library_fetch::Sink,
         ) {
         }

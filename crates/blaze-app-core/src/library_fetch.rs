@@ -141,15 +141,27 @@ impl Want {
     }
 }
 
+/// How far a request may go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reach {
+    /// Only what's on this computer.
+    Here,
+    /// To the internet as well, unless the disk is nearly full by the time it's this one's turn.
+    /// Others that came before it may have used up the room, and calling a download off doesn't give
+    /// it back.
+    IfRoom,
+    /// Someone asked for this very photo.
+    Away,
+}
+
 /// A photo library's service. Neither call may wait, and `start` may answer before it returns:
 /// that's why the token is ours.
 pub trait PhotoProvider: Send + Sync {
     /// Get a picture of the photo called `id`. Answers go to `sink` under `token`: any number of
-    /// [`Event::Progress`] and [`Event::Rough`], then one of the others. With `network` off, only
-    /// what's on this computer.
+    /// [`Event::Progress`] and [`Event::Rough`], then one of the others.
     ///
     /// No two requests ever get the same token, whichever album or fetcher they're from.
-    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink);
+    fn start(&self, token: u64, id: &str, want: Want, reach: Reach, sink: &Sink);
     /// Nobody wants this one any more. An answer that still comes is ignored.
     fn cancel(&self, token: u64);
     /// How much room there is for what gets downloaded, as of the last picture someone browsed past.
@@ -399,8 +411,9 @@ impl LibraryFetch {
         }
     }
 
-    /// `away` = whether it may come from the internet, if browsing may use that at all.
-    pub(crate) fn start(&mut self, item: usize, id: &str, want: Want, away: bool, now: Instant) {
+    /// `reach` = how far it may go, if this kind of request does and browsing may use the internet
+    /// at all.
+    pub(crate) fn start(&mut self, item: usize, id: &str, want: Want, reach: Reach, now: Instant) {
         let running = self
             .running
             .values()
@@ -422,8 +435,12 @@ impl LibraryFetch {
         );
         self.sink.open.lock().unwrap().insert(token, false);
         let may = self.provider.connection() != Connection::LowData;
-        let network = want == Want::Full || (want == Want::Middle && away && may);
-        self.provider.start(token, id, want, network, &self.sink);
+        let reach = match want {
+            Want::Full => reach,
+            Want::Middle if may => reach,
+            _ => Reach::Here,
+        };
+        self.provider.start(token, id, want, reach, &self.sink);
     }
 
     /// The request an answer belongs to. `None` for one that's late, double, or cancelled.

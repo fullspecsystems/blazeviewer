@@ -80,11 +80,12 @@ impl AppCore {
         let (taken, zone) = (known.taken?, self.library_zone(item));
         let view = self.library_view.as_ref()?;
         let mut date = view.date.borrow_mut();
-        let same = |d: &Written| d.id == known.id && d.zone == zone;
+        let same = |d: &Written| (&d.id, d.zone, d.taken) == (&known.id, zone, taken);
         if !date.as_ref().is_some_and(same) {
             *date = Some(Written {
                 id: known.id.clone(),
                 zone,
+                taken,
                 text: view.library.date_text(taken, zone),
             });
         }

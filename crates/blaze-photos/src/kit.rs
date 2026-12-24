@@ -15,7 +15,7 @@ use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
 use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
 use blaze_app_core::library_fetch::{
-    Connection, DiskSpace, Event, Known, PhotoProvider, Sink, Want,
+    Connection, DiskSpace, Event, Known, PhotoProvider, Reach, Sink, Want,
 };
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::DecodedImage;
@@ -45,7 +45,7 @@ use objc2_photos::{
 };
 use std::collections::HashMap;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// PhotoKit's synchronous requests, for pictures that are on this Mac. Measured: 8 threads get about
@@ -599,7 +599,7 @@ fn subtype(kind: MediaKind) -> PHAssetCollectionSubtype {
 }
 
 impl PhotoProvider for PhotosLibrary {
-    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
+    fn start(&self, token: u64, id: &str, want: Want, reach: Reach, sink: &Sink) {
         let known = {
             let mut s = self.state.lock().unwrap();
             s.running.insert(token, Running::Starting);
@@ -614,7 +614,7 @@ impl PhotoProvider for PhotosLibrary {
         };
         // PhotoKit does the waiting for a whole file, wherever that is.
         let file = matches!(want, Want::Full | Want::Here);
-        let local = !file && (want != Want::Middle || !network);
+        let local = !file && (want != Want::Middle || reach == Reach::Here);
         if !local && self.pools.stopping.waiting() >= MAX_STOPPING {
             return request.finish(Event::Failed);
         }
@@ -638,7 +638,7 @@ impl PhotoProvider for PhotosLibrary {
                     }
                     request.local(&asset, &[QUICK_EDGE]);
                 }
-                Want::Middle if !network => request.local(&asset, MIDDLE_HERE),
+                Want::Middle if reach == Reach::Here => request.local(&asset, MIDDLE_HERE),
                 // The small one is there already.
                 Want::Local => request.local(&asset, &[MIDDLE_EDGE, 512.0]),
                 Want::Middle => {
@@ -653,7 +653,13 @@ impl PhotoProvider for PhotosLibrary {
                         _ => request.picture(&asset),
                     }
                 }
-                Want::Full | Want::Here => request.file(&asset, network),
+                Want::Full if reach == Reach::IfRoom => {
+                    // The ones before it may have used up the room.
+                    let left = crate::space::left();
+                    *disk.lock().unwrap() = left;
+                    request.file(&asset, left != DiskSpace::Low);
+                }
+                Want::Full | Want::Here => request.file(&asset, reach != Reach::Here),
                 Want::Format => request.finish(match format(&asset.0) {
                     Some(known) => Event::Format(known),
                     None => Event::Failed,
@@ -861,10 +867,15 @@ impl Request {
 
     fn report_progress(&self, options: &PHImageRequestOptions) {
         let me = self.clone();
+        // PhotoKit may say the same again and again. Only more is a sign of life.
+        let furthest = AtomicU64::new(0);
         let progress = RcBlock::new(
-            move |_: f64, _: *mut NSError, stop: NonNull<Bool>, _: *mut NSDictionary| {
+            move |part: f64, _: *mut NSError, stop: NonNull<Bool>, _: *mut NSDictionary| {
                 if me.wanted() {
-                    me.sink.send(me.token, Event::Progress);
+                    let now = (part.clamp(0.0, 1.0) * 1e6) as u64 + 1;
+                    if furthest.fetch_max(now, Ordering::Relaxed) < now {
+                        me.sink.send(me.token, Event::Progress);
+                    }
                 } else {
                     // SAFETY: PhotoKit's own flag, valid for this call.
                     unsafe { *stop.as_ptr() = Bool::YES };

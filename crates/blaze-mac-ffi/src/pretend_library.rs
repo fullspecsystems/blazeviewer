@@ -8,7 +8,7 @@
 //! `BLAZE_PRETEND_ANSWER=no` it refuses every change, and with `never` it does them without a word.
 
 use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
-use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
+use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Reach, Sink, Want};
 use blaze_app_core::library_model::{Album, LibraryModel};
 use blaze_app_core::library_view::PhotoLibrary;
 use blaze_decode::FitBox;
@@ -67,7 +67,7 @@ fn picture(path: &Path, edge: Option<u32>) -> Option<Event> {
 }
 
 impl PhotoProvider for PretendLibrary {
-    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
+    fn start(&self, token: u64, id: &str, want: Want, reach: Reach, sink: &Sink) {
         let (path, sink) = (PathBuf::from(id), sink.clone());
         if matches!(want, Want::Middle | Want::Full)
             && std::env::var_os("BLAZE_PRETEND_LOG").is_some()
@@ -94,7 +94,7 @@ impl PhotoProvider for PretendLibrary {
                 }
             };
             if want.uses_network() {
-                if !network {
+                if reach == Reach::Here {
                     return sink.send(token, Event::Failed);
                 }
                 let ms = std::env::var("BLAZE_PRETEND_MS").ok();

@@ -26,6 +26,8 @@ impl AppCore {
                         of: reading.of,
                         what: items,
                     });
+                    // It also says which photos are back.
+                    view.changes_seen = None;
                 }
                 Err(TryRecvError::Empty) => news.reading = Some(reading),
                 Err(TryRecvError::Disconnected) => {}
@@ -74,6 +76,14 @@ impl AppCore {
             // Nothing on screen to disturb, and no step to wait for.
             self.join_new(None);
         }
+    }
+
+    /// Nothing is read again while an album or the list of albums is on its way. That ends with a
+    /// wake-up as well.
+    pub(super) fn library_news_wake(&self) -> Option<Instant> {
+        let view = self.library_view.as_ref()?;
+        let free = view.loading.is_none() && view.rest.is_none();
+        view.news.wake().filter(|_| free)
     }
 
     /// The moment to put in what's new: someone moves on. `step` is where from and which way.

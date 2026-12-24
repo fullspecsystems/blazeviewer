@@ -87,6 +87,45 @@ fn a_new_photo_joins_with_the_next_step() {
     assert!(here != "a" && deck == "zabcdefgh", "{here} {deck}");
 }
 
+/// Someone hides the next photo in Photos, and thinks better of it before anyone gets there.
+#[test]
+fn a_photo_thats_back_before_the_next_step_stays() {
+    let mut r = rig();
+    r.go("c");
+    let mut hidden = None;
+    r.elsewhere(|m| hidden = m.hide("d"));
+    r.hear();
+    assert_eq!(r.deck(), "abcefgh");
+    r.elsewhere(|m| m.show(hidden.unwrap()));
+    r.hear();
+    assert_eq!(r.deck(), "abcdefgh");
+    assert_eq!(r.step(Nav::Forward), ("d".into(), "abcdefgh".into()));
+}
+
+/// The library is slow, and there's more news. The window sleeps until it answers.
+#[test]
+fn news_that_has_to_wait_keeps_nobody_awake() {
+    let mut r = rig();
+    r.pass(3000);
+    let lib = r.lib.clone();
+    let slow = lib.hold();
+    r.arrive("y", None);
+    r.pass(100);
+    r.arrive("z", None);
+    r.pass(5000);
+    assert!(r.news().reading.is_some());
+    let wake = r.core.effects.iter().rev().find_map(|e| match e {
+        contract::CoreEffect::SetWake(at) => Some(*at),
+        _ => None,
+    });
+    let wake = wake.unwrap();
+    assert!(wake.is_none_or(|at| at > r.core.now), "{wake:?}");
+    drop(slow);
+    r.hear();
+    r.hear();
+    assert_eq!(r.step(Nav::Forward).1, "zyabcdefgh");
+}
+
 #[test]
 fn an_album_that_was_empty_fills_by_itself() {
     let mut r = rig();

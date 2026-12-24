@@ -6,8 +6,8 @@ use super::*;
 use crate::app_core_impl::test_support::{five_photos, rgba_full, test_core};
 use crate::decode_pool::DecodePool;
 use crate::library_fetch::{
-    Connection, DiskSpace, Downloads, PhotoProvider, Sink, MAX_NETWORK, MAX_QUICK, MAX_TILES,
-    UNATTENDED,
+    Connection, DiskSpace, Downloads, PhotoProvider, Reach, Sink, MAX_NETWORK, MAX_QUICK,
+    MAX_TILES, UNATTENDED,
 };
 use blaze_source::library::{HeldFile, HeldFiles, LibraryItem, LibraryKind, LibrarySource};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -35,7 +35,7 @@ struct Started {
     token: u64,
     item: usize,
     want: Want,
-    network: bool,
+    reach: Reach,
 }
 
 /// A made-up photo library.
@@ -83,13 +83,13 @@ fn tiny() -> Box<blaze_decode::DecodedImage> {
 }
 
 impl PhotoProvider for Fake {
-    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
+    fn start(&self, token: u64, id: &str, want: Want, reach: Reach, sink: &Sink) {
         let item = id.rsplit('-').next().unwrap().parse().unwrap();
         self.started.lock().unwrap().push(Started {
             token,
             item,
             want,
-            network,
+            reach,
         });
         *self.sink.lock().unwrap() = Some(sink.clone());
         let does = match want {
@@ -724,6 +724,46 @@ fn a_photo_on_its_way_ahead_is_the_one_someone_arrives_at() {
     assert!(r.files.has(1), "Export has its file too");
 }
 
+/// Tab puts Export away without ending it. Nobody is exporting then.
+#[test]
+fn export_brings_the_file_only_while_its_there() {
+    let mut r = whole(50, Does::Answers, Does::Answers, false);
+    r.fetch().downloads = Downloads::Conserve;
+    r.core.dispatch_action(Action::ExportMode);
+    r.pass(1000);
+    assert_eq!(r.started(Want::Full), vec![0], "asked for");
+    r.core.dispatch_action(Action::TogglePanels);
+    for _ in 0..3 {
+        r.core.advance(Nav::Forward);
+        r.pass(3000);
+    }
+    assert_eq!(r.started(Want::Full), vec![0], "only looked at");
+}
+
+/// What browsing downloads has to stop when the disk is full by then. What someone asks for hasn't.
+#[test]
+fn only_what_someone_asks_for_may_fill_the_disk() {
+    let reach = |r: &Rig| {
+        let started = r.fake.started.lock().unwrap();
+        let last = started.iter().rev().find(|s| s.want == Want::Full);
+        last.map(|s| (s.item, s.reach))
+    };
+    let mut r = whole(50, Does::Answers, Does::Answers, false);
+    r.pass(1000);
+    assert_eq!(reach(&r), Some((0, Reach::IfRoom)));
+    r.core.advance(Nav::Forward);
+    r.pass(16);
+    r.core.view.zoom = 2.0;
+    r.pass(1000);
+    assert_eq!(reach(&r), Some((1, Reach::Away)));
+    let mut r = whole(50, Does::Answers, Does::Answers, false);
+    r.fetch().downloads = Downloads::Conserve;
+    r.core
+        .run_errand(0, crate::library_fetch::Errand::Copy(Default::default()));
+    r.pass(1000);
+    assert_eq!(reach(&r), Some((0, Reach::Away)));
+}
+
 /// Going on to the first of three doesn't call off the other two.
 #[test]
 fn full_quality_keeps_three_photos_coming() {
@@ -788,7 +828,7 @@ fn a_photo_ahead_that_wont_come_gives_way() {
 fn a_metered_connection_and_low_data_mode_are_spared() {
     let networked = |r: &Rig| {
         let l = r.fake.started.lock().unwrap();
-        let on = l.iter().filter(|s| s.network);
+        let on = l.iter().filter(|s| s.reach != Reach::Here);
         on.map(|s| (s.want, s.item)).collect::<Vec<_>>()
     };
     let visit = |r: &mut Rig| {
@@ -1034,7 +1074,7 @@ fn holding_a_key_never_uses_the_internet_and_keeps_moving() {
     // The first photo was looked for on this computer before the key went down.
     let small = |s: &Started| {
         let first = s.want == Want::Here && s.item == 0;
-        (first || matches!(s.want, Want::Quick | Want::Format)) && !s.network
+        (first || matches!(s.want, Want::Quick | Want::Format)) && s.reach == Reach::Here
     };
     assert!(l.iter().all(small));
     drop(l);
@@ -1484,7 +1524,7 @@ fn nothing_is_downloaded_for_slides_that_are_gone_in_a_moment() {
     r.fetch().downloads = Downloads::Full;
     ten_seconds_of_slides(&mut r, Duration::from_millis(200));
     let l = r.fake.started.lock().unwrap();
-    assert!(!l.iter().any(|s| s.network));
+    assert!(!l.iter().any(|s| s.reach != Reach::Here));
 }
 
 /// The next one's picture in between comes ahead, so slides that don't get whole photos are good too.

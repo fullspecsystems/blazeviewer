@@ -159,6 +159,8 @@ pub(crate) struct Rest {
 pub(crate) struct Written {
     pub id: Arc<str>,
     pub zone: Option<&'static str>,
+    /// Someone can put the date right in Photos.
+    pub taken: i64,
     pub text: Option<String>,
 }
 

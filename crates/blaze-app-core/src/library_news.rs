@@ -71,12 +71,11 @@ impl News {
         self.photos.clear();
     }
 
+    /// When to look again. Not while the photos are being read: that ends with a wake-up of its own,
+    /// and a time that has gone by would keep the window awake until then.
     pub fn wake(&self) -> Option<Instant> {
-        self.albums
-            .wake()
-            .into_iter()
-            .chain(self.photos.wake())
-            .min()
+        let photos = self.photos.wake().filter(|_| self.reading.is_none());
+        self.albums.wake().into_iter().chain(photos).min()
     }
 }
 
@@ -98,5 +97,20 @@ mod tests {
         assert!(due.wake().is_some(), "and the last of it isn't forgotten");
         assert!(due.take(start + Duration::from_secs(20)));
         assert_eq!(due.wake(), None);
+    }
+
+    /// The reading wakes the window when it's done. A time that's gone by would do so all along.
+    #[test]
+    fn nobody_waits_for_more_while_reading() {
+        let start = Instant::now();
+        let mut news = News::default();
+        news.photos.set();
+        assert!(news.photos.take(start));
+        news.photos.set();
+        assert_eq!(news.wake(), Some(start + PACE));
+        let (_tx, what) = std::sync::mpsc::channel();
+        let of = CollectionId::All;
+        news.reading = Some(Fresh { of, what });
+        assert_eq!(news.wake(), None);
     }
 }

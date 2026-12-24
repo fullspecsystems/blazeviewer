@@ -35,7 +35,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use blaze_app_core::library_fetch::{Event, PhotoProvider, Sink, Want};
+    use blaze_app_core::library_fetch::{Event, PhotoProvider, Reach, Sink, Want};
     use blaze_app_core::library_tree::LibraryTree;
     use blaze_app_core::library_view::PhotoLibrary;
     use blaze_decode::DecodedImage;
@@ -109,11 +109,11 @@ mod mac {
     }
 
     impl Asker {
-        fn ask(&self, item: &LibraryItem, want: Want, network: bool) -> Got {
+        fn ask(&self, item: &LibraryItem, want: Want, reach: Reach) -> Got {
             let token = self.next.replace(self.next.get() + 1);
             let (sink, answers) = Sink::listening(token..token + 1);
             let t = Instant::now();
-            self.library.start(token, &item.id, want, network, &sink);
+            self.library.start(token, &item.id, want, reach, &sink);
             let mut got = Got {
                 took: Duration::ZERO,
                 rough: 0,
@@ -276,14 +276,14 @@ mod mac {
         let (mut files, mut missing, mut unknown) = (0, 0, 0);
         let mut off = Vec::new();
         for item in sample {
-            let quick = asker.ask(item, Want::Quick, false);
-            let middle = asker.ask(item, Want::Middle, false);
+            let quick = asker.ask(item, Want::Quick, Reach::Here);
+            let middle = asker.ask(item, Want::Middle, Reach::Here);
             for (name, got) in [("quick", &quick), ("middle", &middle)] {
                 times.entry(name).or_default().push(ms(got.took));
                 let edge = picture(got).map_or(0, |p| p.width.max(p.height));
                 *sizes.entry((name, edge)).or_default() += 1;
             }
-            let full = asker.ask(item, Want::Full, false);
+            let full = asker.ask(item, Want::Full, Reach::Here);
             times.entry("file").or_default().push(ms(full.took));
             let Some(Event::File(file)) = full.end else {
                 missing += 1;
@@ -389,7 +389,7 @@ mod mac {
             let token = first + i as u64;
             asker
                 .library
-                .start(token, &item.id, Want::Quick, false, &sink);
+                .start(token, &item.id, Want::Quick, Reach::Here, &sink);
             if i % 2 == 1 {
                 asker.library.cancel(token);
             }
@@ -416,13 +416,17 @@ mod mac {
         // request that ran out of time say that it's away.
         let away = |i: &&LibraryItem| {
             let large = i.width.max(i.height) > 2500;
-            large && matches!(asker.ask(i, Want::Full, false).end, Some(Event::Failed))
+            large
+                && matches!(
+                    asker.ask(i, Want::Full, Reach::Here).end,
+                    Some(Event::Failed)
+                )
         };
         for item in items.iter().take(5000).filter(away).take(n) {
-            let got = asker.ask(item, Want::Middle, true);
+            let got = asker.ask(item, Want::Middle, Reach::Away);
             let edge = picture(&got).map(|p| p.width.max(p.height));
             // It wasn't before. If it's here now, Photos fetched all of it for a middle picture.
-            let whole = match asker.ask(item, Want::Full, false).end {
+            let whole = match asker.ask(item, Want::Full, Reach::Here).end {
                 Some(Event::File(_)) => "yes",
                 Some(_) => "no",
                 None => "no answer",

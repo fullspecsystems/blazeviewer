@@ -159,6 +159,9 @@ impl AppCore {
             return true;
         };
         view.tree_due = true;
+        // They may have been put somewhere else in Photos.
+        view.zones.borrow_mut().clear();
+        *view.spot.borrow_mut() = None;
         self.remember_place(&mut view);
         let at = view.places.get(&what).cloned();
         self.load_collection(view, what, at);
@@ -367,7 +370,7 @@ impl AppCore {
                 Ok(Loaded::All(items)) if rest.items_due && self.source.remote() => {
                     rest.items_due = false;
                     let going_to = view.going_to.take();
-                    self.grow_album(items);
+                    self.grow_album(items, going_to.is_none());
                     match going_to {
                         Some(Going::To(when)) => self.go_to_date(self.content_gen, when),
                         Some(Going::Newest) => self.go_to_newest(),
@@ -390,8 +393,8 @@ impl AppCore {
 
     /// The whole album, for a deck that has its first photos. Those keep their places, so nothing on
     /// screen changes. When they don't, because something has changed in between, the deck starts
-    /// over at the photo on screen.
-    fn grow_album(&mut self, items: Vec<LibraryItem>) {
+    /// over at the photo on screen, or (`may_wait`) with the next step when a video is playing.
+    fn grow_album(&mut self, items: Vec<LibraryItem>, may_wait: bool) {
         let len = self.source.len();
         let same =
             items.len() >= len && (0..len).all(|i| self.source.stable_id(i) == Some(&*items[i].id));
@@ -400,6 +403,13 @@ impl AppCore {
         };
         // Something may have left between the two readings.
         view.changes_seen = None;
+        if let (false, true, Some(of)) = (same, may_wait && self.video.is_some(), &view.current) {
+            view.news.here = Some(crate::library_news::Fresh {
+                of: of.clone(),
+                what: items,
+            });
+            return;
+        }
         if !same {
             let Some(mut view) = self.library_view.take() else {
                 return;
@@ -450,6 +460,10 @@ impl AppCore {
             let deck = Arc::new(LibrarySource::new(items, Arc::clone(&files)));
             let mut fetch = LibraryFetch::new(view.library.clone(), files, view.wake.clone());
             fetch.downloads = view.options.downloads;
+            if let Some(before) = &self.library {
+                // Photos that come by themselves say nothing about whether anyone is there.
+                (fetch.touched, fetch.said_saving) = (before.touched, before.said_saving);
+            }
             self.library = Some(fetch);
             // Not under a folder, and nothing to remember: a library leaves no trace.
             self.install_playlist(deck, PathBuf::new(), None, false, start, false);
@@ -481,9 +495,21 @@ impl AppCore {
             return;
         }
         let left: HashSet<_> = view.library.gone(album).into_iter().collect();
+        // One that was hidden may be back before anyone took a step.
+        let gone = view.gone.len();
+        let source = &self.source;
+        let still = |&i: &usize| source.stable_id(i).is_some_and(|id| left.contains(id));
+        view.gone.retain(still);
+        if view.gone.len() < gone {
+            self.request_prefetch();
+            self.emit_panels_changed();
+        }
         if left.is_empty() {
             return;
         }
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
         // Some changes are never answered. The photos that are gone say it as well.
         for asked in &mut self.library_changes {
             asked.note_gone(&left, &view.wake);
@@ -542,7 +568,10 @@ impl AppCore {
         let (len, here) = (self.source.len(), self.displayed_item);
         let ahead = (at..len).chain(0..at);
         let back = (0..=at).rev().chain((at + 1..len).rev());
-        let other = |&i: &usize| !view.gone.contains(&i) && Some(i) != here;
+        let only = self.among_selected();
+        let other = |&i: &usize| {
+            !view.gone.contains(&i) && Some(i) != here && (!only || self.selection.contains(i))
+        };
         let to = match nav {
             Nav::Backward => back.into_iter().find(other),
             _ => ahead.into_iter().find(other),

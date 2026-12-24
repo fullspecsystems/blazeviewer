@@ -7,7 +7,9 @@ use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{
     clipboard_text_effects, five_photos, rgba_full, test_core, Window,
 };
-use crate::library_fetch::{Connection, DiskSpace, Downloads, Event, PhotoProvider, Sink, Want};
+use crate::library_fetch::{
+    Connection, DiskSpace, Downloads, Event, PhotoProvider, Reach, Sink, Want,
+};
 use blaze_source::library::{Collection, LibraryItem, LibraryKind};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +44,8 @@ struct Fake {
     dated: std::sync::atomic::AtomicBool,
     /// The second and third photo have changed places.
     swapped: std::sync::atomic::AtomicBool,
+    /// Someone has put the second photo's time right (1), and then its place (2).
+    corrected: std::sync::atomic::AtomicUsize,
 }
 
 fn album(n: &str) -> CollectionId {
@@ -71,8 +75,9 @@ impl Fake {
 }
 
 impl PhotoProvider for Fake {
-    fn start(&self, token: u64, id: &str, want: Want, network: bool, sink: &Sink) {
-        self.pictures.lock().unwrap().push((token, want, network));
+    fn start(&self, token: u64, id: &str, want: Want, reach: Reach, sink: &Sink) {
+        let away = reach != Reach::Here;
+        self.pictures.lock().unwrap().push((token, want, away));
         self.whose.lock().unwrap().push(id.to_owned());
         if matches!(want, Want::Quick | Want::Tile) {
             let picture = rgba_full(256, 192, 4032, 3024);
@@ -116,6 +121,7 @@ impl Fake {
             width: 4032,
             height: 3024,
             taken: match c {
+                'b' if self.corrected.load(Ordering::Relaxed) > 0 => Some(9),
                 'b' => Some(5),
                 c if self.dated.load(Ordering::Relaxed) => Some(86_400 * i64::from(c as u32)),
                 _ => None,
@@ -143,7 +149,10 @@ impl PhotoLibrary for Fake {
 
     fn taken_at(&self, id: &str) -> Option<(f64, f64)> {
         self.spots_asked.fetch_add(1, Ordering::Relaxed);
-        (id == "b").then_some((49.3017, -123.1417))
+        (id == "b").then_some(match self.corrected.load(Ordering::Relaxed) {
+            2 => (41.9028, 12.4964),
+            _ => (49.3017, -123.1417),
+        })
     }
 
     fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
@@ -1343,6 +1352,82 @@ fn the_info_line_and_details_say_where_a_photo_was_taken() {
     r.core.settings.info_show_filename = false;
     let line = r.core.info_line_content().unwrap();
     assert!(!line.contains("Vancouver"), "{line}");
+}
+
+#[test]
+fn refresh_brings_a_corrected_time_and_place() {
+    let mut r = opened();
+    r.forward();
+    let line = |r: &Rig| r.core.info_line_content().unwrap();
+    assert!(line(&r).starts_with("day 5 · Coal Harbour, Vancouver · "));
+    r.fake.corrected.store(1, Ordering::Relaxed);
+    r.core.dispatch_action(Action::Refresh);
+    r.settle();
+    assert!(line(&r).starts_with("day 9 · Coal Harbour, Vancouver · "));
+    r.fake.corrected.store(2, Ordering::Relaxed);
+    r.core.dispatch_action(Action::Refresh);
+    r.settle();
+    let now = line(&r);
+    assert!(now.starts_with("day 9 · ") && now.contains("Rom"), "{now}");
+}
+
+/// Going through the selected photos only, when one of them leaves the library.
+#[test]
+fn the_next_selected_photo_is_a_selected_one() {
+    let mut r = opened();
+    r.core.native_thumbs = true;
+    for i in [0, 1, 3] {
+        r.core.click_selected(i, false);
+    }
+    r.core.dispatch_action(Action::ShowSelected);
+    r.pass(50);
+    assert!(r.core.among_selected());
+    r.fake.lose("b");
+    r.pass(50);
+    r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("d"));
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("a"));
+}
+
+/// Photos that come by themselves say nothing about whether anyone is watching.
+#[test]
+fn a_new_photo_doesnt_start_the_slideshows_hour_over() {
+    let mut r = opened();
+    r.pass(50);
+    let touched = |r: &Rig| r.core.library.as_ref().unwrap().touched;
+    let since = touched(&r);
+    assert!(since.is_some());
+    r.core.slideshow.on = true;
+    r.pass(5000);
+    r.fake.lose("d");
+    r.pass(5000);
+    r.forward();
+    assert_eq!(r.core.source.len(), 5, "the deck was built again");
+    assert_eq!(touched(&r), since);
+}
+
+/// The whole album is here, and doesn't fit behind its first photos. A video goes on, and the album
+/// joins with the next step.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_album_that_comes_late_doesnt_stop_a_video() {
+    let mut r = opening_quickly(3);
+    r.jump("c");
+    r.pass(50);
+    films(&mut r);
+    r.core.toggle_play_pause();
+    let id = films(&mut r)[0].2;
+    r.core.native_video_opened(id, 75_000, true);
+    r.core.native_video_state_changed(id, 2);
+    r.fake.arrived.store(true, Ordering::Relaxed);
+    r.fake.open(&CollectionId::All);
+    r.settle();
+    assert!(r.core.video.is_some());
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+    r.forward();
+    assert_eq!((r.at().1.as_deref(), r.core.source.len()), (Some("d"), 7));
 }
 
 /// The owner's wish: a click on All Photos, when it's open already, leads back to the newest photo.

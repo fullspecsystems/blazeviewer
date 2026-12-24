@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::library_fetch::{
-    Event, LibraryFetch, Size, Trouble, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES,
+    Event, LibraryFetch, Reach, Size, Trouble, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES,
     QUICK_EDGE, REST, SETTLE, SLIDE_LOOK, SLIDE_RUSH, SLOW,
 };
 use blaze_core::{Direction, RepKind};
@@ -392,7 +392,7 @@ impl AppCore {
             // Export takes the file itself, whatever is on screen. The Text and Details tabs do too,
             // but only look for it on this computer: they can be open for a whole evening of browsing.
             let reads = !lib.files.has(c) && !self.library_video(c);
-            let export = reads && self.panels.export;
+            let export = reads && self.export_mode_active();
             let tab = self.text_tab_open() || self.details_lack_the_file(c);
             let here = (could || export || (reads && tab))
                 && !lib.has_failed(c, Want::Here)
@@ -507,9 +507,18 @@ impl AppCore {
             .filter_map(|o| Some(o.result.as_ref().ok()?.pixels.len()))
             .sum();
         if waiting <= MAX_WAITING_BYTES {
+            // For these, someone does more than look.
+            let used = cur.filter(|_| lib.visit.used || self.export_mode_active());
+            let asked_for = used.into_iter().chain(lib.errands.first().map(|e| e.0));
+            let asked_for: Vec<_> = asked_for.collect();
             for (item, want) in wants {
+                let reach = match want {
+                    Want::Full if asked_for.contains(&item) => Reach::Away,
+                    _ if self.library_video(item) => Reach::Here,
+                    _ => Reach::IfRoom,
+                };
                 if let Some(id) = self.source.stable_id(item) {
-                    lib.start(item, id, want, !self.library_video(item), now);
+                    lib.start(item, id, want, reach, now);
                 }
             }
         }

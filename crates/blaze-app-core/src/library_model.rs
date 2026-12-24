@@ -59,6 +59,18 @@ impl LibraryModel {
         self.changes += 1;
     }
 
+    /// Hidden, or shown again at the place it had. Returns what to give back for that.
+    pub fn hide(&mut self, id: &str) -> Option<(usize, LibraryItem)> {
+        let at = self.photos.iter().position(|p| *p.id == *id)?;
+        self.changes += 1;
+        Some((at, self.photos.remove(at)))
+    }
+
+    pub fn show(&mut self, (at, photo): (usize, LibraryItem)) {
+        self.photos.insert(at, photo);
+        self.changes += 1;
+    }
+
     /// See [`PhotoLibrary::came`](crate::library_view::PhotoLibrary::came).
     pub fn came(&self, which: &CollectionId) -> bool {
         let Some(read) = self.read.get(which) else {

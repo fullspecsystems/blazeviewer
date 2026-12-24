@@ -5,7 +5,7 @@ use super::*;
 use crate::app_core_impl::library_fetch::tests::{Recorder, Seen};
 use crate::app_core_impl::test_support::{rgba_full, test_core};
 use crate::library_change::Reply;
-use crate::library_fetch::{Event, PhotoProvider, Sink, Want};
+use crate::library_fetch::{Event, PhotoProvider, Reach, Sink, Want};
 use crate::library_model::{Album, LibraryModel};
 use crate::library_view::LibraryOptions;
 use blaze_source::library::{Collection, LibraryItem, LibraryOrder};
@@ -35,6 +35,11 @@ pub(crate) struct Lib(
 );
 
 impl Lib {
+    /// Until this is dropped, no list gets here.
+    pub(crate) fn hold(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.2 .1.lock().unwrap()
+    }
+
     fn on_its_way(&self) {
         self.2 .0.fetch_add(1, Ordering::SeqCst);
         drop(self.2 .1.lock().unwrap());
@@ -42,7 +47,7 @@ impl Lib {
 }
 
 impl PhotoProvider for Lib {
-    fn start(&self, token: u64, _: &str, want: Want, _: bool, sink: &Sink) {
+    fn start(&self, token: u64, _: &str, want: Want, _: Reach, sink: &Sink) {
         if matches!(want, Want::Quick | Want::Tile) {
             let picture = rgba_full(256, 192, 4032, 3024);
             sink.send(token, Event::Picture(Box::new(picture)));
