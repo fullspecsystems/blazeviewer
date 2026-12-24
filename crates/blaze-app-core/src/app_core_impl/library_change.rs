@@ -596,9 +596,14 @@ impl AppCore {
             undoing,
             slot,
             reveal,
+            since,
             ..
         } = asked;
         let turned = matches!(change, Change::Turn { .. });
+        if turned && self.perf.enabled() {
+            let took = self.now.saturating_duration_since(since).as_millis();
+            eprintln!("[perf] save rotation: {took} ms from the command to the message");
+        }
         let icon = match undo_place {
             Some(_) if turned => ToastIcon::Save,
             Some(_) => ToastIcon::None,

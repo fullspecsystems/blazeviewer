@@ -26,7 +26,7 @@ use objc2_photos::{
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Whose note it is, and how to read it. ⚠ In people's libraries, so never change what these mean.
 const OURS: &str = "ca.fullspec.BlazeViewer.rotation";
@@ -44,6 +44,8 @@ struct Turn {
 
 /// How long the steps of a save take, for `PB_PERF=1` (task #288). Never which photo.
 struct Times {
+    /// To look it up, and to see whether it may be turned. Photos is asked about its files for that.
+    looked: Duration,
     asked: Instant,
     /// How often Photos has said that a part of it is here. For one that's on this Mac it only says that
     /// it's done.
@@ -52,8 +54,9 @@ struct Times {
 }
 
 impl Times {
-    fn new() -> Self {
+    fn new(began: Instant) -> Self {
         Self {
+            looked: began.elapsed(),
             asked: Instant::now(),
             parts: Arc::default(),
             here: None,
@@ -71,7 +74,8 @@ impl Times {
             let here = self.here.unwrap_or(drawn);
             let parts = self.parts.load(Ordering::Relaxed);
             eprintln!(
-                "[perf] save rotation: waited {} ms for the original (it came in {parts} parts), drew for {} ms, Photos took {} ms",
+                "[perf] save rotation: looked it up in {} ms, waited {} ms for the original (it came in {parts} parts), drew for {} ms, Photos took {} ms",
+                self.looked.as_millis(),
                 ms(self.asked, here),
                 ms(here, drawn),
                 ms(drawn, Instant::now()),
@@ -83,13 +87,14 @@ impl Times {
 
 /// May take a moment, so this belongs on a worker. The original may have to come from iCloud first.
 pub(crate) fn turn(id: &PhotoId, turns: u8, reply: Reply) {
+    let began = Instant::now();
     let Some((_, photo)) = photos(std::slice::from_ref(id)).pop() else {
         return reply(Answer::NotAllowed); // it's gone
     };
     if let Err(answer) = may(id, &photo) {
         return reply(answer);
     }
-    let times = Times::new();
+    let times = Times::new(began);
     let parts = times.parts.clone();
     // SAFETY: a new options object, with a block that reads two strings and one that counts.
     let options = unsafe {
