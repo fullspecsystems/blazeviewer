@@ -1,7 +1,9 @@
 # Audio files (task #179)
 
-**Status:** ready for implementation, 2026-12-24 (revision 6, after five rounds of review by Codex,
-whose last verdict was "ready after these changes"; these changes are in). Owner: Ember
+**Status:** ready for implementation, 2026-12-24 (revision 8). It takes Rowan's three changes
+(ambiguous containers on disk keep today's poster scheduling, §4; FFmpeg for everything on the Mac,
+§9; a first usable slice, §13) and passed thirteen rounds of review by Codex, the last with no
+design-level problem anywhere. Owner: Ember
 (Windows x64, Linux, shared core). The Mac shell is planned in full here and can wait for Rowan or be
 picked up by anyone. Nothing is built yet. Related: #201 (playback speed, which spoken word wants).
 
@@ -18,7 +20,10 @@ settled by a measurement named in the phase that needs it (§13).
 
 ### 1.1 Decisions
 
-Each has a recommendation; none is settled until JD says.
+Each has a recommendation; none is settled until JD says. **Asked now:** 1 (what happens to the music
+when you go to the next item), 2 (audio in folders of photos) and the mockups (§1.2); they shape the
+first slice. The rest keep their recommendation as the default until JD says otherwise, and 8's
+patent and licence review is due before anything ships.
 
 1. **Keys while a track plays.** Today, while a video plays, Left and Right seek (±2 s, Shift ±10 s,
    `view.rs:455`), Space pauses, and Shift+Space goes to the next item (`keymap.rs:697`), stopping
@@ -49,7 +54,7 @@ Each has a recommendation; none is settled until JD says.
    ignores the `.wvc`, and Details says so), the Mac downmixing to stereo, and a chained Ogg playing
    link after link (or, if that proves fragile, its first link with a note). Each is a product
    choice and can move out.
-8. **Codecs, licences and the website.** After phase 1 measures the real Windows package (§10):
+8. **Codecs, licences and the website.** After phase 3 measures the real Windows package (§10):
    - which of TAK, Shorten, Speex and GSM to add (the chart in §10 has each one's size and merits);
    - whether Mac and Linux, whose FFmpeg already decodes nearly everything, should refuse the formats
      Windows doesn't play, so a file plays the same everywhere (recommended: yes, by the format list
@@ -167,26 +172,44 @@ Mockups decide the details. The intent:
   m4b m4r aac adts ogg oga opus spx flac wav wave w64 rf64 bwf aif aiff aifc caf au snd voc ape mpc
   mp+ wv tta tak shn dsf dff wma mka weba ac3 eac3 ec3 dts dtshd thd mlp amr awb gsm`, plus any codec
   JD adds. An `.ogg` holding Theora video plays as audio (§1.1.9).
-- **Ambiguous containers** (`mp4 m4v mov qt mkv webm avi wmv asf mpg mpeg 3gp 3g2`) stay `Video` at
-  scan. A **stream classification** decides, within §5.3's budget: *audio only*, *real video*,
-  *undecodable video* (a video stream no decoder we have can open) or *inconclusive* (budget ran
-  out, read failed). Containers with a complete stream table up front (MP4/MOV, Matroska/WebM, ASF,
-  AVI, Ogg) are classified from the header. Others list streams as packets arrive: an MPEG program
-  stream opens with no streams and shows its MPEG-2 video only on the first packet
-  (`pictures.rs:106`, the repository's `fields.mpg`), so classification reads packet headers, without
-  decoding, up to the budget, and "only audio so far" when the budget runs out is *inconclusive*,
-  never *audio only*. *Audio only* means at least one audio stream and no video stream other than
-  attached pictures. It is cached per
-  item in RAM and read by posters, thumbnails, Details, badges, the play hint and playback alike.
-  Until it is known the item is **unresolved**: it shows the video placeholder, and no passive work
-  (poster, poster selection, Details probe, thumbnail, prefetch) is dispatched for it, so no existing
-  video path can read an archived audio-only MP4 whole (`engine.rs:706`, Mac `video.rs:183`).
-  Classification itself runs only when the deck is still (§5.1), the parked item first. *Real video*
-  then takes today's video paths; *audio only* takes the audio ones. *Inconclusive* keeps the
-  placeholder and no passive work; pressing P opens it on the restricted input (§5.4) and plays the
-  audio if that is all it finds, or hands it to the video route if it finds a real video stream. This
-  delays a video's poster by its classification (a header read of at most 2 MB); phase 4 measures that
-  against today's poster timing.
+- **Ambiguous containers** (`mp4 m4v mov qt mkv webm avi wmv asf mpg mpeg 3gp 3g2`) **on disk keep
+  today's scheduling**: their posters are requested for the whole prefetch window, moving or not
+  (`app_core_impl.rs:3063`, "previews, the whole window, so blazing is always instant"), and nothing
+  waits for stillness. What changes is the first step of whichever job opens one first (the poster,
+  Details, or playback): a **restricted identification**, our own header read on the restricted input
+  (§5.4), built on `FfInput::open_header` (no stream discovery, so no picture is decoded), the read
+  the Windows HEVC routing already makes for every video (`ffmpeg/dovi.rs:80`; 0.2 ms local, 20–35 ms
+  over SMB). Where the HEVC routing has made that read, its result is reused rather than read twice.
+  It returns a typed answer, never inferred from a poster failure (Media Foundation, AVFoundation and
+  FFmpeg's `probe.rs:105` all fail without proving there is any audio):
+  - *audio only*: at least one audio stream with a decoder we have, and no video stream but attached
+    pictures. The item becomes audio, cached in RAM, and the poster, Details and playback of it take
+    the audio paths from that moment;
+  - *real video*: today's paths, unchanged;
+  - *undecodable* (no decoder for any stream) or *inconclusive* (budget out, read failed, or a
+    container that lists streams only as packets arrive, such as MPEG-PS, `pictures.rs:106`, where
+    "only audio so far" never counts as audio): today's video paths, as for any video today.
+  So an item is only ever handled as audio after positive evidence, and an item handled as audio has
+  only ever been opened on the restricted input. A video that is played or probed before identification
+  finishes waits for it (it is the first step of that job): on the Mac, before native routing emits
+  `PlayVideo`; on the session platforms, before `build_session` starts the producer and its parallel
+  Details probe (`app_core_impl/video.rs:708–717`). One identification per item is shared by every
+  consumer that asks meanwhile. On Windows the HEVC routing's header read (which today returns only
+  whether to route, `dovi.rs:138`) is reworked to produce the identification and the HEVC and Dolby
+  Vision facts from one restricted open.
+- **Ambiguous containers inside archives** are the exception, because the poster path reads an
+  archived entry whole (`engine.rs:706`, Mac `video.rs:183`). They get a bounded **stream
+  classification** before any poster work, within §5.3's budget and only when the deck is still:
+  *audio only*, *real video*, *undecodable video* or *inconclusive*. Containers with a complete
+  stream table up front (MP4/MOV, Matroska/WebM, ASF, AVI, Ogg) are classified from the header;
+  others list streams as packets arrive (an MPEG program stream shows its MPEG-2 video only on the
+  first packet, `pictures.rs:106`), so classification reads packet headers without decoding, and
+  "only audio so far" when the budget runs out is *inconclusive*, never *audio only*. *Audio only*
+  means at least one audio stream and no video stream but attached pictures. Until classified, an
+  archived entry shows the video placeholder and **no consumer touches it**: no poster, poster
+  selection, thumbnail, prefetch or Details probe (`media_details.rs:293` reads archive entries
+  whole). *Inconclusive* keeps that, and P opens it on the restricted input, playing the audio if that
+  is all it finds.
   Show Audio Files hides items reclassified as audio too. Same-stem MOV companion hiding
   (`scan.rs:191`) is unchanged: it runs on images, before classification.
 - `item_is_video` stays precise; new predicates name what callers mean: `plays`, `captures_frames`,
@@ -260,17 +283,94 @@ closed the way a DVD title already does (`ffmpeg/io.rs:373`):
   accepts the content; otherwise `av_probe_input_buffer` over a bounded prefix, accepted only if the
   result is on the audio allowlist. A misnamed file plays by content (§1.1.9); anything else is a
   policy refusal, reported apart from "unsupported codec";
-- `protocol_whitelist=file` is set as well, but isn't relied on (it permits files).
+- `protocol_whitelist=file` is set as well, but isn't relied on (it permits files);
+- **metadata masking.** FFmpeg allocates the size a header *claims* before it reads it: an ID3 APIC
+  frame (`id3v2.c:676`) and a Matroska attachment, up to 256 MB (`matroskadec.c:1091`), are allocated
+  whole even by a header-only open. So before FFmpeg sees an audio file, Blaze's own parsers walk its
+  metadata structures, each against the file's real size and the caps of §5.3 and §6. A structure
+  over a cap, with a known true extent, is shown to FFmpeg as a skip element of the same length;
+  offsets don't change, so seeking is unaffected, and the cover and tags come from `blaze-tags`,
+  which has its own caps. Per container (each checked against FFmpeg 8.1.4's demuxers, round 8):
 
+  | Container | Shown to FFmpeg as | FFmpeg then |
+  |---|---|---|
+  | ID3v2 (MP3, and ID3 chunks in WAV, AIFF, DSF) | an unrecognised frame of the same size; a frame whose size runs past the tag masks the whole tag as one such frame | skips it by size (zero padding instead would be scanned byte by byte: 73 MB read for the 70 MB fixture, against 64 KB) |
+  | FLAC metadata | a `PADDING` block | `avio_skip` (`flacdec.c:113`) |
+  | MP4 box under `moov`/`udta` | a `free` atom, its first bytes zeroed | reads at most 16 bytes and skips; zeroing stops moov recovery reinterpreting it |
+  | Matroska | the enclosing `AttachedFile` as a `Void` element | skips (`matroskadec.c:1519`) |
+  | ASF header object | a padding object | seeks to its end (`asfdec_f.c:809`) |
+  | APEv2 at the end | outside the length FFmpeg is given | never reads it |
+
+  A structure whose true extent can't be known (a FLAC block claiming more than the file holds, as in
+  `broken/lie_flac_picture_16mb.flac`) makes the file *refused*, never handed on.
+- **metadata in the stream.** Some metadata arrives while playing, where no walk beforehand can see
+  it. The metered reader follows the stream's own framing as it passes: for Ogg, page headers and
+  segment tables. FFmpeg's Ogg buffer doubles as pages arrive and keeps completed packets in it until
+  it has been consumed entirely (`oggdec.c:304–315, 632–638`), which can only happen after a page
+  that ends exactly on a packet boundary. So the reader counts **every payload byte delivered since
+  the last such page**, completed packets included, per logical stream and summed across them, and
+  checks it before releasing each page: at most 8 MB. Measured: ordinary files end every page on a
+  packet (the most between two such pages is 20–28 KB in an hour of Vorbis or Opus, 125 KB in
+  FLAC-in-Ogg), so 8 MB is far above anything a real muxer writes; `broken/ogg_never_drains.opus`,
+  repaginated so that no audio page but the last ends on a packet, runs 23.2 MB without one and drives FFmpeg's peak to 82 MB
+  against 37 MB for an ordinary 89 MB hour of Opus. Reaching the limit has two outcomes: before any
+  playable audio has been delivered, the file is *refused*; after it, playback ends at that page with
+  "the rest of this file can't be shown", and what was heard stays heard, whether or not the buffer
+  ever drained.
+  FFmpeg keeps a drained buffer's *capacity* (about 33 MB after that fixture), so draining alone
+  doesn't bound memory across streams. Two more rules do: **one logical stream per demuxer** (the
+  metered view delivers only the chosen stream's pages; the others' are never delivered,
+  `broken/ogg_two_streams.opus`), and **a fresh demuxer for every chained link** (§8.3 already reopens
+  at each link), so capacity left behind by one link is freed with its demuxer. With both, an Ogg
+  demuxer's retained capacity stays under four times the 8 MB limit (doubling, plus the one copy
+  FFmpeg saves while finding the duration), 32 MB, inside the 64 MB per-file budget.
+  `broken/chained_never_drains.opus` (three links of 6.97, 6.78 and 5.42 MB whose audio pages, all but
+  each link's last, end inside a packet) checks it: it plays all three links, 495 s by their granules.
+  **Header packets** are a case of their own: FFmpeg resets its buffer only after data packets, never
+  after completed header packets (`oggdec.c:604`), so everything from the start of a stream until its
+  first audio packet has drained is counted as one run, whatever the page boundaries: over 8 MB, the
+  file is *refused* (there is no audio before it). `broken/ogg_flac_300_header_blocks.oga`, an Ogg
+  FLAC with 300 metadata blocks of 60 KB, each on a page of its own that ends on its packet, checks it
+  (Codex measured 67 MB retained by FFmpeg for such a file). If that happens
+  before the codec's setup header (a comment packet over the cap ahead of it, as in
+  `broken/real_ogg_comment_70mb.ogg`), there is nothing to play and the file is *refused*; rewriting
+  the comment packet to play such files is left for later. For raw
+  ADTS and MP3, an ID3 tag between frames (`broken/inline_id3_20mb.aac`; FFmpeg assembles inline tags
+  whole) is cut out of the view: raw streams have no offsets to keep. Covers found this way are
+  ignored.
+- **all art together.** Encoded art held across every consumer and every item is capped at 64 MB
+  (§5.1), and decoded covers at 128 MB, least recently shown first out.
 Native routes get the same reader: Media Foundation through an `IMFByteStream` (instead of the URL
 route in `mf_stream.rs:238`), and on the Mac AVPlayer through an `AVAssetResourceLoader` delegate
 with a private URL scheme (instead of the file URL in `NativeVideoPlayer.swift:105`), which also stops
-QuickTime reference movies from opening other files. Only items classified as *real video* take
-today's unrestricted video routes (isolating those is a separate task); an unresolved or
-*inconclusive* item that is played starts on the restricted input (§4).
+QuickTime reference movies from opening other files (needed only if the Mac ever uses AVPlayer for
+audio, §9). Every item handled as audio, including an ambiguous container identified as *audio only*
+(§4), is opened only on the restricted input; the identification itself is a restricted read. Items
+identified as real video, undecodable or inconclusive keep today's video routes, as every video does
+today; isolating those is a separate task.
 
 Tests: file-system counters show no access beyond the item and the folder-art files the deck's
-listing named; read-ahead disabled; AVIO allocation failure; misleading extensions; an allowlist miss.
+listing named; read-ahead disabled; AVIO allocation failure; misleading extensions; an allowlist miss;
+and **allocation accounting**. A per-allocation limit alone proves nothing: with `av_max_alloc` at
+64 MB the *unmasked* `real_apic_70mb.mp3` still "opens", because FFmpeg silently drops the picture it
+couldn't allocate, and a limit makes FFmpeg reject a request before the system allocator ever sees it.
+Even unset, FFmpeg's own ceiling (`INT_MAX`) rejects a request before the system allocator sees it.
+So the instrumented test build (in the Linux container gate) patches `libavutil/mem.c` to record
+every request at the entry of `av_malloc`, `av_realloc` and their relatives (Ogg's growth goes through
+`av_realloc`), before any ceiling: the largest single request, every refusal,
+and the peak of live bytes, a fresh process per fixture. A shim over `malloc`, `calloc`, `realloc`,
+`posix_memalign` and `aligned_alloc` cross-checks what reached the system allocator, and Windows and
+the Mac add their peak private memory as a supplementary check. Separately, the metered view logs the byte ranges it delivers, and the test
+asserts that the inline tag's range in `inline_id3_20mb.aac` was never delivered (its peak alone can't
+tell filtered from unfiltered: 41 MB either way). It opens,
+identifies, reads tags from and plays each of `broken/lie_apic_200mb.mp3`, `real_apic_70mb.mp3`,
+`lie_mkv_attachment_200mb.mka`, `real_mkv_attachment_70mb.mka`, `real_ogg_comment_70mb.ogg` and
+`inline_id3_20mb.aac`, and passes only if no single request exceeds 64 MB and the peak stays within
+64 MB of the same process opening a small file; `lie_flac_picture_16mb.flac` and
+`real_ogg_comment_70mb.ogg` must be refused, `ogg_never_drains.opus` must end, with its message,
+before 8 MB has passed without a page ending on a packet, and `chained_never_drains.opus` and
+`ogg_two_streams.opus` must stay within the budget while playing in full, and
+`ogg_flac_300_header_blocks.oga` must be refused.
 
 ### 5.5 Never read whole
 
@@ -291,7 +391,7 @@ FFmpeg misses (found by running FFmpeg 7.1 and tier-B 8.1.4 over the corpus): ID
 pictures inside (`chapters/podcast_id3v24_chapter_art.mp3` gives no chapters at all), chapter
 pictures (never exposed), a WebP cover in ID3, a WMA cover over 64 KB (Metadata Library object),
 further picture types, ratings and synced lyrics. It reads ID3v2.2/2.3/2.4, APEv2 and the ASF
-metadata objects; estimated at 2,000 lines and under 100 KB, confirmed in phase 3. `lofty` was
+metadata objects; estimated at 2,000 lines and under 100 KB, confirmed in slice 1 (ID3v2) and phase 5 (the rest). `lofty` was
 measured instead: +1.0 MB raw, +380 KB compressed with Blaze's release profile, and no chapters.
 
 **Precedence.** Container tags for MP4, FLAC, Ogg, ASF and Matroska; for MP3 and the APE family,
@@ -305,7 +405,7 @@ chapter, shows as "about" or not at all, and is replaced when the waveform pass 
 the real length. FFmpeg's reported duration is not proof: against the corpus's decoded lengths it
 says 28.4 s for a 30.0 s Musepack SV8, 43.1 s for a 30.0 s WMA, 15.1 s for a 12.0 s MP3 with an
 APEv2 tag at its end, and 30.7 s for a 30.0 s ADTS AAC. Which demuxers' durations count as
-authoritative is settled by phase 1's harness, per format. Chapters are read without a video stream, measured from the start of the audio.
+authoritative is settled by phase 3's harness, per format. Chapters are read without a video stream, measured from the start of the audio.
 
 **Art.** FFmpeg never decodes a cover. Setting streams to discard is not enough: FFmpeg queues
 attached pictures while opening and its stream discovery (`avformat_find_stream_info`) may decode
@@ -315,7 +415,7 @@ needs packets to know them (raw ADTS, MP3, MPEG-TS), Blaze reads packets of the 
 only and opens only its decoder. `codec_whitelist` on the format context is set to the audio decoders
 as well, as a second guard. The picture's bytes come from the attached-picture packet or `blaze-tags`
 and go to Blaze's cover path. Verified on a build that has a PNG decoder (Mac, Linux) with
-`tags/art_huge_6000px.mp3` under an allocation limit (phase 3). Bytes sniffed, MIME label ignored. Limits per cover: 40 megapixels, 64 MB transient. JPEG
+`tags/art_huge_6000px.mp3` under an allocation limit (phase 5). Bytes sniffed, MIME label ignored. Limits per cover: 40 megapixels, 64 MB transient. JPEG
 decodes at a reduced scale where it can. PNG decodes row by row into the fitted size (the `png`
 crate streams rows), so transient memory follows the width, not the area: the 6000 × 6000 PNG in
 `tags/art_huge_6000px.mp3` (36 MP) is shown, not refused. Today's PNG path materialises the whole
@@ -340,7 +440,7 @@ Gremlin, 52 s an hour for APE Insane.
 - Automatic only when still (§5.1), on a local disk (real detection: UNC and mapped drives, remote
   drive types, network mounts), and when the estimated cost (§7.1's speed for the codec × duration)
   is under 5 s of CPU. Otherwise it waits for a click, or fills in from the samples as the track
-  plays. Automatic, on-click and while-playing analysis are measured separately (phase 6).
+  plays. Automatic, on-click and while-playing analysis are measured separately (slice 2).
 - **Ceilings for automatic analysis:** 10 s of thread CPU time and 64 MB, counting every analysis
   worker including one still retiring. One analysis runs at a time; while one is retiring, the next
   waits rather than starting a second thread. Reaching one stops it, keeps what it has and offers "Finish"
@@ -441,7 +541,7 @@ stale completions of each kind, and replay are tested on a fake clock and sink b
 - **Decoder errors** are classed: a corrupt packet is skipped and counted (`broken/corrupt_middle.mp3`
   plays through); a failed open or a stream that can't continue is terminal.
 - **Muted** playback keeps exact time (tests are muted).
-- **Formats**: 64-bit float in `pcm.rs` (phase 1); DSD decodes to PCM at 352.8 kHz and is resampled
+- **Formats**: 64-bit float in `pcm.rs` (slice 1); DSD decodes to PCM at 352.8 kHz and is resampled
   to the device rate; device-rate negotiation; float headroom so resampling doesn't clip. Channel maps
   are checked per layout with `lossless/flac_7.1_24_48.flac` and the 5.1 files, where each channel
   has its own pitch; `5.1` and `5.1(side)` are different speakers and are mapped as such. The Mac keeps its stereo downmix in v1 (§1.1.7).
@@ -484,16 +584,16 @@ video path.
 **Linux.** FFmpeg and `pulse.rs` with preroll, propagated drain errors and no catch-up. MPRIS per
 §1.1.6.
 
-**Mac.** Two routes, both prototyped in phase 2 and measured before either is chosen:
-
-| | AVPlayer for what it plays, FFmpeg for the rest | FFmpeg for everything |
-|---|---|---|
-| Formats | MP3, AAC, ALAC, WAV, AIFF, FLAC, CAF by Apple; the rest by FFmpeg | all the same way |
-| Today | `NativeVideoPlayer` fails sound without a picture (`:384–397`); needs an audio mode | `SessionAudioPlayer` exists; stereo downmix |
-| Paths to test | two | one, shared with Windows and Linux |
-| Chapters, tags, durations | Apple's and ours can differ | the same everywhere |
-| Gapless, waveform | two decoders, two delays | one |
-| Measured | VBR MP3 seek accuracy and time; battery, screen off; media keys; AirPlay; output device changes | the same |
+**Mac.** FFmpeg for everything (Rowan, 2026-12-24): one decoder, one set of delays and chapters,
+shared with Windows and Linux, and the restricted input of §5.4 as on the other platforms. Through a
+resource loader AVPlayer would lose most of what speaks for it. `SessionAudioPlayer` (AVAudioEngine)
+is the output; it downmixes to stereo today (§1.1.7). The Mac's measurements in its transport work:
+battery with the screen off, output device changes and AirPlay of the system's sound, media keys,
+and seek accuracy in a VBR MP3 without an index. AVPlayer comes back only if one of those is bad, and
+then as the fallback for that case. `SessionAudioPlayer`'s automatic reprime on a device change
+(`:259–295`) is turned off for audio sessions until Recovering exists (phase 4), so that a lost device
+fails the session on the Mac as on the others (slice 1). `NativeVideoPlayer` keeps failing sound-only files, which never
+reach it.
 
 **Quick Look (Mac)** shares the core; an audio preview is later work.
 
@@ -521,7 +621,13 @@ optional codecs:
 | B (core and optional) | +242 KB | +66 KB | +130 KB | +155 KB |
 | C over A | +1.54 MB | +102 KB | +878 KB | +1.0 MB |
 
-The optional four come to about 115 KB uncompressed by the per-codec figures below. Phase 1 measures
+The optional four come to about 115 KB uncompressed by the per-codec figures below.
+
+**Mac, confirmed** by Rowan on the bundled 8.x dylibs with `av_codec_iterate` (2026-12-24): LGPL 2.1+,
+226 audio decoders and 354 demuxers, all of tier B including TAK, Shorten, Speex and GSM, and tier-C
+ones such as ATRAC3, Cook and QDM2. All the FFmpeg libraries together are 14 MB; nothing has to be
+added. Linux is checked the same way in the codec phase. Playing the corpus through Blaze is still the
+evidence on each. Phase 3 measures
 the real Windows packages, x64 and ARM64 (MSVC, with assembly), for A, B core and each optional
 codec, before JD decides, as was done for HEVC (`setup-libheif.ps1:221`). It also lists the decoders
 each platform's build contains (`av_codec_iterate`), Mac and Linux included.
@@ -530,7 +636,7 @@ each platform's build contains (`av_codec_iterate`), Mac and Linux included.
 intended file in `lossy`, `lossless`, `pcm`, `dsd`, `tags`, `chapters`, `gapless`, `folder-art` and,
 in `obscure`, Speex, AMR and GSM, apart from the chained Ogg (§8.3). It refuses RealAudio and Codec 2
 (tier C; Codec 2 needs an outside library) and raw G.722 (B has the decoder, not the `g722` demuxer).
-That is FFmpeg's view; phase 1's harness checks Blaze's.
+That is FFmpeg's view; phase 3's harness checks Blaze's.
 
 **Per codec** (object code and data, uncompressed; compressed about half):
 
@@ -616,7 +722,7 @@ Synthesized throughout: tones, noise, sweeps, the system's voices, drawn covers.
   200 MB or more are probed, not decoded);
 - and, for the folder, any file on disk missing from the manifest and the reverse (both empty).
 
-Phase 1's harness compares Blaze with the expectations, and phase 3 compares Blaze's tags with
+Slice 1 and phase 3's harness compare Blaze with the expectations, and slice 1 and phase 5 compare Blaze's tags with
 mutagen's. The harness must not require non-zero audio (`pcm/silence_digital.wav` is silent by
 design) and must not stop after a fixed number of chunks, as `diag_ff_audio_decode` does today.
 
@@ -628,65 +734,170 @@ in an MP4 chapter track, ALAC in CAF from Apple's encoder.
 
 ## 13. Phases
 
-Every phase: tests green on Windows and Linux (and the Mac from phase 2), video regression checks for
-anything shared with films, and the numbers in its Handoff entry.
+Every phase: tests green on Windows and Linux (and the Mac from slice 1 on), video regression checks
+for anything shared with films, and the numbers in its Handoff entry.
 
-0. **JD**: §1.1 decisions (8 after phase 1) and §1.2 mockups.
-1. **Evidence.** A corpus harness grown from `diag_ff_audio_decode` (`audio_decoder.rs:687`), run
-   against each platform's shipping FFmpeg through Blaze's decoder and sample conversion, with
-   64-bit float added to `pcm.rs`. Tier B core in the Windows port, each optional codec measured on
-   its own; `ffmpeg-dvd.ps1`'s check covering the audio lists and already-patched installs; the x64
-   and ARM64 packages measured; each platform's decoder list. *Done when* every in-scope fixture
-   meets its manifest expectation on all three platforms (decoded samples, rate, layout; outcomes
-   for `broken/`; for `gapless/`, `presents_samples` read with §8.4's rules: Opus within one sample,
-   FFmpeg's AAC parts expected to be longer), and the package sizes are in the Handoff.
-2. **Transport**, no UI. `AudioSession` (§8.1) on a fake clock and sink, every rule and transition
-   tested; then WASAPI, PulseAudio and both Mac routes. Measured on each platform, from the corpus:
-   - **first sound**, from the key event's timestamp to the engine's timestamp for submitting the
-     first buffer (WASAPI `ReleaseBuffer`, the PulseAudio write, the Mac render callback), 100 *cold*
-     opens (files not opened since the machine started) and 100 *prepared* (opened before), reported
-     as p50, p95 and p99;
-   - **seek accuracy**: 100 seeded random targets per fixture; exact in samples against the decoded
-     reference for lossless fixtures, within one codec frame for lossy;
-   - **position**: equal to samples heard ÷ rate, within 20 ms, over an hour (device clocks drift
-     against the wall clock, so the check is against samples heard);
-   - every §8.1 state reached on real hardware at least once.
-   *Done when* those are in the Handoff and the Mac route is chosen from §9's rows.
-3. **Bounded reads, tags, art.** §5 and §6. *Done when* the counting source keeps every purpose within
-   its budget across the corpus; the file-system counters show nothing outside the item and the
-   folder-art files its listing named; each fuzz target has run 4 hours, the last 30 minutes with no
-   new coverage, and its crashes are checked in as regression seeds; every audio fixture's tags,
-   picture hashes and chapters equal mutagen's reading (or differ only as §6's precedence says,
-   recorded case by case; the two Matroska files against what the generator wrote, which mutagen
-   can't read; the FLAC cue sheet's track 170, its lead-out, is not a chapter); `art_huge_6000px` is shown and `art_broken_data` carded; and on a PNG-enabled
-   FFmpeg (Mac, Linux) opening `art_huge_6000px` under a 64 MB allocation limit never enters a picture
-   decoder.
-4. **The item.** The kind, classification wired through every consumer, the movement gate, cards and
-   shared art, Show Audio Files, picker filters, Quick Sort and Delete with §1.1.5's sidecar rules,
-   the privacy tests. *Done when*: holding Right through 5,000 tracks against 5,000 photos of the same
-   folder shape on the same machine (strip open and closed, local disk and SMB), missed refreshes are
-   no more than one percentage point above the photos' and frame-time p95 no more than 10% above;
-   the panicking and counting sources pass every entry point; an audio-only `.mp4` shows as audio in
-   the deck, the strip, Details and the play hint once classified, and hides with Show Audio Files;
-   a Quick Sort whose sidecar move fails (destination made read-only between the two) either leaves the
-   track and its sidecars together where they were or reports where each one is, with no copy
-   deleted; a video's poster arrives no more than 10% later (p95) than today's with classification in
-   front of it; and the keyboard alone reaches every new control.
-5. **Playback, Details, chapters**, to the mockups. *Done when* chapter keys land on chapter starts
-   (exact in samples for lossless fixtures); a corrected duration updates the bar within two frames
-   of being learned; chapters past an unknown or estimated end are kept and shown without an end time;
-   every new control works from the keyboard; the privacy tests pass with playback.
-6. **Waveform, then spectrogram.** *Done when*, measured separately for automatic, on-click and
-   while-playing analysis on the corpus: first columns within 100 ms (first packet for APE High and
-   above); cancellation acknowledged within one frame and retired within one packet plus the blocked
-   read; the ceilings hold, counting retiring workers; "Finish" resumes; nothing runs on a share unasked.
-7. **Play Folder, gapless, media keys, now-playing**, as decided, each tested on its own: Play Folder
-   follows the deck's order and the shuffle order and stops at the end; gapless meets §8.4 at the
-   decoder and the Handoff test of §8.1 at sink submission; media keys
-   reach the session; with the disclosure setting off, nothing but the media type reaches the system;
-   quitting while playing tears down the session, device and any system registration.
+0. **JD**: §1.1's decisions 1 and 2, and the §1.2 mockups.
+1. **Slice 1: first sound**, something JD can use. MP3, M4A, FLAC, WAV, Ogg Vorbis and Opus on disk,
+   which every platform's FFmpeg already decodes (Windows' tier A included), with 64-bit float added
+   to `pcm.rs` for WAV. In it:
+   - the `Audio` kind for those extensions, and the restricted identification of ambiguous containers
+     on disk as the first step of their poster, Details and playback jobs (§4), reusing the HEVC
+     routing's header read where it is made;
+   - §5.1's movement gate and §5.5's "never read whole"; §5.3's budgets for cover, tags and Details;
+     §5.4's restricted input, with metadata masking and the allocation-accounting test;
+   - the cover (embedded, then folder art) or the card, and the title; Show Audio Files as JD decides;
+   - P plays, Space pauses, Left and Right seek, in today's movie bar;
+   - Details from §6's readers for these formats (`blaze-tags`' ID3v2 with its fuzz target, FFmpeg's
+     tags through the bounded dictionary reader, the cover limits);
+   - `AudioSession` with Opening (preroll), Ready, Playing, Paused, Seeking, Buffering, Draining,
+     Ended, Failed and Stopped, and §8.1's identity, generation and intent rules; a lost device fails
+     the session (Recovering comes later). The engine changes it needs: Linux preroll, WASAPI Ended
+     and Error, the Mac's drain on `dataPlayedBack`, no catch-up skipping.
+   *Done when*: those formats' corpus fixtures (on disk, not archives) meet their manifest
+   expectations through Blaze on all three platforms, except the ones that need later work: the ADPCM
+   WAVs (their decoders come with tier B, phase 3) and the chained Ogg (phase 4), whose cases are
+   deferred to those phases; first sound is measured (§13.3's method);
+   holding a key through **1,000 videos** shows the same posters and the same share of missed
+   refreshes as before the slice, on a local disk and over SMB, with the identification in front; and holding one through 1,000 tracks against 1,000 photos shows
+   missed refreshes no more than one percentage point above the photos'; the panicking and counting
+   sources pass every entry point; the privacy tests pass with playback; an audio-only `.mp4` on disk
+   shows as audio once identified, and file-system counters show it was never opened by name; the
+   Mac's reprime is off for audio sessions.
+2. **Slice 2: the waveform** (§7), automatic, on click and while playing, each measured on slice 1's
+   formats: first columns within 100 ms, cancellation acknowledged within one
+   frame and retired within one packet plus the blocked read, the ceilings held, "Finish" resumes,
+   nothing on a share unasked. The APE High and Insane cases (first packet, the 0.4 s retirement) are
+   measured once APE is in every platform's build, in phase 3.
+3. **Codecs and evidence.** The full corpus harness from `diag_ff_audio_decode` (`audio_decoder.rs:687`)
+   on each platform's shipping FFmpeg; tier B core in the Windows port and each optional codec measured
+   on its own; `ffmpeg-dvd.ps1`'s check covering the audio lists and already-patched installs; the x64
+   and ARM64 packages measured; Linux's decoder list. Then JD's §1.1.8. *Done when* every in-scope
+   fixture meets its manifest expectation on all three platforms (decoded samples, rate, layout;
+   outcomes for `broken/`; `gapless/` read with §8.4's rules: Opus within one sample, FFmpeg's AAC
+   parts expected to be longer), and the package sizes are in the Handoff. Chained playback
+   (`tags/ogg_chained.ogg`, `broken/chained_never_drains.opus`) is phase 4's. First sound, measured from
+   here on, is: from the key event's timestamp to the engine's timestamp for submitting the first
+   buffer (WASAPI `ReleaseBuffer`, the PulseAudio write, the Mac render callback), 100 *cold* opens
+   (not opened since the machine started) and 100 *prepared*, at p50, p95 and p99.
+4. **The rest of the transport.** Recovering, seek accuracy (100 seeded targets per fixture: exact in
+   samples for lossless, within one codec frame for lossy), position equal to samples heard ÷ rate
+   within 20 ms over an hour, every §8.1 state but Handoff reached on real hardware (Handoff is
+   phase 8's, with Play Folder); the chained Ogg (§8.3) and its fixtures. The
+   Mac's measurements of §9.
+5. **Archives and the remaining tags.** §5.2 for every source, archived ambiguous containers
+   classified (§4), APEv2 and ASF in `blaze-tags`, chapters and chapter pictures, all of §6's Details.
+   *Done when* the counting source keeps every purpose within budget across the corpus; file-system
+   counters show nothing outside the item and its listed folder art; each fuzz target has run 4 hours,
+   the last 30 minutes with no new coverage, crashes checked in as seeds; every fixture's tags,
+   picture hashes and chapters equal mutagen's reading (or differ as §6's precedence says, recorded;
+   the Matroska files against the generator; the cue sheet's lead-out, track 170, not a chapter);
+   `art_huge_6000px` shown and `art_broken_data` carded; on a PNG-enabled FFmpeg (Mac, Linux),
+   opening `art_huge_6000px` under a 64 MB allocation limit never enters a picture decoder; chapter
+   keys land on chapter starts (exact for lossless); a corrected duration updates the bar within two
+   frames; chapters past an unknown end are kept, shown without an end time.
+6. **Files and the item, finished.** Quick Sort and Delete with §1.1.5's sidecar rules (a failed
+   sidecar move leaves everything together or reports where each file is, with no copy deleted),
+   picker filters, holding a key through 5,000 tracks against 5,000 photos (strip open and closed,
+   local disk and SMB: missed refreshes within one percentage point, frame-time p95 within 10%), the
+   keyboard alone reaching every new control.
+7. **Spectrogram** (§7), measured as the waveform is.
+8. **Play Folder, gapless, media keys, now-playing**, as JD decided, each tested on its own: Play
+   Folder follows the deck's and the shuffle's order and stops at the end; gapless meets §8.4 at the
+   decoder and §8.1's Handoff tests at sink submission; media keys reach the session; with the
+   disclosure setting off nothing but the media type reaches the system; quitting while playing tears
+   down the session, the device and any system registration.
+
+Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Ember · 2026-12-24 · revision 8: ready for implementation (Windows x64)
+
+Codex's thirteenth round, over the whole plan: "ready after these changes", no design-level blocker
+anywhere, with both new fixtures verified page by page and decoded (180, 175 and 140 s; the Ogg FLAC's
+18,001,305 header bytes refused before page 141). Its four text corrections are made: the chained
+links' real sizes, refusal before playable audio told apart from ending after it, chained playback
+and real-device Handoff placed in phases 4 and 8, and the generator no longer needs `lossless` made
+first. Ember and Codex both consider revision 8 ready. Revisions 7 to 8 also carry Rowan's three
+changes (§4, §9, §13's first slice).
+
+### Ember · 2026-12-24 · revision 7h: Ogg header packets (Windows x64)
+
+Codex's twelfth round: cross-stream accumulation resolved, the two-stream fixture valid; the chained
+fixture had backward final granules (now built from exact-length audio, and the generator asserts
+every final granule is within one packet of the packets' total: 180, 175 and 140 s, 495 s decoded).
+One more rule: FFmpeg never drains its Ogg buffer after header packets, so headers are counted as one
+run until the first audio packet drains, and a new Ogg FLAC fixture with 18 MB of metadata blocks
+must be refused.
+
+### Ember · 2026-12-24 · revision 7g: one Ogg stream per demuxer (Windows x64)
+
+Codex's eleventh round verified the never-draining fixture (every page valid; 30,001 packets, 600 s)
+and found that FFmpeg keeps a drained buffer's capacity, so several streams could add up. Now one
+logical stream is delivered per demuxer and every chained link gets a fresh demuxer, which bounds an
+Ogg demuxer's retained capacity at 32 MB; `av_realloc` is counted too. Two fixtures check it: three
+chained links that each grow to 7.9 MB, and two interleaved streams.
+
+### Ember · 2026-12-24 · revision 7f: the Ogg drain rule, measured (Windows x64)
+
+Codex's tenth round: allocation accounting resolved (wording: count at `av_malloc`'s entry, before
+FFmpeg's `INT_MAX` ceiling, now so). The Ogg bound now counts every byte since the last page that
+ended on a packet, which is when FFmpeg's buffer can drain. Measured before adopting it: ordinary
+Ogg files end every page on a packet (at most 125 KB between such pages in the corpus and in an hour
+of Vorbis and of Opus), and a new fixture repaginated never to do so (`ogg_never_drains.opus`, valid,
+decodes all 600 s) drives FFmpeg's peak from 37 MB to 82 MB.
+
+### Ember · 2026-12-24 · revision 7e: Ogg buffering and allocation counting (Windows x64)
+
+Codex's ninth round: masking, the FLAC refusal, the art caps and inline-ID3 removal are sound. Two
+gaps closed: Ogg is bounded on all buffered data not yet in a completed packet (8 MB, about 24 MB
+peak as measured), and a file whose oversized comment precedes the setup header is refused; the
+allocation test records every request at the system allocator with no `av_max_alloc` set (a shim, or
+a patched `mem.c`), and checks that the inline tag's bytes are never delivered.
+
+### Ember · 2026-12-24 · revision 7d: masking per container, streams, accounting (Windows x64)
+
+Codex's eighth round checked masking against FFmpeg 8.1.4 with an in-memory overlay: it works for
+FLAC, MP4, Matroska, ASF and APEv2, and ID3 should be masked as an unrecognised frame, not padding.
+Two gaps were left, now closed: metadata that arrives mid-stream (Ogg packets, chained links, inline
+ID3 in raw streams) is bounded by the metered reader following the stream's framing; and the
+allocation test counts requests and peak live bytes rather than failures, since FFmpeg drops a
+picture it can't allocate without saying so. Three control fixtures were added (a valid 70 MB
+Matroska attachment, a 93 MB Ogg comment, a 20 MB inline ID3 tag); the lying FLAC is now expected to
+be refused. All art together is capped, encoded and decoded.
+
+### Ember · 2026-12-24 · revision 7c: metadata masking (Windows x64)
+
+Codex's seventh round found one more: FFmpeg allocates the size a picture or attachment header claims
+before reading it, so a header-only open can still allocate far over the cover budget. §5.4 now masks
+any oversized or lying metadata structure as a skip element of the same length before FFmpeg sees the
+file, and a test build with `av_max_alloc` at 64 MB opens four new `broken/` fixtures (a 200 MB APIC
+claim, a real 70 MB APIC, a FLAC PICTURE claiming 16 MB, a Matroska attachment claiming 200 MB).
+Identification is placed before the Mac's `PlayVideo` and before `build_session`, and shared.
+
+### Ember · 2026-12-24 · revision 7b: Codex on Rowan's §4 (Windows x64)
+
+Codex's sixth round found that letting the poster path's failure decide what is audio reopened two
+problems: the unrestricted poster open runs stream discovery (which can decode a cover) and opens by
+filename before anything is known, and a poster failure doesn't prove there is audio. Revision 7b
+keeps Rowan's point (posters keep today's scheduling, nothing waits for stillness) and moves the
+decision into the first step of the job: a restricted header identification, the read the HEVC
+routing already makes, with a typed answer and positive audio evidence. Archived entries keep the
+full prohibition until classified, Details included. Slice 1 and 2's gates no longer depend on tier B
+or the chained Ogg. The Mac's reprime is off for audio until Recovering exists.
+
+### Ember · 2026-12-24 · revision 7: Rowan's changes (Windows x64)
+
+Rowan read revision 6 in full and asked for three changes, all made. §4: ambiguous containers on
+disk stay videos exactly as today (their posters are requested for the whole window, also while
+moving), and the poster's own "no video stream" turns one into audio; only archived entries are
+classified first. A gate holds it: holding a key through 1,000 videos shows the same posters and
+missed refreshes as before. §9: the Mac uses FFmpeg for everything; AVPlayer returns only if a Mac
+measurement is bad. §10: Rowan confirmed the Mac's bundled FFmpeg already has all of tier B and much
+of C. §13: a first slice JD can use (six formats on disk, cover, title, play, pause, seek, Details),
+then the waveform, then the rest. §1.1: three questions now, the rest as defaults, the licence review
+before shipping.
 
 ### Ember · 2026-12-24 · revision 6: ready for implementation (Windows x64)
 

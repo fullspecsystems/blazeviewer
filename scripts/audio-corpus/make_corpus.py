@@ -411,6 +411,140 @@ def write_dff(path, bits, dsd_rate):
     path.write_bytes(b"FRM8" + struct.pack(">Q", len(body)) + body)
 
 
+# ---------------------------------------------------------------- Ogg repagination
+def ogg_crc(page: bytes) -> int:
+    crc = 0
+    for b in page:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+    return crc
+
+
+def ogg_pages(data: bytes):
+    i = 0
+    while True:
+        j = data.find(b"OggS", i)
+        if j < 0:
+            return
+        flags, granule, serial, seq = data[j + 5], *struct.unpack_from("<qII", data, j + 6)
+        nseg = data[j + 26]
+        lac = list(data[j + 27:j + 27 + nseg])
+        body = data[j + 27 + nseg:j + 27 + nseg + sum(lac)]
+        yield flags, granule, serial, seq, lac, body
+        i = j + 27 + nseg + sum(lac)
+
+
+def ogg_page(flags, granule, serial, seq, pieces):
+    """pieces: [(bytes, completes_packet)] -> one page with a valid CRC."""
+    lac, body = [], b""
+    for b, done in pieces:
+        n = len(b)
+        lac += [255] * (n // 255) + ([n % 255] if done else [])
+        body += b
+    assert len(lac) <= 255
+    hdr = b"OggS\0" + bytes([flags]) + struct.pack("<qIII", granule, serial, seq, 0) + bytes([len(lac)]) + bytes(lac)
+    page = bytearray(hdr + body)
+    struct.pack_into("<I", page, 22, ogg_crc(bytes(page)))
+    return bytes(page)
+
+
+def opus_samples(packet: bytes) -> int:
+    """Samples at 48 kHz in one Opus packet, from its TOC byte (RFC 6716, 3.1)."""
+    toc = packet[0]
+    config = toc >> 3
+    if config < 12:
+        ms = [10, 20, 40, 60][config % 4]
+    elif config < 16:
+        ms = [10, 20][config % 2]
+    else:
+        ms = [2.5, 5, 10, 20][config % 4]
+    frames = {0: 1, 1: 2, 2: 2, 3: (packet[1] & 0x3F) if len(packet) > 1 else 1}[toc & 3]
+    return int(ms * 48 * frames)
+
+
+def repaginate_partial(src: bytes, per_page: int = 10) -> bytes:
+    """An Opus stream rewritten so that every audio page holds `per_page` whole packets and the first
+    255 bytes of the next, so no page ends on a packet boundary and FFmpeg's Ogg buffer never drains
+    (plan §5.4). Granules are computed per packet from the TOC byte; the header pages are kept byte for
+    byte and the last page keeps the original final granule, so end trimming is unchanged."""
+    pages = list(ogg_pages(src))
+    packets, first_audio_granule, cur, count = [], None, b"", 0
+    head_bytes = 0
+    for flags, granule, serial, seq, lac, body in pages:
+        at = 0
+        for v in lac:
+            cur += body[at:at + v]
+            at += v
+            if v < 255:
+                packets.append(cur)
+                cur = b""
+        if len(packets) <= 2:
+            head_bytes += 27 + len(lac) + len(body)
+            head_seq = seq
+        elif first_audio_granule is None:
+            first_audio_granule = (granule, len(packets) - 2)
+    serial, final_granule = pages[0][2], pages[-1][1]
+    audio = packets[2:]
+    durations = [opus_samples(pk) for pk in audio]
+    g_first, n_first = first_audio_granule
+    base = g_first - sum(durations[:n_first])
+    # The final granule must be at or past every earlier page's, and within one packet of the total.
+    total = base + sum(durations)
+    assert total - max(durations) <= final_granule <= total, (final_granule, total)
+    out = bytearray(src[:head_bytes])
+    seq, carried, at, done = head_seq + 1, 0, 0, 0
+    while at < len(audio):
+        group = audio[at:at + per_page]
+        pieces = [(group[0][carried:], True)] + [(pk, True) for pk in group[1:]]
+        flags = 0x01 if carried else 0
+        nxt = at + len(group)
+        last = nxt >= len(audio)
+        carried = 0
+        if not last and len(audio[nxt]) > 255:
+            pieces.append((audio[nxt][:255], False))
+            carried = 255
+        granule = final_granule if last else base + sum(durations[:nxt])
+        out += ogg_page(flags | (0x04 if last else 0), granule, serial, seq, pieces)
+        seq += 1
+        at = nxt
+    return bytes(out)
+
+
+def ogg_flac_with_padding(src: bytes, blocks: int, size: int) -> bytes:
+    """Insert `blocks` FLAC PADDING metadata blocks, each its own header packet on its own page, after
+    the first header packet of an Ogg FLAC stream; renumber the pages and fix the CRCs."""
+    if not src:
+        return b""
+    pages = list(ogg_pages(src))
+    serial = pages[0][2]
+    first_flags, first_gran, _, _, first_lac, first_body = pages[0]
+    head = bytearray(first_body)  # 0x7F 'FLAC' major minor count(2) 'fLaC' STREAMINFO
+    count = struct.unpack_from(">H", head, 7)[0]
+    struct.pack_into(">H", head, 7, count + blocks)
+    out = bytearray(ogg_page(first_flags, first_gran, serial, 0, [(bytes(head), True)]))
+    seq = 1
+    rest = pages[1:]
+    # The next page holds the Vorbis comment block, the last metadata block: clear its 'last' flag
+    # and give that flag to the final padding block.
+    flags, gran, _, _, lac, body = rest[0]
+    comment = bytearray(body)
+    comment[0] &= 0x7F
+    out += ogg_page(flags, gran, serial, seq, [(bytes(comment), True)])
+    seq += 1
+    for k in range(blocks):
+        last = k == blocks - 1
+        pad = bytes([0x01 | (0x80 if last else 0)]) + size.to_bytes(3, "big") + bytes(size)
+        out += ogg_page(0, 0, serial, seq, [(pad, True)])
+        seq += 1
+    for flags, gran, _, _, lac, body in rest[1:]:
+        page = bytearray(b"OggS\0" + bytes([flags]) + struct.pack("<qIII", gran, serial, seq, 0) + bytes([len(lac)]) + bytes(lac) + body)
+        struct.pack_into("<I", page, 22, ogg_crc(bytes(page)))
+        out += page
+        seq += 1
+    return bytes(out)
+
+
 # ---------------------------------------------------------------- sections
 def masters():
     M = {}
@@ -1098,6 +1232,88 @@ def broken(M):
     moov = lb.rfind(b"moov")
     put("m4a_moov_missing.m4a", lb[: moov - 4] if moov > 0 else lb[: len(lb) // 2], "the index (moov) at the end was cut off: unplayable, must say so")
     put("m4a_moov_at_end.m4a", lb, "valid, index at the end: a network share must read the end first")
+    # Headers that claim a huge picture or attachment: FFmpeg allocates the claimed size before it
+    # reads, so these test that nothing over the cover budget is ever allocated (plan §5.4).
+    HUGE = 200 << 20
+    def id3_frame(fid, body):
+        return fid + struct.pack(">I", len(body)) + b"\0\0" + body
+    def syncsafe(n):
+        return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+    plain = WORK / "plain.mp3"
+    ff("-i", w, "-t", "10", "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", plain)
+    audio = plain.read_bytes()
+    apic = b"\0image/jpeg\0\x03\0" + b"\xff\xd8" + os.urandom(4096)
+    lie = b"APIC" + struct.pack(">I", HUGE) + b"\0\0" + apic
+    body = id3_frame(b"TIT2", b"\3Claims 200 MB") + lie
+    put("lie_apic_200mb.mp3", b"ID3\x03\0\0" + syncsafe(len(body)) + body + audio,
+        "an ID3v2.3 APIC frame header claiming 200 MB inside a small tag: must not allocate it")
+    big = os.urandom(70 << 20)
+    body = id3_frame(b"TIT2", b"\3A real 70 MB picture") + id3_frame(b"APIC", b"\0image/jpeg\0\x03\0\xff\xd8" + big)
+    put("real_apic_70mb.mp3", b"ID3\x03\0\0" + syncsafe(len(body)) + body + audio,
+        "a real 70 MB picture in the ID3 tag: over the 64 MB budget, so carded, and never allocated by FFmpeg")
+    fl = bytearray(flacb)
+    # After 'fLaC' and STREAMINFO (4 + 38 bytes), insert a PICTURE block whose length claims ~16 MB
+    # (the field's maximum) but holds 4 KB.
+    head, rest = bytes(fl[:42]), bytes(fl[42:])
+    pic_body = struct.pack(">I", 3) + struct.pack(">I", 10) + b"image/jpeg" + struct.pack(">I", 0) + struct.pack(">IIII", 1, 1, 24, 0) + struct.pack(">I", 0xFFFFF0) + os.urandom(4096)
+    first = bytearray(head)
+    first[4] &= 0x7F  # STREAMINFO is no longer the last block
+    put("lie_flac_picture_16mb.flac", bytes(first) + bytes([6]) + (0xFFFFFF).to_bytes(3, "big") + pic_body + rest,
+        "a FLAC PICTURE block claiming 16 MB (the most the field holds) with 4 KB in it")
+    mka = WORK / "att.mka"
+    ff("-i", w, "-t", "10", "-attach", art("att", "att")[0], "-metadata:s:t", "mimetype=image/jpeg",
+       "-metadata:s:t", "filename=cover.jpg", "-c:a", "libopus", "-b:a", "96k", mka)
+    mk = bytearray(mka.read_bytes())
+    i = mk.find(b"\x46\x5C")  # FileData; its size follows as an EBML number
+    if i > 0:
+        mk[i + 2:i + 10] = b"\x01" + (200 << 20).to_bytes(7, "big")  # an 8-byte size claiming 200 MB
+        put("lie_mkv_attachment_200mb.mka", bytes(mk), "a Matroska attachment whose FileData claims 200 MB")
+    # Controls: structurally valid but oversized metadata, and metadata that arrives mid-stream.
+    blob = WORK / "big_cover.jpg"
+    blob.write_bytes(b"\xff\xd8" + os.urandom(70 << 20))
+    p = dest(S, "real_mkv_attachment_70mb.mka")
+    ff("-i", w, "-t", "10", "-attach", blob, "-metadata:s:t", "mimetype=image/jpeg", "-metadata:s:t", "filename=cover.jpg",
+       "-c:a", "libopus", "-b:a", "96k", p)
+    entry(p, "broken", what="a valid Matroska attachment of 70 MB named cover.jpg: over the budget, never allocated by FFmpeg")
+    p = dest(S, "real_ogg_comment_70mb.ogg")
+    ff("-i", w, "-t", "10", "-c:a", "libvorbis", "-q:a", "4", p)
+    o = oggvorbis.OggVorbis(p)
+    pc = flac.Picture()
+    pc.type, pc.mime, pc.desc, pc.data, pc.width, pc.height, pc.depth = 3, "image/jpeg", "", blob.read_bytes(), 1, 1, 24
+    o["TITLE"] = "A 70 MB picture in the comment packet"
+    o["METADATA_BLOCK_PICTURE"] = [base64.b64encode(pc.write()).decode()]
+    o.save()
+    entry(p, "broken", what="an Ogg Vorbis comment packet of about 93 MB (a 70 MB picture, base64): FFmpeg grows a buffer for it")
+    adts = WORK / "inline.aac"
+    ff("-i", w, "-t", "10", "-c:a", "aac", "-b:a", "128k", "-f", "adts", adts)
+    a = adts.read_bytes()
+    cut = a.find(b"\xff\xf1", len(a) // 2)
+    if cut > 0:
+        big_apic = id3_frame(b"APIC", b"\0image/jpeg\0\x03\0\xff\xd8" + os.urandom(20 << 20))
+        tag = b"ID3\x03\0\0" + syncsafe(len(big_apic)) + big_apic
+        put("inline_id3_20mb.aac", a[:cut] + tag + a[cut:],
+            "raw ADTS AAC with a 20 MB ID3 tag between two frames in the middle: FFmpeg assembles whole inline tags")
+    long_ogg = WORK / "ten_minutes.opus"
+    ff("-stream_loop", "19", *raw_in(M["m44"]), "-t", "600", "-c:a", "libopus", "-b:a", "256k", long_ogg)
+    put("ogg_never_drains.opus", repaginate_partial(long_ogg.read_bytes()),
+        "10 minutes of Opus whose audio pages, all but the last, end inside a packet, so FFmpeg's Ogg buffer never drains")
+    links = []
+    loop = np.fromfile(M["m44"]["path"], "<f4").reshape(-1, 2)
+    for k, seconds in enumerate([180, 175, 140]):
+        n = seconds * 44100
+        x = np.tile(loop, (n // len(loop) + 1, 1))[:n]
+        part = WORK / f"link{k}.opus"
+        ff(*raw_in(write_raw(f"link{k}", x, 44100)), "-c:a", "libopus", "-b:a", "256k", "-metadata", f"title=Link {k + 1}", part)
+        links.append(repaginate_partial(part.read_bytes()))
+    put("chained_never_drains.opus", b"".join(links),
+        "three chained Opus links (6.97, 6.78 and 5.42 MB) whose audio pages, all but each link's last, end inside a packet: each link alone is under 8 MB")
+    ogg_flac = WORK / "ogg_flac.oga"
+    ff("-i", w, "-t", "30", "-c:a", "flac", "-f", "ogg", ogg_flac)
+    put("ogg_flac_300_header_blocks.oga", ogg_flac_with_padding(ogg_flac.read_bytes(), blocks=300, size=60000),
+        "Ogg FLAC with 300 metadata blocks of 60 KB (18 MB) before the audio, each on a page that ends on its packet")
+    two = WORK / "two_streams.ogg"
+    ff(*raw_in(M["m48"]), *raw_in(M["m44"]), "-map", "0:a", "-map", "1:a", "-c:a", "libopus", "-b:a", "96k", "-f", "ogg", two)
+    put("ogg_two_streams.opus", two.read_bytes(), "two Opus streams interleaved in one Ogg: only the first is admitted")
     p = dest(S, "ape_damaged_header.ape")
     if TOOLS["MAC"]:
         run([TOOLS["MAC"], w, p, "-c2000"])
@@ -1250,6 +1466,17 @@ OUTCOME = {
     "broken/id3_padding_20mb.mp3": "plays", "broken/leading_junk.mp3": "plays", "broken/m4a_moov_at_end.m4a": "plays",
     "broken/flac_named.mp3": "plays: the content decides", "broken/mp3_named.m4a": "plays: the content decides",
     "broken/wav_named.flac": "plays: the content decides", "broken/aac_named.mp3": "plays: the content decides",
+    "broken/lie_apic_200mb.mp3": "plays, with the card; no allocation over 64 MB",
+    "broken/real_apic_70mb.mp3": "plays, with the card; no allocation over 64 MB",
+    "broken/lie_flac_picture_16mb.flac": "refused: the block's real end can't be known, so it can't be masked",
+    "broken/lie_mkv_attachment_200mb.mka": "plays or is refused; no allocation over 64 MB",
+    "broken/real_mkv_attachment_70mb.mka": "plays, with the card; no allocation over 64 MB",
+    "broken/real_ogg_comment_70mb.ogg": "refused: its 93 MB comment packet comes before the Vorbis setup header, over the cap",
+    "broken/inline_id3_20mb.aac": "plays through; the inline tag is hidden, not assembled",
+    "broken/chained_never_drains.opus": "plays all three links (180, 175 and 140 s, 495 s), each in a fresh demuxer; retained memory doesn't add up",
+    "broken/ogg_two_streams.opus": "plays the first stream; the second stream's pages are never delivered",
+    "broken/ogg_flac_300_header_blocks.oga": "refused: 18 MB of header packets before the first audio, over the 8 MB that FFmpeg's buffer holds before it can drain",
+    "broken/ogg_never_drains.opus": "plays until 8 MB have gone by with no page ending on a packet, then ends with a message",
 }
 
 
