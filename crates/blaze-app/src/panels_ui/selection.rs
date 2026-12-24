@@ -23,27 +23,55 @@ const COUNT_H: f32 = 26.0;
 /// The room of its X.
 const COUNT_X: f32 = 28.0;
 
-/// How many are selected, small in the window's top right corner.
+/// Above and below it, so it's easy to hit.
+const COUNT_REACH: f32 = 6.0;
+/// How long the pointer rests on it before the label comes up. Not when it only passes over.
+const LABEL_AFTER: f64 = 0.15;
+
+/// What's selected, small in the window's top right corner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Count {
     /// "1,027"
     pub number: String,
     /// "1,027 photos"
     pub words: String,
+    /// The last one was taken out just now, and the pointer is still there.
+    pub none: bool,
+    /// What a click does: on the X, the circle and the number.
+    pub labels: [String; 3],
 }
 
 impl Count {
     pub fn snapshot(core: &AppCore) -> Option<Self> {
-        core.selection_count_here().map(|n| Self {
+        let n = core.selection_count_here()?;
+        let label = |text: String, action| match core.shortcut_for(action) {
+            key if key.is_empty() => text,
+            key => format!("{text} ({key})"),
+        };
+        let select = if core.selected_here() {
+            "Deselect"
+        } else {
+            "Select"
+        };
+        Some(Self {
             number: blaze_hud::hud::format_thousands(n as u64),
             words: core.selection_words(),
+            none: n == 0,
+            labels: [
+                label("Deselect All".into(), Action::DeselectAll),
+                label(
+                    format!("{select} This {}", core.kind_here()),
+                    Action::ToggleSelected,
+                ),
+                label("Show Selected".into(), Action::ShowSelected),
+            ],
         })
     }
 }
 
 /// The window's top right corner while photos are selected. One small sign does both (the owner,
-/// 2026-12-24): the count's own check takes the accent colour when the photo on screen is selected, and nothing
-/// moves. Where the count isn't there, that one stands alone. `at` is what a panel there and the
+/// 2026-12-24): the count's own circle is the photo on screen's. Where the count isn't there, a selected
+/// one has a check that stands alone. `at` is what a panel there and the
 /// toolbar take.
 pub(super) fn corner(
     ctx: &egui::Context,
@@ -59,17 +87,39 @@ pub(super) fn corner(
     if right_top.x - CORNER_W < screen.left() {
         right_top.x = screen.right() - EDGE; // too narrow for the panel and this
     }
-    match how_many {
-        Some(how_many) => count(ctx, p, alpha, right_top, (how_many, selected), actions),
-        None if selected => sign(ctx, right_top),
-        None => {}
+    if let Some(how_many) = how_many {
+        count(ctx, p, alpha, right_top, (how_many, selected), actions);
+        return;
+    }
+    if pointed(ctx) {
+        ctx.data_mut(|d| d.insert_temp(count_id(), None::<f64>));
+        actions.push(PanelAction::PointAtCount(false));
+    }
+    if selected {
+        sign(ctx, right_top);
     }
 }
 
-/// The count that leads to what's selected, while the Selected view isn't open (task #283). Under the
-/// pointer it says so in words, and an X deselects them. That's on the left: the pill grows to the left,
-/// so elsewhere it would turn up right under a pointer that's about to click. `here`: the photo on screen
-/// is selected, and the check is in the accent colour. It has none otherwise.
+fn count_id() -> egui::Id {
+    egui::Id::new("blaze_selected_count")
+}
+
+/// Whether the pointer was on the count when it was last drawn.
+pub(super) fn pointed(ctx: &egui::Context) -> bool {
+    since(ctx).is_some()
+}
+
+/// And since when.
+fn since(ctx: &egui::Context) -> Option<f64> {
+    ctx.data(|d| d.get_temp::<Option<f64>>(count_id()))
+        .flatten()
+}
+
+/// The count, while the Selected view isn't open (task #283). The circle is the photo on screen's, as on
+/// its thumbnail: a click selects it (`here`) or takes it out. A click on the number leads to all of them.
+///
+/// Nothing moves under the pointer (the owner, 2026-12-24). An X comes up to the left, to deselect them
+/// all, and a label underneath says what a click does.
 fn count(
     ctx: &egui::Context,
     p: &Palette,
@@ -78,31 +128,34 @@ fn count(
     (count, here): (&Count, bool),
     actions: &mut Vec<PanelAction>,
 ) {
-    let id = egui::Id::new("blaze_selected_count");
+    let id = count_id();
     let font = FontId::new(13.0, FontFamily::Proportional);
-    let pill = |near: bool| {
-        let (lead, text) = match near {
-            true => (COUNT_X + 1.0 + 8.0, format!("{} selected", count.number)),
-            false => (6.0, count.number.clone()),
-        };
-        let text = ctx.fonts(|f| f.layout_no_wrap(text, font.clone(), p.text));
-        let w = (lead + MARK + GAP + text.size().x + 10.0).ceil();
-        (lead, text, w)
-    };
+    let text = |t: &str| ctx.fonts(|f| f.layout_no_wrap(t.into(), font.clone(), p.text));
+    let number = text(&count.number);
+    // Room for two digits, or the click that selects the tenth would move the circle.
+    let digits = number.size().x.max(text("00").size().x);
+    let show_w = (3.0 + digits + 9.0).ceil();
+    let toggle_w = 6.0 + MARK + 5.0;
+    let clear_w = COUNT_X + 1.0;
     let room = right_top.x - ctx.screen_rect().left();
-    let fits = pill(true).2 <= room;
-    let near = fits && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let (lead, text, w) = pill(near);
-    if w > room {
+    if toggle_w + show_w > room {
         return;
     }
+    let near = pointed(ctx);
+    let clear = near && !count.none && clear_w + toggle_w + show_w <= room;
+    let w = toggle_w + show_w + if clear { clear_w } else { 0.0 };
+    let tall = COUNT_H + 2.0 * COUNT_REACH;
+    let mut over = None;
     let shown = egui::Area::new(id)
         .order(egui::Order::Background)
-        .fixed_pos(egui::pos2(right_top.x - w, right_top.y))
+        .fixed_pos(egui::pos2(right_top.x - w, right_top.y - COUNT_REACH))
         .constrain(false)
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(w, COUNT_H), egui::Sense::hover());
-            let rect = snap_rect(rect, ui.ctx().pixels_per_point());
+            let (hit, _) = ui.allocate_exact_size(egui::vec2(w, tall), egui::Sense::hover());
+            let rect = snap_rect(
+                hit.shrink2(egui::vec2(0.0, COUNT_REACH)),
+                ui.ctx().pixels_per_point(),
+            );
             let radius = COUNT_H / 2.0;
             ui.painter().add(
                 egui::Shadow {
@@ -117,62 +170,104 @@ fn count(
             let fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha);
             crate::sdf_rect::round_rect(ui, rect, radius, fill, 1.0, separator(p));
 
-            let split = if near {
-                rect.left() + COUNT_X
-            } else {
-                rect.left()
-            };
-            let mut button = |rect: egui::Rect, name: &str, action: Action| {
-                let resp = ui.interact(rect, id.with(name), egui::Sense::click());
-                resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+            let show_x = rect.right() - show_w;
+            let toggle_x = show_x - toggle_w;
+            let mut part = |n: usize, from: f32, to: f32, name: &str, action: Action| {
+                let part = egui::Rect::from_x_y_ranges(from..=to, hit.y_range());
+                let resp = ui.interact(part, id.with(n), egui::Sense::click());
+                resp.widget_info(|| match n {
+                    1 => egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, here, name),
+                    _ => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name),
                 });
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
                 if resp.clicked() {
                     actions.push(PanelAction::DispatchAction(action));
                 }
-                resp.hovered()
+                if !resp.hovered() {
+                    return;
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                over = Some(n);
+                // The one a click would be for lights up, round where the pill is.
+                let left = if from <= rect.left() { radius } else { 0.0 };
+                let right = if to >= rect.right() { radius } else { 0.0 };
+                let round = Rounding {
+                    nw: left,
+                    sw: left,
+                    ne: right,
+                    se: right,
+                };
+                let lit = egui::Rect::from_x_y_ranges(from..=to, rect.y_range());
+                let fill = blaze_ui::breadcrumb::hover_fill(p);
+                ui.painter().rect_filled(lit, round, fill);
             };
-            if near {
-                let x = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
-                let over = button(x, "Deselect All", Action::DeselectAll);
-                let color = if over { p.text } else { panel_secondary(p) };
-                let icon = egui::Rect::from_center_size(x.center(), egui::Vec2::splat(10.0));
-                blaze_ui::icon::paint_tinted(ui, icon, Icon::Xmark, color);
+            if clear {
+                part(
+                    0,
+                    rect.left(),
+                    toggle_x,
+                    "Deselect All",
+                    Action::DeselectAll,
+                );
+            }
+            part(1, toggle_x, show_x, "Selected", Action::ToggleSelected);
+            if !count.none {
+                let name = format!("{} selected. Show", count.words);
+                part(2, show_x, rect.right(), &name, Action::ShowSelected);
+            }
+            if clear {
+                let x = egui::pos2(rect.left() + COUNT_X / 2.0, rect.center().y);
+                let icon = egui::Rect::from_center_size(x, egui::Vec2::splat(10.0));
+                blaze_ui::icon::paint_tinted(ui, icon, Icon::Xmark, panel_secondary(p));
                 ui.painter().vline(
-                    split,
+                    toggle_x - 0.5,
                     egui::Rangef::point(rect.center().y).expand(7.0),
                     Stroke::new(1.0_f32, separator(p)),
                 );
             }
-            let rest = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
-            let this = if here { "This one is selected. " } else { "" };
-            button(
-                rest,
-                &format!("{this}{} selected. Show", count.words),
-                Action::ShowSelected,
-            );
-            let left = rect.left() + lead;
-            let middle = egui::pos2(left + MARK / 2.0, rect.center().y);
+            let circle = egui::pos2(toggle_x + 6.0 + MARK / 2.0, rect.center().y);
             if here {
-                mark::paint(ui, middle, MARK);
+                mark::paint(ui, circle, MARK);
             } else {
-                let check = egui::Rect::from_center_size(middle, egui::Vec2::splat(11.0));
-                blaze_ui::icon::paint_tinted(ui, check, Icon::Check, p.text);
+                // Not white as on a thumbnail: this is on a panel, and has to differ from the check at a
+                // glance.
+                let ring = p.text.gamma_multiply(0.75);
+                ui.painter()
+                    .circle_stroke(circle, MARK / 2.0 - 0.75, Stroke::new(1.25_f32, ring));
             }
-            paint_vtext(ui, left + MARK + GAP, rect.center().y, &text);
+            let x = show_x + 3.0 + (digits - number.size().x) / 2.0;
+            paint_vtext(ui, x, rect.center().y, &number);
+
+            let label = over.filter(|_| {
+                let now = ui.input(|i| i.time);
+                since(ui.ctx()).is_some_and(|at| now - at >= LABEL_AFTER)
+            });
+            if let Some(n) = label {
+                let text = text(&count.labels[n]);
+                let size = egui::vec2(text.size().x + 18.0, 24.0);
+                let at = egui::pos2(
+                    (rect.right() - size.x).max(ui.ctx().screen_rect().left()),
+                    rect.bottom() + COUNT_REACH,
+                );
+                ui.set_clip_rect(ui.ctx().screen_rect());
+                let rect = egui::Rect::from_min_size(at, size);
+                crate::sdf_rect::round_rect(ui, rect, 6.0, panel_surface(p), 1.0, separator(p));
+                paint_vtext(ui, rect.left() + 9.0, rect.center().y, &text);
+            }
         });
     // By where it is now: a response goes by the last frame, when it was smaller, and moving to the X
     // would close it.
-    let drawn = egui::Rect::from_min_size(shown.response.rect.min, egui::vec2(w, COUNT_H));
+    let drawn = egui::Rect::from_min_size(shown.response.rect.min, egui::vec2(w, tall));
     let now = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| {
         drawn.contains(at) && ctx.layer_id_at(at) == Some(shown.response.layer_id)
     });
     if now != near {
-        ctx.data_mut(|d| d.insert_temp(id, now));
+        let since = now.then(|| ctx.input(|i| i.time));
+        ctx.data_mut(|d| d.insert_temp(id, since));
+        actions.push(PanelAction::PointAtCount(now));
         ctx.request_repaint();
+        if now {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(LABEL_AFTER));
+        }
     }
 }
 

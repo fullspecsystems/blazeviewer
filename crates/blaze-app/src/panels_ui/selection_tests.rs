@@ -262,10 +262,11 @@ fn count_clicked(count: &Count, selected: bool, x: f32) -> Vec<Action> {
         });
     }
     let asked = |a: &PanelAction| match a {
-        PanelAction::DispatchAction(action) => *action,
+        PanelAction::DispatchAction(action) => Some(*action),
+        PanelAction::PointAtCount(_) => None,
         _ => panic!("nothing else"),
     };
-    actions.iter().map(asked).collect()
+    actions.iter().filter_map(asked).collect()
 }
 
 #[test]
@@ -273,22 +274,29 @@ fn the_count_leads_to_whats_selected_and_its_x_deselects() {
     let mut core = sample(true, false);
     let count = Count::snapshot(&core).unwrap();
     assert!(count.words.ends_with("photos"));
-    // Wherever the pointer is on the small one, a click shows them.
-    for x in [3.0, 10.0, 20.0, 34.0] {
-        assert_eq!(
-            count_clicked(&count, false, x),
-            [Action::ShowSelected],
-            "at {x}"
-        );
+    for selected in [true, false] {
+        // The number leads to them, and the circle is this photo's. Both are where they were before the
+        // pointer came.
+        for x in [3.0, 10.0, 22.0] {
+            let asked = count_clicked(&count, selected, x);
+            assert_eq!(asked, [Action::ShowSelected], "at {x}");
+        }
+        for x in [32.0, 40.0, 50.0] {
+            let asked = count_clicked(&count, selected, x);
+            assert_eq!(asked, [Action::ToggleSelected], "at {x}");
+        }
+        // The X only comes up beyond where that ends. Nobody hits it by coming straight from the photo:
+        // the pointer has to be on the pill first.
+        assert!(count_clicked(&count, selected, 75.0).is_empty());
     }
-    // The X only comes with the words, beyond where the small one ends. Nobody hits it by coming
-    // straight from the photo: the pointer has to be on the pill first.
-    assert!(count_clicked(&count, false, 100.0).is_empty());
-    // It's the same one, in the same place, when the photo on screen is selected.
-    for x in [3.0, 10.0, 20.0, 34.0] {
-        assert_eq!(count_clicked(&count, true, x), [Action::ShowSelected]);
-    }
-    assert!(count_clicked(&count, true, 100.0).is_empty());
+    // The last one was taken out: there's nothing to show, and the circle still works.
+    let none = Count {
+        number: "0".into(),
+        none: true,
+        ..count.clone()
+    };
+    assert!(count_clicked(&none, false, 10.0).is_empty());
+    assert_eq!(count_clicked(&none, false, 40.0), [Action::ToggleSelected]);
     core.show_only_selected(true);
     core.deselect_all();
     assert!(Count::snapshot(&core).is_none());
@@ -328,12 +336,11 @@ fn the_x_is_on_the_left() {
     go(10.0, &[]);
     go(10.0, &[]);
     // Along the pill to its left end, as a hand would go.
-    let ends = (40..200)
+    let ends = (20..200)
         .map(|x| x as f32)
         .take_while(|&x| {
             go(x, &[]);
-            ctx.data(|d| d.get_temp::<bool>(egui::Id::new("blaze_selected_count")))
-                .unwrap_or(false)
+            selection::pointed(&ctx)
         })
         .last()
         .unwrap();
@@ -341,7 +348,7 @@ fn the_x_is_on_the_left() {
     go(20.0, &[]);
     go(ends - 6.0, &[]);
     go(ends - 6.0, &[true, false]);
-    assert!(ends > 90.0, "it stays open all the way: {ends}");
+    assert!(ends > 70.0, "it stays open all the way: {ends}");
     let asked = actions.iter().filter_map(|a| match a {
         PanelAction::DispatchAction(action) => Some(*action),
         _ => None,

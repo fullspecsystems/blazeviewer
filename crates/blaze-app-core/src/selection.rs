@@ -41,6 +41,8 @@ pub struct Selection {
     pub(crate) next_batch: u64,
     /// What to call them, and which `changes` that was for.
     pub(crate) words: std::cell::RefCell<Option<(u64, String)>>,
+    /// The pointer is on the small count in the corner.
+    pub(crate) pointed: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
     pub(crate) refused: Vec<crate::batch::Refused>,
 }

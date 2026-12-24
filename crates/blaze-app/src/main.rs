@@ -2438,6 +2438,7 @@ impl App {
             }
             A::ThumbClick(i) => self.core.thumb_jump(i),
             A::ThumbSelect(i) => self.core.click_selected(i, self.core.mods.shift),
+            A::PointAtCount(on) => self.core.point_at_count(on),
             A::ShowOnlySelected(only) => self.core.show_only_selected(only),
             A::SortSelected(slot) => self.core.sort_selected(slot),
             // The strip reported its demand window — mirror the macOS `thumbs_set_viewport`:

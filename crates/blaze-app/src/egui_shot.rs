@@ -172,16 +172,22 @@ async fn run_settings(out: &Path, dark: bool, tab: &str) -> Result<(), String> {
                 }
             });
     };
+    let size = egui::vec2(w as f32 / ppp, h as f32 / ppp);
+    // `PB_SHOT_POINTER=40,37`: the pointer rests there, from the top right corner.
+    let pointer = std::env::var("PB_SHOT_POINTER").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some(egui::pos2(size.x - x.parse::<f32>().ok()?, y.parse().ok()?))
+    });
+    let seconds = std::cell::Cell::new(0.0);
     let raw = || egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(w as f32 / ppp, h as f32 / ppp),
-        )),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        time: pointer.map(|_| seconds.replace(seconds.get() + 1.0)),
+        events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
         ..Default::default()
     };
     // Two warm-up frames settle the responsive card_row layout at the real width (the first
     // run reports a default screen_rect); the third is the one we read back.
-    for _ in 0..2 {
+    for _ in 0..if pointer.is_some() { 5 } else { 2 } {
         let warm = ctx.run(raw(), build);
         for (id, d) in &warm.textures_delta.set {
             renderer.update_texture(&device, &queue, *id, d);

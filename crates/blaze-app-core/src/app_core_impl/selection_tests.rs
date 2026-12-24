@@ -227,6 +227,37 @@ fn a_small_count_leads_to_whats_selected() {
     assert_eq!(shown_count(&core), None, "Tab means only the photo");
 }
 
+/// Its circle selects the photo on screen, and takes it out (the owner's idea, 2026-12-24).
+#[test]
+fn the_count_stays_under_the_pointer_when_the_last_one_is_taken_out() {
+    let mut core = five();
+    core.point_at_count(true);
+    assert_eq!(
+        core.selection_count_here(),
+        None,
+        "it isn't there to point at"
+    );
+    core.toggle_selected();
+    let toasts = core.toast_seq;
+    core.point_at_count(true);
+    core.toggle_selected();
+    assert_eq!(core.selection_count_here(), Some(0));
+    // It was a slip, and the next click in the same spot puts it right.
+    core.toggle_selected();
+    assert_eq!(core.selection_count_here(), Some(1));
+    assert_eq!(
+        core.toast_seq, toasts,
+        "nobody needs to hear how it works again"
+    );
+    core.toggle_selected();
+    core.effects.clear();
+    core.point_at_count(false);
+    assert_eq!(core.selection_count_here(), None);
+    let mark = |e: contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+    assert!(core.effects.drain(..).any(mark));
+    assert_eq!(core.kind_here(), "Photo");
+}
+
 /// An X where the pointer already is gets clicked by mistake.
 #[test]
 fn deselecting_everything_can_be_undone() {

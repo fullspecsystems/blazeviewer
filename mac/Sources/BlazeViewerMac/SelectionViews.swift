@@ -1,8 +1,8 @@
 // Selecting photos (task #259): the round check, on a thumbnail and on the photo itself, the
 // Thumbnails panel's All | Selected switch, and what can be done with the selection at its foot.
 //
-// The check on the photo is a sign, not a button: a click there goes to the photo like any other.
-// `V`, the circles on the thumbnails and the Edit menu do the selecting.
+// `V`, the circles on the thumbnails and in the count, and the Edit menu do the selecting. The check that
+// stands alone on the photo is only a sign: a click there goes to the photo like any other.
 
 import SwiftUI
 
@@ -40,65 +40,142 @@ struct SelectedSign: View {
     }
 }
 
-/// How many are selected, small in the corner, while the Selected view isn't open (task #283). Its check is in
-/// the accent colour when the photo on screen is one of them, and has none otherwise. A click leads to them. Under
-/// the pointer it says so in words and can deselect them.
+/// What's selected, small in the corner, while the Selected view isn't open (task #283). The circle is
+/// the photo on screen's, as on its thumbnail: a click selects it or takes it out. A click on the number
+/// leads to all of them.
 ///
-/// The X is on the left, as on a notification. The pill grows to the left, so anywhere else the X would
-/// turn up right under a pointer that's about to click.
+/// Nothing moves under the pointer (the owner, 2026-12-24). An X comes up to the left, to deselect them
+/// all, and a label underneath says what a click does. The system's own tooltips take seconds.
 struct SelectionCount: View {
     let model: CoreModel
     /// The photo on screen is selected.
     let here: Bool
+
+    private enum Part { case clear, toggle, show }
+
     @State private var near = false
+    @State private var over = Part.show
+    @State private var labelled = false
     static let height: CGFloat = 26
+    /// Above and below, so it's easy to hit.
+    private static let reach: CGFloat = 6
 
     var body: some View {
-        let number = model.selectedCount.formatted()
+        let none = model.selectedCount == 0
         HStack(spacing: 0) {
-            if near {
-                Button { model.menuAction("deselect_all") } label: {
+            if near && !none {
+                part(.clear, "deselect_all") {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color.panelSecondary)
-                        .frame(width: 28, height: Self.height)
-                        .contentShape(Rectangle())
+                        .frame(width: 28)
                 }
-                .help(model.withShortcut("Deselect All", "deselect_all"))
                 .accessibilityLabel("Deselect All")
                 Divider().frame(height: 14)
             }
-            Button { model.menuAction("show_selected") } label: {
-                HStack(spacing: 6) {
-                    ZStack {
-                        if here {
-                            SelectionMark(size: 16)
-                        } else {
-                            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
-                        }
+            part(.toggle, "toggle_selected") {
+                ZStack {
+                    if here {
+                        SelectionMark(size: 16)
+                    } else {
+                        // Not white as on a thumbnail: this is on a panel, and has to differ from the
+                        // check at a glance.
+                        Circle().strokeBorder(Color.primary.opacity(0.75), lineWidth: 1.25)
                     }
-                    .frame(width: 16)
-                    Text(near ? "\(number) selected" : number)
-                        .font(.callout.weight(.medium))
-                        .monospacedDigit()
                 }
-                .padding(.leading, near ? 8 : 6)
-                .padding(.trailing, 10)
-                .frame(height: Self.height)
-                .contentShape(Rectangle())
+                .frame(width: 16, height: 16)
+                .padding(.leading, 6)
+                .padding(.trailing, 5)
             }
-            .help(model.withShortcut("Show Selected", "show_selected"))
-            .accessibilityLabel(
-                (here ? "This one is selected. " : "")
-                    + "\(model.selectedWords) selected. Show")
-            .accessibilityAction(named: "Deselect All") { model.menuAction("deselect_all") }
+            .accessibilityLabel("Selected")
+            .accessibilityAddTraits(here ? .isSelected : [])
+            part(.show, "show_selected") {
+                ZStack {
+                    // Room for two digits, or the click that selects the tenth would move the circle.
+                    Text("00").hidden().accessibilityHidden(true)
+                    Text(model.selectedCount, format: .number)
+                }
+                .font(.callout.weight(.medium))
+                .monospacedDigit()
+                .padding(.leading, 3)
+                .padding(.trailing, 9)
+            }
+            .disabled(none)
+            .accessibilityLabel("\(model.selectedWords) selected. Show")
         }
         .lineLimit(1)
         .fixedSize()
         .buttonStyle(.plain)
-        .panelBackground(cornerRadius: Self.height / 2, opacity: model.panelOpacity)
+        .background {
+            Color.clear
+                .panelBackground(cornerRadius: Self.height / 2, opacity: model.panelOpacity)
+                .padding(.vertical, Self.reach)
+        }
+        .overlay(alignment: .topTrailing) {
+            if near, labelled, let title = title(none) {
+                Text(title)
+                    .font(.callout)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .panelBackground(cornerRadius: 7, opacity: 1)
+                    .fixedSize()
+                    .padding(.top, Self.height + 2 * Self.reach)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
         .arrowCursorOnHover()
-        .onHover { inside in withAnimation(.snappy(duration: 0.15)) { near = inside } }
+        .onHover { inside in
+            model.pointAtCount(inside)
+            withAnimation(.snappy(duration: 0.15)) { near = inside }
+        }
+        .onDisappear { model.pointAtCount(false) }
+        // Not when the pointer only passes over.
+        .task(id: near) {
+            guard near else {
+                labelled = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.1)) { labelled = true } }
+        }
+        .padding(.vertical, -Self.reach)
+    }
+
+    private func title(_ none: Bool) -> String? {
+        switch over {
+        case .clear: none ? nil : model.withShortcut("Deselect All", "deselect_all")
+        case .toggle:
+            model.withShortcut(
+                "\(here ? "Deselect" : "Select") This \(model.kindHere)", "toggle_selected")
+        case .show: none ? nil : model.withShortcut("Show Selected", "show_selected")
+        }
+    }
+
+    private func part(_ part: Part, _ action: String, @ViewBuilder _ label: () -> some View)
+        -> some View
+    {
+        let round = Self.height / 2
+        let first = part == .clear || (part == .toggle && model.selectedCount == 0)
+        return Button {
+            // The X goes with what it was for, and the pointer isn't on anything any more.
+            if part == .clear { model.pointAtCount(false) }
+            model.menuAction(action)
+        } label: {
+            label()
+                .frame(height: Self.height)
+                .background(
+                    Color.primary.opacity(near && over == part ? 0.13 : 0),
+                    in: UnevenRoundedRectangle(
+                        topLeadingRadius: first ? round : 0, bottomLeadingRadius: first ? round : 0,
+                        bottomTrailingRadius: part == .show ? round : 0,
+                        topTrailingRadius: part == .show ? round : 0))
+                .padding(.vertical, Self.reach)
+                .contentShape(Rectangle())
+        }
+        // Leaving one part is coming to the next, or leaving them all.
+        .onHover { if $0 { over = part } }
     }
 }
 

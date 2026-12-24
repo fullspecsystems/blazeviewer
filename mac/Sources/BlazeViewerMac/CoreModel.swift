@@ -1636,6 +1636,16 @@ final class CoreModel {
         drainEffects()
     }
 
+    /// The pointer has come to the small count in the corner, or left it.
+    func pointAtCount(_ on: Bool) {
+        core.point_at_count(on)
+        kick()
+        drainEffects()
+    }
+
+    /// "Photo", "Video", "Page" or "Item": the one on screen.
+    var kindHere: String { core.kind_here().toString() }
+
     func showOnlySelected(_ only: Bool) {
         core.show_only_selected(only)
         kick()

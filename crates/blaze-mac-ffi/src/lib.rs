@@ -1163,6 +1163,15 @@ impl AppCoreHandle {
         self.core.can_act_on_selected()
     }
 
+    fn point_at_count(&mut self, on: bool) {
+        self.core.now = Instant::now();
+        self.core.point_at_count(on);
+    }
+
+    fn kind_here(&self) -> String {
+        self.core.kind_here().to_string()
+    }
+
     /// The small count in the corner is there.
     fn selection_count_shown(&self) -> bool {
         self.core.selection_count_here().is_some()
@@ -6480,6 +6489,8 @@ mod ffi {
         fn selection_count(&self) -> usize;
         fn selection_only(&self) -> bool;
         fn selection_count_shown(&self) -> bool;
+        fn point_at_count(&mut self, on: bool);
+        fn kind_here(&self) -> String;
         fn selection_has_files(&self) -> bool;
         fn selection_words(&self) -> String;
         fn selected_here(&self) -> bool;

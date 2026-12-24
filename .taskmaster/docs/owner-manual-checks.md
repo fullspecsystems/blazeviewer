@@ -108,8 +108,8 @@ and paths go in `.taskmaster/local/notes.md`, never here.
   - [ ] Right-click a folder in the Folders panel, at 100% and 150% scaling. *Expect* the menu at the
     pointer, and every item to do what it says. (#286. Tried with simulated clicks.)
   - [ ] Select a few photos with the panel closed. Point at the small count in the corner. *Expect* an X
-    on its left, and an Undo in the message after clicking it. Step from a selected photo to one that isn't.
-    *Expect* the count's check to go from colored to plain, and nothing to move. (#283)
+    on its left, a label underneath that says what a click does, and nothing else to move. Click the
+    circle: the photo is selected or taken out. Click the X: an Undo in the message. (#283)
   - [ ] Hold an arrow key in a folder with many photos. *Expect* the date going by when they're too fast to
     see, and gone soon after you let go. (#268)
   - [ ] Copy an animated GIF, and then a JPEG. Paste each into a Teams chat with yourself and into a mail in

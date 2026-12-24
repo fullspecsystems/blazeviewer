@@ -69,10 +69,12 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - **V** selects the photo on screen or takes it out.
 - A thumbnail shows a circle in its top right corner when the pointer is over it, to click.
   **Shift-click** selects everything from the last click to this one.
-- **The count** in the window's top right corner is one small sign for two things. It says how many are selected, and its check
-  is in the accent color when the photo on screen is one of them (blue on most Macs, orange on Windows and Linux), plain when it isn't. A click opens the selected ones in the Thumbnails panel. Under
-  the pointer it has an X for Deselect All, and one Undo brings the selection back. It's not there while the panel
-  shows the selected ones, in a slideshow, or with the panels hidden (Tab). Then a small colored check alone marks a selected photo.
+- **The count** in the window's top right corner: a circle and a number, while photos are selected. The circle is for the photo on
+  screen, like the one on its thumbnail: a click selects it or takes it out, same as V. It's filled with the accent color (blue on
+  most Macs, orange on Windows and Linux) when the photo is selected. A click on the number opens the selected ones in the Thumbnails
+  panel. Under the pointer an X comes up to the left for Deselect All, and a label underneath says what a click does. One Undo
+  brings the selection back. The count isn't there while the panel shows the selected ones, in a slideshow, or with the
+  panels hidden (Tab). Then a small colored check alone marks a selected photo.
 - **Select All** (⌘A, Ctrl+A; Edit menu) selects everything in the open folder, archive or album. A message says
   how many. While a large folder is still being read, the rest joins. In a text field, the key selects the text.
 - **All | Selected** at the top of the Thumbnails panel, also **Shift+V**. While it shows Selected, Next,

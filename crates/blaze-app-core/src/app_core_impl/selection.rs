@@ -34,7 +34,7 @@ impl AppCore {
         self.selection
             .set(items.map(|i| (i, item_id(source.as_ref(), i))), on);
         self.selection_changed();
-        if none && !self.thumbs_visible() {
+        if none && !self.thumbs_visible() && !self.selection.pointed {
             // Nothing on screen says how to go on from here.
             let key = self.shortcut_for(Action::ShowSelected);
             if !key.is_empty() {
@@ -152,7 +152,28 @@ impl AppCore {
     pub fn selection_count_here(&self) -> Option<usize> {
         let open = self.selection.only && self.thumbs_visible();
         let away = open || self.slideshow.on || self.panels.hidden;
-        Some(self.selection.len()).filter(|&n| n > 0 && !away)
+        // With the last photo taken out there, it stays as long as the pointer does: whoever slipped can
+        // click again in the same spot.
+        let there = !self.selection.is_empty() || self.selection.pointed;
+        (there && !away).then_some(self.selection.len())
+    }
+
+    /// The pointer has come to the small count, or left it.
+    pub fn point_at_count(&mut self, on: bool) {
+        let on = on && self.selection_count_here().is_some();
+        if std::mem::replace(&mut self.selection.pointed, on) != on && self.selection.is_empty() {
+            self.emit_panels_changed();
+        }
+    }
+
+    /// What to call the one on screen: "Photo", "Video", a "Page" of a PDF, or "Item".
+    pub fn kind_here(&self) -> &'static str {
+        match self.displayed_item {
+            Some(i) if self.is_a_photo(i) => "Photo",
+            Some(i) if self.item_is_video(i) => "Video",
+            Some(i) if self.source.page(i).is_some() => "Page",
+            _ => "Item",
+        }
     }
 
     pub fn is_selected(&self, item: usize) -> bool {

@@ -122,6 +122,8 @@ pub enum PanelAction {
     ThumbClick(usize),
     /// A click on a thumbnail's circle (task #259).
     ThumbSelect(usize),
+    /// The pointer has come to the small count in the corner, or left it.
+    PointAtCount(bool),
     /// All | Selected above the strip.
     ShowOnlySelected(bool),
     /// Move or copy everything that's selected to this Quick Sort slot.
@@ -4935,7 +4937,10 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
     let (p, at) = (Palette::new(dark), egui::Vec2::ZERO);
     // `PB_SHOT_HERE=0`: the photo on screen isn't selected.
     let here = core.selected_here() && set("PB_SHOT_HERE").is_none_or(|v| v != "0");
-    let count = Count::snapshot(&core);
+    let mut count = Count::snapshot(&core);
+    if let Some(count) = count.as_mut().filter(|_| !here) {
+        count.labels[1] = count.labels[1].replace("Deselect", "Select");
+    }
     selection::corner(ctx, &p, 235, at, here, count.as_ref(), actions);
 }
 

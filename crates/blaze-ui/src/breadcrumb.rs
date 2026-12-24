@@ -325,7 +325,7 @@ fn paint_pill(ui: &egui::Ui, p: &Palette, rect: Rect, resp: &egui::Response, ope
     ui.painter().rect_filled(rect, 5.0, fill);
 }
 
-fn hover_fill(p: &Palette) -> Color32 {
+pub fn hover_fill(p: &Palette) -> Color32 {
     if p.dark {
         Color32::from_white_alpha(18)
     } else {
