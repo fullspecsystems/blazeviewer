@@ -42,7 +42,13 @@ impl AppCore {
         };
         let rot = self.unsaved_rotation(item);
         if rot == Rotation::default() {
-            self.show_toast("No rotation to save");
+            let saving = self
+                .saving_rotation_until()
+                .is_some_and(|until| self.now < until);
+            self.show_toast(match saving {
+                true => library_change::SAVING_ROTATION,
+                false => "No rotation to save",
+            });
             return;
         }
         if self.source.remote() {

@@ -418,21 +418,21 @@ impl AppCore {
         self.change_library(Change::Delete { photos }, String::new(), plain);
     }
 
-    /// The rotation of that photo is being saved.
-    fn turning(&self, id: &str) -> bool {
-        let about = |a: &Asked| matches!(&a.change, Change::Turn { photo, .. } if **photo == *id);
-        self.library_changes.iter().any(about)
-    }
-
-    /// How far that photo is turned by us and not in the library. On screen it may still be the
-    /// picture from before a save.
+    /// How far that photo is turned by us and not in the library, with what's on its way there. On screen
+    /// it may still be the picture from before a save.
     pub(super) fn unsaved_rotation(&self, item: usize) -> Rotation {
         let ours = self.rotations.get(&item).copied().unwrap_or_default();
         let Some((view, id)) = self.library_view.as_ref().zip(self.source.stable_id(item)) else {
             return ours;
         };
         let saved = view.turned.iter().filter(|t| *t.photo == *id);
-        let saved = saved.map(|t| t.turns).sum::<u8>() % 4;
+        let coming = self.library_changes.iter().filter(|a| a.undoing.is_none());
+        let coming = coming.filter_map(|a| match &a.change {
+            Change::Turn { photo, turns } if **photo == *id => Some(*turns),
+            _ => None,
+        });
+        let saved = saved.map(|t| t.turns).chain(coming);
+        let saved = saved.map(u32::from).sum::<u32>() % 4;
         (0..saved).fold(ours, |r, _| r.ccw())
     }
 
@@ -459,16 +459,13 @@ impl AppCore {
     pub(super) fn saving_rotation_until(&self) -> Option<Instant> {
         let id = self.source.stable_id(self.displayed_item?)?;
         let about = |a: &&Asked| matches!(&a.change, Change::Turn { photo, .. } if **photo == *id);
-        let asked = self.library_changes.iter().find(about)?;
-        asked.patience()
+        let asked = self.library_changes.iter().filter(about);
+        asked.filter_map(Asked::patience).max()
     }
 
     /// Save Rotation for a photo in the open library.
     pub(super) fn can_turn_in_library(&self, item: usize) -> bool {
-        let id = self.source.stable_id(item);
-        self.library_can_change()
-            && !self.library_video(item)
-            && id.is_some_and(|id| !self.turning(id))
+        self.library_can_change() && !self.library_video(item)
     }
 
     pub(super) fn turn_in_library(&mut self, item: usize, rotation: Rotation) {
@@ -484,10 +481,6 @@ impl AppCore {
             self.show_toast("Can't save rotation here");
             return;
         };
-        if self.turning(id) {
-            self.show_toast(SAVING_ROTATION);
-            return;
-        }
         let photo = id.into();
         let turns = match rotation {
             Rotation::R0 => return,
@@ -564,10 +557,13 @@ impl AppCore {
             let (before, rest) = self.library_changes.split_at_mut(at);
             let asked = &mut rest[0];
             let what = asked.change.touches();
-            let waits = what.is_some()
-                && before
-                    .iter()
-                    .any(|b| b.change.touches() == what && b.keeps_others_waiting(self.now));
+            // A rotation builds on the one before it, so that one has to be through, however long it
+            // takes: a Live Photo may have to come from iCloud first.
+            let holds = |b: &Asked| {
+                let turn = matches!(b.change, Change::Turn { .. });
+                b.change.touches() == what && (turn || b.keeps_others_waiting(self.now))
+            };
+            let waits = what.is_some() && before.iter().any(holds);
             if waits {
                 continue;
             }
@@ -629,7 +625,11 @@ impl AppCore {
         let turned = matches!(change, Change::Turn { .. });
         if turned && self.perf.enabled() {
             let took = self.now.saturating_duration_since(since).as_millis();
-            eprintln!("[perf] save rotation: {took} ms from the command to the message");
+            let how = match &answer {
+                Answer::Done(_) => "saved".into(),
+                other => format!("NOT saved, {other:?}"),
+            };
+            eprintln!("[perf] save rotation: {how}, {took} ms from the command to the message");
         }
         let icon = match undo_place {
             Some(_) if turned => ToastIcon::Save,

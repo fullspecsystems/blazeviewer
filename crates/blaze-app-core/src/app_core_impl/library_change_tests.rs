@@ -1049,6 +1049,53 @@ fn a_rotation_is_never_saved_twice() {
     assert_eq!(r.turned("c"), (2, Rotation::R0));
 }
 
+/// A Live Photo can take seconds, and nobody waits for that to turn it further (the owner, 2026-12-24:
+/// "the second time I try to rotate it, it refuses to save it again").
+#[test]
+fn a_photo_can_be_turned_and_saved_again_while_the_first_save_is_on_its_way() {
+    let mut r = rig();
+    r.go("c");
+    r.mood(Mood::Slow);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(100);
+    assert!(!r.core.can_save_rotation(), "that's what is being saved");
+    r.core.rotate(false);
+    assert!(r.core.can_save_rotation());
+    r.core.save_rotation();
+    assert!(!r.core.can_save_rotation());
+    // However long the first takes: the second is an edit on top of it.
+    r.pass(60_000);
+    assert_eq!(r.turned("c").0, 1, "one at a time");
+    r.answer();
+    r.pass(100);
+    r.answer();
+    r.pass(100);
+    assert_eq!(r.turned("c").0, 2);
+    assert!(!r.core.can_save_rotation());
+    r.mood(Mood::Willing);
+    r.read_again();
+    assert_eq!(r.turned("c"), (2, Rotation::R0));
+    // One command of Undo for each.
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.turned("c").0, 1);
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.turned("c").0, 0);
+    // The first can't be saved: then the second takes both along with the next try.
+    r.read_again();
+    r.mood(Mood::Asking);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.answer();
+    r.pass(100);
+    assert!(
+        r.core.can_save_rotation(),
+        "it's still turned on screen only"
+    );
+}
+
 /// A list may be on its way when a rotation is saved. The photo isn't turned in that one yet.
 #[test]
 fn a_list_from_before_the_save_leaves_the_photo_turned() {
