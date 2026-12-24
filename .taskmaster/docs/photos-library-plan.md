@@ -516,6 +516,8 @@ from these tests, not from the code.
     under 160 points the arrow takes the icon's place.
   - Originals that Photos downloaded were still there after 25 hours, with about 100 GB free, and so were the
     pictures in between (Giz, macOS 27). From the Mac those take 1 to 2 ms at 1024 px and under 0.1 s at screen size.
+    A video that was only watched hadn't left its original on the Mac a day later. Whether a cancelled
+    video download gives its space back couldn't be told.
     What happens on a nearly full disk is still open (Q2).
   - **Refresh is built**, for folders too (`refresh_cmd`): it reads the album and the list of albums again and stays at
     the photo. A library on Windows or Linux would get it for free.
