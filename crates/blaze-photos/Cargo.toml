@@ -31,6 +31,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSSortDescriptor",
     "NSString",
     "NSTimeZone",
+    "NSURL",
     "NSValue",
 ] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
@@ -39,6 +40,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
+    "CGColorSpace",
     "CGImage",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -51,7 +53,16 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 objc2-image-io = { version = "0.3", default-features = false, features = [
     "std",
+    "CGImageDestination",
     "CGImageProperties",
+] }
+# Draws a photo turned, for a rotation someone saves.
+objc2-core-image = { version = "0.3", default-features = false, features = [
+    "std",
+    "CIContext",
+    "CIImage",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
 ] }
 objc2-core-location = { version = "0.3", default-features = false, features = [
     "std",
@@ -62,8 +73,10 @@ objc2-photos = { version = "0.3", default-features = false, features = [
     "block2",
     "objc2-app-kit",
     "objc2-core-foundation",
+    "objc2-core-image",
     "objc2-core-location",
     "objc2-image-io",
+    "PHAdjustmentData",
     "PHAsset",
     "PHAssetChangeRequest",
     "PHAssetCollectionChangeRequest",
@@ -71,9 +84,12 @@ objc2-photos = { version = "0.3", default-features = false, features = [
     "PHChange",
     "PHChangeRequest",
     "PHCollection",
+    "PHContentEditingInput",
+    "PHContentEditingOutput",
     "PHFetchOptions",
     "PHFetchResult",
     "PHImageManager",
+    "PHLivePhotoEditingContext",
     "PHObject",
     "PHPhotoLibrary",
     "PhotosTypes",

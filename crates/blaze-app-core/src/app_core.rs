@@ -741,6 +741,9 @@ pub struct AppCore {
     /// presented (quality-monotonic: a resize never drops the on-screen photo to a lower-res
     /// preview of itself — Codex 2026-07-18). Cleared when the fresh full Fit lands, on nav to a
     /// different item, or on a deck rebuild. `None` = no resize hold in effect.
+    ///
+    /// Also after saving the rotation of a photo in a library (`library_news.rs`): its new picture
+    /// looks the same as the one on screen, so nobody should see it come.
     pub resize_hold: Option<usize>,
     /// #123 fix 2 — the geometry-pair Fit stash mirror: identity for up to two renderer-side
     /// stashed textures (the A and B sides of a fullscreen/windowed oscillation), so

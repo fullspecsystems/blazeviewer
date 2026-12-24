@@ -17,7 +17,8 @@ use objc2::runtime::{Bool, ProtocolObject};
 use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSMutableIndexSet, NSString};
 use objc2_photos::{
     PHAsset, PHAssetChangeRequest, PHAssetCollection, PHAssetCollectionChangeRequest,
-    PHAssetEditOperation, PHCollectionEditOperation, PHFetchOptions, PHPhotoLibrary,
+    PHAssetEditOperation, PHCollectionEditOperation, PHContentEditingOutput, PHFetchOptions,
+    PHPhotoLibrary,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -25,10 +26,10 @@ use std::sync::{Arc, Mutex};
 /// `PHPhotosErrorUserCancelled`: someone said no.
 const CANCELLED: isize = 3072;
 
-type Photo = Retained<PHAsset>;
+pub(crate) type Photo = Retained<PHAsset>;
 
 /// A change that's allowed, with everything it's about.
-enum Step {
+pub(crate) enum Step {
     Add(Retained<PHAssetCollection>, Vec<Photo>),
     /// Each with its place in the finished album, from the start to the end.
     Insert(Retained<PHAssetCollection>, Vec<(usize, Photo)>),
@@ -37,18 +38,25 @@ enum Step {
     Drop(Retained<PHAssetCollection>),
     Favorite(Vec<Photo>, bool),
     Delete(Vec<Photo>),
+    /// With the new picture.
+    Turn(Photo, Retained<PHContentEditingOutput>),
+    /// To what it was before anyone edited it.
+    Revert(Photo),
 }
 
 /// May take a moment, so this belongs on a worker.
 pub(crate) fn change(change: &Change, reply: Reply) {
-    autoreleasepool(|_| match prepare(change) {
-        Ok((step, did)) => perform(step, did, reply),
-        Err(answer) => reply(answer),
+    autoreleasepool(|_| match change {
+        Change::Turn { photo, turns } => crate::turn::turn(photo, *turns, reply),
+        _ => match prepare(change) {
+            Ok((step, did)) => perform(step, did, reply),
+            Err(answer) => reply(answer),
+        },
     });
 }
 
 /// These photos, in this order. One that has left the library is passed over.
-fn photos(ids: &[PhotoId]) -> Vec<(PhotoId, Photo)> {
+pub(crate) fn photos(ids: &[PhotoId]) -> Vec<(PhotoId, Photo)> {
     let names: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();
     let names = NSArray::from_retained_slice(&names);
     // SAFETY: a class method with a list of strings.
@@ -106,7 +114,10 @@ fn album_for(
     }
 }
 
-fn allowed(photos: &[(PhotoId, Photo)], operation: PHAssetEditOperation) -> Result<(), Answer> {
+pub(crate) fn allowed(
+    photos: &[(PhotoId, Photo)],
+    operation: PHAssetEditOperation,
+) -> Result<(), Answer> {
     // SAFETY: only asks.
     let may = |p: &Photo| unsafe { p.canPerformEditOperation(operation) };
     match photos.iter().all(|(_, p)| may(p)) {
@@ -178,6 +189,8 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
             allowed(&found, PHAssetEditOperation::Delete)?;
             Step::Delete(only(found, &|_, _| true))
         }
+        // `turn.rs` sees to it: that takes more than a look.
+        Change::Turn { .. } => return Err(Answer::NotAllowed),
     };
     Ok((step, did))
 }
@@ -188,11 +201,11 @@ fn nothing_to_do(step: &Step) -> bool {
             p.is_empty()
         }
         Step::Insert(_, p) => p.is_empty(),
-        Step::New(..) | Step::Drop(_) => false,
+        Step::New(..) | Step::Drop(_) | Step::Turn(..) | Step::Revert(_) => false,
     }
 }
 
-fn perform(step: Step, did: Changed, reply: Reply) {
+pub(crate) fn perform(step: Step, did: Changed, reply: Reply) {
     if nothing_to_do(&step) {
         return reply(Answer::Done(did));
     }
@@ -303,5 +316,12 @@ unsafe fn request(step: &Step, made: &Mutex<Made>) {
             }
         }
         Step::Delete(photos) => PHAssetChangeRequest::deleteAssets(all(&list(photos))),
+        Step::Turn(photo, output) => {
+            PHAssetChangeRequest::changeRequestForAsset(photo)
+                .setContentEditingOutput(Some(output));
+        }
+        Step::Revert(photo) => {
+            PHAssetChangeRequest::changeRequestForAsset(photo).revertAssetContentToOriginal();
+        }
     }
 }

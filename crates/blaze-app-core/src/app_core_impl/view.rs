@@ -245,8 +245,20 @@ impl AppCore {
         let Some(item) = self.displayed_item else {
             return;
         };
-        let cur = self.rotations.get(&item).copied().unwrap_or_default();
-        let new = if ccw { cur.ccw() } else { cur.cw() };
+        self.turn_item(item, if ccw { 3 } else { 1 });
+        // Flash a directional rotate icon (icon-only pill) as feedback.
+        let ico = if ccw {
+            ToastIcon::RotateLeft
+        } else {
+            ToastIcon::RotateRight
+        };
+        self.show_toast_icon("", ico);
+    }
+
+    /// Turn a photo clockwise by so many quarters, in RAM only. It needn't be the one on screen.
+    pub(super) fn turn_item(&mut self, item: usize, turns: u8) {
+        let turned = |was: Rotation| (0..turns % 4).fold(was, |r, _| r.cw());
+        let new = turned(self.rotations.get(&item).copied().unwrap_or_default());
         if new == Rotation::default() {
             self.rotations.remove(&item);
         } else {
@@ -264,25 +276,21 @@ impl AppCore {
         if self.describe_scan.as_ref().is_some_and(|s| s.item == item) {
             self.describe_scan = None;
         }
-        if matches!(
-            self.slot_content(),
-            Some(SlotContent::Text) | Some(SlotContent::Describe)
-        ) {
-            self.overlay_shown = false;
+        if self.displayed_item == Some(item) {
+            if matches!(
+                self.slot_content(),
+                Some(SlotContent::Text) | Some(SlotContent::Describe)
+            ) {
+                self.overlay_shown = false;
+            }
+            // Not `new`: after a save it can still be the old picture, turned further than that.
+            self.view.rotation = turned(self.view.rotation);
+            self.push_view();
         }
-        self.view.rotation = new;
-        self.push_view();
         // The strip draws session rotation per cell (task #83) — re-signal it.
         if self.thumbs_visible() {
             self.emit_panels_changed();
         }
-        // Flash a directional rotate icon (icon-only pill) as feedback.
-        let ico = if ccw {
-            ToastIcon::RotateLeft
-        } else {
-            ToastIcon::RotateRight
-        };
-        self.show_toast_icon("", ico);
     }
 
     /// Push the current view transform to the renderer (re-places the quad).

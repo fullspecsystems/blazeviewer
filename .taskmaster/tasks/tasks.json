@@ -2562,20 +2562,20 @@
           {
             "id": 2,
             "title": "Delete to Recently Deleted",
-            "description": "macOS asks once per batch, so think about marking first and deleting together. Undo isn't possible for an app, and Blaze has to say so. Say whether it's the album or the library.",
-            "status": "pending"
+            "description": "macOS asks once per batch, so think about marking first and deleting together. Undo isn't possible for an app, and Blaze has to say so. Say whether it's the album or the library. || Built and tried on the test Mac. Open: photos that are only in iCloud, and Recover in Photos, on the owner's own library.",
+            "status": "review"
           },
           {
             "id": 3,
             "title": "Save a rotation as an edit Photos can revert",
-            "description": "Needs the original. Say what happens to earlier edits. Live Photos and videos come later or are left out.",
-            "status": "pending"
+            "description": "Needs the original. Say what happens to earlier edits. Live Photos and videos come later or are left out. || 2026-12-24, the owner: \"would be good to land now\". Built and tried in Apple's library on the test Mac (examples/photos_turn.rs): JPEG, HEIC with HDR, Live Photos, PNG, Undo, a photo another app edited. Open: a photo whose original is only in iCloud, and a real RAW and spatial photo.",
+            "status": "review"
           },
           {
             "id": 4,
             "title": "Find out which changes macOS asks about",
-            "description": "On a test library, never on the owner's own without their go.",
-            "status": "pending"
+            "description": "On a test library, never on the owner's own without their go. || Measured on macOS 15.8: only deleting a photo and deleting an album. Not adding, taking out, favorites, or saving a rotation, also for photos that Blaze didn't put in.",
+            "status": "done"
           },
           {
             "id": 5,
@@ -2611,7 +2611,7 @@
             "id": 10,
             "title": "Say what deleting reaches, in the help and the release notes",
             "description": "With iCloud Photos a deleted photo leaves every device, and with a shared library everyone's in it. It can be recovered in Photos under Recently Deleted for about 30 days, not with Undo in Blaze. Together with the usage text (NSPhotoLibraryUsageDescription), in the release that switches changes on.",
-            "status": "pending"
+            "status": "done"
           }
         ]
       },
@@ -3047,6 +3047,17 @@
             "status": "done"
           }
         ]
+      },
+      {
+        "id": 279,
+        "title": "Apple Photos: Shared Albums in the Albums panel (Mac)",
+        "description": "The owner, 2026-12-24, asked whether they're supported. They aren't: the Albums panel leaves them out. Not to be confused with an iCloud Shared Photo Library, whose photos are among all the others. PhotoKit has them as albums of the subtype AlbumCloudShared, with smaller copies of the photos (2048 pixels, by Apple's description). To find out: how they arrive on a Mac, comments and likes (probably not available), and what may be changed there. Viewing only, at first.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          88
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

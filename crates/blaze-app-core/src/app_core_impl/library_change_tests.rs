@@ -9,7 +9,7 @@ use crate::library_fetch::{Event, PhotoProvider, Reach, Sink, Want};
 use crate::library_model::{Album, LibraryModel};
 use crate::library_view::LibraryOptions;
 use blaze_source::library::{Collection, LibraryItem, LibraryOrder};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,6 +32,8 @@ pub(crate) struct Lib(
     Mutex<Vec<(Answer, Reply)>>,
     /// Lists of albums that were read, and what holds them up on their way.
     (AtomicUsize, Mutex<()>),
+    /// It also sends pictures that are sharp on screen, when a test lets it.
+    pub(crate) AtomicBool,
 );
 
 impl Lib {
@@ -47,11 +49,22 @@ impl Lib {
 }
 
 impl PhotoProvider for Lib {
-    fn start(&self, token: u64, _: &str, want: Want, _: Reach, sink: &Sink) {
-        if matches!(want, Want::Quick | Want::Tile) {
-            let picture = rgba_full(256, 192, 4032, 3024);
-            sink.send(token, Event::Picture(Box::new(picture)));
-        }
+    fn start(&self, token: u64, photo: &str, want: Want, _: Reach, sink: &Sink) {
+        // How far it's turned shows in its shape, and in a few pixels more on the longer side.
+        let turned = self.0.lock().unwrap().0.turned.get(photo).copied();
+        let turned = u32::from(turned.unwrap_or(0));
+        let sharp = self.3.load(Ordering::SeqCst);
+        let edge = match want {
+            Want::Quick | Want::Tile => 256,
+            Want::Middle if sharp => 2048,
+            _ => return,
+        };
+        let (long, short) = (edge + 4 * turned, edge * 3 / 4);
+        let picture = match turned % 2 {
+            0 => rgba_full(long, short, 4032, 3024),
+            _ => rgba_full(short, long, 3024, 4032),
+        };
+        sink.send(token, Event::Picture(Box::new(picture)));
     }
     fn cancel(&self, _: u64) {}
 }
@@ -138,6 +151,7 @@ impl PhotoLibrary for Lib {
 pub(crate) struct Rig {
     pub(crate) core: AppCore,
     pub(crate) lib: Arc<Lib>,
+    pub(crate) seen: Arc<Mutex<Seen>>,
 }
 
 pub(crate) fn album(id: &str) -> CollectionId {
@@ -167,7 +181,12 @@ pub(crate) fn rig() -> Rig {
         ],
     );
     let model = Mutex::new((model, Mood::Willing));
-    let lib = Arc::new(Lib(model, Mutex::default(), Default::default()));
+    let lib = Arc::new(Lib(
+        model,
+        Mutex::default(),
+        Default::default(),
+        AtomicBool::new(false),
+    ));
     let mut core = test_core();
     core.native_toast = true;
     core.ring = ResidentRing::new(24);
@@ -176,9 +195,9 @@ pub(crate) fn rig() -> Rig {
         max_height: 1664,
     });
     let seen = Arc::new(Mutex::new(Seen::default()));
-    core.renderer = Some(Box::new(Recorder(seen)));
+    core.renderer = Some(Box::new(Recorder(seen.clone())));
     core.open_library(lib.clone(), LibraryOptions::default(), Arc::new(|| {}));
-    let mut r = Rig { core, lib };
+    let mut r = Rig { core, lib, seen };
     r.settle();
     r
 }
@@ -716,6 +735,244 @@ fn deleting_is_done_when_the_photos_are_gone_whatever_the_library_says() {
     assert_eq!(r.said(), "Removed from Favorites");
 }
 
+impl Rig {
+    /// How a photo looks: how far the library has turned it, and how far we do on top of that.
+    fn turned(&self, id: &str) -> (u8, Rotation) {
+        let source = &self.core.source;
+        let item = (0..source.len()).find(|&i| source.stable_id(i) == Some(id));
+        let ours = item.and_then(|i| self.core.rotations.get(&i)).copied();
+        let known = self.lib.0.lock().unwrap().0.turned.get(id).copied();
+        (known.unwrap_or(0), ours.unwrap_or_default())
+    }
+
+    /// Until the library's new picture of it is up.
+    fn read_again(&mut self) {
+        self.settle(); // the library's answer comes first
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !self.core.library_view.as_ref().unwrap().turned.is_empty() {
+            self.pass(100);
+            std::thread::sleep(Duration::from_micros(200));
+            assert!(std::time::Instant::now() < end, "it never came");
+        }
+        self.settle();
+    }
+}
+
+#[test]
+fn a_saved_rotation_looks_the_same_and_undo_turns_it_back() {
+    let mut r = rig();
+    r.go("c");
+    assert!(!r.core.can_save_rotation(), "it isn't turned");
+    r.core.rotate(false);
+    assert!(r.core.can_save_rotation());
+    r.core.save_rotation();
+    let deck = r.core.content_gen;
+    let size = |r: &Rig| {
+        let item = r
+            .core
+            .source
+            .library_item(r.core.displayed_item.unwrap())
+            .unwrap();
+        (item.width, item.height)
+    };
+    assert_eq!(size(&r), (4032, 3024));
+    assert_eq!(r.said(), "Saved rotation");
+    r.read_again();
+    assert_ne!(r.core.content_gen, deck, "its new pictures are fetched");
+    assert_eq!((r.here(), size(&r)), ("c", (3024, 4032)));
+    assert_eq!(r.turned("c"), (1, Rotation::R0));
+    assert!(!r.core.can_save_rotation());
+    // On from there, and in two steps.
+    r.core.rotate(true);
+    r.core.rotate(true);
+    r.core.save_rotation();
+    r.read_again();
+    assert_eq!(r.turned("c"), (3, Rotation::R0));
+    r.core.toast_native = None;
+    assert_eq!(r.undo_label(), "Undo Rotate Photo");
+    r.core.undo();
+    assert_eq!(r.said(), "Rotation undone");
+    r.read_again();
+    assert_eq!(r.turned("c"), (1, Rotation::R0));
+    r.core.undo();
+    r.settle();
+    r.read_again();
+    assert_eq!((r.turned("c"), size(&r)), ((0, Rotation::R0), (4032, 3024)));
+    assert_eq!(r.here(), "c");
+}
+
+/// The photo on screen isn't disturbed, and the pictures of the other one are right whenever someone
+/// gets there.
+#[test]
+fn someone_who_goes_on_while_a_rotation_is_saved_isnt_held_up() {
+    let mut r = rig();
+    r.go("c");
+    r.mood(Mood::Slow);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(50);
+    r.core.save_rotation();
+    assert_eq!(r.lib.1.lock().unwrap().len(), 1, "once is enough");
+    r.core.rotate(false); // and then further
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    let deck = r.core.content_gen;
+    r.answer();
+    r.pass(3000);
+    r.settle();
+    assert_eq!((r.here(), r.core.content_gen), ("d", deck));
+    r.core.advance(Nav::Backward);
+    r.read_again();
+    assert_eq!(r.here(), "c");
+    assert_eq!(
+        r.turned("c"),
+        (1, Rotation::R90),
+        "what wasn't saved is still ours"
+    );
+    assert!(r.core.can_save_rotation());
+}
+
+impl Rig {
+    /// What's on screen: the longer side of the picture, and how far it's turned as people see it.
+    fn screen(&self) -> (u32, u8) {
+        let seen = self.seen.lock().unwrap();
+        let (_, w, h) = seen.bound.expect("something is on screen");
+        let edge = if w.max(h) < 1000 { 256 } else { 2048 };
+        let ours = match seen.view.rotation {
+            Rotation::R0 => 0,
+            Rotation::R90 => 1,
+            Rotation::R180 => 2,
+            Rotation::R270 => 3,
+        };
+        (edge, ((w.max(h) - edge) / 4 + ours) as u8 % 4)
+    }
+
+    /// Someone watches until the new picture is up. This is all they may see.
+    fn watch(&mut self, only: (u32, u8)) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let deck = self.core.content_gen;
+        let mut after = 0;
+        while after < 40 {
+            self.pass(8);
+            assert_eq!(self.screen(), only, "{after}");
+            let up = self.seen.lock().unwrap().bound.unwrap().0.content_gen;
+            after += usize::from(up != deck);
+            std::thread::sleep(Duration::from_micros(200));
+            assert!(std::time::Instant::now() < end, "it never came");
+        }
+        assert_eq!(self.core.resize_hold, None);
+        assert_eq!(self.core.view.logical, Some(self.size()));
+    }
+
+    fn size(&self) -> (u32, u32) {
+        let item = self.core.displayed_item.unwrap();
+        let item = self.core.source.library_item(item).unwrap();
+        (item.width, item.height)
+    }
+}
+
+/// Saving and undoing: the photo never goes soft, and never shows another way up in between.
+#[test]
+fn nobody_sees_the_new_picture_come() {
+    let mut r = rig();
+    r.lib.3.store(true, Ordering::SeqCst);
+    r.go("c");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while r.screen() != (2048, 0) {
+        r.pass(8);
+        assert!(std::time::Instant::now() < end, "it never came");
+    }
+    r.core.rotate(false);
+    r.core.view.zoom = 1.5;
+    r.core.save_rotation();
+    r.watch((2048, 1));
+    assert_eq!((r.size(), r.core.view.zoom), ((3024, 4032), 1.5));
+    assert_eq!(r.turned("c"), (1, Rotation::R0));
+    r.core.rotate(true);
+    r.core.rotate(true);
+    r.core.save_rotation();
+    r.watch((2048, 3));
+    // An Undo is there at once.
+    r.core.undo();
+    r.pass(8);
+    assert_eq!(r.screen(), (2048, 1));
+    assert!(
+        !r.core.can_save_rotation(),
+        "that's how it is in the library"
+    );
+    r.watch((2048, 1));
+    assert_eq!((r.turned("c"), r.size()), ((1, Rotation::R0), (3024, 4032)));
+}
+
+/// In the moment after a save, while the old picture is still up.
+#[test]
+fn a_rotation_is_never_saved_twice() {
+    let mut r = rig();
+    r.go("c");
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(8);
+    assert_eq!(r.core.library_view.as_ref().unwrap().turned.len(), 1);
+    assert_eq!(r.turned("c"), (1, Rotation::R90), "still the old picture");
+    assert!(!r.core.can_save_rotation());
+    r.core.save_rotation();
+    assert!(r.core.library_changes.is_empty());
+    // Only what came on top of it.
+    r.core.rotate(false);
+    assert!(r.core.can_save_rotation());
+    r.core.save_rotation();
+    r.read_again();
+    assert_eq!(r.turned("c"), (2, Rotation::R0));
+}
+
+/// A list may be on its way when a rotation is saved. The photo isn't turned in that one yet.
+#[test]
+fn a_list_from_before_the_save_leaves_the_photo_turned() {
+    let mut r = rig();
+    r.go("c");
+    let order = r.core.library_view.as_ref().unwrap().read_as;
+    let what = r.lib.items(&CollectionId::All, order);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(8);
+    let view = r.core.library_view.as_mut().unwrap();
+    assert_eq!(view.turned.len(), 1, "saved, and not read again yet");
+    let (of, turns) = (view.current.clone().unwrap(), 0);
+    view.news.here = Some(crate::library_news::Fresh { of, turns, what });
+    r.core.join_new(None);
+    assert_eq!(r.turned("c"), (1, Rotation::R90), "still the old picture");
+    r.read_again();
+    assert_eq!((r.here(), r.turned("c")), ("c", (1, Rotation::R0)));
+}
+
+#[test]
+fn a_rotation_that_would_do_harm_isnt_saved() {
+    let mut r = rig();
+    r.go("c");
+    r.elsewhere(|m| {
+        m.edited.insert("c".into());
+    });
+    r.core.rotate(false);
+    r.core.save_rotation();
+    let said = "This photo has edits that only Photos can keep. Rotate it there.";
+    assert_eq!(r.said(), said);
+    assert_eq!(
+        (r.turned("c"), r.undo_label()),
+        ((0, Rotation::R90), String::new())
+    );
+    assert!(
+        r.core.can_save_rotation(),
+        "someone may revert the edits and try again"
+    );
+    r.mood(Mood::Fails);
+    r.core.save_rotation();
+    assert_eq!(r.said(), "Couldn't save the rotation");
+    r.mood(Mood::ReadOnly);
+    assert!(!r.core.can_save_rotation());
+    r.core.save_rotation();
+    assert_eq!(r.said(), "Can't save rotation here");
+}
+
 /// After a step, a frame that didn't make it to the screen leaves the photo from before there.
 #[test]
 fn a_photo_nobody_has_seen_yet_is_left_alone() {
@@ -965,7 +1222,7 @@ fn nothing_random_is_left_after_undoing_it_all() {
         let mut arrived = 0u8;
         for _ in 0..25 {
             let selected = random(2) == 0;
-            let what = random(14);
+            let what = random(16);
             if runs == 1 {
                 let v = r.core.library_view.as_ref().unwrap();
                 eprintln!(
@@ -995,6 +1252,10 @@ fn nothing_random_is_left_after_undoing_it_all() {
                 }
                 10 if random(4) == 0 => r.core.delete_from_library(selected),
                 10 => r.core.undo(),
+                14 | 15 => {
+                    r.core.rotate(random(2) == 0);
+                    r.core.save_rotation();
+                }
                 // In Photos, or on a phone.
                 12 => {
                     let photo = LibraryItem {
@@ -1071,6 +1332,9 @@ fn nothing_random_is_left_after_undoing_it_all() {
             of.retain(|c| !deleted.contains(c));
         }
         assert_eq!(state(&r), was, "run {run}");
+        let turned = r.lib.0.lock().unwrap().0.turned.clone();
+        let left = |id: &&PhotoId| !deleted.contains(&***id);
+        assert_eq!(turned.keys().find(left), None, "run {run}");
         assert_eq!(r.lib.0.lock().unwrap().0.albums.len(), 2, "run {run}");
     }
 }

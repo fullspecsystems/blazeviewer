@@ -3714,6 +3714,14 @@ impl AppCore {
         }
         self.ring.set_displayed(slot);
         self.presented_kind = Some(kind);
+        // The first new picture after a saved rotation. It's turned already, and the one that was
+        // held on screen until now wasn't.
+        let rotation = self.rotations.get(&item).copied().unwrap_or_default();
+        if self.view.rotation != rotation {
+            self.view.rotation = rotation;
+            self.view.logical = self.source.logical_size(item);
+            self.push_view();
+        }
         #[cfg(test)]
         {
             self.rebind_count += 1;
@@ -3746,6 +3754,12 @@ impl AppCore {
         }
         let want = self.present_kind(item);
         if self.presented_kind == Some(want) {
+            return;
+        }
+        // What's held on screen is better than a preview.
+        let only_preview =
+            want == blaze_core::RepKind::Fit && self.preview_resident.contains(&item);
+        if only_preview && self.resize_hold == Some(item) {
             return;
         }
         let Some(slot) = self.present_slot_for(item) else {
@@ -5044,6 +5058,7 @@ impl AppCore {
                         // the display stays the held Original; the full Fit upgrades it in place
                         // when it lands (clearing `resize_hold`), a rebind at the same epoch.
                         self.mark_resolved(item);
+                        self.current = self.meta_cache.get(&item).cloned();
                     } else {
                         self.present_item(item, res.slot);
                     }

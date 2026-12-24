@@ -1,7 +1,7 @@
 //! A photo library in memory that behaves like Apple's when it's changed (task #258): for tests, and for
 //! the pretend library that people can click through. Nobody's real photos are ever in here.
 
-use crate::library_change::{places_back, Answer, Change, Changed, PhotoId};
+use crate::library_change::{places_back, Answer, Cant, Change, Changed, PhotoId};
 use blaze_source::library::{CollectionId, LibraryItem};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -21,6 +21,10 @@ pub struct LibraryModel {
     pub photos: Vec<LibraryItem>,
     pub albums: Vec<Album>,
     pub deleted: Vec<PhotoId>,
+    /// Photos someone has edited in Photos.
+    pub edited: HashSet<PhotoId>,
+    /// How far each photo has been turned here, in quarters.
+    pub turned: HashMap<PhotoId, u8>,
     /// What each collection held when it was last read, for telling what's new.
     read: HashMap<CollectionId, Vec<PhotoId>>,
     /// What any reading found there. A deck from an earlier one may still be on screen, so it has to hear
@@ -197,6 +201,22 @@ impl LibraryModel {
                         did.photos.push(p.id.clone());
                     }
                 }
+            }
+            Change::Turn { photo, .. } if self.edited.contains(photo) => {
+                return Answer::Cant(Cant::Edited);
+            }
+            Change::Turn { photo, turns } => {
+                let Some(p) = self.photos.iter_mut().find(|p| p.id == *photo) else {
+                    return Answer::Failed("no such photo".into());
+                };
+                if turns % 2 == 1 {
+                    (p.width, p.height) = (p.height, p.width);
+                }
+                let now = self.turned.remove(photo).unwrap_or(0) + turns;
+                if !now.is_multiple_of(4) {
+                    self.turned.insert(photo.clone(), now % 4);
+                }
+                did.photos.push(photo.clone());
             }
             Change::Delete { photos } => {
                 self.photos.retain(|p| !photos.contains(&p.id));

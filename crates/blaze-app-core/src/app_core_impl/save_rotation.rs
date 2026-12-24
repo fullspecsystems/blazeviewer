@@ -19,10 +19,10 @@ impl AppCore {
         let Some(item) = self.displayed_item_for_file_action() else {
             return false;
         };
-        let rotated = self
-            .rotations
-            .get(&item)
-            .is_some_and(|r| *r != Rotation::default());
+        let rotated = self.unsaved_rotation(item) != Rotation::default();
+        if self.source.remote() {
+            return rotated && self.can_turn_in_library(item);
+        }
         rotated
             && self.source.path(item).is_some_and(|p| {
                 crate::save_rotation::is_orientation_writable(p)
@@ -40,10 +40,13 @@ impl AppCore {
         let Some(item) = self.displayed_item_for_file_action() else {
             return;
         };
-        let rot = self.rotations.get(&item).copied().unwrap_or_default();
+        let rot = self.unsaved_rotation(item);
         if rot == Rotation::default() {
             self.show_toast("No rotation to save");
             return;
+        }
+        if self.source.remote() {
+            return self.turn_in_library(item, rot);
         }
         let Some(path) = self.source.path(item).map(Path::to_path_buf) else {
             // Archive entry — no file on disk to write back to.

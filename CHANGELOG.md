@@ -25,10 +25,12 @@ with any pre-release suffix carried only by the tag.
   from your library, and macOS asks first. With iCloud Photos, that deletes it on all your
   devices, and in a shared library for everyone. For about 30 days, you can recover it in Photos,
   under Recently Deleted.
+- Save Rotation works in the library too. It's an edit like those made in Photos, so the original is
+  kept, and Revert to Original in Photos brings it back. HDR, Live Photos and the camera data survive.
+  Photos you've already edited in Photos are left alone, so you don't lose those edits.
 - Photos that arrive while the library is open, such as from your iPhone, show up by themselves. After
   you edit one in Photos, choose View > Refresh.
-- Not in the library yet: search, saving rotations, copying or exporting videos, and AI
-  descriptions.
+- Not in the library yet: search, shared albums, copying or exporting videos, and AI descriptions.
 - **Select photos, then move, copy or delete them together.** Press V to select the photo you see,
   or point at its thumbnail and click the circle. Shift-click a circle to select everything in
   between. A round check marks what's selected.

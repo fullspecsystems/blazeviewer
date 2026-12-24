@@ -233,6 +233,7 @@ impl AppCore {
             answer,
             since: self.now,
             said: false,
+            turns: view.turns,
         });
         self.library_view = Some(view);
     }
@@ -315,6 +316,7 @@ impl AppCore {
             return;
         };
         let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
+        view.turns_here = loading.turns;
         view.rest = Some(Rest {
             answer: loading.answer,
             items_due: !all,
@@ -406,6 +408,7 @@ impl AppCore {
         if let (false, true, Some(of)) = (same, may_wait && self.video.is_some(), &view.current) {
             view.news.here = Some(crate::library_news::Fresh {
                 of: of.clone(),
+                turns: view.turns_here,
                 what: items,
             });
             return;
@@ -465,6 +468,18 @@ impl AppCore {
                 (fetch.touched, fetch.said_saving) = (before.touched, before.said_saving);
             }
             self.library = Some(fetch);
+            // Their new pictures are turned already.
+            let has = view.turns_here;
+            for t in view.turned.extract_if(.., |t| t.number <= has) {
+                let there = |&i: &usize| self.source.stable_id(i) == Some(&*t.photo);
+                if let Some(item) = (0..self.source.len()).find(there) {
+                    let was = self.rotations.remove(&item).unwrap_or_default();
+                    let now = (0..t.turns).fold(was, |r, _| r.ccw());
+                    if now != Rotation::default() {
+                        self.rotations.insert(item, now);
+                    }
+                }
+            }
             // Not under a folder, and nothing to remember: a library leaves no trace.
             self.install_playlist(deck, PathBuf::new(), None, false, start, false);
             if let Some(fetch) = &mut self.library {

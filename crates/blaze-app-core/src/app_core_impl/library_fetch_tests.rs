@@ -162,6 +162,7 @@ fn album(n: usize, files: &Arc<HeldFiles>) -> Arc<dyn ItemSource> {
 pub(crate) struct Seen {
     slots: std::collections::HashMap<usize, (blaze_core::SlotIdentity, u32, u32)>,
     pub(crate) bound: Option<(blaze_core::SlotIdentity, u32, u32)>,
+    pub(crate) view: blaze_render::ViewTransform,
     refuse_uploads: bool,
     refuse_derives: bool,
 }
@@ -182,7 +183,9 @@ impl blaze_render::Renderer for Recorder {
     fn clear_image(&mut self) {
         self.0.lock().unwrap().bound = None;
     }
-    fn set_view(&mut self, _: blaze_render::ViewTransform) {}
+    fn set_view(&mut self, view: blaze_render::ViewTransform) {
+        self.0.lock().unwrap().view = view;
+    }
     fn set_overlay(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: u32) {}
     fn set_info_line(&mut self, _: Option<(&[u8], u32, u32)>, _: u32, _: blaze_render::HAlign) {}
     fn reserve_ring(&mut self, _: usize, _: u32, _: u32) {

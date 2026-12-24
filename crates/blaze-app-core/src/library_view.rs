@@ -136,6 +136,17 @@ pub(crate) struct Loading {
     pub since: Instant,
     /// Someone has been told it's taking long.
     pub said: bool,
+    /// [`LibraryView::turns`] when the reading started.
+    pub turns: u64,
+}
+
+/// A photo whose rotation has been saved. Its picture on screen is still the old one, turned by us.
+/// When the new one comes, that has to stop.
+pub(crate) struct Turned {
+    pub photo: Arc<str>,
+    pub turns: u8,
+    /// Which one it was, in [`LibraryView::turns`].
+    pub number: u64,
 }
 
 /// What a worker finds, in this order. Listing a large library takes half a second, and nobody should
@@ -227,6 +238,11 @@ pub struct LibraryView {
     /// Photos that leave because someone here said so. No need to say it again.
     pub(crate) leaving: HashSet<Arc<str>>,
     pub(crate) choosing: Option<crate::library_change::Choosing>,
+    /// Rotations that were saved since the deck on screen was read.
+    pub(crate) turned: Vec<Turned>,
+    /// How many have been saved, and how many of them the deck on screen has.
+    pub(crate) turns: u64,
+    pub(crate) turns_here: u64,
     /// Favorites that were changed since the deck on screen was read.
     pub(crate) favorites: HashMap<Arc<str>, bool>,
     /// The name of the spot the last photo was taken at. The window asks several times a second.
@@ -289,6 +305,9 @@ impl LibraryView {
             gone: HashSet::new(),
             leaving: HashSet::new(),
             choosing: None,
+            turned: Vec::new(),
+            turns: 0,
+            turns_here: 0,
             favorites: HashMap::new(),
         }
     }

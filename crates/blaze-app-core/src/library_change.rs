@@ -71,6 +71,12 @@ pub enum Change {
         photos: Vec<PhotoId>,
         on: bool,
     },
+    /// Turned clockwise by so many quarters, as an edit that Photos can revert. The photo itself stays
+    /// in the library as it was. Undo turns it on to where it was, and nothing is left of the edit.
+    Turn {
+        photo: PhotoId,
+        turns: u8,
+    },
     /// To Recently Deleted, on every device. The library itself asks first, and nothing here can take
     /// it back.
     Delete {
@@ -86,8 +92,32 @@ pub enum Answer {
     Refused,
     /// The library doesn't let anyone change this album or these photos.
     NotAllowed,
+    /// We could, and it would do harm.
+    Cant(Cant),
     /// For the console. Not for people.
     Failed(String),
+}
+
+/// Why a photo isn't turned. The edit is a picture drawn anew, so whatever that can't hold would be lost
+/// to everyone who doesn't know to revert it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cant {
+    /// Someone has edited it. Photos couldn't adjust those edits any more.
+    Edited,
+    Raw,
+    Animated,
+    Spatial,
+}
+
+impl Cant {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Edited => "This photo has edits that only Photos can keep. Rotate it there.",
+            Self::Raw => "Can't save rotation for a RAW photo in the library",
+            Self::Animated => "Can't save rotation for an animated picture in the library",
+            Self::Spatial => "Can't save rotation for a spatial photo",
+        }
+    }
 }
 
 /// What really changed. Asking for what's already so changes nothing.
@@ -150,6 +180,7 @@ impl Change {
             | Self::DropAlbum { photos, .. }
             | Self::Favorite { photos, .. }
             | Self::Delete { photos } => photos.clone(),
+            Self::Turn { photo, .. } => vec![photo.clone()],
         }
     }
 
@@ -162,6 +193,7 @@ impl Change {
             | Self::TakeOut { from: album, .. }
             | Self::DropAlbum { album, .. } => Some(album),
             Self::Favorite { .. } => Some(""),
+            Self::Turn { photo, .. } => Some(photo),
             Self::NewAlbum { .. } | Self::Delete { .. } => None,
         }
     }
@@ -191,6 +223,10 @@ impl Change {
                 photos: ids(),
                 on: !on,
             }),
+            Self::Turn { photo, turns } => Some(Self::Turn {
+                photo: photo.clone(),
+                turns: (4 - turns % 4) % 4,
+            }),
             Self::DropAlbum { .. } | Self::Delete { .. } => None,
         }
     }
@@ -207,6 +243,7 @@ impl Change {
             Self::NewAlbum { .. } => format!("New Album {album}"),
             Self::Favorite { on: true, .. } => format!("Add{what} to Favorites"),
             Self::Favorite { on: false, .. } => format!("Remove{what} from Favorites"),
+            Self::Turn { .. } => "Rotate Photo".into(),
             Self::PutBack { .. } | Self::DropAlbum { .. } | Self::Delete { .. } => return None,
         })
     }
@@ -264,6 +301,7 @@ impl Change {
             Self::NewAlbum { .. } if n == 0 => format!("New album: {album}"),
             Self::NewAlbum { .. } => many("Added", format!("to the new album {album}")),
             Self::DropAlbum { .. } => format!("The new album {album} is gone again"),
+            Self::Turn { .. } => "Saved rotation".into(),
             Self::Favorite { on: true, .. } => many("Added", "to Favorites".into()),
             Self::Favorite { on: false, .. } => many("Removed", "from Favorites".into()),
             Self::Delete { .. } if n == 1 => "Deleted. It's in Recently Deleted in Photos.".into(),
@@ -279,7 +317,11 @@ impl Change {
         match (answer, self) {
             (Answer::Refused, Self::Delete { .. }) => "Nothing was deleted".into(),
             (Answer::Refused, _) => "Nothing was changed".into(),
-            (Answer::NotAllowed, Self::Favorite { .. }) => "Photos can't change that one".into(),
+            (Answer::Cant(why), _) => why.text().into(),
+            (Answer::NotAllowed, Self::Favorite { .. } | Self::Turn { .. }) => {
+                "Photos can't change that one".into()
+            }
+            (Answer::Failed(_), Self::Turn { .. }) => "Couldn't save the rotation".into(),
             (Answer::NotAllowed, Self::Delete { .. }) => "Photos can't delete that".into(),
             (Answer::NotAllowed, Self::DropAlbum { .. }) => {
                 format!("{album} has changed since, so it was left alone")

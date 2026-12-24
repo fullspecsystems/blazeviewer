@@ -7,7 +7,7 @@
 use super::*;
 use crate::library_change::{AlbumChoice, AlbumChosen, Answer, Change, Changed, Choosing, PhotoId};
 use crate::library_tree::{title, LibraryTree};
-use crate::library_view::{Again, Asked, Loaded, PhotoLibrary, Rest};
+use crate::library_view::{Again, Asked, Loaded, PhotoLibrary, Rest, Turned};
 use blaze_source::library::CollectionId;
 use std::collections::HashSet;
 use std::sync::mpsc::TryRecvError;
@@ -15,6 +15,8 @@ use std::sync::mpsc::TryRecvError;
 /// Undo waits for a change that's under way, or something older would be undone instead. Not for
 /// longer than this: the library may never answer.
 const UNDO_WAITS: Duration = Duration::from_secs(10);
+
+const SAVING_ROTATION: &str = "Saving rotation…";
 
 impl Asked {
     /// These are no longer in the album on screen. When this was to delete them, that may be done,
@@ -61,7 +63,12 @@ impl Asked {
 
     /// When nobody waits for it any more. `None`: not given to the library yet.
     fn patience(&self) -> Option<Instant> {
-        self.unsent.is_none().then(|| self.since + UNDO_WAITS)
+        // This one may have to fetch the original from iCloud first.
+        let long = match self.change {
+            Change::Turn { .. } => 3 * UNDO_WAITS,
+            _ => UNDO_WAITS,
+        };
+        self.unsent.is_none().then(|| self.since + long)
     }
 
     fn keeps_others_waiting(&self, now: Instant) -> bool {
@@ -343,6 +350,60 @@ impl AppCore {
         self.change_library(Change::Delete { photos }, String::new(), plain);
     }
 
+    /// The rotation of that photo is being saved.
+    fn turning(&self, id: &str) -> bool {
+        let about = |a: &Asked| matches!(&a.change, Change::Turn { photo, .. } if **photo == *id);
+        self.library_changes.iter().any(about)
+    }
+
+    /// How far that photo is turned by us and not in the library. On screen it may still be the
+    /// picture from before a save.
+    pub(super) fn unsaved_rotation(&self, item: usize) -> Rotation {
+        let ours = self.rotations.get(&item).copied().unwrap_or_default();
+        let Some((view, id)) = self.library_view.as_ref().zip(self.source.stable_id(item)) else {
+            return ours;
+        };
+        let saved = view.turned.iter().filter(|t| *t.photo == *id);
+        let saved = saved.map(|t| t.turns).sum::<u8>() % 4;
+        (0..saved).fold(ours, |r, _| r.ccw())
+    }
+
+    /// Save Rotation for a photo in the open library.
+    pub(super) fn can_turn_in_library(&self, item: usize) -> bool {
+        let id = self.source.stable_id(item);
+        self.library_can_change()
+            && !self.library_video(item)
+            && id.is_some_and(|id| !self.turning(id))
+    }
+
+    pub(super) fn turn_in_library(&mut self, item: usize, rotation: Rotation) {
+        if self.library_video(item) {
+            self.show_toast("Can't save rotation for video");
+            return;
+        }
+        let Some(id) = self
+            .source
+            .stable_id(item)
+            .filter(|_| self.library_can_change())
+        else {
+            self.show_toast("Can't save rotation here");
+            return;
+        };
+        if self.turning(id) {
+            self.show_toast(SAVING_ROTATION);
+            return;
+        }
+        let photo = id.into();
+        let turns = match rotation {
+            Rotation::R0 => return,
+            Rotation::R90 => 1,
+            Rotation::R180 => 2,
+            Rotation::R270 => 3,
+        };
+        self.show_toast(SAVING_ROTATION);
+        self.change_library(Change::Turn { photo, turns }, String::new(), true);
+    }
+
     pub fn is_favorite(&self, item: usize) -> bool {
         let Some(known) = self.source.library_item(item) else {
             return false;
@@ -467,10 +528,13 @@ impl AppCore {
             slot,
             ..
         } = asked;
+        let turned = matches!(change, Change::Turn { .. });
         let icon = match undo_place {
+            Some(_) if turned => ToastIcon::Save,
             Some(_) => ToastIcon::None,
             None => ToastIcon::Undo,
         };
+        let undone = undoing.is_some();
         let Answer::Done(did) = answer else {
             if let Some(place) = undo_place {
                 self.undo_stack.settle(place, None);
@@ -528,7 +592,18 @@ impl AppCore {
         if let (Some(slot), Some(album)) = (slot, &did.album) {
             self.set_album_slot(slot, album);
         }
-        self.show_toast_icon(&change.said(&album, &did, photos), icon);
+        let said = match undone && turned {
+            true => "Rotation undone".into(),
+            false => change.said(&album, &did, photos),
+        };
+        self.show_toast_icon(&said, icon);
+        if let (true, Change::Turn { photo, turns }) = (undone, &change) {
+            // Before anyone's eyes, and the new picture then looks the same.
+            let there = |&i: &usize| self.source.stable_id(i) == Some(&**photo);
+            if let Some(item) = (0..self.source.len()).find(there) {
+                self.turn_item(item, *turns);
+            }
+        }
         self.library_has_changed(&change, &did);
         self.effects.push(contract::CoreEffect::RequestRender);
         self.emit_panels_changed();
@@ -561,6 +636,18 @@ impl AppCore {
         let Some(view) = &mut self.library_view else {
             return;
         };
+        if let Change::Turn { photo, turns } = change {
+            // Its new pictures come with the album read again: at once when it's on screen, and
+            // otherwise with the next step. Until then the old ones do, turned by us.
+            view.turns += 1;
+            view.turned.push(Turned {
+                photo: photo.clone(),
+                turns: *turns,
+                number: view.turns,
+            });
+            view.news.photos.set();
+            return;
+        }
         if let Change::Favorite { on, .. } = change {
             let changed = did.photos.iter().map(|id| (id.clone(), *on));
             view.favorites.extend(changed);

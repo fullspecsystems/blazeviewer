@@ -377,9 +377,19 @@ from these tests, not from the code.
      once per batch, so marking photos and deleting them together fits better than one at a time. An app
      can't bring one back, so our Undo can't either, and it has to say so. Deleting in an album must say
      whether it means the album or the library.
-   - **Save a rotation**, as an edit that Photos can revert. It needs the original, and the result is
-     stored next to it. A photo that was already edited loses those edits with a revert, because Photos
-     keeps one set of adjustments. Live Photos and videos need their film turned too.
+   - **Save a rotation**, as an edit that Photos can revert. **Built 2026-12-24** (`blaze-photos/src/turn.rs` and
+     `draw.rs`, `Change::Turn` in the core). What decided its shape, measured on macOS 15.8:
+     - Photos refuses an edit that only changes the orientation tag (error 3302), so the picture is drawn
+       anew. It takes JPEG and HEIC only. A camera's photo keeps its format at 90% quality (50 dB, half as
+       large again), everything else becomes a HEIC at full quality, which keeps colored text and transparency.
+     - Always drawn from the original, with a note of ours saying how far it's turned. Four quarters, or an Undo,
+       take the edit out again.
+     - Apple's code for Live Photos turns the film (as H.264) but drops the still's HDR. So the still is
+       drawn by us over Apple's, with the mark that ties it to the new film.
+     - Photos keeps one edit per photo. One that somebody else edited is left alone, and so are RAW, animated
+       and spatial photos. Videos can't be saved, as in folders.
+     - Our edit loses the depth of a portrait. The original keeps it.
+     - The photo on screen stays up, sharp, until the new picture is as good. Tests watch every frame.
    - Favorites.
    To find out: which of these macOS asks about. Apple's documentation says every change, we expect
    deleting and editing only.

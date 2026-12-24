@@ -28,11 +28,16 @@ The largest news of the next release. It needs a guide of its own, and a place o
   Favorites it deletes from the library, and in an album that's **⌥⌘⌫**. macOS asks. With iCloud Photos the photo goes from every
   device, and in an iCloud Shared Photo Library for everyone in it. Blaze can't tell shared photos from
   one's own, and can't undo a deletion. Photos ▸ Recently Deleted keeps it for about 30 days.
+- **Save Rotation** (Command-S) works in the library: R to rotate, then save. It's an edit in Photos, which keeps the
+  original (Image ▸ Revert to Original there), and one Undo in Blaze. HDR, Live Photos and camera data survive.
+  Not for photos that were edited in Photos, RAW, spatial or animated ones, or videos: Blaze says why. Like
+  any edit it reaches every device, and everyone in a Shared Library.
 - **By itself:** photos that arrive join with the next step. One that was edited in Photos needs View ▸ Refresh.
 - **Privacy guide:** Blaze keeps no list of what was viewed, and no copies. Photos' own downloads stay with Photos. Hidden photos
   are never shown.
-- **Not yet:** search, saving a rotation, copying or exporting a library's videos, AI descriptions, moving
-  albums into another order.
+- **Not yet:** search, Shared Albums, copying or exporting a library's videos, AI descriptions, moving
+  albums into another order. A **Shared Album** isn't the **Shared Library**: the Shared Library's photos are among
+  all the others in Blaze, and Shared Albums don't show at all.
 - Pictures: the library with the Albums panel, Go to Date/Time, the bar for selected photos. Only with test
   photos, never someone's own library.
 - **Before the release:** `changes_offered()` in `crates/blaze-photos/src/lib.rs` has to be switched on, or none of the

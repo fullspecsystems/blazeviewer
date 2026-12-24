@@ -2,27 +2,28 @@
 //! and their pictures for `blaze-app-core`'s library fetcher. The plan is
 //! `.taskmaster/docs/photos-library-plan.md`.
 //!
-//! **View only**, but for `edit.rs`: the changes someone asks for by a command of their own (task
+//! **View only**, but for `edit.rs` and `turn.rs`: the changes someone asks for by a command of their own (task
 //! #258). They're off until they've been tried on a test library ([`changes_offered`]). PhotoKit has no
 //! read-only permission, so that's a promise of this code, not of the system: no `perform…Changes` and
 //! no change request anywhere else.
 //!
 //! PhotoKit opens the Mac's own (system) library and no other. Asking for it is what brings up the
 //! system's question about access to photos, so only an explicit "open my library" may get here.
-//!
-//! ⚠ **Not yet run against a real library** (2026-12-23): it compiles, and its pure parts are
-//! tested.
 
 #[cfg(any(target_os = "macos", test))]
 mod changes;
 #[cfg(target_os = "macos")]
 mod connection;
 #[cfg(target_os = "macos")]
+mod draw;
+#[cfg(target_os = "macos")]
 mod edit;
 #[cfg(target_os = "macos")]
 mod kit;
 #[cfg(target_os = "macos")]
 mod space;
+#[cfg(target_os = "macos")]
+mod turn;
 #[cfg(target_os = "macos")]
 mod watcher;
 #[cfg(target_os = "macos")]

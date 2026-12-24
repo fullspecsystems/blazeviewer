@@ -48,6 +48,8 @@ impl Due {
 /// An album read again. Only for that album.
 pub(crate) struct Fresh<T> {
     pub of: CollectionId,
+    /// How many saved rotations it has ([`turns`](crate::library_view::LibraryView::turns)).
+    pub turns: u64,
     pub what: T,
 }
 
@@ -110,7 +112,7 @@ mod tests {
         assert_eq!(news.wake(), Some(start + PACE));
         let (_tx, what) = std::sync::mpsc::channel();
         let of = CollectionId::All;
-        news.reading = Some(Fresh { of, what });
+        news.reading = Some(Fresh { of, turns: 0, what });
         assert_eq!(news.wake(), None);
     }
 }

@@ -24,6 +24,7 @@ impl AppCore {
                 Ok(items) => {
                     news.here = items.map(|items| Fresh {
                         of: reading.of,
+                        turns: reading.turns,
                         what: items,
                     });
                     // It also says which photos are back.
@@ -55,15 +56,17 @@ impl AppCore {
             let deck = self.source.clone();
             news.reading = Some(Fresh {
                 of: here,
+                turns: view.turns,
                 what: answer,
             });
+            let turned = !view.turned.is_empty();
             std::thread::spawn(move || {
                 let _reader = reader;
                 let items = library.items(&of, order);
                 // It may be in the deck already: someone here did it, or it was read a moment ago.
                 let same = items.len() == deck.len()
                     && (0..deck.len()).all(|i| deck.stable_id(i) == Some(&*items[i].id));
-                if tx.send((!same).then_some(items)).is_ok() {
+                if tx.send((turned || !same).then_some(items)).is_ok() {
                     wake();
                 }
             });
@@ -72,9 +75,13 @@ impl AppCore {
             view.tree_due = true;
             self.read_tree_again();
         }
-        if self.source.is_empty() {
-            // Nothing on screen to disturb, and no step to wait for.
-            self.join_new(None);
+        // Nothing on screen to disturb and no step to wait for, or it's the photo on screen that has
+        // changed: someone here has saved its rotation, and it goes on looking the same.
+        let turned = self.turned_photo_is_here();
+        let sharp = turned && self.target_caught_up();
+        if (turned || self.source.is_empty()) && self.join_new(None) && sharp {
+            // It stays up until there's a new one as good.
+            self.resize_hold = self.displayed_item;
         }
     }
 
@@ -84,6 +91,17 @@ impl AppCore {
         let view = self.library_view.as_ref()?;
         let free = view.loading.is_none() && view.rest.is_none();
         view.news.wake().filter(|_| free)
+    }
+
+    /// The new picture of a photo whose rotation was saved can be had, and that photo is on screen.
+    fn turned_photo_is_here(&self) -> bool {
+        let id = self.displayed_item.and_then(|i| self.source.stable_id(i));
+        let Some((view, id)) = self.library_view.as_ref().zip(id) else {
+            return false;
+        };
+        let turns = view.news.here.as_ref().map(|h| h.turns);
+        let here = |t: &crate::library_view::Turned| Some(t.number) <= turns && *t.photo == *id;
+        turns.is_some() && view.turned.iter().any(here)
     }
 
     /// The moment to put in what's new: someone moves on. `step` is where from and which way.
@@ -98,9 +116,10 @@ impl AppCore {
         if holding || view.news.here.as_ref().map(|h| &h.of) != current {
             return false;
         }
-        let Some(mut items) = view.news.here.take().map(|h| h.what) else {
+        let Some((turns, mut items)) = view.news.here.take().map(|h| (h.turns, h.what)) else {
             return false;
         };
+        view.turns_here = turns;
         if let Some(of) = &view.current {
             // They may have left since.
             let gone: HashSet<_> = view.library.gone(of).into_iter().collect();
