@@ -3262,6 +3262,7 @@ impl AppCoreHandle {
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
             continuous_episodes: s.continuous_episodes,
+            slideshow_motion: s.slideshow_motion,
             cursor_auto_hide: match s.cursor_auto_hide {
                 CursorAutoHide::Always => 0,
                 CursorAutoHide::Playback => 1,
@@ -4602,6 +4603,7 @@ fn fold_settings_form(
     s.deinterlace = form.deinterlace;
     s.movie_night_mode = form.movie_night_mode;
     s.continuous_episodes = form.continuous_episodes;
+    s.slideshow_motion = form.slideshow_motion;
     s.cursor_auto_hide = match form.cursor_auto_hide {
         0 => CursorAutoHide::Always,
         2 => CursorAutoHide::Never,
@@ -4821,12 +4823,13 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             start_secs,
         } => E::PlayVideoBytes(name, session_id.0, muted, start_secs),
         C::PlayLibraryVideo {
+            may_download,
             id,
             motion,
             session_id,
             muted,
             start_secs,
-        } => E::PlayLibraryVideo(id, motion, session_id.0, muted, start_secs),
+        } => E::PlayLibraryVideo(id, motion, may_download, session_id.0, muted, start_secs),
         C::RequestVideoPoster {
             request_id,
             item,
@@ -5841,7 +5844,7 @@ mod ffi {
         PlayVideoBytes(String, u64, bool, f64),
         // A photo library's video, or a Live Photo's film (id, motion, session_id, muted,
         // start_secs): the host asks Photos for it (task #88).
-        PlayLibraryVideo(String, bool, u64, bool, f64),
+        PlayLibraryVideo(String, bool, bool, u64, bool, f64),
         // Sample-buffer video (video-overhaul Phase 3): open the clip in the
         // AVSampleBufferDisplayLayer presenter (session_id, muted, start_secs). FFmpeg
         // (Rust) demuxes; the host opens the demuxer via open_stashed_demux(session_id)
@@ -6029,6 +6032,7 @@ mod ffi {
         deinterlace: bool,
         movie_night_mode: bool,
         continuous_episodes: bool,
+        slideshow_motion: bool,
         cursor_auto_hide: u8,
         picker_fixed: bool,
         picker_dir: String,
@@ -8029,6 +8033,8 @@ mod tests {
         assert!(audio.movie_night_mode);
         assert!(fold_settings_form(&Default::default(), &audio, audio.refresh_hz).movie_night_mode);
         assert!(!h.settings_form().continuous_episodes);
+        assert!(!h.settings_form().slideshow_motion);
+        h.core.settings.slideshow_motion = true;
         h.core.settings.continuous_episodes = true;
         h.core.settings.deinterlace = false;
         let form = h.settings_form();

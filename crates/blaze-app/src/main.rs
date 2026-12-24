@@ -1234,6 +1234,8 @@ impl App {
             nav_tip: Default::default(),
             passing: Default::default(),
             ends: Default::default(),
+            slide: None,
+            slide_looked: None,
             shows_dates: true, // the pill in panels_ui/date_pill.rs (task #274)
             wait_started: None,
             pie_finish: None,

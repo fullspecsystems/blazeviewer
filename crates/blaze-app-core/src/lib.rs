@@ -128,6 +128,7 @@ mod settings_text;
 // Sidecar subtitle discovery (task #90.1): pure matching rules over a list of sibling
 // names, so one implementation serves both loose files and archive entries.
 pub mod sidecar;
+pub mod slide_motion;
 pub mod slideshow;
 // Subtitle selection + style + placement (task #90.3/#90.4): the pure decisions behind
 // the overlay — which track shows, how it looks, and where it goes.

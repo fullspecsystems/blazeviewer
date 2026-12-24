@@ -53,6 +53,11 @@ with any pre-release suffix carried only by the tag.
   archive or album, and says how many that is.
 - Each folder keeps its selection until you quit. Nothing about it is saved, so Blaze asks before
   it quits when five or more photos are selected.
+- **Slideshows can play your videos and Live Photos.** Turn on Play videos and Live Photos in slideshows in
+  Settings > General. A video plays to its end, and Space goes on to the next photo. A Live Photo plays and
+  then shows its photo for the usual time, and an animated image plays at least once through. A video that
+  doesn't start or gets stuck makes way for the next photo. Left alone for an hour, a slideshow of your
+  Photos library doesn't load any more videos from iCloud.
 - **Dates while moving fast.** Hold a key to race through your photos, and once they fly past too fast to
   see, the date goes by: when each one was taken, or when its file was last changed. Choose the format, or turn it off,
   in Settings > General. On Linux, the system format is 2019-08-24 with 24 hours.

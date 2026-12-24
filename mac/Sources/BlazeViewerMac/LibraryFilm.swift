@@ -85,6 +85,8 @@ final class LibraryFilm {
     }
 
     let sessionId: UInt64
+    /// `false`: only what's on this Mac already. A slideshow may be running for an empty room.
+    private let mayDownload: Bool
     private var answer: ((Found) -> Void)?
     private var lastWord = SuspendingClock.now
     private var furthest = -1.0
@@ -94,8 +96,12 @@ final class LibraryFilm {
 
     private static let silence: Duration = .seconds(20)
 
-    init(id: String, motion: Bool, sessionId: UInt64, answer: @escaping (Found) -> Void) {
+    init(
+        id: String, motion: Bool, mayDownload: Bool, sessionId: UInt64,
+        answer: @escaping (Found) -> Void
+    ) {
         self.sessionId = sessionId
+        self.mayDownload = mayDownload
         self.answer = answer
         lookup = Task { [weak self] in
             // Asking Photos' database can stall, so not on the main thread.
@@ -158,7 +164,7 @@ final class LibraryFilm {
     private func requestVideo(_ asset: PHAsset) {
         let options = PHVideoRequestOptions()
         options.version = .current  // as edited, never the version from before
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = mayDownload
         options.deliveryMode = .automatic
         options.progressHandler = { [weak self] part, _, _, _ in
             Task { @MainActor in self?.heard(part) }
@@ -183,7 +189,7 @@ final class LibraryFilm {
 
     private func requestFilm(_ film: PHAssetResource, repeats: Bool) {
         let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = mayDownload
         options.progressHandler = { [weak self] part in
             Task { @MainActor in self?.heard(part) }
         }

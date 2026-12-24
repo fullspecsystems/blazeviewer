@@ -160,6 +160,7 @@ struct SettingsDraft {
     continuous_episodes: bool,
     cursor_auto_hide: settings::CursorAutoHide,
     slideshow_interval: f64, // seconds (default slideshow dwell)
+    slideshow_motion: bool,
     /// File-picker start: `false` = the current photo's folder, `true` = a pinned folder.
     picker_fixed: bool,
     /// The pinned folder (when `picker_fixed`); `None` until the user chooses one.
@@ -263,6 +264,7 @@ impl SettingsDraft {
             esc_fullscreen: s.esc_fullscreen,
             copy_photo: s.copy_photo,
             slideshow_interval: s.slideshow_interval_secs,
+            slideshow_motion: s.slideshow_motion,
             deinterlace: s.deinterlace,
             movie_night_mode: s.movie_night_mode,
             continuous_episodes: s.continuous_episodes,
@@ -348,6 +350,7 @@ impl SettingsDraft {
         s.esc_fullscreen = self.esc_fullscreen;
         s.copy_photo = self.copy_photo;
         s.slideshow_interval_secs = self.slideshow_interval;
+        s.slideshow_motion = self.slideshow_motion;
         s.deinterlace = self.deinterlace;
         s.movie_night_mode = self.movie_night_mode;
         s.continuous_episodes = self.continuous_episodes;
@@ -2943,6 +2946,16 @@ fn general_tab(
                 pbui::slider_stepped(ui, &mut d.slideshow_interval, 0.1..=60.0, 0.1, 1, "s");
             },
         );
+        pbui::card_row(
+            ui,
+            p,
+            None,
+            "Play videos and Live Photos in slideshows",
+            Some("A video plays to its end. Space goes on to the next photo."),
+            |ui| {
+                pbui::toggle(ui, p, &mut d.slideshow_motion);
+            },
+        );
     });
     ui.add_space(pbui::SECTION_GAP);
 
@@ -4220,12 +4233,13 @@ mod tests {
         assert!(draft.deinterlace);
         assert!(!draft.movie_night_mode);
         draft.movie_night_mode = true;
-        assert!(!draft.continuous_episodes);
+        assert!(!draft.continuous_episodes && !draft.slideshow_motion);
         draft.continuous_episodes = true;
+        draft.slideshow_motion = true;
         draft.deinterlace = false;
         let saved = draft.to_settings(&base);
         assert!(!saved.deinterlace);
-        assert!(saved.continuous_episodes);
+        assert!(saved.continuous_episodes && saved.slideshow_motion);
         assert!(SettingsDraft::from_settings(&saved, 120).movie_night_mode);
         assert!(!SettingsDraft::from_settings(&saved, 120).deinterlace);
     }

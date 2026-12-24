@@ -893,6 +893,10 @@ pub struct AppCore {
     pub nav_tip: crate::nav_tip::NavTip,
     /// Whether someone is moving fast, for the dates going by ([`AppCore::date_passing`]).
     pub passing: crate::dates::Passing,
+    /// The slide on screen, when something moves on it.
+    pub slide: Option<crate::slide_motion::Slide>,
+    /// The deck and the item of the last slide that was looked at for something that moves.
+    pub slide_looked: Option<(u64, usize)>,
     /// Whether someone was told that this is the end of the list.
     pub ends: crate::ends::Ends,
     /// The shell can show those dates. Without that the info line stays as it is.

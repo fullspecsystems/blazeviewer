@@ -166,6 +166,11 @@ impl Playback {
         self.finished
     }
 
+    /// Whether every frame has been shown.
+    pub fn went_through(&self) -> bool {
+        self.loops_done > 0 || self.finished
+    }
+
     /// Toggle play/pause; returns the new playing state. Pressing `P` on a finite loop
     /// that has finished (parked on the last frame) replays it from the top.
     pub fn toggle_play(&mut self) -> bool {

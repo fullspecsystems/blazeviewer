@@ -364,7 +364,7 @@ impl AppCore {
     /// `nav_press` (the keyboard) consults this; the menu's "Next image" always
     /// navigates.
     pub fn space_toggles_video(&self) -> bool {
-        self.media_session_id() != 0
+        self.media_session_id() != 0 && !self.slide_plays()
     }
 
     /// `P` on a video item (task #79 phase 4): toggle the streaming session —
@@ -611,7 +611,14 @@ impl AppCore {
         } else {
             error
         };
-        self.show_toast(&msg);
+        self.say_it_wont_play(&msg);
+    }
+
+    /// A slideshow goes on without a word.
+    fn say_it_wont_play(&mut self, why: &str) {
+        if !self.slides_move() {
+            self.show_toast(why);
+        }
     }
 
     /// Start video playback of `item` (task #79 phase 4 / task #84 §8a): a fresh
@@ -1032,6 +1039,7 @@ impl AppCore {
             proxy.motion = self.library_live_photo(item);
             self.effects.push(contract::CoreEffect::PlayLibraryVideo {
                 id: photo,
+                may_download: self.video_may_download(),
                 motion: proxy.motion,
                 session_id: id,
                 muted,
@@ -1744,17 +1752,17 @@ impl AppCore {
                 // still goes back (task #216 plan §4.4).
                 self.end_live_session(item);
             }
-            match msg
+            let codec = msg
                 .as_deref()
-                .and_then(blaze_decode::video::missing_store_codec)
-            {
+                .and_then(blaze_decode::video::missing_store_codec);
+            match codec.filter(|_| !self.slide_plays()) {
                 Some(codec) => self
                     .effects
                     .push(contract::CoreEffect::OfferCodecExtension {
                         message: crate::engine::codec_extension_message(&codec),
                         store_url: codec.store_url(),
                     }),
-                None => self.show_toast("Can't play this Live Photo"),
+                None => self.say_it_wont_play("Can't play this Live Photo"),
             }
             return;
         }
@@ -1767,7 +1775,8 @@ impl AppCore {
                         .unwrap_or_else(|| "Video playback failed".into());
                     self.video = None;
                     self.effects.push(contract::CoreEffect::StopVideoAudio);
-                    match blaze_decode::video::missing_store_codec(&msg) {
+                    let codec = blaze_decode::video::missing_store_codec(&msg);
+                    match codec.filter(|_| !self.slide_plays()) {
                         Some(codec) => {
                             self.effects
                                 .push(contract::CoreEffect::OfferCodecExtension {
@@ -1775,7 +1784,7 @@ impl AppCore {
                                     store_url: codec.store_url(),
                                 })
                         }
-                        None => self.show_toast(&msg),
+                        None => self.say_it_wont_play(&msg),
                     }
                 }
                 // Ended parks on the last presented frame; P replays.

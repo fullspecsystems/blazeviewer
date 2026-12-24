@@ -322,6 +322,8 @@ pub struct Settings {
     /// starts at (#31). Clamped to the slideshow's own `[MIN, MAX]_INTERVAL`; the
     /// `[` / `]` keys still adjust it live for the session without rewriting this.
     pub slideshow_interval_secs: f64,
+    /// Play videos, Live Photos and animated pictures when their slide comes up (#217).
+    pub slideshow_motion: bool,
     /// Deinterlace flagged video frames at field rate on the FFmpeg playback path.
     pub deinterlace: bool,
     /// Opt-in dynamic range compression for movie audio processed by Blaze.
@@ -491,6 +493,7 @@ impl Default for Settings {
             model_cut_color: blaze_mesh::OPENSCAD_CUT_COLOR, // OpenSCAD's green
             model_spin_rpm: MODEL_SPIN_RPM_DEFAULT, // a turn every 12 s
             slideshow_interval_secs: slideshow::DEFAULT_INTERVAL.as_secs_f64(), // 4.0
+            slideshow_motion: false,
             deinterlace: true,
             movie_night_mode: false,
             continuous_episodes: false,

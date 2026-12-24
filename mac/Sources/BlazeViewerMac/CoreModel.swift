@@ -3541,9 +3541,10 @@ final class CoreModel {
             playNativeVideoBytes(
                 name: name.toString(), sessionId: sessionId, muted: muted, startSecs: startSecs)
         case .PlayLibraryVideo(
-            let id, let motion, let sessionId, _, let startSecs):
+            let id, let motion, let mayDownload, let sessionId, _, let startSecs):
             playLibraryVideo(
-                id: id.toString(), motion: motion, sessionId: sessionId, startSecs: startSecs)
+                id: id.toString(), motion: motion, mayDownload: mayDownload, sessionId: sessionId,
+                startSecs: startSecs)
         case .PlaySampleBuffer(let sessionId, let muted, let startSecs):
             playSampleBufferVideo(sessionId: sessionId, muted: muted, startSecs: startSecs)
         case .RequestVideoPoster(let requestId, let item, let name, let maxEdge):
@@ -4158,7 +4159,8 @@ final class CoreModel {
     /// other. The photo stays up with the loading pie until the first picture. `again`: Photos has
     /// handed over an item that never got there.
     private func playLibraryVideo(
-        id: String, motion: Bool, sessionId: UInt64, startSecs: Double, again: Bool = false
+        id: String, motion: Bool, mayDownload: Bool, sessionId: UInt64, startSecs: Double,
+        again: Bool = false
     ) {
         libraryFilm?.cancel()
         libraryFilm = nil
@@ -4183,8 +4185,8 @@ final class CoreModel {
                     guard let self, let player, self.nativeVideo === player else { return }
                     if next == .askAgain {
                         return self.playLibraryVideo(
-                            id: id, motion: motion, sessionId: sessionId, startSecs: startSecs,
-                            again: true)
+                            id: id, motion: motion, mayDownload: mayDownload, sessionId: sessionId,
+                            startSecs: startSecs, again: true)
                     }
                     self.nativeVideoFailed(
                         sessionId, error: "Couldn’t play this video: nothing came from iCloud",
@@ -4216,7 +4218,8 @@ final class CoreModel {
             Task { if let found = await PretendStream.repeated(file) { play(found) } }
             return
         }
-        libraryFilm = LibraryFilm(id: id, motion: motion, sessionId: sessionId, answer: play)
+        libraryFilm = LibraryFilm(
+            id: id, motion: motion, mayDownload: mayDownload, sessionId: sessionId, answer: play)
     }
 
     /// `CoreEffect::RequestVideoPoster` (macOS archive-video posters, task #30): pull the

@@ -715,6 +715,8 @@ pub enum CoreEffect {
     /// There's no file: the shell asks Photos for `id`, which may take a while or fail, and says so
     /// through `native_video_failed`. A [`Self::StopVideo`] calls that off as well.
     PlayLibraryVideo {
+        /// `false`: only if it's on this Mac already.
+        may_download: bool,
         id: String,
         motion: bool,
         session_id: crate::video::VideoSessionId,

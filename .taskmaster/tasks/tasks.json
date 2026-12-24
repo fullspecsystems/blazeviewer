@@ -147,8 +147,8 @@
       {
         "id": 80,
         "title": "Slideshow + video: pick a policy (a played clip holds the slideshow until it ends; a paused one holds it forever)",
-        "description": "Slideshow (s) does nothing when a video is playing — it will not advance/play. Before fixing, resolve the design question of how a slideshow should treat a video item, then implement it consistently across platforms (macOS native AVPlayer + Windows/Linux VideoSession). Deferred by owner for a later evaluation pass. || TRIAGE 2026-11-29: The \"stall\" is the designed hold from #79 (app_core_impl.rs:1510-1527): a played clip holds until it ends, a paused one forever, an unplayed one advances as a poster. Needs an owner decision (80.1), then the change (80.2).",
-        "status": "pending",
+        "description": "Slideshow (s) does nothing when a video is playing — it will not advance/play. Before fixing, resolve the design question of how a slideshow should treat a video item, then implement it consistently across platforms (macOS native AVPlayer + Windows/Linux VideoSession). Deferred by owner for a later evaluation pass. || TRIAGE 2026-11-29: The \"stall\" is the designed hold from #79 (app_core_impl.rs:1510-1527): a played clip holds until it ends, a paused one forever, an unplayed one advances as a poster. Needs an owner decision (80.1), then the change (80.2). || DECIDED 2026-12-24 and built with #217: with the switch off a video goes by as its picture, with it on it plays to its end. One that someone plays or pauses by hand still holds the slideshow.",
+        "status": "review",
         "priority": "low",
         "dependencies": [
           "79"
@@ -158,14 +158,14 @@
             "id": 1,
             "title": "Decide the slideshow-video policy",
             "description": "Pick between: (a) play the video to completion, then advance; (b) treat it as a still (show the poster for the normal slideshow interval, no playback); (c) play the video but cap it at the slideshow interval, then advance; or a hybrid (e.g. play up to min(clip length, interval)). Consider muted/audio, hold-to-blaze interaction, and very long clips.",
-            "status": "pending",
+            "status": "done",
             "parentId": "undefined"
           },
           {
             "id": 2,
             "title": "Fix slideshow advancing while a video is active",
             "description": "Slideshow currently stalls when a video item is current — the advance timer does not fire / the video blocks it. Make the slideshow tick reach video items and drive them per the chosen policy on all shells (macOS native player, winit/egui VideoSession).",
-            "status": "pending",
+            "status": "done",
             "parentId": "undefined"
           }
         ],
@@ -2106,9 +2106,9 @@
       },
       {
         "id": 217,
-        "title": "Setting: play Live Photos in slideshows",
-        "description": "Optional slideshow behaviour: when the slideshow lands on a Live Photo, play its whole motion clip, then advance after it reverts to the still, instead of showing only the still.",
-        "status": "pending",
+        "title": "Setting: play videos and Live Photos in slideshows",
+        "description": "Optional slideshow behaviour: when the slideshow lands on a Live Photo, play its whole motion clip, then advance after it reverts to the still, instead of showing only the still. || BUILT 2026-12-24 together with #80, as the owner decided: one switch under Slideshow interval, off by default. Rules and their tests in slide_motion.rs, the AppCore half in app_core_impl/slide_motion.rs. A Live Photo plays, then gets the slide time; a video plays to its end and the next slide follows; animated pictures, Loop and Bounce get the slide time and at least one pass, one minute at most. A slide that isn't moving for 6 s gives way without a message. An hour after the last input nothing new comes from iCloud (PlayLibraryVideo.may_download). Tried on macOS 15.8 with files. STILL TO DO: prepare the next slide's motion during the current one, the owner's evening with the family, and a look on Windows.",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           216
@@ -3214,6 +3214,17 @@
         "priority": "high",
         "dependencies": [
           88
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 292,
+        "title": "Slideshow button: show how far the slide is",
+        "description": "The owner, 2026-12-24: \"some kind of progress indicator on slideshows might be nice\", in the toolbar button only. From three mock-ups they chose the blue filling up from the left, \"without some horrible custom thing you're fighting the OS to maintain forever\"; a thin bar inside the button's lower edge is the fallback, also for one macOS version alone. The two blues close together: \"it shouldn't look switched off when it's on\". For a video it shows how far the video is. Paused, it stands still. Not below 2 s a slide. No layout shift, and no redraws while the toolbar is hidden. Giz tried it on macOS 27.2.1: two more NSButtons of the same kind over the real one, the upper one with a rectangular mask, so all drawing stays with macOS. Check 15.8, light mode and Increase Contrast.",
+        "status": "in-progress",
+        "priority": "medium",
+        "dependencies": [
+          217
         ],
         "subtasks": []
       }

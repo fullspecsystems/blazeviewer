@@ -214,6 +214,10 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                Toggle(isOn: $draft.slideshowMotion) {
+                    Text("Play videos and Live Photos in slideshows")
+                    Text("A video plays to its end. Space goes on to the next photo.")
+                }
                 Picker("Hide idle pointer", selection: $draft.cursorAutoHide) {
                     Text("Always").tag(0)
                     Text("Videos and slideshows").tag(1)
@@ -983,6 +987,7 @@ struct SettingsDraft: Equatable {
     var libraryDownloads = 1
     var passingDate = 1  // PassingDateFormat.Style
     var slideshowInterval: Double = 4
+    var slideshowMotion = false
     var deinterlace = true
     var movieNightMode = false
     var continuousEpisodes = false
@@ -1051,6 +1056,7 @@ struct SettingsDraft: Equatable {
         deinterlace = form.deinterlace
         movieNightMode = form.movie_night_mode
         continuousEpisodes = form.continuous_episodes
+        slideshowMotion = form.slideshow_motion
         cursorAutoHide = Int(form.cursor_auto_hide)
         pickerDir = form.picker_dir.toString()
         pickerFixed = form.picker_fixed
@@ -1126,6 +1132,7 @@ struct SettingsDraft: Equatable {
             deinterlace: deinterlace,
             movie_night_mode: movieNightMode,
             continuous_episodes: continuousEpisodes,
+            slideshow_motion: slideshowMotion,
             cursor_auto_hide: UInt8(cursorAutoHide),
             picker_fixed: pickerFixed,
             picker_dir: RustString(pickerDir),

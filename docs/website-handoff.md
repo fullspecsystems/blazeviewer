@@ -6,6 +6,19 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · Videos and Live Photos in slideshows (all platforms)**
+
+- **Settings ▸ General ▸ Play videos and Live Photos in slideshows**, under Slideshow interval, off by default. Off, everything goes by
+  as a picture, as before.
+- A video plays to its end, however long, and the next slide follows at once. A Live Photo plays, then its photo shows for the
+  interval. An animated image, or a Live Photo set to Loop or Bounce, shows for the interval and at least once through, at most
+  about a minute.
+- **Space** goes on to the next slide, also during a video the slideshow started. **P** pauses the video, and the slideshow with it.
+- Nothing holds it up: a video that isn't moving after 6 seconds makes way, without a message. Sound follows Mute (M).
+- Photos library (Mac): an hour after the last key, click or movement, no more videos are fetched from iCloud. Those already on the Mac
+  still play. The same goes for Conserve disk space, Low Data Mode and a nearly full disk.
+- Screenshot affected: Settings ▸ General.
+
 **Unreleased · Rowan · The Apple Photos library (Mac only)**
 
 The largest news of the next release. It needs a guide of its own, and a place on the home page.

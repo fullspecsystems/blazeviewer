@@ -55,6 +55,7 @@ mod save_rotation;
 mod scad_watch;
 mod secret;
 mod selection;
+mod slide_motion;
 mod slideshow;
 mod subtitles;
 mod thumbs;
@@ -102,6 +103,7 @@ use crate::{
     settings, timing, Action, AppCore, FitStash, InspectorTab, NativeToast, Nav, Panels,
     SlotContent, Toast, ToastIcon, UndoAction,
 };
+use slide_motion::SlideMotion;
 
 /// Is the eased scroll-zoom on? Default on; `PB_EASE_ZOOM=0` restores the instant
 /// per-notch behavior (the revert lever + an A/B feel comparison). Read once and cached.
@@ -377,6 +379,8 @@ impl AppCore {
             nav_tip: Default::default(),
             passing: Default::default(),
             ends: Default::default(),
+            slide: None,
+            slide_looked: None,
             shows_dates: false,
             wait_started: None,
             pie_finish: None,
@@ -1732,11 +1736,11 @@ impl AppCore {
         // is down; on release the current slide's dwell restarts at the new speed (the dwell
         // counts from `dwell_anchor`, the later of the present and the last adjustment).
         let adjusting = self.tick_slideshow_adjust(now);
-        let slideshow_running = self.slideshow.on
-            && self.held_nav().is_none()
-            && !adjusting
-            && !self.dialog_open
-            && !video_playing;
+        let busy = self.held_nav().is_some() || adjusting || self.dialog_open;
+        // With the setting on, what moves plays by itself, and that has rules of its own.
+        let motion = self.tick_slide_motion(busy);
+        let slideshow_running =
+            self.slideshow.on && !busy && !video_playing && matches!(motion, SlideMotion::No);
         if slideshow_running {
             let caught_up = self.target_caught_up();
             let since_shown = self
@@ -2184,7 +2188,11 @@ impl AppCore {
         let scad_wake = self.scad_watch_wake(now);
         // A PDF page's text: the end of its settle, or a poll while it's read.
         let text_wake = self.pdf_text_wake(now);
-        let poster_wake = if nav.is_none() && !slideshow_running {
+        let (slide_moves, slide_wake) = match motion {
+            SlideMotion::Yes(wake) => (true, wake),
+            SlideMotion::No => (false, None),
+        };
+        let poster_wake = if nav.is_none() && !slideshow_running && !slide_moves {
             self.poster_chapter_wake(now)
         } else {
             None
@@ -2193,7 +2201,9 @@ impl AppCore {
             poster_wake,
             text_wake,
             base_wake,
-            self.tick_cursor(slideshow_running),
+            self.tick_cursor(slideshow_running || slide_moves),
+            slide_wake,
+            self.slide_wake(),
             detail_wake,
             scad_wake,
             export_wake,
