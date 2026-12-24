@@ -1,6 +1,7 @@
 # Audio files (task #179)
 
-**Status:** ready for implementation, 2026-12-24 (revision 8). It takes Rowan's three changes
+**Status:** ready for implementation, 2026-12-24 (revision 9c: JD's first answers; identification
+first where a header read is already made, on failure elsewhere; Codex: ready). It takes Rowan's three changes
 (ambiguous containers on disk keep today's poster scheduling, §4; FFmpeg for everything on the Mac,
 §9; a first usable slice, §13) and passed thirteen rounds of review by Codex, the last with no
 design-level problem anywhere. Owner: Ember
@@ -20,18 +21,20 @@ settled by a measurement named in the phase that needs it (§13).
 
 ### 1.1 Decisions
 
-Each has a recommendation; none is settled until JD says. **Asked now:** 1 (what happens to the music
-when you go to the next item), 2 (audio in folders of photos) and the mockups (§1.2); they shape the
-first slice. The rest keep their recommendation as the default until JD says otherwise, and 8's
+Each has a recommendation; none is settled until JD says. **Answered 2026-12-24:** 1 (the music
+stops, like video) and 2 (shown by default), and JD asked for the mockups (§1.2). JD also pinned a
+wider idea for later, task #290: settings to turn whole categories of formats on or off (videos,
+audio, later text), and to hide the files that sit beside music (`.nfo`, `file_id.diz`, cover art)
+when browsing it; for now Blaze stays "view almost anything you'll care about, out of the box". The rest keep their recommendation as the default until JD says otherwise, and 8's
 patent and licence review is due before anything ships.
 
 1. **Keys while a track plays.** Today, while a video plays, Left and Right seek (±2 s, Shift ±10 s,
    `view.rs:455`), Space pauses, and Shift+Space goes to the next item (`keymap.rs:697`), stopping
-   playback. Recommendation: the same for audio, plus **Play Folder** (Playback menu, off by
+   playback. **JD: the music stops, like video.** Later, **Play Folder** (Playback menu, off by
    default): when a track ends the next audio file starts, skipping photos and videos, in the deck's
    or the shuffle's order; with it on, Shift+Space starts the next track instead of stopping.
-2. **Audio in folders of photos.** Recommendation: shown, with **View ▸ Show Audio Files** to hide
-   them, like Show Archives. A deck of nothing but audio always shows them.
+2. **Audio in folders of photos.** **JD: shown by default**, with **View ▸ Show Audio Files** to hide
+   them, like Show Archives (and, later, the format categories of #290). A deck of nothing but audio always shows them.
 3. **A track with no cover.** Recommendation: a drawn card (note glyph, title, artist, format), and
    once a waveform exists, the waveform as the picture.
 4. **Network shares.** Reading a whole file over a share or Wi-Fi costs time and battery.
@@ -83,6 +86,8 @@ Engineering prepares the licence and patent assessment for 8; JD decides distrib
 
 **Mockups before any player UI:** the parked view (cover, title, waveform), the playing view, a
 coverless track, the thumbnails strip with tracks, and Details for a track.
+Made 2026-12-24, in Blaze's dark palette, as a design canvas for JD (five boards; the link is with
+JD, not in the repo). Waiting for JD's comments; slice 1 is built to them.
 
 ## 2. What exists today
 
@@ -177,7 +182,8 @@ Mockups decide the details. The intent:
   (`app_core_impl.rs:3063`, "previews, the whole window, so blazing is always instant"), and nothing
   waits for stillness. What changes is the first step of whichever job opens one first (the poster,
   Details, or playback): a **restricted identification**, our own header read on the restricted input
-  (§5.4), built on `FfInput::open_header` (no stream discovery, so no picture is decoded), the read
+  (§5.4), built on `FfInput::open_header` (no stream discovery, so no picture is decoded) with §5.3's
+  1 s deadline passed in (today it has only the general 20 s open watchdog, `io.rs:226, 329`), the read
   the Windows HEVC routing already makes for every video (`ffmpeg/dovi.rs:80`; 0.2 ms local, 20–35 ms
   over SMB). Where the HEVC routing has made that read, its result is reused rather than read twice.
   It returns a typed answer, never inferred from a poster failure (Media Foundation, AVFoundation and
@@ -189,14 +195,40 @@ Mockups decide the details. The intent:
   - *undecodable* (no decoder for any stream) or *inconclusive* (budget out, read failed, or a
     container that lists streams only as packets arrive, such as MPEG-PS, `pictures.rs:106`, where
     "only audio so far" never counts as audio): today's video paths, as for any video today.
-  So an item is only ever handled as audio after positive evidence, and an item handled as audio has
-  only ever been opened on the restricted input. A video that is played or probed before identification
-  finishes waits for it (it is the first step of that job): on the Mac, before native routing emits
-  `PlayVideo`; on the session platforms, before `build_session` starts the producer and its parallel
-  Details probe (`app_core_impl/video.rs:708–717`). One identification per item is shared by every
-  consumer that asks meanwhile. On Windows the HEVC routing's header read (which today returns only
-  whether to route, `dovi.rs:138`) is reworked to produce the identification and the HEVC and Dolby
-  Vision facts from one restricted open.
+  So an item is only ever handled as audio after positive evidence. One identification per item is
+  shared by every consumer that asks meanwhile.
+  - **Windows and the Mac already make a header read** for every video poster: Windows for the HEVC
+    routing (`header_route`, which today returns only whether to route, `dovi.rs:138`), the Mac's
+    `ffvideo` builds for the Dolby Vision check (`ffmpeg_poster` calls `ff_dovi_header_summary`, which
+    opens the header whenever Dolby Vision playback is available, `engine.rs:630`, `dovi.rs:67`). That
+    read is reworked into the restricted identification and produces the routing facts from the same
+    open, so identification is the first step there without an additional header open. (Where that
+    read is skipped today, as on Windows with `BLAZE_HEVC=mf`, `BLAZE_DOVI=0` or no HEVC decoder,
+    `dovi.rs:104–117, 138–143`, identification still comes first on Windows and costs one header open.)
+    A video played or probed before
+    it finishes waits for it (on the session platforms before `build_session` starts the producer and
+    its parallel Details probe, `app_core_impl/video.rs:708–717`; on the Mac before native routing
+    emits `PlayVideo`). An item handled as audio has only been opened on the restricted input.
+  - **Linux** (whose posters use FFmpeg's full open) and a Mac with Dolby Vision playback off make no
+    such read, and identifying first would add an open to every video, 20–35 ms each over SMB. There
+    (Rowan, 2026-12-24) the poster or the start runs as it does now, and only its **failure** triggers
+    the restricted identification, whose typed answer alone makes the item audio. A real video pays
+    nothing. Failures are caught where they happen, before they are turned into something else: a
+    poster error before it becomes the placeholder (`engine.rs:934–1039`), a Details probe that would
+    return `Ready` with no catalog (`media_details.rs:390`), the Mac's "This file has sound but no
+    picture" (`NativeVideoPlayer.swift:393`, reported unrecoverable today) and a failed start of the
+    sample-buffer or FFmpeg session. A cancelled job is not a failure.
+    What this gives up there: before identification, an audio-only container on disk gets whatever
+    opens a video gets today, possibly several (more than one reader may try it, and consumers run in
+    parallel), with today's unrestricted stream discovery, which can decode an attached picture. The
+    plan adds no open before identification and takes none away; from identification on, only the
+    restricted input.
+  - **The change of kind is one shared transition.** Classification is one per-item state that every
+    new open and every fallback consults first (a Mac Details probe falling back from AVFoundation to
+    FFmpeg, `media_details.rs:215–231`, checks it before it falls back). When an item becomes audio,
+    its outstanding video work (poster, selection walk, Details probe, producer) is cancelled and its
+    generation bumped, so a late result is rejected; a pending Play is kept and carried into the audio
+    session.
 - **Ambiguous containers inside archives** are the exception, because the poster path reads an
   archived entry whole (`engine.rs:706`, Mac `video.rs:183`). They get a bounded **stream
   classification** before any poster work, within §5.3's budget and only when the deck is still:
@@ -344,8 +376,10 @@ Native routes get the same reader: Media Foundation through an `IMFByteStream` (
 route in `mf_stream.rs:238`), and on the Mac AVPlayer through an `AVAssetResourceLoader` delegate
 with a private URL scheme (instead of the file URL in `NativeVideoPlayer.swift:105`), which also stops
 QuickTime reference movies from opening other files (needed only if the Mac ever uses AVPlayer for
-audio, §9). Every item handled as audio, including an ambiguous container identified as *audio only*
-(§4), is opened only on the restricted input; the identification itself is a restricted read. Items
+audio, §9). From identification on, every item handled as audio, including an ambiguous container
+identified as *audio only* (§4), is opened only on the restricted input, and the identification
+itself is a restricted read; the one exception is §4's: on Linux and a Mac with Dolby Vision playback
+off, an audio-only container gets today's video opens before it is identified. Items
 identified as real video, undecodable or inconclusive keep today's video routes, as every video does
 today; isolating those is a separate task.
 
@@ -407,7 +441,8 @@ says 28.4 s for a 30.0 s Musepack SV8, 43.1 s for a 30.0 s WMA, 15.1 s for a 12.
 APEv2 tag at its end, and 30.7 s for a 30.0 s ADTS AAC. Which demuxers' durations count as
 authoritative is settled by phase 3's harness, per format. Chapters are read without a video stream, measured from the start of the audio.
 
-**Art.** FFmpeg never decodes a cover. Setting streams to discard is not enough: FFmpeg queues
+**Art.** From identification on, FFmpeg never decodes a cover (before it, §4's exception applies:
+today's video opens are left as they are). Setting streams to discard is not enough: FFmpeg queues
 attached pictures while opening and its stream discovery (`avformat_find_stream_info`) may decode
 them anyway (Codex checked 8.1.4: the 1.7 MB PNG packet still came first). So audio inputs never run
 general stream discovery: the audio stream's parameters come from the header, and where a format
@@ -592,8 +627,13 @@ battery with the screen off, output device changes and AirPlay of the system's s
 and seek accuracy in a VBR MP3 without an index. AVPlayer comes back only if one of those is bad, and
 then as the fallback for that case. `SessionAudioPlayer`'s automatic reprime on a device change
 (`:259–295`) is turned off for audio sessions until Recovering exists (phase 4), so that a lost device
-fails the session on the Mac as on the others (slice 1). `NativeVideoPlayer` keeps failing sound-only files, which never
-reach it.
+fails the session on the Mac as on the others (slice 1). With Dolby Vision playback off, a sound-only
+ambiguous container can still reach `NativeVideoPlayer`; its "sound but no picture" failure then
+triggers the identification (§4).
+
+A Mac build without `ffvideo` (CI builds the app with `--no-ffvideo`) has no `open_header`, so no
+identification and no audio playback: there, audio files aren't listed at all, and ambiguous
+containers behave as today.
 
 **Quick Look (Mac)** shares the core; an audio preview is later work.
 
@@ -742,8 +782,8 @@ for anything shared with films, and the numbers in its Handoff entry.
    which every platform's FFmpeg already decodes (Windows' tier A included), with 64-bit float added
    to `pcm.rs` for WAV. In it:
    - the `Audio` kind for those extensions, and the restricted identification of ambiguous containers
-     on disk as the first step of their poster, Details and playback jobs (§4), reusing the HEVC
-     routing's header read where it is made;
+     on disk (§4): first, reusing the existing header read, on Windows and on a Mac with Dolby Vision
+     playback; triggered by a failed poster, Details probe or start on Linux and on a Mac without it;
    - §5.1's movement gate and §5.5's "never read whole"; §5.3's budgets for cover, tags and Details;
      §5.4's restricted input, with metadata masking and the allocation-accounting test;
    - the cover (embedded, then folder art) or the card, and the title; Show Audio Files as JD decides;
@@ -759,11 +799,14 @@ for anything shared with films, and the numbers in its Handoff entry.
    WAVs (their decoders come with tier B, phase 3) and the chained Ogg (phase 4), whose cases are
    deferred to those phases; first sound is measured (§13.3's method);
    holding a key through **1,000 videos** shows the same posters and the same share of missed
-   refreshes as before the slice, on a local disk and over SMB, with the identification in front; and holding one through 1,000 tracks against 1,000 photos shows
+   refreshes as before the slice, on a local disk and over SMB, on each platform with its own
+   identification strategy (first, or on failure); and holding one through 1,000 tracks against 1,000 photos shows
    missed refreshes no more than one percentage point above the photos'; the panicking and counting
    sources pass every entry point; the privacy tests pass with playback; an audio-only `.mp4` on disk
-   shows as audio once identified, and file-system counters show it was never opened by name; the
-   Mac's reprime is off for audio sessions.
+   shows as audio once identified, and file-system counters show it was never opened by name (on
+   Linux, and a Mac with Dolby Vision playback off: never after it was identified), and that a late
+   video result for it is rejected; the Mac's reprime is off for audio sessions; a Mac
+   build without `ffvideo` lists no audio files.
 2. **Slice 2: the waveform** (§7), automatic, on click and while playing, each measured on slice 1's
    formats: first columns within 100 ms, cancellation acknowledged within one
    frame and retired within one packet plus the blocked read, the ceilings held, "Finish" resumes,
@@ -811,6 +854,32 @@ for anything shared with films, and the numbers in its Handoff entry.
 Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Ember · 2026-12-24 · revision 9c: ready again (Windows x64)
+
+Codex's fifteenth round: "ready after these changes", no design-level blocker; its four text
+corrections are in (where Windows skips its header read today; the pre-identification exception
+named in §5.4 and §6; `NativeVideoPlayer` can still see a sound-only file with Dolby Vision off;
+slice 1 names both identification strategies). Ember and Codex both consider revision 9c ready.
+
+### Ember · 2026-12-24 · revision 9b: the Mac's header read, and one shared transition (Windows x64)
+
+Codex's fourteenth round: the Mac does make a header read for every video poster in `ffvideo`
+builds (the Dolby Vision check through `ff_dovi_header_summary`), so the Mac identifies first like
+Windows, reusing it; only Linux, and a Mac with Dolby Vision playback off, use the failure trigger,
+with each failure caught before it becomes a placeholder, a `Ready` without a catalog or the Mac's
+"sound but no picture". The change of kind is one shared per-item transition that cancels the item's
+video work, rejects late results and keeps a pending Play. "No new exposure" now says what it means.
+
+### Ember · 2026-12-24 · revision 9: JD's answers, Rowan's Mac and Linux change (Windows x64)
+
+JD answered: the music stops like video; audio shows in folders of photos by default; Ember makes
+the mockups now. JD's wider idea (categories of formats to turn on or off, hiding `.nfo` and the like)
+is task #290. Rowan: the Mac has no header read to share, and neither has Linux (checked: its posters
+use FFmpeg's full open), so there a failed poster or start *triggers* the identification, which alone
+decides; the cost is one ordinary open of an audio-only container before it is identified, as today.
+The identification takes §5.3's 1 s deadline rather than the 20 s open watchdog. A Mac build without
+`ffvideo` lists no audio.
 
 ### Ember · 2026-12-24 · revision 8: ready for implementation (Windows x64)
 
