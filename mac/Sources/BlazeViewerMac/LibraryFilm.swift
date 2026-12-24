@@ -106,6 +106,8 @@ final class LibraryFilm {
     private let asked = SuspendingClock.now
     private var lastWord = SuspendingClock.now
     private var furthest = -1.0
+    /// For the log: whether Photos had to fetch it isn't known, only what it reported.
+    private var (reports, firstPart) = (0, 0.0)
     private var lookup: Task<Void, Never>?
     private var patience: Task<Void, Never>?
     private var cancelRequest: (() -> Void)?
@@ -148,6 +150,8 @@ final class LibraryFilm {
     /// Photos may report the same again and again. Only more is a sign of life.
     private func heard(_ part: Double) {
         guard part > furthest else { return }
+        if reports == 0 { firstPart = part }
+        reports += 1
         (furthest, lastWord) = (part, .now)
     }
 
@@ -170,10 +174,12 @@ final class LibraryFilm {
         let what = switch found {
         case .nothing: "nothing"
         case .video: "a video to stream or play"  // Photos doesn't say which
-        default: furthest >= 0 ? "came from iCloud" : "was on this Mac"
+        default: "a Live Photo's film"
         }
+        let progress = reports == 0
+            ? "no progress reported" : "\(reports) progress reports from \(Int(firstPart * 100))%"
         let took = Int((SuspendingClock.now - asked) / .milliseconds(1))
-        blazeTrace("film \(sessionId): \(what), after \(took) ms")
+        blazeTrace("film \(sessionId): \(what), after \(took) ms, \(progress)")
         if case .nothing = found {
             cancel()
         } else {
