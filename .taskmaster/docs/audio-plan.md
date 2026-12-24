@@ -98,7 +98,10 @@ Engineering prepares the licence and patent assessment for 8; JD decides distrib
     go by as its cover, like a photo. Recommendation: slideshows **skip** tracks, whatever that
     setting says. A cover for the interval looks like a stray picture, and a whole song stops the
     show. Music *under* a slideshow (a folder's tracks playing behind the photos) is a different
-    feature, for later if JD wants it.
+    feature, for later if JD wants it. **JD, 2026-12-24: agreed, slideshows don't play audio.**
+    Playing through a folder like an album is Play Folder (§1.1.1, phase 8). Playlists are for
+    later: an `.m3u`, `.m3u8` or `.pls` (or a `.cue` with its image) could open like an archive
+    does, as a deck of its tracks in the list's order, with Play Folder playing through it.
 
 ### 1.2 Process gate
 
