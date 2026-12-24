@@ -152,7 +152,10 @@ type shows how many there are. Media Types comes last, so that Next Album goes t
 - Kinds of album we don't know are left out rather than guessed: macOS already returns some that
   aren't documented.
 - Coming back to an album returns to the photo you left, until the library is closed (memory only).
-- Bursts show their chosen photo, as in Photos.
+- Bursts show their chosen photo, as in Photos. Measured on macOS 15.8 (2026-12-24, five made-up pictures with a camera's
+  burst mark): **deleting the one that's shown deletes the whole burst.** macOS says so: "delete 5 photos? Delete 5 photos from this
+  burst?" Favorite, adding to an album and a saved rotation are about the one shown only. Not tried: a burst in which someone
+  has picked favorites. Nothing in Blaze says that a photo is a burst yet (#280).
 - Hidden photos are never shown. A photo that's hidden or deleted elsewhere while the library is
   open leaves the deck, and its picture leaves memory. Added photos join with the next step, and the list of albums keeps up by itself (`library_news`, 2026-12-23).
 - Random, slideshow, compare and thumbnails work as in a folder. Thumbnails use Quick.

@@ -3058,6 +3058,17 @@
           88
         ],
         "subtasks": []
+      },
+      {
+        "id": 280,
+        "title": "Apple Photos: say that a photo is a burst (Mac)",
+        "description": "The owner, 2026-12-24: \"I think we just show one image for those, and not like, all 30 from the burst, right?\" Right, and nothing in Blaze says so. Deleting that one deletes the whole burst (measured, see the plan), and only macOS's question gives the number. IDEAS: \"Burst of 30\" in Details and a small mark on the thumbnail, and \"Deleted a burst of 30\" afterwards. PhotoKit: representsBurst, burstIdentifier, and includeAllBurstAssets for the number. The owner sees a mockup first. Looking through a burst's photos and keeping the best would be a feature of its own.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          88
+        ],
+        "subtasks": []
       }
     ],
     "metadata": {

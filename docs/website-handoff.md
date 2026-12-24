@@ -27,7 +27,8 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - **Deleting, in words nobody can misread:** ⌘⌫ in an album only takes the photo out of that album. In All Photos and
   Favorites it deletes from the library, and in an album that's **⌥⌘⌫**. macOS asks. With iCloud Photos the photo goes from every
   device, and in an iCloud Shared Photo Library for everyone in it. Blaze can't tell shared photos from
-  one's own, and can't undo a deletion. Photos ▸ Recently Deleted keeps it for about 30 days.
+  one's own, and can't undo a deletion. Photos ▸ Recently Deleted keeps it for about 30 days. A burst shows as one photo,
+  and deleting that deletes the whole burst. macOS's question gives the number.
 - **Save Rotation** (Command-S) works in the library: R to rotate, then save. It's an edit in Photos, which keeps the
   original (Image ▸ Revert to Original there), and one Undo in Blaze. HDR, Live Photos and camera data survive.
   Not for photos that were edited in Photos, RAW, spatial or animated ones, or videos: Blaze says why. Like
