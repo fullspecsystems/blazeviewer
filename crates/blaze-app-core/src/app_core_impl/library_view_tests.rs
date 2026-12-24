@@ -1826,6 +1826,7 @@ fn a_live_photo_plays_once_and_is_a_photo_again() {
     r.core.native_video_opened(id, 2_500, true);
     r.core.native_video_state_changed(id, 2);
     assert!(r.core.live_session_shown());
+    assert!(r.core.motion_playing() && !r.core.wants_display_awake());
     assert!(!r.core.video_showing(), "no movie controls");
     assert!(!r.core.space_toggles_video(), "Space goes on to the next");
     r.core.native_video_ended(id);

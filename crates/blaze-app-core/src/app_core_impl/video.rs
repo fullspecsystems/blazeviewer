@@ -2192,6 +2192,7 @@ impl AppCore {
     /// paused, stopped, ended, failed, closed, or no longer the item shown.
     /// A slideshow holds it too, while the photos change by themselves: not
     /// under a dialog or at a paused video, which both make it wait.
+    /// A Live Photo doesn't: it's over in a moment, or it repeats by itself like a GIF.
     /// Each host turns this into its own power request (Windows
     /// `SetThreadExecutionState`, macOS IOPMAssertion, Linux the idle inhibitor)
     /// and re-reads it after every event it handles.
@@ -2201,7 +2202,8 @@ impl AppCore {
             && self.source.len() > 1
             && !self.dialog_open
             && !self.video.as_ref().is_some_and(paused);
-        self.video_shows_pause() || slideshow
+        let film = !self.video.as_ref().is_some_and(|v| v.is_live_photo());
+        (film && self.video_shows_pause()) || slideshow
     }
 
     /// Whether the playback clock is running. Drives timed repaints and

@@ -55,4 +55,44 @@ final class LibraryFilmTests: XCTestCase {
         let back = ends(FirstPictureWait(again: true, at: start), visible: { $0 > 60 })
         XCTAssertEqual(back?.at, 80)
     }
+
+    /// A photo set to Loop or Bounce, from memory, the way Photos hands it over.
+    func testARepeatedFilmGoesOnForAnHourAndKeepsItsPicture() async throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let bytes = try Data(contentsOf: root.appendingPathComponent("scripts/hdr/pq-motion.mp4"))
+        let loader = ArchiveVideoLoader(data: bytes, name: "film.mp4")
+        defer { withExtendedLifetime(loader) {} }
+        let film = loader.makeAsset()
+        let tracks = try await film.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let once = try await track.load(.timeRange).duration.seconds
+
+        let whole = try await RepeatedFilm.make(of: film)
+        let parts = try await whole.load(.tracks)
+        XCTAssertEqual(parts.map(\.mediaType), [.video], "Photos plays these without sound")
+        let lasts = try await whole.load(.duration).seconds
+        XCTAssertEqual(lasts, 3600, accuracy: once)
+        let decodable = try await parts[0].load(.isDecodable)
+        XCTAssertTrue(decodable, "or the player would hand it over to FFmpeg")
+
+        // The same picture each time around, also in the last one.
+        let frames = AVAssetImageGenerator(asset: whole)
+        frames.requestedTimeToleranceBefore = .zero
+        frames.requestedTimeToleranceAfter = .zero
+        frames.maximumSize = CGSize(width: 32, height: 32)
+        func frame(_ seconds: Double) async throws -> Data {
+            let at = CMTime(seconds: seconds, preferredTimescale: 90000)
+            let picture = try await frames.image(at: at).image
+            return try XCTUnwrap(picture.dataProvider?.data) as Data
+        }
+        let first = try await frame(once * 0.25)
+        let later = try await frame(once * 0.75)
+        XCTAssertNotEqual(first, later)
+        for round in [1.0, 2.0, (lasts / once).rounded() - 1] {
+            let again = try await frame(once * (round + 0.25))
+            XCTAssertEqual(again, first, "round \(round)")
+        }
+    }
 }

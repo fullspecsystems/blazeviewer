@@ -3104,8 +3104,8 @@
       {
         "id": 284,
         "title": "Apple Photos: Loop and Bounce repeat (Mac)",
-        "description": "The owner, 2026-12-24: a photo that's set to Loop in Photos \"just plays like a normal live photo in Blaze\", and it should loop. Photos has made a finished film of it (fullSizePairedVideo, also with the way back for a Bounce, without sound), and Blaze plays that one already, once. PHAsset.playbackStyle says VideoLooping. So: repeat it without a gap until P, or until someone moves on. In a folder nothing in the exported files says Loop. Plain videos with that style: ask first.",
-        "status": "in-progress",
+        "description": "The owner, 2026-12-24: a photo that's set to Loop in Photos \"just plays like a normal live photo in Blaze\", and it should loop. Photos has made a finished film of it (fullSizePairedVideo, also with the way back for a Bounce, without sound), and Blaze plays that one already, once. PHAsset.playbackStyle says VideoLooping. So: repeat it without a gap until P, or until someone moves on. In a folder nothing in the exported files says Loop. Plain videos with that style: ask first. || BUILT 2026-12-24 (RepeatedFilm in LibraryFilm.swift): the film end to end for an hour, as one composition, so nothing else about the player changes. No frame is missing at the joins (33 ms, as everywhere), where AVPlayerLooper took 65 to 70. P stops and goes on, moving on ends it, and the display may sleep, as with a GIF. Tried on the test Mac with a pretend library. Left: a real one, on the MacBook Air.",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           88

@@ -587,6 +587,9 @@ final class NativeVideoPlayer {
     var outputGain: Float { player.volume }
     #endif
 
+    /// For something that goes on by itself. A video keeps the display awake, and this shouldn't.
+    func letsDisplaySleep() { player.preventsDisplaySleepDuringVideoPlayback = false }
+
     func setMuted(_ muted: Bool) {
         player.isMuted = muted
     }

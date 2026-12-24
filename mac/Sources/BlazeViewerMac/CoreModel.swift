@@ -4106,6 +4106,12 @@ final class CoreModel {
                 self.nativeVideo = NativeVideoPlayer(
                     data: data, name: "film.mov", muted: muted, sessionId: sessionId,
                     scaleMode: menu.scale, canvas: canvas, model: self)
+            case .repeated(let item, let loader):
+                let player = NativeVideoPlayer(
+                    item: item, loader: loader, muted: true, sessionId: sessionId,
+                    scaleMode: menu.scale, canvas: canvas, model: self)
+                player.letsDisplaySleep()
+                self.nativeVideo = player
             case .nothing(let why):
                 let what = motion ? "Couldn’t get this Live Photo’s video" : "Couldn’t get this video"
                 self.nativeVideoFailed(
@@ -4116,7 +4122,11 @@ final class CoreModel {
         // A folder that plays a library, in test builds only.
         let file = core.pretend_film(id, motion).toString()
         guard file.isEmpty else {
-            return play(.video(PretendStream.item(file, again: again)))
+            guard motion, file.contains("loop") else {
+                return play(.video(PretendStream.item(file, again: again)))
+            }
+            Task { if let found = await PretendStream.repeated(file) { play(found) } }
+            return
         }
         libraryFilm = LibraryFilm(id: id, motion: motion, sessionId: sessionId, answer: play)
     }

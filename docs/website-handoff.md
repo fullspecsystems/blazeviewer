@@ -19,6 +19,8 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - **Dates:** ⌘G takes a date or time as people write it: "aug 24 2019 3pm", "last summer", "2 years ago". ⌥⌘← and ⌥⌘→ go
   month by month. Times are local to where the photo was taken. Places come from a list inside the app (GeoNames),
   so nothing is sent anywhere.
+- **What plays:** videos (edited, slow-motion and so on, as in Photos), Live Photos, and animated images. A Live Photo set to
+  **Loop or Bounce** in Photos repeats until P. In a folder it can't: an exported copy doesn't say so.
 - **iCloud:** a small picture shows at once, the original after about half a second on a photo. Photos keeps what it
   downloads. Say this plainly: 1,000 photos you stop at are about 4 GB. **Settings ▸ General ▸ Photos from
   iCloud**: Conserve disk space, Automatic, Full quality. Under 16 GB free, nothing is downloaded for browsing.

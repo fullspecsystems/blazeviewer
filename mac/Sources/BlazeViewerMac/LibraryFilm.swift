@@ -37,6 +37,36 @@ struct FirstPictureWait {
     }
 }
 
+/// The film of a photo that Photos repeats: a Live Photo set to Loop or Bounce (task #284). Photos has
+/// made it, with the way back in it for a Bounce, so it only has to start over without a gap.
+///
+/// It's the film end to end, many times over. For the player that's one long film, and the picture comes
+/// as evenly at the joins as anywhere else. `AVPlayerLooper` needed twice as long there (measured on
+/// macOS 27: 65 to 70 ms where 33 is due).
+enum RepeatedFilm {
+    /// Then the photo is back. Nobody is watching any more.
+    static let lasts = 3600.0
+
+    static func make(of film: AVAsset) async throws -> AVAsset {
+        guard let track = try await film.loadTracks(withMediaType: .video).first else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let (once, turned) = try await track.load(.timeRange, .preferredTransform)
+        let whole = AVMutableComposition()
+        guard once.duration.seconds > 0.01,
+            let end = whole.addMutableTrack(
+                withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        end.preferredTransform = turned
+        let times = Int((lasts / once.duration.seconds).rounded(.up))
+        // Photos plays these without sound, and makes them without any.
+        try end.insertTimeRanges(
+            Array(repeating: NSValue(timeRange: once), count: times),
+            of: Array(repeating: track, count: times), at: .zero)
+        return whole
+    }
+}
+
 /// A video of the open photo library, or a Live Photo's film, on its way from Photos (task #88).
 ///
 /// Photos may have to fetch it from iCloud, may take its time, and sometimes never answers. So this
@@ -48,6 +78,8 @@ final class LibraryFilm {
     enum Found {
         case video(AVPlayerItem)
         case film(Data)
+        /// Reads from the loader for as long as it plays.
+        case repeated(AVPlayerItem, ArchiveVideoLoader)
         /// `nil` = Photos didn't say why.
         case nothing(String?)
     }
@@ -73,7 +105,8 @@ final class LibraryFilm {
             }.value
             guard let self, self.answer != nil else { return }
             switch found.value {
-            case (_, let film?): self.requestFilm(film)
+            case (let asset, let film?):
+                self.requestFilm(film, repeats: asset?.playbackStyle == .videoLooping)
             case (let asset?, nil) where !motion: self.requestVideo(asset)
             default: self.finish(.nothing(nil))
             }
@@ -148,7 +181,7 @@ final class LibraryFilm {
             ?? all.first { $0.type == .pairedVideo }
     }
 
-    private func requestFilm(_ film: PHAssetResource) {
+    private func requestFilm(_ film: PHAssetResource, repeats: Bool) {
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         options.progressHandler = { [weak self] part in
@@ -161,8 +194,13 @@ final class LibraryFilm {
             let why = error?.localizedDescription
             Task { @MainActor in
                 let data = parts.whole
-                let failed = why != nil || data.isEmpty
-                self?.finish(failed ? .nothing(why) : .film(data))
+                guard let self else { return }
+                if why != nil || data.isEmpty { return self.finish(.nothing(why)) }
+                guard repeats else { return self.finish(.film(data)) }
+                let loader = ArchiveVideoLoader(data: data, name: "film.mov")
+                let whole = try? await RepeatedFilm.make(of: loader.makeAsset())
+                // Once is better than not at all.
+                self.finish(whole.map { .repeated(AVPlayerItem(asset: $0), loader) } ?? .film(data))
             }
         }
         cancelRequest = { PHAssetResourceManager.default().cancelDataRequest(request) }
@@ -182,7 +220,7 @@ final class LibraryFilm {
 }
 
 /// A video of the folder that plays a library in test builds. One named "stuck" never gets anywhere,
-/// and one named "stuck once" only plays when it's asked for again.
+/// and one named "stuck once" only plays when it's asked for again. A Live Photo named "loop" repeats.
 enum PretendStream {
     private final class Silence: NSObject, AVAssetResourceLoaderDelegate {
         func resourceLoader(
@@ -192,6 +230,13 @@ enum PretendStream {
     }
 
     private static let silence = Silence()
+
+    static func repeated(_ path: String) async -> LibraryFilm.Found? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        let loader = ArchiveVideoLoader(data: data, name: "film.mov")
+        guard let whole = try? await RepeatedFilm.make(of: loader.makeAsset()) else { return nil }
+        return await .repeated(AVPlayerItem(asset: whole), loader)
+    }
 
     static func item(_ path: String, again: Bool) -> AVPlayerItem {
         let name = (path as NSString).lastPathComponent

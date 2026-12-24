@@ -579,5 +579,7 @@ from these tests, not from the code.
     Mac: a GIF with one frame can be turned (it becomes a HEIC, as every edit but a JPEG's does) and turned back with nothing left.
   - **Loop and Bounce** (#284): `playbackStyle` 5 with the Live Photo bit. `fullSizePairedVideo` is a finished film without
     sound, and a Bounce has its way back in it (Giz compared frames). An export to a folder has nothing that says so.
+    **Built:** `RepeatedFilm` puts the film end to end for an hour, one long film to the player. After that, the photo is back.
+    Long Exposure isn't checked yet: it should stay a still.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
     Giz's idea for later: let the 1 s line follow how long recent downloads really took.
