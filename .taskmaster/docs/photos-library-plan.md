@@ -154,7 +154,7 @@ type shows how many there are. Media Types comes last, so that Next Album goes t
 - Coming back to an album returns to the photo you left, until the library is closed (memory only).
 - Bursts show their chosen photo, as in Photos.
 - Hidden photos are never shown. A photo that's hidden or deleted elsewhere while the library is
-  open leaves the deck, and its picture leaves memory. Added photos appear on Refresh.
+  open leaves the deck, and its picture leaves memory. Added photos join with the next step, and the list of albums keeps up by itself (`library_news`, 2026-12-23).
 - Random, slideshow, compare and thumbnails work as in a folder. Thumbnails use Quick.
 
 ### One Blaze, two kinds of places
@@ -291,7 +291,7 @@ line for line. A library photo reaches a decode worker only when its full file i
 | R5 | `name()` is file type, identity and folder at once | `declared_kind`, `stable_id`, `decode_hint`. The name is only shown |
 | R6 | Thumbnails, Text, Copy and Export read the file through `bytes()` | Thumbnails use Quick. The rest wait for Full |
 | R7 | No path means "read the whole video into memory", and posters are retried every tick | Library videos go only to the player item. No FFmpeg fallback, probe, poster read or frame grab |
-| R8 | A changed deck is rebuilt, which stops playback | A photo that has left is skipped at once and leaves the deck with the next step, so what's on screen isn't touched. Everything else on Refresh |
+| R8 | A changed deck is rebuilt, which stops playback | A photo that has left is skipped at once and leaves the deck with the next step, so what's on screen isn't touched. New photos join with the next step, read ahead of time. Edited ones still need Refresh |
 | R9 | 100%, pan limits, compare and Details take their size from the loaded picture | One logical size per photo, from the asset, separate from the texture |
 | R10 | Fill and 100% show only the Original slot | They show the best there is, then Full |
 | R11 | Keys wait until the target has been shown | The plain card after 100 ms |

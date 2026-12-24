@@ -507,7 +507,7 @@ impl AppCore {
     }
 
     /// The names and numbers in the Albums panel.
-    fn read_tree_again(&mut self) {
+    pub(super) fn read_tree_again(&mut self) {
         let Some(view) = &mut self.library_view else {
             return;
         };
@@ -532,4 +532,4 @@ impl AppCore {
 
 #[cfg(test)]
 #[path = "library_change_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -21,8 +21,11 @@ pub struct LibraryModel {
     pub photos: Vec<LibraryItem>,
     pub albums: Vec<Album>,
     pub deleted: Vec<PhotoId>,
-    /// What each collection held when it was last read, for telling what has left it.
+    /// What each collection held when it was last read, for telling what's new.
     read: HashMap<CollectionId, Vec<PhotoId>>,
+    /// What any reading found there. A deck from an earlier one may still be on screen, so it has to hear
+    /// what has left since that one.
+    ever: HashMap<CollectionId, HashSet<PhotoId>>,
     changes: u64,
     made: usize,
 }
@@ -38,6 +41,34 @@ impl LibraryModel {
 
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// Everything that changes anything here may change what an album holds.
+    pub fn albums_changed(&self) -> u64 {
+        self.changes
+    }
+
+    /// A photo that comes from somewhere else, such as a phone. The newest.
+    pub fn arrive(&mut self, photo: LibraryItem, into: Option<&str>) {
+        for album in &mut self.albums {
+            if into == Some(&*album.id) {
+                album.photos.push(photo.id.clone());
+            }
+        }
+        self.photos.insert(0, photo);
+        self.changes += 1;
+    }
+
+    /// See [`PhotoLibrary::came`](crate::library_view::PhotoLibrary::came).
+    pub fn came(&self, which: &CollectionId) -> bool {
+        let Some(read) = self.read.get(which) else {
+            return false;
+        };
+        let now: Vec<_> = self.list(which).into_iter().map(|i| i.id).collect();
+        let there: HashSet<_> = now.iter().collect();
+        let mut left = read.clone();
+        left.retain(|id| there.contains(id));
+        left != now
     }
 
     fn album(&self, id: &str) -> Option<&Album> {
@@ -63,15 +94,17 @@ impl LibraryModel {
 
     pub fn read(&mut self, which: &CollectionId) -> Vec<LibraryItem> {
         let items = self.list(which);
-        let ids = items.iter().map(|i| i.id.clone()).collect();
+        let ids: Vec<_> = items.iter().map(|i| i.id.clone()).collect();
+        let ever = self.ever.entry(which.clone()).or_default();
+        ever.extend(ids.iter().cloned());
         self.read.insert(which.clone(), ids);
         items
     }
 
     pub fn gone(&self, which: &CollectionId) -> Vec<PhotoId> {
         let now: HashSet<_> = self.list(which).into_iter().map(|i| i.id).collect();
-        let read = self.read.get(which).into_iter().flatten();
-        read.filter(|id| !now.contains(*id)).cloned().collect()
+        let ever = self.ever.get(which).into_iter().flatten();
+        ever.filter(|id| !now.contains(*id)).cloned().collect()
     }
 
     /// The whole change, or nothing.

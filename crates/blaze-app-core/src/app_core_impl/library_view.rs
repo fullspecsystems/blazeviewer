@@ -221,6 +221,7 @@ impl AppCore {
                 tell(Loaded::Tree(LibraryTree::read(|p| library.collections(p))));
             }
         });
+        view.news.forget_photos();
         view.loading = Some(Loading {
             id,
             what,
@@ -264,6 +265,7 @@ impl AppCore {
         }
         self.poll_library_rest();
         self.poll_library_changes();
+        self.poll_library_news();
         self.poll_library_answers();
         let Some(loading) = self.library_view.as_mut().and_then(|v| v.loading.as_mut()) else {
             return;
@@ -351,12 +353,15 @@ impl AppCore {
             match rest.answer.try_recv() {
                 Ok(Loaded::Tree(mut tree)) => {
                     tree.keep_open(&view.tree);
+                    if let Some(current) = &view.current {
+                        tree.reveal(current);
+                    }
+                    let same = tree == view.tree;
                     view.tree = tree;
                     view.tree_due = view.again.is_some();
-                    if let Some(current) = view.current.clone() {
-                        view.tree.reveal(&current);
+                    if !same {
+                        self.emit_panels_changed();
                     }
-                    self.emit_panels_changed();
                 }
                 Ok(Loaded::All(items)) if rest.items_due && self.source.remote() => {
                     rest.items_due = false;
@@ -576,6 +581,18 @@ impl AppCore {
         let start = to.map_or(0, place);
         // The photo that comparing goes back to. The pinned one is found again by its id.
         let back = self.compare_return.filter(stays).map(place);
+        self.put_up_again(view, items, start, errands, back);
+    }
+
+    /// The album on screen, with other photos in it.
+    pub(super) fn put_up_again(
+        &mut self,
+        view: LibraryView,
+        items: Vec<LibraryItem>,
+        start: usize,
+        errands: Vec<(usize, Errand)>,
+        back: Option<usize>,
+    ) {
         self.show_album(view, items, start, errands);
         self.compare_return = back.filter(|_| self.compare_pin.is_some());
         if self.thumbs_visible() {

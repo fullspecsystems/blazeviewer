@@ -9,10 +9,10 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_photos::{
-    PHAsset, PHChange, PHFetchResult, PHFetchResultChangeDetails, PHPhotoLibrary,
+    PHAsset, PHChange, PHCollection, PHFetchResult, PHFetchResultChangeDetails, PHPhotoLibrary,
     PHPhotoLibraryChangeObserver,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 /// Safe to share between threads: Apple marks fetch results so (`NS_SWIFT_SENDABLE`).
 type Photos = Shared<PHFetchResult<PHAsset>>;
+type Albums = Shared<PHFetchResult<PHCollection>>;
+/// By its id. `None` = the top.
+type Folder = Option<Arc<str>>;
 
 #[derive(Default)]
 pub(crate) struct Watch {
@@ -28,6 +31,9 @@ pub(crate) struct Watch {
     turn: Mutex<()>,
     /// Never held for long: the main thread asks too.
     lists: Mutex<Lists<Photos>>,
+    /// The albums and folders in each folder, as they were last listed.
+    albums: Mutex<HashMap<Folder, Albums>>,
+    albums_changed: AtomicU64,
     changes: AtomicU64,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     observer: Mutex<Option<Shared<Observer>>>,
@@ -105,6 +111,31 @@ impl Watch {
         lock(&self.lists).gone(of)
     }
 
+    pub fn came(&self, of: &CollectionId) -> bool {
+        lock(&self.lists).came(of)
+    }
+
+    pub fn albums_changed(&self) -> u64 {
+        self.albums_changed.load(Ordering::Acquire)
+    }
+
+    /// Ask Photos what's in a folder with `fetch`, and watch it from there. The top comes first, so
+    /// that a folder that's gone is forgotten.
+    pub fn reading_folder(
+        &self,
+        of: Folder,
+        fetch: impl FnOnce() -> Retained<PHFetchResult<PHCollection>>,
+    ) -> Retained<PHFetchResult<PHCollection>> {
+        let _turn = lock(&self.turn);
+        let found = fetch();
+        let mut albums = lock(&self.albums);
+        if of.is_none() {
+            albums.clear();
+        }
+        albums.insert(of, Shared(found.clone()));
+        found
+    }
+
     /// Ask Photos for the list of `of` with `fetch`, and watch it from there. Comes with the number
     /// for [`read`](Self::read).
     pub fn reading(
@@ -126,7 +157,7 @@ impl Watch {
         let t = Instant::now();
         let turn = lock(&self.turn);
         let watched = lock(&self.lists).watched();
-        let mut news = false;
+        let (mut news, mut albums) = (false, false);
         for (of, now) in watched {
             // SAFETY: a list of photos goes in, so photos come out.
             let details = unsafe {
@@ -137,9 +168,31 @@ impl Watch {
             let Some(details) = details else {
                 continue; // nothing about this one
             };
-            let (after, left) = what_left(&now.0, &details);
-            let mut lists = lock(&self.lists);
-            news |= lists.changed(&of, Arc::new(Shared(after)), left);
+            let own_order = matches!(of, CollectionId::Album(_));
+            let what = what_changed(&now.0, &details, own_order);
+            // Then its number has changed, also for the ones that Photos counts by kind.
+            albums |= what.came || !what.left.is_empty();
+            let now = Arc::new(Shared(what.after));
+            news |= lock(&self.lists).changed(&of, now, what.left, what.came);
+        }
+        for list in lock(&self.albums).values_mut() {
+            // SAFETY: a list of albums and folders goes in, so those come out.
+            let details = unsafe {
+                change
+                    .changeDetailsForFetchResult(list.0.cast_unchecked::<AnyObject>())
+                    .map(|d| {
+                        Retained::cast_unchecked::<PHFetchResultChangeDetails<PHCollection>>(d)
+                    })
+            };
+            if let Some(details) = details {
+                // SAFETY: a plain property read.
+                *list = Shared(unsafe { details.fetchResultAfterChanges() });
+                albums = true;
+            }
+        }
+        if albums {
+            self.albums_changed.fetch_add(1, Ordering::Release);
+            news = true;
         }
         drop(turn);
         self.notices.fetch_add(1, Ordering::Relaxed);
@@ -155,9 +208,18 @@ impl Watch {
     }
 }
 
-type Left = (Retained<PHFetchResult<PHAsset>>, Vec<Arc<str>>);
+struct Changed {
+    after: Retained<PHFetchResult<PHAsset>>,
+    left: Vec<Arc<str>>,
+    came: bool,
+}
 
-fn what_left(before: &PHFetchResult<PHAsset>, d: &PHFetchResultChangeDetails<PHAsset>) -> Left {
+/// `own_order`: someone can arrange it, so a photo that moves is news as well.
+fn what_changed(
+    before: &PHFetchResult<PHAsset>,
+    d: &PHFetchResultChangeDetails<PHAsset>,
+    own_order: bool,
+) -> Changed {
     // SAFETY: plain property reads, of objects PhotoKit just gave us.
     unsafe {
         let id = |a: &PHAsset| Arc::<str>::from(a.localIdentifier().to_string());
@@ -169,14 +231,18 @@ fn what_left(before: &PHFetchResult<PHAsset>, d: &PHFetchResultChangeDetails<PHA
             let still: HashSet<_> = still.map(|a| id(a)).collect();
             let all = listed(before);
             let mut left: Vec<_> = all.iter().map(|a| id(a)).collect();
+            let was = left.len();
             left.retain(|id| !still.contains(id));
-            return (after, left);
+            let came = still.len() > was - left.len() || own_order;
+            return Changed { after, left, came };
         }
         let removed = d.removedObjects();
         let mut left: Vec<_> = removed.iter().map(|a| id(&a)).collect();
         // Apple: a hidden photo "may still be included" in an album.
         let changed = d.changedObjects();
         left.extend(changed.iter().filter(|a| a.isHidden()).map(|a| id(&a)));
-        (after, left)
+        let inserted = d.insertedObjects();
+        let came = inserted.iter().any(|a| !a.isHidden()) || (own_order && d.hasMoves());
+        Changed { after, left, came }
     }
 }

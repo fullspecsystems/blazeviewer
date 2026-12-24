@@ -6,7 +6,9 @@
 //!
 //! It needs an app around it with a `NSPhotoLibraryUsageDescription`, like `scripts/photos-check.sh`
 //! makes one, and a folder of pictures to put into an empty library:
-//! `photos_change FOLDER [--many | --delete | --delete-many]`. `--many` wants a folder with 2,000.
+//! `photos_change FOLDER [--many | --delete | --delete-many | --elsewhere STEP]`.
+//! `--many` wants a folder with 2,000. `--elsewhere` does one thing while Blaze is open next to it: `photo`,
+//! `album` (a new one with the three oldest), `more` (one more in that) or `rename`.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -205,6 +207,9 @@ mod mac {
         if photos.len() < 8 {
             return 4;
         }
+        if let Some(at) = args.iter().position(|a| a == "--elsewhere") {
+            return elsewhere(&mut c, &photos, &args[0], &args[at + 1]);
+        }
         if has("--delete") {
             return delete(&mut c, &photos[..2]);
         }
@@ -340,6 +345,68 @@ mod mac {
             c.ids(&CollectionId::Favorites).len(),
             0,
         );
+    }
+
+    /// What someone does on their phone.
+    fn elsewhere(c: &mut Check, all: &[PhotoId], folder: &str, step: &str) -> i32 {
+        const NAME: &str = "Elsewhere";
+        let listed = c.library.collections(Some(&CollectionId::Albums));
+        let ours = listed
+            .iter()
+            .find(|a| a.title == NAME)
+            .map(|a| a.id.clone());
+        match (step, ours) {
+            ("photo", _) => import(folder, 1),
+            ("album", _) => {
+                let new = Change::NewAlbum {
+                    title: NAME.into(),
+                    photos: all[..3].to_vec(),
+                };
+                c.done("a new album", &new);
+            }
+            ("more", Some(CollectionId::Album(to))) => {
+                let photos = vec![all[3].clone()];
+                c.done("one more in it", &Change::Add { photos, to });
+            }
+            ("rename", Some(CollectionId::Album(id))) => rename(&id, "Renamed elsewhere"),
+            other => println!("can't do {other:?}"),
+        }
+        c.failed
+    }
+
+    fn rename(id: &str, title: &str) {
+        let (id, title) = (NSString::from_str(id), NSString::from_str(title));
+        let (tx, rx) = mpsc::channel();
+        let change = RcBlock::new(move || {
+            // SAFETY: documented class methods, inside the block of `performChanges`.
+            unsafe {
+                let ids: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObject: &*id];
+                let nil: *const AnyObject = std::ptr::null();
+                let found: Retained<AnyObject> = msg_send![
+                    class!(PHAssetCollection),
+                    fetchAssetCollectionsWithLocalIdentifiers: &*ids, options: nil
+                ];
+                let album: Option<Retained<AnyObject>> = msg_send![&*found, firstObject];
+                let Some(album) = album else { return };
+                let edit: Option<Retained<AnyObject>> = msg_send![
+                    class!(PHAssetCollectionChangeRequest),
+                    changeRequestForAssetCollection: &*album
+                ];
+                if let Some(edit) = edit {
+                    let () = msg_send![&*edit, setTitle: &*title];
+                }
+            }
+        });
+        let done = RcBlock::new(move |ok: Bool, _: *mut NSError| {
+            let _ = tx.send(ok.as_bool());
+        });
+        // SAFETY: the documented method with its two blocks.
+        unsafe {
+            let library: Retained<AnyObject> =
+                msg_send![class!(PHPhotoLibrary), sharedPhotoLibrary];
+            let () = msg_send![&*library, performChanges: &*change, completionHandler: &*done];
+        }
+        println!("renamed: {:?}", rx.recv_timeout(Duration::from_secs(20)));
     }
 
     /// All of a large album at once.

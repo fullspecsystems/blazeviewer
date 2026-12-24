@@ -329,6 +329,14 @@ impl PhotoLibrary for PretendLibrary {
         self.model().lock().unwrap().gone(which)
     }
 
+    fn came(&self, which: &CollectionId) -> bool {
+        self.model().lock().unwrap().came(which)
+    }
+
+    fn albums_changed(&self) -> u64 {
+        self.model().lock().unwrap().albums_changed()
+    }
+
     fn can_change(&self) -> bool {
         true
     }

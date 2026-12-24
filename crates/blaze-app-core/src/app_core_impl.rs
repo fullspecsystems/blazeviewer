@@ -35,6 +35,7 @@ mod item_kind;
 mod library_change;
 mod library_fetch;
 mod library_file;
+mod library_news;
 mod library_view;
 mod live_model;
 mod live_photo;
@@ -2196,6 +2197,7 @@ impl AppCore {
             osd_wake,
             watchdog_wake,
             self.library_wake(now),
+            self.library_view.as_ref().and_then(|v| v.news.wake()),
             self.passing_wake(),
         ]
         .into_iter()

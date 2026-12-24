@@ -102,7 +102,7 @@ impl AppCore {
         if self.displayed_item != Some(item) {
             self.stop_playback();
             self.playlist.jump_to(item);
-            if self.close_gaps(Nav::Forward) {
+            if self.join_new(None) || self.close_gaps(Nav::Forward) {
                 return;
             }
             self.target_item = self.playlist.current();

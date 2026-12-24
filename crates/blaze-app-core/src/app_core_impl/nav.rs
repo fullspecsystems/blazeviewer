@@ -382,6 +382,7 @@ impl AppCore {
         // moved (manual nav during a slideshow steers it). The slideshow's own
         // `advance(self.last_nav)` calls are then idempotent here.
         self.last_nav = nav;
+        let from = self.playlist.current();
         if !self.step_to_selected(nav) {
             match nav {
                 Nav::Forward => self.playlist.next(),
@@ -390,7 +391,7 @@ impl AppCore {
                 Nav::RandomPrev => self.playlist.random_prev(),
             }
         }
-        if self.close_gaps(nav) {
+        if self.join_new(Some((nav, from))) || self.close_gaps(nav) {
             return;
         }
         self.follow_playlist();

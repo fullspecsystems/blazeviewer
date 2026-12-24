@@ -11,7 +11,7 @@ use std::collections::HashSet;
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_ENTRIES: usize = 20_000;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     collection: Collection,
     depth: usize,
@@ -30,7 +30,7 @@ pub struct LibraryRow {
     pub expanded: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibraryTree {
     /// Every place, each one right before what's in it.
     entries: Vec<Entry>,

@@ -284,6 +284,14 @@ impl PhotoLibrary for PhotosLibrary {
         self.watch.gone(which)
     }
 
+    fn came(&self, which: &CollectionId) -> bool {
+        self.watch.came(which)
+    }
+
+    fn albums_changed(&self) -> u64 {
+        self.watch.albums_changed()
+    }
+
     fn can_change(&self) -> bool {
         crate::changes_offered()
     }
@@ -329,7 +337,8 @@ impl PhotoLibrary for PhotosLibrary {
 
     /// In the order Photos shows them. Takes milliseconds, but asks the system's photo service.
     fn collections(&self, parent: Option<&CollectionId>) -> Vec<Collection> {
-        let exact = self.exact.load(Ordering::Relaxed);
+        // The estimate is as late for what someone does elsewhere.
+        let exact = self.exact.load(Ordering::Relaxed) || self.watch.albums_changed() > 0;
         autoreleasepool(|_| match parent {
             None => {
                 let plain = |id| Collection {
@@ -339,7 +348,9 @@ impl PhotoLibrary for PhotosLibrary {
                     takes_photos: false,
                 };
                 let mut all = vec![plain(CollectionId::All), plain(CollectionId::Favorites)];
-                if !own_collections(false).is_empty() {
+                // Watched from here on, also while there's none: the first can come from a phone.
+                let own = self.watch.reading_folder(None, top);
+                if !describe_all(&own, false).is_empty() {
                     all.push(plain(CollectionId::Albums));
                 }
                 // Last, so that Next Album goes through someone's own albums first.
@@ -348,19 +359,16 @@ impl PhotoLibrary for PhotosLibrary {
                 }
                 all
             }
-            Some(CollectionId::Albums) => own_collections(exact),
+            Some(CollectionId::Albums) => describe_all(&top(), exact),
             Some(CollectionId::Folder(id)) => {
                 let Some(folder) = folder(id) else {
                     return Vec::new();
                 };
-                // SAFETY: as above, with a folder PhotoKit just gave us.
-                let inside = unsafe {
-                    PHCollection::fetchCollectionsInCollectionList_options(&folder, None)
-                };
-                listed(&inside)
-                    .iter()
-                    .filter_map(|c| describe(c, exact))
-                    .collect()
+                let inside = self.watch.reading_folder(Some(id.clone()), || {
+                    // SAFETY: as above, with a folder PhotoKit just gave us.
+                    unsafe { PHCollection::fetchCollectionsInCollectionList_options(&folder, None) }
+                });
+                describe_all(&inside, exact)
             }
             Some(CollectionId::MediaTypes) => MediaKind::ALL
                 .into_iter()
@@ -526,13 +534,14 @@ fn folder(id: &str) -> Option<Retained<PHCollectionList>> {
 }
 
 /// The albums and folders someone has made, in their own order.
-fn own_collections(exact: bool) -> Vec<Collection> {
+fn top() -> Retained<PHFetchResult<PHCollection>> {
     // SAFETY: a class method that takes nil options.
-    let top = unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) };
-    listed(&top)
-        .iter()
-        .filter_map(|c| describe(c, exact))
-        .collect()
+    unsafe { PHCollection::fetchTopLevelUserCollectionsWithOptions(None) }
+}
+
+fn describe_all(found: &PHFetchResult<PHCollection>, exact: bool) -> Vec<Collection> {
+    let all = listed(found);
+    all.iter().filter_map(|c| describe(c, exact)).collect()
 }
 
 fn favorites() -> Option<Retained<PHAssetCollection>> {

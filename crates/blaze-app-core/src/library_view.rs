@@ -55,8 +55,19 @@ pub trait PhotoLibrary: PhotoProvider {
     /// Call `wake`, from any thread, when [`changes`](Self::changes) has gone up. The last one
     /// given counts.
     fn watch(&self, wake: Arc<dyn Fn() + Send + Sync>);
-    /// Goes up when [`gone`](Self::gone) has something new. Asked on every tick.
+    /// Goes up when [`gone`](Self::gone), [`came`](Self::came) or
+    /// [`albums_changed`](Self::albums_changed) has something new. Asked on every tick.
     fn changes(&self) -> u64;
+    /// `which` holds photos that weren't there when it was last read, or its photos are in another
+    /// order. Asked on the main thread, like [`gone`](Self::gone).
+    fn came(&self, _which: &CollectionId) -> bool {
+        false
+    }
+    /// Goes up when the albums aren't what [`collections`](Self::collections) said: their names, their
+    /// order, or how many photos they have.
+    fn albums_changed(&self) -> u64 {
+        0
+    }
     /// The photos that were in `which` when it was read, and aren't any more: deleted, hidden, or
     /// taken out of the album. All of them since then, not only the latest. `which` is the one on
     /// screen now, so the library goes on watching that one. Asked on the main thread: it's only what
@@ -159,6 +170,8 @@ pub struct LibraryView {
     pub(crate) tree_due: bool,
     /// Something changed while a list was on its way, so it may not be in there. To be read once more.
     pub(crate) again: Option<Again>,
+    /// What's new in the library since the album on screen was read.
+    pub(crate) news: crate::library_news::News,
     /// Someone has been told why pictures stay small.
     pub(crate) said_low_space: bool,
     pub(crate) said_low_data: bool,
@@ -222,6 +235,7 @@ impl LibraryView {
             }),
             tree_due: true,
             again: None,
+            news: Default::default(),
             said_low_space: false,
             said_low_data: false,
             said_trouble: None,

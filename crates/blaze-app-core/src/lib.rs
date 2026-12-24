@@ -89,6 +89,7 @@ pub mod launch;
 pub mod library_change;
 pub mod library_fetch;
 pub mod library_model;
+pub mod library_news;
 pub mod library_tree;
 pub mod library_view;
 pub mod live_model;

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mood {
+pub(crate) enum Mood {
     Willing,
     Refuses,
     Fails,
@@ -25,7 +25,7 @@ enum Mood {
     ReadOnly,
 }
 
-struct Lib(
+pub(crate) struct Lib(
     Mutex<(LibraryModel, Mood)>,
     Mutex<Vec<(Answer, Reply)>>,
     /// Lists of albums that were read, and what holds them up on their way.
@@ -89,6 +89,12 @@ impl PhotoLibrary for Lib {
     fn gone(&self, which: &CollectionId) -> Vec<Arc<str>> {
         self.0.lock().unwrap().0.gone(which)
     }
+    fn came(&self, which: &CollectionId) -> bool {
+        self.0.lock().unwrap().0.came(which)
+    }
+    fn albums_changed(&self) -> u64 {
+        self.0.lock().unwrap().0.albums_changed()
+    }
     fn can_change(&self) -> bool {
         self.0.lock().unwrap().1 != Mood::ReadOnly
     }
@@ -115,17 +121,17 @@ impl PhotoLibrary for Lib {
     }
 }
 
-struct Rig {
-    core: AppCore,
-    lib: Arc<Lib>,
+pub(crate) struct Rig {
+    pub(crate) core: AppCore,
+    pub(crate) lib: Arc<Lib>,
 }
 
-fn album(id: &str) -> CollectionId {
+pub(crate) fn album(id: &str) -> CollectionId {
     CollectionId::Album(id.into())
 }
 
 /// Photos a to h, one letter each. Puffins has b, d and f, Shared has a and takes no changes.
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let photo = |c: char| LibraryItem {
         id: c.to_string().into(),
         width: 4032,
@@ -164,14 +170,14 @@ fn rig() -> Rig {
 }
 
 impl Rig {
-    fn pass(&mut self, ms: u64) {
+    pub(crate) fn pass(&mut self, ms: u64) {
         for _ in 0..ms.div_ceil(8) {
             self.core.now += Duration::from_millis(8);
             self.core.tick();
         }
     }
 
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         let end = std::time::Instant::now() + Duration::from_secs(10);
         let reading = |c: &AppCore| {
             let v = c.library_view.as_ref().unwrap();
@@ -186,19 +192,19 @@ impl Rig {
         self.pass(50);
     }
 
-    fn open(&mut self, what: CollectionId) {
+    pub(crate) fn open(&mut self, what: CollectionId) {
         self.core.open_collection(what);
         self.settle();
     }
 
-    fn go(&mut self, id: &str) {
+    pub(crate) fn go(&mut self, id: &str) {
         let at = self.deck().find(id).unwrap();
         self.core.thumb_jump(at);
         self.pass(50);
     }
 
     /// The photos of the album on screen, without those that are gone.
-    fn deck(&self) -> String {
+    pub(crate) fn deck(&self) -> String {
         let gone = &self.core.library_view.as_ref().unwrap().gone;
         let there = (0..self.core.source.len()).filter(|i| !gone.contains(i));
         there
@@ -206,13 +212,13 @@ impl Rig {
             .collect()
     }
 
-    fn here(&self) -> &str {
+    pub(crate) fn here(&self) -> &str {
         let at = self.core.displayed_item.unwrap();
         self.core.source.stable_id(at).unwrap()
     }
 
     /// What the library itself has in an album now.
-    fn holds(&self, which: CollectionId) -> String {
+    pub(crate) fn holds(&self, which: CollectionId) -> String {
         let held = self.lib.0.lock().unwrap();
         held.0
             .list(&which)
@@ -221,11 +227,11 @@ impl Rig {
             .collect()
     }
 
-    fn mood(&self, mood: Mood) {
+    pub(crate) fn mood(&self, mood: Mood) {
         self.lib.0.lock().unwrap().1 = mood;
     }
 
-    fn select(&mut self, ids: &str) {
+    pub(crate) fn select(&mut self, ids: &str) {
         for c in ids.chars() {
             let at = self.deck().find(c).unwrap();
             self.core.click_selected(at, false);
@@ -234,15 +240,25 @@ impl Rig {
     }
 
     /// The message, once the change is through.
-    fn said(&mut self) -> String {
+    pub(crate) fn said(&mut self) -> String {
         self.settle();
         let toast = self.core.toast_native.take();
         toast.map_or(String::new(), |t| t.message)
     }
 
-    fn undo_label(&self) -> String {
+    pub(crate) fn undo_label(&self) -> String {
         let last = self.core.undo_stack.last();
         last.map_or(String::new(), UndoAction::menu_label)
+    }
+
+    /// Someone changes the library in Photos or on their phone.
+    pub(crate) fn elsewhere(&mut self, change: impl FnOnce(&mut LibraryModel)) {
+        change(&mut self.lib.0.lock().unwrap().0);
+    }
+
+    /// How many lists were read: of albums, and of photos.
+    pub(crate) fn lists_read(&self) -> usize {
+        self.lib.2 .0.load(Ordering::SeqCst)
     }
 }
 
@@ -704,9 +720,10 @@ fn nothing_random_is_left_after_undoing_it_all() {
             seed ^= seed << 17;
             seed % n
         };
+        let mut arrived = 0u8;
         for _ in 0..25 {
             let selected = random(2) == 0;
-            let what = random(12);
+            let what = random(14);
             if runs == 1 {
                 let v = r.core.library_view.as_ref().unwrap();
                 eprintln!(
@@ -736,6 +753,25 @@ fn nothing_random_is_left_after_undoing_it_all() {
                 }
                 10 if random(4) == 0 => r.core.delete_from_library(selected),
                 10 => r.core.undo(),
+                // In Photos, or on a phone.
+                12 => {
+                    let photo = LibraryItem {
+                        id: format!("{}", char::from(b'A' + arrived % 26)).into(),
+                        width: 4032,
+                        height: 3024,
+                        ..Default::default()
+                    };
+                    arrived += 1;
+                    r.elsewhere(|m| m.arrive(photo, None));
+                }
+                13 if random(3) == 0 => {
+                    let all = r.holds(CollectionId::All);
+                    let at = random(all.len() as u64) as usize;
+                    let photos = vec![all[at..=at].into()];
+                    r.elsewhere(|m| {
+                        m.apply(&Change::Delete { photos });
+                    });
+                }
                 _ => {
                     r.core.advance(Nav::Forward);
                 }
@@ -757,6 +793,24 @@ fn nothing_random_is_left_after_undoing_it_all() {
                 assert!(r.holds(here).contains(&id), "run {run}: {id}");
             }
         }
+        // Whatever came from where, the next step shows the album as it is.
+        r.pass(2500);
+        while r.core.library_view.as_ref().unwrap().news.reading.is_some() {
+            r.pass(8);
+            std::thread::yield_now();
+        }
+        r.settle();
+        if !r.deck().is_empty() {
+            r.core.advance(Nav::Forward);
+            r.settle();
+        }
+        let view = r.core.library_view.as_ref().unwrap();
+        let mut there = r.holds(view.current.clone().unwrap());
+        if r.core.source.len() == 1 && there != r.deck() {
+            // One photo leads nowhere else, so what's gone from around it isn't on screen either.
+            there.retain(|c| r.deck().contains(c));
+        }
+        assert_eq!(r.deck(), there, "run {run}");
         while r.undo_label() != "" {
             let label = r.undo_label();
             r.core.undo();
