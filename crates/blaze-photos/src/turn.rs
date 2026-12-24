@@ -24,7 +24,9 @@ use objc2_photos::{
     PHLivePhotoFrame,
 };
 use std::ptr::NonNull;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Whose note it is, and how to read it. ⚠ In people's libraries, so never change what these mean.
 const OURS: &str = "ca.fullspec.BlazeViewer.rotation";
@@ -37,6 +39,46 @@ struct Turn {
     photo: Shared<PHAsset>,
     turns: u8,
     reply: Reply,
+    times: Times,
+}
+
+/// How long the steps of a save take, for `PB_PERF=1` (task #288). Never which photo.
+struct Times {
+    asked: Instant,
+    /// How often Photos has said that a part of it is here. For one that's on this Mac it only says that
+    /// it's done.
+    parts: Arc<AtomicU32>,
+    here: Option<Instant>,
+}
+
+impl Times {
+    fn new() -> Self {
+        Self {
+            asked: Instant::now(),
+            parts: Arc::default(),
+            here: None,
+        }
+    }
+
+    /// The picture is drawn. What's left is up to Photos.
+    fn print_at_the_end(self, reply: Reply) -> Reply {
+        if std::env::var_os("PB_PERF").is_none() {
+            return reply;
+        }
+        let drawn = Instant::now();
+        Box::new(move |answer| {
+            let ms = |from: Instant, to: Instant| to.saturating_duration_since(from).as_millis();
+            let here = self.here.unwrap_or(drawn);
+            let parts = self.parts.load(Ordering::Relaxed);
+            eprintln!(
+                "[perf] save rotation: waited {} ms for the original (it came in {parts} parts), drew for {} ms, Photos took {} ms",
+                ms(self.asked, here),
+                ms(here, drawn),
+                ms(drawn, Instant::now()),
+            );
+            reply(answer);
+        })
+    }
 }
 
 /// May take a moment, so this belongs on a worker. The original may have to come from iCloud first.
@@ -47,13 +89,19 @@ pub(crate) fn turn(id: &PhotoId, turns: u8, reply: Reply) {
     if let Err(answer) = may(id, &photo) {
         return reply(answer);
     }
-    // SAFETY: a new options object, with a block that reads two strings.
+    let times = Times::new();
+    let parts = times.parts.clone();
+    // SAFETY: a new options object, with a block that reads two strings and one that counts.
     let options = unsafe {
         let options = PHContentEditingInputRequestOptions::new();
         options.setNetworkAccessAllowed(true);
         let known =
             RcBlock::new(|note: NonNull<PHAdjustmentData>| Bool::new(is_ours(note.as_ref())));
         options.setCanHandleAdjustmentData(&known);
+        let coming = RcBlock::new(move |part: f64, _: NonNull<Bool>| {
+            parts.fetch_add(u32::from(part < 1.0), Ordering::Relaxed);
+        });
+        options.setProgressHandler(Some(&coming));
         options
     };
     let asked = photo.clone();
@@ -63,12 +111,14 @@ pub(crate) fn turn(id: &PhotoId, turns: u8, reply: Reply) {
         photo: Shared(photo),
         turns,
         reply,
+        times,
     }));
     let done = RcBlock::new(
         move |input: *mut PHContentEditingInput, _: NonNull<NSDictionary>| {
-            let Some(turn) = waiting.lock().unwrap().take() else {
+            let Some(mut turn) = waiting.lock().unwrap().take() else {
                 return;
             };
+            turn.times.here = Some(Instant::now());
             // SAFETY: PhotoKit passes an object or nil. It's ours from here on, and only that thread's.
             let Some(input) = (unsafe { Retained::retain(input) }).map(Shared) else {
                 return (turn.reply)(Answer::Failed("no original".into()));
@@ -181,7 +231,7 @@ impl Turn {
             photos: vec![self.id],
             ..Changed::default()
         };
-        perform(step, did, self.reply);
+        perform(step, did, self.times.print_at_the_end(self.reply));
     }
 
     fn fail(self, why: impl std::fmt::Display) {
