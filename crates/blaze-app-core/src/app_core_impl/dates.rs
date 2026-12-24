@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::dates::{find, month_number, near_an_edge, newest, step_month, Found, When};
-use crate::library_fetch::SLIDE_RUSH;
 use crate::library_view::Going;
 use crate::settings::PassingDate;
 use blaze_core::Direction;
@@ -114,14 +113,13 @@ impl AppCore {
         }
     }
 
-    /// Notice whether someone is moving fast. `blazing` = a key is held.
-    pub(super) fn tick_passing(&mut self, blazing: bool) {
-        let rush = self.slideshow.on && self.slideshow.interval < SLIDE_RUSH;
+    /// Notice whether someone is moving fast.
+    pub(super) fn tick_passing(&mut self) {
         // Random photos have random dates, and nobody could read those.
         let along = self.playlist.last_direction() != Direction::Random;
         let (item, now) = (self.displayed_item, self.now);
         if along {
-            self.passing.look(item, blazing || rush, now);
+            self.passing.look(item, now);
         }
         let date = self.passing.is_up(now) && item.is_some_and(|i| self.item_stamp(i).is_some());
         self.passing.note(date, now);
@@ -596,31 +594,30 @@ mod tests {
         for (i, date) in dates.into_iter().enumerate() {
             core.meta_cache.insert(i, photo(date.map(utc)));
         }
-        let mut hold = |item: usize, held: bool| {
+        fn go(core: &mut AppCore, item: usize) -> Option<String> {
             core.now += Duration::from_millis(16);
             core.displayed_item = Some(item);
-            core.tick_passing(held);
+            core.tick_passing();
             core.date_passing()
-        };
-        assert_eq!(hold(1, true), None, "the shell doesn't show dates");
+        }
+        for i in 0..60 {
+            assert_eq!(
+                go(&mut core, 1 + i % 3),
+                None,
+                "the shell doesn't show dates"
+            );
+        }
         core.shows_dates = true;
-        let mut hold = |item: usize, held: bool| {
-            core.now += Duration::from_millis(16);
-            core.displayed_item = Some(item);
-            core.tick_passing(held);
-            core.date_passing()
-        };
-        assert_eq!(hold(1, true).as_deref(), Some("2019-08-24 14:05"));
-        assert_eq!(hold(2, true).as_deref(), Some(""), "the place stays");
-        assert_eq!(hold(3, false).as_deref(), Some("2019-08-25 09:00"));
+        assert_eq!(go(&mut core, 1).as_deref(), Some("2019-08-24 14:05"));
+        assert_eq!(go(&mut core, 2).as_deref(), Some(""), "the place stays");
+        assert_eq!(go(&mut core, 3).as_deref(), Some("2019-08-25 09:00"));
         core.now += Duration::from_secs(2);
-        core.tick_passing(false);
+        core.tick_passing();
         assert_eq!(core.date_passing(), None);
         // Nothing with a date yet, so the info line stays.
-        core.now += Duration::from_millis(16);
-        core.displayed_item = Some(0);
-        core.tick_passing(true);
-        assert_eq!(core.date_passing(), None);
+        for i in 0..60 {
+            assert_eq!(go(&mut core, 4 * (i % 2)), None);
+        }
     }
 
     /// New Year in Rome: half past midnight there, and still the afternoon before in Vancouver.

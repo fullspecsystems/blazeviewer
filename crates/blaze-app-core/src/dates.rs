@@ -604,12 +604,15 @@ pub fn clock_name(zone: &str) -> String {
     format!("{} time", city.replace('_', " "))
 }
 
-/// Whether someone is moving fast, for the dates going by (tasks #268 and #274).
+/// Whether someone is moving really fast, for the dates going by (tasks #268 and #274): too fast to see
+/// more of a photo than that it was there.
 #[derive(Default)]
 pub struct Passing {
     seen: Option<usize>,
     /// When the last few photos came up, latest first.
-    changes: [Option<Instant>; 4],
+    changes: [Option<Instant>; Passing::STEPS + 1],
+    /// Since when they've come that fast.
+    fast_since: Option<Instant>,
     /// The date stays up until then.
     pub until: Option<Instant>,
     /// One of them had a date. Until then there's nothing to show.
@@ -617,21 +620,35 @@ pub struct Passing {
 }
 
 impl Passing {
+    /// The pace is that of the last few steps. One photo that takes longer to load changes little.
+    const STEPS: usize = 4;
+    /// Photos a second that bring the date up (the owner, 2026-12-24: "more than 7 photos a second or
+    /// something like that"; it was annoying while paging).
+    const FAST: f64 = 7.0;
+    /// And that keep it there, so it doesn't come and go at the limit.
+    const STILL_FAST: f64 = 5.0;
+    /// How long it has to go on. A few quick taps aren't enough.
+    const LASTING: Duration = Duration::from_millis(400);
     /// How long the date stays after the last fast step.
     const LINGER: Duration = Duration::from_secs(1);
 
-    /// `item` is on screen. `fast` while a key is held, or slides rush by. Tapping a key quickly is as
-    /// good: four photos in a second.
-    pub fn look(&mut self, item: Option<usize>, fast: bool, now: Instant) {
-        let changed = self.seen != item;
-        if changed {
-            self.seen = item;
-            self.changes.rotate_right(1);
-            self.changes[0] = Some(now);
+    /// `item` is on screen. Whether a key is held, tapped, or slides rush by makes no difference.
+    pub fn look(&mut self, item: Option<usize>, now: Instant) {
+        if self.seen == item {
+            return;
         }
-        let since = |t: Instant| now.saturating_duration_since(t);
-        let tapped = changed && self.changes[3].is_some_and(|t| since(t) <= Duration::from_secs(1));
-        if fast || tapped {
+        self.seen = item;
+        self.changes.rotate_right(1);
+        self.changes[0] = Some(now);
+        let up = self.is_up(now);
+        let pace = if up { Self::STILL_FAST } else { Self::FAST };
+        let took = self.changes[Self::STEPS].map(|t| now.saturating_duration_since(t));
+        if took.is_none_or(|t| t.as_secs_f64() * pace >= Self::STEPS as f64) {
+            self.fast_since = None;
+            return;
+        }
+        let since = *self.fast_since.get_or_insert(now);
+        if up || now.saturating_duration_since(since) >= Self::LASTING {
             self.until = Some(now + Self::LINGER);
         }
     }
@@ -1062,27 +1079,45 @@ mod tests {
     }
 
     #[test]
-    fn fast_is_a_held_key_or_four_photos_in_a_second() {
+    fn dates_go_by_only_when_someone_is_really_fast() {
         let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        // One photo a third of a second.
-        let mut p = Passing::default();
-        for (i, ms) in [0, 400, 800, 1200, 1600].into_iter().enumerate() {
-            p.look(Some(i), false, at(ms));
-            assert!(!p.is_up(at(ms)), "{ms}");
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        // Photos one after another, `gap` ms apart, from `from` on. When the date first came up.
+        let run = |p: &mut Passing, from: u64, gap: u64, n: u64| {
+            let mut came = None;
+            for i in 0..n {
+                let t = from + i * gap;
+                p.look(Some(t as usize), at(t));
+                p.look(Some(t as usize), at(t + 1)); // most ticks bring nothing new
+                came = came.or(p.is_up(at(t)).then_some(t));
+            }
+            came
+        };
+        // Paging through, tapping quickly, and a key held at 6 or 7 a second: never.
+        for gap in [1000, 400, 250, 200, 166, 143] {
+            assert_eq!(run(&mut Passing::default(), 0, gap, 60), None, "{gap}");
         }
-        // Four a second. It goes one second after the last.
+        // Eight a second, after about a second, and 60 a second, after half of one.
+        assert_eq!(run(&mut Passing::default(), 0, 125, 60), Some(1000));
+        assert_eq!(run(&mut Passing::default(), 0, 16, 60), Some(464));
+        // A quick burst isn't enough.
+        assert_eq!(run(&mut Passing::default(), 0, 16, 20), None);
+
+        // At six a second it stays once it's there, and at four it goes, a second later.
         let mut p = Passing::default();
-        for (i, ms) in [0, 300, 600].into_iter().enumerate() {
-            p.look(Some(i), false, at(ms));
-            assert!(!p.is_up(at(ms)), "{ms}");
-        }
-        p.look(Some(3), false, at(900));
-        p.look(Some(3), false, at(950));
-        assert!(p.is_up(at(1899)) && !p.is_up(at(1900)));
-        // A held key.
+        run(&mut p, 0, 100, 20);
+        run(&mut p, 2000, 166, 40);
+        assert!(p.is_up(at(8500)));
+        run(&mut p, 8640, 250, 4);
+        let left = p.until.unwrap();
+        assert!(left <= at(8640 + 250 * 3 + 1000));
+        run(&mut p, 9640, 250, 8);
+        assert!(!p.is_up(at(11_400)));
+        // And it takes the full pace again to come back.
+        assert_eq!(run(&mut p, 11_640, 166, 30), None);
+        // One second after the last photo.
         let mut p = Passing::default();
-        p.look(Some(0), true, at(0));
-        assert!(p.is_up(at(999)) && !p.is_up(at(1000)));
+        run(&mut p, 0, 100, 20);
+        assert!(p.is_up(at(1900 + 999)) && !p.is_up(at(1900 + 1000)));
     }
 }

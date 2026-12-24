@@ -1769,7 +1769,7 @@ impl AppCore {
         // delay): hide the panel so it isn't a strobing distraction. Otherwise keep it shown +
         // tracking the current photo. Left untouched mid zoom/pan.
         let blazing = nav.is_some() && past_delay;
-        self.tick_passing(blazing);
+        self.tick_passing();
         self.tick_selection(blazing);
         // 4a′. Flash the "Press P to play" hint once on settling on an animated still.
         self.maybe_show_anim_hint(blazing);
