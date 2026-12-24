@@ -29,6 +29,21 @@ impl Rig {
         self.settle();
     }
 
+    /// Until a reading that has begun is over, while the clock stands still. Or a busy computer gets less
+    /// done in a minute that isn't a real one.
+    fn let_it_read(&mut self) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let reads = |r: &Rig| {
+            let view = r.core.library_view.as_ref().unwrap();
+            view.news.reading.is_some() || view.rest.is_some()
+        };
+        while reads(self) {
+            assert!(std::time::Instant::now() < end, "it never came");
+            std::thread::sleep(Duration::from_micros(200));
+            self.core.tick();
+        }
+    }
+
     fn news(&self) -> &crate::library_news::News {
         &self.core.library_view.as_ref().unwrap().news
     }
@@ -212,6 +227,7 @@ fn a_flood_of_photos_is_read_now_and_then() {
     for i in 0..300 {
         r.arrive(&format!("{i:03}"), Some("p"));
         r.pass(200);
+        r.let_it_read();
     }
     r.hear();
     let read = r.lists_read() - read;
