@@ -18,6 +18,7 @@ mod arrows;
 mod audio_tracks;
 mod background;
 mod batch;
+mod bursts;
 mod chapters;
 mod clipboard;
 mod compare;

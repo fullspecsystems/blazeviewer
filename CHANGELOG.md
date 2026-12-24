@@ -26,7 +26,9 @@ with any pre-release suffix carried only by the tag.
 - Command-Delete in an album only takes the photo out of that album. Anywhere else it deletes the photo
   from your library, and macOS asks first. With iCloud Photos, that deletes it on all your
   devices, and in a shared library for everyone. For about 30 days, you can recover it in Photos,
-  under Recently Deleted. A burst shows as one photo, and deleting it deletes the whole burst.
+  under Recently Deleted.
+- A burst shows as one photo, with the number of photos on its thumbnail and in Details. Deleting it
+  deletes the whole burst.
 - Save Rotation works in the library too. It's an edit like those made in Photos, so the original is
   kept, and Revert to Original in Photos brings it back. HDR, Live Photos and the camera data survive.
   Photos you've already edited in Photos are left alone, so you don't lose those edits.

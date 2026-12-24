@@ -159,6 +159,7 @@ impl AppCore {
             return true;
         };
         view.tree_due = true;
+        view.bursts.forget();
         // They may have been put somewhere else in Photos.
         view.zones.borrow_mut().clear();
         *view.spot.borrow_mut() = None;
@@ -268,6 +269,7 @@ impl AppCore {
             }
         }
         self.poll_library_rest();
+        self.poll_bursts();
         self.poll_library_changes();
         self.poll_library_news();
         self.poll_library_answers();
@@ -373,6 +375,7 @@ impl AppCore {
                     if !same {
                         self.emit_panels_changed();
                     }
+                    self.count_bursts();
                 }
                 Ok(Loaded::All(items)) if rest.items_due && self.source.remote() => {
                     rest.items_due = false;

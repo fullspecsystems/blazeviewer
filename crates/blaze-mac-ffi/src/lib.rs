@@ -1028,7 +1028,7 @@ impl AppCoreHandle {
 
     /// The thumb store's change counter — cheap "anything new?" probe per pull.
     fn thumb_dirty(&self) -> u64 {
-        self.core.thumbs.cache.dirty()
+        self.core.thumbs.cache.dirty() + self.core.burst_news()
     }
 
     /// The entry's generation (0 = no thumb yet). Swift skips re-pulling pixels
@@ -1101,6 +1101,11 @@ impl AppCoreHandle {
             return 3;
         }
         0
+    }
+
+    /// How many photos a burst has, for the one that's shown for it. 0 = it isn't one.
+    fn thumb_burst(&self, i: usize) -> usize {
+        self.core.burst_size(i).unwrap_or_default()
     }
 
     /// The item's session rotation override in clockwise quarter turns (0..=3) —
@@ -6463,6 +6468,7 @@ mod ffi {
         fn thumb_day(&self, i: usize) -> String;
         fn thumb_archive(&self, i: usize) -> bool;
         fn thumb_badge(&self, i: usize) -> u8;
+        fn thumb_burst(&self, i: usize) -> usize;
         fn thumb_rotation(&self, i: usize) -> u8;
         fn thumb_failed(&self, i: usize) -> bool;
         fn thumb_items(&self) -> Vec<usize>;

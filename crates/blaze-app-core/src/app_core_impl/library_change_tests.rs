@@ -85,6 +85,9 @@ impl PhotoLibrary for Lib {
             c(CollectionId::Favorites, "", None, false),
         ];
         let held = self.0.lock().unwrap();
+        let bursts = Some(held.0.bursts().len()).filter(|&n| n > 0);
+        let kind = CollectionId::Media(blaze_source::library::MediaKind::Bursts);
+        all.extend(bursts.map(|_| c(kind, "", bursts, false)));
         let albums = held.0.albums.iter();
         all.extend(albums.map(|a| {
             let id = CollectionId::Album(a.id.clone());
@@ -114,6 +117,9 @@ impl PhotoLibrary for Lib {
     }
     fn albums_changed(&self) -> u64 {
         self.0.lock().unwrap().0.albums_changed()
+    }
+    fn bursts(&self) -> crate::bursts::BurstSizes {
+        self.0.lock().unwrap().0.bursts()
     }
     fn can_change(&self) -> bool {
         self.0.lock().unwrap().1 != Mood::ReadOnly
@@ -1493,6 +1499,52 @@ fn it_knows_when_all_of_the_selected_photos_are_favorites() {
     r.core.toggle_favorite(true);
     r.settle();
     assert_eq!(r.holds(CollectionId::Favorites), "");
+}
+
+/// One photo stands for them all, and deleting it deletes them all (the owner chose the number,
+/// 2026-12-24).
+#[test]
+fn a_burst_says_how_many_photos_it_is() {
+    let mut r = rig();
+    let counted = |r: &mut Rig| {
+        r.settle();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while r
+            .core
+            .library_view
+            .as_ref()
+            .unwrap()
+            .bursts
+            .answer
+            .is_some()
+        {
+            r.pass(8);
+            assert!(std::time::Instant::now() < end, "nobody counted");
+        }
+    };
+    let sizes = |r: &Rig| -> Vec<_> { (0..8).filter_map(|i| r.core.burst_size(i)).collect() };
+    assert_eq!((sizes(&r), r.core.burst_news()), (vec![], 0));
+    r.elsewhere(|m| m.bursts = [("b".into(), 30), ("e".into(), 5)].into());
+    r.core.dispatch_action(Action::Refresh);
+    counted(&mut r);
+    assert_eq!((sizes(&r), r.core.burst_news()), (vec![30, 5], 1));
+    let kind = |r: &Rig, item: usize| {
+        let row = r.core.library_rows(item).into_iter().next();
+        format!("{row:?}")
+    };
+    assert!(kind(&r, 1).contains("Burst of 30"), "{}", kind(&r, 1));
+    assert!(!kind(&r, 0).contains("Burst"));
+    // Also in an album of its own.
+    r.open(album("p"));
+    assert_eq!(r.core.burst_size(0), Some(30));
+    r.core.delete_from_library(false);
+    assert_eq!(
+        r.said(),
+        "Deleted a burst of 30. It's in Recently Deleted in Photos."
+    );
+    counted(&mut r);
+    r.open(CollectionId::All);
+    assert_eq!((sizes(&r), r.core.burst_news()), (vec![5], 2));
 }
 
 /// The menu of an album in the panel shows its key, so the panel has to hear about another one. Also

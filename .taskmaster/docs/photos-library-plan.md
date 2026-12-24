@@ -155,7 +155,7 @@ type shows how many there are. Media Types comes last, so that Next Album goes t
 - Bursts show their chosen photo, as in Photos. Measured on macOS 15.8 (2026-12-24, five made-up pictures with a camera's
   burst mark): **deleting the one that's shown deletes the whole burst.** macOS says so: "delete 5 photos? Delete 5 photos from this
   burst?" Favorite, adding to an album and a saved rotation are about the one shown only. Not tried: a burst in which someone
-  has picked favorites. Nothing in Blaze says that a photo is a burst yet (#280).
+  has picked favorites. The thumbnail and Details give the number (#280).
 - Hidden photos are never shown. A photo that's hidden or deleted elsewhere while the library is
   open leaves the deck, and its picture leaves memory. Added photos join with the next step, and the list of albums keeps up by itself (`library_news`, 2026-12-23).
 - Random, slideshow, compare and thumbnails work as in a folder. Thumbnails use Quick.
@@ -588,5 +588,9 @@ from these tests, not from the code.
     SwiftUI makes a context menu ahead of time, so it only shows new keys because `keysToGive` reads `placeKeys`.
   - **What a saved rotation spends its time on** (#288): `PB_PERF=1` prints the wait for the original, drawing, and Photos. On the
     test Mac, with everything there, the first save of a photo takes no longer than the next.
+  - **Bursts say how many they are** (#280, the owner chose the mark with the number, 2026-12-24; Apple hardly shows bursts
+    any more, so it stays this small). `PhotoLibrary::bursts` goes through Photos' own Bursts album: 2 to 6 ms for the album and
+    about 1 ms for each burst on the test Mac. It runs on a worker after the tree, and again only when the number of
+    bursts changes, or with View > Refresh. `includeAllBurstAssets` does nothing for that album, only with a burst's own name.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
     Giz's idea for later: let the 1 s line follow how long recent downloads really took.

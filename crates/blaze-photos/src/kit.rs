@@ -13,6 +13,7 @@ use crate::connection::Watching;
 use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
+use blaze_app_core::bursts::BurstSizes;
 use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
 use blaze_app_core::library_fetch::{
     Connection, DiskSpace, Event, Known, PhotoProvider, Reach, Sink, Want,
@@ -298,6 +299,28 @@ impl PhotoLibrary for PhotosLibrary {
 
     fn has_any(&self, photos: &[PhotoId]) -> bool {
         crate::edit::has_any(photos)
+    }
+
+    fn bursts(&self) -> BurstSizes {
+        autoreleasepool(|_| {
+            let album = CollectionId::Media(MediaKind::Bursts);
+            let shown = photos_in(&album, None).map(|f| listed(&f));
+            let size = |photo: Retained<PHAsset>| {
+                // SAFETY: plain property reads, and a class method with a burst's own name and options
+                // that are ours.
+                unsafe {
+                    let burst = photo
+                        .burstIdentifier()
+                        .filter(|_| photo.representsBurst())?;
+                    let options = PHFetchOptions::new();
+                    options.setIncludeAllBurstAssets(true);
+                    let all =
+                        PHAsset::fetchAssetsWithBurstIdentifier_options(&burst, Some(&options));
+                    Some((photo.localIdentifier().to_string().into(), all.count()))
+                }
+            };
+            shown.into_iter().flatten().filter_map(size).collect()
+        })
     }
 
     fn can_change(&self) -> bool {

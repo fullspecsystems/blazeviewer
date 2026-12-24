@@ -668,9 +668,12 @@ impl AppCore {
             view.tree.reveal(&new); // the list may have it already
             view.reveal = Some(new);
         }
-        let said = match undone && turned {
-            true => "Rotation undone".into(),
-            false => change.said(&album, &did, photos),
+        let view = self.library_view.as_ref();
+        let burst = view.filter(|_| matches!(change, Change::Delete { .. }));
+        let said = match burst.and_then(|v| v.bursts.deleted(&did.photos, photos)) {
+            Some(burst) => burst,
+            None if undone && turned => "Rotation undone".into(),
+            None => change.said(&album, &did, photos),
         };
         self.show_toast_icon(&said, icon);
         if let (true, Change::Turn { photo, turns }) = (undone, &change) {

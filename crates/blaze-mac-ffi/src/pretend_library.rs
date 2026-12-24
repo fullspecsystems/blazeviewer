@@ -149,7 +149,12 @@ impl PretendLibrary {
             let photos = files.iter().enumerate().filter_map(|(i, p)| item(i, p));
             let mut photos: Vec<LibraryItem> = photos.collect();
             blaze_source::library::sort_by_date(&mut photos, LibraryOrder::NewestFirst);
-            Arc::new(Mutex::new(LibraryModel::new(photos, albums)))
+            let mut model = LibraryModel::new(photos, albums);
+            let sizes = model.photos.iter();
+            model.bursts = sizes
+                .filter_map(|p| Some((p.id.clone(), burst_of(&p.id)?)))
+                .collect();
+            Arc::new(Mutex::new(model))
         })
     }
 
@@ -163,6 +168,7 @@ impl PretendLibrary {
             CollectionId::Media(MediaKind::Videos) => {
                 matches!(item.kind, LibraryKind::Video { .. })
             }
+            CollectionId::Media(MediaKind::Bursts) => burst_of(&item.id).is_some(),
             CollectionId::Media(_) => item.kind == LibraryKind::LivePhoto,
             _ => true,
         });
@@ -171,6 +177,12 @@ impl PretendLibrary {
         }
         items
     }
+}
+
+/// `puffins burst 30.jpg` stands for thirty photos.
+fn burst_of(id: &str) -> Option<usize> {
+    let name = Path::new(id).file_stem()?.to_str()?;
+    name.rsplit_once(" burst ")?.1.parse().ok()
 }
 
 /// The film of a Live Photo.
@@ -229,7 +241,7 @@ impl PhotoLibrary for PretendLibrary {
                         ..own(id)
                     }
                 };
-                let mut kinds = [MediaKind::Videos, MediaKind::LivePhotos]
+                let mut kinds = [MediaKind::Videos, MediaKind::LivePhotos, MediaKind::Bursts]
                     .map(count)
                     .to_vec();
                 kinds.retain(|c| c.count != Some(0));
@@ -287,6 +299,10 @@ impl PhotoLibrary for PretendLibrary {
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         std::thread::sleep(list_takes().unwrap_or_default());
         self.list(which, order)
+    }
+
+    fn bursts(&self) -> blaze_app_core::bursts::BurstSizes {
+        self.model().lock().unwrap().bursts()
     }
 
     fn date_text(&self, taken: i64, _: Option<&str>) -> Option<String> {

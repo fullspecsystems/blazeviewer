@@ -195,7 +195,8 @@ impl AppCore {
             LibraryKind::Animated => "Photo",
             LibraryKind::Video { .. } => "Video",
         };
-        rows.push(pair("Kind", kind.into()));
+        let burst = self.burst_size(item).map(|n| format!("Burst of {n}"));
+        rows.push(pair("Kind", burst.unwrap_or(kind.into())));
         let taken = self.library_date_in_full(item);
         rows.extend(taken.map(|when| pair("Taken", when)));
         rows.extend(self.library_spot(item).map(|name| pair("Place", name)));

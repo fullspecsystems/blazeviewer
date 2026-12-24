@@ -413,8 +413,24 @@ struct ThumbCell: View {
 
     @ViewBuilder
     private var badge: some View {
+        let burst = model.thumbBurst(index)
         let kind = model.thumbBadge(index)
-        if kind != 0 {
+        if burst > 0 {
+            // Deleting it takes all of them, so the number is there too (the owner's choice).
+            HStack(spacing: 3) {
+                Image(systemName: FolderTreePanelView.mediaIcons[10])
+                Text("\(burst)").monospacedDigit()
+            }
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.5), in: Capsule())
+            .padding(4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Burst of \(burst)")
+        } else if kind != 0 {
             VStack {
                 Spacer()
                 HStack {

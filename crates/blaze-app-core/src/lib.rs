@@ -57,6 +57,7 @@ pub mod archive;
 pub mod archive_open;
 pub mod background;
 pub mod batch;
+pub mod bursts;
 pub mod config;
 pub mod contract;
 pub mod cues;

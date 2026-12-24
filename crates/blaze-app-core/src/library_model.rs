@@ -21,6 +21,8 @@ pub struct LibraryModel {
     pub photos: Vec<LibraryItem>,
     pub albums: Vec<Album>,
     pub deleted: Vec<PhotoId>,
+    /// How many photos there are behind the one that's shown for a burst, with that one.
+    pub bursts: crate::bursts::BurstSizes,
     /// Photos someone has edited in Photos.
     pub edited: HashSet<PhotoId>,
     /// How far each photo has been turned here, in quarters.
@@ -85,6 +87,13 @@ impl LibraryModel {
         let mut left = read.clone();
         left.retain(|id| there.contains(id));
         left != now
+    }
+
+    /// The bursts that are still there.
+    pub fn bursts(&self) -> crate::bursts::BurstSizes {
+        let mut sizes = self.bursts.clone();
+        sizes.retain(|id, _| self.photos.iter().any(|p| p.id == *id));
+        sizes
     }
 
     pub fn has_any(&self, photos: &[PhotoId]) -> bool {

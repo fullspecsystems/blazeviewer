@@ -78,6 +78,11 @@ pub trait PhotoLibrary: PhotoProvider {
     fn has_any(&self, _photos: &[PhotoId]) -> bool {
         true
     }
+    /// How many photos each burst has, by the photo that's shown for it. Takes about a millisecond for
+    /// each, so this belongs on a worker.
+    fn bursts(&self) -> crate::bursts::BurstSizes {
+        Default::default()
+    }
     /// Whether it does any changes at all. Until it does, no command offers them.
     fn can_change(&self) -> bool {
         false
@@ -214,6 +219,7 @@ pub struct LibraryView {
     pub(crate) again: Option<Again>,
     /// What's new in the library since the album on screen was read.
     pub(crate) news: crate::library_news::News,
+    pub(crate) bursts: crate::bursts::Bursts,
     /// Someone has been told why pictures stay small.
     pub(crate) said_low_space: bool,
     pub(crate) said_low_data: bool,
@@ -290,6 +296,7 @@ impl LibraryView {
             tree_due: true,
             again: None,
             news: Default::default(),
+            bursts: Default::default(),
             said_low_space: false,
             said_low_data: false,
             said_trouble: None,

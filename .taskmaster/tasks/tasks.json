@@ -3062,8 +3062,8 @@
       {
         "id": 280,
         "title": "Apple Photos: say that a photo is a burst (Mac)",
-        "description": "The owner, 2026-12-24: \"I think we just show one image for those, and not like, all 30 from the burst, right?\" Right, and nothing in Blaze says so. Deleting that one deletes the whole burst (measured, see the plan), and only macOS's question gives the number. IDEAS: \"Burst of 30\" in Details and a small mark on the thumbnail, and \"Deleted a burst of 30\" afterwards. PhotoKit: representsBurst, burstIdentifier, and includeAllBurstAssets for the number. The owner sees a mockup first. Looking through a burst's photos and keeping the best would be a feature of its own.",
-        "status": "pending",
+        "description": "The owner, 2026-12-24: \"I think we just show one image for those, and not like, all 30 from the burst, right?\" Right, and nothing in Blaze says so. Deleting that one deletes the whole burst (measured, see the plan), and only macOS's question gives the number. IDEAS: \"Burst of 30\" in Details and a small mark on the thumbnail, and \"Deleted a burst of 30\" afterwards. PhotoKit: representsBurst, burstIdentifier, and includeAllBurstAssets for the number. The owner sees a mockup first. Looking through a burst's photos and keeping the best would be a feature of its own. DECIDED 2026-12-24: the owner chose B, the mark with the number, and noted that Apple has pushed bursts into the background, so it stays small. BUILT the same day: the number on the thumbnail, \"Burst of 30\" in Details, and the number in the message after deleting. Tried on the test Mac with a made-up burst of five. Not tried: real bursts from an iPhone, and one in which someone has picked favorites. Looking through a burst is #289.",
+        "status": "review",
         "priority": "medium",
         "dependencies": [
           88
@@ -3153,6 +3153,17 @@
         "priority": "medium",
         "dependencies": [
           258
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 289,
+        "title": "Apple Photos: look through the photos of a burst (Mac)",
+        "description": "The owner, 2026-12-24: \"We can probably work on viewing them all later if that's even possible. But it's not something I would prioritize.\" It's possible: PhotoKit gives all photos of a burst by its name (`fetchAssetsWithBurstIdentifier` with `includeAllBurstAssets`). Open: how someone gets in and out (a burst as a place of its own, like an album?), and whether to choose the best one there.",
+        "status": "pending",
+        "priority": "low",
+        "dependencies": [
+          280
         ],
         "subtasks": []
       }

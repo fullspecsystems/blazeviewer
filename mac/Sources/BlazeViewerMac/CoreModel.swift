@@ -1805,6 +1805,8 @@ final class CoreModel {
     func thumbName(_ i: Int) -> String { core.thumb_name(UInt(i)).toString() }
     func thumbDay(_ i: Int) -> String { core.thumb_day(UInt(i)).toString() }
     func thumbBadge(_ i: Int) -> Int { Int(core.thumb_badge(UInt(i))) }
+    /// How many photos it stands for as a burst. 0 = it isn't one.
+    func thumbBurst(_ i: Int) -> Int { Int(core.thumb_burst(UInt(i))) }
     /// Whether the cell is an archive door — it draws the folder artwork instead of a
     /// thumbnail, which it has none of (task #105). Typed off the path: the strip never
     /// opens an archive to fill a cell.
