@@ -3001,8 +3001,8 @@
           {
             "id": 29,
             "title": "R7: Changelog and website notes for the library",
-            "description": "",
-            "status": "pending"
+            "description": "Written for the release that switches changes on (#258.8): both would promise too much without it.",
+            "status": "done"
           },
           {
             "id": 30,

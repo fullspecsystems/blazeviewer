@@ -6,6 +6,38 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan · The Apple Photos library (Mac only)**
+
+The largest news of the next release. It needs a guide of its own, and a place on the home page.
+
+- **Opening:** File ▸ Open Photos Library (⌥⌘O), or the button on the blank window. macOS asks for access once.
+  After "Don't Allow", trying again leads to System Settings ▸ Privacy & Security ▸ Photos. It's the library that
+  Photos uses. Other `.photoslibrary` files show a card. Windows and Linux can't open any.
+- **Finding your way:** the Albums panel has All Photos, Favorites, your albums and folders, and media types. ⌘← and ⌘→ go
+  from album to album, and Open Parent (**All Photos** in the Go menu) shows the photo among all the others. **Home**, or the
+  small arrow beside the open album, goes to the newest photo.
+- **Dates:** ⌘G takes a date or time as people write it: "aug 24 2019 3pm", "last summer", "2 years ago". ⌥⌘← and ⌥⌘→ go
+  month by month. Times are local to where the photo was taken. Places come from a list inside the app (GeoNames),
+  so nothing is sent anywhere.
+- **iCloud:** a small picture shows at once, the original after about half a second on a photo. Photos keeps what it
+  downloads. Say this plainly: 1,000 photos you stop at are about 4 GB. **Settings ▸ General ▸ Photos from
+  iCloud**: Conserve, Automatic, Full quality. Under 16 GB free, nothing is downloaded for browsing.
+- **Changing it:** only on a command. Number keys (Quick Sort) add to albums, and Add to Album lists them all. Also Favorite, New
+  Album and Remove from Album. Undo works for all of these.
+- **Deleting, in words nobody can misread:** ⌘⌫ in an album only takes the photo out of that album. In All Photos and
+  Favorites it deletes from the library, and in an album that's **⌥⌘⌫**. macOS asks. With iCloud Photos the photo goes from every
+  device, and in an iCloud Shared Photo Library for everyone in it. Blaze can't tell shared photos from
+  one's own, and can't undo a deletion. Photos ▸ Recently Deleted keeps it for about 30 days.
+- **By itself:** photos that arrive join with the next step. One that was edited in Photos needs View ▸ Refresh.
+- **Privacy guide:** Blaze keeps no list of what was viewed, and no copies. Photos' own downloads stay with Photos. Hidden photos
+  are never shown.
+- **Not yet:** search, saving a rotation, copying or exporting a library's videos, AI descriptions, moving
+  albums into another order.
+- Pictures: the library with the Albums panel, Go to Date/Time, the bar for selected photos. Only with test
+  photos, never someone's own library.
+- **Before the release:** `changes_offered()` in `crates/blaze-photos/src/lib.rs` has to be switched on, or none of the
+  changing is there.
+
 **Unreleased · Rowan · Selecting photos (all platforms)**
 
 - **V** selects the photo on screen or takes it out. A large round check in the window's top right
@@ -54,8 +86,9 @@ the published manual. Use the Git history of this file for earlier releases.
 
 **Unreleased · Rowan · Apple photo libraries stay closed (all platforms)**
 
-- A `.photoslibrary` (or an iPhoto or Aperture library) shows as one item with a card:
-  "Blaze Viewer doesn't support Apple photo libraries yet." Before, a folder scan went
+- A `.photoslibrary` (or an iPhoto or Aperture library) shows as one item with a card. On Windows and
+  Linux it says "Blaze Viewer doesn't support Apple photo libraries yet.", and on the Mac how to open one's
+  own library. Before, a folder scan went
   inside, showed the library's internal files, and on the Mac made macOS ask for access
   to every photo.
 - Opened directly, the library shows in its folder, like a file. It isn't in the folder list.

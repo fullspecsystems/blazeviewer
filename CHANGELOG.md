@@ -9,11 +9,31 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **Your Apple Photos library, on the Mac.** Choose File > Open Photos Library (Option-Command-O) to
+  browse it at Blaze's speed, with your albums, favorites and media types in the panel on the left.
+  Videos and Live Photos play. macOS asks for your permission first. Hidden photos stay hidden.
+- Photos that are only in iCloud show right away in a smaller size, and the original loads when you
+  stay on one for a moment. Photos keeps what it downloads on your Mac. With less than 16 GB free,
+  Blaze stops loading originals as you browse. To use less space, or to load more ahead, change
+  Photos from iCloud in Settings > General.
+- In the library, Command-G goes to a date or time. Type it any way you like, such as "aug 2019" or
+  "yesterday evening". The date and place a photo was taken show in the info line and in Details, in the
+  local time of that place. Blaze looks places up on your Mac, not on the internet.
+- Add photos to your albums from a list or with the Quick Sort number keys, make new albums, mark
+  favorites, and take photos out of an album. Undo takes back each of these.
+- Command-Delete in an album only takes the photo out of that album. Anywhere else it deletes the photo
+  from your library, and macOS asks first. With iCloud Photos, that deletes it on all your
+  devices, and in a shared library for everyone. For about 30 days, you can recover it in Photos,
+  under Recently Deleted.
+- Photos that arrive while the library is open, such as from your iPhone, show up by themselves. After
+  you edit one in Photos, choose View > Refresh.
+- Not in the library yet: search, saving rotations, copying or exporting videos, and AI
+  descriptions.
 - **Select photos, then move, copy or delete them together.** Press V to select the photo you see,
   or point at its thumbnail and click the circle. Shift-click a circle to select everything in
   between. A round check marks what's selected.
 - The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
-  slideshow then go through those alone. The buttons below send them to one of your Quick Sort
+  slideshow then go through those alone. The buttons below send files to one of your Quick Sort
   folders or to the Trash, and one Undo brings them all back.
 - Each folder keeps its selection until you quit. Nothing about it is saved, so Blaze asks before
   it quits when five or more photos are selected.
@@ -34,8 +54,8 @@ with any pre-release suffix carried only by the tag.
 
 - Blaze leaves Apple photo libraries alone. Opening your Pictures folder no longer looks inside
   Photos Library, shows its internal copies or asks for access to all your photos. The library
-  gets a card saying it isn't supported yet, and nothing in Blaze can move, change or delete a
-  file inside one.
+  gets a card of its own, and nothing in Blaze can move, change or delete a file inside one. On the
+  Mac, the card says how to open your library. Windows and Linux can't open one yet.
 - Tab hides the Thumbnails panel when it's the only panel open, and brings it back.
 - On the Mac, the slideshow time in the toolbar counts along while you hold [ or ].
 - On the Mac, videos no longer flash black for a moment when they start.
