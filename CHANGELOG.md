@@ -14,8 +14,8 @@ with any pre-release suffix carried only by the tag.
   Videos, Live Photos and animated images play, and a Live Photo set to Loop or Bounce repeats. macOS
   asks for your permission first. Hidden photos stay hidden.
 - All Photos goes from the oldest photo to the newest, like in Photos, and opens at your newest one. Space
-  goes forward in time and Backspace (⌫) back. At either end Blaze stops and tells you, and pressing the
-  same key again takes you to the other end.
+  goes forward in time and Backspace (⌫) back. After the newest photo comes the oldest again, and Blaze
+  tells you when that happens and which key takes you back.
 - Photos that are only in iCloud show right away in a smaller size, and the original loads when you
   stay on one for a moment. Photos keeps what it downloads on your Mac. With less than 16 GB free,
   Blaze stops loading originals as you browse. To use less space, or to load more ahead, change

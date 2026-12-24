@@ -17,8 +17,8 @@ The largest news of the next release. It needs a guide of its own, and a place o
   from album to album, and Open Parent (**All Photos** in the Go menu) shows the photo among all the others. **Home**, or the
   small arrow beside the open album, goes to the newest photo.
 - **The order:** All Photos, Favorites and the media types go from oldest to newest, like in Apple's Photos, and open at the newest
-  photo. Space goes forward in time, ⌫ back. At either end, the first press stops with a message ("This is the newest photo. ⌫ goes
-  back, Space starts from the oldest."), and a second one goes round. Albums keep the order from Photos and start at their first photo.
+  photo. Space goes forward in time, ⌫ back. Past the newest photo comes the oldest, with a message: "Now at the oldest photo. ⌫ goes
+  back to the newest." Albums keep the order from Photos and start at their first photo.
 - **Dates:** ⌘G takes a date or time as people write it: "aug 24 2019 3pm", "last summer", "2 years ago". ⌥⌘← and ⌥⌘→ go
   month by month. Times are local to where the photo was taken. Places come from a list inside the app (GeoNames),
   so nothing is sent anywhere.

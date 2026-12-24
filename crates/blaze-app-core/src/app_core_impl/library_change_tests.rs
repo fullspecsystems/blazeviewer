@@ -1500,10 +1500,6 @@ fn nothing_random_is_left_after_undoing_it_all() {
         if !r.deck().is_empty() {
             r.core.advance(Nav::Forward);
             r.settle();
-            if r.said().starts_with("This is the ") {
-                r.core.advance(Nav::Backward); // it was the last one, and stayed
-                r.settle();
-            }
         }
         let view = r.core.library_view.as_ref().unwrap();
         let mut there = r.holds(view.current.clone().unwrap());

@@ -370,9 +370,6 @@ impl AppCore {
         if self.displayed_item != self.target_item {
             return;
         }
-        if self.stops_at_the_end(nav, how) {
-            return;
-        }
         self.leave_the_end();
         // Motion on screen (an animation or a Live Photo session) is replaced by the next
         // item's present; when the index doesn't change (a one-item deck) nothing would
@@ -391,7 +388,8 @@ impl AppCore {
         // moved (manual nav during a slideshow steers it). The slideshow's own
         // `advance(self.last_nav)` calls are then idempotent here.
         self.last_nav = nav;
-        let from = self.playlist.current();
+        let from = self.step_from();
+        let at = self.playlist.current();
         if !self.step_to_selected(nav) {
             match nav {
                 Nav::Forward => self.playlist.next(),
@@ -400,11 +398,9 @@ impl AppCore {
                 Nav::RandomPrev => self.playlist.random_prev(),
             }
         }
-        if self.join_new(Some((nav, from))) {
-            return;
-        }
+        let up = self.join_new(Some((nav, at))) || self.close_gaps(nav);
         self.say_went_round(nav, from, how);
-        if self.close_gaps(nav) {
+        if up {
             return;
         }
         self.follow_playlist();

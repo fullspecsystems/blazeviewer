@@ -828,9 +828,6 @@ fn a_photo_that_goes_elsewhere_leaves_the_one_on_screen_alone() {
     r.forward();
     assert_eq!(r.at().1.as_deref(), Some("e"));
     r.forward();
-    assert_eq!(r.at().1.as_deref(), Some("e"), "the last one there is");
-    r.pass(900);
-    r.forward();
     assert_eq!(r.at().1.as_deref(), Some("a"));
 }
 
@@ -872,7 +869,6 @@ fn no_way_of_moving_shows_a_photo_thats_gone() {
         for (n, &from) in left.iter().enumerate() {
             for nav in [Nav::Forward, Nav::Backward, Nav::Random, Nav::RandomPrev] {
                 let mut r = opened();
-                r.core.native_toast = true;
                 r.core.thumb_jump(from);
                 r.pass(16);
                 r.fake.lose(&ids);
@@ -882,18 +878,6 @@ fn no_way_of_moving_shows_a_photo_thats_gone() {
                 let about = format!("{ids} went, {nav:?} from {}", name(from));
                 r.core.advance(nav);
                 r.pass(50);
-                let end = match nav {
-                    Nav::Forward => n + 1 == left.len(),
-                    Nav::Backward => n == 0,
-                    _ => false,
-                };
-                if end {
-                    assert_eq!(r.at().1, Some(name(from)), "{about}");
-                    assert!(r.said().unwrap().starts_with("This is the "), "{about}");
-                    r.pass(900);
-                    r.core.advance(nav);
-                    r.pass(50);
-                }
                 let to = r.at().1.unwrap();
                 assert!(left.iter().any(|&i| name(i) == to), "{about}: {to}");
                 let step = match nav {
@@ -1987,60 +1971,67 @@ fn how_long_it_takes_with_a_huge_library() {
     }
 }
 
-/// The owner, 2026-12-24: "we need some affordance to show that you wrapped around". The other end of a
-/// library is years away, so it stops first.
+/// The owner, 2026-12-24: "we need some affordance to show that you wrapped around", and "don't prevent
+/// the key from doing its job".
 #[test]
-fn a_library_stops_at_its_ends_and_goes_round_when_asked_again() {
+fn a_library_goes_round_at_once_and_says_how_to_get_back() {
     let mut r = opened();
     r.core.native_toast = true;
     let key = |a| r.core.keymap.menu_hint(a, false).unwrap().shortcut_label();
     let (next, prev) = (key(Action::Next), key(Action::Prev));
     let here = |r: &Rig| r.at().1.unwrap();
-    r.core.advance(Nav::Backward);
-    r.pass(50);
-    let newest =
-        format!("This is the newest photo. {next} goes back, {prev} starts from the oldest.");
-    assert_eq!((here(&r), r.said()), ("a".into(), Some(&*newest)));
-    // Quick taps haven't read it yet, and holding the key isn't an answer.
-    for _ in 0..3 {
-        r.core.advance(Nav::Backward);
-        r.pass(100);
-    }
-    r.core.held.insert(crate::BlazeKey::Backspace, Action::Prev);
-    r.core.hold_start = Some(r.core.now);
+    let step = |r: &mut Rig, nav, ms| {
+        r.core.advance(nav);
+        r.pass(ms);
+    };
+    step(&mut r, Nav::Backward, 50);
+    let oldest = format!("Now at the oldest photo. {next} goes back to the newest.");
+    assert_eq!((here(&r), r.said()), ("f".into(), Some(&*oldest)));
+    // Someone who taps along quickly can still read it, and it goes with the next step after that.
+    step(&mut r, Nav::Backward, 100);
+    assert_eq!((here(&r), r.said()), ("e".into(), Some(&*oldest)));
     r.pass(1500);
-    r.core.held.clear();
+    step(&mut r, Nav::Backward, 50);
+    assert_eq!((here(&r), r.said()), ("d".into(), None));
+    // The way back works.
+    r.jump("f");
+    r.pass(50);
+    step(&mut r, Nav::Forward, 50);
+    let newest = format!("Now at the newest photo. {prev} goes back to the oldest.");
     assert_eq!((here(&r), r.said()), ("a".into(), Some(&*newest)));
-    r.core.advance(Nav::Backward);
-    r.pass(50);
-    assert_eq!((here(&r), r.said()), ("f".into(), None), "round it goes");
-    // The other end, and this time someone turns back.
-    r.core.advance(Nav::Forward);
-    r.pass(1000);
-    let oldest = format!("This is the oldest photo. {prev} goes on, {next} goes to the newest.");
-    assert_eq!((here(&r), r.said()), ("f".into(), Some(&*oldest)));
-    r.core.advance(Nav::Backward);
-    r.pass(50);
-    assert_eq!((here(&r), r.said()), ("e".into(), None));
-    // The message has long gone: whoever presses now hasn't seen it.
-    r.core.advance(Nav::Forward);
-    r.pass(50);
-    r.core.advance(Nav::Forward);
-    r.pass(8000);
-    r.core.advance(Nav::Forward);
-    r.pass(50);
-    assert_eq!((here(&r), r.said()), ("f".into(), Some(&*oldest)));
 }
 
 #[test]
-fn a_held_key_stops_at_the_end_of_a_library() {
+fn a_held_key_goes_round_a_library_too() {
     let mut r = opened();
     r.core.native_toast = true;
+    r.jump("e");
     r.core.held.insert(crate::BlazeKey::Space, Action::Next);
     r.core.hold_start = Some(r.core.now);
-    r.pass(6000);
-    assert_eq!(r.at().1.as_deref(), Some("f"));
-    assert_eq!(r.said(), None, "said once, and gone again");
+    let mut said = Vec::new();
+    for _ in 0..40 {
+        r.pass(50);
+        said.extend(r.said().map(String::from));
+    }
+    assert!(said[0].starts_with("Now at the newest photo."), "{said:?}");
+}
+
+/// What's new joins with the step that goes round, and moves all the others.
+#[test]
+fn going_round_is_noticed_when_something_new_joins_with_it() {
+    let mut r = opened_at_the_newest(0);
+    r.fake.shorter.store(true, Ordering::Relaxed);
+    let what = r.fake.list(&CollectionId::All, LibraryOrder::OldestFirst);
+    let view = r.core.library_view.as_mut().unwrap();
+    view.news.here = Some(crate::library_news::Fresh {
+        of: CollectionId::All,
+        turns: 0,
+        what,
+    });
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("e"), "the oldest one now");
+    assert!(r.said().unwrap().starts_with("Now at the oldest photo."));
 }
 
 /// Albums keep the order someone gave them, and are mostly small.
@@ -2069,10 +2060,8 @@ fn a_slideshow_goes_round_a_library_and_says_so() {
     }
     assert!(r.core.slideshow.on);
     assert_ne!(r.at().1.as_deref(), Some("f"));
-    assert!(
-        said.contains(&"Back to the newest photo".into()),
-        "{said:?}"
-    );
+    let round = |s: &String| s.starts_with("Now at the newest photo.");
+    assert!(said.iter().any(round), "{said:?}");
 }
 
 /// What the owner chose on 2026-12-24, and what every library opens with. `n`: this many of the newest
@@ -2122,23 +2111,6 @@ fn a_library_opens_at_its_newest_photo_and_next_goes_forward_in_time() {
     // An album is as someone arranged it, and begins at the beginning.
     r.core.open_collection(album("3"));
     r.settle();
-    assert_eq!(r.at().1.as_deref(), Some("f"));
-}
-
-/// The first Next after opening always lands here.
-#[test]
-fn the_newest_photo_says_that_it_is_the_newest() {
-    let mut r = opened_at_the_newest(0);
-    let key = |a| r.core.keymap.menu_hint(a, false).unwrap().shortcut_label();
-    let (next, prev) = (key(Action::Next), key(Action::Prev));
-    r.core.advance(Nav::Forward);
-    r.pass(900);
-    assert_eq!(r.at().1.as_deref(), Some("a"));
-    let said =
-        format!("This is the newest photo. {prev} goes back, {next} starts from the oldest.");
-    assert_eq!(r.said(), Some(&*said));
-    r.core.advance(Nav::Forward);
-    r.pass(50);
     assert_eq!(r.at().1.as_deref(), Some("f"));
 }
 

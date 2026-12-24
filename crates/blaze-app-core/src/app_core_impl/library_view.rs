@@ -217,12 +217,15 @@ impl AppCore {
         // The one on screen is only read again, and stays up until all of it is here.
         let quickly = view.current.as_ref() != Some(&what);
         let reader = self.library_readers.clone();
+        let timed = self.perf.enabled().then(Instant::now);
         std::thread::spawn(move || {
             let _reader = reader;
+            let begun = timed.map(|t| t.elapsed());
             if first {
                 // Before the reading, so that nothing can leave unnoticed in between.
                 library.watch(wake.clone());
             }
+            let watching = timed.map(|t| t.elapsed());
             let tell = |loaded| {
                 if tx.send(loaded).is_ok() {
                     wake();
@@ -234,7 +237,19 @@ impl AppCore {
                 _ if ready.is_some() => tell(Loaded::All(ready.unwrap_or_default())),
                 Some(start) if !start.items.is_empty() => {
                     let known = start.items.len();
+                    let found = timed.map(|t| t.elapsed());
                     tell(Loaded::First(start.list(), known));
+                    if let (Some(t), Some(a), Some(b), Some(c)) = (timed, begun, watching, found) {
+                        eprintln!(
+                            "[perf] library: {}: the worker began after {} ms, watched after {} ms, had the \
+                             first ones after {} ms, and passed them on after {} ms",
+                            asked.kind(),
+                            a.as_millis(),
+                            b.as_millis(),
+                            c.as_millis(),
+                            t.elapsed().as_millis()
+                        );
+                    }
                     // Also when that was all: a library only watches what it has listed in full.
                     tell(Loaded::All(library.items(&asked, order)));
                 }

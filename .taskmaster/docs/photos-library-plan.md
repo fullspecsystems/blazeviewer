@@ -416,9 +416,9 @@ from these tests, not from the code.
   and Space went back in time, which someone who tried it didn't expect). The same for Favorites and the media types. Home and the
   arrow go by date, so they still lead to the newest photo. There's no option to turn it around: `LibraryOrder::NewestFirst` is only
   used by tests.
-- **The ends** (the same day): a list by date stops at each end and says so, and a second press goes round (`ends.rs`). It names the keys
-  that are set. Presses within 0.6 s of the message don't count, and holding the key doesn't either. Folders and albums go
-  round at once and say so. A slideshow goes round too, in the direction someone last went.
+- **The ends** (the same day): Next and Previous go round at once, everywhere, also when held, and a message says so afterwards
+  (`ends.rs`). In a list by date it names the key for the way back. For an hour a list by date stopped first and went round with a
+  second press. The owner tried it: "I probably wouldn't prevent a user from navigating", "don't prevent the key from doing its job".
   Order by date added belongs with Sort By (#243): we found no way to read which order someone chose
   in Photos.
 - **Resting on a photo brings the full one** (2026-12-23, after a first look around): no step in between
