@@ -23,7 +23,7 @@ pub(crate) enum Mood {
     Slow,
     /// Has asked whoever sits there, and does nothing until they answer: `late` holds their no.
     Asking,
-    /// Changes nothing for anyone, as Apple's library does here until that's been tried.
+    /// Changes nothing for anyone.
     ReadOnly,
 }
 

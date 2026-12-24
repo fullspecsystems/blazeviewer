@@ -574,6 +574,7 @@ from these tests, not from the code.
   - **Slides keep their pace** (Giz found a stutter at 0.1 s a slide: every slide waited for 250 ms before anything was
     prepared, and up to 3 s for a better picture). Measured by Giz: a 1024 px picture that's on the Mac takes 1.0 ms
     at the median and 4.9 ms at most. 24 of 100 photos that are only in iCloud have one too.
+  - **Changing the library is on for every build** since 2026-12-24 (the owner). `BLAZE_PHOTOS_CHANGES=0` switches it off.
   - **Animated or not, the file decides** (#281, 2026-12-24). Photos calls every GIF animated, also with one frame. Its
     file is looked at when it's here (`LibraryFetch.moves`), for the hint, Details, P and Save Rotation. Measured on the test
     Mac: a GIF with one frame can be turned (it becomes a HEIC, as every edit but a JPEG's does) and turned back with nothing left.

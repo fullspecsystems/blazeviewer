@@ -43,8 +43,6 @@ The largest news of the next release. It needs a guide of its own, and a place o
   all the others in Blaze, and Shared Albums don't show at all.
 - Pictures: the library with the Albums panel, Go to Date/Time, the bar for selected photos. Only with test
   photos, never someone's own library.
-- **Before the release:** `changes_offered()` in `crates/blaze-photos/src/lib.rs` has to be switched on, or none of the
-  changing is there.
 
 **Unreleased · Rowan · Selecting photos (all platforms)**
 

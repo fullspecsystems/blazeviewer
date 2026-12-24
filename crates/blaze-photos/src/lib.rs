@@ -3,7 +3,7 @@
 //! `.taskmaster/docs/photos-library-plan.md`.
 //!
 //! **View only**, but for `edit.rs` and `turn.rs`: the changes someone asks for by a command of their own (task
-//! #258). They're off until they've been tried on a test library ([`changes_offered`]). PhotoKit has no
+//! #258), unless they're switched off ([`changes_offered`]). PhotoKit has no
 //! read-only permission, so that's a promise of this code, not of the system: no `perform…Changes` and
 //! no change request anywhere else.
 //!
@@ -32,11 +32,10 @@ mod workers;
 #[cfg(target_os = "macos")]
 pub use kit::{access, ask_for_access, PhotosLibrary};
 
-/// Whether changing the library is offered. Not yet: only a test library may be changed so far, and
-/// whoever tries that says so with `BLAZE_PHOTOS_CHANGES=1`. When it becomes true for everyone, macOS's
-/// question about access (`NSPhotoLibraryUsageDescription`) must say it in the same release.
+/// Whether changing the library is offered. It is since 2026-12-24, when the owner had tried it on their
+/// own. `BLAZE_PHOTOS_CHANGES=0` switches it off, for looking at a library that nothing may happen to.
 pub fn changes_offered() -> bool {
-    std::env::var_os("BLAZE_PHOTOS_CHANGES").is_some_and(|v| v == "1")
+    std::env::var_os("BLAZE_PHOTOS_CHANGES").is_none_or(|v| v != "0")
 }
 
 /// Whether Blaze may look at the library.
