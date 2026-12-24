@@ -45,7 +45,9 @@ with any pre-release suffix carried only by the tag.
   between. A round check marks what's selected.
 - The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
   slideshow then go through those alone. The buttons below send files to one of your Quick Sort
-  folders or to the Trash, and one Undo brings them all back.
+  folders or to the Trash, and one Undo brings them all back. The first button says Copy to… when
+  every Quick Sort folder you've set copies. On a drive without a Recycle Bin, Blaze asks before it
+  deletes them for good, and nothing changes until you answer.
 - While photos are selected, a small count at the top right shows how many. Click its circle to select or
   deselect the photo you see, and its number to look at all of them. Point at it to see the X that
   deselects them all. Undo brings a selection back.
@@ -80,6 +82,8 @@ with any pre-release suffix carried only by the tag.
 
 ### Fixed
 
+- On Windows and Linux, Configure Slots… in the Quick Sort menus opens Settings on its Quick Sort tab,
+  not General.
 - On Windows, a folder whose name has an "&" in it shows its name in full in the Quick Sort menus. The
   "&" went missing and the next letter was underlined.
 - On Windows, clicking a panel right after closing a right-click menu works without moving the mouse

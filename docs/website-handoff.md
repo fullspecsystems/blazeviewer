@@ -96,8 +96,10 @@ The largest news of the next release. It needs a guide of its own, and a place o
 - **All | Selected** at the top of the Thumbnails panel, also **Shift+V**. While it shows Selected, Next,
   Previous, Random and the slideshow go through those only.
 - At the panel's foot: how many, **Deselect** (⇧⌘A, Ctrl+Shift+A), **Move to…** with the Quick Sort folders
-  (a slot set to Copy copies), and **Trash** (**Delete** on Windows and Linux). One Undo takes the whole
-  command back, and the photos are selected again.
+  (a slot set to Copy copies; the button reads **Copy to…** when every slot that's set copies), and
+  **Trash** (**Delete** on Windows and Linux). One Undo takes the whole command back, and the photos are
+  selected again. On a drive without a Recycle Bin (Windows), Delete asks first and nothing moves until
+  the answer.
 - Also in the menus: Edit ▸ Select, Show Selected, Deselect All, and File ▸ Move Selected To (not in the
   Linux menu bar) and Move Selected to Trash (Delete Selected on Windows and Linux).
 - Every other key still acts on the photo on screen only. Say so plainly: Delete deletes one photo.

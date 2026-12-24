@@ -1095,6 +1095,12 @@ impl DialogWindow {
         self.window.focus_window();
     }
 
+    /// Show the Quick Sort tab (Configure Slots…), whichever tab was showing.
+    pub fn show_quick_sort_tab(&mut self) {
+        self.settings_tab = SettingsTab::QuickSort;
+        self.request_redraw();
+    }
+
     pub fn request_redraw(&self) {
         self.window.request_redraw();
     }

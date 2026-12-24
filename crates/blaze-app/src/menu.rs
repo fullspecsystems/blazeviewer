@@ -35,6 +35,8 @@ pub mod ids {
     pub const DELETE: &str = "delete";
     pub const DELETE_PERMANENTLY: &str = "delete_permanently";
     pub const SETTINGS: &str = "settings";
+    /// Configure Slots…, at the foot of both Quick Sort flyouts: Settings on its Quick Sort tab.
+    pub const QUICK_SORT_SETTINGS: &str = "quick_sort_settings";
     pub const EXIT: &str = "exit";
 
     pub const UNDO: &str = "undo";
@@ -283,6 +285,8 @@ pub enum MenuAction {
     Delete,
     DeletePermanently,
     Settings,
+    /// Configure Slots…: Settings, opened on its Quick Sort tab.
+    QuickSortSettings,
     Exit,
     Undo,
     Copy,
@@ -364,6 +368,8 @@ impl MenuAction {
             MenuAction::Delete => Action::Delete,
             MenuAction::DeletePermanently => Action::DeletePermanent,
             MenuAction::Settings => Action::Settings,
+            // `App::dispatch_menu` opens Settings on its Quick Sort tab itself.
+            MenuAction::QuickSortSettings => Action::Settings,
             MenuAction::Exit => Action::Quit,
             MenuAction::Undo => Action::Undo,
             MenuAction::Copy => Action::Copy,
@@ -446,6 +452,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         DELETE => MenuAction::Delete,
         DELETE_PERMANENTLY => MenuAction::DeletePermanently,
         SETTINGS => MenuAction::Settings,
+        QUICK_SORT_SETTINGS => MenuAction::QuickSortSettings,
         EXIT => MenuAction::Exit,
         UNDO => MenuAction::Undo,
         COPY => MenuAction::Copy,
@@ -758,12 +765,14 @@ pub fn fill_quick_sort(
         let _ = sub.append(&item(row.action.id(), &label));
     }
     let _ = sub.append(&PredefinedMenuItem::separator());
-    let _ = sub.append(&item(ids::SETTINGS, "Configure Slots\u{2026}"));
+    let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
 }
 
 /// Fill File ▸ Move Selected To: the same folders, for everything that's selected (task #259).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::QuickSortSlot]) {
+    // "Copy Selected To" when every slot that's set copies.
+    sub.set_text(blaze_app_core::quick_sort::selection_verb(slots).selection_menu());
     while sub.remove_at(0).is_some() {}
     let rows = blaze_app_core::quick_sort::menu_rows(slots, |_| None);
     if rows.is_empty() {
@@ -777,7 +786,7 @@ pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::Qu
         }
     }
     let _ = sub.append(&PredefinedMenuItem::separator());
-    let _ = sub.append(&item(ids::SETTINGS, "Configure Slots\u{2026}"));
+    let _ = sub.append(&item(ids::QUICK_SORT_SETTINGS, "Configure Slots\u{2026}"));
 }
 
 /// The items for the selection (task #259), kept for their labels and states.
@@ -2228,6 +2237,31 @@ mod tests {
             Some(MenuAction::SortSelected(3))
         );
         assert_eq!(action_for("sort_selected:x"), None);
+    }
+
+    /// Configure Slots… opens Settings on its Quick Sort tab, from either flyout. It used to
+    /// share the plain Settings id, which opens General.
+    #[test]
+    fn configure_slots_opens_the_quick_sort_tab() {
+        assert_eq!(
+            action_for(ids::QUICK_SORT_SETTINGS),
+            Some(MenuAction::QuickSortSettings)
+        );
+        assert_eq!(MenuAction::QuickSortSettings.to_action(), Action::Settings);
+        let slots = vec![blaze_app_core::quick_sort::QuickSortSlot::default(); 3];
+        let quick = Submenu::new("Quick Sort", true);
+        fill_quick_sort(&quick, &slots, &Keymap::defaults());
+        let selected = Submenu::new("Move Selected To", true);
+        fill_sort_selected(&selected, &slots);
+        assert_eq!(selected.text(), "Move Selected To", "no slot set: Move");
+        for sub in [quick, selected] {
+            let last = sub.items().pop().expect("a footer");
+            let item = last
+                .as_menuitem()
+                .expect("Configure Slots… is a plain item");
+            assert_eq!(item.text(), "Configure Slots\u{2026}");
+            assert_eq!(item.id().as_ref(), ids::QUICK_SORT_SETTINGS);
+        }
     }
 
     #[test]

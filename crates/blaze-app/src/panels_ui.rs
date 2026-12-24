@@ -128,6 +128,8 @@ pub enum PanelAction {
     ShowOnlySelected(bool),
     /// Move or copy everything that's selected to this Quick Sort slot.
     SortSelected(u8),
+    /// Configure Slots…: Settings on its Quick Sort tab.
+    QuickSortSettings,
     /// The strip's visible + overscan inclusive index ranges — the demand window that fills
     /// and eviction protect (reported only when the range changes).
     ThumbViewport {

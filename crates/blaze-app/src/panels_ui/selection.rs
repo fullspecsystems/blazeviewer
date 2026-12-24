@@ -545,7 +545,16 @@ pub(super) fn foot(
     if !files {
         return;
     }
-    let to = command(ui, p, commands[0], COMMANDS[0], foot, false);
+    // "Copy to…" when every Quick Sort slot that's set copies.
+    let verb = blaze_app_core::quick_sort::selection_verb(&core.settings.quick_sort);
+    let to = command(
+        ui,
+        p,
+        commands[0],
+        (verb.selection_button(), COMMANDS[0].1),
+        foot,
+        false,
+    );
     let popup = ui.id().with("move_selected");
     if to.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup));
@@ -646,7 +655,7 @@ fn move_list(
                 });
             groove(ui, p);
             if list_row(ui, p, "Configure Slots…") {
-                actions.push(PanelAction::DispatchAction(Action::Settings));
+                actions.push(PanelAction::QuickSortSettings);
                 ui.memory_mut(|m| m.close_popup());
             }
         },

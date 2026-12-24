@@ -649,6 +649,9 @@ struct App {
     /// time, so it's an `Option`. Opened at the same boundary as `effects`. (NS0 dialog
     /// inversion; the shell owns `DialogWindow` outright in NS2.)
     pending_dialog: Option<DialogRequest>,
+    /// The Settings window that `pending_dialog` opens starts on its Quick Sort tab (Configure
+    /// Slots…). Taken by every `open_pending_dialog`, so it never outlives that one open.
+    settings_at_quick_sort: bool,
     /// The core's requested next wake-up (`CoreEffect::SetWake`), stored by `drain_effects`
     /// and min'd with the shell's own dialog-repaint deadline in `about_to_wait` for the
     /// event loop's control-flow. `None` = the core is idle.
@@ -1355,6 +1358,7 @@ impl App {
             video_audio_sampled_at: Instant::now(),
             video_audio_ready: false,
             pending_dialog: None,
+            settings_at_quick_sort: false,
             requested_wake: None,
             egui_overlay: None,
             last_toolbar_state: None,
@@ -2443,6 +2447,7 @@ impl App {
             A::PointAtCount(on) => self.core.point_at_count(on),
             A::ShowOnlySelected(only) => self.core.show_only_selected(only),
             A::SortSelected(slot) => self.core.sort_selected(slot),
+            A::QuickSortSettings => self.open_quick_sort_settings(),
             // The strip reported its demand window — mirror the macOS `thumbs_set_viewport`:
             // record it, rebalance the cache to it, and kick prefetch to fill it.
             A::ThumbViewport { visible, overscan } => {
@@ -3503,6 +3508,7 @@ impl App {
             }
             MenuAction::CopyPageImage => self.core.copy_image(),
             MenuAction::SortSelected(slot) => self.core.sort_selected(slot),
+            MenuAction::QuickSortSettings => self.open_quick_sort_settings(),
             #[cfg(all(unix, not(target_os = "macos")))]
             MenuAction::DiscTitles => {
                 self.movie_picker = None;
@@ -3582,6 +3588,21 @@ impl App {
             archive_optout: false,
             store_url: None,
         });
+    }
+
+    /// Configure Slots…: Settings on its Quick Sort tab, or the open Settings switched to it.
+    /// The tab is this shell's own (the core's `ShowDialog(Settings)` names no tab), so this
+    /// opens the window directly, as `ShowDialog` would.
+    fn open_quick_sort_settings(&mut self) {
+        if let Some(d) = self.dialog.as_mut() {
+            if d.kind() == dialog::DialogKind::Settings {
+                d.show_quick_sort_tab();
+                d.focus();
+                return;
+            }
+        }
+        self.open_dialog(dialog::DialogKind::Settings);
+        self.settings_at_quick_sort = true;
     }
 
     /// Open the themed (dark-aware egui) "Delete Permanently" confirmation for `name`.
@@ -4378,6 +4399,7 @@ impl App {
     /// place a `DialogWindow` is created — where the shell owns the `ActiveEventLoop` — so
     /// orchestration only records *what* to open. Mirrors the old inline opens exactly.
     fn open_pending_dialog(&mut self, event_loop: &ActiveEventLoop) {
+        let at_quick_sort = std::mem::take(&mut self.settings_at_quick_sort);
         let Some(req) = self.pending_dialog.take() else {
             return;
         };
@@ -4400,6 +4422,11 @@ impl App {
                     &self.core.keymap,
                     parent.as_deref(),
                 );
+                if kind == dialog::DialogKind::Settings && at_quick_sort {
+                    if let Some(d) = dlg.as_mut() {
+                        d.show_quick_sort_tab();
+                    }
+                }
                 if kind == dialog::DialogKind::GoToPage {
                     if let Some(d) = dlg.as_mut() {
                         d.seed_page(self.core.content_gen, self.core.pdf_page_count());

@@ -100,6 +100,39 @@ impl QuickSortSlot {
     }
 }
 
+/// The verb of the selection's command (the Thumbnails panel's button, File ▸ … Selected To):
+/// `Copy` when every slot that's set copies, else `Move`, also with none set. With mixed slots
+/// each row still says its own verb.
+pub fn selection_verb(slots: &[QuickSortSlot]) -> SortMode {
+    let mut set = slots
+        .iter()
+        .take(SLOT_COUNT)
+        .filter(|s| s.is_configured())
+        .peekable();
+    match set.peek().is_some() && set.all(|s| s.mode == SortMode::Copy) {
+        true => SortMode::Copy,
+        false => SortMode::Move,
+    }
+}
+
+impl SortMode {
+    /// The selection's button: "Move to…" or "Copy to…".
+    pub fn selection_button(self) -> &'static str {
+        match self {
+            SortMode::Move => "Move to\u{2026}",
+            SortMode::Copy => "Copy to\u{2026}",
+        }
+    }
+
+    /// The menu of the same: "Move Selected To" or "Copy Selected To".
+    pub fn selection_menu(self) -> &'static str {
+        match self {
+            SortMode::Move => "Move Selected To",
+            SortMode::Copy => "Copy Selected To",
+        }
+    }
+}
+
 /// One configured slot as a **menu row** — a shell's Quick Sort flyout, in either the menu
 /// bar or the right-click menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1329,6 +1362,22 @@ mod tests {
             label: label.to_string(),
             mode,
         }
+    }
+
+    /// The selection's "Move to…" says "Copy to…" when every slot that's set copies (JD,
+    /// 2026-12-24). Mixed slots, or none, keep "Move": each row says its own verb.
+    #[test]
+    fn the_selection_command_copies_only_when_every_set_slot_does() {
+        let copy = |name| slot(Some(name), "", SortMode::Copy);
+        let unset = slot(None, "", SortMode::Move);
+        assert_eq!(selection_verb(&[]), SortMode::Move);
+        assert_eq!(selection_verb(std::slice::from_ref(&unset)), SortMode::Move);
+        let copies = [copy("/a"), unset.clone(), copy("/b")];
+        assert_eq!(selection_verb(&copies), SortMode::Copy);
+        let mixed = [copy("/a"), slot(Some("/b"), "", SortMode::Move)];
+        assert_eq!(selection_verb(&mixed), SortMode::Move);
+        assert_eq!(SortMode::Copy.selection_button(), "Copy to\u{2026}");
+        assert_eq!(SortMode::Move.selection_menu(), "Move Selected To");
     }
 
     #[test]
