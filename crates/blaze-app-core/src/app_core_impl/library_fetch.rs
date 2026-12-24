@@ -2,6 +2,7 @@
 //! [`crate::library_fetch`]. Called from the tick, before and after the drain, and wherever a file
 //! deck would send its wants to the decode pool.
 
+use super::library_file::one_frame;
 use super::*;
 use crate::library_fetch::{
     Event, LibraryFetch, Reach, Size, Trouble, Want, CARD_AFTER, MAX_NETWORK, MAX_WAITING_BYTES,
@@ -115,6 +116,9 @@ impl AppCore {
                 Event::File(file) => {
                     lib.finish(token);
                     lib.reached |= want.uses_network();
+                    if self.library_animation(item) {
+                        lib.moves.insert(item, !one_frame(&file));
+                    }
                     for errand in lib.errands_for(item) {
                         ready.push((item, errand, file.clone()));
                     }
@@ -394,8 +398,8 @@ impl AppCore {
             let reads = !lib.files.has(c) && !self.library_video(c);
             let export = reads && self.export_mode_active();
             // An animation's pictures are only in there, and P should play them right away.
-            let tab =
-                self.text_tab_open() || self.details_lack_the_file(c) || self.library_animation(c);
+            let moves = self.library_animation(c) && lib.moves.get(&c) != Some(&false);
+            let tab = self.text_tab_open() || self.details_lack_the_file(c) || moves;
             let here = (could || export || (reads && tab))
                 && !lib.has_failed(c, Want::Here)
                 && !coming_already;

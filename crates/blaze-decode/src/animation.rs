@@ -390,7 +390,9 @@ fn is_apng(b: &[u8]) -> bool {
         let len = u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as usize;
         let typ = &b[i + 4..i + 8];
         if typ == b"acTL" {
-            return true;
+            // Its first field is the number of frames. One is a still.
+            let frames = (len >= 4).then(|| b.get(i + 8..i + 12)).flatten();
+            return frames != Some(&[0, 0, 0, 1]);
         }
         if typ == b"IDAT" {
             return false; // a valid APNG declares acTL before the default image
@@ -402,16 +404,27 @@ fn is_apng(b: &[u8]) -> bool {
 }
 
 /// A WebP whose `VP8X` extended-format chunk sets the animation flag (bit 1 of the
-/// flags byte). Plain `VP8 `/`VP8L` WebPs are single-frame.
+/// flags byte), unless there's one frame in it. Plain `VP8 `/`VP8L` WebPs are single-frame.
 fn is_animated_webp(b: &[u8]) -> bool {
     if b.len() < 21 || &b[0..4] != b"RIFF" || &b[8..12] != b"WEBP" {
         return false;
     }
     // The first chunk's FourCC is at offset 12; VP8X's flags byte is at offset 20.
     if &b[12..16] == b"VP8X" {
-        return b[20] & 0x02 != 0;
+        return b[20] & 0x02 != 0 && webp_frames(b) != 1;
     }
     false
+}
+
+/// The number of frames in an animated WebP, up to 2: nobody needs to know more.
+fn webp_frames(b: &[u8]) -> usize {
+    let (mut frames, mut at) = (0, 12);
+    while let Some(head) = b.get(at..at + 8).filter(|_| frames < 2) {
+        frames += usize::from(&head[..4] == b"ANMF");
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        at = at.saturating_add(8 + len + len % 2); // chunks start at even places
+    }
+    frames
 }
 
 // --- Frame timing ------------------------------------------------------------------
@@ -974,6 +987,16 @@ mod tests {
         // Minimal PNG-shaped bytes: signature + a chunk header. acTL → APNG.
         let apng = png_with_chunk(b"acTL");
         assert_eq!(detect_animation(&apng), Some(AnimationKind::Apng));
+        let with = |frames: u32| {
+            let mut v = png_with_chunk(b"acTL");
+            let at = v.len() - 12;
+            v[at..at + 4].copy_from_slice(&8u32.to_be_bytes());
+            v.splice(at + 8..at + 8, [frames.to_be_bytes(), [0; 4]].concat());
+            v
+        };
+        assert_eq!(detect_animation(&with(2)), Some(AnimationKind::Apng));
+        assert_eq!(detect_animation(&with(256)), Some(AnimationKind::Apng));
+        assert_eq!(detect_animation(&with(1)), None, "one frame is a still");
         // A plain PNG (IDAT, no acTL) is a still.
         let plain = png_with_chunk(b"IDAT");
         assert!(!is_apng(&plain));
@@ -996,6 +1019,16 @@ mod tests {
     #[test]
     fn detects_animated_webp_by_vp8x_flag() {
         let mut anim = riff_webp_vp8x(0x02); // animation bit set
+        assert_eq!(detect_animation(&anim), Some(AnimationKind::Webp));
+        // One frame is a still, whatever the flag says. The first one has an odd length here.
+        let frame = |v: &mut Vec<u8>, len: usize| {
+            v.extend_from_slice(b"ANMF");
+            v.extend_from_slice(&(len as u32).to_le_bytes());
+            v.extend(std::iter::repeat_n(0, len + len % 2));
+        };
+        frame(&mut anim, 17);
+        assert_eq!(detect_animation(&anim), None);
+        frame(&mut anim, 16);
         assert_eq!(detect_animation(&anim), Some(AnimationKind::Webp));
         // Clear the flag → still WebP.
         anim = riff_webp_vp8x(0x00);

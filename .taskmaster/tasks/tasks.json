@@ -3073,8 +3073,39 @@
       {
         "id": 281,
         "title": "Apple Photos: animated images play (Mac)",
-        "description": "The owner, 2026-12-24: \"animated images (other than live photos) like gifs don't play in Blaze from a Photos Library\", and P does nothing. The cause: what the file says about it came after the small preview had filled in the photo's facts, and was dropped. Fixed: PHAsset's playbackStyle makes it LibraryKind::Animated, so the hint and P know at once. A file on this Mac is fetched when someone rests on the photo, one in iCloud when they press P.",
+        "description": "The owner, 2026-12-24: \"animated images (other than live photos) like gifs don't play in Blaze from a Photos Library\", and P does nothing. The cause: what the file says about it came after the small preview had filled in the photo's facts, and was dropped. Fixed: PHAsset's playbackStyle makes it LibraryKind::Animated, so the hint and P know at once. A file on this Mac is fetched when someone rests on the photo, one in iCloud when they press P. || Tried by the owner on their own library, 2026-12-24: it works, also with one that was only in iCloud. But Photos calls every GIF animated, also one with a single frame, and Blaze said \"Can't play this animation\". Now the file has the last word (LibraryFetch.moves): one frame is a still, without a hint, and its rotation can be saved. The hint waits up to half a second for a file that's on this Mac. The same for an APNG or WebP with one frame, anywhere.",
         "status": "review",
+        "priority": "high",
+        "dependencies": [
+          88
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 282,
+        "title": "Copy an animated image whole, not one frame",
+        "description": "The owner, 2026-12-24: \"if we copy an animated gif we probably want to copy all of it, not just one frame. I think if we didn't want that, we should export it.\" IDEA: the file's own data on the pasteboard, with today's still beside it for apps that can't take a GIF. TO DECIDE: WebP, APNG and HEIF too, and whether the camera data in those has to go first (Copy leaves it out today, and there's a question about it). TO TRY: which one Messages, Mail, Notes, browsers, and on Windows Outlook and Teams pick. In a Photos library the original has to be here first (Errand::Copy does that already). ALSO CHECK that Export saves the frame on screen of a paused animation. Videos and Live Photos stay as they are.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "subtasks": []
+      },
+      {
+        "id": 283,
+        "title": "Say that photos are selected, and lead to them",
+        "description": "The owner, 2026-12-24: \"add an affordance making it easy to get to the selected images\", in folders too. With the Thumbnails panel closed nothing says so once someone is on a photo that isn't selected. THE OWNER'S DIRECTION: a small \"12 selected\" near the place of the checkmark, only while the Selected view isn't open. A click opens Thumbnails there. Something to clear the selection, and as it could be taken for closing the message, probably with a question first. It adds to the clutter, so it has to be small, and a mockup comes first. IDEAS to weigh: ask only from five on, as when quitting, or let Undo bring a cleared selection back; only the number while moving fast.",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          259
+        ],
+        "subtasks": []
+      },
+      {
+        "id": 284,
+        "title": "Apple Photos: Loop and Bounce repeat (Mac)",
+        "description": "The owner, 2026-12-24: a photo that's set to Loop in Photos \"just plays like a normal live photo in Blaze\", and it should loop. Photos has made a finished film of it (fullSizePairedVideo, also with the way back for a Bounce, without sound), and Blaze plays that one already, once. PHAsset.playbackStyle says VideoLooping. So: repeat it without a gap until P, or until someone moves on. In a folder nothing in the exported files says Loop. Plain videos with that style: ask first.",
+        "status": "in-progress",
         "priority": "high",
         "dependencies": [
           88

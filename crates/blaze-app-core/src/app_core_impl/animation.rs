@@ -39,6 +39,9 @@ impl AppCore {
         // cue that it can be turned by hand.
         let model = self.live_model_ready() && !self.live_model.active;
         let motion = self.has_motion(item) || self.library_live_photo(item);
+        if motion && self.animation_unsure(item) {
+            return;
+        }
         let video = !motion && self.item_is_video(item);
         // Reuse the hint's classification. Never inflate a whole archive entry
         // just to look for chapters, or schedule extra work for a still.

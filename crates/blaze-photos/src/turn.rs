@@ -93,9 +93,6 @@ fn may(id: &PhotoId, photo: &Retained<PHAsset>) -> Result<(), Answer> {
         if photo.mediaType() != PHAssetMediaType::Image {
             return Err(Answer::NotAllowed);
         }
-        if photo.playbackStyle() == PHAssetPlaybackStyle::ImageAnimated {
-            return Err(Answer::Cant(Cant::Animated));
-        }
         if photo
             .mediaSubtypes()
             .contains(PHAssetMediaSubtype::SpatialMedia)
@@ -191,6 +188,18 @@ impl Turn {
         (self.reply)(Answer::Failed(why.to_string()));
     }
 
+    /// Whether there's more than one frame, of which a turned picture would keep the first. Photos calls
+    /// every GIF animated, so only the file can tell.
+    fn moves(&self, input: &PHContentEditingInput) -> bool {
+        // SAFETY: plain property reads.
+        let (style, file) = unsafe { (self.photo.0.playbackStyle(), input.fullSizeImageURL()) };
+        style == PHAssetPlaybackStyle::ImageAnimated
+            && file
+                .and_then(|url| url.path())
+                .and_then(|path| std::fs::read(path.to_string()).ok())
+                .is_none_or(|bytes| blaze_decode::detect_animation(&bytes).is_some())
+    }
+
     fn draw(self, input: Shared<PHContentEditingInput>) {
         let input = input.0;
         // SAFETY: plain property reads.
@@ -200,6 +209,9 @@ impl Turn {
         };
         if edited && before.is_none() {
             return (self.reply)(Answer::Cant(Cant::Edited));
+        }
+        if before.is_none() && self.moves(&input) {
+            return (self.reply)(Answer::Cant(Cant::Animated));
         }
         let turns = (before.unwrap_or(0) + self.turns) % 4;
         if turns == 0 {

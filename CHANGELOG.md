@@ -61,6 +61,7 @@ with any pre-release suffix carried only by the tag.
   gets a card of its own, and nothing in Blaze can move, change or delete a file inside one. On the
   Mac, the card says how to open your library. Windows and Linux can't open one yet.
 - Tab hides the Thumbnails panel when it's the only panel open, and brings it back.
+- A PNG or WebP that's marked as animated but has only one frame no longer shows a Play hint.
 - On the Mac, the slideshow time in the toolbar counts along while you hold [ or ].
 - On the Mac, videos no longer flash black for a moment when they start.
 - The Text tab no longer says "Reading text…" forever for a file that can't be shown.

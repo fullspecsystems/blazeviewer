@@ -350,6 +350,9 @@ pub struct LibraryFetch {
     pub(crate) staged: HashMap<(usize, RepKind), Size>,
     /// What kind of file each photo is, as far as someone has looked.
     pub(crate) formats: HashMap<usize, Known>,
+    /// Whether a photo that the library calls animated has more than one frame, for each whose file has
+    /// been here.
+    pub(crate) moves: HashMap<usize, bool>,
     /// The photo whose full file is with the decode pool.
     pub(crate) decoding: Option<usize>,
     /// Waiting for their photo's file, first come, first served.
@@ -397,6 +400,7 @@ impl LibraryFetch {
             best: HashMap::new(),
             staged: HashMap::new(),
             formats: HashMap::new(),
+            moves: HashMap::new(),
             decoding: None,
             errands: Vec::new(),
             waits: HashMap::new(),
@@ -645,6 +649,7 @@ impl LibraryFetch {
         self.best.clear();
         self.staged.clear();
         self.formats.clear();
+        self.moves.clear();
         self.errands.clear();
         self.decoding = None;
         self.waits.clear();

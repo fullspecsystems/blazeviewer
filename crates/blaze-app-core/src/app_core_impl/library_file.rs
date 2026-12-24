@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::frame_capture::{CopyJob, FrameSource};
-use crate::library_fetch::{Errand, Want};
+use crate::library_fetch::{Errand, LibraryFetch, Want, REST};
 use crate::library_view::Written;
 use blaze_source::library::{HeldFile, LibraryKind, LibrarySource};
 
@@ -14,9 +14,16 @@ const NO_FILE: &str = "Couldn't get the original photo";
 pub(super) const NO_DESCRIPTIONS: &str = "Descriptions don't work in photo libraries yet.";
 pub(super) const NO_VIDEO_EXPORT: &str = "Exporting from a library's videos isn't supported yet";
 const LOADING: &str = "Loading the original photo…";
+const ONE_FRAME: &str = "This image has only one frame";
 const NO_VIDEO_TEXT: &str = "Text can't be read from a library's videos yet.";
 pub(super) const TEXT_NEEDS_FILE: &str =
     "Text is read from the original photo. Zoom in to load it.";
+
+/// Whether a file that should be animated is a still after all. Animated JPEG XL isn't recognized by
+/// its header, so nothing is said about those.
+pub(super) fn one_frame(file: &HeldFile) -> bool {
+    &*file.ext != "jxl" && blaze_decode::detect_animation(&file.bytes).is_none()
+}
 
 impl AppCore {
     /// Whether `item` is a library's photo whose file isn't in memory.
@@ -34,10 +41,25 @@ impl AppCore {
         known.is_some_and(|i| i.kind == LibraryKind::LivePhoto)
     }
 
-    /// Whether the library says it's animated. Its file, with all the pictures, may not be here.
+    /// Whether it's animated, as far as anyone knows. The library's word counts until the file has been
+    /// here: Photos says it of every GIF, also of one with a single frame.
     pub(super) fn library_animation(&self, item: usize) -> bool {
         let known = self.source.library_item(item);
+        let still = |lib: &LibraryFetch| lib.moves.get(&item) == Some(&false);
         known.is_some_and(|i| i.kind == LibraryKind::Animated)
+            && !self.library.as_ref().is_some_and(still)
+    }
+
+    /// Whether the file is about to say if it's really animated. When it's on this Mac, that takes a
+    /// moment. Nobody should be told to press P and then find that it does nothing.
+    pub(super) fn animation_unsure(&self, item: usize) -> bool {
+        let Some(lib) = self.library.as_ref() else {
+            return false;
+        };
+        self.library_animation(item)
+            && !lib.moves.contains_key(&item)
+            && !lib.has_failed(item, Want::Here)
+            && lib.visit.lasted(self.now) < REST
     }
 
     /// What kind of file the photo on screen is, going by what the library says. Its own file may
@@ -169,7 +191,8 @@ impl AppCore {
         let kind = match known.kind {
             LibraryKind::Photo => "Photo",
             LibraryKind::LivePhoto => "Live Photo",
-            LibraryKind::Animated => "Animated Image",
+            LibraryKind::Animated if self.library_animation(item) => "Animated Image",
+            LibraryKind::Animated => "Photo",
             LibraryKind::Video { .. } => "Video",
         };
         rows.push(pair("Kind", kind.into()));
@@ -342,7 +365,10 @@ impl AppCore {
             Errand::Animate(want) => {
                 let here = self.displayed_item == Some(item) && self.target_item == Some(item);
                 if here && self.playback.is_none() {
-                    self.start_animation_decode(item, want);
+                    match self.has_motion(item) {
+                        true => self.start_animation_decode(item, want),
+                        false => self.show_toast(ONE_FRAME),
+                    }
                 }
             }
         }
@@ -444,10 +470,17 @@ mod tests {
 
     /// Two pictures of one pixel each, half a second apart.
     fn gif() -> Event {
+        gif_of(2)
+    }
+
+    fn gif_of(frames: usize) -> Event {
         let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\xFF\0\0\0\0\xFF".to_vec();
-        for color in [b"\x02\x02\x44\x01\0", b"\x02\x02\x4C\x01\0"] {
+        for color in [b"\x02\x02\x44\x01\0", b"\x02\x02\x4C\x01\0"]
+            .iter()
+            .take(frames)
+        {
             bytes.extend(b"!\xF9\x04\0\x32\0\0\0,\0\0\0\0\x01\0\x01\0\0");
-            bytes.extend(color);
+            bytes.extend(*color);
         }
         bytes.push(b';');
         Event::File(HeldFile {
@@ -458,9 +491,20 @@ mod tests {
 
     /// Three that the library calls animated. Their files come when a test sends them.
     fn animated(on_mac: bool) -> Rig {
+        let mut r = just_opened(on_mac);
+        r.pass(1450);
+        r
+    }
+
+    fn just_opened(on_mac: bool) -> Rig {
         let mut r = rig(3, Does::Answers, Does::Answers, Does::Never, LAPTOP);
         r.core.native_toast = true;
         r.on_mac(on_mac);
+        open_animated(&mut r);
+        r
+    }
+
+    fn open_animated(r: &mut Rig) {
         let item = |i: usize| LibraryItem {
             id: format!("a-{i}").into(),
             width: 240,
@@ -472,8 +516,7 @@ mod tests {
         let deck = Arc::new(deck);
         r.core
             .install_playlist(deck, "x".into(), None, false, 0, false);
-        r.pass(1500);
-        r
+        r.pass(50);
     }
 
     /// Until `there` says so. The worker with the pictures is a real one, and slow the first time.
@@ -557,6 +600,130 @@ mod tests {
         wait_for(&mut r, |core| {
             core.prepared.as_ref().is_some_and(|p| p.item == 1)
         });
+    }
+
+    fn kind_in_details(r: &Rig) -> String {
+        let rows = r.core.library_rows(r.core.displayed_item.unwrap());
+        let kind = rows.into_iter().find_map(|row| match row {
+            DetailRow::Pair { label, value } if label == "Kind" => Some(value),
+            _ => None,
+        });
+        kind.unwrap()
+    }
+
+    /// Photos calls every GIF animated, also one with a single frame (the owner's, 2026-12-24).
+    #[test]
+    fn one_frame_isnt_an_animation_whatever_the_library_says() {
+        let mut r = just_opened(true);
+        assert_eq!(kind_in_details(&r), "Animated Image");
+        assert_eq!(r.core.play_hint_seq, 0, "its file is about to say");
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif_of(1));
+        r.pass(2000);
+        assert_eq!(r.core.play_hint_seq, 0, "so nobody was told to press P");
+        assert_eq!(r.core.play_hint_kind(), 0);
+        assert!(!r.core.current_has_motion() && !r.core.info_line_is_animated());
+        assert_eq!(kind_in_details(&r), "Photo");
+        r.core.toggle_play_pause();
+        r.core.frame_step(1);
+        r.pass(1000);
+        assert!(r.core.anim_decode.is_none() && r.core.playback.is_none());
+        assert_eq!(toast(&r), "", "as on any photo");
+        assert!(r.started(Want::Full).is_empty());
+    }
+
+    #[test]
+    fn the_hint_comes_as_soon_as_the_file_has_two_frames() {
+        let mut r = just_opened(true);
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif());
+        r.pass(50);
+        assert_eq!((r.core.play_hint_seq, r.core.play_hint_kind()), (1, 2));
+        // The next one isn't known yet. Coming back, this one is, also without its file.
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        assert_eq!(r.core.play_hint_seq, 1);
+        r.files.keep(|_| false);
+        r.core.advance(Nav::Backward);
+        r.pass(50);
+        assert_eq!((r.core.displayed_item, r.core.play_hint_seq), (Some(0), 2));
+    }
+
+    #[test]
+    fn a_still_stays_one_until_another_album_opens() {
+        let mut r = just_opened(true);
+        let asked = |r: &Rig| r.started(Want::Here).iter().filter(|&&n| n == 0).count();
+        let once = asked(&r);
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif_of(1));
+        r.pass(1000);
+        r.core.advance(Nav::Forward);
+        r.pass(1000);
+        r.files.keep(|_| false);
+        r.core.advance(Nav::Backward);
+        r.pass(1000);
+        assert_eq!(
+            (r.core.displayed_item, r.core.play_hint_kind()),
+            (Some(0), 0)
+        );
+        assert_eq!(asked(&r), once, "there's nothing left to find out");
+        // Its first photo is another one.
+        open_animated(&mut r);
+        assert_eq!((r.core.play_hint_kind(), asked(&r)), (2, once + 1));
+    }
+
+    #[test]
+    fn nothing_is_said_about_a_format_that_cant_be_told() {
+        let file = |ext: &str| HeldFile {
+            bytes: Arc::new(b"\xFF\x0A something".to_vec()),
+            ext: ext.into(),
+        };
+        assert!(one_frame(&file("gif")) && !one_frame(&file("jxl")));
+    }
+
+    /// Without an answer, the library's word is all there is.
+    #[test]
+    fn the_hint_doesnt_wait_long_for_a_file() {
+        let mut r = just_opened(true);
+        r.pass(400);
+        assert_eq!(r.core.play_hint_seq, 0);
+        r.pass(100);
+        assert_eq!((r.core.play_hint_seq, r.core.play_hint_kind()), (1, 2));
+        // And when it isn't on this Mac, there's nothing to wait for.
+        assert_eq!(just_opened(false).core.play_hint_seq, 1);
+    }
+
+    #[test]
+    fn one_frame_from_icloud_is_said_once() {
+        let press: [fn(&mut AppCore); 2] = [|c| c.toggle_play_pause(), |c| c.frame_step(1)];
+        for press in press {
+            let mut r = animated(false);
+            press(&mut r.core);
+            r.pass(50);
+            assert_eq!(toast(&r), "Loading the original photo…");
+            r.send(r.tokens(Want::Full)[0], gif_of(1));
+            r.pass(50);
+            assert_eq!(toast(&r), ONE_FRAME);
+            assert!(r.core.anim_decode.is_none() && r.core.play_hint_kind() == 0);
+            r.core.show_toast("something else");
+            press(&mut r.core);
+            r.pass(1000);
+            assert_eq!(toast(&r), "something else");
+            assert_eq!(r.started(Want::Full).len(), 1);
+        }
+    }
+
+    /// Its file came ahead of time, so it's known before anyone gets there.
+    #[test]
+    fn the_next_photo_with_one_frame_never_shows_a_hint() {
+        let mut r = animated(true);
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif());
+        r.pass(3000);
+        let hints = r.core.play_hint_seq;
+        assert_eq!(r.started(Want::Here).last(), Some(&1), "ahead of time");
+        r.send(*r.tokens(Want::Here).last().unwrap(), gif_of(1));
+        r.pass(500);
+        r.core.advance(Nav::Forward);
+        r.pass(3000);
+        assert_eq!(r.core.displayed_item, Some(1));
+        assert_eq!((r.core.play_hint_seq, r.core.play_hint_kind()), (hints, 0));
     }
 
     #[test]

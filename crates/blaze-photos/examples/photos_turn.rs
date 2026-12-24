@@ -303,7 +303,8 @@ mod mac {
         stills.sort();
         for still in &stills {
             println!("{}", still.file_name().unwrap().to_string_lossy());
-            if still.extension().is_some_and(|e| e == "gif") {
+            let moves = |bytes: Vec<u8>| blaze_decode::detect_animation(&bytes).is_some();
+            if std::fs::read(still).is_ok_and(moves) {
                 let photo = put_in(still, None).expect("it's in");
                 let answer = c.ask(&Change::Turn { photo, turns: 1 });
                 c.is("not this one", answer, Some(Answer::Cant(Cant::Animated)));
