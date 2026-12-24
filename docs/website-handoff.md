@@ -62,7 +62,8 @@ The largest news of the next release. It needs a guide of its own, and a place o
   corner shows that it's selected. It's a sign, not a button.
 - A thumbnail shows a circle in its top right corner when the pointer is over it, to click.
   **Shift-click** selects everything from the last click to this one.
-- **The count** in the top right corner, beside the check, says how many are selected while the panel doesn't show them. A
+- **The count** at the top right says how many are selected while the panel doesn't show them. It has a plain check, not a blue
+  one, and it's left of the large check when the photo on screen is selected, else in the corner. A
   click opens them. Under the pointer it has an X for Deselect All, and one Undo brings the selection back. It hides with
   Tab, in a slideshow, and while photos race by.
 - **Select All** (⌘A, Ctrl+A; Edit menu) selects everything in the open folder, archive or album. A message says

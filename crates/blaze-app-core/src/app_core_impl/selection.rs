@@ -146,18 +146,12 @@ impl AppCore {
     }
 
     /// How many are selected, for the small count in the corner that leads to them (task #283). `None`
-    /// = it isn't there: nothing is selected, the Thumbnails panel shows them already, or someone wants
-    /// to see nothing but photos.
+    /// = it isn't there: nothing is selected, the Thumbnails panel shows them already, photos race by, or
+    /// someone wants to see nothing but photos.
     pub fn selection_count_here(&self) -> Option<usize> {
         let open = self.selection.only && self.thumbs_visible();
-        let away = open || self.slideshow.on || self.panels.hidden;
+        let away = open || self.selection.rushing || self.slideshow.on || self.panels.hidden;
         Some(self.selection.len()).filter(|&n| n > 0 && !away)
-    }
-
-    /// The count is there, but invisible while photos race by. It keeps its place, or the check beside
-    /// it would jump.
-    pub fn selection_count_faded(&self) -> bool {
-        self.selection.rushing
     }
 
     /// `blazing` = a key is held, and photos race by.

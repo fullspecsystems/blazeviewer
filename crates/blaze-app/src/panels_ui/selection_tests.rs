@@ -230,14 +230,13 @@ fn the_foot_deselects_and_trashes() {
 }
 
 /// The count in the corner of a window 900 points wide, and what clicking it at `x` from the right asks
-/// for. The pointer comes to rest there first.
-fn count_clicked(count: &Count, x: f32) -> Vec<Action> {
+/// for. The pointer comes to rest there first. `selected`: the photo itself is, so its check is there.
+fn count_clicked(count: &Count, selected: bool, x: f32) -> Vec<Action> {
     let ctx = egui::Context::default();
     blaze_ui::install_fonts(&ctx);
     let p = Palette::new(true);
     let pos = egui::pos2(TALL.x - EDGE - x, EDGE + 13.0);
     let mut actions = Vec::new();
-    let mut taken = Vec::new();
     let button = |pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -258,19 +257,10 @@ fn count_clicked(count: &Count, x: f32) -> Vec<Action> {
             ..Default::default()
         };
         let _ = ctx.run(raw, |ctx| {
-            taken.push(selection::count(
-                ctx,
-                &p,
-                235,
-                0.0,
-                0.0,
-                count,
-                &mut actions,
-            ));
+            let at = egui::Vec2::ZERO;
+            selection::corner(ctx, &p, 235, at, selected, Some(count), &mut actions);
         });
     }
-    taken.dedup();
-    assert_eq!(taken.len(), 1, "the check beside it never moves");
     let asked = |a: &PanelAction| match a {
         PanelAction::DispatchAction(action) => *action,
         _ => panic!("nothing else"),
@@ -282,19 +272,26 @@ fn count_clicked(count: &Count, x: f32) -> Vec<Action> {
 fn the_count_leads_to_whats_selected_and_its_x_deselects() {
     let mut core = sample(true, false);
     let count = Count::snapshot(&core).unwrap();
-    assert!(count.words.ends_with("photos") && !count.faded);
+    assert!(count.words.ends_with("photos"));
     // Wherever the pointer is on the small one, a click shows them.
     for x in [3.0, 10.0, 20.0, 34.0] {
-        assert_eq!(count_clicked(&count, x), [Action::ShowSelected], "at {x}");
+        assert_eq!(
+            count_clicked(&count, false, x),
+            [Action::ShowSelected],
+            "at {x}"
+        );
     }
     // The X only comes with the words, beyond where the small one ends. Nobody hits it by coming
     // straight from the photo: the pointer has to be on the pill first.
-    assert!(count_clicked(&count, 100.0).is_empty());
-    let faded = Count {
-        faded: true,
-        ..count
-    };
-    assert!(count_clicked(&faded, 10.0).is_empty());
+    assert!(count_clicked(&count, false, 100.0).is_empty());
+    // The big check has the corner and only shows something. The count makes room for it. (egui takes
+    // a click up to 5 points beside a button.)
+    for x in [3.0, 20.0, 47.0, 52.0] {
+        assert!(count_clicked(&count, true, x).is_empty(), "at {x}");
+    }
+    for x in [61.0, 70.0, 90.0] {
+        assert_eq!(count_clicked(&count, true, x), [Action::ShowSelected]);
+    }
     core.show_only_selected(true);
     core.deselect_all();
     assert!(Count::snapshot(&core).is_none());
@@ -326,7 +323,8 @@ fn the_x_is_on_the_left() {
                 ..Default::default()
             };
             let _ = ctx.run(raw, |ctx| {
-                selection::count(ctx, &p, 235, 0.0, 0.0, &count, &mut actions);
+                let at = egui::Vec2::ZERO;
+                selection::corner(ctx, &p, 235, at, false, Some(&count), &mut actions);
             });
         }
     };

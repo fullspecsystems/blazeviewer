@@ -397,21 +397,20 @@ struct ContentView: View {
                 }
             }
             // The check of a selected photo (task #259), beside the panel when there's one in
-            // that corner.
+            // that corner. The big check has the corner and stays put, and the small count makes
+            // room for it (the owner, 2026-12-24).
             .overlay(alignment: .topTrailing) {
                 HStack(alignment: .top, spacing: 10) {
+                    if model.selectionCountShown {
+                        SelectionCount(model: model)
+                            .transition(.opacity)
+                    }
                     if model.selectedHere {
                         SelectedSign()
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
-                    if model.selectionCountState != 0 {
-                        SelectionCount(model: model)
-                            .opacity(model.selectionCountState == 1 ? 1 : 0)
-                            .allowsHitTesting(model.selectionCountState == 1)
-                            .transition(.opacity)
-                    }
                 }
-                .animation(.easeOut(duration: 0.15), value: model.selectionCountState)
+                .animation(.easeOut(duration: 0.15), value: model.selectionCountShown)
                 .padding(.top, edge)
                 .padding(.trailing, selectedSignInset)
             }

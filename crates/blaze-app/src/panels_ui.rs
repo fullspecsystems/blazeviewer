@@ -682,17 +682,14 @@ pub fn build(
         failure_card(ctx, &p, alpha, content, card, actions);
     }
     if frame.selected || frame.selected_count.is_some() {
-        let mut beside = match (&frame.inspector, &frame.export) {
+        let beside = match (&frame.inspector, &frame.export) {
             (Some(_), _) => frame.inspector_width + EDGE / 2.0,
             (None, Some(_)) => EXPORT_WIDTH + EDGE / 2.0,
             (None, None) => 0.0,
         };
-        if let Some(count) = &frame.selected_count {
-            beside += selection::count(ctx, &p, alpha, frame.top_inset, beside, count, actions);
-        }
-        if frame.selected {
-            selection::sign(ctx, frame.top_inset, beside);
-        }
+        let at = egui::vec2(beside, frame.top_inset);
+        let count = frame.selected_count.as_ref();
+        selection::corner(ctx, &p, alpha, at, frame.selected, count, actions);
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, info, actions);
@@ -4935,14 +4932,9 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
     thumbs_panel(
         ctx, &core, &mut strip, dark, 235, 0.0, width, 1.0, None, actions,
     );
-    let mut beside = 0.0;
-    if let Some(count) = Count::snapshot(&core) {
-        let p = Palette::new(dark);
-        beside = selection::count(ctx, &p, 235, 0.0, 0.0, &count, actions);
-    }
-    if core.selected_here() {
-        selection::sign(ctx, 0.0, beside);
-    }
+    let (p, at) = (Palette::new(dark), egui::Vec2::ZERO);
+    let (here, count) = (core.selected_here(), Count::snapshot(&core));
+    selection::corner(ctx, &p, 235, at, here, count.as_ref(), actions);
 }
 
 /// The Thumbnails path bar (task #185) under the tab header: where the current photo is, from

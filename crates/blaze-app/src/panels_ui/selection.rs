@@ -26,8 +26,6 @@ pub struct Count {
     pub number: String,
     /// "1,027 photos"
     pub words: String,
-    /// Only its place, while photos race by.
-    pub faded: bool,
 }
 
 impl Count {
@@ -35,50 +33,70 @@ impl Count {
         core.selection_count_here().map(|n| Self {
             number: blaze_hud::hud::format_thousands(n as u64),
             words: core.selection_words(),
-            faded: core.selection_count_faded(),
         })
     }
 }
 
-/// The count that leads to what's selected, while the Selected view isn't open (task #283). Under the
-/// pointer it says so in words, and an X deselects them. That's on the left: the pill sits in the
-/// right corner and grows to the left, so elsewhere it would turn up right under a pointer that's about
-/// to click. Returns how much of the corner it takes, for the check beside it.
-pub(super) fn count(
+/// The window's top right corner while photos are selected. The big check has the corner and stays put.
+/// The small count is beside it, or in the corner by itself (the owner, 2026-12-24). `at` is what a panel
+/// there and the toolbar take.
+pub(super) fn corner(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
-    top: f32,
-    beside: f32,
+    at: egui::Vec2,
+    selected: bool,
+    how_many: Option<&Count>,
+    actions: &mut Vec<PanelAction>,
+) {
+    let screen = ctx.screen_rect();
+    let mut right_top = egui::pos2(screen.right() - EDGE - at.x, screen.top() + EDGE + at.y);
+    if right_top.x - SIGN < screen.left() {
+        right_top.x = screen.right() - EDGE; // too narrow for the panel and this
+    }
+    if selected {
+        sign(ctx, right_top);
+        right_top.x -= SIGN + 10.0;
+    }
+    if let Some(how_many) = how_many {
+        count(ctx, p, alpha, right_top, how_many, actions);
+    }
+}
+
+/// The count that leads to what's selected, while the Selected view isn't open (task #283). Under the
+/// pointer it says so in words, and an X deselects them. That's on the left: the pill grows to the left,
+/// so elsewhere it would turn up right under a pointer that's about to click. Its check has no colour:
+/// the blue one means that the photo it's on is selected.
+fn count(
+    ctx: &egui::Context,
+    p: &Palette,
+    alpha: u8,
+    right_top: egui::Pos2,
     count: &Count,
     actions: &mut Vec<PanelAction>,
-) -> f32 {
+) {
     let id = egui::Id::new("blaze_selected_count");
-    let near = !count.faded && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let text = match near {
-        true => format!("{} selected", count.number),
-        false => count.number.clone(),
-    };
     let font = FontId::new(13.0, FontFamily::Proportional);
-    let text = ctx.fonts(|f| f.layout_no_wrap(text, font.clone(), p.text));
-    let mark = 16.0;
-    let lead = if near { COUNT_X + 1.0 + 8.0 } else { 5.0 };
-    let w = (lead + mark + GAP + text.size().x + 10.0).ceil();
-    let small = {
-        let number = ctx.fonts(|f| f.layout_no_wrap(count.number.clone(), font, p.text));
-        (5.0 + mark + GAP + number.size().x + 10.0).ceil()
+    let mark = 11.0;
+    let pill = |near: bool| {
+        let (lead, text) = match near {
+            true => (COUNT_X + 1.0 + 8.0, format!("{} selected", count.number)),
+            false => (10.0, count.number.clone()),
+        };
+        let text = ctx.fonts(|f| f.layout_no_wrap(text, font.clone(), p.text));
+        let w = (lead + mark + GAP + text.size().x + 10.0).ceil();
+        (lead, text, w)
     };
-    if count.faded {
-        return small + 10.0;
-    }
-    let screen = ctx.screen_rect();
-    let mut right = screen.right() - EDGE - beside;
-    if right - w < screen.left() {
-        right = screen.right() - EDGE; // too narrow for both
+    let room = right_top.x - ctx.screen_rect().left();
+    let fits = pill(true).2 <= room;
+    let near = fits && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let (lead, text, w) = pill(near);
+    if w > room {
+        return;
     }
     let shown = egui::Area::new(id)
         .order(egui::Order::Background)
-        .fixed_pos(egui::pos2(right - w, screen.top() + top + EDGE))
+        .fixed_pos(egui::pos2(right_top.x - w, right_top.y))
         .constrain(false)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(w, COUNT_H), egui::Sense::hover());
@@ -135,7 +153,8 @@ pub(super) fn count(
             );
             let left = rect.left() + lead;
             let middle = egui::pos2(left + mark / 2.0, rect.center().y);
-            mark::paint(ui, middle, mark);
+            let check = egui::Rect::from_center_size(middle, egui::Vec2::splat(mark));
+            blaze_ui::icon::paint_tinted(ui, check, Icon::Check, p.text);
             paint_vtext(ui, left + mark + GAP, rect.center().y, &text);
         });
     // By where it is now: a response goes by the last frame, when it was smaller, and moving to the X
@@ -148,19 +167,12 @@ pub(super) fn count(
         ctx.data_mut(|d| d.insert_temp(id, now));
         ctx.request_repaint();
     }
-    // The check stays where it is: the words only come for a moment.
-    small + 10.0
 }
 
-/// The check of the selected photo on screen, in the window's top right corner. `beside` is how much
-/// of that corner a panel takes, and the count. It's painted only: clicks go to the photo.
-pub(super) fn sign(ctx: &egui::Context, top: f32, beside: f32) {
+/// The check of the selected photo on screen. It's painted only: clicks go to the photo.
+fn sign(ctx: &egui::Context, right_top: egui::Pos2) {
     let screen = ctx.screen_rect();
-    let mut right = screen.right() - EDGE - beside;
-    if right - SIGN < screen.left() {
-        right = screen.right() - EDGE; // too narrow for both
-    }
-    let center = egui::pos2(right - SIGN / 2.0, screen.top() + top + EDGE + SIGN / 2.0);
+    let center = right_top + egui::vec2(-SIGN / 2.0, SIGN / 2.0);
     egui::Area::new(egui::Id::new("blaze_selected"))
         .order(egui::Order::Background)
         .interactable(false)

@@ -1163,14 +1163,9 @@ impl AppCoreHandle {
         self.core.can_act_on_selected()
     }
 
-    /// For the small count in the corner: 0 = it isn't there, 1 = it is, 2 = only its place, while photos
-    /// race by.
-    fn selection_count_state(&self) -> u8 {
-        match self.core.selection_count_here() {
-            None => 0,
-            Some(_) if self.core.selection_count_faded() => 2,
-            Some(_) => 1,
-        }
+    /// The small count in the corner is there.
+    fn selection_count_shown(&self) -> bool {
+        self.core.selection_count_here().is_some()
     }
 
     /// The photo on screen is selected.
@@ -6484,7 +6479,7 @@ mod ffi {
         fn selection_changes(&self) -> u64;
         fn selection_count(&self) -> usize;
         fn selection_only(&self) -> bool;
-        fn selection_count_state(&self) -> u8;
+        fn selection_count_shown(&self) -> bool;
         fn selection_has_files(&self) -> bool;
         fn selection_words(&self) -> String;
         fn selected_here(&self) -> bool;

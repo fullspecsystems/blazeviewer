@@ -43,7 +43,7 @@ with any pre-release suffix carried only by the tag.
 - The Thumbnails panel can show only the selected photos (Shift+V). Next, Previous and the
   slideshow then go through those alone. The buttons below send files to one of your Quick Sort
   folders or to the Trash, and one Undo brings them all back.
-- While photos are selected, a small count in the top right corner leads to them. Point at it to see the X
+- While photos are selected, a small count at the top right leads to them. Point at it to see the X
   that deselects them all. Undo brings a selection back.
 - **Select All** (Command-A, or Ctrl+A on Windows and Linux) selects everything in the open folder,
   archive or album, and says how many that is.

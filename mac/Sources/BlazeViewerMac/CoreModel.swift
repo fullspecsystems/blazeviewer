@@ -454,9 +454,8 @@ final class CoreModel {
     private(set) var selectedWords = ""
     /// The photo on screen is selected.
     private(set) var selectedHere = false
-    /// The small count that leads to what's selected (task #283): 0 = it isn't there, 1 = it is, 2 = only
-    /// its place, while photos race by.
-    private(set) var selectionCountState: UInt8 = 0
+    /// The small count that leads to what's selected is there (task #283).
+    private(set) var selectionCountShown = false
     /// The pending follow-scroll command (item + generation), pulled from the
     /// core; `thumbScrollSeq` bumps so the panel's `.onChange` fires even when
     /// the same item repeats.
@@ -1606,8 +1605,8 @@ final class CoreModel {
             selectedFiles = core.selection_has_files()
             selectedWords = core.selection_words().toString()
         }
-        let count = core.selection_count_state()
-        if count != selectionCountState { selectionCountState = count }
+        let count = core.selection_count_shown()
+        if count != selectionCountShown { selectionCountShown = count }
         let here = core.selected_here()
         guard here != selectedHere else { return }
         if toggled {

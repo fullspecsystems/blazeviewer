@@ -40,11 +40,12 @@ struct SelectedSign: View {
     }
 }
 
-/// How many are selected, small in the corner beside the check, while the Selected view isn't open (task
+/// How many are selected, small in the corner or beside the check, while the Selected view isn't open (task
 /// #283). A click leads there. Under the pointer it says so in words and can deselect them.
 ///
-/// The X is on the left, as on a notification. The pill sits in the right corner and grows to the left, so
-/// anywhere else the X would turn up right under a pointer that's about to click.
+/// The X is on the left, as on a notification. The pill grows to the left, so anywhere else the X would
+/// turn up right under a pointer that's about to click. Its check has no colour: the blue one means that
+/// the photo it's on is selected.
 struct SelectionCount: View {
     let model: CoreModel
     @State private var near = false
@@ -67,12 +68,12 @@ struct SelectionCount: View {
             }
             Button { model.menuAction("show_selected") } label: {
                 HStack(spacing: 6) {
-                    SelectionMark(size: 16)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
                     Text(near ? "\(number) selected" : number)
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                 }
-                .padding(.leading, near ? 8 : 5)
+                .padding(.leading, near ? 8 : 10)
                 .padding(.trailing, 10)
                 .frame(height: Self.height)
                 .contentShape(Rectangle())
