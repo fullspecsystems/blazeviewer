@@ -4191,7 +4191,7 @@ final class CoreModel {
                     scaleMode: menu.scale, canvas: canvas, model: self, startSecs: startSecs,
                     streamed: true, warm: warm)
                 self.nativeVideo = player
-                player.expectFirstPicture(again: again, hurried: menu.slideshow) { [weak self, weak player] next in
+                player.expectFirstPicture(again: again, hurried: self.core.slide_plays()) { [weak self, weak player] next in
                     guard let self, let player, self.nativeVideo === player else { return }
                     if next == .askAgain {
                         return self.playLibraryVideo(

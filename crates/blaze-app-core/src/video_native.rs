@@ -58,6 +58,8 @@ pub struct NativeVideoProxy {
     muted: bool,
     /// A Live Photo's film: no movie controls, and at its end the photo is back.
     pub(crate) motion: bool,
+    /// Its file is still being read out of an archive, and nobody says when that's done.
+    pub(crate) reading: bool,
     /// Why the session failed, for the shell's error surface.
     pub error: Option<String>,
     pub(crate) chapters: Vec<blaze_decode::chapters::Chapter>,
@@ -79,6 +81,7 @@ impl NativeVideoProxy {
             has_audio: false,
             muted,
             motion: false,
+            reading: false,
             error: None,
             chapters: Vec::new(),
             chapter_target: None,

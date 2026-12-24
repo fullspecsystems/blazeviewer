@@ -958,6 +958,13 @@ impl VideoSession {
         }
     }
 
+    /// It was paused for something that's over, and in the meantime someone has gone elsewhere in it.
+    pub fn play_after_seek(&mut self) {
+        if self.state == VideoSessionState::Seeking {
+            self.resume_after_seek = true;
+        }
+    }
+
     /// Tear down: tell the producer to stop and go terminal. The producer also
     /// treats channel disconnect (this session being dropped) as `Stop`, so
     /// resources retire even without this being called.

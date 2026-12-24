@@ -26,9 +26,16 @@ impl AppCore {
         self.slideshow.on && self.settings.slideshow_motion
     }
 
+    /// A slideshow goes on without a word.
+    pub(super) fn say_it_wont_play(&mut self, why: &str) {
+        if !self.slides_move() {
+            self.show_toast(why);
+        }
+    }
+
     /// The slideshow has started what plays here. Then Space goes on to the next slide, and when it can't
     /// be played, nobody is told.
-    pub(super) fn slide_plays(&self) -> bool {
+    pub fn slide_plays(&self) -> bool {
         self.slideshow.on && self.slides.here.is_some()
     }
 
@@ -55,6 +62,15 @@ impl AppCore {
             return SlideMotion::No;
         }
         let now = self.now;
+        let shown = self.displayed_item.map(|item| (self.content_gen, item));
+        // A deleted photo is on screen until the next one is ready, and the deck goes there by itself.
+        let leaving = self.pending_delete.is_some() || self.pending_delete_retry.is_some();
+        if leaving || self.slides.here.is_some_and(|s| Some(s.key) != shown) {
+            self.slides.here = None;
+        }
+        if leaving {
+            return SlideMotion::Yes(None);
+        }
         if busy {
             if let Some(slide) = &mut self.slides.here {
                 slide.hold(now);
@@ -78,7 +94,9 @@ impl AppCore {
             if self.slide_sees(item) == Sees::Nothing && !self.can_play_slide(item) {
                 return SlideMotion::No;
             }
-            let up = self.last_present.unwrap_or(now);
+            // In a deck of one, this is the next slide as well.
+            let again = self.slides.looked == Some(key);
+            let up = self.last_present.filter(|_| !again).unwrap_or(now);
             self.slides.here = Some(Slide::new(key, kind, up, now));
             self.slides.looked = Some(key);
             if self.slide_sees(item) == Sees::Nothing {
@@ -86,7 +104,7 @@ impl AppCore {
             }
         }
         let sees = self.slide_sees(item);
-        if sees != Sees::Waiting {
+        if !matches!(sees, Sees::Waiting(_)) {
             self.prepare_next_slide(); // not while this one needs the connection
         }
         let repeats = self.live_photo_repeats();
@@ -105,7 +123,7 @@ impl AppCore {
             Next::GiveUp => {
                 if self.perf.enabled() {
                     let what = match sees {
-                        Sees::Waiting if slide.began() => "stalled halfway: the next slide",
+                        Sees::Waiting(_) if slide.began() => "stalled halfway: the next slide",
                         Sees::Moving { .. } => "stands still: the next slide",
                         _ => "never came: its picture instead",
                     };
@@ -135,13 +153,8 @@ impl AppCore {
 
     /// A film from iCloud takes a while to begin, so it's asked for while the slide before it is up.
     fn prepare_next_slide(&mut self) {
-        if !self.source.remote() {
-            return;
-        }
-        let next = self
-            .library
-            .as_ref()
-            .and_then(|lib| lib.after.first().copied());
+        let library = self.library.as_ref().filter(|_| self.source.remote());
+        let next = library.and_then(|lib| lib.after.first().copied());
         let film = |kind| matches!(kind, Kind::Video | Kind::LivePhoto);
         let next = next.filter(|&i| self.slide_kind(i).is_some_and(film));
         self.prepare_film(next);
@@ -216,12 +229,14 @@ impl AppCore {
             };
         }
         if self.live_reland.is_some() || self.live_revert_at.is_some() {
-            return Sees::Waiting;
+            return Sees::Waiting(0);
         }
         if let Some(video) = self.video.as_ref().filter(|v| v.item() == item) {
             let at = video.position(self.now).unwrap_or_default();
             return match video.state() {
-                State::Opening | State::Buffering | State::Seeking => Sees::Waiting,
+                State::Opening | State::Buffering | State::Seeking => {
+                    Sees::Waiting(at.as_millis() as u64)
+                }
                 State::Playing => Sees::Moving {
                     sign: at.as_millis() as u64,
                     through: at >= REPEATED_ONCE,
@@ -235,7 +250,7 @@ impl AppCore {
         let decoding = self.anim_decode.as_ref().is_some_and(|d| play(&d.want))
             || self.anim_stream.as_ref().is_some_and(|s| play(&s.want));
         match decoding {
-            true => Sees::Waiting,
+            true => Sees::Waiting(0),
             false => Sees::Nothing,
         }
     }
@@ -306,6 +321,11 @@ impl AppCore {
         }
         self.cancel_anim_decode();
         self.cancel_anim_stream();
+        if self.playback.is_some() {
+            // Its last frames won't come any more.
+            self.stop_playback();
+            self.restore_still();
+        }
         self.draw();
     }
 }

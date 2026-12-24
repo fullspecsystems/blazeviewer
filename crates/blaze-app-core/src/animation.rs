@@ -460,7 +460,7 @@ impl AnimStream {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::LiveRoute;
 
     /// A one-frame finite sequence finishes after its one frame instead of playing (and
@@ -545,6 +545,14 @@ mod tests {
     }
 
     use super::*;
+
+    /// Three frames of a film whose others never come.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn hanging() -> Playback {
+        let mut film = anim(3, 33, 1);
+        film.kind = AnimationKind::LivePhoto;
+        Playback::new_streaming(film, true)
+    }
 
     /// An `n`-frame animation, each frame `delay_ms`, looping `loop_count` times.
     fn anim(n: usize, delay_ms: u64, loop_count: u32) -> Animation {

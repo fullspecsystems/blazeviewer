@@ -29,9 +29,9 @@ pub(crate) enum Kind {
 pub(crate) enum Sees {
     /// It isn't playing, and won't.
     Nothing,
-    /// It's on its way, or has to catch up.
-    Waiting,
-    /// `sign` changes for as long as it really moves. `through`: it has been seen in full.
+    /// It's on its way, or has to catch up. This is the same sign as below.
+    Waiting(u64),
+    /// The sign changes for as long as it really moves. `through`: it has been seen in full.
     Moving {
         sign: u64,
         through: bool,
@@ -102,7 +102,7 @@ impl Progress {
             return !(self.part >= 1.0 && told.after(ago) >= 0.99);
         }
         // A player says where it is a little early or late.
-        self.left.is_some() && (self.part - told.after(ago)).abs() > 0.03
+        (self.part - told.after(ago)).abs() > 0.03
     }
 }
 
@@ -115,9 +115,12 @@ pub struct Slide {
     up: Instant,
     /// Since when it has been moving.
     moving: Option<Instant>,
-    /// The last sign of life, and when that was.
-    sign: Option<u64>,
+    /// The last sign of life, and when that was. During a pause, when that was last seen.
+    sign: u64,
     alive: Instant,
+    paused: bool,
+    /// It was stopped, because nothing came of it any more.
+    gave_up: bool,
     /// It's a still picture again, or was one all along. The slide time counts from here.
     still: Option<Instant>,
 }
@@ -129,8 +132,10 @@ impl Slide {
             kind,
             up,
             moving: None,
-            sign: None,
+            sign: 0,
             alive: now,
+            paused: false,
+            gave_up: false,
             still: None,
         }
     }
@@ -157,23 +162,39 @@ impl Slide {
             false => Next::Wait,
         };
         if let Some(since) = self.still {
-            if matches!(sees, Sees::Nothing | Sees::Ended) {
-                return over(since);
+            match sees {
+                Sees::Nothing | Sees::Ended => return over(since),
+                // Its photo is on its way back.
+                Sees::Waiting(_) if self.gave_up => return over(since),
+                _ => {}
             }
             // Someone has pressed P.
-            (self.still, self.alive) = (None, now);
+            (self.still, self.alive, self.gave_up) = (None, now, false);
+        }
+        let pauses = sees == Sees::Paused;
+        if std::mem::replace(&mut self.paused, pauses) {
+            // Nobody may have looked in the meantime. That time belongs to whoever paused it.
+            if let Some(since) = &mut self.moving {
+                *since += now.saturating_duration_since(self.alive);
+            }
+            self.alive = now;
+        }
+        if let Sees::Waiting(sign) | Sees::Moving { sign, .. } = sees {
+            if std::mem::replace(&mut self.sign, sign) != sign {
+                self.alive = now;
+            }
         }
         match sees {
             Sees::Paused => {
                 self.alive = now;
                 Next::Wait
             }
-            Sees::Waiting => self.stuck(now),
-            Sees::Moving { sign, through } => {
-                let since = *self.moving.get_or_insert(now);
-                if self.sign.replace(sign) != Some(sign) {
+            Sees::Waiting(_) => self.stuck(now),
+            Sees::Moving { through, .. } => {
+                let since = *self.moving.get_or_insert_with(|| {
                     self.alive = now;
-                }
+                    now
+                });
                 let seen = through || now >= since + LONGEST;
                 match self.stuck(now) {
                     Next::Wait if self.kind == Kind::Repeats && seen => over(since),
@@ -227,6 +248,7 @@ impl Slide {
                 Progress::new(at, lasts.unwrap_or(LIVE_PHOTO) + slide, runs)
             }
             (Kind::Repeats, (_, once)) => {
+                let now = if self.paused { self.alive } else { now };
                 let up = |since| now.saturating_duration_since(since);
                 let up = self.moving.map_or(Duration::ZERO, up);
                 Progress::new(up, once.unwrap_or(slide).min(LONGEST).max(slide), runs)
@@ -238,6 +260,7 @@ impl Slide {
         if now < self.alive + PATIENCE {
             return Next::Wait;
         }
+        self.gave_up = true;
         // One that has never moved goes by as its picture, and has been up for a while already. One that
         // got stuck halfway has had its turn.
         self.still = Some(match self.moving {
@@ -252,12 +275,19 @@ impl Slide {
     /// When to look again at the latest.
     pub(crate) fn wake(&self, slide: Duration, from: Option<Instant>, now: Instant) -> Instant {
         let after = |since: Instant| since.max(from.unwrap_or(since)) + slide;
+        // A player that hangs without saying so is found out halfway.
+        let look = match self.alive + PATIENCE / 2 {
+            soon if now < soon => soon,
+            _ => self.alive + PATIENCE,
+        };
         let next = match (self.still, self.moving) {
             (Some(since), _) => after(since),
-            (None, Some(since)) if self.kind == Kind::Repeats => {
-                (self.alive + PATIENCE).min(after(since))
+            // Its time is up, but it hasn't been seen in full.
+            (None, Some(since)) if self.kind == Kind::Repeats && after(since) <= now => {
+                look.min(now + Duration::from_millis(100))
             }
-            _ => self.alive + PATIENCE,
+            (None, Some(since)) if self.kind == Kind::Repeats => look.min(after(since)),
+            _ => look,
         };
         next.max(now + Duration::from_millis(16))
     }
@@ -300,7 +330,7 @@ mod tests {
     #[test]
     fn a_video_plays_to_its_end_and_the_next_slide_follows() {
         let mut show = Show::new(Kind::Video);
-        assert_eq!(show.at(0, Sees::Waiting), Next::Wait);
+        assert_eq!(show.at(0, Sees::Waiting(0)), Next::Wait);
         show.moves(300, 90_000, false); // however long
         assert_eq!(show.at(90_000, Sees::Ended), Next::GoOn);
     }
@@ -341,8 +371,8 @@ mod tests {
     fn what_never_comes_goes_by_as_its_picture() {
         for kind in [Kind::Video, Kind::LivePhoto, Kind::Repeats] {
             let mut show = Show::new(kind);
-            assert_eq!(show.at(5900, Sees::Waiting), Next::Wait);
-            assert_eq!(show.at(6000, Sees::Waiting), Next::GiveUp);
+            assert_eq!(show.at(5900, Sees::Waiting(0)), Next::Wait);
+            assert_eq!(show.at(6000, Sees::Waiting(0)), Next::GiveUp);
             assert_eq!(show.at(6016, Sees::Nothing), Next::GoOn, "its time is up");
             // It can't be played at all: the usual slide time.
             let mut show = Show::new(kind);
@@ -368,7 +398,7 @@ mod tests {
             // It catches up in time.
             let mut show = Show::new(kind);
             show.moves(0, 2000, false);
-            assert_eq!(show.at(6000, Sees::Waiting), Next::Wait);
+            assert_eq!(show.at(6000, Sees::Waiting(1900)), Next::Wait);
             show.moves(6100, 8000, false);
         }
         let mut show = Show::new(Kind::Video);
@@ -389,7 +419,7 @@ mod tests {
         let mut show = Show::new(Kind::LivePhoto);
         show.moves(0, 3000, false);
         assert_eq!(show.at(3000, Sees::Nothing), Next::Wait);
-        assert_eq!(show.at(6900, Sees::Waiting), Next::Wait);
+        assert_eq!(show.at(6900, Sees::Waiting(0)), Next::Wait);
         show.moves(7000, 10_000, false);
         assert_eq!(show.at(10_000, Sees::Nothing), Next::Wait);
         assert_eq!(show.at(14_000, Sees::Nothing), Next::GoOn);
@@ -408,7 +438,7 @@ mod tests {
                 .progress(sees, film(at.min(3000)), SLIDE, None, now)
         };
         assert_eq!(
-            far(&show, Sees::Waiting, 0),
+            far(&show, Sees::Waiting(0), 0),
             Progress {
                 part: 0.0,
                 left: None
@@ -477,6 +507,53 @@ mod tests {
         let paused = at(0.5, None);
         assert!(!at(0.5, None).is_news(&paused, ms(9000)));
         assert!(at(0.5, Some(2.0)).is_news(&paused, ms(9000)));
+        assert!(at(0.8, None).is_news(&paused, ms(9000)), "moved by hand");
+    }
+
+    /// Nobody looks while it's paused: the app sleeps.
+    #[test]
+    fn the_time_stands_still_while_someone_pauses_it() {
+        let hour = 3_600_000;
+        for kind in [Kind::Video, Kind::LivePhoto, Kind::Repeats] {
+            let mut show = Show::new(kind);
+            show.moves(0, 2000, false);
+            assert_eq!(show.at(2000, Sees::Paused), Next::Wait);
+            // It goes on from where it was, which is no sign of life yet.
+            let same = Sees::Moving {
+                sign: 1900,
+                through: true,
+            };
+            assert_eq!(show.at(hour, same), Next::Wait, "{kind:?}");
+            assert_eq!(show.at(hour + 1900, same), Next::Wait, "{kind:?}");
+        }
+        // An animated picture still has the rest of its time.
+        let mut show = Show::new(Kind::Repeats);
+        show.moves(0, 2000, true);
+        show.at(2000, Sees::Paused);
+        let once = (Duration::ZERO, None);
+        let part = |show: &Show, at| {
+            let now = show.start + Duration::from_millis(at);
+            let p = show.slide.progress(Sees::Paused, once, SLIDE, None, now);
+            (p.part * 100.0).round() as i32
+        };
+        assert_eq!((part(&show, 2000), part(&show, hour)), (50, 50));
+        let on = |sign| Sees::Moving {
+            sign,
+            through: true,
+        };
+        assert_eq!(show.at(hour, on(5)), Next::Wait);
+        assert_eq!(show.at(hour + 1900, on(6)), Next::Wait);
+        assert_eq!(show.at(hour + 2000, on(7)), Next::GoOn);
+    }
+
+    /// The app only looks now and then while a player runs by itself.
+    #[test]
+    fn a_film_that_has_run_unseen_gets_its_patience_when_it_waits() {
+        let mut show = Show::new(Kind::Video);
+        show.moves(0, 200, false);
+        assert_eq!(show.at(5900, Sees::Waiting(5800)), Next::Wait);
+        assert_eq!(show.at(11_800, Sees::Waiting(5800)), Next::Wait);
+        assert_eq!(show.at(11_900, Sees::Waiting(5800)), Next::GiveUp);
     }
 
     #[test]
@@ -485,8 +562,10 @@ mod tests {
         let ms = |n| Duration::from_millis(n);
         assert_eq!(
             show.slide.wake(SLIDE, None, show.start),
-            show.start + PATIENCE
+            show.start + PATIENCE / 2
         );
+        let halfway = show.start + PATIENCE / 2;
+        assert_eq!(show.slide.wake(SLIDE, None, halfway), show.start + PATIENCE);
         show.at(50, Sees::Nothing);
         let now = show.start + ms(50);
         assert_eq!(show.slide.wake(SLIDE, None, now), show.start + SLIDE);

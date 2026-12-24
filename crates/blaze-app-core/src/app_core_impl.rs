@@ -577,6 +577,11 @@ impl AppCore {
             // spun `pump()` at 120 Hz on the main thread and dropped presentation frames
             // (owner-measured, 2026-07-15). `needs_frame_pacing` draws that line.
             || self.video.as_ref().is_some_and(|v| v.needs_frame_pacing())
+            || self
+                .video
+                .as_ref()
+                .and_then(|v| v.as_native())
+                .is_some_and(|p| p.reading)
             // A delete waiting out a retiring video reader (bounded retry).
             || self.pending_delete_retry.is_some()
             || self.quick_sort_queue.as_ref().is_some_and(|q| q.busy())
@@ -2058,6 +2063,7 @@ impl AppCore {
                         .as_mut()
                         .and_then(ActiveVideoBackend::as_session_mut)
                     {
+                        s.session.play_after_seek();
                         if s.session.state() == crate::video::VideoSessionState::Paused {
                             s.session.resume(now);
                             self.effects.push(contract::CoreEffect::ResumeVideoAudio);

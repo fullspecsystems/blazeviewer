@@ -320,3 +320,132 @@ fn a_slide_that_has_just_come_up_is_looked_at_right_away() {
     assert!(core.slides.here.is_some(), "and now it plays");
     assert_eq!(core.slide_wake(), None);
 }
+
+/// Videos in a folder. None of them has a picture, which counts as shown at once.
+fn folder(names: &[&str]) -> AppCore {
+    use crate::app_core_impl::test_support::{photos_named, test_core};
+    let mut core = test_core();
+    core.native_toast = true;
+    core.source = photos_named(names);
+    core.playlist = Playlist::new(names.len(), 0).with_cursor(0);
+    core.targets = vec![0];
+    core.target_item = Some(0);
+    core.mark_resolved(0);
+    core.failed.extend(0..names.len());
+    core.settings.slideshow_motion = true;
+    core.slideshow.on = true;
+    core.slideshow.interval = Duration::from_secs(4);
+    core.last_present = Some(core.now);
+    core
+}
+
+fn run(core: &mut AppCore, ms: u64) {
+    for _ in 0..ms.div_ceil(16) {
+        core.now += Duration::from_millis(16);
+        core.tick();
+    }
+}
+
+/// How often something began to play since the last look, and the last one's session.
+fn began(core: &mut AppCore) -> (usize, u64) {
+    let plays = |e: &contract::CoreEffect| match e {
+        contract::CoreEffect::PlayVideo { session_id, .. } => Some(session_id.0),
+        _ => None,
+    };
+    let all: Vec<u64> = core.effects.iter().filter_map(plays).collect();
+    core.effects.clear();
+    (all.len(), all.last().copied().unwrap_or_default())
+}
+
+#[test]
+fn deleting_the_film_that_plays_goes_to_the_next_one() {
+    let mut core = folder(&["a.mov", "b.mov", "c.mov"]);
+    run(&mut core, 50);
+    assert_eq!(began(&mut core).0, 1);
+    core.stop_video();
+    core.pending_delete = Some((core.now + Duration::from_millis(100), 0));
+    run(&mut core, 300);
+    assert!(core.pending_delete.is_none());
+    let here = core.playlist.current().unwrap();
+    assert_eq!((core.source.len(), core.source.name(here)), (2, "b.mov"));
+}
+
+#[test]
+fn a_film_that_comes_round_again_is_played_again() {
+    let mut core = folder(&["a.mov", "b.mov"]);
+    run(&mut core, 50);
+    began(&mut core);
+    // Someone goes all the way round while the show waits, as it does while a key is held.
+    core.dialog_open = true;
+    core.stop_video();
+    for item in [1, 0] {
+        core.playlist = Playlist::new(2, 0).with_cursor(item);
+        (core.target_item, core.targets) = (Some(item), vec![item]);
+        core.mark_resolved(item);
+        run(&mut core, 16);
+    }
+    core.dialog_open = false;
+    assert_eq!(began(&mut core).0, 0);
+    run(&mut core, 50);
+    assert_eq!((began(&mut core).0, core.displayed_item), (1, Some(0)));
+}
+
+#[test]
+fn a_broken_film_by_itself_is_tried_once_for_each_slide() {
+    let mut core = folder(&["a.mov"]);
+    let mut tries = 0;
+    for _ in 0..(12_000 / 16) {
+        run(&mut core, 16);
+        let (new, session) = began(&mut core);
+        tries += new;
+        if new > 0 {
+            core.native_video_failed(session, "broken".into(), false);
+        }
+    }
+    assert!((3..=4).contains(&tries), "{tries} in 12 seconds");
+    assert!(core.toast_native.is_none());
+}
+
+/// The decoder has shown a few frames, and hangs.
+#[test]
+fn a_live_photo_that_hangs_halfway_gives_way() {
+    let mut core = folder(&["a.jpg", "b.jpg"]);
+    let film = Some(PathBuf::from("p/a.mov"));
+    core.live_motion_cache.insert(0, film);
+    let key = (core.content_gen, 0);
+    core.slides.here = Some(Slide::new(key, Kind::LivePhoto, core.now, core.now));
+    core.slides.looked = Some(key);
+    core.playback = Some(crate::animation::tests::hanging());
+    run(&mut core, 5500);
+    assert_eq!(core.displayed_item, Some(0));
+    let next = (0..60).any(|_| {
+        run(&mut core, 16);
+        core.displayed_item == Some(1)
+    });
+    assert!(next, "within a second");
+}
+
+/// A film out of an archive is read elsewhere, and nobody wakes the app when that's done.
+#[test]
+fn the_app_stays_awake_for_a_film_out_of_an_archive() {
+    let mut core = folder(&["a.mov", "b.mov"]);
+    run(&mut core, 1000);
+    let native = |core: &mut AppCore, reading| {
+        let video = core.video.as_mut().and_then(|v| v.as_native_mut());
+        video.unwrap().reading = reading;
+        core.details_probe = None;
+        core.work_pending()
+    };
+    assert!(native(&mut core, true));
+    assert!(!native(&mut core, false));
+}
+
+#[test]
+fn leaving_the_library_forgets_the_film_that_was_asked_for() {
+    let mut r = show("a");
+    assert_eq!(ahead(&mut r), ["b true true"]);
+    r.core.source = crate::app_core_impl::test_support::photos_named(&["a.jpg", "b.jpg"]);
+    r.core.content_gen += 1;
+    r.pass(50);
+    assert_eq!(ahead(&mut r), ["-"]);
+}

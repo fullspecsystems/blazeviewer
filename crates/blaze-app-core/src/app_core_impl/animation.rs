@@ -288,7 +288,7 @@ impl AppCore {
                     self.eager_prep_failed = Some(item);
                     self.refresh_details_after_prep();
                 } else {
-                    self.show_toast("Can't play this animation");
+                    self.say_it_wont_play("Can't play this animation");
                 }
             }
         }
@@ -502,7 +502,7 @@ impl AppCore {
                 self.eager_prep_failed = Some(item);
                 self.refresh_details_after_prep();
             } else {
-                self.show_toast("Can't play this animation");
+                self.say_it_wont_play("Can't play this animation");
             }
         }
         self.anim_stream = None;

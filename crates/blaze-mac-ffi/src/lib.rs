@@ -1704,6 +1704,9 @@ impl AppCoreHandle {
     /// The latest menu check/enabled state (pull after a `MenuStateChanged` marker).
     /// The live slideshow interval, formatted (`4s`, `0.5s`) — the macOS toolbar's
     /// slideshow control shows it (task #55). Read on each `syncToolbar`.
+    fn slide_plays(&self) -> bool {
+        self.core.slide_plays()
+    }
     fn slideshow_interval_display(&self) -> String {
         self.core.slideshow_interval_display()
     }
@@ -6272,6 +6275,8 @@ mod ffi {
         fn end_pointer_nav(&mut self);
         fn menu_state(&self) -> MenuStateFfi;
         // The live slideshow interval, formatted for the macOS toolbar (task #55).
+        // The slideshow has started what plays.
+        fn slide_plays(&self) -> bool;
         fn slideshow_interval_display(&self) -> String;
         // Translucent glass-toolbar spike (task #59): the top inset the photo fits under.
         fn set_content_top_inset(&mut self, px: u32);

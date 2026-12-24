@@ -83,17 +83,13 @@ impl AppCore {
     #[cfg(target_os = "macos")]
     pub fn drain_archive_video_read(&mut self) {
         while let Ok((id, name, muted, bytes)) = self.video_read_rx.try_recv() {
-            let current = self
-                .video
-                .as_ref()
-                .and_then(ActiveVideoBackend::as_native)
-                .map(|p| p.session_id)
-                == Some(id);
-            if !current {
+            let native = self.video.as_mut().and_then(|v| v.as_native_mut());
+            let Some(p) = native.filter(|p| p.session_id == id) else {
                 continue; // a newer session (or none) — the read is stale
-            }
+            };
+            p.reading = false;
             if bytes.is_empty() {
-                self.show_toast("couldn't read the video from the archive");
+                self.say_it_wont_play("couldn't read the video from the archive");
                 self.video = None;
                 self.update_video_progress();
                 continue;
@@ -614,13 +610,6 @@ impl AppCore {
         self.say_it_wont_play(&msg);
     }
 
-    /// A slideshow goes on without a word.
-    fn say_it_wont_play(&mut self, why: &str) {
-        if !self.slides_move() {
-            self.show_toast(why);
-        }
-    }
-
     /// Start video playback of `item` (task #79 phase 4 / task #84 §8a): a fresh
     /// `VideoSession` fed by a dedicated reader thread — Media Foundation on
     /// Windows, the FFmpeg producer on Linux and on macOS for everything
@@ -1062,9 +1051,9 @@ impl AppCore {
             // (drained in the tick) — hand them to the shell, which serves them to
             // `AVPlayer` through a resource loader. RAM-only, never to disk (privacy #2).
             // The proxy is live now so the session is gated; the poster holds until play.
-            self.video = Some(ActiveVideoBackend::Native(
-                crate::video_native::NativeVideoProxy::new(item, id, muted),
-            ));
+            let mut proxy = crate::video_native::NativeVideoProxy::new(item, id, muted);
+            proxy.reading = true;
+            self.video = Some(ActiveVideoBackend::Native(proxy));
             let name = self.source.name(item).to_string();
             let source = self.source.clone();
             let tx = self.video_read_tx.clone();
@@ -3740,6 +3729,31 @@ mod tests {
                 .any(|e| matches!(e, contract::CoreEffect::PauseVideoAudio)),
             "…and the audio with it"
         );
+        assert!(core.video_paused_by_resize);
+
+        // Someone goes elsewhere in it before that. It still plays on afterwards.
+        core.video_seek(false);
+        assert_eq!(
+            core.video.as_ref().unwrap().state(),
+            VideoSessionState::Seeking
+        );
+        core.resize_settle_at = Some(core.now - Duration::from_millis(1));
+        core.handle(contract::CoreEvent::Tick(Instant::now()));
+        let session = core.session_ref().unwrap();
+        assert!(session.play_intent(), "it means to play when it gets there");
+        for pts in [2000, 2033] {
+            let there = blaze_decode::VideoFrame {
+                seek_generation: crate::video::SeekGeneration::FIRST.next(),
+                ..frame(pts)
+            };
+            io.events.send(VideoProducerEvent::Frame(there)).unwrap();
+        }
+        core.poll_video();
+        assert_eq!(
+            core.video.as_ref().unwrap().state(),
+            VideoSessionState::Playing
+        );
+        core.resize(300, 200, 1.0);
         assert!(core.video_paused_by_resize);
 
         // The settle deadline passes: resume together, exactly where frozen.
