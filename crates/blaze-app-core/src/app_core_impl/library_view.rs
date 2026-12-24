@@ -231,24 +231,21 @@ impl AppCore {
                     eprintln!("[perf] library: {kind}: {what} after {ms} ms");
                 }
             };
-            // Getting ready to watch takes a tenth of a second when the library opens. What people see
-            // first doesn't wait for that. All of it is read afterwards, so nothing leaves unnoticed.
-            std::thread::scope(|s| {
-                if first {
-                    s.spawn(|| {
-                        library.watch(wake.clone());
-                        took("watching");
-                    });
-                }
-                let start = (quickly && ready.is_none())
-                    .then(|| library.opening(&asked, order, FIRST))
-                    .flatten();
-                if let Some(start) = start.filter(|s| !s.items.is_empty()) {
-                    let known = start.items.len();
-                    tell(Loaded::First(start.list(), known));
-                    took("passed the first ones on");
-                }
-            });
+            if first {
+                // Before the reading, so that nothing can leave unnoticed in between. It takes a tenth of a
+                // second when the library opens. Asking for the first photos at the same time doesn't bring
+                // them any sooner: PhotoKit does one after the other (measured 2026-12-24).
+                library.watch(wake.clone());
+                took("watching");
+            }
+            let start = (quickly && ready.is_none())
+                .then(|| library.opening(&asked, order, FIRST))
+                .flatten();
+            if let Some(start) = start.filter(|s| !s.items.is_empty()) {
+                let known = start.items.len();
+                tell(Loaded::First(start.list(), known));
+                took("passed the first ones on");
+            }
             // Also when that was all: a library only watches what it has listed in full.
             tell(Loaded::All(match ready {
                 Some(items) => items,

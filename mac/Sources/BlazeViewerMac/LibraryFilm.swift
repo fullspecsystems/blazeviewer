@@ -103,6 +103,7 @@ final class LibraryFilm {
     /// `false`: only what's on this Mac already. A slideshow may be running for an empty room.
     private let mayDownload: Bool
     private var answer: ((Found) -> Void)?
+    private let asked = SuspendingClock.now
     private var lastWord = SuspendingClock.now
     private var furthest = -1.0
     private var lookup: Task<Void, Never>?
@@ -166,6 +167,13 @@ final class LibraryFilm {
 
     private func finish(_ found: Found) {
         guard let answer else { return }
+        let what = switch found {
+        case .nothing: "nothing"
+        case .video: "a video to stream or play"  // Photos doesn't say which
+        default: furthest >= 0 ? "came from iCloud" : "was on this Mac"
+        }
+        let took = Int((SuspendingClock.now - asked) / .milliseconds(1))
+        blazeTrace("film \(sessionId): \(what), after \(took) ms")
         if case .nothing = found {
             cancel()
         } else {

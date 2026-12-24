@@ -103,6 +103,14 @@ impl AppCore {
                 SlideMotion::Yes((sees != Sees::Paused).then_some(wake))
             }
             Next::GiveUp => {
+                if self.perf.enabled() {
+                    let what = match sees {
+                        Sees::Waiting if slide.began() => "stalled halfway: the next slide",
+                        Sees::Moving { .. } => "stands still: the next slide",
+                        _ => "never came: its picture instead",
+                    };
+                    eprintln!("[perf] slideshow: a film {what}");
+                }
                 self.stop_slide(item);
                 SlideMotion::Yes(Some(now + self.frame_interval))
             }

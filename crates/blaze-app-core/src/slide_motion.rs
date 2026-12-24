@@ -135,6 +135,10 @@ impl Slide {
         }
     }
 
+    pub(crate) fn began(&self) -> bool {
+        self.moving.is_some()
+    }
+
     /// Someone is busy with something else, and that time doesn't count.
     pub(crate) fn hold(&mut self, now: Instant) {
         self.alive = now;
