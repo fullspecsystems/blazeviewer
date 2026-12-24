@@ -2818,6 +2818,235 @@
           258
         ],
         "subtasks": []
+      },
+      {
+        "id": 278,
+        "title": "Photos library: what the review of December 23 found",
+        "description": "Three independent reviews before the first release (Codex, gpt-6.3-astra): changing the library (C), showing it (V), and what a release lacks (R). Each is checked against the code first, and gets a test where one is possible. R4 is the same as V7.",
+        "status": "in-progress",
+        "priority": "high",
+        "dependencies": [
+          88,
+          258
+        ],
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "C1: A photo command in the library during a dropped frame could act on the next photo",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 2,
+            "title": "C2: A photo that leaves its album while macOS asks about deleting it counts as deleted",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 3,
+            "title": "C3: A change that finishes after another folder was opened can be undone from there",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 4,
+            "title": "C4: Two quick removals from one album: Undo twice can put them back in another order",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 5,
+            "title": "C5: Undo of New Album counts photos it never put in as its own",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 6,
+            "title": "C6: Saying no to an Undo uses it up",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 7,
+            "title": "C7: A change request that PhotoKit doesn't give counts as done",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 8,
+            "title": "C8: Deleted photos can stay selected, and are selected again when they're recovered",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 9,
+            "title": "C9: BLAZE_PHOTOS_CHANGES=0 switches changes on",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 10,
+            "title": "C10: Undo of Add takes photos out of the selection in All Photos",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 11,
+            "title": "C11: Quitting doesn't wait for a change that's under way",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 12,
+            "title": "C12: A photo that's gone is said to be in the album already",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 13,
+            "title": "V1: Export hidden with Tab still downloads every photo someone rests on",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 14,
+            "title": "V2: Photos that arrive restart the slideshow's hour",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 15,
+            "title": "V3: Originals are started on an old reading of the free space",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 16,
+            "title": "V4: Selected only: a selected photo that leaves is followed by one that isn't selected",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 17,
+            "title": "V5: Refresh keeps an old date, place and time zone",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 18,
+            "title": "V6: A photo that was hidden and shown again elsewhere disappears with the next step",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 19,
+            "title": "V7: Access taken away while the library is open",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 20,
+            "title": "V8: Two updates while a reading is stuck keep the frame pump awake",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 21,
+            "title": "V9: An update between the first photos and the rest stops a video",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 22,
+            "title": "V10: Progress that doesn't progress keeps a download's place",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 23,
+            "title": "V11: A photo that leaves elsewhere costs time on the main thread in a large library",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 24,
+            "title": "R1: macOS's question says that Blaze changes nothing",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 25,
+            "title": "R2: What deleting reaches, and that Undo doesn't bring it back",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 26,
+            "title": "R3: Favorite Selected takes them out when they all are favorites, and doesn't say so",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 27,
+            "title": "R5: The menus can go back to a folder's after full screen",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 28,
+            "title": "R6: Help and Shortcuts call the delete keys by what they do to files",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 29,
+            "title": "R7: Changelog and website notes for the library",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 30,
+            "title": "R8: The bar for selected photos doesn't fit the narrowest panel",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 31,
+            "title": "R9: The first Don't Allow shows no way back",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 32,
+            "title": "R10: Quick Sort's menu for selected photos is dead in a library",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 33,
+            "title": "R11: Text on a library video asks for something that can't work",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 34,
+            "title": "R12: Say beside the setting that Photos keeps what's downloaded",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 35,
+            "title": "R13: VoiceOver: which photo is selected, and which album is open",
+            "description": "",
+            "status": "pending"
+          },
+          {
+            "id": 36,
+            "title": "R14: Details could show the file's name, as Export does",
+            "description": "",
+            "status": "pending"
+          }
+        ]
       }
     ],
     "metadata": {

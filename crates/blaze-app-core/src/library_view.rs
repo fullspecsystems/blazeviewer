@@ -6,7 +6,7 @@
 //! written down.
 
 use crate::background::OpId;
-use crate::library_change::{Answer, Change, Reply};
+use crate::library_change::{Answer, Change, PhotoId, Reply};
 use crate::library_fetch::{Downloads, PhotoProvider, Trouble};
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
@@ -73,6 +73,11 @@ pub trait PhotoLibrary: PhotoProvider {
     /// screen now, so the library goes on watching that one. Asked on the main thread: it's only what
     /// the library has already said.
     fn gone(&self, which: &CollectionId) -> Vec<Arc<str>>;
+    /// Whether any of these is still in the library, also a hidden one. May take a moment, so this
+    /// belongs on a worker.
+    fn has_any(&self, _photos: &[PhotoId]) -> bool {
+        true
+    }
     /// Whether it does any changes at all. Until it does, no command offers them.
     fn can_change(&self) -> bool {
         false
@@ -92,12 +97,25 @@ pub struct Asked {
     pub(crate) album: String,
     /// They're all photos, and can be called that.
     pub(crate) photos: bool,
+    /// Not given to the library yet: another change to the same album comes first.
+    pub(crate) unsent: Option<Reply>,
     pub(crate) answer: Receiver<Answer>,
+    /// Whether the photos to be deleted are gone from the library, on its way from a worker.
+    pub(crate) gone: Option<Receiver<bool>>,
     pub(crate) since: Instant,
     /// The number key that the new album is for.
     pub(crate) slot: Option<u8>,
     /// Its place among the commands that can be undone. `None`: it takes one back itself.
     pub(crate) undo_place: Option<u64>,
+    pub(crate) undoing: Option<Undoing>,
+}
+
+/// The command that a change takes back. It stays undoable if nothing comes of it.
+pub(crate) struct Undoing {
+    pub place: u64,
+    pub title: String,
+    /// It has failed before.
+    pub again: bool,
 }
 
 /// What someone chose for their library. Kept by the host, and good for every album.

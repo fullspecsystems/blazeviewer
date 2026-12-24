@@ -12,10 +12,8 @@ use blaze_core::Direction;
 impl AppCore {
     /// `V`: the photo on screen.
     pub fn toggle_selected(&mut self) {
-        if self.next_not_shown_yet() {
-            return; // what's on screen has already left the deck
-        }
-        if let Some(item) = self.displayed_item {
+        // Not one that has left the deck, or another one than what's still on screen.
+        if let Some(item) = self.displayed_item_for_file_action() {
             self.click_selected(item, false);
         }
     }

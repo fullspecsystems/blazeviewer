@@ -8,6 +8,7 @@
 //!   sometimes never calls back. So nothing here waits either.
 
 use crate::kit::{album, listed};
+use crate::workers::lock;
 use blaze_app_core::library_change::{places_back, Answer, Change, Changed, PhotoId, Reply};
 use block2::RcBlock;
 use objc2::msg_send;
@@ -16,7 +17,7 @@ use objc2::runtime::{Bool, ProtocolObject};
 use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSMutableIndexSet, NSString};
 use objc2_photos::{
     PHAsset, PHAssetChangeRequest, PHAssetCollection, PHAssetCollectionChangeRequest,
-    PHAssetEditOperation, PHCollectionEditOperation, PHPhotoLibrary,
+    PHAssetEditOperation, PHCollectionEditOperation, PHFetchOptions, PHPhotoLibrary,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -61,6 +62,24 @@ fn photos(ids: &[PhotoId]) -> Vec<(PhotoId, Photo)> {
     each.collect()
 }
 
+/// Whether any of these is still in the library, also a hidden one. Not what's in Recently Deleted:
+/// PhotoKit doesn't find that. May take a moment.
+pub(crate) fn has_any(ids: &[PhotoId]) -> bool {
+    autoreleasepool(|_| {
+        let names: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();
+        let names = NSArray::from_retained_slice(&names);
+        // SAFETY: a new options object with one plain property, and a class method with a list of
+        // strings.
+        unsafe {
+            let also_hidden = PHFetchOptions::new();
+            also_hidden.setIncludeHiddenAssets(true);
+            let found =
+                PHAsset::fetchAssetsWithLocalIdentifiers_options(&names, Some(&also_hidden));
+            found.count() > 0
+        }
+    })
+}
+
 fn id_of(photo: &PHAsset) -> PhotoId {
     // SAFETY: a plain property read.
     unsafe { photo.localIdentifier() }.to_string().into()
@@ -78,7 +97,7 @@ fn album_for(
     operation: PHCollectionEditOperation,
 ) -> Result<Retained<PHAssetCollection>, Answer> {
     let Some(album) = album(id) else {
-        return Err(Answer::Failed("the album is gone".into()));
+        return Err(Answer::NotAllowed); // it's gone, and trying again won't help
     };
     // SAFETY: only asks.
     match unsafe { album.canPerformEditOperation(operation) } {
@@ -109,7 +128,11 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
         Change::Add { photos: ids, to } => {
             let album = album_for(to, Op::AddContent)?;
             let there: HashSet<_> = inside(&album).into_iter().collect();
-            Step::Add(album, only(photos(ids), &|id, _| !there.contains(id)))
+            let found = photos(ids);
+            let missing = ids.len() - found.len();
+            let step = Step::Add(album, only(found, &|id, _| !there.contains(id)));
+            did.missing = missing;
+            step
         }
         Change::PutBack {
             photos: ids,
@@ -173,7 +196,7 @@ fn perform(step: Step, did: Changed, reply: Reply) {
     if nothing_to_do(&step) {
         return reply(Answer::Done(did));
     }
-    let made: Arc<Mutex<Option<Arc<str>>>> = Arc::default();
+    let made: Arc<Mutex<Made>> = Arc::default();
     let new = made.clone();
     // PhotoKit runs it on a queue of its own, and only once. Albums and photos may be used on any
     // thread (Apple marks both `NS_SWIFT_SENDABLE`).
@@ -188,8 +211,12 @@ fn perform(step: Step, did: Changed, reply: Reply) {
         let Some((mut did, reply)) = waiting.lock().unwrap().take() else {
             return;
         };
+        let made = std::mem::take(&mut *lock(&made));
+        if made.refused {
+            return reply(Answer::NotAllowed);
+        }
         if ok.as_bool() {
-            did.album = made.lock().unwrap().take();
+            did.album = made.album;
             return reply(Answer::Done(did));
         }
         // SAFETY: PhotoKit passes an error or nil.
@@ -214,15 +241,27 @@ fn why(error: Option<&NSError>) -> Answer {
     }
 }
 
+/// What came of asking for a change, inside the block.
+#[derive(Default)]
+struct Made {
+    /// The new album.
+    album: Option<Arc<str>>,
+    /// PhotoKit gave no request for the album, because it can't be changed any more. It would call
+    /// that a success: nothing was asked for, and nothing went wrong.
+    refused: bool,
+}
+
 /// # Safety
 /// Only inside the block of `performChanges`.
-unsafe fn request(step: &Step, made: &Mutex<Option<Arc<str>>>) {
+unsafe fn request(step: &Step, made: &Mutex<Made>) {
     let list = |photos: &[Photo]| NSArray::from_retained_slice(photos);
     fn all(list: &NSArray<PHAsset>) -> &ProtocolObject<dyn NSFastEnumeration> {
         ProtocolObject::from_ref(list)
     }
     let edit = |album: &PHAssetCollection| {
-        PHAssetCollectionChangeRequest::changeRequestForAssetCollection(album)
+        let edit = PHAssetCollectionChangeRequest::changeRequestForAssetCollection(album);
+        lock(made).refused |= edit.is_none();
+        edit
     };
     match step {
         Step::Add(album, photos) => {
@@ -252,7 +291,7 @@ unsafe fn request(step: &Step, made: &Mutex<Option<Arc<str>>>) {
                 new.addAssets(all(&list(photos)));
             }
             let id = new.placeholderForCreatedAssetCollection().localIdentifier();
-            *made.lock().unwrap() = Some(id.to_string().into());
+            lock(made).album = Some(id.to_string().into());
         }
         Step::Drop(album) => {
             let one = NSArray::from_retained_slice(std::slice::from_ref(album));

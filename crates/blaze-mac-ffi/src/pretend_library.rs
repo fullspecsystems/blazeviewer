@@ -7,7 +7,7 @@
 //! It can be changed (task #258), in memory only: the folder on disk stays as it is. With
 //! `BLAZE_PRETEND_ANSWER=no` it refuses every change, and with `never` it does them without a word.
 
-use blaze_app_core::library_change::{Answer, Change, Reply};
+use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
 use blaze_app_core::library_fetch::{Event, Known, PhotoProvider, Sink, Want};
 use blaze_app_core::library_model::{Album, LibraryModel};
 use blaze_app_core::library_view::PhotoLibrary;
@@ -335,6 +335,10 @@ impl PhotoLibrary for PretendLibrary {
 
     fn albums_changed(&self) -> u64 {
         self.model().lock().unwrap().albums_changed()
+    }
+
+    fn has_any(&self, photos: &[PhotoId]) -> bool {
+        self.model().lock().unwrap().has_any(photos)
     }
 
     fn can_change(&self) -> bool {

@@ -35,7 +35,7 @@ pub use kit::{access, ask_for_access, PhotosLibrary};
 /// whoever tries that says so with `BLAZE_PHOTOS_CHANGES=1`. When it becomes true for everyone, macOS's
 /// question about access (`NSPhotoLibraryUsageDescription`) must say it in the same release.
 pub fn changes_offered() -> bool {
-    std::env::var_os("BLAZE_PHOTOS_CHANGES").is_some()
+    std::env::var_os("BLAZE_PHOTOS_CHANGES").is_some_and(|v| v == "1")
 }
 
 /// Whether Blaze may look at the library.

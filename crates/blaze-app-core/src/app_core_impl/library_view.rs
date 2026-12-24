@@ -486,7 +486,7 @@ impl AppCore {
         }
         // Some changes are never answered. The photos that are gone say it as well.
         for asked in &mut self.library_changes {
-            asked.note_gone(&left);
+            asked.note_gone(&left, &view.wake);
         }
         let new: Vec<usize> = (0..self.source.len())
             .filter(|&i| self.source.stable_id(i).is_some_and(|id| left.contains(id)))

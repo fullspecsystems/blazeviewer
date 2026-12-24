@@ -151,11 +151,22 @@ impl AppCore {
             } => self.undo_batch(photos, entries),
             UndoAction::Library {
                 library,
+                title,
                 change,
                 album,
                 photos,
-                ..
-            } => self.ask_library(library, change, album, photos, None),
+                again,
+            } => {
+                let place = self.undo_stack.reserve();
+                self.ask_library(library, change, album, photos, None);
+                if let Some(asked) = self.library_changes.last_mut() {
+                    asked.undoing = Some(crate::library_view::Undoing {
+                        place,
+                        title,
+                        again,
+                    });
+                }
+            }
         }
     }
 

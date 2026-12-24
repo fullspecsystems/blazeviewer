@@ -35,6 +35,12 @@ impl UndoStack {
         self.next
     }
 
+    /// Whether that command still has its place. Not after [`clear`](Self::clear): then someone has
+    /// left the folder or library it was about.
+    pub fn awaits(&self, place: u64) -> bool {
+        self.places.iter().any(|p| p.0 == place)
+    }
+
     /// That command is done. `None`: there's nothing to undo.
     pub fn settle(&mut self, place: u64, undo: Option<UndoAction>) {
         let mut at = self.done.len();
@@ -145,6 +151,8 @@ pub enum UndoAction {
         change: crate::library_change::Change,
         album: String,
         photos: bool,
+        /// It has failed once already.
+        again: bool,
     },
 }
 

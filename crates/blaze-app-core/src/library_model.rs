@@ -71,6 +71,10 @@ impl LibraryModel {
         left != now
     }
 
+    pub fn has_any(&self, photos: &[PhotoId]) -> bool {
+        self.photos.iter().any(|p| photos.contains(&p.id))
+    }
+
     fn album(&self, id: &str) -> Option<&Album> {
         self.albums.iter().find(|a| *a.id == *id)
     }
@@ -120,6 +124,7 @@ impl LibraryModel {
                 if album.locked {
                     return Answer::NotAllowed;
                 }
+                did.missing = photos.iter().filter(|id| !known.contains(*id)).count();
                 for id in photos {
                     if known.contains(id) && !album.photos.contains(id) {
                         did.photos.push(id.clone());

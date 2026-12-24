@@ -13,7 +13,7 @@ use crate::connection::Watching;
 use crate::watcher::Watch;
 use crate::workers::{OnClose, Workers};
 use crate::{extension_of, Access, MIDDLE_EDGE, QUICK_EDGE};
-use blaze_app_core::library_change::{Answer, Change, Reply};
+use blaze_app_core::library_change::{Answer, Change, PhotoId, Reply};
 use blaze_app_core::library_fetch::{
     Connection, DiskSpace, Event, Known, PhotoProvider, Sink, Want,
 };
@@ -290,6 +290,10 @@ impl PhotoLibrary for PhotosLibrary {
 
     fn albums_changed(&self) -> u64 {
         self.watch.albums_changed()
+    }
+
+    fn has_any(&self, photos: &[PhotoId]) -> bool {
+        crate::edit::has_any(photos)
     }
 
     fn can_change(&self) -> bool {

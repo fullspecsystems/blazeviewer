@@ -2199,6 +2199,7 @@ impl AppCore {
             watchdog_wake,
             self.library_wake(now),
             self.library_view.as_ref().and_then(|v| v.news.wake()),
+            self.library_change_wake(),
             self.passing_wake(),
         ]
         .into_iter()

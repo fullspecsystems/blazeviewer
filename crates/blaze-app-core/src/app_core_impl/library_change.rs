@@ -10,26 +10,62 @@ use crate::library_tree::{title, LibraryTree};
 use crate::library_view::{Again, Asked, Loaded, PhotoLibrary, Rest};
 use blaze_source::library::CollectionId;
 use std::collections::HashSet;
+use std::sync::mpsc::TryRecvError;
 
 /// Undo waits for a change that's under way, or something older would be undone instead. Not for
 /// longer than this: the library may never answer.
 const UNDO_WAITS: Duration = Duration::from_secs(10);
 
 impl Asked {
-    /// These are no longer in the album on screen. When that's all this was to do, it's done.
-    pub(super) fn note_gone(&mut self, left: &HashSet<Arc<str>>) {
+    /// These are no longer in the album on screen. When this was to delete them, that may be done,
+    /// or someone has only taken them out of the album. Ask the library which.
+    pub(super) fn note_gone(
+        &mut self,
+        left: &HashSet<Arc<str>>,
+        wake: &Arc<dyn Fn() + Send + Sync>,
+    ) {
         let Change::Delete { photos } = &self.change else {
             return; // the others say more than that, such as the places for Undo
         };
-        if photos.iter().all(|id| left.contains(id)) {
-            let (tx, answer) = std::sync::mpsc::channel();
-            let photos = photos.clone();
-            let _ = tx.send(Answer::Done(Changed {
-                photos,
-                ..Changed::default()
-            }));
-            self.answer = answer;
+        if self.gone.is_none() && photos.iter().all(|id| left.contains(id)) {
+            let (tx, gone) = std::sync::mpsc::channel();
+            let (library, photos, wake) = (self.library.clone(), photos.clone(), wake.clone());
+            self.gone = Some(gone);
+            std::thread::spawn(move || {
+                if tx.send(!library.has_any(&photos)).is_ok() {
+                    wake();
+                }
+            });
         }
+    }
+
+    /// The answer, or what the photos that are gone say in its place.
+    fn heard(&mut self) -> Option<Answer> {
+        match self.answer.try_recv() {
+            Ok(answer) => return Some(answer),
+            Err(TryRecvError::Disconnected) => return Some(Answer::Failed("no answer".into())),
+            Err(TryRecvError::Empty) => {}
+        }
+        let gone = match self.gone.as_ref()?.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            gone => gone == Ok(true),
+        };
+        self.gone = None;
+        gone.then(|| {
+            Answer::Done(Changed {
+                photos: self.change.photos(),
+                ..Changed::default()
+            })
+        })
+    }
+
+    /// When nobody waits for it any more. `None`: not given to the library yet.
+    fn patience(&self) -> Option<Instant> {
+        self.unsent.is_none().then(|| self.since + UNDO_WAITS)
+    }
+
+    fn keeps_others_waiting(&self, now: Instant) -> bool {
+        self.patience().is_none_or(|until| now < until)
     }
 }
 
@@ -45,9 +81,8 @@ impl AppCore {
     fn library_photos(&self, selected: bool) -> (Vec<PhotoId>, bool) {
         let items = match selected {
             true => self.selection.items().to_vec(),
-            // What's on screen may have left the deck already.
-            false if self.next_not_shown_yet() => Vec::new(),
-            false => self.displayed_item.into_iter().collect(),
+            // Another photo may be on screen still.
+            false => self.displayed_item_for_file_action().into_iter().collect(),
         };
         let gone = self.library_view.as_ref().map(|v| &v.gone);
         let there = |i: &usize| !gone.is_some_and(|g| g.contains(i));
@@ -346,44 +381,76 @@ impl AppCore {
                 wake();
             }
         };
-        library.change(change.clone(), Box::new(reply));
         self.library_changes.push(Asked {
             library,
             change,
             album,
             photos,
+            unsent: Some(Box::new(reply)),
             answer,
+            gone: None,
             since: self.now,
             slot: None,
             undo_place,
+            undoing: None,
         });
+        self.send_library_changes();
     }
 
-    /// A change is under way that Undo would be about.
-    pub(super) fn library_change_due(&self) -> bool {
-        self.library_changes.iter().any(|asked| {
-            let waited = self.now.saturating_duration_since(asked.since);
-            !matches!(asked.change, Change::Delete { .. }) && waited < UNDO_WAITS
+    /// Give the library what it can do now: one change at a time for each album, in the order they
+    /// were asked for. One without an answer holds up the others for a while only.
+    fn send_library_changes(&mut self) {
+        for at in 0..self.library_changes.len() {
+            let (before, rest) = self.library_changes.split_at_mut(at);
+            let asked = &mut rest[0];
+            let what = asked.change.touches();
+            let waits = what.is_some()
+                && before
+                    .iter()
+                    .any(|b| b.change.touches() == what && b.keeps_others_waiting(self.now));
+            if waits {
+                continue;
+            }
+            if let Some(reply) = asked.unsent.take() {
+                asked.since = self.now;
+                asked.library.change(asked.change.clone(), reply);
+            }
+        }
+    }
+
+    /// The changes under way that Undo would be about, and that quitting waits for. Not deleting: it
+    /// can't be undone, and macOS may be asking about it for as long as nobody answers.
+    fn library_changes_due(&self) -> impl Iterator<Item = &Asked> {
+        self.library_changes.iter().filter(|asked| {
+            !matches!(asked.change, Change::Delete { .. }) && asked.keeps_others_waiting(self.now)
         })
+    }
+
+    pub(super) fn library_change_due(&self) -> bool {
+        self.library_changes_due().next().is_some()
+    }
+
+    pub(super) fn library_changes_waiting(&self) -> usize {
+        self.library_changes_due().count()
+    }
+
+    /// When the next of those isn't waited for any more.
+    pub(super) fn library_change_wake(&self) -> Option<Instant> {
+        self.library_changes_due().filter_map(Asked::patience).min()
     }
 
     /// What the library has said about the changes it was asked for.
     pub(super) fn poll_library_answers(&mut self) {
         let mut at = 0;
         while at < self.library_changes.len() {
-            let answer = match self.library_changes[at].answer.try_recv() {
-                Ok(answer) => answer,
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    at += 1;
-                    continue;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Answer::Failed("no answer".into())
-                }
+            let Some(answer) = self.library_changes[at].heard() else {
+                at += 1;
+                continue;
             };
             let asked = self.library_changes.remove(at);
             self.library_answered(asked, answer);
         }
+        self.send_library_changes();
     }
 
     fn library_answered(&mut self, asked: Asked, answer: Answer) {
@@ -393,6 +460,7 @@ impl AppCore {
             album,
             photos,
             undo_place,
+            undoing,
             slot,
             ..
         } = asked;
@@ -403,6 +471,24 @@ impl AppCore {
         let Answer::Done(did) = answer else {
             if let Some(place) = undo_place {
                 self.undo_stack.settle(place, None);
+            }
+            // It can still be undone: someone said no to macOS, or it may work the second time. Not
+            // for ever, for it would stand in the way of the commands before it.
+            let keep = undoing.as_ref().is_some_and(|u| match &answer {
+                Answer::Refused => true,
+                Answer::Failed(_) => !u.again,
+                _ => false,
+            });
+            if let Some(undoing) = undoing.filter(|u| self.undo_stack.awaits(u.place)) {
+                let action = keep.then(|| UndoAction::Library {
+                    library,
+                    title: undoing.title,
+                    change: change.clone(),
+                    album: album.clone(),
+                    photos,
+                    again: undoing.again || answer != Answer::Refused,
+                });
+                self.undo_stack.settle(undoing.place, action);
             }
             if let Some(view) = &mut self.library_view {
                 for id in change.photos() {
@@ -415,7 +501,8 @@ impl AppCore {
             self.show_toast(&change.not_done(&album, &answer));
             return;
         };
-        if let Some(place) = undo_place {
+        // Undo in a folder that was opened meanwhile isn't about this library.
+        if let Some(place) = undo_place.filter(|&p| self.undo_stack.awaits(p)) {
             let title = change.undo_title(&album, &did, photos);
             let undo = change.undone_by(&did).zip(title);
             let undo = undo.map(|(change, title)| UndoAction::Library {
@@ -424,8 +511,12 @@ impl AppCore {
                 change,
                 album: album.clone(),
                 photos,
+                again: false,
             });
             self.undo_stack.settle(place, undo);
+        }
+        if let Some(undoing) = undoing {
+            self.undo_stack.settle(undoing.place, None);
         }
         if let (Some(slot), Some(album)) = (slot, &did.album) {
             self.set_album_slot(slot, album);
@@ -439,13 +530,19 @@ impl AppCore {
     /// Bring what's on screen up to date with a change that's done. Photos that left are seen to by
     /// [`poll_library_changes`](Self::poll_library_changes).
     fn library_has_changed(&mut self, change: &Change, did: &Changed) {
+        let here = self.library_view.as_ref().and_then(|v| v.current.as_ref());
         match change {
+            // In the other albums they're still there, and still selected.
+            Change::TakeOut { from, .. } if here != Some(&CollectionId::Album(from.clone())) => {}
             Change::TakeOut { .. } | Change::Delete { .. } => {
                 let left: HashSet<&str> = did.photos.iter().map(|id| &**id).collect();
                 let source = self.source.clone();
                 let there = (0..source.len()).filter_map(|i| Some((i, source.stable_id(i)?)));
                 let gone = there.filter(|(_, id)| left.contains(id));
                 self.selection.leave_at(gone.map(|(i, id)| (i, id.into())));
+                // The deck may have closed up already.
+                let ids = did.photos.iter().map(|id| id.to_string());
+                self.selection.leave(ids);
                 self.selection_changed();
             }
             Change::PutBack { .. } => {

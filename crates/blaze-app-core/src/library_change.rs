@@ -99,6 +99,8 @@ pub struct Changed {
     pub order: Vec<PhotoId>,
     /// The album that was made.
     pub album: Option<Arc<str>>,
+    /// How many of them the library doesn't have any more.
+    pub missing: usize,
 }
 
 /// Where photos go back into an album: each behind the nearest one before it in `order` that's there.
@@ -151,6 +153,19 @@ impl Change {
         }
     }
 
+    /// What it's about, when others about the same mustn't run beside it: an album, or the favorites
+    /// (an empty name). Each reads what's there before it changes it.
+    pub fn touches(&self) -> Option<&str> {
+        match self {
+            Self::Add { to: album, .. }
+            | Self::PutBack { to: album, .. }
+            | Self::TakeOut { from: album, .. }
+            | Self::DropAlbum { album, .. } => Some(album),
+            Self::Favorite { .. } => Some(""),
+            Self::NewAlbum { .. } | Self::Delete { .. } => None,
+        }
+    }
+
     /// The change that takes this one back, now that it's known what it did. Only what it did: a
     /// photo that was in the album before stays in it.
     pub fn undone_by(&self, did: &Changed) -> Option<Self> {
@@ -168,9 +183,9 @@ impl Change {
                 to: from.clone(),
                 order: did.order.clone(),
             }),
-            Self::NewAlbum { photos, .. } => Some(Self::DropAlbum {
+            Self::NewAlbum { .. } => Some(Self::DropAlbum {
                 album: did.album.clone()?,
-                photos: photos.clone(),
+                photos: ids(),
             }),
             Self::Favorite { on, .. } => Some(Self::Favorite {
                 photos: ids(),
@@ -203,7 +218,27 @@ impl Change {
             1 => format!("{verb} {rest}"),
             n => format!("{verb} {} {rest}", count(n, photos)),
         };
+        let is = |n: usize| if n == 1 { "is" } else { "are" };
         match self {
+            Self::Add { .. } if did.missing > 0 => {
+                let (gone, there) = (did.missing, asked.saturating_sub(n + did.missing));
+                let left = "no longer in your library";
+                if asked == 1 {
+                    return format!("That photo is {left}");
+                }
+                let first = match n {
+                    0 => "Nothing was added".into(),
+                    _ => many("Added", format!("to {album}")),
+                };
+                match there {
+                    0 => format!("{first}. {gone} {} {left}.", is(gone)),
+                    _ => format!(
+                        "{first}. {there} {} in {album} already, and {gone} {} {left}.",
+                        is(there),
+                        is(gone)
+                    ),
+                }
+            }
             Self::Add { .. } if n == 0 && asked == 1 => format!("Already in {album}"),
             Self::Add { .. } if n == 0 => format!("They're all in {album} already"),
             _ if n == 0 && !matches!(self, Self::NewAlbum { .. } | Self::DropAlbum { .. }) => {
@@ -371,6 +406,25 @@ mod tests {
         assert_eq!(back.undone_by(&was), Some(put));
         let delete = Change::Delete { photos: ids("a") };
         assert_eq!(delete.undone_by(&did("a")), None);
+    }
+
+    /// What it was asked for doesn't count: a photo that had gone may be in the album since, when
+    /// someone else has put it there.
+    #[test]
+    fn a_new_album_is_taken_back_with_what_it_got() {
+        let new = Change::NewAlbum {
+            title: "Trip".into(),
+            photos: ids("ab"),
+        };
+        let was = Changed {
+            album: Some("t".into()),
+            ..did("a")
+        };
+        let gone = Change::DropAlbum {
+            album: "t".into(),
+            photos: ids("a"),
+        };
+        assert_eq!(new.undone_by(&was), Some(gone));
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub(crate) enum Mood {
     Silent,
     /// Does it, and says so only when `late` is let go.
     Slow,
+    /// Has asked whoever sits there, and does nothing until they answer: `late` holds their no.
+    Asking,
     /// Changes nothing for anyone, as Apple's library does here until that's been tried.
     ReadOnly,
 }
@@ -98,6 +100,9 @@ impl PhotoLibrary for Lib {
     fn can_change(&self) -> bool {
         self.0.lock().unwrap().1 != Mood::ReadOnly
     }
+    fn has_any(&self, photos: &[PhotoId]) -> bool {
+        self.0.lock().unwrap().0.has_any(photos)
+    }
     fn change(&self, change: Change, reply: Reply) {
         let mut held = self.0.lock().unwrap();
         let answer = match held.1 {
@@ -108,6 +113,10 @@ impl PhotoLibrary for Lib {
             Mood::Slow => {
                 let answer = held.0.apply(&change);
                 self.1.lock().unwrap().push((answer, reply));
+                return;
+            }
+            Mood::Asking => {
+                self.1.lock().unwrap().push((Answer::Refused, reply));
                 return;
             }
             Mood::Silent => {
@@ -181,7 +190,8 @@ impl Rig {
         let end = std::time::Instant::now() + Duration::from_secs(10);
         let reading = |c: &AppCore| {
             let v = c.library_view.as_ref().unwrap();
-            v.loading.is_some() || v.rest.is_some()
+            let looking = |a: &crate::library_view::Asked| a.gone.is_some();
+            v.loading.is_some() || v.rest.is_some() || c.library_changes.iter().any(looking)
         };
         self.pass(8);
         while reading(&self.core) {
@@ -244,6 +254,14 @@ impl Rig {
         self.settle();
         let toast = self.core.toast_native.take();
         toast.map_or(String::new(), |t| t.message)
+    }
+
+    /// The answers that were held back come now.
+    pub(crate) fn answer(&mut self) {
+        let late = std::mem::take(&mut *self.lib.1.lock().unwrap());
+        for (answer, reply) in late {
+            reply(answer);
+        }
     }
 
     pub(crate) fn undo_label(&self) -> String {
@@ -659,9 +677,7 @@ fn a_late_answer_is_the_only_message() {
     r.mood(Mood::Slow);
     r.core.remove_from_album(false);
     assert_eq!((r.said(), r.deck()), (String::new(), "df".into()));
-    for (answer, reply) in std::mem::take(&mut *r.lib.1.lock().unwrap()) {
-        reply(answer);
-    }
+    r.answer();
     assert_eq!(
         r.said(),
         "Removed from Puffins. It's still in your library."
@@ -692,6 +708,226 @@ fn deleting_is_done_when_the_photos_are_gone_whatever_the_library_says() {
     r.pass(UNDO_WAITS.as_millis() as u64);
     r.core.undo();
     assert_eq!(r.said(), "Removed from Favorites");
+}
+
+/// After a step, a frame that didn't make it to the screen leaves the photo from before there.
+#[test]
+fn a_photo_nobody_has_seen_yet_is_left_alone() {
+    let mut r = rig();
+    r.go("b");
+    r.core.redraw_pending = true;
+    let was = [CollectionId::All, CollectionId::Favorites, album("p")].map(|a| r.holds(a));
+    r.core.delete_from_library(false);
+    r.core.toggle_favorite(false);
+    r.core.add_to_album(&album("p"), false);
+    r.core.new_album("Trip", true, false);
+    r.core.choose_album(None, false);
+    r.core.toggle_selected();
+    assert!(r
+        .core
+        .library_changes
+        .iter()
+        .all(|a| a.change.photos().is_empty()));
+    assert!(r.core.library_view.as_ref().unwrap().choosing.is_none());
+    assert_eq!(r.core.selection.len(), 0);
+    r.settle();
+    let now = [CollectionId::All, CollectionId::Favorites, album("p")].map(|a| r.holds(a));
+    assert_eq!(now, was);
+}
+
+/// While macOS asks, someone takes the photo out of the album on their phone. That isn't a yes.
+#[test]
+fn leaving_the_album_isnt_being_deleted() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.go("d");
+    r.mood(Mood::Asking);
+    r.core.delete_from_library(false);
+    let photos = vec!["d".into()];
+    let from = "p".into();
+    r.elsewhere(|m| {
+        m.apply(&Change::TakeOut { photos, from });
+    });
+    let said = r.said();
+    assert!(!said.contains("Deleted"), "{said}");
+    r.answer();
+    assert_eq!(r.said(), "Nothing was deleted");
+    assert_eq!(r.holds(CollectionId::All), "abcdefgh");
+}
+
+#[test]
+fn a_change_from_before_another_folder_isnt_undone_there() {
+    let mut r = rig();
+    r.mood(Mood::Slow);
+    r.core.add_to_album(&album("p"), false);
+    r.pass(50);
+    let folder = crate::app_core_impl::test_support::five_photos();
+    r.core
+        .rebuild_playlist(folder, PathBuf::from("photos"), None, false, 0);
+    r.answer();
+    r.pass(50);
+    assert!(r.core.library_changes.is_empty());
+    assert_eq!(r.undo_label(), "");
+}
+
+/// Two workers of the library would race, and the second change could be about an album from before
+/// the first.
+#[test]
+fn an_album_gets_one_change_at_a_time() {
+    let mut r = rig();
+    r.open(album("p"));
+    r.mood(Mood::Slow);
+    r.go("d");
+    r.core.remove_from_album(false);
+    r.pass(50);
+    r.core.remove_from_album(false);
+    r.core.toggle_favorite(false); // has nothing to do with the album
+    r.pass(50);
+    let asked = |r: &Rig| r.lib.1.lock().unwrap().len();
+    assert_eq!((asked(&r), r.core.library_changes.len()), (2, 3));
+    r.answer();
+    r.pass(50);
+    assert_eq!((asked(&r), r.core.library_changes.len()), (1, 1));
+    r.answer();
+    r.settle();
+    r.mood(Mood::Willing);
+    while r.undo_label() != "" {
+        r.core.undo();
+        r.settle();
+    }
+    assert_eq!(r.holds(album("p")), "bdf");
+    // One that never answers holds the others up for a while, not for good.
+    r.mood(Mood::Silent);
+    r.core.add_to_album(&album("p"), false);
+    r.mood(Mood::Slow);
+    r.core.remove_from_album(false);
+    r.pass(1000);
+    assert_eq!(asked(&r), 0);
+    r.pass(UNDO_WAITS.as_millis() as u64);
+    assert_eq!(asked(&r), 1);
+}
+
+/// macOS asks before an album goes, and the answer was no.
+#[test]
+fn a_no_to_an_undo_keeps_it() {
+    let mut r = rig();
+    r.core.toggle_favorite(false);
+    r.settle();
+    r.core.new_album("Trip", false, false);
+    r.settle();
+    r.mood(Mood::Refuses);
+    r.core.undo();
+    assert_eq!(r.said(), "Nothing was changed");
+    assert_eq!(r.undo_label(), "Undo New Album Trip");
+    r.mood(Mood::Willing);
+    r.core.undo();
+    assert_eq!(r.said(), "The new album Trip is gone again");
+    assert_eq!(r.undo_label(), "Undo Add to Favorites");
+    // One that can't be done is tried twice. Then it no longer stands in the way of the others.
+    r.core.new_album("Trip", false, false);
+    r.settle();
+    r.mood(Mood::Fails);
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.undo_label(), "Undo New Album Trip");
+    r.core.undo();
+    r.settle();
+    assert_eq!(r.undo_label(), "Undo Add to Favorites");
+}
+
+/// The news that they're gone comes before the answer, and takes them out of the deck.
+#[test]
+fn a_deleted_photo_thats_recovered_isnt_selected() {
+    let mut r = rig();
+    r.go("b");
+    r.select("bc");
+    r.mood(Mood::Slow);
+    r.core.delete_from_library(true);
+    r.settle();
+    assert_eq!(r.deck(), "adefgh");
+    r.answer();
+    r.settle();
+    let photo = LibraryItem {
+        id: "b".into(),
+        width: 4032,
+        height: 3024,
+        ..Default::default()
+    };
+    r.elsewhere(|m| m.arrive(photo, None));
+    r.pass(2500);
+    r.settle();
+    while !r.deck().contains('b') {
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(r.core.selection.len(), 0);
+}
+
+/// They're out of the album, and still selected in All Photos.
+#[test]
+fn undoing_an_album_leaves_the_selection_elsewhere_alone() {
+    let mut r = rig();
+    r.select("ab");
+    r.core.add_to_album(&album("p"), true);
+    assert_eq!(r.said(), "Added to Puffins. 1 was in it already.");
+    r.core.undo();
+    r.settle();
+    assert_eq!(
+        (r.holds(album("p")), r.core.selection.len()),
+        ("bdf".into(), 2)
+    );
+}
+
+#[test]
+fn quitting_waits_for_a_change() {
+    let mut r = rig();
+    r.mood(Mood::Slow);
+    r.core.add_to_album(&album("p"), false);
+    assert!(!r.core.may_quit());
+    let said = "Finishing a change to your library, then quitting. Quit again to stop.";
+    assert_eq!(r.said(), said);
+    let quits = |r: &mut Rig| {
+        let quit = |e| matches!(e, contract::CoreEffect::ShellFlowAction(Action::Quit));
+        r.core.effects.drain(..).any(quit)
+    };
+    assert!(!quits(&mut r));
+    r.answer();
+    r.pass(50);
+    assert!(quits(&mut r));
+    // Not for macOS's question, and not for good.
+    let mut r = rig();
+    r.mood(Mood::Asking);
+    r.core.delete_from_library(false);
+    assert!(r.core.may_quit());
+    r.mood(Mood::Silent);
+    r.core.add_to_album(&album("p"), false);
+    assert!(!r.core.may_quit());
+    r.core.tick();
+    let wake = r.core.effects.iter().rev().find_map(|e| match e {
+        contract::CoreEffect::SetWake(at) => *at,
+        _ => None,
+    });
+    assert!(wake.unwrap() <= r.core.now + UNDO_WAITS);
+    r.pass(UNDO_WAITS.as_millis() as u64);
+    assert!(quits(&mut r));
+}
+
+#[test]
+fn a_photo_thats_gone_isnt_said_to_be_there_already() {
+    let mut r = rig();
+    r.select("ab");
+    r.core.choose_album(None, true);
+    let photos = vec!["a".into()];
+    r.elsewhere(|m| {
+        m.apply(&Change::Delete { photos });
+    });
+    let chosen = contract::DialogResult::AlbumChosen(AlbumChosen::Album("p".into()));
+    r.core.handle(contract::CoreEvent::DialogResolved(chosen));
+    assert_eq!(
+        r.said(),
+        "Nothing was added. 1 is in Puffins already, and 1 is no longer in your library."
+    );
 }
 
 /// Any commands in any order, on any album: undone one by one, everything is as it was. Only what was

@@ -132,10 +132,10 @@ impl AppCore {
         }
     }
 
-    /// Files still being sorted, and exports still being written.
+    /// Files still being sorted, exports still being written, and changes to a photo library.
     fn files_left(&self) -> usize {
         let sorts = self.quick_sort_queue.as_ref().map_or(0, |q| q.pending());
-        sorts + self.export.in_flight.len()
+        sorts + self.export.in_flight.len() + self.library_changes_waiting()
     }
 
     pub(super) fn quitting(&self) -> bool {
@@ -144,9 +144,16 @@ impl AppCore {
 
     fn show_files_left(&mut self) {
         let left = self.files_left();
-        let files = if left == 1 { "file" } else { "files" };
+        let what = match left {
+            n if n == self.library_changes_waiting() => match n {
+                1 => "a change to your library".into(),
+                n => format!("{n} changes to your library"),
+            },
+            1 => "1 file".into(),
+            n => format!("{n} files"),
+        };
         self.show_toast(&format!(
-            "Finishing {left} {files}, then quitting. Quit again to stop."
+            "Finishing {what}, then quitting. Quit again to stop."
         ));
     }
 
