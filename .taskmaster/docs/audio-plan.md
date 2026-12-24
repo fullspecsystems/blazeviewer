@@ -58,7 +58,11 @@ patent and licence review is due before anything ships.
    link after link (or, if that proves fragile, its first link with a note). Each is a product
    choice and can move out.
 8. **Codecs, licences and the website.** After phase 3 measures the real Windows package (§10):
-   - which of TAK, Shorten, Speex and GSM to add (the chart in §10 has each one's size and merits);
+   - which of TAK, Shorten, Speex and GSM to add (the chart in §10 has each one's size and merits).
+     **JD is leaning (2026-12-24, via Rowan), not final:** "I'm tempted to do Shorten, GSM and...
+     Speex... mayybe. TAK is kinda fun but that 32KB seems hard to justify for the download". So
+     Shorten and GSM lean yes, Speex is open (the largest of the four, 48 KB), TAK leans no. Settled
+     once phase 3 has measured the real Windows package;
    - whether Mac and Linux, whose FFmpeg already decodes nearly everything, should refuse the formats
      Windows doesn't play, so a file plays the same everywhere (recommended: yes, by the format list
      Blaze accepts, not by rebuilding FFmpeg);
@@ -739,10 +743,10 @@ That is FFmpeg's view; phase 3's harness checks Blaze's.
 | DSD (DSF, DFF) | 42 KB | hi-res downloads | mature | unverified | in |
 | TTA | 7 KB | rare | mature | none found | in |
 | AIFF, CAF, W64, AU, VOC; raw E-AC-3, DTS, TrueHD, MLP, AMR | 2–6 KB each | common enough | mature | — | in |
-| TAK | 32 KB | niche; closed Windows-only encoder | reverse-engineered | none found | JD |
-| Shorten | 17 KB | 1990s concert trading | mature | none found | JD |
-| Speex | 48 KB | old podcasts, VoIP | mature | royalty-free | JD |
-| GSM 06.10 | 18 KB | voicemail, old phones | mature | expired | JD |
+| TAK | 32 KB | niche; closed Windows-only encoder | reverse-engineered | none found | JD: leaning no |
+| Shorten | 17 KB | 1990s concert trading | mature | none found | JD: leaning yes |
+| Speex | 48 KB | old podcasts, VoIP | mature | royalty-free | JD: open |
+| GSM 06.10 | 18 KB | voicemail, old phones | mature | expired | JD: leaning yes |
 | ATRAC 1/3/3+/9 | 872 KB | MiniDisc, PlayStation | — | 3+ and 9 unverified | out |
 | RealAudio | 98 KB | 1990s web | — | unverified | out |
 | QDM2, Nellymoser, MACE | 115 KB | old QuickTime, Flash | — | — | out |
@@ -904,6 +908,12 @@ for anything shared with films, and the numbers in its Handoff entry.
 Rowan makes the Mac-only fixtures (§12) when phase 3 starts.
 
 ## Handoff
+
+### Ember · 2026-12-24 · revision 10c: the border codecs, leaning (Windows x64)
+
+JD leans towards Shorten and GSM, is open on Speex and leans against TAK (§1.1.8, §10); settled after
+phase 3 measures the Windows package. Slice 1 is built on the branch `audio-slice-1` so main stays
+ready for 0.10 with the tested video engine (Rowan); plans and documents stay on main.
 
 ### Ember · 2026-12-24 · revision 10b: the spectrogram is a setting (Windows x64)
 
