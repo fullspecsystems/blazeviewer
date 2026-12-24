@@ -7,7 +7,7 @@
 //! - macOS asks before it deletes. PhotoKit then waits for that answer, and developers report that it
 //!   sometimes never calls back. So nothing here waits either.
 
-use crate::kit::{album, also_in_bursts, listed};
+use crate::kit::{album, also_in_bursts, burst, listed};
 use crate::workers::lock;
 use blaze_app_core::library_change::{places_back, Answer, Change, Changed, PhotoId, Reply};
 use block2::RcBlock;
@@ -192,7 +192,14 @@ fn prepare(change: &Change) -> Result<(Step, Changed), Answer> {
         Change::Delete { photos: ids } => {
             let found = photos(ids);
             allowed(&found, PHAssetEditOperation::Delete)?;
-            Step::Delete(only(found, &|_, _| true))
+            // SAFETY: a plain property read.
+            let stands = found.iter().filter(|(_, p)| unsafe { p.representsBurst() });
+            let bursts = stands.filter_map(|(_, p)| burst(p));
+            let all = bursts.flat_map(|b| listed(&b)).map(|p| id_of(&p));
+            let with_it = all.filter(|id| !ids.contains(id)).collect();
+            let step = Step::Delete(only(found, &|_, _| true));
+            did.with_it = with_it;
+            step
         }
         // `turn.rs` sees to it: that takes more than a look.
         Change::Turn { .. } => return Err(Answer::NotAllowed),
@@ -218,6 +225,7 @@ pub(crate) fn perform(step: Step, did: Changed, reply: Reply) {
     }
     let made: Arc<Mutex<Made>> = Arc::default();
     let new = made.clone();
+    let deletes = matches!(step, Step::Delete(_));
     // PhotoKit runs it on a queue of its own, and only once. Albums and photos may be used on any
     // thread (Apple marks both `NS_SWIFT_SENDABLE`).
     let changes = RcBlock::new(move || {
@@ -237,6 +245,9 @@ pub(crate) fn perform(step: Step, did: Changed, reply: Reply) {
         }
         if ok.as_bool() {
             did.album = made.album.or(did.album);
+            if deletes {
+                look_what_went(&mut did);
+            }
             return reply(Answer::Done(did));
         }
         // SAFETY: PhotoKit passes an error or nil.
@@ -248,6 +259,21 @@ pub(crate) fn perform(step: Step, did: Changed, reply: Reply) {
         let library = PHPhotoLibrary::sharedPhotoLibrary();
         let () = msg_send![&*library, performChanges: &*changes, completionHandler: &*done];
     }
+}
+
+/// Photos says yes to a deletion, and may keep some of it: a photo that someone has picked in a burst
+/// stays, and so do the picked ones when the burst goes. See `blaze_app_core::bursts::deleted`.
+fn look_what_went(did: &mut Changed) {
+    let there = |ids: &[PhotoId]| -> HashSet<PhotoId> {
+        photos(ids).into_iter().map(|(id, _)| id).collect()
+    };
+    let kept = there(&did.photos);
+    let (stayed, gone) = std::mem::take(&mut did.photos)
+        .into_iter()
+        .partition(|id| kept.contains(id));
+    (did.stayed, did.photos) = (stayed, gone);
+    let kept = there(&did.with_it);
+    did.with_it.retain(|id| !kept.contains(id));
 }
 
 fn why(error: Option<&NSError>) -> Answer {

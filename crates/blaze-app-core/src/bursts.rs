@@ -9,7 +9,7 @@
 //! else is on screen, and is only done again when the library has another number of bursts.
 
 use crate::batch::count;
-use crate::library_change::PhotoId;
+use crate::library_change::{Changed, PhotoId};
 use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
@@ -81,60 +81,92 @@ impl Bursts {
     pub fn forget(&mut self) {
         self.counted = None;
     }
+}
 
-    /// The message after these were deleted. `None`: none of them was a burst. `photos`: they all are.
-    pub fn deleted(&self, ids: &[PhotoId], photos: bool) -> Option<String> {
-        let sizes: Vec<_> = ids.iter().filter_map(|id| self.size(id)).collect();
-        let (all, first) = (sizes.iter().sum::<usize>(), *sizes.first()?);
-        if ids.len() == 1 {
-            return Some(format!(
-                "Deleted a burst of {first}. It's in Recently Deleted in Photos."
-            ));
-        }
-        let which = match sizes.len() {
-            1 => format!("a burst of {first}"),
-            n => format!("{n} bursts"),
-        };
-        Some(format!(
-            "Deleted {}, including {which}. They're in Recently Deleted in Photos.",
-            count(ids.len() - sizes.len() + all, photos)
-        ))
+/// The message after a deletion that wasn't only about ordinary photos, by what's really gone. Photos
+/// surprises people twice (measured 2026-12-24): one that somebody has picked in a burst only loses that
+/// mark at first, and only goes when it's deleted again. And with the photo that stands for a burst goes
+/// all of it but the picked ones.
+///
+/// `size` = of the burst, when it was one photo that stands for one. `photos`: they all are.
+pub(crate) fn deleted(did: &Changed, size: Option<usize>, photos: bool) -> Option<String> {
+    let gone = did.photos.len() + did.with_it.len();
+    let asked = did.photos.len() + did.stayed.len();
+    let there = "in Recently Deleted in Photos";
+    if did.with_it.is_empty() && did.stayed.is_empty() {
+        return None;
     }
+    if asked == 1 {
+        return Some(match size {
+            _ if gone == 0 => "Photos kept it in its burst. Delete it again to remove it.".into(),
+            Some(size) if size == gone => format!("Deleted a burst of {gone}. It's {there}."),
+            Some(size) if size > gone => {
+                format!("Deleted {gone} of the {size} photos in this burst. They're {there}.")
+            }
+            _ => format!("Deleted {gone} photos from a burst. They're {there}."),
+        });
+    }
+    let kept = match did.stayed.len() {
+        0 => String::new(),
+        1 => " 1 is still in its burst.".into(),
+        n => format!(" {n} are still in their bursts."),
+    };
+    let them = if gone == 1 { "It's" } else { "They're" };
+    Some(match (gone, did.with_it.is_empty()) {
+        (0, _) => "Photos kept them in their bursts. Delete them again to remove them.".into(),
+        (_, true) => format!("Deleted {}. {them} {there}.{kept}", count(gone, photos)),
+        (_, false) => format!(
+            "Deleted {}, with all in bursts. {them} {there}.{kept}",
+            count(gone, photos)
+        ),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn bursts(sizes: &[(&str, usize)]) -> Bursts {
-        let mut b = Bursts::default();
-        b.take(sizes.iter().map(|&(id, n)| (id.into(), n)).collect());
-        b
-    }
-
     #[test]
     fn deleting_says_how_many_really_went() {
-        let b = bursts(&[("a", 30), ("b", 5), ("c", 1)]);
-        let said = |ids: &[&str]| {
-            let ids: Vec<PhotoId> = ids.iter().map(|&id| id.into()).collect();
-            b.deleted(&ids, true).unwrap_or_default()
+        let ids = |n: usize| (0..n).map(|i| i.to_string().into()).collect();
+        let said = |photos, with_it, stayed, size| {
+            let did = Changed {
+                photos: ids(photos),
+                with_it: ids(with_it),
+                stayed: ids(stayed),
+                ..Changed::default()
+            };
+            deleted(&did, size, true).unwrap_or_default()
         };
+        assert_eq!(said(3, 0, 0, None), "", "nothing special");
         assert_eq!(
-            said(&["a"]),
+            said(1, 29, 0, Some(30)),
             "Deleted a burst of 30. It's in Recently Deleted in Photos."
         );
         assert_eq!(
-            said(&["x", "a", "y"]),
-            "Deleted 32 photos, including a burst of 30. They're in Recently Deleted in Photos."
+            said(1, 4, 0, Some(6)),
+            "Deleted 5 of the 6 photos in this burst. They're in Recently Deleted in Photos."
         );
         assert_eq!(
-            said(&["a", "b"]),
-            "Deleted 35 photos, including 2 bursts. They're in Recently Deleted in Photos."
+            said(1, 4, 0, None),
+            "Deleted 5 photos from a burst. They're in Recently Deleted in Photos."
         );
         assert_eq!(
-            said(&["x", "c"]),
-            "",
-            "the last one of a burst is just a photo"
+            said(0, 0, 1, None),
+            "Photos kept it in its burst. Delete it again to remove it."
+        );
+        assert_eq!(
+            said(0, 0, 2, None),
+            "Photos kept them in their bursts. Delete them again to remove them."
+        );
+        assert_eq!(
+            said(1, 0, 1, None),
+            "Deleted 1 photo. It's in Recently Deleted in Photos. 1 is still in its burst."
+        );
+        assert_eq!(
+            said(3, 29, 2, None),
+            "Deleted 32 photos, with all in bursts. They're in Recently Deleted in Photos. \
+             2 are still in their bursts."
         );
     }
 

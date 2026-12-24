@@ -29,7 +29,8 @@ with any pre-release suffix carried only by the tag.
   under Recently Deleted.
 - A burst shows as one photo, with the number of photos on its thumbnail and in Details. Press P or Enter
   to go into it and look through all of them, and P again to go back. In there, you can mark, add, rotate
-  or delete one photo at a time. Deleting the one that stands for the burst deletes all of it.
+  or delete one photo at a time. Deleting the one that stands for the burst deletes all of it, except the
+  ones you've picked in Photos.
 - Save Rotation works in the library too. It's an edit like those made in Photos, so the original is
   kept, and Revert to Original in Photos brings it back. HDR, Live Photos and the camera data survive.
   Photos you've already edited in Photos are left alone, so you don't lose those edits.

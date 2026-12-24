@@ -682,7 +682,7 @@ impl AppCore {
                 photos,
                 again: false,
             });
-            let undo = match (&change, did.photos.len()) {
+            let undo = match (&change, did.photos.len() + did.with_it.len()) {
                 (Change::Delete { .. }, n) if n > 0 => Some(UndoAction::LibraryDelete(n)),
                 _ => undo,
             };
@@ -701,8 +701,11 @@ impl AppCore {
             view.reveal = Some(new);
         }
         let view = self.library_view.as_ref();
-        let burst = view.filter(|_| matches!(change, Change::Delete { .. }));
-        let said = match burst.and_then(|v| v.bursts.deleted(&did.photos, photos)) {
+        let asked = change.photos();
+        let size = asked.first().and_then(|id| view?.bursts.size(id));
+        let burst = matches!(change, Change::Delete { .. });
+        let burst = burst.then(|| crate::bursts::deleted(&did, size, photos));
+        let said = match burst.flatten() {
             Some(burst) => burst,
             None if undone && turned => "Rotation undone".into(),
             None => change.said(&album, &did, photos),
@@ -728,14 +731,15 @@ impl AppCore {
             // In the other albums they're still there, and still selected.
             Change::TakeOut { from, .. } if here != Some(&CollectionId::Album(from.clone())) => {}
             Change::TakeOut { .. } | Change::Delete { .. } => {
-                let left: HashSet<&str> = did.photos.iter().map(|id| &**id).collect();
+                let left = did.photos.iter().chain(&did.with_it);
+                let left: HashSet<&str> = left.map(|id| &**id).collect();
                 let source = self.source.clone();
                 let there = (0..source.len()).filter_map(|i| Some((i, source.stable_id(i)?)));
                 let gone = there.filter(|(_, id)| left.contains(id));
                 self.selection.leave_at(gone.map(|(i, id)| (i, id.into())));
                 // The deck may have closed up already.
-                let ids = did.photos.iter().map(|id| id.to_string());
-                self.selection.leave(ids);
+                let ids = did.photos.iter().chain(&did.with_it);
+                self.selection.leave(ids.map(|id| id.to_string()));
                 self.selection_changed();
             }
             Change::PutBack { .. } => {
@@ -771,8 +775,11 @@ impl AppCore {
             Change::Favorite { on: true, .. } => here == Some(CollectionId::Favorites),
             _ => false,
         };
-        if matches!(change, Change::Delete { .. }) && view.in_burst() {
-            view.bursts.forget(); // there are as many bursts, and this one is smaller
+        if matches!(change, Change::Delete { .. }) {
+            view.bursts.forget(); // there may be as many as before, and one of them smaller
+            for id in &did.stayed {
+                view.leaving.remove(id);
+            }
         }
         view.tree_due = true;
         if let (true, Some(here)) = (came_here && !did.photos.is_empty(), here) {

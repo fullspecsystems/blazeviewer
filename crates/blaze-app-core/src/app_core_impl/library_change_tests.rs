@@ -1778,6 +1778,59 @@ fn in_a_burst_every_photo_is_one_of_its_own() {
     assert!(!r.core.in_burst());
 }
 
+/// What Photos really does with the ones somebody has picked in a burst (measured 2026-12-24).
+#[test]
+fn deleting_a_picked_photo_of_a_burst_tells_what_really_happened() {
+    let mut r = with_a_burst();
+    // d and e are picked as well, so they stand beside b.
+    r.elsewhere(|m| {
+        m.picks = ["d", "e"].map(|id| ("b".into(), id.into(), true)).to_vec();
+    });
+    r.core.dispatch_action(Action::Refresh);
+    counted(&mut r);
+    let b = r.deck().find('b').unwrap();
+    assert_eq!(r.core.burst_size(b), Some(6));
+    r.go("d");
+    let delete = |r: &mut Rig| {
+        r.core.dispatch_action(Action::Delete);
+        r.said()
+    };
+    assert_eq!(
+        delete(&mut r),
+        "Photos kept it in its burst. Delete it again to remove it."
+    );
+    assert_eq!(
+        (r.deck(), r.here()),
+        ("abcdefgh".into(), "d"),
+        "it's still there"
+    );
+    assert_eq!(r.undo_label(), "");
+    assert_eq!(
+        delete(&mut r),
+        "Deleted. It's in Recently Deleted in Photos."
+    );
+    assert_eq!(r.deck(), "abcefgh");
+    counted(&mut r);
+    assert_eq!(r.core.burst_size(b), Some(5));
+    // With the one that stands for it, all go but the picked ones.
+    r.go("b");
+    assert_eq!(
+        delete(&mut r),
+        "Deleted 4 of the 5 photos in this burst. They're in Recently Deleted in Photos."
+    );
+    counted(&mut r);
+    assert_eq!((r.deck(), r.here()), ("acefgh".into(), "c"));
+    // Several at once.
+    r.elsewhere(|m| m.picks = vec![("c".into(), "e".into(), true)]);
+    r.select("aeg");
+    r.core.delete_from_library(true);
+    assert_eq!(
+        r.said(),
+        "Deleted 2 photos. They're in Recently Deleted in Photos. 1 is still in its burst."
+    );
+    assert_eq!((r.deck(), r.core.selection.len()), ("cefh".into(), 1));
+}
+
 /// Back is at once, and what has changed meanwhile isn't missed.
 #[test]
 fn the_album_is_read_again_after_a_burst_only_when_something_changed() {

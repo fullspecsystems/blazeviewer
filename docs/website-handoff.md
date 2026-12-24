@@ -40,6 +40,9 @@ The largest news of the next release. It needs a guide of its own, and a place o
   Inside, the photos run in the order they were taken, so holding an arrow key plays them. **P** again, or ⌘↑ (in the
   Go menu with the album's name), goes back. In there each photo is one of its own: Favorite, Add to Album, Save Rotation, Copy, Export and Delete are about that
   one only. The exception is the photo that stands for the burst: deleting that deletes all of them, and macOS says how many.
+- **Photos picked in a burst** (Make a Selection in Photos) are the odd ones, and that's Photos' doing. They stand beside the burst in
+  All Photos. When the burst is deleted, they stay as ordinary photos. Deleting a picked one only takes that mark away the
+  first time, whatever macOS's question says. The second time deletes it. Blaze looks afterwards and says which it was.
 - **Save Rotation** (Command-S) works in the library: R to rotate, then save. It's an edit in Photos, which keeps the
   original (Image ▸ Revert to Original there), and one Undo in Blaze. HDR, Live Photos and camera data survive.
   Not for photos that were edited in Photos, RAW, spatial or animated ones, or videos: Blaze says why. Like

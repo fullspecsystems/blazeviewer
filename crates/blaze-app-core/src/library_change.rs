@@ -137,6 +137,10 @@ pub struct Changed {
     pub album: Option<Arc<str>>,
     /// How many of them the library doesn't have any more.
     pub missing: usize,
+    /// For [`Change::Delete`]: what went along, because one of them stood for a whole burst.
+    pub with_it: Vec<PhotoId>,
+    /// For [`Change::Delete`]: what the library kept, whatever it said.
+    pub stayed: Vec<PhotoId>,
 }
 
 /// Where photos go back into an album: each behind the nearest one before it in `order` that's there.

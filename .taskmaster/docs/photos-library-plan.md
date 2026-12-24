@@ -604,7 +604,14 @@ from these tests, not from the code.
     right one, also three to a second. The ones that aren't shown are only found with `includeAllBurstAssets`, so every lookup by
     id has that now (`also_in_bursts`). Favorite, an album, a saved rotation and Delete each take only that one, and macOS then asks
     about "this photo". A favorite inside a burst doesn't show in All Photos.
-    Not tried: real bursts, and one in which someone has picked favorites in Photos.
+  - **Photos somebody has picked in a burst** ("Make a Selection…" in Photos, `burstSelectionTypes` 2; measured on 15.8, 2026-12-24
+    after a hint from Giz). They come up in an ordinary fetch, beside the one that stands for the burst.
+    - Deleting a picked one: macOS asks, PhotoKit answers yes, and **the photo is still there**, without the mark. Deleting it
+      again deletes it.
+    - Deleting the one that stands for the burst deletes the others and **keeps the picked ones**, as ordinary photos.
+    - "Keep Only Selection" turns the kept ones into ordinary photos right away.
+    So Blaze looks what's gone when a deletion is done (`look_what_went`), and the message goes by that (`bursts::deleted`).
+    Not tried: real bursts, and any of this on macOS 27.
   - **Space that a cancelled download took doesn't come back soon** (Giz, 2026-12-24): nothing of the 124 MB or of the video
     test's 5.2 GB in five quiet hours overnight. Later rises can't be told from Time Machine's snapshots.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.

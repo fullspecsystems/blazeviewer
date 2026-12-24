@@ -252,7 +252,7 @@ pub(crate) fn also_in_bursts() -> Retained<PHFetchOptions> {
 
 /// All photos of the burst that `photo` is from, as they were taken. Photos has them in no order, and
 /// several share a second, which is all that [`LibraryItem`] knows.
-fn burst(photo: &PHAsset) -> Option<Retained<PHFetchResult<PHAsset>>> {
+pub(crate) fn burst(photo: &PHAsset) -> Option<Retained<PHFetchResult<PHAsset>>> {
     let options = also_in_bursts();
     let date = NSString::from_str("creationDate");
     let date = NSSortDescriptor::sortDescriptorWithKey_ascending(Some(&date), true);

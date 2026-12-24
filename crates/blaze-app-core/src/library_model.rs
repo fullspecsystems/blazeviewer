@@ -23,6 +23,9 @@ pub struct LibraryModel {
     pub deleted: Vec<PhotoId>,
     /// The photos of a burst that aren't shown, each with the one that is.
     pub behind: Vec<(PhotoId, LibraryItem)>,
+    /// The photos somebody has picked in a burst, each with the one that stands for it. They're shown as
+    /// well. `false`: not picked any more.
+    pub picks: Vec<(PhotoId, PhotoId, bool)>,
     /// Photos someone has edited in Photos.
     pub edited: HashSet<PhotoId>,
     /// How far each photo has been turned here, in quarters.
@@ -102,7 +105,8 @@ impl LibraryModel {
     /// The bursts that are still there.
     pub fn bursts(&self) -> crate::bursts::BurstSizes {
         let mut sizes = crate::bursts::BurstSizes::new();
-        for (shown, _) in &self.behind {
+        let behind = self.behind.iter().map(|(shown, _)| shown);
+        for shown in behind.chain(self.picks.iter().map(|(shown, ..)| shown)) {
             *sizes.entry(shown.clone()).or_insert(1) += 1;
         }
         sizes
@@ -122,8 +126,10 @@ impl LibraryModel {
         match which {
             CollectionId::Burst(shown) => {
                 let behind = self.behind.iter().filter(|(of, _)| of == shown);
+                let picks = self.picks.iter().filter(|(of, ..)| of == shown);
+                let picks = picks.filter_map(|(_, id, _)| find(id));
                 let shown = find(shown).into_iter();
-                let all = shown.chain(behind.map(|(_, p)| p.clone()));
+                let all = shown.chain(behind.map(|(_, p)| p.clone())).chain(picks);
                 let mut all: Vec<_> = all.collect();
                 all.sort_by_key(|p| p.taken);
                 all
@@ -258,10 +264,32 @@ impl LibraryModel {
                 did.photos.push(photo.clone());
             }
             Change::Delete { photos } => {
+                // One that's picked only loses that, the first time.
+                let mut photos = photos.clone();
+                for (_, id, picked) in &mut self.picks {
+                    if *picked && photos.contains(id) {
+                        *picked = false;
+                        photos.retain(|p| p != id);
+                        did.stayed.push(id.clone());
+                    }
+                }
+                // With the one that stands for a burst goes what isn't picked, and the burst is no more.
+                for (of, id, picked) in &self.picks {
+                    if photos.contains(of) && !picked && !did.stayed.contains(id) {
+                        did.with_it.push(id.clone());
+                    }
+                }
+                self.picks
+                    .retain(|(of, id, _)| !photos.contains(of) && !photos.contains(id));
+                self.photos.retain(|p| !did.with_it.contains(&p.id));
+                self.deleted.extend(did.with_it.iter().cloned());
                 self.photos.retain(|p| !photos.contains(&p.id));
                 // The whole burst goes with the one that's shown.
-                let with_it = self.behind.iter().filter(|(of, _)| photos.contains(of));
-                self.deleted.extend(with_it.map(|(_, p)| p.id.clone()));
+                let behind = self.behind.iter().filter(|(of, _)| photos.contains(of));
+                let behind: Vec<_> = behind.map(|(_, p)| p.id.clone()).collect();
+                self.deleted.extend(behind.iter().cloned());
+                did.with_it.extend(behind);
+                did.with_it.retain(|id| !photos.contains(id));
                 let goes = |id: &PhotoId| photos.contains(id);
                 self.behind.retain(|(of, p)| !goes(of) && !goes(&p.id));
                 for album in &mut self.albums {
