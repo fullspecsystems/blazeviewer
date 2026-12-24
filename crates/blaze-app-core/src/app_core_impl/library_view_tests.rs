@@ -1846,3 +1846,75 @@ fn a_library_photo_is_shown_in_photos_and_not_in_the_finder() {
     });
     assert_eq!(photo, Some("a"));
 }
+
+/// 100,000 photos, for the measurement below.
+#[derive(Default)]
+struct Huge(Mutex<Vec<Arc<str>>>, AtomicU64);
+
+impl Huge {
+    fn id(i: usize) -> Arc<str> {
+        format!("{i:08X}-7C1D-4E2B-9F00-0123456789AB/L0/001").into()
+    }
+}
+
+impl PhotoProvider for Huge {
+    fn start(&self, _: u64, _: &str, _: Want, _: Reach, _: &Sink) {}
+    fn cancel(&self, _: u64) {}
+}
+
+impl PhotoLibrary for Huge {
+    fn collections(&self, _: Option<&CollectionId>) -> Vec<Collection> {
+        Vec::new()
+    }
+    fn items(&self, _: &CollectionId, _: LibraryOrder) -> Vec<LibraryItem> {
+        let photo = |i| LibraryItem {
+            id: Self::id(i),
+            width: 4032,
+            height: 3024,
+            taken: Some(1_700_000_000 - i as i64),
+            ..Default::default()
+        };
+        (0..100_000).map(photo).collect()
+    }
+    fn date_text(&self, _: i64, _: Option<&str>) -> Option<String> {
+        None
+    }
+    fn watch(&self, _: Arc<dyn Fn() + Send + Sync>) {}
+    fn changes(&self) -> u64 {
+        self.1.load(Ordering::Relaxed)
+    }
+    fn gone(&self, _: &CollectionId) -> Vec<Arc<str>> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[test]
+#[ignore = "a measurement: cargo test --release -p blaze-app-core one_photo_less -- --ignored --nocapture"]
+fn how_long_one_photo_less_takes() {
+    let huge = Arc::new(Huge::default());
+    let mut core = test_core();
+    core.open_library(huge.clone(), LibraryOptions::default(), Arc::new(|| {}));
+    while core.source.len() < 100_000 {
+        core.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut time = |what: &str, act: &dyn Fn(&mut AppCore)| {
+        let start = Instant::now();
+        act(&mut core);
+        println!("{what}: {:?}", start.elapsed());
+    };
+    for round in 0..3 {
+        time("a tick", &|c| c.tick());
+        huge.0.lock().unwrap().push(Huge::id(50_000 + round));
+        huge.1.fetch_add(1, Ordering::Relaxed);
+        time("one photo leaves", &|c| c.tick());
+        time("the next step", &|c| {
+            c.displayed_item = c.playlist.current();
+            c.advance(Nav::Forward);
+        });
+        time("the step after", &|c| {
+            c.displayed_item = c.playlist.current();
+            c.advance(Nav::Forward);
+        });
+    }
+}

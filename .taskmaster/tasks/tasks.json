@@ -2823,7 +2823,7 @@
         "id": 278,
         "title": "Photos library: what the review of December 23 found",
         "description": "Three independent reviews before the first release (Codex, gpt-6.3-astra): changing the library (C), showing it (V), and what a release lacks (R). Each is checked against the code first, and gets a test where one is possible. R4 is the same as V7. The bugs of C and V have tests that fail without the fix, apart from what only PhotoKit does (C7, V3's last look at the disk, V10).",
-        "status": "in-progress",
+        "status": "review",
         "priority": "high",
         "dependencies": [
           88,
@@ -2965,8 +2965,8 @@
           {
             "id": 23,
             "title": "V11: A photo that leaves elsewhere costs time on the main thread in a large library",
-            "description": "Only when a photo leaves elsewhere, and once for each time. Measure it with 100,000 photos first.",
-            "status": "pending"
+            "description": "Not needed. Measured with 100,000 photos (how_long_one_photo_less_takes): under 2 ms when one leaves and under 3 ms with the next step, once each.",
+            "status": "cancelled"
           },
           {
             "id": 24,

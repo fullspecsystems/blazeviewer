@@ -533,6 +533,9 @@ from these tests, not from the code.
     back 28 minutes later. Cancelling only stops the delivery to Blaze. So every original that's started counts as its
     full size, also when someone moves on. That's what "Full for each photo someone rests on" above already
     assumes, and the brake at 16 GB looks at the free space itself.
+  - **Three outside reviews** (2026-12-23, Codex with gpt-6.3-astra; task #278): 37 findings about changing the library,
+    showing it, and what a release lacks. All but two needed something, and those two are explained there: macOS keeps the access until Blaze
+    quits, and one photo less among 100,000 costs under 3 ms. Tried on the test Mac, with Apple's own library there.
   - A 2048 px box: 0.4 s in the middle and 0.7 s at most for 12 iCloud photos of 2 to 7 MB. No softer than the original at
     that size, by the numbers. The original came along for one of them.
   - **Refresh is built**, for folders too (`refresh_cmd`): it reads the album and the list of albums again and stays at
