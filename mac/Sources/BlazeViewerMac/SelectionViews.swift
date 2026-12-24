@@ -71,7 +71,8 @@ struct SelectionCount: View {
                         .frame(width: 28)
                 }
                 .accessibilityLabel("Deselect All")
-                Divider().frame(height: 14)
+                // Beside a lit part it would look like a step in its edge.
+                Divider().frame(height: 14).opacity(over == .show ? 1 : 0)
             }
             part(.toggle, "toggle_selected") {
                 ZStack {

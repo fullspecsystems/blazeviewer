@@ -218,11 +218,14 @@ fn count(
                 let x = egui::pos2(rect.left() + COUNT_X / 2.0, rect.center().y);
                 let icon = egui::Rect::from_center_size(x, egui::Vec2::splat(10.0));
                 blaze_ui::icon::paint_tinted(ui, icon, Icon::Xmark, panel_secondary(p));
-                ui.painter().vline(
-                    toggle_x - 0.5,
-                    egui::Rangef::point(rect.center().y).expand(7.0),
-                    Stroke::new(1.0_f32, separator(p)),
-                );
+                // Beside a lit part it would look like a step in its edge.
+                if !matches!(over, Some(0 | 1)) {
+                    ui.painter().vline(
+                        toggle_x - 0.5,
+                        egui::Rangef::point(rect.center().y).expand(7.0),
+                        Stroke::new(1.0_f32, separator(p)),
+                    );
+                }
             }
             let circle = egui::pos2(toggle_x + 6.0 + MARK / 2.0, rect.center().y);
             if here {
