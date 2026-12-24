@@ -107,8 +107,8 @@ impl AppCore {
         }
     }
 
-    /// How many are selected, in words: "4 photos", "1 video", or "3 items" when there's anything
-    /// else among them.
+    /// How many are selected, in words: "4 photos", "1 video", "8 pages" of a PDF, or "3 items" when
+    /// there's anything else among them.
     pub fn selection_words(&self) -> String {
         let changes = self.selection.changes();
         let mut known = self.selection.words.borrow_mut();
@@ -120,6 +120,8 @@ impl AppCore {
             "photo"
         } else if items.iter().all(|&i| self.item_is_video(i)) {
             "video"
+        } else if items.iter().all(|&i| self.source.page(i).is_some()) {
+            "page"
         } else {
             "item"
         };

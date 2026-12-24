@@ -4826,34 +4826,26 @@ impl AppCore {
                 // Every poster cut carries the clip's display size, so take it. Videos only:
                 // a model's decode reports its render size, which differs per fit.
                 self.adopt_full_size(item, img);
-            } else if img.animated.is_some() {
-                // A photo library's first picture comes without a file, which is what tells.
-                if let Some(m) = self.meta_cache.get_mut(&item) {
-                    m.animated = img.animated;
-                }
-                if self.displayed_item == Some(item) {
-                    if let Some(cur) = self.current.as_mut() {
-                        cur.animated = img.animated;
-                    }
-                }
-            } else if img.recovered.is_some() {
+            } else {
                 // The cache was seeded by whichever decode landed FIRST — for the parked
-                // target that's usually the preview (often a clean embedded thumbnail),
-                // which carries no recovery flag. When the malformed FULL decode arrives
-                // and salvages it (task #127), merge the flag into the cached meta and the
-                // live `current` mirror, so the details notice appears without a
-                // re-navigation. Only ever sets it, never clears — a clean full can't
-                // un-recover an item.
-                if let Some(m) = self.meta_cache.get_mut(&item) {
+                // target that's usually the preview (often a clean embedded thumbnail, or a
+                // photo library's own picture), which knows less than the full one: whether the
+                // file is animated, and whether it had to be salvaged (task #127). Pass that on to
+                // the cached meta and the live `current` mirror, so P and the details notice
+                // work without a re-navigation. Only ever sets it, never clears — a clean full
+                // can't un-recover an item.
+                let learn = |m: &mut crate::meta::PhotoMeta| {
+                    m.animated = m.animated.or(img.animated);
                     if m.recovered.is_none() {
-                        m.recovered = img.recovered.clone();
+                        m.recovered.clone_from(&img.recovered);
                     }
+                };
+                if let Some(m) = self.meta_cache.get_mut(&item) {
+                    learn(m);
                 }
                 if self.displayed_item == Some(item) {
                     if let Some(cur) = self.current.as_mut() {
-                        if cur.recovered.is_none() {
-                            cur.recovered = img.recovered.clone();
-                        }
+                        learn(cur);
                     }
                 }
             }
@@ -5873,6 +5865,7 @@ mod tests {
         // The malformed FULL Original decode lands, salvaged by the recovery ladder.
         let mut img = rgba_full(64, 48, 4864, 3616);
         img.recovered = Some("Extra bytes between headers".into());
+        img.animated = Some(blaze_decode::AnimationKind::Gif);
         core.pending_uploads.push(Outcome::synthetic(
             0,
             core.epoch,
@@ -5892,6 +5885,7 @@ mod tests {
             Some("Extra bytes between headers"),
             "and into the live `current` mirror so the details notice appears"
         );
+        assert!(core.current_is_animated(0) && core.shows_animation());
     }
 
     #[test]

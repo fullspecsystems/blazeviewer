@@ -270,6 +270,35 @@ fn the_selected_view_gets_its_own_tiles() {
     assert_eq!(plan(&core)[..4], [0, 1, 2, 3]);
 }
 
+/// The pages of a PDF, without the PDF.
+struct Pages(usize);
+
+impl ItemSource for Pages {
+    fn len(&self) -> usize {
+        self.0
+    }
+    fn name(&self, _: usize) -> &str {
+        "report.pdf"
+    }
+    fn page(&self, i: usize) -> Option<u32> {
+        u32::try_from(i).ok()
+    }
+    fn bytes(&self, _: usize) -> std::io::Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn the_pages_of_a_pdf_are_called_pages() {
+    let mut core = test_core();
+    core.native_toast = true;
+    core.rebuild_playlist(Arc::new(Pages(8)), "report.pdf".into(), None, false, 0);
+    core.dispatch_action(Action::SelectAll);
+    assert!(said(&core).unwrap().starts_with("8 pages selected"));
+    core.click_selected(0, false);
+    assert_eq!(core.selection_words(), "7 pages");
+}
+
 /// Photos in an archive can be selected. They just aren't files anything can be done with yet.
 #[test]
 fn things_without_a_file_stay_where_they_are() {
