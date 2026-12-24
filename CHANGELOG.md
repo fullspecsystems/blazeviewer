@@ -50,8 +50,8 @@ with any pre-release suffix carried only by the tag.
 - **Dates while moving fast.** Hold a key to race through your photos, and once they fly past too fast to
   see, the date goes by: when each one was taken, or when its file was last changed. Choose the format, or turn it off,
   in Settings > General. On Linux, the system format is 2019-08-24 with 24 hours.
-- On the Mac, right-click a folder in the Folders panel to show it in Finder, copy its path or give it a
-  Quick Sort key.
+- Right-click a folder in the Folders panel to show it in Finder or File Explorer, copy its path or give it a
+  Quick Sort key. Not yet on Linux.
 - **Refresh**, in the View menu, reads the folder again and stays at the photo you're on. Use it when files
   were added or changed while Blaze was open. The key is F5, or Option-Command-R on a Mac.
 - **Home** goes to the first photo of a folder or archive, or to the first page of a PDF. It's in the
@@ -59,13 +59,18 @@ with any pre-release suffix carried only by the tag.
 
 ### Changed
 
-- On the Mac, copying an animated GIF or PNG copies the whole animation, not just one frame. To save a
-  single frame, pause and choose Export.
+- Copying an animated GIF copies the whole animation, not just one frame. On the Mac an animated PNG does
+  too. To save a single frame, pause and choose Export. On Windows, Word and the rest of Office paste the
+  whole GIF. Browsers, Teams and the new Outlook still paste one frame.
 - The blank window is tidier. The keys for Next and Previous sit at the bottom, under a
   Navigation heading.
 
 ### Fixed
 
+- On Windows, a folder whose name has an "&" in it shows its name in full in the Quick Sort menus. The
+  "&" went missing and the next letter was underlined.
+- On Windows, clicking a panel right after closing a right-click menu works without moving the mouse
+  first.
 - Blaze leaves Apple photo libraries alone. Opening your Pictures folder no longer looks inside
   Photos Library, shows its internal copies or asks for access to all your photos. The library
   gets a card of its own, and nothing in Blaze can move, change or delete a file inside one. On the

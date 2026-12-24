@@ -807,6 +807,14 @@ struct App {
     audio_menu_sig: Option<AudioMenuSig>,
     titles_menu: Option<muda::Submenu>,
     title_menu_state: Option<(u64, Option<usize>)>,
+    /// The folder whose right-click menu in the Folders panel was last shown (task #286).
+    folder_menu_for: Option<PathBuf>,
+    /// A right-click on a folder row asked for that menu. The overlay's frame only notes it;
+    /// the menu opens in `about_to_wait`, so its modal loop never holds a frame half drawn.
+    folder_menu_asked: Option<PathBuf>,
+    /// Where winit last said the pointer moved to. Unlike `last_pointer`, kept when it leaves.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    last_cursor_moved: Option<winit::dpi::PhysicalPosition<f64>>,
     #[cfg(all(unix, not(target_os = "macos")))]
     title_chooser: Option<panels_ui::MoviePicker>,
     chapters_menu: Option<muda::Submenu>,
@@ -1399,6 +1407,9 @@ impl App {
             audio_menu_sig: None,
             titles_menu: None,
             title_menu_state: None,
+            folder_menu_for: None,
+            folder_menu_asked: None,
+            last_cursor_moved: None,
             #[cfg(all(unix, not(target_os = "macos")))]
             title_chooser: None,
             chapters_menu: None,
@@ -2448,6 +2459,7 @@ impl App {
             A::DispatchAction(a) => self.core.dispatch_action(a),
             A::TreeToggle(path) => self.core.fs_tree_toggle(&path),
             A::TreeOpen(path) => self.core.fs_tree_open(path),
+            A::FolderMenu(path) => self.folder_menu_asked = Some(path),
             A::TreeExtendUp => self.core.fs_tree_extend_up(),
             // The Thumbnails path bar (task #185): the same core entry the Mac bar calls.
             A::OpenBreadcrumb(path) => self.core.open_breadcrumb(path),
@@ -3327,6 +3339,42 @@ impl App {
         let _ = (menu, window);
     }
 
+    /// A folder row in the Folders panel was right-clicked (task #286): its own native menu,
+    /// shown at the cursor like the photo's. A pick comes back through the menu-event channel
+    /// to [`Self::folder_menu_picked`].
+    fn show_folder_menu(&mut self, folder: PathBuf) {
+        let menu = menu::build_folder_menu(&self.core.folder_keys(&folder));
+        self.folder_menu_for = Some(folder);
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        #[cfg(windows)]
+        if let Some(hwnd) = hwnd_of(window) {
+            use muda::ContextMenu;
+            // SAFETY: `hwnd` is this live window's valid handle; `None` = show at the cursor.
+            unsafe {
+                let _ = menu.show_context_menu_for_hwnd(hwnd, None);
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = (menu, window);
+    }
+
+    fn folder_menu_picked(&mut self, pick: menu::FolderPick) {
+        let Some(folder) = self.folder_menu_for.clone() else {
+            return;
+        };
+        match pick {
+            menu::FolderPick::Reveal => self.core.reveal_folder(&folder),
+            menu::FolderPick::CopyPath => self.core.copy_folder_path(&folder),
+            menu::FolderPick::Key(slot) => {
+                let keys = self.core.folder_keys(&folder);
+                let had = keys.iter().any(|k| k.slot == slot && k.on);
+                self.core.set_folder_key(&folder, (!had).then_some(slot));
+            }
+        }
+    }
+
     /// Attach the menu bar in windowed mode, hide it in fullscreen. The menu is a
     /// windowed-only discoverability layer — fullscreen stays chrome-free. OS-drawn,
     /// so it costs nothing on the render hot path. (Windows now; macOS later mirrors
@@ -3945,9 +3993,15 @@ impl App {
                 h,
                 file,
                 icc,
-                animation: _, // only made on the Mac so far
+                animation,
             } => {
-                let wrote = clipboard::set_image(w, h, &rgba, file.as_deref(), icc.as_deref());
+                // Only a GIF has a clipboard format other apps know (task #282).
+                let gif = animation
+                    .as_ref()
+                    .filter(|(kind, _)| *kind == blaze_decode::AnimationKind::Gif)
+                    .map(|(_, bytes)| bytes.as_slice());
+                let (file, icc) = (file.as_deref(), icc.as_deref());
+                let wrote = clipboard::set_image(w, h, &rgba, file, icc, gif);
                 match wrote {
                     // Icon-only pill (the clipboard glyph says it all).
                     Ok(()) => self
@@ -4733,6 +4787,27 @@ impl ApplicationHandler for App {
                 self.drain_effects(event_loop);
                 return;
             }
+        }
+        // winit on Windows sends no CursorMoved when the pointer comes back to where it last moved,
+        // which is what happens when a native menu closes (task #286). egui forgot the pointer at
+        // CursorLeft, so a click on a panel there hit nothing until the mouse moved. Say where it
+        // is. If it came back somewhere else, winit's own CursorMoved follows at once.
+        #[cfg(windows)]
+        if let WindowEvent::CursorEntered { device_id } = &event {
+            if let Some(position) = self.last_cursor_moved {
+                let device_id = *device_id;
+                self.window_event(
+                    event_loop,
+                    id,
+                    WindowEvent::CursorMoved {
+                        device_id,
+                        position,
+                    },
+                );
+            }
+        }
+        if let WindowEvent::CursorMoved { position, .. } = &event {
+            self.last_cursor_moved = Some(*position);
         }
         // Reset before egui can consume input over the playback bar.
         if matches!(
@@ -5541,13 +5616,19 @@ impl ApplicationHandler for App {
         self.apply_accent();
         // 0. Native menu-bar clicks (windowed mode). Map each id to the same action
         // the keyboard triggers and dispatch it; an unknown/foreign id is ignored.
+        // Before the menu events: the folder menu (task #286) posts its pick before it returns.
+        if let Some(folder) = self.folder_menu_asked.take() {
+            self.show_folder_menu(folder);
+        }
         while let Ok(ev) = muda::MenuEvent::receiver().try_recv() {
             // A Playback ▸ Subtitle Track row (task #99) — the one menu id that isn't a
             // constant, because the rows are per-file. It carries a picker row rather than a
             // verb, so it can't go through `dispatch_menu`: `Action` is the *keyboard's*
             // fixed vocabulary, and a track pick has an argument. Same core call the Mac
             // host's `pickSubtitleTrack` and the playback bar's popover make.
-            if let Some(row) = menu::subtitle_track_row(ev.id.as_ref()) {
+            if let Some(pick) = menu::folder_pick(ev.id.as_ref()) {
+                self.folder_menu_picked(pick);
+            } else if let Some(row) = menu::subtitle_track_row(ev.id.as_ref()) {
                 self.core.select_subtitle_row(row);
                 self.menu_state = None;
                 self.subtitle_menu_sig = None;

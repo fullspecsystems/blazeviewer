@@ -204,13 +204,7 @@ fn whole_animation(
 ) -> Option<(blaze_decode::AnimationKind, Vec<u8>)> {
     /// Other programs hold on to what's copied.
     const MOST: u64 = 100 << 20;
-    let name = source.name(item).to_ascii_lowercase();
-    // A library's photo often has no name, and its file is in memory.
-    let maybe = name.is_empty()
-        || source.remote()
-        || [".gif", ".png", ".apng"]
-            .iter()
-            .any(|ext| name.ends_with(ext));
+    let maybe = may_copy_whole(source, item);
     let moves = matches!(frame, FrameSource::Still | FrameSource::Animation { .. });
     if !(CAN_COPY_ANIMATION && moves && maybe && rot == blaze_render::Rotation::R0)
         || source.size_hint(item).is_some_and(|size| size > MOST)
@@ -218,6 +212,13 @@ fn whole_animation(
         return None;
     }
     blaze_decode::animation_to_share(&source.bytes(item).ok()?)
+}
+
+/// Whether Copy may take this file's animation whole, by its name (task #282).
+pub(crate) fn may_copy_whole(source: &dyn ItemSource, item: usize) -> bool {
+    let name = source.name(item).to_ascii_lowercase();
+    // A library's photo often has no name, and its file is in memory.
+    name.is_empty() || source.remote() || ANIMATIONS_TO_COPY.iter().any(|ext| name.ends_with(ext))
 }
 
 pub(crate) fn copy_pixels(
@@ -268,9 +269,16 @@ pub(crate) fn copy_pixels(
 /// Whether Copy can offer the original file beside the picture. Linux copies only the picture.
 pub const CAN_COPY_FILE: bool = cfg!(any(windows, target_os = "macos"));
 
-/// Whether Copy can offer a whole animation beside the picture. On Windows apps take one from a file
-/// or as "GIF", each in its own way, and nobody has tried which (task #282).
-pub const CAN_COPY_ANIMATION: bool = cfg!(target_os = "macos");
+/// Whether Copy can offer a whole animation beside the picture (task #282). Not on Linux yet.
+pub const CAN_COPY_ANIMATION: bool = cfg!(any(windows, target_os = "macos"));
+
+/// The files whose animation goes with Copy. Windows has a clipboard format for a GIF, which Word
+/// and the rest of Office take whole, and none for an animated PNG: it copies the frame.
+const ANIMATIONS_TO_COPY: &[&str] = if cfg!(windows) {
+    &[".gif"]
+} else {
+    &[".gif", ".png", ".apng"]
+};
 
 /// The question after copying a photo, and what it means. The answers are "Image Only", the
 /// default, and "Complete Original File".

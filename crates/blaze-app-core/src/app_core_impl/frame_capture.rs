@@ -178,10 +178,11 @@ impl AppCore {
     }
 
     pub(super) fn start_copy(&mut self, job: CopyJob, frame: FrameSource) {
-        // An animation goes whole, unless it's turned.
+        // An animation goes whole, unless it's turned or there's no form to paste it in.
         let whole = crate::frame_capture::CAN_COPY_ANIMATION
             && matches!(frame, FrameSource::Animation { .. })
-            && job.rot == Rotation::R0;
+            && job.rot == Rotation::R0
+            && crate::frame_capture::may_copy_whole(job.source.as_ref(), job.item);
         let one_frame = !frame.is_still() && !whole;
         let (source, item, rot) = (Arc::clone(&job.source), job.item, job.rot);
         let (with_file, seen) = (job.with_file, job.seen);
@@ -583,6 +584,60 @@ mod tests {
             assert!(rgba[0] > 180 && rgba[1] < 110 && rgba[2] < 60);
             assert_eq!(rgba[7], 128);
         }
+    }
+
+    /// Task #282: a GIF goes whole beside its picture on Windows and the Mac. An animated PNG goes
+    /// whole only on the Mac: Windows has no clipboard format other apps would take one in.
+    #[test]
+    fn copying_an_animation_takes_all_of_it_where_apps_can_paste_one() {
+        let dir = std::env::temp_dir().join(format!("blaze-copy-anim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two 1×1 frames, each with a color table of its own.
+        let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\xFF\0\0\0\0\xFF".to_vec();
+        gif.extend_from_slice(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\0\0\0");
+        for _ in 0..2 {
+            gif.extend_from_slice(b"\x21\xF9\x04\0\x32\0\0\0");
+            gif.extend_from_slice(b"\x2C\0\0\0\0\x01\0\x01\0\x80\x01\x02\x03\x04\x05\x06");
+            gif.extend_from_slice(b"\x02\x02\x44\x01\0");
+        }
+        gif.push(0x3B);
+        let mut apng = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut apng, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_animated(2, 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[255, 0, 0, 255]).unwrap();
+            writer.write_image_data(&[0, 0, 255, 255]).unwrap();
+        }
+        let copied = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let mut core = test_core();
+            core.source = Arc::new(FsSource::new(vec![path]));
+            core.mark_resolved(0);
+            core.copy_image();
+            pump(&mut core, |c| c.frame_capture.copy.is_none());
+            core.effects.iter().find_map(|effect| match effect {
+                contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Image {
+                    animation,
+                    ..
+                }) => Some(animation.as_ref().map(|(kind, bytes)| (*kind, bytes.len()))),
+                _ => None,
+            })
+        };
+        let gif_copy = copied("a.gif", &gif);
+        let png_copy = copied("b.png", &apng);
+        std::fs::remove_dir_all(&dir).unwrap();
+        use blaze_decode::AnimationKind::{Apng, Gif};
+        let mac = cfg!(target_os = "macos");
+        let gif_goes = cfg!(any(windows, target_os = "macos"));
+        assert_eq!(gif_copy, Some(gif_goes.then_some((Gif, gif.len()))));
+        assert!(
+            matches!(png_copy, Some(Some((Apng, _)))) == mac,
+            "{png_copy:?}"
+        );
+        assert!(png_copy.is_some(), "the picture is copied either way");
     }
 
     fn mean_red(rgba: &[u8]) -> f32 {

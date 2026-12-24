@@ -150,6 +150,9 @@ pub enum PanelAction {
     DispatchAction(blaze_app_core::action::Action),
     TreeToggle(PathBuf),
     TreeOpen(PathBuf),
+    /// A folder row was right-clicked (task #286): Show in File Explorer, Copy Path and its
+    /// Quick Sort Key. Never an archive's row or the "up" row.
+    FolderMenu(PathBuf),
     TreeExtendUp,
     /// A step of the Thumbnails path bar (task #185): the folder, archive or PDF's folder to go
     /// up to, through `AppCore::open_breadcrumb` (the Mac bar's path, so the two can't drift).
@@ -4361,6 +4364,15 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
     let cy = rect.center().y;
     let indent = row.depth as f32 * TREE_INDENT + TREE_BASE_INDENT;
     let chev_x = rect.left() + indent;
+    // A right-click anywhere on a folder's row, the chevron and the gap before it included,
+    // opens its menu (task #286). An archive has none. Sensed first, so the chevron and the
+    // name keep their own clicks on top of it.
+    let row_hit = ui.interact(
+        rect,
+        ui.id().with(("tree_row", &row.path)),
+        egui::Sense::click(),
+    );
+    let mut menu = row_hit.secondary_clicked();
 
     // Chevron column (fixed width so names align with/without a triangle).
     let chev_rect = sq(chev_x + CHEVRON_W / 2.0, cy, CHEVRON_W);
@@ -4381,6 +4393,7 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
         if resp.clicked() {
             actions.push(PanelAction::TreeToggle(row.path.clone()));
         }
+        menu |= resp.secondary_clicked();
     }
 
     // Folder (or archive) icon in a fixed column, painted on the name's line below. An archive
@@ -4440,6 +4453,9 @@ fn tree_row(ui: &mut egui::Ui, p: &Palette, row: &fs_tree::Row, actions: &mut Ve
     }
     if resp.clicked() {
         actions.push(PanelAction::TreeOpen(row.path.clone()));
+    }
+    if (menu || resp.secondary_clicked()) && !row.is_archive {
+        actions.push(PanelAction::FolderMenu(row.path.clone()));
     }
 }
 

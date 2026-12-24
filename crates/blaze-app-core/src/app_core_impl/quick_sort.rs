@@ -241,6 +241,42 @@ impl AppCore {
             }
         }
     }
+
+    // ── A folder's right-click menu in the Folders panel (task #286) ─────────────────────────
+    // The Mac has the same four through its bridge (`key_of_place` / `set_key_of_place`).
+
+    /// The Quick Sort Key rows for a folder on disk.
+    pub fn folder_keys(&self, folder: &Path) -> Vec<crate::quick_sort::FolderKey> {
+        crate::quick_sort::folder_keys(&self.settings.quick_sort, folder, |i| {
+            self.shortcut_for(Action::QuickSort(i as u8))
+        })
+    }
+
+    /// Give `folder` that key, or with `None` take its key away. Saved like an edit in Settings.
+    pub fn set_folder_key(&mut self, folder: &Path, slot: Option<usize>) {
+        let mut s = self.settings.clone();
+        match slot {
+            Some(slot) => s.give_folder_key(slot, folder),
+            None => s.take_folder_key(folder),
+        }
+        if s != self.settings {
+            self.apply_settings(s);
+        }
+    }
+
+    pub fn copy_folder_path(&mut self, folder: &Path) {
+        let text = folder.to_string_lossy().into_owned();
+        let toast = Some("Copied folder path".to_string());
+        let copy = contract::ClipboardPayload::Text { text, toast };
+        self.effects
+            .push(contract::CoreEffect::WriteClipboard(copy));
+    }
+
+    /// Show the folder in its parent, selected.
+    pub fn reveal_folder(&mut self, folder: &Path) {
+        let path = folder.to_path_buf();
+        self.effects.push(contract::CoreEffect::RevealPath(path));
+    }
 }
 
 #[cfg(test)]
@@ -248,6 +284,56 @@ mod tests {
     use super::*;
     use crate::app_core_impl::test_support::{test_core, FakeArchive};
     use crate::quick_sort::QuickSortSlot;
+
+    /// A folder's menu (task #286): its own key is checked, a key another folder has says whose
+    /// it is, giving one moves it, and choosing the checked one takes it away.
+    #[test]
+    fn a_folder_menu_gives_and_takes_quick_sort_keys() {
+        let mut core = test_core();
+        let (mine, other) = (Path::new("/p/Mine"), Path::new("/p/Portraits"));
+        configure(&mut core, 3, other, SortMode::Move);
+        let rows = core.folder_keys(mine);
+        let titles: Vec<_> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["1", "2", "3", "4 (Portraits)", "5", "6", "7"]);
+        assert!(rows.iter().all(|r| !r.on));
+
+        core.set_folder_key(mine, Some(1));
+        let rows = core.folder_keys(mine);
+        assert!(rows[1].on && rows[1].title == "2", "{rows:?}");
+        assert_eq!(core.settings.quick_sort[1].folder.as_deref(), Some(mine));
+
+        // Another key moves it, and it leaves what that slot did with a photo alone.
+        core.settings.quick_sort[5].mode = SortMode::Copy;
+        core.set_folder_key(mine, Some(5));
+        assert_eq!(core.settings.quick_sort[1].folder, None);
+        assert_eq!(core.settings.quick_sort[5].folder.as_deref(), Some(mine));
+        assert_eq!(core.settings.quick_sort[5].mode, SortMode::Copy);
+
+        // Taking Portraits' key gives it to this folder, and Portraits has none.
+        core.set_folder_key(mine, Some(3));
+        assert_eq!(core.settings.quick_sort[3].folder.as_deref(), Some(mine));
+        assert!(core.folder_keys(other).iter().all(|r| !r.on));
+
+        core.set_folder_key(mine, None);
+        assert!(core.settings.quick_sort.iter().all(|s| s.folder.is_none()));
+    }
+
+    #[test]
+    fn a_folder_menu_copies_and_shows_the_folder_itself() {
+        let mut core = test_core();
+        let folder = Path::new("/p/Holiday");
+        core.copy_folder_path(folder);
+        core.reveal_folder(folder);
+        let reveal = core.effects.pop();
+        assert!(matches!(reveal, Some(contract::CoreEffect::RevealPath(p)) if p == folder));
+        let copy = core.effects.pop();
+        assert!(matches!(
+            copy,
+            Some(contract::CoreEffect::WriteClipboard(contract::ClipboardPayload::Text {
+                text, toast
+            })) if Path::new(&text) == folder && toast.as_deref() == Some("Copied folder path")
+        ));
+    }
 
     /// A throwaway directory tree, removed on drop.
     struct TempTree(PathBuf);

@@ -148,6 +148,53 @@ pub fn menu_rows(
         .collect()
 }
 
+/// How many keys a folder's right-click menu offers (task #286): `1` to `7`, as on the Mac.
+pub const FOLDER_MENU_KEYS: usize = 7;
+
+/// One row of a folder's **Quick Sort Key** menu (task #286).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderKey {
+    pub slot: usize,
+    /// The key, and the other folder's name in brackets when that key already sorts into one:
+    /// `"3"`, `"4 (Portraits)"`.
+    pub title: String,
+    /// This folder has that key. Choosing it again takes the key away.
+    pub on: bool,
+}
+
+/// The keys `folder` can be given: the first [`FOLDER_MENU_KEYS`] slots that answer to a key.
+/// Pure, so the Windows and Linux menus word it the same way as the Mac's `keysToGive`.
+pub fn folder_keys(
+    slots: &[QuickSortSlot],
+    folder: &Path,
+    chord_for: impl Fn(usize) -> String,
+) -> Vec<FolderKey> {
+    let its = slots
+        .iter()
+        .position(|s| s.folder.as_deref() == Some(folder));
+    slots
+        .iter()
+        .enumerate()
+        .take(FOLDER_MENU_KEYS)
+        .filter_map(|(i, s)| {
+            let chord = chord_for(i);
+            if chord.is_empty() {
+                return None;
+            }
+            let other = s.display_label();
+            let title = match its != Some(i) && !other.is_empty() {
+                true => format!("{chord} ({other})"),
+                false => chord,
+            };
+            Some(FolderKey {
+                slot: i,
+                title,
+                on: its == Some(i),
+            })
+        })
+        .collect()
+}
+
 /// Pad/trim a persisted slot list to exactly [`SLOT_COUNT`], so the rest of the code can index
 /// slots without bounds-checking a user-edited `settings.toml`.
 pub fn normalize_slots(mut slots: Vec<QuickSortSlot>) -> Vec<QuickSortSlot> {

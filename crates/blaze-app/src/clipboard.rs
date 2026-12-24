@@ -36,6 +36,7 @@ pub fn set_image(
     rgba: &[u8],
     _path: Option<&std::path::Path>,
     icc: Option<&[u8]>,
+    _gif: Option<&[u8]>,
 ) -> Result<(), String> {
     debug_assert!(icc.is_none());
     let image = arboard::ImageData {
@@ -52,11 +53,12 @@ pub fn set_image(
 mod win {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
+    use windows::core::w;
     use windows::core::BOOL;
     use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, POINT};
     use windows::Win32::Graphics::Gdi::{BITMAPV5HEADER, BI_RGB};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows::Win32::System::Ole::{CF_DIBV5, CF_HDROP};
@@ -65,12 +67,17 @@ mod win {
     /// `'sRGB'` little-endian — `LCS_sRGB` for `BITMAPV5HEADER::bV5CSType`.
     const LCS_SRGB: u32 = 0x7352_4742;
 
+    /// `gif` is the whole animation the picture is a frame of (task #282), under the registered
+    /// format "GIF". Word and the rest of Office paste it whole; an app that doesn't know it takes
+    /// the picture as before. Tried in Word and Edge: Chromium, and so Teams and the new Outlook,
+    /// reads no "GIF" and keeps pasting the picture.
     pub fn set(
         width: u32,
         height: u32,
         rgba: &[u8],
         path: Option<&Path>,
         icc: Option<&[u8]>,
+        gif: Option<&[u8]>,
     ) -> Result<(), String> {
         let dib = dibv5_blob(width, height, rgba, icc);
         // Archive entries have no file on disk, so there's no CF_HDROP to offer.
@@ -79,17 +86,28 @@ mod win {
         // SetClipboardData is owned by the system thereafter (see `put`).
         unsafe {
             OpenClipboard(None).map_err(|e| format!("OpenClipboard: {e}"))?;
-            let r = set_formats(&dib, hdrop.as_deref());
+            let r = set_formats(&dib, gif, hdrop.as_deref());
             let _ = CloseClipboard();
             r
         }
     }
 
-    /// Inside an open clipboard: empty it, then set the image (and the file ref, if
-    /// there is one).
-    unsafe fn set_formats(dib: &[u8], hdrop: Option<&[u8]>) -> Result<(), String> {
+    /// Inside an open clipboard: empty it, then set the picture, the animation and the file ref,
+    /// those there are. The picture leads: Word took the GIF with it first.
+    unsafe fn set_formats(
+        dib: &[u8],
+        gif: Option<&[u8]>,
+        hdrop: Option<&[u8]>,
+    ) -> Result<(), String> {
         EmptyClipboard().map_err(|e| format!("EmptyClipboard: {e}"))?;
         put(CF_DIBV5.0 as u32, dib).map_err(|e| format!("CF_DIBV5: {e}"))?;
+        if let Some(gif) = gif {
+            let format = RegisterClipboardFormatW(w!("GIF"));
+            if format == 0 {
+                return Err("RegisterClipboardFormat GIF".to_string());
+            }
+            put(format, gif).map_err(|e| format!("GIF: {e}"))?;
+        }
         if let Some(hdrop) = hdrop {
             put(CF_HDROP.0 as u32, hdrop).map_err(|e| format!("CF_HDROP: {e}"))?;
         }

@@ -524,6 +524,12 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
     Some(action)
 }
 
+/// A folder's name may hold an `&`, which a Windows menu would take for the next letter's
+/// underline ("Beta & Co" showed as "Beta  Co" with the C underlined). muda passes it through.
+fn mnemonic_safe(name: &str) -> String {
+    name.replace('&', "&&")
+}
+
 /// One labelled item. The label may carry a shortcut hint after a tab (`"\t"`),
 /// which Windows right-aligns in the accelerator column — a *hint only*, not a
 /// registered accelerator (the winit key handler owns the keys).
@@ -743,10 +749,11 @@ pub fn fill_quick_sort(
     for row in &rows {
         // The chord rides in muda's accelerator column via the same `\t` convention the
         // rest of this file uses; an unbound slot simply shows no hint.
+        let title = mnemonic_safe(&row.title);
         let label = if row.chord.is_empty() {
-            row.title.clone()
+            title
         } else {
-            format!("{}\t{}", row.title, row.chord)
+            format!("{title}\t{}", row.chord)
         };
         let _ = sub.append(&item(row.action.id(), &label));
     }
@@ -766,7 +773,7 @@ pub fn fill_sort_selected(sub: &Submenu, slots: &[blaze_app_core::quick_sort::Qu
     for row in &rows {
         if let Action::QuickSort(slot) = row.action {
             let id = format!("{}{slot}", ids::SORT_SELECTED_PREFIX);
-            let _ = sub.append(&item(&id, &row.title));
+            let _ = sub.append(&item(&id, &mnemonic_safe(&row.title)));
         }
     }
     let _ = sub.append(&PredefinedMenuItem::separator());
@@ -1880,10 +1887,65 @@ pub fn build_context_menu(
     menu
 }
 
+/// What a folder's right-click menu in the Folders panel offers (task #286).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderPick {
+    Reveal,
+    CopyPath,
+    /// A Quick Sort Key row's slot. When the folder already has that key, it takes it away.
+    Key(usize),
+}
+
+const FOLDER_REVEAL: &str = "folder_menu:reveal";
+const FOLDER_COPY_PATH: &str = "folder_menu:copy_path";
+const FOLDER_KEY_PREFIX: &str = "folder_menu:key:";
+
+/// The folder menu's ids, kept apart from the menu bar's so [`action_for`] never sees them.
+pub fn folder_pick(id: &str) -> Option<FolderPick> {
+    match id {
+        FOLDER_REVEAL => Some(FolderPick::Reveal),
+        FOLDER_COPY_PATH => Some(FolderPick::CopyPath),
+        other => Some(FolderPick::Key(
+            other.strip_prefix(FOLDER_KEY_PREFIX)?.parse().ok()?,
+        )),
+    }
+}
+
+/// Build a folder's right-click menu (task #286), the Mac's list: Show in File Explorer, Copy
+/// Path, then Quick Sort Key ▸ `1` to `7` with a check at the folder's own key.
+pub fn build_folder_menu(keys: &[blaze_app_core::quick_sort::FolderKey]) -> Menu {
+    let menu = Menu::new();
+    let sub = Submenu::new("Quick Sort Key", !keys.is_empty());
+    for key in keys {
+        let id = format!("{FOLDER_KEY_PREFIX}{}", key.slot);
+        let text = mnemonic_safe(&key.title);
+        let _ = sub.append(&CheckMenuItem::with_id(id, text, true, key.on, None));
+    }
+    let _ = menu.append_items(&[
+        &item(FOLDER_REVEAL, "Show in File Explorer"),
+        &item(FOLDER_COPY_PATH, "Copy Path"),
+        &PredefinedMenuItem::separator(),
+        &sub,
+    ]);
+    menu
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keymap::KeyChord;
+
+    #[test]
+    fn a_folder_menu_pick_is_never_a_menu_bar_action() {
+        assert_eq!(folder_pick(FOLDER_REVEAL), Some(FolderPick::Reveal));
+        assert_eq!(folder_pick(FOLDER_COPY_PATH), Some(FolderPick::CopyPath));
+        assert_eq!(folder_pick("folder_menu:key:6"), Some(FolderPick::Key(6)));
+        assert_eq!(folder_pick("folder_menu:key:x"), None);
+        assert_eq!(folder_pick(ids::REVEAL), None);
+        for id in [FOLDER_REVEAL, FOLDER_COPY_PATH, "folder_menu:key:0"] {
+            assert!(action_for(id).is_none(), "{id}");
+        }
+    }
 
     /// A small three-menu bar for the nav tests: File(Open, Quit), Edit(sep-heavy,
     /// with a disabled row), View(checkable) — enough shape for every rule.

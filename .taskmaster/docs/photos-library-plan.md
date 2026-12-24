@@ -586,6 +586,11 @@ from these tests, not from the code.
     another name (`name_album`, `AlbumNamed`). `Change::Rename` asks PhotoKit's own permission for that. Tried on the test Mac:
     new, renamed, and both taken back. macOS asks before a new album goes again, as for any album.
     SwiftUI makes a context menu ahead of time, so it only shows new keys because `keysToGive` reads `placeKeys`.
+    **Windows** (Ember, 2026-12-24): the folder part, as a native menu from the whole row (`PanelAction::FolderMenu`,
+    `menu::build_folder_menu`), opened in `about_to_wait` so its modal loop never holds a frame. The rows come from
+    `quick_sort::folder_keys`, the Rust twin of `keysToGive`; `AppCore::set_folder_key` saves like Settings. Tried on Gremlin
+    by posted messages: every row, none on an archive or the up row, Copy Path, Show in File Explorer, give, move and take
+    away a key, and the key then sorting. Linux has no menu yet: its shell shows no native popup.
   - **What a saved rotation spends its time on** (#288): `PB_PERF=1` prints the wait for the original, drawing, and Photos. On the
     test Mac, with everything there, the first save of a photo takes no longer than the next.
   - **Bursts say how many they are** (#280, the owner chose the mark with the number, 2026-12-24; Apple hardly shows bursts
