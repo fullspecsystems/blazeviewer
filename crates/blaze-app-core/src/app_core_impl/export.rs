@@ -264,7 +264,7 @@ impl AppCore {
                 if self.native_toast {
                     let now = self.now;
                     let item = self.displayed_item;
-                    self.export.show_notice(msg, done.dest.clone(), item, now);
+                    self.export.show_notice(msg, false, item, now);
                 } else {
                     self.show_toast(&msg);
                 }
@@ -294,6 +294,14 @@ impl AppCore {
         match self.export.last_export.clone() {
             Some(path) => self.effects.push(contract::CoreEffect::RevealPath(path)),
             None => self.show_toast("Nothing exported yet"),
+        }
+    }
+
+    /// The notice was clicked.
+    pub fn notice_clicked(&mut self) {
+        match self.export.notice.take() {
+            Some(n) if n.undo => self.undo_deselect(),
+            _ => self.reveal_last_export(),
         }
     }
 
@@ -756,8 +764,8 @@ mod tests {
         core.export.last_export = Some(p.clone());
         let now = core.now;
         core.export
-            .show_notice("Exported a.png".into(), p.clone(), None, now);
-        core.reveal_last_export();
+            .show_notice("Exported a.png".into(), false, None, now);
+        core.notice_clicked();
         assert!(core
             .effects
             .iter()
@@ -765,7 +773,7 @@ mod tests {
         assert!(core.export.notice.is_none());
         // Any other command dismisses a notice; Show Last Export itself is the exception.
         core.export
-            .show_notice("Exported a.png".into(), p, None, now);
+            .show_notice("Exported a.png".into(), false, None, now);
         core.dispatch_action(crate::action::Action::ScaleFit);
         assert!(core.export.notice.is_none());
     }

@@ -40,6 +40,56 @@ struct SelectedSign: View {
     }
 }
 
+/// How many are selected, small in the corner beside the check, while the Selected view isn't open (task
+/// #283). A click leads there. Under the pointer it says so in words and can deselect them.
+///
+/// The X is on the left, as on a notification. The pill sits in the right corner and grows to the left, so
+/// anywhere else the X would turn up right under a pointer that's about to click.
+struct SelectionCount: View {
+    let model: CoreModel
+    @State private var near = false
+    private static let height: CGFloat = 26
+
+    var body: some View {
+        let number = model.selectedCount.formatted()
+        HStack(spacing: 0) {
+            if near {
+                Button { model.menuAction("deselect_all") } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.panelSecondary)
+                        .frame(width: 28, height: Self.height)
+                        .contentShape(Rectangle())
+                }
+                .help(model.withShortcut("Deselect All", "deselect_all"))
+                .accessibilityLabel("Deselect All")
+                Divider().frame(height: 14)
+            }
+            Button { model.menuAction("show_selected") } label: {
+                HStack(spacing: 6) {
+                    SelectionMark(size: 16)
+                    Text(near ? "\(number) selected" : number)
+                        .font(.callout.weight(.medium))
+                        .monospacedDigit()
+                }
+                .padding(.leading, near ? 8 : 5)
+                .padding(.trailing, 10)
+                .frame(height: Self.height)
+                .contentShape(Rectangle())
+            }
+            .help(model.withShortcut("Show Selected", "show_selected"))
+            .accessibilityLabel("\(model.selectedWords) selected. Show")
+            .accessibilityAction(named: "Deselect All") { model.menuAction("deselect_all") }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .buttonStyle(.plain)
+        .panelBackground(cornerRadius: Self.height / 2, opacity: model.panelOpacity)
+        .arrowCursorOnHover()
+        .onHover { inside in withAnimation(.snappy(duration: 0.15)) { near = inside } }
+    }
+}
+
 /// A thumbnail's circle. Shift-click selects everything since the last click.
 ///
 /// Like Photos' heart, the empty one is only there under the pointer. Once something is selected, the

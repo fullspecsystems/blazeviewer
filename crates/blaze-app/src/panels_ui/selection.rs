@@ -15,8 +15,145 @@ const GAP: f32 = 6.0;
 /// Around a thumbnail's circle, so it's easy to hit.
 const REACH: f32 = 6.0;
 
+const COUNT_H: f32 = 26.0;
+/// The room of its X.
+const COUNT_X: f32 = 28.0;
+
+/// How many are selected, small in the window's top right corner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Count {
+    /// "1,027"
+    pub number: String,
+    /// "1,027 photos"
+    pub words: String,
+    /// Only its place, while photos race by.
+    pub faded: bool,
+}
+
+impl Count {
+    pub fn snapshot(core: &AppCore) -> Option<Self> {
+        core.selection_count_here().map(|n| Self {
+            number: blaze_hud::hud::format_thousands(n as u64),
+            words: core.selection_words(),
+            faded: core.selection_count_faded(),
+        })
+    }
+}
+
+/// The count that leads to what's selected, while the Selected view isn't open (task #283). Under the
+/// pointer it says so in words, and an X deselects them. That's on the left: the pill sits in the
+/// right corner and grows to the left, so elsewhere it would turn up right under a pointer that's about
+/// to click. Returns how much of the corner it takes, for the check beside it.
+pub(super) fn count(
+    ctx: &egui::Context,
+    p: &Palette,
+    alpha: u8,
+    top: f32,
+    beside: f32,
+    count: &Count,
+    actions: &mut Vec<PanelAction>,
+) -> f32 {
+    let id = egui::Id::new("blaze_selected_count");
+    let near = !count.faded && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let text = match near {
+        true => format!("{} selected", count.number),
+        false => count.number.clone(),
+    };
+    let font = FontId::new(13.0, FontFamily::Proportional);
+    let text = ctx.fonts(|f| f.layout_no_wrap(text, font.clone(), p.text));
+    let mark = 16.0;
+    let lead = if near { COUNT_X + 1.0 + 8.0 } else { 5.0 };
+    let w = (lead + mark + GAP + text.size().x + 10.0).ceil();
+    let small = {
+        let number = ctx.fonts(|f| f.layout_no_wrap(count.number.clone(), font, p.text));
+        (5.0 + mark + GAP + number.size().x + 10.0).ceil()
+    };
+    if count.faded {
+        return small + 10.0;
+    }
+    let screen = ctx.screen_rect();
+    let mut right = screen.right() - EDGE - beside;
+    if right - w < screen.left() {
+        right = screen.right() - EDGE; // too narrow for both
+    }
+    let shown = egui::Area::new(id)
+        .order(egui::Order::Background)
+        .fixed_pos(egui::pos2(right - w, screen.top() + top + EDGE))
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(w, COUNT_H), egui::Sense::hover());
+            let rect = snap_rect(rect, ui.ctx().pixels_per_point());
+            let radius = COUNT_H / 2.0;
+            ui.painter().add(
+                egui::Shadow {
+                    offset: egui::vec2(0.0, 2.0),
+                    blur: 8.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(60),
+                }
+                .as_shape(rect, Rounding::same(radius)),
+            );
+            let fill = panel_surface(p);
+            let fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha);
+            crate::sdf_rect::round_rect(ui, rect, radius, fill, 1.0, separator(p));
+
+            let split = if near {
+                rect.left() + COUNT_X
+            } else {
+                rect.left()
+            };
+            let mut button = |rect: egui::Rect, name: &str, action: Action| {
+                let resp = ui.interact(rect, id.with(name), egui::Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                });
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    actions.push(PanelAction::DispatchAction(action));
+                }
+                resp.hovered()
+            };
+            if near {
+                let x = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
+                let over = button(x, "Deselect All", Action::DeselectAll);
+                let color = if over { p.text } else { panel_secondary(p) };
+                let icon = egui::Rect::from_center_size(x.center(), egui::Vec2::splat(10.0));
+                blaze_ui::icon::paint_tinted(ui, icon, Icon::Xmark, color);
+                ui.painter().vline(
+                    split,
+                    egui::Rangef::point(rect.center().y).expand(7.0),
+                    Stroke::new(1.0_f32, separator(p)),
+                );
+            }
+            let rest = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
+            button(
+                rest,
+                &format!("{} selected. Show", count.words),
+                Action::ShowSelected,
+            );
+            let left = rect.left() + lead;
+            let middle = egui::pos2(left + mark / 2.0, rect.center().y);
+            mark::paint(ui, middle, mark);
+            paint_vtext(ui, left + mark + GAP, rect.center().y, &text);
+        });
+    // By where it is now: a response goes by the last frame, when it was smaller, and moving to the X
+    // would close it.
+    let drawn = egui::Rect::from_min_size(shown.response.rect.min, egui::vec2(w, COUNT_H));
+    let now = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| {
+        drawn.contains(at) && ctx.layer_id_at(at) == Some(shown.response.layer_id)
+    });
+    if now != near {
+        ctx.data_mut(|d| d.insert_temp(id, now));
+        ctx.request_repaint();
+    }
+    // The check stays where it is: the words only come for a moment.
+    small + 10.0
+}
+
 /// The check of the selected photo on screen, in the window's top right corner. `beside` is how much
-/// of that corner a panel takes. It's painted only: clicks go to the photo.
+/// of that corner a panel takes, and the count. It's painted only: clicks go to the photo.
 pub(super) fn sign(ctx: &egui::Context, top: f32, beside: f32) {
     let screen = ctx.screen_rect();
     let mut right = screen.right() - EDGE - beside;

@@ -431,6 +431,7 @@ impl AppCore {
             UndoAction::SaveRotation { .. }
             | UndoAction::Batch { .. }
             | UndoAction::Library { .. }
+            | UndoAction::Deselected { .. }
             | UndoAction::LibraryDelete(_) => None,
         };
         let work: Vec<_> = entries.into_iter().filter_map(work).collect();

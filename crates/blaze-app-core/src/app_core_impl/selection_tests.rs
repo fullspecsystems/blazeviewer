@@ -31,6 +31,10 @@ fn said(core: &AppCore) -> Option<&str> {
     Some(core.toast_native.as_ref()?.message.as_str())
 }
 
+fn strip_ids(core: &AppCore) -> Vec<usize> {
+    core.selection.items().to_vec()
+}
+
 fn strip(core: &AppCore) -> Vec<usize> {
     (0..core.strip_len())
         .map(|c| core.strip_item(c).unwrap())
@@ -194,6 +198,113 @@ fn an_empty_selected_view_doesnt_stop_the_keys() {
     core.toggle_selected();
     core.deselect_all();
     assert!(!core.selection.only, "this one means being done");
+}
+
+/// "xx selected", when the Selected view isn't open (the owner, 2026-12-24).
+#[test]
+fn a_small_count_leads_to_whats_selected() {
+    let mut core = five();
+    let shown_count = |core: &AppCore| core.selection_count_here();
+    assert_eq!(shown_count(&core), None, "nothing to say");
+    core.click_selected(1, false);
+    core.click_selected(3, false);
+    assert_eq!(shown_count(&core), Some(2));
+    // The panel with all of them doesn't lead there by itself.
+    core.dispatch_action(Action::Thumbnails);
+    assert_eq!(shown_count(&core), Some(2));
+    core.dispatch_action(Action::ShowSelected);
+    assert!(core.selection.only);
+    assert_eq!(shown_count(&core), None, "there they are");
+    core.dispatch_action(Action::Thumbnails);
+    assert!(!core.thumbs_visible());
+    assert_eq!(shown_count(&core), Some(2), "closed again");
+
+    // Out of the way of someone who's racing along, and back at once.
+    core.effects.clear();
+    core.tick_selection(true);
+    assert!(core.selection_count_faded());
+    assert_eq!(shown_count(&core), Some(2), "its place stays");
+    let told = |core: &mut AppCore| {
+        let mark = |e: contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
+        core.effects.drain(..).any(mark)
+    };
+    assert!(told(&mut core));
+    core.tick_selection(true);
+    assert!(!told(&mut core), "once is enough");
+    core.tick_selection(false);
+    assert!(told(&mut core) && !core.selection_count_faded());
+
+    core.slideshow.on = true;
+    assert_eq!(shown_count(&core), None, "nobody there to click it");
+    core.slideshow.on = false;
+    core.dispatch_action(Action::FolderTree);
+    core.dispatch_action(Action::TogglePanels);
+    assert_eq!(shown_count(&core), None, "Tab means only the photo");
+}
+
+/// An X where the pointer already is gets clicked by mistake.
+#[test]
+fn deselecting_everything_can_be_undone() {
+    let mut core = five();
+    let notice = |core: &AppCore| core.export.notice.as_ref().map(|n| n.message.clone());
+    core.deselect_all();
+    assert!(core.undo_stack.is_empty() && notice(&core).is_none());
+    core.click_selected(1, false);
+    core.click_selected(3, false);
+    core.dispatch_action(Action::DeselectAll);
+    assert!(strip_ids(&core).is_empty());
+    assert_eq!(notice(&core).as_deref(), Some("2 photos deselected"));
+    // What was selected since stays.
+    core.click_selected(4, false);
+    core.notice_clicked();
+    assert_eq!(strip_ids(&core), [1, 3, 4]);
+    assert_eq!(said(&core), Some("2 photos selected again"));
+    assert!(core.undo_stack.is_empty() && notice(&core).is_none());
+
+    // Undo does the same, and any command takes the notice away.
+    core.dispatch_action(Action::DeselectAll);
+    core.dispatch_action(Action::ScaleFit);
+    assert!(notice(&core).is_none());
+    assert_eq!(
+        core.undo_stack.last().unwrap().menu_label(),
+        "Undo Deselect All"
+    );
+    core.undo();
+    assert_eq!(strip_ids(&core), [1, 3, 4]);
+
+    // It comes back where it was, when the deck has another order by then.
+    core.deselect_all();
+    let path = |i| core.source.path(i).unwrap().to_path_buf();
+    let backwards = Arc::new(FsSource::new((0..5).rev().map(path).collect()));
+    core.rebuild_playlist(backwards, PathBuf::from("photos"), None, false, 0);
+    core.undo();
+    assert_eq!(strip_ids(&core), [0, 1, 3]);
+}
+
+/// Windows and Linux have no notice to click yet, so the message names the key.
+#[test]
+fn deselecting_says_how_to_undo_it() {
+    let mut core = five();
+    core.native_toast = false;
+    let undo = core.shortcut_for(Action::Undo);
+    for (items, says) in [
+        (
+            &[2][..],
+            format!("1 photo deselected. {undo} brings it back."),
+        ),
+        (
+            &[0, 2],
+            format!("2 photos deselected. {undo} brings them back."),
+        ),
+    ] {
+        for &i in items {
+            core.click_selected(i, false);
+        }
+        core.native_toast = true; // so that the test can read what's said
+        let shown = core.deselected_words(&core.selection_words(), items.len() == 1);
+        assert_eq!(shown, says);
+        core.deselect_all();
+    }
 }
 
 #[test]

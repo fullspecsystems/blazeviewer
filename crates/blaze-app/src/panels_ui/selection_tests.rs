@@ -228,3 +228,128 @@ fn the_foot_deselects_and_trashes() {
         assert!(w.core.selection.is_empty(), "{size:?} {width}");
     }
 }
+
+/// The count in the corner of a window 900 points wide, and what clicking it at `x` from the right asks
+/// for. The pointer comes to rest there first.
+fn count_clicked(count: &Count, x: f32) -> Vec<Action> {
+    let ctx = egui::Context::default();
+    blaze_ui::install_fonts(&ctx);
+    let p = Palette::new(true);
+    let pos = egui::pos2(TALL.x - EDGE - x, EDGE + 13.0);
+    let mut actions = Vec::new();
+    let mut taken = Vec::new();
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let moved = egui::Event::PointerMoved(pos);
+    for events in [
+        vec![],
+        vec![moved],
+        vec![],
+        vec![button(true)],
+        vec![button(false)],
+    ] {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, TALL)),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            taken.push(selection::count(
+                ctx,
+                &p,
+                235,
+                0.0,
+                0.0,
+                count,
+                &mut actions,
+            ));
+        });
+    }
+    taken.dedup();
+    assert_eq!(taken.len(), 1, "the check beside it never moves");
+    let asked = |a: &PanelAction| match a {
+        PanelAction::DispatchAction(action) => *action,
+        _ => panic!("nothing else"),
+    };
+    actions.iter().map(asked).collect()
+}
+
+#[test]
+fn the_count_leads_to_whats_selected_and_its_x_deselects() {
+    let mut core = sample(true, false);
+    let count = Count::snapshot(&core).unwrap();
+    assert!(count.words.ends_with("photos") && !count.faded);
+    // Wherever the pointer is on the small one, a click shows them.
+    for x in [3.0, 10.0, 20.0, 34.0] {
+        assert_eq!(count_clicked(&count, x), [Action::ShowSelected], "at {x}");
+    }
+    // The X only comes with the words, beyond where the small one ends. Nobody hits it by coming
+    // straight from the photo: the pointer has to be on the pill first.
+    assert!(count_clicked(&count, 100.0).is_empty());
+    let faded = Count {
+        faded: true,
+        ..count
+    };
+    assert!(count_clicked(&faded, 10.0).is_empty());
+    core.show_only_selected(true);
+    core.deselect_all();
+    assert!(Count::snapshot(&core).is_none());
+}
+
+#[test]
+fn the_x_is_on_the_left() {
+    let count = Count::snapshot(&sample(true, false)).unwrap();
+    let ctx = egui::Context::default();
+    blaze_ui::install_fonts(&ctx);
+    let p = Palette::new(false);
+    let mut actions = Vec::new();
+    let mut go = |x: f32, events: &[bool]| {
+        let pos = egui::pos2(TALL.x - EDGE - x, EDGE + 13.0);
+        let mut events: Vec<_> = events
+            .iter()
+            .map(|&pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            })
+            .collect();
+        events.insert(0, egui::Event::PointerMoved(pos));
+        for event in events {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, TALL)),
+                events: vec![event],
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                selection::count(ctx, &p, 235, 0.0, 0.0, &count, &mut actions);
+            });
+        }
+    };
+    go(10.0, &[]);
+    go(10.0, &[]);
+    // Along the pill to its left end, as a hand would go.
+    let ends = (40..200)
+        .map(|x| x as f32)
+        .take_while(|&x| {
+            go(x, &[]);
+            ctx.data(|d| d.get_temp::<bool>(egui::Id::new("blaze_selected_count")))
+                .unwrap_or(false)
+        })
+        .last()
+        .unwrap();
+    go(20.0, &[]);
+    go(20.0, &[]);
+    go(ends - 6.0, &[]);
+    go(ends - 6.0, &[true, false]);
+    assert!(ends > 90.0, "it stays open all the way: {ends}");
+    let asked = actions.iter().filter_map(|a| match a {
+        PanelAction::DispatchAction(action) => Some(*action),
+        _ => None,
+    });
+    assert_eq!(asked.collect::<Vec<_>>(), [Action::DeselectAll]);
+}

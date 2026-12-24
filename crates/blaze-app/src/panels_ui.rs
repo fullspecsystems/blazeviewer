@@ -460,6 +460,8 @@ pub struct PanelFrame {
     pub failure: Option<FailureCard>,
     /// The photo on screen is selected (task #259).
     pub selected: bool,
+    /// How many are selected, while the count leads to them (task #283).
+    pub selected_count: Option<Count>,
     /// The archive **door card** (task #105), when a door is presented. A door's frame is a
     /// 1×1 transparent sentinel, so this is the entire on-screen presence of an archive.
     pub door: Option<blaze_app_core::app_core::DoorCard>,
@@ -575,6 +577,7 @@ impl PanelFrame {
             play_hint: None,
             failure: FailureCard::snapshot(core),
             selected: core.selected_here(),
+            selected_count: Count::snapshot(core),
             door: core.door_card(),
             dark: core.hud_dark,
             panel_alpha: opacity_to_alpha(core.settings.info_opacity),
@@ -675,13 +678,18 @@ pub fn build(
     if let Some(card) = &frame.failure {
         failure_card(ctx, &p, alpha, content, card, actions);
     }
-    if frame.selected {
-        let beside = match (&frame.inspector, &frame.export) {
+    if frame.selected || frame.selected_count.is_some() {
+        let mut beside = match (&frame.inspector, &frame.export) {
             (Some(_), _) => frame.inspector_width + EDGE / 2.0,
             (None, Some(_)) => EXPORT_WIDTH + EDGE / 2.0,
             (None, None) => 0.0,
         };
-        selection::sign(ctx, frame.top_inset, beside);
+        if let Some(count) = &frame.selected_count {
+            beside += selection::count(ctx, &p, alpha, frame.top_inset, beside, count, actions);
+        }
+        if frame.selected {
+            selection::sign(ctx, frame.top_inset, beside);
+        }
     }
     if let Some(info) = &frame.info {
         info_line(ctx, &p, alpha, info, actions);
@@ -1193,6 +1201,7 @@ pub use playback::picker_popup;
 use playback::PlaybackLayout;
 use playback::CONTROL_HEIGHT;
 pub use playback::{MoviePicker, PickerKind};
+pub use selection::Count;
 
 fn paint_chapters(
     ui: &egui::Ui,
@@ -4910,8 +4919,13 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
     thumbs_panel(
         ctx, &core, &mut strip, dark, 235, 0.0, width, 1.0, None, actions,
     );
+    let mut beside = 0.0;
+    if let Some(count) = Count::snapshot(&core) {
+        let p = Palette::new(dark);
+        beside = selection::count(ctx, &p, 235, 0.0, 0.0, &count, actions);
+    }
     if core.selected_here() {
-        selection::sign(ctx, 0.0, 0.0);
+        selection::sign(ctx, 0.0, beside);
     }
 }
 

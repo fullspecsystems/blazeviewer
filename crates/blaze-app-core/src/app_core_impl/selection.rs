@@ -89,9 +89,83 @@ impl AppCore {
         }
     }
 
+    /// One click too many, and a long selection is gone. So it can be undone (the owner, 2026-12-24).
     pub fn deselect_all(&mut self) {
+        let (place, ids) = self.selection.all_ids();
+        let (place, ids) = (place.to_path_buf(), ids.clone());
+        let words = match ids.len() == self.selection.len() {
+            true => self.selection_words(),
+            // Some are in other albums, and who knows what they are.
+            false => blaze_hud::hud::format_thousands(ids.len() as u64),
+        };
         self.selection.clear();
         self.selection_changed();
+        if ids.is_empty() {
+            return;
+        }
+        // The native shell has a message to click.
+        if self.native_toast {
+            let (item, now) = (self.displayed_item, self.now);
+            let said = format!("{words} deselected");
+            self.export.show_notice(said, true, item, now);
+        } else {
+            self.show_toast(&self.deselected_words(&words, ids.len() == 1));
+        }
+        self.undo_stack
+            .push(UndoAction::Deselected { place, ids, words });
+    }
+
+    fn deselected_words(&self, words: &str, one: bool) -> String {
+        let key = self.shortcut_for(Action::Undo);
+        let them = if one { "it" } else { "them" };
+        match key.is_empty() {
+            true => format!("{words} deselected"),
+            false => format!("{words} deselected. {key} brings {them} back."),
+        }
+    }
+
+    /// The notice about it was clicked. Other commands may still be at work, and Undo itself would wait.
+    pub(super) fn undo_deselect(&mut self) {
+        let last = |a: &UndoAction| matches!(a, UndoAction::Deselected { .. });
+        if let Some(UndoAction::Deselected { place, ids, words }) = self.undo_stack.take(last) {
+            self.select_again(place, ids, &words);
+        }
+    }
+
+    pub(super) fn select_again(
+        &mut self,
+        place: PathBuf,
+        ids: std::collections::HashSet<String>,
+        words: &str,
+    ) {
+        let source = self.source.clone();
+        let deck = || (0..source.len()).map(|i| item_id(source.as_ref(), i));
+        self.selection.select_again(place, ids, deck);
+        self.selection_changed();
+        self.show_toast_icon(&format!("{words} selected again"), ToastIcon::Undo);
+    }
+
+    /// How many are selected, for the small count in the corner that leads to them (task #283). `None`
+    /// = it isn't there: nothing is selected, the Thumbnails panel shows them already, or someone wants
+    /// to see nothing but photos.
+    pub fn selection_count_here(&self) -> Option<usize> {
+        let open = self.selection.only && self.thumbs_visible();
+        let away = open || self.slideshow.on || self.panels.hidden;
+        Some(self.selection.len()).filter(|&n| n > 0 && !away)
+    }
+
+    /// The count is there, but invisible while photos race by. It keeps its place, or the check beside
+    /// it would jump.
+    pub fn selection_count_faded(&self) -> bool {
+        self.selection.rushing
+    }
+
+    /// `blazing` = a key is held, and photos race by.
+    pub(super) fn tick_selection(&mut self, blazing: bool) {
+        let was = std::mem::replace(&mut self.selection.rushing, blazing);
+        if was != blazing && !self.selection.is_empty() {
+            self.emit_panels_changed();
+        }
     }
 
     pub fn is_selected(&self, item: usize) -> bool {

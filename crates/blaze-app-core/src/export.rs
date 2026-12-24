@@ -130,14 +130,15 @@ pub struct ExportState {
 pub const NOTICE_HOLD: Duration = Duration::from_secs(5);
 
 /// The "Exported name.png" notice — on the native shell a pill you click to show the file
-/// in Finder. It lives [`NOTICE_HOLD`] (held while hovered), and navigating or any other
+/// in Finder. "12 photos deselected" is one too, and a click undoes that. It lives [`NOTICE_HOLD`] (held while hovered), and navigating or any other
 /// command dismisses it: it must never sit over the photo you've moved on to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportNotice {
     /// Bumped per notice so the shell re-animates even for a repeated name.
     pub seq: u64,
     pub message: String,
-    pub path: PathBuf,
+    /// A click brings the selection back (task #283). Otherwise it's about an export.
+    pub undo: bool,
     /// The item on screen when it appeared.
     pub item: Option<usize>,
     pub shown_at: Instant,
@@ -146,18 +147,12 @@ pub struct ExportNotice {
 
 impl ExportState {
     /// Show the notice for a finished export (replacing any earlier one).
-    pub fn show_notice(
-        &mut self,
-        message: String,
-        path: PathBuf,
-        item: Option<usize>,
-        now: Instant,
-    ) {
+    pub fn show_notice(&mut self, message: String, undo: bool, item: Option<usize>, now: Instant) {
         self.notice_seq = self.notice_seq.wrapping_add(1);
         self.notice = Some(ExportNotice {
             seq: self.notice_seq,
             message,
-            path,
+            undo,
             item,
             shown_at: now,
             hovered: false,
@@ -373,12 +368,7 @@ mod tests {
     fn the_export_notice_lifetime() {
         let t0 = Instant::now();
         let mut st = ExportState::default();
-        st.show_notice(
-            "Exported a.png".into(),
-            PathBuf::from("/o/a.png"),
-            Some(3),
-            t0,
-        );
+        st.show_notice("Exported a.png".into(), false, Some(3), t0);
         let seq = st.notice.as_ref().unwrap().seq;
         assert!(
             !st.tick_notice(t0 + Duration::from_secs(4), Some(3)),
@@ -401,12 +391,7 @@ mod tests {
             "then gone"
         );
         // Navigating away dismisses at once; a new notice gets a new seq.
-        st.show_notice(
-            "Exported b.png".into(),
-            PathBuf::from("/o/b.png"),
-            Some(3),
-            t0,
-        );
+        st.show_notice("Exported b.png".into(), false, Some(3), t0);
         assert!(st.notice.as_ref().unwrap().seq > seq);
         assert!(st.tick_notice(t0, Some(4)));
         assert!(st.notice.is_none());

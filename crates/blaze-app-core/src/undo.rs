@@ -63,6 +63,15 @@ impl UndoStack {
         last
     }
 
+    /// The latest of the kind `which` is after, wherever it is.
+    pub fn take(&mut self, which: impl Fn(&UndoAction) -> bool) -> Option<UndoAction> {
+        let at = self.done.iter().rposition(which)?;
+        for place in self.places.iter_mut().filter(|p| p.1 > at) {
+            place.1 -= 1;
+        }
+        Some(self.done.remove(at))
+    }
+
     pub fn clear(&mut self) {
         self.done.clear();
         self.places.clear();
@@ -154,6 +163,15 @@ pub enum UndoAction {
         /// It has failed once already.
         again: bool,
     },
+    /// Undo Deselect All (task #283): nothing happened to the files, but going through a folder again to
+    /// select them takes long.
+    Deselected {
+        /// The folder, archive or library they're in.
+        place: PathBuf,
+        ids: std::collections::HashSet<String>,
+        /// "12 photos"
+        words: String,
+    },
     /// So many photos were deleted from a photo library. Only its own app can bring them back. This is
     /// here to say so: without it, Undo right after deleting would take back something older.
     LibraryDelete(usize),
@@ -176,6 +194,7 @@ impl UndoAction {
             UndoAction::Batch { title, .. } | UndoAction::Library { title, .. } => {
                 format!("Undo {title}")
             }
+            UndoAction::Deselected { .. } => "Undo Deselect All".into(),
             UndoAction::LibraryDelete(_) => "Undo Delete…".into(),
         }
     }
@@ -237,6 +256,33 @@ mod tests {
         s.clear();
         s.settle(i, Some(undo("i")));
         assert_eq!(names(&s), "i");
+    }
+
+    #[test]
+    fn one_can_be_taken_out_of_the_middle() {
+        let mut s = UndoStack::default();
+        let deselected = |words: &str| UndoAction::Deselected {
+            place: PathBuf::new(),
+            ids: Default::default(),
+            words: words.into(),
+        };
+        let names = |s: &UndoStack| -> String {
+            let word = |u: &UndoAction| match u {
+                UndoAction::Deselected { words, .. } => words.clone(),
+                _ => "?".into(),
+            };
+            s.iter().map(word).collect()
+        };
+        s.push(deselected("a"));
+        let b = s.reserve();
+        s.push(deselected("c"));
+        let d = s.reserve();
+        s.push(deselected("e"));
+        let is = |name: &'static str| move |u: &UndoAction| matches!(u, UndoAction::Deselected { words, .. } if words == name);
+        assert!(s.take(is("c")).is_some() && s.take(is("c")).is_none());
+        s.settle(b, Some(deselected("b")));
+        s.settle(d, Some(deselected("d")));
+        assert_eq!(names(&s), "abde");
     }
 
     #[test]

@@ -687,7 +687,7 @@ struct App {
     movie_picker: Option<panels_ui::MoviePicker>,
     info_line_was_visible: bool,
     /// Whether the overlay has the check of a selected photo in it.
-    selected_shown: bool,
+    selected_shown: (bool, Option<panels_ui::Count>),
     info_shown_at: Option<Instant>,
     info_vanished_at: Option<Instant>,
     /// Fade ramps for the folder tree + Inspector (same 100 ms in / 250 ms out).
@@ -1355,7 +1355,7 @@ impl App {
             last_info_line: None,
             movie_picker: None,
             info_line_was_visible: false,
-            selected_shown: false,
+            selected_shown: Default::default(),
             info_shown_at: None,
             info_vanished_at: None,
             tree_fade: PanelFade::new(),
@@ -1659,6 +1659,8 @@ impl App {
             // elsewhere during a scan still works.
             || self.scan_pill_visible()
             || self.core.disc_notice().is_some()
+            // The count of what's selected is a button (task #283).
+            || self.core.selection_count_here().is_some()
             // The welcome screen's Open buttons are interactive too.
             || self.core.open_panel_visible()
             // The play hint is interactive (hover pins it, click plays) while it's shown.
@@ -1978,8 +1980,11 @@ impl App {
             self.overlay_dirty = true;
         }
         // The check comes and goes with its photo (task #259).
-        let selected = self.core.selected_here();
-        if std::mem::replace(&mut self.selected_shown, selected) != selected {
+        // So does the count beside it (task #283).
+        let count = panels_ui::Count::snapshot(&self.core);
+        let selected = (self.core.selected_here(), count);
+        if self.selected_shown != selected {
+            self.selected_shown = selected;
             self.overlay_dirty = true;
         }
         // The date going by (task #274): a render when it comes or goes, or the photo's date

@@ -8,6 +8,9 @@
 // photo you've moved on to. File ▸ Show Last Export in Finder is the keyboard / VoiceOver
 // route, and still works after the pill is gone.
 
+//
+// "12 photos deselected" comes the same way (task #283), with Undo in place of the magnifying glass.
+
 import SwiftUI
 
 struct ExportNoticeView: View {
@@ -17,6 +20,11 @@ struct ExportNoticeView: View {
 
     private let pillRadius = PanelMetrics.cornerRadius
     private let inset: CGFloat = 6
+
+    /// What a click does.
+    private var click: String {
+        model.exportNoticeUndoes ? model.withShortcut("Undo", "undo") : "Show in Finder"
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -28,9 +36,15 @@ struct ExportNoticeView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Image(systemName: "magnifyingglass")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.primary)
+            if model.exportNoticeUndoes {
+                Text("Undo")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+            } else {
+                Image(systemName: "magnifyingglass")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
         }
         .padding(.horizontal, inset + 4)
         .padding(.vertical, inset)
@@ -42,9 +56,9 @@ struct ExportNoticeView: View {
             dismissing = true
             model.exportNoticeClicked()
         }
-        .help("Show in Finder")
+        .help(click)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(model.exportNoticeMessage). Show in Finder")
+        .accessibilityLabel("\(model.exportNoticeMessage). \(click)")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.exportNoticeClicked() }
     }

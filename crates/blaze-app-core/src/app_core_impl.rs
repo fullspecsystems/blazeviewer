@@ -1770,6 +1770,7 @@ impl AppCore {
         // tracking the current photo. Left untouched mid zoom/pan.
         let blazing = nav.is_some() && past_delay;
         self.tick_passing(blazing);
+        self.tick_selection(blazing);
         // 4a′. Flash the "Press P to play" hint once on settling on an animated still.
         self.maybe_show_anim_hint(blazing);
         // 4a″. The live 3D view (task #153): free a model we've left, land a finished

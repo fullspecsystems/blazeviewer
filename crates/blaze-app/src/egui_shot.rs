@@ -428,6 +428,7 @@ async fn run(out: &Path, dark: bool, tab: InspectorTab, welcome: bool) -> Result
         welcome: None,
         failure: None,
         selected: false,
+        selected_count: None,
         play_hint: None,
         door: None,
         dark,
@@ -641,6 +642,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             }),
             failure: None,
             selected: false,
+            selected_count: None,
             play_hint: None,
             door: None,
             dark,
@@ -876,6 +878,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
             welcome: None,
             failure: None,
             selected: false,
+            selected_count: None,
             play_hint: None,
             door: Some(blaze_app_core::app_core::DoorCard {
                 name: if mode == "long" {
@@ -936,6 +939,7 @@ fn sample_frame(dark: bool, tab: InspectorTab, welcome: bool) -> PanelFrame {
         // The play hint (bottom-center) — previews its spacing above the info line.
         failure: None,
         selected: false,
+        selected_count: None,
         play_hint: (!tree_only).then(|| panels_ui::PlayHintFrame {
             kind: 1,
             browse: None,

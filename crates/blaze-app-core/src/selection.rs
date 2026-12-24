@@ -41,6 +41,8 @@ pub struct Selection {
     pub(crate) next_batch: u64,
     /// What to call them, and which `changes` that was for.
     pub(crate) words: std::cell::RefCell<Option<(u64, String)>>,
+    /// Someone is racing through the photos, and the small count is out of the way.
+    pub(crate) rushing: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
     pub(crate) refused: Vec<crate::batch::Refused>,
 }
@@ -123,6 +125,26 @@ impl Selection {
         if self.missing {
             self.ids = self.items.iter().map(|&i| id(i)).collect();
             self.missing = false;
+        }
+    }
+
+    /// Everything that's selected in this place, in other albums of a library too, and where that is.
+    pub(crate) fn all_ids(&self) -> (&Path, &HashSet<String>) {
+        (&self.place, &self.ids)
+    }
+
+    /// Selected as they were. `deck` = the ids of what's open now, for when that's the place.
+    pub(crate) fn select_again<I: Iterator<Item = String>>(
+        &mut self,
+        place: PathBuf,
+        ids: HashSet<String>,
+        deck: impl FnOnce() -> I,
+    ) {
+        if place == self.place {
+            self.ids.extend(ids);
+            self.find(0, HashSet::new(), deck);
+        } else {
+            self.elsewhere.entry(place).or_default().extend(ids);
         }
     }
 

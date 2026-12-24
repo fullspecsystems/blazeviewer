@@ -399,12 +399,21 @@ struct ContentView: View {
             // The check of a selected photo (task #259), beside the panel when there's one in
             // that corner.
             .overlay(alignment: .topTrailing) {
-                if model.selectedHere {
-                    SelectedSign()
-                        .padding(.top, edge)
-                        .padding(.trailing, selectedSignInset)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                HStack(alignment: .top, spacing: 10) {
+                    if model.selectedHere {
+                        SelectedSign()
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                    if model.selectionCountState != 0 {
+                        SelectionCount(model: model)
+                            .opacity(model.selectionCountState == 1 ? 1 : 0)
+                            .allowsHitTesting(model.selectionCountState == 1)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(.easeOut(duration: 0.15), value: model.selectionCountState)
+                .padding(.top, edge)
+                .padding(.trailing, selectedSignInset)
             }
             // Native rich panels (task #54, mac-first) layer over the canvas here. The
             // core suppresses their HUD rasterization, so there's no double-draw; the

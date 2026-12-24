@@ -149,6 +149,7 @@ impl AppCore {
             UndoAction::Batch {
                 photos, entries, ..
             } => self.undo_batch(photos, entries),
+            UndoAction::Deselected { place, ids, words } => self.select_again(place, ids, &words),
             UndoAction::LibraryDelete(photos) => {
                 let what = if photos == 1 { "it" } else { "them" };
                 self.show_toast(&format!(

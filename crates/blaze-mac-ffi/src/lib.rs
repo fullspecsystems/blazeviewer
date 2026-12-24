@@ -1055,6 +1055,16 @@ impl AppCoreHandle {
         self.core.can_act_on_selected()
     }
 
+    /// For the small count in the corner: 0 = it isn't there, 1 = it is, 2 = only its place, while photos
+    /// race by.
+    fn selection_count_state(&self) -> u8 {
+        match self.core.selection_count_here() {
+            None => 0,
+            Some(_) if self.core.selection_count_faded() => 2,
+            Some(_) => 1,
+        }
+    }
+
     /// The photo on screen is selected.
     fn selected_here(&self) -> bool {
         self.core.selected_here()
@@ -2415,11 +2425,16 @@ impl AppCoreHandle {
         self.core.export_notice_hover(hovering);
     }
 
-    /// The pill was clicked: show the file in Finder (a `RevealPath` effect) and dismiss it.
-    /// The host drains effects afterwards.
+    /// Whether a click undoes what it says, instead of showing a file.
+    fn export_notice_undoes(&self) -> bool {
+        self.core.export.notice.as_ref().is_some_and(|n| n.undo)
+    }
+
+    /// The pill was clicked: show the file in Finder (a `RevealPath` effect), or bring the selection
+    /// back, and dismiss it. The host drains effects afterwards.
     fn export_notice_click(&mut self) {
         self.core.now = Instant::now();
-        self.core.reveal_last_export();
+        self.core.notice_clicked();
     }
 
     // ── Export mode's panel (task #89, rung 2): the same pull pattern as the Inspector —
@@ -6349,6 +6364,7 @@ mod ffi {
         fn selection_changes(&self) -> u64;
         fn selection_count(&self) -> usize;
         fn selection_only(&self) -> bool;
+        fn selection_count_state(&self) -> u8;
         fn selection_has_files(&self) -> bool;
         fn selection_words(&self) -> String;
         fn selected_here(&self) -> bool;
@@ -6446,6 +6462,7 @@ mod ffi {
         fn export_notice_message(&self) -> String;
         fn export_notice_seq(&self) -> u64;
         fn export_notice_hover(&mut self, hovering: bool);
+        fn export_notice_undoes(&self) -> bool;
         fn export_notice_click(&mut self);
         fn export_panel_visible(&self) -> bool;
         fn export_refresh(&mut self);
