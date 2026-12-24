@@ -7,7 +7,8 @@
 
 - **A, in the Thumbnails panel**: a round check in the top right corner of each thumbnail, All | Selected above
   the strip, and the actions at its foot. Icon and text side by side, stacked only where that doesn't fit.
-- **V** selects the photo on screen or takes it out. A round check in the window's top right corner shows it.
+- **V** selects the photo on screen or takes it out. The small count in the window's top
+  right corner shows it (since 2026-12-24 one sign for both, task #283).
 - **No tray (B).** The review sheet (C) becomes the overview, not a sheet of its own.
 - On a click on the large check: it could deselect, but clicking the same spot must not select again, which is
   oddly one-sided. Answer: **the check on the photo is a sign, not a button.** V, the circles and the Edit menu

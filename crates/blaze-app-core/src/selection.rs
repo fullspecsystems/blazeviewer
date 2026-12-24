@@ -41,8 +41,6 @@ pub struct Selection {
     pub(crate) next_batch: u64,
     /// What to call them, and which `changes` that was for.
     pub(crate) words: std::cell::RefCell<Option<(u64, String)>>,
-    /// Someone is racing through the photos, and the small count is out of the way.
-    pub(crate) rushing: bool,
     /// What couldn't go to the Trash. The question on screen is whether to delete it for good.
     pub(crate) refused: Vec<crate::batch::Refused>,
 }

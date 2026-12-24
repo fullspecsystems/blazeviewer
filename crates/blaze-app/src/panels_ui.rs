@@ -4933,7 +4933,9 @@ pub fn selection_shot(ctx: &egui::Context, dark: bool) {
         ctx, &core, &mut strip, dark, 235, 0.0, width, 1.0, None, actions,
     );
     let (p, at) = (Palette::new(dark), egui::Vec2::ZERO);
-    let (here, count) = (core.selected_here(), Count::snapshot(&core));
+    // `PB_SHOT_HERE=0`: the photo on screen isn't selected.
+    let here = core.selected_here() && set("PB_SHOT_HERE").is_none_or(|v| v != "0");
+    let count = Count::snapshot(&core);
     selection::corner(ctx, &p, 235, at, here, count.as_ref(), actions);
 }
 

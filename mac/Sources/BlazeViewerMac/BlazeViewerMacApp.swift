@@ -396,21 +396,20 @@ struct ContentView: View {
                     .transition(.opacity)
                 }
             }
-            // The check of a selected photo (task #259), beside the panel when there's one in
-            // that corner. The big check has the corner and stays put, and the small count makes
-            // room for it (the owner, 2026-12-24).
+            // What's selected (tasks #259 and #283), beside the panel when there's one in that corner.
+            // One small sign does both (the owner, 2026-12-24): the count's own check takes the accent
+            // colour on a selected photo. Where the count isn't there, that one stands alone.
             .overlay(alignment: .topTrailing) {
-                HStack(alignment: .top, spacing: 10) {
+                ZStack(alignment: .trailing) {
                     if model.selectionCountShown {
-                        SelectionCount(model: model)
+                        SelectionCount(model: model, here: model.selectedHere)
                             .transition(.opacity)
-                    }
-                    if model.selectedHere {
+                    } else if model.selectedHere {
                         SelectedSign()
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
-                .animation(.easeOut(duration: 0.15), value: model.selectionCountShown)
+                .frame(height: SelectionCount.height)
                 .padding(.top, edge)
                 .padding(.trailing, selectedSignInset)
             }

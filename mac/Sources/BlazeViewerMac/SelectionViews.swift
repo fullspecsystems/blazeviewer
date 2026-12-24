@@ -29,27 +29,29 @@ struct SelectionMark: View {
     }
 }
 
-/// In the window's top right corner while the photo on screen is selected.
+/// In the window's top right corner while the photo on screen is selected and the count isn't there.
 struct SelectedSign: View {
     var body: some View {
-        SelectionMark(size: 48)
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+        SelectionMark(size: 22)
+            .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
             .accessibilityElement()
             .accessibilityLabel("Selected")
             .allowsHitTesting(false)
     }
 }
 
-/// How many are selected, small in the corner or beside the check, while the Selected view isn't open (task
-/// #283). A click leads there. Under the pointer it says so in words and can deselect them.
+/// How many are selected, small in the corner, while the Selected view isn't open (task #283). Its check is in
+/// the accent colour when the photo on screen is one of them, and has none otherwise. A click leads to them. Under
+/// the pointer it says so in words and can deselect them.
 ///
 /// The X is on the left, as on a notification. The pill grows to the left, so anywhere else the X would
-/// turn up right under a pointer that's about to click. Its check has no colour: the blue one means that
-/// the photo it's on is selected.
+/// turn up right under a pointer that's about to click.
 struct SelectionCount: View {
     let model: CoreModel
+    /// The photo on screen is selected.
+    let here: Bool
     @State private var near = false
-    private static let height: CGFloat = 26
+    static let height: CGFloat = 26
 
     var body: some View {
         let number = model.selectedCount.formatted()
@@ -68,18 +70,27 @@ struct SelectionCount: View {
             }
             Button { model.menuAction("show_selected") } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                    ZStack {
+                        if here {
+                            SelectionMark(size: 16)
+                        } else {
+                            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                        }
+                    }
+                    .frame(width: 16)
                     Text(near ? "\(number) selected" : number)
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                 }
-                .padding(.leading, near ? 8 : 10)
+                .padding(.leading, near ? 8 : 6)
                 .padding(.trailing, 10)
                 .frame(height: Self.height)
                 .contentShape(Rectangle())
             }
             .help(model.withShortcut("Show Selected", "show_selected"))
-            .accessibilityLabel("\(model.selectedWords) selected. Show")
+            .accessibilityLabel(
+                (here ? "This one is selected. " : "")
+                    + "\(model.selectedWords) selected. Show")
             .accessibilityAction(named: "Deselect All") { model.menuAction("deselect_all") }
         }
         .lineLimit(1)

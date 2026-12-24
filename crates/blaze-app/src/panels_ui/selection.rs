@@ -4,8 +4,12 @@
 use super::*;
 use blaze_ui::mark;
 
-/// The check on the photo.
-const SIGN: f32 = 48.0;
+/// The check of the photo on screen, by itself.
+const SIGN: f32 = 22.0;
+/// And in the count.
+const MARK: f32 = 16.0;
+/// Less than this beside a panel is too narrow for either.
+const CORNER_W: f32 = 48.0;
 pub(super) const FILTER_H: f32 = 35.0;
 /// All | Selected itself, as tall as other controls of its kind.
 const FILTER_CONTROL: f32 = 24.0;
@@ -37,9 +41,10 @@ impl Count {
     }
 }
 
-/// The window's top right corner while photos are selected. The big check has the corner and stays put.
-/// The small count is beside it, or in the corner by itself (the owner, 2026-12-24). `at` is what a panel
-/// there and the toolbar take.
+/// The window's top right corner while photos are selected. One small sign does both (the owner,
+/// 2026-12-24): the count's own check takes the accent colour when the photo on screen is selected, and nothing
+/// moves. Where the count isn't there, that one stands alone. `at` is what a panel there and the
+/// toolbar take.
 pub(super) fn corner(
     ctx: &egui::Context,
     p: &Palette,
@@ -51,40 +56,37 @@ pub(super) fn corner(
 ) {
     let screen = ctx.screen_rect();
     let mut right_top = egui::pos2(screen.right() - EDGE - at.x, screen.top() + EDGE + at.y);
-    if right_top.x - SIGN < screen.left() {
+    if right_top.x - CORNER_W < screen.left() {
         right_top.x = screen.right() - EDGE; // too narrow for the panel and this
     }
-    if selected {
-        sign(ctx, right_top);
-        right_top.x -= SIGN + 10.0;
-    }
-    if let Some(how_many) = how_many {
-        count(ctx, p, alpha, right_top, how_many, actions);
+    match how_many {
+        Some(how_many) => count(ctx, p, alpha, right_top, (how_many, selected), actions),
+        None if selected => sign(ctx, right_top),
+        None => {}
     }
 }
 
 /// The count that leads to what's selected, while the Selected view isn't open (task #283). Under the
 /// pointer it says so in words, and an X deselects them. That's on the left: the pill grows to the left,
-/// so elsewhere it would turn up right under a pointer that's about to click. Its check has no colour:
-/// the blue one means that the photo it's on is selected.
+/// so elsewhere it would turn up right under a pointer that's about to click. `here`: the photo on screen
+/// is selected, and the check is in the accent colour. It has none otherwise.
 fn count(
     ctx: &egui::Context,
     p: &Palette,
     alpha: u8,
     right_top: egui::Pos2,
-    count: &Count,
+    (count, here): (&Count, bool),
     actions: &mut Vec<PanelAction>,
 ) {
     let id = egui::Id::new("blaze_selected_count");
     let font = FontId::new(13.0, FontFamily::Proportional);
-    let mark = 11.0;
     let pill = |near: bool| {
         let (lead, text) = match near {
             true => (COUNT_X + 1.0 + 8.0, format!("{} selected", count.number)),
-            false => (10.0, count.number.clone()),
+            false => (6.0, count.number.clone()),
         };
         let text = ctx.fonts(|f| f.layout_no_wrap(text, font.clone(), p.text));
-        let w = (lead + mark + GAP + text.size().x + 10.0).ceil();
+        let w = (lead + MARK + GAP + text.size().x + 10.0).ceil();
         (lead, text, w)
     };
     let room = right_top.x - ctx.screen_rect().left();
@@ -146,16 +148,21 @@ fn count(
                 );
             }
             let rest = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
+            let this = if here { "This one is selected. " } else { "" };
             button(
                 rest,
-                &format!("{} selected. Show", count.words),
+                &format!("{this}{} selected. Show", count.words),
                 Action::ShowSelected,
             );
             let left = rect.left() + lead;
-            let middle = egui::pos2(left + mark / 2.0, rect.center().y);
-            let check = egui::Rect::from_center_size(middle, egui::Vec2::splat(mark));
-            blaze_ui::icon::paint_tinted(ui, check, Icon::Check, p.text);
-            paint_vtext(ui, left + mark + GAP, rect.center().y, &text);
+            let middle = egui::pos2(left + MARK / 2.0, rect.center().y);
+            if here {
+                mark::paint(ui, middle, MARK);
+            } else {
+                let check = egui::Rect::from_center_size(middle, egui::Vec2::splat(11.0));
+                blaze_ui::icon::paint_tinted(ui, check, Icon::Check, p.text);
+            }
+            paint_vtext(ui, left + MARK + GAP, rect.center().y, &text);
         });
     // By where it is now: a response goes by the last frame, when it was smaller, and moving to the X
     // would close it.
@@ -169,10 +176,11 @@ fn count(
     }
 }
 
-/// The check of the selected photo on screen. It's painted only: clicks go to the photo.
+/// The check of the selected photo on screen, where the count isn't. It's painted only: clicks go to the
+/// photo.
 fn sign(ctx: &egui::Context, right_top: egui::Pos2) {
     let screen = ctx.screen_rect();
-    let center = right_top + egui::vec2(-SIGN / 2.0, SIGN / 2.0);
+    let center = right_top + egui::vec2(-SIGN / 2.0, COUNT_H / 2.0);
     egui::Area::new(egui::Id::new("blaze_selected"))
         .order(egui::Order::Background)
         .interactable(false)

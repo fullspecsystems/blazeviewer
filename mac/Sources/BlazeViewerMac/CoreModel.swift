@@ -1606,13 +1606,14 @@ final class CoreModel {
             selectedWords = core.selection_words().toString()
         }
         let count = core.selection_count_shown()
-        if count != selectionCountShown { selectionCountShown = count }
         let here = core.selected_here()
-        guard here != selectedHere else { return }
-        if toggled {
-            withAnimation(.snappy(duration: 0.18)) { selectedHere = here }
-        } else {
-            selectedHere = here // another photo: nothing to fade while blazing
+        guard count != selectionCountShown || here != selectedHere else { return }
+        // Another photo: nothing to fade while blazing. Both at once: one after the other, the count came
+        // up with the check of a photo that isn't selected, and kept it.
+        let same = toggled || count != selectionCountShown
+        withAnimation(same ? .snappy(duration: 0.18) : nil) {
+            selectionCountShown = count
+            selectedHere = here
         }
     }
 

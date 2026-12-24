@@ -219,21 +219,6 @@ fn a_small_count_leads_to_whats_selected() {
     assert!(!core.thumbs_visible());
     assert_eq!(shown_count(&core), Some(2), "closed again");
 
-    // Out of the way of someone who's racing along, and back at once.
-    core.effects.clear();
-    core.tick_selection(true);
-    assert_eq!(shown_count(&core), None);
-    let told = |core: &mut AppCore| {
-        let mark = |e: contract::CoreEffect| matches!(e, contract::CoreEffect::PanelsChanged);
-        core.effects.drain(..).any(mark)
-    };
-    assert!(told(&mut core));
-    core.tick_selection(true);
-    assert!(!told(&mut core), "once is enough");
-    core.tick_selection(false);
-    assert!(told(&mut core));
-    assert_eq!(shown_count(&core), Some(2));
-
     core.slideshow.on = true;
     assert_eq!(shown_count(&core), None, "nobody there to click it");
     core.slideshow.on = false;

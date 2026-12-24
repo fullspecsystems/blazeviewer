@@ -146,20 +146,13 @@ impl AppCore {
     }
 
     /// How many are selected, for the small count in the corner that leads to them (task #283). `None`
-    /// = it isn't there: nothing is selected, the Thumbnails panel shows them already, photos race by, or
-    /// someone wants to see nothing but photos.
+    /// = it isn't there: nothing is selected, the Thumbnails panel shows them already, or someone wants to
+    /// see nothing but photos. It stays while photos race by, because it also says whether the one on
+    /// screen is selected.
     pub fn selection_count_here(&self) -> Option<usize> {
         let open = self.selection.only && self.thumbs_visible();
-        let away = open || self.selection.rushing || self.slideshow.on || self.panels.hidden;
+        let away = open || self.slideshow.on || self.panels.hidden;
         Some(self.selection.len()).filter(|&n| n > 0 && !away)
-    }
-
-    /// `blazing` = a key is held, and photos race by.
-    pub(super) fn tick_selection(&mut self, blazing: bool) {
-        let was = std::mem::replace(&mut self.selection.rushing, blazing);
-        if was != blazing && !self.selection.is_empty() {
-            self.emit_panels_changed();
-        }
     }
 
     pub fn is_selected(&self, item: usize) -> bool {

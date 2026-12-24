@@ -230,7 +230,7 @@ fn the_foot_deselects_and_trashes() {
 }
 
 /// The count in the corner of a window 900 points wide, and what clicking it at `x` from the right asks
-/// for. The pointer comes to rest there first. `selected`: the photo itself is, so its check is there.
+/// for. The pointer comes to rest there first. `selected`: the photo itself is.
 fn count_clicked(count: &Count, selected: bool, x: f32) -> Vec<Action> {
     let ctx = egui::Context::default();
     blaze_ui::install_fonts(&ctx);
@@ -284,14 +284,11 @@ fn the_count_leads_to_whats_selected_and_its_x_deselects() {
     // The X only comes with the words, beyond where the small one ends. Nobody hits it by coming
     // straight from the photo: the pointer has to be on the pill first.
     assert!(count_clicked(&count, false, 100.0).is_empty());
-    // The big check has the corner and only shows something. The count makes room for it. (egui takes
-    // a click up to 5 points beside a button.)
-    for x in [3.0, 20.0, 47.0, 52.0] {
-        assert!(count_clicked(&count, true, x).is_empty(), "at {x}");
-    }
-    for x in [61.0, 70.0, 90.0] {
+    // It's the same one, in the same place, when the photo on screen is selected.
+    for x in [3.0, 10.0, 20.0, 34.0] {
         assert_eq!(count_clicked(&count, true, x), [Action::ShowSelected]);
     }
+    assert!(count_clicked(&count, true, 100.0).is_empty());
     core.show_only_selected(true);
     core.deselect_all();
     assert!(Count::snapshot(&core).is_none());
