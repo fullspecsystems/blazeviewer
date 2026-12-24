@@ -169,6 +169,14 @@ pub(crate) enum Loaded {
     Tree(LibraryTree),
 }
 
+/// For `PB_PERF=1`: how the reading of an album went so far. It says what kind of album, never which.
+pub(crate) struct Timed {
+    pub what: &'static str,
+    pub since: Instant,
+    /// How many photos came first, and when, in milliseconds.
+    pub first: (usize, u128),
+}
+
 /// What's still to come for the album on screen.
 pub(crate) struct Rest {
     pub answer: Receiver<Loaded>,
@@ -239,6 +247,7 @@ pub struct LibraryView {
     pub(crate) places: HashMap<CollectionId, Arc<str>>,
     pub(crate) loading: Option<Loading>,
     pub(crate) rest: Option<Rest>,
+    pub(crate) timed: Option<Timed>,
     /// Where someone wants to go as soon as the whole album is here.
     pub(crate) going_to: Option<Going>,
     /// When the album on screen came up.
@@ -314,6 +323,7 @@ impl LibraryView {
             places: HashMap::new(),
             loading: None,
             rest: None,
+            timed: None,
             going_to: None,
             up_since: None,
             spot: RefCell::default(),

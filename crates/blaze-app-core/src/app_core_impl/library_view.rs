@@ -10,7 +10,8 @@ use crate::background::OpKind;
 use crate::library_fetch::{Connection, DiskSpace, Downloads, Errand, LibraryFetch, PIE_FOR};
 use crate::library_tree::{LibraryRow, LibraryTree};
 use crate::library_view::{
-    Going, LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, Rest, FIRST, MAX_READERS,
+    Going, LibraryOptions, LibraryView, Loaded, Loading, PhotoLibrary, Rest, Timed, FIRST,
+    MAX_READERS,
 };
 use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder, LibrarySource};
 use std::collections::HashSet;
@@ -336,6 +337,13 @@ impl AppCore {
             return;
         };
         let (id, what, at, read_as) = (loading.id, loading.what, loading.at, loading.order);
+        let (since, clock) = (loading.since, self.perf.enabled().then(Instant::now));
+        let (count, kind) = (items.len(), what.kind());
+        let how = match &view.current {
+            None => "the library opens",
+            Some(current) if *current == what => "read again",
+            Some(_) => "opened",
+        };
         view.turns_here = loading.turns;
         view.rest = Some(Rest {
             answer: loading.answer,
@@ -362,6 +370,22 @@ impl AppCore {
         self.show_album(view, items, start, Vec::new());
         self.scroll_thumbs_here();
         self.give_up_errands(waiting);
+        if let Some(clock) = clock {
+            let after = self.now.saturating_duration_since(since).as_millis();
+            let held = clock.elapsed().as_millis();
+            let part = if all { "all" } else { "first" };
+            eprintln!(
+                "[perf] library: {kind}, {how}: {part} {count} after {after} ms, \
+                 {held} ms to put them in"
+            );
+            if let Some(view) = self.library_view.as_mut().filter(|_| !all) {
+                view.timed = Some(Timed {
+                    what: kind,
+                    since,
+                    first: (count, after),
+                });
+            }
+        }
         if into_burst {
             self.say_how_to_leave_the_burst();
         }
@@ -403,7 +427,17 @@ impl AppCore {
                 Ok(Loaded::All(items)) if rest.items_due && self.source.remote() => {
                     rest.items_due = false;
                     let going_to = view.going_to.take();
+                    let timed = view.timed.take().map(|t| (t, items.len(), Instant::now()));
                     self.grow_album(items, going_to.is_none());
+                    if let Some((t, count, clock)) = timed {
+                        let after = self.now.saturating_duration_since(t.since).as_millis();
+                        let held = clock.elapsed().as_millis();
+                        eprintln!(
+                            "[perf] library: {}: first {} after {} ms, all {count} after {after} ms, \
+                             {held} ms to put them in",
+                            t.what, t.first.0, t.first.1
+                        );
+                    }
                     match going_to {
                         Some(Going::To(when)) => self.go_to_date(self.content_gen, when),
                         Some(Going::Newest) => self.go_to_newest(),

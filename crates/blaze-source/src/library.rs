@@ -127,6 +127,18 @@ impl CollectionId {
         !matches!(self, CollectionId::Folder(_)) && !self.is_heading()
     }
 
+    /// What kind of place it is. Never which one: that's for a line of measurements.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            CollectionId::All => "All Photos",
+            CollectionId::Favorites => "Favorites",
+            CollectionId::Album(_) => "an album",
+            CollectionId::Media(kind) => kind.title(),
+            CollectionId::Burst(_) => "a burst",
+            CollectionId::Folder(_) | CollectionId::Albums | CollectionId::MediaTypes => "a list",
+        }
+    }
+
     /// A part of the library with a heading over it, not a place someone made.
     pub fn is_heading(&self) -> bool {
         matches!(self, CollectionId::Albums | CollectionId::MediaTypes)

@@ -49,6 +49,7 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
 
 /// PhotoKit's synchronous requests, for pictures that are on this Mac. Measured: 8 threads get about
 /// 6,000 small pictures a second, 16 hardly more. One of these can't be cancelled, so if the
@@ -495,9 +496,21 @@ impl PhotoLibrary for PhotosLibrary {
     /// the service is busy.
     fn items(&self, which: &CollectionId, order: LibraryOrder) -> Vec<LibraryItem> {
         autoreleasepool(|_| {
+            let start = Instant::now();
             let found = self.watch.reading(which, || photos_in(which, None));
+            // SAFETY: a plain property read.
+            let count = found.as_ref().map_or(0, |f| unsafe { f.1 .0.count() });
+            let asked = start.elapsed();
             let photos = found.iter().flat_map(|f| listed(&f.1 .0));
             let (mut items, assets) = described(photos);
+            if blaze_app_core::perf::env_enabled() {
+                eprintln!(
+                    "[perf] library: {}: Photos said how many ({count}) after {} ms, and listed them in {} ms",
+                    which.kind(),
+                    asked.as_millis(),
+                    (start.elapsed() - asked).as_millis()
+                );
+            }
             if let Some((number, _)) = found {
                 self.watch.read(number, |id| assets.contains_key(id));
             }
