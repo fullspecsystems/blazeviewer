@@ -104,6 +104,16 @@ and paths go in `.taskmaster/local/notes.md`, never here.
 - [ ] **32. The Copy question at 100% and 150% scaling.** Copy a photo with Ask first set in
   Settings → General. *Expect* all the text and both buttons to fit. (#107. Seen at 125% and
   175%, in both themes.)
+- [ ] **33. New since 0.9.1, five minutes with a build of today's main.**
+  - [ ] Right-click a folder in the Folders panel, at 100% and 150% scaling. *Expect* the menu at the
+    pointer, and every item to do what it says. (#286. Tried with simulated clicks.)
+  - [ ] Select a few photos with the panel closed. Point at the small count in the corner. *Expect* an X
+    on its left, and an Undo in the message after clicking it. (#283)
+  - [ ] Hold an arrow key in a folder with many photos. *Expect* the date going by when they're too fast to
+    see, and gone soon after you let go. (#268)
+  - [ ] Copy an animated GIF, and then a JPEG. Paste each into a Teams chat with yourself and into a mail in
+    the new Outlook, without sending. *Expect* one still frame of the GIF, and the JPEG as always. Say so if
+    the GIF moves. (#282. Word takes the whole GIF, Edge one frame.)
 
 ## Linux, if you feel like it
 
