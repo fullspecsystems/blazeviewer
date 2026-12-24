@@ -505,8 +505,8 @@ from these tests, not from the code.
   - `packaging/macos/BlazeViewer.entitlements` declares both rights, and `release-macos.sh` signs with it and checks
     that they're there. **Tried 2026-12-23** with `release-macos.sh`, signed with the Developer ID, not notarized, on a
     clean test Mac (15.8.3): macOS asks its question about photos. The same app signed without the declarations is refused
-    without one. **Owed:** notarizing (it sends the app to Apple, so it needs the owner's word), and the question about
-    controlling Photos.
+    without one. Apple notarized a trial build with both declarations the same day. **Owed:** a look at macOS's
+    question about controlling Photos.
   - **Loading ahead and the setting are built** (rules above). Checked with 2,400 random days and thirteen deliberate
     breakages. With a real library: owed, on a Mac with less room than photos.
   - **Low Data Mode and metered connections are built.** Checked with made-up connections and against the real system
@@ -525,7 +525,9 @@ from these tests, not from the code.
     "timed out". The cause isn't known. So Blaze asks for a new item after 10 s without a picture or anything
     more loaded, and gives up with a message 20 s after that (`FirstPictureWait`). Until the first picture, the arrows
     and Space lead on to other photos. Tried on the test Mac with a pretend video that never sends anything.
-    **Open:** whether waiting longer for the first item works as well as asking again. **Owed:** a real stall in Blaze itself.
+    On Buzz (macOS 27.2, a different Mac and connection) 48 of 48 played the same night, half of them within 1.6 s and
+    all within 2.9 s (`scripts/photos-video-check.sh --play 40`). So the stalls belong to that Mac, its connection or the program that
+    measured them. **Next:** the same script on Gizmo. It also shows whether waiting longer works as well as asking again.
   - **Cancelling an original saves no disk space** (Giz, macOS 27, five RAWs of 21 to 50 MB): two were on the Mac in full 12 s
     after they were cancelled at 0.3 s. The other three had fetched 12 MB at most and still took their full size, and nothing had come
     back 28 minutes later. Cancelling only stops the delivery to Blaze. So every original that's started counts as its
