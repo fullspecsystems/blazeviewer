@@ -668,7 +668,7 @@ impl AppCoreHandle {
     fn tree_row_album(&self, i: usize) -> u8 {
         use blaze_source::library::{CollectionId as C, MediaKind};
         match self.tree_snapshot.get(i).and_then(|r| r.album.as_ref()) {
-            None => 0,
+            None | Some(C::Burst(_)) => 0,
             Some(C::All) => 1,
             Some(C::Favorites) => 2,
             Some(C::Album(_)) => 3,
@@ -685,6 +685,11 @@ impl AppCoreHandle {
     /// What to say about the album on screen when it has no photos, or "".
     fn empty_album(&self) -> String {
         self.core.empty_album().unwrap_or_default().to_string()
+    }
+
+    /// The album that the way out of a burst leads to. "" when no burst is open.
+    fn burst_parent(&self) -> String {
+        self.core.burst_parent()
     }
 
     /// The album of a row, if it can be renamed and have photos put in. For [`name_album`].
@@ -6436,6 +6441,7 @@ mod ffi {
         fn tree_refresh(&mut self);
         fn tree_is_library(&self) -> bool;
         fn tree_row_album(&self, i: usize) -> u8;
+        fn burst_parent(&self) -> String;
         fn tree_row_own_album(&self, i: usize) -> String;
         fn tree_row_folder(&self, i: usize) -> String;
         fn tree_take_reveal(&mut self) -> i64;

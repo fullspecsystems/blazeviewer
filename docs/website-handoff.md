@@ -35,7 +35,11 @@ The largest news of the next release. It needs a guide of its own, and a place o
   device, and in an iCloud Shared Photo Library for everyone in it. Blaze can't tell shared photos from
   one's own, and can't undo a deletion. Photos ▸ Recently Deleted keeps it for about 30 days. A burst shows as one photo.
   Its thumbnail has a mark with the number of photos, and Details says "Burst of 30". Deleting it deletes the whole burst, and
-  Blaze's message and macOS's question both give the number. The other photos of a burst can't be seen in Blaze yet.
+  Blaze's message and macOS's question both give the number.
+- **Looking through a burst:** a short "Open Burst" hint shows on one, and **P** or **Enter** goes in, at the photo that was on screen.
+  Inside, the photos run in the order they were taken, so holding an arrow key plays them. **P** again, or ⌘↑ (in the
+  Go menu with the album's name), goes back. In there each photo is one of its own: Favorite, Add to Album, Save Rotation, Copy, Export and Delete are about that
+  one only. The exception is the photo that stands for the burst: deleting that deletes all of them, and macOS says how many.
 - **Save Rotation** (Command-S) works in the library: R to rotate, then save. It's an edit in Photos, which keeps the
   original (Image ▸ Revert to Original there), and one Undo in Blaze. HDR, Live Photos and camera data survive.
   Not for photos that were edited in Photos, RAW, spatial or animated ones, or videos: Blaze says why. Like

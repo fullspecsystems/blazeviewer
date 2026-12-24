@@ -739,6 +739,9 @@ impl AppCore {
             Change::Favorite { on: true, .. } => here == Some(CollectionId::Favorites),
             _ => false,
         };
+        if matches!(change, Change::Delete { .. }) && view.in_burst() {
+            view.bursts.forget(); // there are as many bursts, and this one is smaller
+        }
         view.tree_due = true;
         if let (true, Some(here)) = (came_here && !did.photos.is_empty(), here) {
             let first = did.photos.first().cloned();

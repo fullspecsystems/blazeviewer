@@ -184,6 +184,7 @@ pub fn title(c: &Collection) -> String {
         CollectionId::Albums => "Albums".into(),
         CollectionId::MediaTypes => "Media Types".into(),
         CollectionId::Media(kind) => kind.title().into(),
+        CollectionId::Burst(_) => "Burst".into(),
         CollectionId::Album(_) if c.title.trim().is_empty() => "Untitled Album".into(),
         CollectionId::Folder(_) if c.title.trim().is_empty() => "Untitled Folder".into(),
         _ => c.title.clone(),

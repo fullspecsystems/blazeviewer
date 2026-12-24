@@ -3159,9 +3159,9 @@
       {
         "id": 289,
         "title": "Apple Photos: look through the photos of a burst (Mac)",
-        "description": "The owner, 2026-12-24: \"We can probably work on viewing them all later if that's even possible. But it's not something I would prioritize.\" It's possible: PhotoKit gives all photos of a burst by its name (`fetchAssetsWithBurstIdentifier` with `includeAllBurstAssets`). Open: how someone gets in and out (a burst as a place of its own, like an album?), and whether to choose the best one there.",
-        "status": "pending",
-        "priority": "low",
+        "description": "The owner, 2026-12-24: \"We can probably work on viewing them all later if that's even possible. But it's not something I would prioritize.\" It's possible: PhotoKit gives all photos of a burst by its name (`fetchAssetsWithBurstIdentifier` with `includeAllBurstAssets`). Open: how someone gets in and out (a burst as a place of its own, like an album?), and whether to choose the best one there. DECIDED later that day by the owner: P and Enter open a burst and people scroll through it. BUILT: the same picture stays on screen, P or Enclosing Folder leads back, and inside every photo can be marked, added, rotated, exported or deleted by itself. Tried with Apple's library on the test Mac. LEFT: real bursts on Gizmo, first only by looking. Choosing another photo to stand for the burst isn't possible: PhotoKit only lets apps read that.",
+        "status": "review",
+        "priority": "medium",
         "dependencies": [
           280
         ],

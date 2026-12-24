@@ -55,7 +55,7 @@ impl AppCore {
     /// The albums, as the left panel shows them.
     pub fn album_rows(&self) -> Vec<LibraryRow> {
         let view = self.library_view.as_ref();
-        view.map_or_else(Vec::new, |v| v.tree.rows(v.current.as_ref()))
+        view.map_or_else(Vec::new, |v| v.tree.rows(v.listed(v.current.as_ref())))
     }
 
     /// Open or close a folder of albums in the panel.
@@ -83,6 +83,11 @@ impl AppCore {
         };
         if !what.holds_photos() || view.heading_for() == Some(&what) {
             self.library_view = Some(view);
+            return;
+        }
+        if view.in_burst() && view.listed(view.current.as_ref()) == Some(&what) {
+            self.library_view = Some(view);
+            self.leave_burst();
             return;
         }
         self.remember_place(&mut view);
@@ -136,7 +141,7 @@ impl AppCore {
             self.library_view = Some(view);
             return;
         };
-        if matches!(what, CollectionId::Album(_)) {
+        if matches!(what, CollectionId::Album(_) | CollectionId::Burst(_)) {
             // Albums keep their own order.
             self.library_view = Some(view);
             return;
@@ -173,9 +178,20 @@ impl AppCore {
     /// one takes its place at once.
     pub(super) fn load_collection(
         &mut self,
+        view: LibraryView,
+        what: CollectionId,
+        at: Option<Arc<str>>,
+    ) {
+        self.load_collection_with(view, what, at, None);
+    }
+
+    /// The same. `ready` = its photos, when they're here already.
+    pub(super) fn load_collection_with(
+        &mut self,
         mut view: LibraryView,
         what: CollectionId,
         at: Option<Arc<str>>,
+        ready: Option<Vec<LibraryItem>>,
     ) {
         let on_screen = view.current.as_ref() == Some(&what) && view.read_as == view.options.order;
         if let Some(loading) = view.loading.take_if(|_| on_screen) {
@@ -210,8 +226,10 @@ impl AppCore {
                     wake();
                 }
             };
+            let quickly = quickly && ready.is_none();
             let start = quickly.then(|| library.first_items(&asked, order, FIRST));
             match start.flatten() {
+                _ if ready.is_some() => tell(Loaded::All(ready.unwrap_or_default())),
                 Some(items) if !items.is_empty() => {
                     tell(Loaded::First(items));
                     // Also when that was all: a library only watches what it has listed in full.
@@ -325,6 +343,7 @@ impl AppCore {
         });
         self.bg.finish(id);
         let first = view.current.is_none();
+        let into_burst = !view.in_burst() && matches!(what, CollectionId::Burst(_));
         self.remember_place(&mut view);
         view.tree.reveal(&what);
         view.current = Some(what);
@@ -341,7 +360,11 @@ impl AppCore {
             .unwrap_or(0);
         let waiting = self.library.as_ref().map_or(0, |l| l.errands.len());
         self.show_album(view, items, start, Vec::new());
+        self.scroll_thumbs_here();
         self.give_up_errands(waiting);
+        if into_burst {
+            self.say_how_to_leave_the_burst();
+        }
         if first && self.windowed {
             // The way to everything else in the library, so it doesn't have to be looked for.
             self.panels.reveal();
@@ -648,6 +671,11 @@ impl AppCore {
     ) {
         self.show_album(view, items, start, errands);
         self.compare_return = back.filter(|_| self.compare_pin.is_some());
+        self.scroll_thumbs_here();
+    }
+
+    /// The deck is another one, and the Thumbnails panel shows the photo on screen in it.
+    fn scroll_thumbs_here(&mut self) {
         if self.thumbs_visible() {
             let at = self.playlist.current();
             if let Some(cmd) = at.and_then(|at| self.thumbs.follow.panel_opened(at)) {
@@ -681,6 +709,9 @@ impl AppCore {
     /// The album that's open, for the line under the title. `None` outside of a library.
     pub fn album_title(&self) -> Option<String> {
         let view = self.library_view.as_ref()?;
+        if view.in_burst() {
+            return Some("Burst".into());
+        }
         let album = view.tree.get(view.current.as_ref()?)?;
         Some(crate::library_tree::title(album))
     }
@@ -712,7 +743,7 @@ impl AppCore {
             return false;
         };
         let next = view
-            .heading_for()
+            .listed(view.heading_for())
             .and_then(|at| view.tree.step(at, dir))
             .cloned();
         match next {
@@ -723,8 +754,11 @@ impl AppCore {
     }
 
     /// Open Parent in a library: from an album to all photos, at the photo on screen. Returns false
-    /// outside of one.
+    /// outside of one. From a burst it's back to the album.
     pub(super) fn climb_collection(&mut self) -> bool {
+        if self.leave_burst() {
+            return true;
+        }
         let Some(view) = self.library_view.take_if(|v| v.current.is_some()) else {
             return false;
         };

@@ -168,7 +168,7 @@ impl Watch {
             let Some(details) = details else {
                 continue; // nothing about this one
             };
-            let own_order = matches!(of, CollectionId::Album(_));
+            let own_order = matches!(of, CollectionId::Album(_) | CollectionId::Burst(_));
             let what = what_changed(&now.0, &details, own_order);
             // Then its number has changed, also for the ones that Photos counts by kind.
             albums |= what.came || !what.left.is_empty();

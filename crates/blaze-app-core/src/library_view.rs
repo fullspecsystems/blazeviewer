@@ -220,6 +220,8 @@ pub struct LibraryView {
     /// What's new in the library since the album on screen was read.
     pub(crate) news: crate::library_news::News,
     pub(crate) bursts: crate::bursts::Bursts,
+    /// While a burst is open: where it was opened.
+    pub(crate) before_burst: Option<crate::bursts::Before>,
     /// Someone has been told why pictures stay small.
     pub(crate) said_low_space: bool,
     pub(crate) said_low_data: bool,
@@ -297,6 +299,7 @@ impl LibraryView {
             again: None,
             news: Default::default(),
             bursts: Default::default(),
+            before_burst: None,
             said_low_space: false,
             said_low_data: false,
             said_trouble: None,
@@ -334,5 +337,18 @@ impl LibraryView {
             .as_ref()
             .map(|l| &l.what)
             .or(self.current.as_ref())
+    }
+
+    /// The place in the list that `what` belongs to: a burst isn't in it, but its album is.
+    pub(crate) fn listed<'a>(&'a self, what: Option<&'a CollectionId>) -> Option<&'a CollectionId> {
+        match what {
+            Some(CollectionId::Burst(_)) => self.before_burst.as_ref().map(|b| &b.album),
+            what => what,
+        }
+    }
+
+    /// What's on screen are the photos of a burst.
+    pub(crate) fn in_burst(&self) -> bool {
+        matches!(self.current, Some(CollectionId::Burst(_)))
     }
 }

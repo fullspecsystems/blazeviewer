@@ -68,7 +68,9 @@ fn picture(path: &Path, edge: Option<u32>) -> Option<Event> {
 
 impl PhotoProvider for PretendLibrary {
     fn start(&self, token: u64, id: &str, want: Want, reach: Reach, sink: &Sink) {
-        let (path, sink) = (PathBuf::from(id), sink.clone());
+        // One in a burst has a number behind it.
+        let file = id.split('#').next().unwrap_or(id);
+        let (path, sink) = (PathBuf::from(file), sink.clone());
         if matches!(want, Want::Middle | Want::Full)
             && std::env::var_os("BLAZE_PRETEND_LOG").is_some()
         {
@@ -150,10 +152,26 @@ impl PretendLibrary {
             let mut photos: Vec<LibraryItem> = photos.collect();
             blaze_source::library::sort_by_date(&mut photos, LibraryOrder::NewestFirst);
             let mut model = LibraryModel::new(photos, albums);
-            let sizes = model.photos.iter();
-            model.bursts = sizes
-                .filter_map(|p| Some((p.id.clone(), burst_of(&p.id)?)))
-                .collect();
+            // The others in a burst are the library's photos all over again.
+            let still = |p: &&LibraryItem| p.kind == LibraryKind::Photo;
+            let stills: Vec<_> = model.photos.iter().filter(still).cloned().collect();
+            for shown in &stills {
+                let more = 1..burst_of(&shown.id).unwrap_or(1);
+                let one = |(n, p): (usize, &LibraryItem)| {
+                    let id = format!("{}#{n}", p.id).into();
+                    let taken = shown.taken.map(|t| t + n as i64 / 10);
+                    (
+                        shown.id.clone(),
+                        LibraryItem {
+                            id,
+                            taken,
+                            ..p.clone()
+                        },
+                    )
+                };
+                let others = more.zip(stills.iter().cycle()).map(one);
+                model.behind.extend(others);
+            }
             Arc::new(Mutex::new(model))
         })
     }
@@ -172,7 +190,7 @@ impl PretendLibrary {
             CollectionId::Media(_) => item.kind == LibraryKind::LivePhoto,
             _ => true,
         });
-        if !matches!(which, CollectionId::Album(_)) {
+        if !matches!(which, CollectionId::Album(_) | CollectionId::Burst(_)) {
             blaze_source::library::sort_by_date(&mut items, order);
         }
         items

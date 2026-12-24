@@ -48,7 +48,8 @@ impl AppCore {
         if video && self.source.media_path(item).is_some() {
             self.poster_probe = Some(item);
         }
-        if motion || video || model || self.pdf_openable(item) {
+        let burst = self.burst_size(item).is_some();
+        if motion || video || model || burst || self.pdf_openable(item) {
             self.anim_hint_shown_for = Some(item);
             // Both shells present the play hint natively (the winit egui overlay / the macOS
             // SwiftUI pill): flash-signal it (bump the seq); the shell renders + fades the pill
@@ -127,6 +128,10 @@ impl AppCore {
                 // A PDF inside an archive has no file of its own.
                 None => self.open_archive_pdf(item),
             }
+            return;
+        }
+        // A burst is a place to go into as well, and nothing in there plays: the same key leads out.
+        if self.open_burst(item) || (self.in_burst() && self.leave_burst()) {
             return;
         }
         // A Live Photo plays its motion through the video session (task #216), unless an

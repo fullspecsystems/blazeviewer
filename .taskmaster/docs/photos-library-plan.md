@@ -152,6 +152,7 @@ type shows how many there are. Media Types comes last, so that Next Album goes t
 - Kinds of album we don't know are left out rather than guessed: macOS already returns some that
   aren't documented.
 - Coming back to an album returns to the photo you left, until the library is closed (memory only).
+- **P or Enter goes into a burst**, as into an archive (the owner, 2026-12-24), and P leads out again. See the Handoff (#289).
 - Bursts show their chosen photo, as in Photos. Measured on macOS 15.8 (2026-12-24, five made-up pictures with a camera's
   burst mark): **deleting the one that's shown deletes the whole burst.** macOS says so: "delete 5 photos? Delete 5 photos from this
   burst?" Favorite, adding to an album and a saved rotation are about the one shown only. Not tried: a burst in which someone
@@ -597,5 +598,14 @@ from these tests, not from the code.
     any more, so it stays this small). `PhotoLibrary::bursts` goes through Photos' own Bursts album: 2 to 6 ms for the album and
     about 1 ms for each burst on the test Mac. It runs on a worker after the tree, and again only when the number of
     bursts changes, or with View > Refresh. `includeAllBurstAssets` does nothing for that album, only with a burst's own name.
+  - **Into a burst** (#289): `CollectionId::Burst`, known by the photo that's shown for it, and in no list. The rules are in
+    `bursts.rs`. The album's photos are kept (`Before`), so going back is at once. When anything has changed meanwhile, the album is
+    read again. **Tried on macOS 15.8** with eight made-up photos: PhotoKit gives them in no order, and by `creationDate` in the
+    right one, also three to a second. The ones that aren't shown are only found with `includeAllBurstAssets`, so every lookup by
+    id has that now (`also_in_bursts`). Favorite, an album, a saved rotation and Delete each take only that one, and macOS then asks
+    about "this photo". A favorite inside a burst doesn't show in All Photos.
+    Not tried: real bursts, and one in which someone has picked favorites in Photos.
+  - **Space that a cancelled download took doesn't come back soon** (Giz, 2026-12-24): nothing of the 124 MB or of the video
+    test's 5.2 GB in five quiet hours overnight. Later rises can't be told from Time Machine's snapshots.
   - **What counts as moving fast** will need tuning (the owner). All the numbers are at the top of `library_fetch.rs`.
     Giz's idea for later: let the 1 s line follow how long recent downloads really took.

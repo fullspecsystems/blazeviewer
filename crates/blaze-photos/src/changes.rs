@@ -51,6 +51,9 @@ impl<T> Lists<T> {
             before = old.before;
             before.extend(old.gone);
         }
+        // One burst at a time, or looking into a few would push out the album they're in.
+        let burst = |l: &List<T>| matches!(l.of, CollectionId::Burst(_));
+        self.lists.retain(|l| !burst(l));
         self.readings += 1;
         let list = List {
             of: of.clone(),
@@ -208,5 +211,21 @@ mod tests {
         gone(&mut l, &album(49));
         l.reading(&album(50), Arc::new(50));
         assert_eq!(l.watched().len(), KEPT);
+    }
+
+    /// The way out of a burst doesn't read the album again, so that has to stay watched.
+    #[test]
+    fn looking_into_bursts_pushes_nothing_out() {
+        let mut l = Lists::default();
+        l.reading(&album(0), Arc::new(0));
+        for n in 0..3 * KEPT as u32 {
+            let burst = CollectionId::Burst(n.to_string().into());
+            l.reading(&burst, Arc::new(n));
+            gone(&mut l, &burst);
+            l.reading(&burst, Arc::new(n)); // refreshed in there
+        }
+        assert_eq!(l.watched().len(), 2);
+        assert!(l.changed(&album(0), Arc::new(1), vec!["b".into()], true));
+        assert!(l.came(&album(0)));
     }
 }

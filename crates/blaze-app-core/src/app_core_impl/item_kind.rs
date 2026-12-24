@@ -52,6 +52,8 @@ impl AppCore {
             7 // Play and browse titles
         } else if self.pdf_openable(item) {
             3
+        } else if self.burst_size(item).is_some() {
+            8 // Open Burst
         } else if self.is_live_photo(item) || self.library_live_photo(item) {
             1
         } else if self.shows_animation() || self.item_is_video(item) {

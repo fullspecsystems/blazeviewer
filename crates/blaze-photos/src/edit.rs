@@ -7,7 +7,7 @@
 //! - macOS asks before it deletes. PhotoKit then waits for that answer, and developers report that it
 //!   sometimes never calls back. So nothing here waits either.
 
-use crate::kit::{album, listed};
+use crate::kit::{album, also_in_bursts, listed};
 use crate::workers::lock;
 use blaze_app_core::library_change::{places_back, Answer, Change, Changed, PhotoId, Reply};
 use block2::RcBlock;
@@ -17,8 +17,7 @@ use objc2::runtime::{Bool, ProtocolObject};
 use objc2_foundation::{NSArray, NSError, NSFastEnumeration, NSMutableIndexSet, NSString};
 use objc2_photos::{
     PHAsset, PHAssetChangeRequest, PHAssetCollection, PHAssetCollectionChangeRequest,
-    PHAssetEditOperation, PHCollectionEditOperation, PHContentEditingOutput, PHFetchOptions,
-    PHPhotoLibrary,
+    PHAssetEditOperation, PHCollectionEditOperation, PHContentEditingOutput, PHPhotoLibrary,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -60,8 +59,9 @@ pub(crate) fn change(change: &Change, reply: Reply) {
 pub(crate) fn photos(ids: &[PhotoId]) -> Vec<(PhotoId, Photo)> {
     let names: Vec<_> = ids.iter().map(|id| NSString::from_str(id)).collect();
     let names = NSArray::from_retained_slice(&names);
+    let options = also_in_bursts();
     // SAFETY: a class method with a list of strings.
-    let found = unsafe { PHAsset::fetchAssetsWithLocalIdentifiers_options(&names, None) };
+    let found = unsafe { PHAsset::fetchAssetsWithLocalIdentifiers_options(&names, Some(&options)) };
     // Photos gives them in an order of its own.
     let mut found: HashMap<PhotoId, Photo> =
         listed(&found).into_iter().map(|p| (id_of(&p), p)).collect();
@@ -80,7 +80,7 @@ pub(crate) fn has_any(ids: &[PhotoId]) -> bool {
         // SAFETY: a new options object with one plain property, and a class method with a list of
         // strings.
         unsafe {
-            let also_hidden = PHFetchOptions::new();
+            let also_hidden = also_in_bursts();
             also_hidden.setIncludeHiddenAssets(true);
             let found =
                 PHAsset::fetchAssetsWithLocalIdentifiers_options(&names, Some(&also_hidden));

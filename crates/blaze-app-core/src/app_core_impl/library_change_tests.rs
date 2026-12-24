@@ -1319,7 +1319,7 @@ fn nothing_random_is_left_after_undoing_it_all() {
     let from = number("BLAZE_CHANGE_FROM").unwrap_or(0);
     let runs = number("BLAZE_CHANGE_RUNS").unwrap_or(40);
     for run in from..from + runs {
-        let mut r = rig();
+        let mut r = with_a_burst();
         let state = |r: &Rig| {
             let deleted = r.lib.0.lock().unwrap().0.deleted.concat();
             let of = |which| {
@@ -1329,7 +1329,7 @@ fn nothing_random_is_left_after_undoing_it_all() {
             };
             (of(CollectionId::Favorites), of(album("p")), of(album("s")))
         };
-        let start = rig();
+        let start = with_a_burst();
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(run + 1);
         let mut random = move |n: u64| {
             seed ^= seed << 13;
@@ -1340,7 +1340,7 @@ fn nothing_random_is_left_after_undoing_it_all() {
         let mut arrived = 0u8;
         for _ in 0..25 {
             let selected = random(2) == 0;
-            let what = random(16);
+            let what = random(18);
             if runs == 1 {
                 let v = r.core.library_view.as_ref().unwrap();
                 eprintln!(
@@ -1373,6 +1373,14 @@ fn nothing_random_is_left_after_undoing_it_all() {
                 14 | 15 => {
                     r.core.rotate(random(2) == 0);
                     r.core.save_rotation();
+                }
+                // Into the burst, or out of it.
+                16 | 17 => {
+                    if let Some(b) = r.deck().find('b').filter(|_| !r.core.in_burst()) {
+                        r.core.thumb_jump(b);
+                        r.pass(50);
+                    }
+                    r.core.dispatch_action(Action::PlayPause);
                 }
                 11 => {
                     let title = ["Puffins", "Birds", "Cliffs"][random(3) as usize];
@@ -1501,6 +1509,207 @@ fn it_knows_when_all_of_the_selected_photos_are_favorites() {
     assert_eq!(r.holds(CollectionId::Favorites), "");
 }
 
+/// `b` stands for q, b, r and s, taken in that order.
+fn with_a_burst() -> Rig {
+    let mut r = rig();
+    r.elsewhere(|m| {
+        let one = |(id, t): (&str, i64)| LibraryItem {
+            id: id.into(),
+            width: 4032,
+            height: 3024,
+            taken: Some(t),
+            ..Default::default()
+        };
+        let behind = [("s", 9), ("q", 1), ("r", 7)].map(|p| ("b".into(), one(p)));
+        m.behind = behind.to_vec();
+        let b = m.photos.iter_mut().find(|p| &*p.id == "b").unwrap();
+        b.taken = Some(5);
+    });
+    r.core.dispatch_action(Action::Refresh);
+    counted(&mut r);
+    r
+}
+
+/// Until the bursts have been counted.
+fn counted(r: &mut Rig) {
+    r.settle();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while r
+        .core
+        .library_view
+        .as_ref()
+        .unwrap()
+        .bursts
+        .answer
+        .is_some()
+    {
+        r.pass(8);
+        assert!(std::time::Instant::now() < end, "nobody counted");
+    }
+}
+
+fn press_play(r: &mut Rig) {
+    r.core.dispatch_action(Action::PlayPause);
+    r.settle();
+}
+
+/// The owner's idea (2026-12-24): P goes in, as into an archive.
+#[test]
+fn play_opens_a_burst_and_leads_out_again() {
+    let mut r = with_a_burst();
+    r.go("b");
+    assert_eq!(r.core.play_hint_kind(), 8);
+    press_play(&mut r);
+    assert_eq!(
+        (r.deck(), r.here()),
+        ("qbrs".into(), "b"),
+        "as they were taken"
+    );
+    assert_eq!(r.said(), "Burst of 4. Press P to go back.");
+    assert_eq!(r.core.album_title().as_deref(), Some("Burst"));
+    assert_eq!(r.core.burst_parent(), "All Photos");
+    // In there it's a photo like the others, and the panel still has the album.
+    assert_eq!((r.core.play_hint_kind(), r.core.newest_arrow()), (0, 0));
+    assert_eq!(r.core.burst_size(1), None);
+    let here = r.core.album_rows().into_iter().find(|r| r.current);
+    assert_eq!(here.unwrap().title, "All Photos");
+    r.core.go_to_first();
+    r.pass(50);
+    assert_eq!(r.here(), "q");
+    r.go("s");
+    press_play(&mut r);
+    assert_eq!((r.deck(), r.here()), ("abcdefgh".into(), "b"));
+    assert_eq!(
+        (r.core.in_burst(), r.core.burst_parent()),
+        (false, "".into())
+    );
+    // Someone's own album, and Open Parent.
+    r.open(album("p"));
+    press_play(&mut r);
+    assert_eq!(
+        (r.deck(), r.core.burst_parent()),
+        ("qbrs".into(), "Puffins".into())
+    );
+    r.core.open_parent_cmd();
+    r.settle();
+    assert_eq!((r.deck(), r.here()), ("bdf".into(), "b"));
+    // The next album is counted from the one it's in, and a click on that one leads back.
+    press_play(&mut r);
+    r.core.step_collection(1);
+    r.settle();
+    assert_eq!((r.deck(), r.core.in_burst()), ("a".into(), false));
+    r.open(album("p"));
+    press_play(&mut r);
+    r.core.click_collection(album("p"));
+    r.settle();
+    assert_eq!((r.deck(), r.here()), ("bdf".into(), "b"));
+    // Twice in a hurry.
+    r.core.dispatch_action(Action::PlayPause);
+    r.core.dispatch_action(Action::PlayPause);
+    r.settle();
+    assert_eq!(r.deck(), "qbrs");
+}
+
+/// The Thumbnails panel starts at the top with every new album, and people come back to the middle of one.
+#[test]
+fn the_thumbnails_go_along_into_an_album_and_a_burst() {
+    let mut r = with_a_burst();
+    r.core.folder_tree_open = true;
+    r.core.left_tab = crate::overlay::LeftTab::Thumbnails;
+    let scrolled = |r: &mut Rig| r.core.thumbs.pending_scroll.take().map(|to| to.item);
+    r.go("b");
+    scrolled(&mut r);
+    press_play(&mut r);
+    assert_eq!(scrolled(&mut r), Some(1));
+    r.go("s");
+    press_play(&mut r);
+    assert_eq!(scrolled(&mut r), Some(1));
+    r.go("g");
+    r.open(album("p"));
+    scrolled(&mut r);
+    r.open(CollectionId::All);
+    assert_eq!(scrolled(&mut r), Some(6));
+    assert_eq!(r.here(), "g");
+}
+
+/// Only the one that's shown stands for all of them.
+#[test]
+fn in_a_burst_every_photo_is_one_of_its_own() {
+    let mut r = with_a_burst();
+    r.go("b");
+    press_play(&mut r);
+    r.said();
+    r.go("r");
+    r.core.toggle_favorite(false);
+    assert_eq!(r.said(), "Added to Favorites");
+    r.core.add_to_album(&album("p"), false);
+    assert_eq!(r.said(), "Added to Puffins");
+    assert_eq!(r.holds(album("p")), "bdfr");
+    r.core.dispatch_action(Action::Delete);
+    assert_eq!(r.said(), "Deleted. It's in Recently Deleted in Photos.");
+    assert_eq!((r.deck(), r.here()), ("qbs".into(), "s"));
+    r.go("b");
+    r.core.toggle_favorite(false);
+    r.settle();
+    press_play(&mut r);
+    counted(&mut r);
+    assert_eq!((r.deck(), r.here()), ("abcdefgh".into(), "b"));
+    let b = r.core.displayed_item.unwrap();
+    assert_eq!(r.core.burst_size(b), Some(3), "counted again");
+    assert!(r.core.is_favorite(b), "that was in the burst");
+    // Now all of it, from the inside.
+    press_play(&mut r);
+    r.said();
+    r.core.dispatch_action(Action::Delete);
+    assert_eq!(
+        r.said(),
+        "Deleted a burst of 3. It's in Recently Deleted in Photos."
+    );
+    r.settle();
+    assert_eq!((r.deck(), r.here()), ("acdefgh".into(), "c"));
+    assert!(!r.core.in_burst());
+}
+
+/// Back is at once, and what has changed meanwhile isn't missed.
+#[test]
+fn the_album_is_read_again_after_a_burst_only_when_something_changed() {
+    let mut r = with_a_burst();
+    let reads = |r: &Rig| r.lib.2 .0.load(Ordering::Relaxed);
+    r.go("b");
+    press_play(&mut r);
+    let before = reads(&r);
+    press_play(&mut r);
+    assert_eq!((r.deck(), reads(&r)), ("abcdefgh".into(), before));
+    press_play(&mut r);
+    let new = LibraryItem {
+        id: "x".into(),
+        ..Default::default()
+    };
+    r.elsewhere(|m| m.arrive(new, None));
+    press_play(&mut r);
+    assert_eq!((r.deck(), r.here()), ("xabcdefgh".into(), "b"));
+    press_play(&mut r);
+    r.elsewhere(|m| m.photos.retain(|p| &*p.id != "h"));
+    press_play(&mut r);
+    assert_eq!((r.deck(), r.here()), ("xabcdefg".into(), "b"));
+    // One that has come, and waits for the next step.
+    let new = LibraryItem {
+        id: "y".into(),
+        ..Default::default()
+    };
+    r.elsewhere(|m| m.arrive(new, None));
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while r.core.library_view.as_ref().unwrap().news.here.is_none() {
+        r.pass(100);
+        std::thread::yield_now();
+        assert!(std::time::Instant::now() < end, "nobody noticed");
+    }
+    assert_eq!(r.deck(), "xabcdefg");
+    press_play(&mut r);
+    press_play(&mut r);
+    assert_eq!((r.deck(), r.here()), ("yxabcdefg".into(), "b"));
+}
+
 /// One photo stands for them all, and deleting it deletes them all (the owner chose the number,
 /// 2026-12-24).
 #[test]
@@ -1524,7 +1733,17 @@ fn a_burst_says_how_many_photos_it_is() {
     };
     let sizes = |r: &Rig| -> Vec<_> { (0..8).filter_map(|i| r.core.burst_size(i)).collect() };
     assert_eq!((sizes(&r), r.core.burst_news()), (vec![], 0));
-    r.elsewhere(|m| m.bursts = [("b".into(), 30), ("e".into(), 5)].into());
+    r.elsewhere(|m| {
+        let of = |shown: &str, n: usize| {
+            let one = |i| LibraryItem {
+                id: format!("{shown}{i}").into(),
+                ..Default::default()
+            };
+            let all: Vec<_> = (1..n).map(|i| (shown.into(), one(i))).collect();
+            all
+        };
+        m.behind = [of("b", 30), of("e", 5)].concat();
+    });
     r.core.dispatch_action(Action::Refresh);
     counted(&mut r);
     assert_eq!((sizes(&r), r.core.burst_news()), (vec![30, 5], 1));

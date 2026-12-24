@@ -1,16 +1,44 @@
 //! Bursts in a photo library (task #280). A library shows one photo of a burst, and deleting that one
 //! deletes them all, so people should see how many there are.
 //!
+//! Someone can go into a burst and look through all of its photos, as into an archive. In there each of
+//! them is a photo of its own, also for the library: a favorite, in an album, turned or deleted without
+//! the others (tried 2026-12-24). Only deleting the one that's shown for the burst takes them all.
+//!
 //! Counting takes about a millisecond for each burst (measured 2026-12-24), so it waits until everything
 //! else is on screen, and is only done again when the library has another number of bursts.
 
 use crate::batch::count;
 use crate::library_change::PhotoId;
-use std::collections::HashMap;
+use blaze_source::library::{CollectionId, LibraryItem, LibraryOrder};
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
 /// How many photos each burst has, by the photo that's shown for it.
 pub type BurstSizes = HashMap<PhotoId, usize>;
+
+/// The album that someone went into a burst from.
+pub(crate) struct Before {
+    pub album: CollectionId,
+    /// Its photos, so that going back is at once. `None`: not all of them were there yet.
+    pub items: Option<Vec<LibraryItem>>,
+    pub order: LibraryOrder,
+    /// How many rotations had been saved, and the library's count of changes.
+    pub turns: u64,
+    pub changes: u64,
+}
+
+impl Before {
+    /// Where to go back to: the photo of the burst, or what's nearest when that has gone, after it if
+    /// there is one.
+    pub fn landing(&self, burst: &PhotoId, gone: &HashSet<PhotoId>) -> Option<PhotoId> {
+        let items = self.items.as_deref().unwrap_or_default();
+        let at = items.iter().position(|i| i.id == *burst)?;
+        let near = items[at..].iter().chain(items[..at].iter().rev());
+        let left = near.map(|i| &i.id).find(|id| !gone.contains(*id));
+        left.cloned()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Bursts {

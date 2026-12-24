@@ -109,6 +109,7 @@ impl AppCore {
         };
         match view.current {
             Some(CollectionId::Album(_)) | None => 2,
+            Some(CollectionId::Burst(_)) => 1, // as they were taken
             Some(_) => u8::from(view.read_as == LibraryOrder::OldestFirst),
         }
     }
@@ -190,7 +191,7 @@ impl AppCore {
             if let Some(first) = self.selection.items().iter().copied().min() {
                 self.thumb_jump(first);
             }
-        } else if self.source.remote() {
+        } else if self.source.remote() && !self.in_burst() {
             self.go_to_newest();
         } else {
             self.thumb_jump(0);
@@ -200,7 +201,7 @@ impl AppCore {
     /// The arrow in the row of the open album, which leads to its newest photo: 1 = that's further up
     /// the list, 2 = further down, 0 = this is it.
     pub fn newest_arrow(&self) -> u8 {
-        if !self.source.remote() || self.among_selected() {
+        if !self.source.remote() || self.among_selected() || self.in_burst() {
             return 0;
         }
         let Some(at) = self.playlist.current() else {

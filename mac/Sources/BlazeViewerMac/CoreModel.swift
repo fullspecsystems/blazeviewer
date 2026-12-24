@@ -3620,7 +3620,9 @@ final class CoreModel {
             openPanelVisible = core.open_panel_visible()
             emptyAlbum = core.empty_album().toString()
             treeIsLibrary = core.tree_is_library()
-            menuBar?.syncPlace(library: treeIsLibrary, order: core.album_order())
+            menuBar?.syncPlace(
+                library: treeIsLibrary, order: core.album_order(),
+                burstIn: core.burst_parent().toString())
             canChangeLibrary = core.library_can_change()
             canRemoveFromAlbum = core.can_remove_from_album()
             syncAlbumCommands()

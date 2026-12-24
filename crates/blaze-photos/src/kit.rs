@@ -192,6 +192,11 @@ impl Drop for PhotosLibrary {
 type Assets = HashMap<Arc<str>, Arc<Shared<PHAsset>>>;
 
 impl PhotosLibrary {
+    /// A burst's photos, beside those of the album it's in. Whoever comes back needs that one.
+    fn keep_too(&self, assets: Assets) {
+        self.state.lock().unwrap().assets[0].extend(assets);
+    }
+
     /// Hold on to the photos of the album on screen, and of the one before.
     fn keep(&self, assets: Assets) {
         let mut s = self.state.lock().unwrap();
@@ -212,7 +217,7 @@ fn clock(zone: Option<&str>) -> Retained<NSTimeZone> {
 
 /// An album's own order is how someone arranged it. Everything else goes by date.
 fn by_date(which: &CollectionId) -> bool {
-    !matches!(which, CollectionId::Album(_))
+    !matches!(which, CollectionId::Album(_) | CollectionId::Burst(_))
 }
 
 /// PhotoKit's list of the photos in `which`. Without options it leaves out hidden photos, and all but
@@ -227,10 +232,40 @@ fn photos_in(
         CollectionId::Media(kind) => smart_album(subtype(*kind))?,
         CollectionId::Favorites => favorites()?,
         CollectionId::Album(id) => album(id)?,
+        // `options` are for lists that aren't sorted yet, and this one is.
+        CollectionId::Burst(id) => return burst(&photo(id)?.0),
         CollectionId::Folder(_) | CollectionId::Albums | CollectionId::MediaTypes => return None,
     };
     // SAFETY: as above, and a collection PhotoKit just gave us.
     Some(unsafe { PHAsset::fetchAssetsInAssetCollection_options(&album, options) })
+}
+
+/// Every photo that a list of ids or a burst names. Photos leaves out all but one of a burst otherwise.
+pub(crate) fn also_in_bursts() -> Retained<PHFetchOptions> {
+    // SAFETY: a new options object with one plain property.
+    unsafe {
+        let options = PHFetchOptions::new();
+        options.setIncludeAllBurstAssets(true);
+        options
+    }
+}
+
+/// All photos of the burst that `photo` is from, as they were taken. Photos has them in no order, and
+/// several share a second, which is all that [`LibraryItem`] knows.
+fn burst(photo: &PHAsset) -> Option<Retained<PHFetchResult<PHAsset>>> {
+    let options = also_in_bursts();
+    let date = NSString::from_str("creationDate");
+    let date = NSSortDescriptor::sortDescriptorWithKey_ascending(Some(&date), true);
+    // SAFETY: a property read, a setter with a key that Apple's documentation lists, and a class method
+    // with a burst's own name.
+    unsafe {
+        options.setSortDescriptors(Some(&NSArray::from_retained_slice(&[date])));
+        let burst = photo.burstIdentifier()?;
+        Some(PHAsset::fetchAssetsWithBurstIdentifier_options(
+            &burst,
+            Some(&options),
+        ))
+    }
 }
 
 /// What Blaze needs to know about each photo, and the photos by their ids.
@@ -306,16 +341,9 @@ impl PhotoLibrary for PhotosLibrary {
             let album = CollectionId::Media(MediaKind::Bursts);
             let shown = photos_in(&album, None).map(|f| listed(&f));
             let size = |photo: Retained<PHAsset>| {
-                // SAFETY: plain property reads, and a class method with a burst's own name and options
-                // that are ours.
+                // SAFETY: plain property reads.
                 unsafe {
-                    let burst = photo
-                        .burstIdentifier()
-                        .filter(|_| photo.representsBurst())?;
-                    let options = PHFetchOptions::new();
-                    options.setIncludeAllBurstAssets(true);
-                    let all =
-                        PHAsset::fetchAssetsWithBurstIdentifier_options(&burst, Some(&options));
+                    let all = burst(&photo).filter(|_| photo.representsBurst())?;
                     Some((photo.localIdentifier().to_string().into(), all.count()))
                 }
             };
@@ -423,6 +451,9 @@ impl PhotoLibrary for PhotosLibrary {
         order: LibraryOrder,
         most: usize,
     ) -> Option<Vec<LibraryItem>> {
+        if matches!(which, CollectionId::Burst(_)) {
+            return None; // it's short
+        }
         autoreleasepool(|_| {
             // SAFETY: setters, on options that are ours. `creationDate` is one of the keys Apple's
             // documentation lists; PhotoKit throws for any other.
@@ -463,7 +494,10 @@ impl PhotoLibrary for PhotosLibrary {
             if by_date(which) {
                 sort_by_date(&mut items, order);
             }
-            self.keep(assets);
+            match which {
+                CollectionId::Burst(_) => self.keep_too(assets),
+                _ => self.keep(assets),
+            }
             items
         })
     }
@@ -542,8 +576,9 @@ fn describe(c: &PHCollection, exact: bool) -> Option<Collection> {
 
 fn photo(id: &str) -> Option<Arc<Shared<PHAsset>>> {
     let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
+    let options = also_in_bursts();
     // SAFETY: a class method with a list of strings.
-    let r = unsafe { PHAsset::fetchAssetsWithLocalIdentifiers_options(&ids, None) };
+    let r = unsafe { PHAsset::fetchAssetsWithLocalIdentifiers_options(&ids, Some(&options)) };
     let found = listed(&r).into_iter().next()?;
     Some(Arc::new(Shared(found)))
 }

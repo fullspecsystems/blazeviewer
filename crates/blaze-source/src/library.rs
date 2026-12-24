@@ -55,6 +55,9 @@ pub enum CollectionId {
     /// Holds the library's own albums by [`MediaKind`].
     MediaTypes,
     Media(MediaKind),
+    /// All photos of a burst, by the one that's shown for it. It's in no list: people go in at that
+    /// photo.
+    Burst(Arc<str>),
 }
 
 /// The albums a library fills by itself, by what kind of photo or video it is.

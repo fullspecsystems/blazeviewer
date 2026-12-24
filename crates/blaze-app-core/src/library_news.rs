@@ -68,6 +68,11 @@ pub(crate) struct News {
 
 impl News {
     /// The album on screen is being read anyway, or is another one.
+    /// New photos are being read, or are here and wait for the next step.
+    pub fn waiting(&self) -> bool {
+        self.reading.is_some() || self.here.is_some()
+    }
+
     pub fn forget_photos(&mut self) {
         (self.reading, self.here, self.seen) = (None, None, None);
         self.photos.clear();

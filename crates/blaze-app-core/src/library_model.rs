@@ -21,8 +21,8 @@ pub struct LibraryModel {
     pub photos: Vec<LibraryItem>,
     pub albums: Vec<Album>,
     pub deleted: Vec<PhotoId>,
-    /// How many photos there are behind the one that's shown for a burst, with that one.
-    pub bursts: crate::bursts::BurstSizes,
+    /// The photos of a burst that aren't shown, each with the one that is.
+    pub behind: Vec<(PhotoId, LibraryItem)>,
     /// Photos someone has edited in Photos.
     pub edited: HashSet<PhotoId>,
     /// How far each photo has been turned here, in quarters.
@@ -89,15 +89,27 @@ impl LibraryModel {
         left != now
     }
 
+    /// Also what isn't shown.
+    fn everyone(&self) -> impl Iterator<Item = &LibraryItem> {
+        self.photos.iter().chain(self.behind.iter().map(|(_, p)| p))
+    }
+
+    fn everyone_mut(&mut self) -> impl Iterator<Item = &mut LibraryItem> {
+        let behind = self.behind.iter_mut().map(|(_, p)| p);
+        self.photos.iter_mut().chain(behind)
+    }
+
     /// The bursts that are still there.
     pub fn bursts(&self) -> crate::bursts::BurstSizes {
-        let mut sizes = self.bursts.clone();
-        sizes.retain(|id, _| self.photos.iter().any(|p| p.id == *id));
+        let mut sizes = crate::bursts::BurstSizes::new();
+        for (shown, _) in &self.behind {
+            *sizes.entry(shown.clone()).or_insert(1) += 1;
+        }
         sizes
     }
 
     pub fn has_any(&self, photos: &[PhotoId]) -> bool {
-        self.photos.iter().any(|p| photos.contains(&p.id))
+        self.everyone().any(|p| photos.contains(&p.id))
     }
 
     fn album(&self, id: &str) -> Option<&Album> {
@@ -106,8 +118,16 @@ impl LibraryModel {
 
     /// The photos of a collection now.
     pub fn list(&self, which: &CollectionId) -> Vec<LibraryItem> {
-        let find = |id: &PhotoId| self.photos.iter().find(|p| p.id == *id).cloned();
+        let find = |id: &PhotoId| self.everyone().find(|p| p.id == *id).cloned();
         match which {
+            CollectionId::Burst(shown) => {
+                let behind = self.behind.iter().filter(|(of, _)| of == shown);
+                let shown = find(shown).into_iter();
+                let all = shown.chain(behind.map(|(_, p)| p.clone()));
+                let mut all: Vec<_> = all.collect();
+                all.sort_by_key(|p| p.taken);
+                all
+            }
             CollectionId::All => self.photos.clone(),
             CollectionId::Favorites => {
                 let favorite = self.photos.iter().filter(|p| p.favorite);
@@ -139,7 +159,7 @@ impl LibraryModel {
     /// The whole change, or nothing.
     pub fn apply(&mut self, change: &Change) -> Answer {
         // A photo that has left the library is passed over, as in Photos.
-        let known: HashSet<_> = self.photos.iter().map(|p| p.id.clone()).collect();
+        let known: HashSet<_> = self.everyone().map(|p| p.id.clone()).collect();
         let mut did = Changed::default();
         match change {
             Change::Add { photos, to } => {
@@ -214,7 +234,7 @@ impl LibraryModel {
                 self.albums.remove(at);
             }
             Change::Favorite { photos, on } => {
-                for p in &mut self.photos {
+                for p in self.everyone_mut() {
                     if photos.contains(&p.id) && p.favorite != *on {
                         p.favorite = *on;
                         did.photos.push(p.id.clone());
@@ -225,7 +245,7 @@ impl LibraryModel {
                 return Answer::Cant(Cant::Edited);
             }
             Change::Turn { photo, turns } => {
-                let Some(p) = self.photos.iter_mut().find(|p| p.id == *photo) else {
+                let Some(p) = self.everyone_mut().find(|p| p.id == *photo) else {
                     return Answer::Failed("no such photo".into());
                 };
                 if turns % 2 == 1 {
@@ -239,6 +259,11 @@ impl LibraryModel {
             }
             Change::Delete { photos } => {
                 self.photos.retain(|p| !photos.contains(&p.id));
+                // The whole burst goes with the one that's shown.
+                let with_it = self.behind.iter().filter(|(of, _)| photos.contains(of));
+                self.deleted.extend(with_it.map(|(_, p)| p.id.clone()));
+                let goes = |id: &PhotoId| photos.contains(id);
+                self.behind.retain(|(of, p)| !goes(of) && !goes(&p.id));
                 for album in &mut self.albums {
                     album.photos.retain(|id| !photos.contains(id));
                 }

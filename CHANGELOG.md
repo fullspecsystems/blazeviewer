@@ -27,8 +27,9 @@ with any pre-release suffix carried only by the tag.
   from your library, and macOS asks first. With iCloud Photos, that deletes it on all your
   devices, and in a shared library for everyone. For about 30 days, you can recover it in Photos,
   under Recently Deleted.
-- A burst shows as one photo, with the number of photos on its thumbnail and in Details. Deleting it
-  deletes the whole burst.
+- A burst shows as one photo, with the number of photos on its thumbnail and in Details. Press P or Enter
+  to go into it and look through all of them, and P again to go back. In there, you can mark, add, rotate
+  or delete one photo at a time. Deleting the one that stands for the burst deletes all of it.
 - Save Rotation works in the library too. It's an edit like those made in Photos, so the original is
   kept, and Revert to Original in Photos brings it back. HDR, Live Photos and the camera data survive.
   Photos you've already edited in Photos are left alone, so you don't lose those edits.
@@ -75,6 +76,7 @@ with any pre-release suffix carried only by the tag.
   Photos Library, shows its internal copies or asks for access to all your photos. The library
   gets a card of its own, and nothing in Blaze can move, change or delete a file inside one. On the
   Mac, the card says how to open your library. Windows and Linux can't open one yet.
+- In a photo library, the Thumbnails panel scrolls to the photo you're on when you go back to an album.
 - Tab hides the Thumbnails panel when it's the only panel open, and brings it back.
 - A PNG or WebP that's marked as animated but has only one frame no longer shows a Play hint.
 - On the Mac, the slideshow time in the toolbar counts along while you hold [ or ].

@@ -101,10 +101,10 @@ final class MenuBar: NSObject {
     func reassert() -> Bool {
         guard !isInstalled else { return false }
         // A new menu is a folder's until it hears otherwise. `sync` does the rest.
-        let (library, order, albums) = (inLibrary, albumOrder, lastAlbums)
-        (inLibrary, albumOrder) = (false, Self.noOrder)
+        let (library, order, burst, albums) = (inLibrary, albumOrder, burstIn, lastAlbums)
+        (inLibrary, albumOrder, burstIn) = (false, Self.noOrder, "")
         install(build())
-        syncPlace(library: library, order: order)
+        syncPlace(library: library, order: order, burstIn: burst)
         albums?()
         return true
     }
@@ -170,6 +170,8 @@ final class MenuBar: NSObject {
     private var inLibrary = false
     private static let noOrder: UInt8 = 2
     private var albumOrder = noOrder
+    /// The album that the open burst is in. Empty = none is open.
+    private var burstIn = ""
     /// The last `syncAlbums`, for a menu that had to be built again.
     private var lastAlbums: (() -> Void)?
 
@@ -184,20 +186,25 @@ final class MenuBar: NSObject {
     }
 
     /// A photo library was opened, another of its albums, or something else after one.
-    func syncPlace(library: Bool, order: UInt8) {
+    func syncPlace(library: Bool, order: UInt8, burstIn: String) {
         if order != albumOrder {
             albumOrder = order
             let titles = Self.monthTitles(order: order)
             items["prev_month"]?.title = titles.previous
             items["next_month"]?.title = titles.next
         }
-        guard library != inLibrary else { return }
-        inLibrary = library
+        guard library != inLibrary || burstIn != self.burstIn else { return }
+        (inLibrary, self.burstIn) = (library, burstIn)
         for id in ["prev_month", "next_month"] {
             items[id]?.isHidden = !library
         }
         for (id, title) in Self.titles {
             items[id]?.title = library ? title.library : title.folder
+        }
+        if !burstIn.isEmpty {
+            // Up is where the burst is, and it starts with its first photo.
+            items["open_parent"]?.title = burstIn
+            items["go_to_first"]?.title = Self.titles["go_to_first"]?.folder ?? ""
         }
         for id in Self.notInLibrary {
             items[id]?.isEnabled = !library
