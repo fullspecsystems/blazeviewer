@@ -31,6 +31,31 @@ final class LibraryFilmTests: XCTestCase {
         XCTAssertEqual(second?.1, .giveUp)
     }
 
+    func testASlideshowAsksAgainSooner() {
+        let first = ends(FirstPictureWait(again: false, hurried: true, at: start))
+        XCTAssertEqual(first?.at, 3)
+        XCTAssertEqual(first?.1, .askAgain)
+    }
+
+    /// The next slide's film: one that never comes is asked for again, once, before anyone sees it.
+    @MainActor
+    func testTheNextFilmIsAskedForAgainWhenNothingComes() async throws {
+        var asked: [Bool] = []
+        let ahead = FilmAhead(id: "a", motion: false) { again, answer in
+            asked.append(again)
+            answer(.video(PretendStream.item("stuck.mov", again: again), nil))
+            return nil
+        }
+        XCTAssertEqual(asked, [false])
+        for _ in 0..<60 where asked.count < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(asked, [false, true])
+        guard case .here(.video(let item, let player), again: true) = ahead.handOver() else {
+            return XCTFail("the second one is here")
+        }
+        XCTAssertTrue(player?.currentItem === item, "it's loading already")
+        guard case .none = ahead.handOver() else { return XCTFail("only once") }
+    }
+
     func testASlowConnectionIsntCutOff() {
         XCTAssertNil(ends(FirstPictureWait(again: false, at: start), loaded: { Double($0 / 9) }))
         let stops = ends(FirstPictureWait(again: false, at: start), loaded: { Double(min($0, 40)) })

@@ -176,6 +176,44 @@ fn an_hour_after_the_last_touch_nothing_new_comes_from_icloud() {
     assert_eq!(asked(&r).map(|a| a.2), Some(true));
 }
 
+/// The films that were asked for ahead, and `-` for none any more.
+fn ahead(r: &mut Rig) -> Vec<String> {
+    let film = |e: &contract::CoreEffect| match e {
+        contract::CoreEffect::PrepareLibraryVideo(film) => Some(match film {
+            Some(f) => format!("{} {} {}", f.id, f.motion, f.may_download),
+            None => "-".into(),
+        }),
+        _ => None,
+    };
+    let all = r.core.effects.iter().filter_map(film).collect();
+    r.core.effects.clear();
+    all
+}
+
+#[test]
+fn the_next_film_is_asked_for_while_this_slide_is_up() {
+    let mut r = show("a");
+    assert_eq!(ahead(&mut r), ["b true true"]);
+    r.pass(1100);
+    let (live, ..) = asked(&r).unwrap();
+    r.pass(1000);
+    let nothing: [&str; 0] = [];
+    assert_eq!(ahead(&mut r), nothing, "this one comes first");
+    plays(&mut r, live, 0, 1000);
+    assert_eq!(ahead(&mut r), ["c false true"], "once");
+    // The show is over.
+    r.core.dispatch_action(Action::SlideshowToggle);
+    r.pass(50);
+    assert_eq!(ahead(&mut r), ["-"]);
+    // Nobody is there.
+    let mut r = show("a");
+    r.core.slides.ahead = None;
+    r.core.library.as_mut().unwrap().touched = Some(r.core.now - UNATTENDED);
+    r.core.effects.clear();
+    r.pass(50);
+    assert_eq!(ahead(&mut r), ["b true false"]);
+}
+
 /// Photos makes a film of an hour from a Live Photo that repeats.
 #[test]
 fn a_live_photo_that_repeats_is_seen_once_through() {
@@ -221,6 +259,6 @@ fn a_slide_that_has_just_come_up_is_looked_at_right_away() {
     assert!(wait < Duration::from_millis(100), "{wait:?}");
     core.now = wake;
     core.tick();
-    assert!(core.slide.is_some(), "and now it plays");
+    assert!(core.slides.here.is_some(), "and now it plays");
     assert_eq!(core.slide_wake(), None);
 }

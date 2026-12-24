@@ -14,15 +14,29 @@ struct FirstPictureWait {
         var ready = false
         /// Seconds of the video that are here.
         var loaded = 0.0
+
+        init(ready: Bool = false, loaded: Double = 0) {
+            (self.ready, self.loaded) = (ready, loaded)
+        }
+
+        @MainActor
+        init(of item: AVPlayerItem) {
+            let here = item.loadedTimeRanges.map { $0.timeRangeValue.duration.seconds }
+            self.init(
+                ready: item.status == .readyToPlay, loaded: here.filter(\.isFinite).reduce(0, +))
+        }
     }
 
     /// This is the second item.
     let again: Bool
+    private let silence: Duration
     private var last = Sign()
     private var lastWord: SuspendingClock.Instant
 
-    init(again: Bool, at now: SuspendingClock.Instant = .now) {
+    /// `hurried`: a slideshow only waits a few seconds, so a second one has to be asked for sooner.
+    init(again: Bool, hurried: Bool = false, at now: SuspendingClock.Instant = .now) {
         self.again = again
+        silence = .seconds(again ? 20 : hurried ? 3 : 10)
         lastWord = now
     }
 
@@ -32,7 +46,7 @@ struct FirstPictureWait {
             last = sign
             lastWord = now
         }
-        guard now - lastWord >= .seconds(again ? 20 : 10) else { return .wait }
+        guard now - lastWord >= silence else { return .wait }
         return again ? .giveUp : .askAgain
     }
 }
@@ -76,7 +90,8 @@ enum RepeatedFilm {
 @MainActor
 final class LibraryFilm {
     enum Found {
-        case video(AVPlayerItem)
+        /// With the player that has begun to load it, if there is one: an item can't change to another.
+        case video(AVPlayerItem, AVPlayer?)
         case film(Data)
         /// Reads from the loader for as long as it plays.
         case repeated(AVPlayerItem, ArchiveVideoLoader)
@@ -84,7 +99,7 @@ final class LibraryFilm {
         case nothing(String?)
     }
 
-    let sessionId: UInt64
+    private(set) var sessionId: UInt64
     /// `false`: only what's on this Mac already. A slideshow may be running for an empty room.
     private let mayDownload: Bool
     private var answer: ((Found) -> Void)?
@@ -135,6 +150,11 @@ final class LibraryFilm {
         (furthest, lastWord) = (part, .now)
     }
 
+    /// It was asked for ahead, and now it's wanted.
+    func isWanted(by session: UInt64, answer: @escaping (Found) -> Void) {
+        (sessionId, self.answer) = (session, answer)
+    }
+
     /// Nobody waits for it any more.
     func cancel() {
         answer = nil
@@ -174,7 +194,7 @@ final class LibraryFilm {
             let item = Handed(value: item)
             let why = (info?[PHImageErrorKey] as? Error)?.localizedDescription
             Task { @MainActor in
-                self?.finish(item.value.map(Found.video) ?? .nothing(why))
+                self?.finish(item.value.map { .video($0, nil) } ?? .nothing(why))
             }
         }
         cancelRequest = { PHImageManager.default().cancelImageRequest(request) }
@@ -222,6 +242,80 @@ final class LibraryFilm {
         }
 
         var whole: Data { lock.withLock { data } }
+    }
+}
+
+/// The next slide's film, on its way while this slide is on screen (task #217). A video from iCloud takes a
+/// second or two to begin, and now and then never does, so this asks for a second one in time as well.
+@MainActor
+final class FilmAhead {
+    /// Asks for it, for the second time if `again`. Without a request, the answer has come already.
+    typealias Ask = (_ again: Bool, _ answer: @escaping (LibraryFilm.Found) -> Void) -> LibraryFilm?
+
+    enum State {
+        /// `again`: this is the second one.
+        case here(LibraryFilm.Found, again: Bool)
+        case coming(LibraryFilm)
+        case none
+    }
+
+    let id: String
+    let motion: Bool
+    private let ask: Ask
+    private var request: LibraryFilm?
+    private var found: LibraryFilm.Found?
+    private var again = false
+    private var patience: Task<Void, Never>?
+
+    init(id: String, motion: Bool, ask: @escaping Ask) {
+        (self.id, self.motion, self.ask) = (id, motion, ask)
+        start()
+    }
+
+    private func start() {
+        request = ask(again) { [weak self] in self?.got($0) }
+    }
+
+    private func got(_ film: LibraryFilm.Found) {
+        request = nil
+        guard case .video(let item, _) = film else {
+            found = film
+            return
+        }
+        // Without a player it doesn't load anything.
+        let player = AVPlayer(playerItem: item)
+        player.isMuted = true
+        found = .video(item, player)
+        guard !again else { return }
+        patience = Task { [weak self] in
+            var wait = FirstPictureWait(again: false, hurried: true)
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self else { return }
+                guard item.status != .readyToPlay else { return }
+                guard wait.next(.init(of: item), visible: true, at: .now) != .wait else { continue }
+                blazeTrace("film ahead: nothing came of it, asking again")
+                self.again = true
+                self.found = nil
+                return self.start()
+            }
+        }
+    }
+
+    /// It's wanted now, or never.
+    func handOver() -> State {
+        patience?.cancel()
+        patience = nil
+        defer { (request, found) = (nil, nil) }
+        if case .video(let item, _) = found, item.status == .failed { return .none }
+        if let found { return .here(found, again: again) }
+        return request.map { .coming($0) } ?? .none
+    }
+
+    func cancel() {
+        patience?.cancel()
+        request?.cancel()
+        (request, found, patience) = (nil, nil, nil)
     }
 }
 

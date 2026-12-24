@@ -124,7 +124,7 @@ final class NativeVideoPlayer {
     init(
         item: AVPlayerItem, loader: ArchiveVideoLoader?, muted: Bool, sessionId: UInt64,
         scaleMode: UInt8, canvas: MetalCanvasNSView, model: CoreModel, startSecs: Double = 0,
-        streamed: Bool = false
+        streamed: Bool = false, warm: AVPlayer? = nil
     ) {
         self.sessionId = sessionId
         self.streamed = streamed
@@ -134,7 +134,7 @@ final class NativeVideoPlayer {
         self.resourceLoader = loader
         self.item = item
         self.startSecs = startSecs
-        player = AVPlayer(playerItem: item)
+        player = warm ?? AVPlayer(playerItem: item)
         player.volume = model.movieGain
         player.isMuted = muted
         // Hold the last frame at EOS (parity: end-of-stream parks; `P` replays).
@@ -213,6 +213,8 @@ final class NativeVideoPlayer {
                 }
             }
         }
+        // One that was asked for ahead may have been ready for a while.
+        if item.status == .readyToPlay { Task { await openOrHandOver() } }
         // Playback state → the core proxy (only once revealed, so the pre-roll paused
         // state doesn't masquerade as a user pause).
         timeControlObs = player.observe(\.timeControlStatus, options: [.new]) {
@@ -265,16 +267,15 @@ final class NativeVideoPlayer {
     }
 
     /// Call `otherwise` when nothing comes of this item (see `FirstPictureWait`).
-    func expectFirstPicture(again: Bool, otherwise: @escaping (FirstPictureWait.Next) -> Void) {
+    func expectFirstPicture(
+        again: Bool, hurried: Bool, otherwise: @escaping (FirstPictureWait.Next) -> Void
+    ) {
         firstPicture = Task { [weak self] in
-            var wait = FirstPictureWait(again: again)
+            var wait = FirstPictureWait(again: again, hurried: hurried)
             while true {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self, !self.stopped, !self.started else { return }
-                let loaded = self.item.loadedTimeRanges.map { $0.timeRangeValue.duration.seconds }
-                let sign = FirstPictureWait.Sign(
-                    ready: self.item.status == .readyToPlay,
-                    loaded: loaded.filter(\.isFinite).reduce(0, +))
+                let sign = FirstPictureWait.Sign(of: self.item)
                 let visible = self.canvas?.window?.occlusionState.contains(.visible) ?? false
                 let next = wait.next(sign, visible: visible, at: .now)
                 guard next != .wait else { continue }

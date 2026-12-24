@@ -4822,6 +4822,10 @@ fn map_effect(e: contract::CoreEffect) -> ffi::CoreEffectFfi {
             muted,
             start_secs,
         } => E::PlayVideoBytes(name, session_id.0, muted, start_secs),
+        C::PrepareLibraryVideo(film) => {
+            let film = film.unwrap_or_default();
+            E::PrepareLibraryVideo(film.id, film.motion, film.may_download)
+        }
         C::PlayLibraryVideo {
             may_download,
             id,
@@ -5845,6 +5849,7 @@ mod ffi {
         // A photo library's video, or a Live Photo's film (id, motion, session_id, muted,
         // start_secs): the host asks Photos for it (task #88).
         PlayLibraryVideo(String, bool, bool, u64, bool, f64),
+        PrepareLibraryVideo(String, bool, bool),
         // Sample-buffer video (video-overhaul Phase 3): open the clip in the
         // AVSampleBufferDisplayLayer presenter (session_id, muted, start_secs). FFmpeg
         // (Rust) demuxes; the host opens the demuxer via open_stashed_demux(session_id)

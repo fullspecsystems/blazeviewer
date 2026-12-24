@@ -499,6 +499,16 @@ pub enum CoreEvent {
     //   DialogResult(..)             — per-dialog result payloads
 }
 
+/// A film of the open photo library that will be wanted soon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilmAhead {
+    pub id: String,
+    /// A Live Photo's.
+    pub motion: bool,
+    /// `false`: only if it's on this Mac already.
+    pub may_download: bool,
+}
+
 /// An effect the core asks the shell to carry out. The core never touches the window,
 /// menu, dialogs, or panels directly — it returns these and the shell (on its main
 /// thread/actor) executes them.
@@ -714,6 +724,8 @@ pub enum CoreEffect {
     /// Play a video of the open photo library, or with `motion` the film of a Live Photo (task #88).
     /// There's no file: the shell asks Photos for `id`, which may take a while or fail, and says so
     /// through `native_video_failed`. A [`Self::StopVideo`] calls that off as well.
+    /// The next slide's, or none any more. It's got ready, and only shown when it's played.
+    PrepareLibraryVideo(Option<FilmAhead>),
     PlayLibraryVideo {
         /// `false`: only if it's on this Mac already.
         may_download: bool,

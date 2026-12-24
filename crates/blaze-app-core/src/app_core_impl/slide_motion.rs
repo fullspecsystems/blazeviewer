@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ends::Step;
+use crate::library_fetch::UNATTENDED;
 use crate::slide_motion::{Kind, Next, Sees, Slide};
 use crate::video::VideoSessionState as State;
 
@@ -28,17 +29,17 @@ impl AppCore {
     /// The slideshow has started what plays here. Then Space goes on to the next slide, and when it can't
     /// be played, nobody is told.
     pub(super) fn slide_plays(&self) -> bool {
-        self.slideshow.on && self.slide.is_some()
+        self.slideshow.on && self.slides.here.is_some()
     }
 
-    /// Whether a video may still come from iCloud: always for someone who asks for it. A slideshow may be
-    /// running for an empty room, for days.
+    /// Whether a video may still come from iCloud: always for someone who asks for it.
     #[cfg(target_os = "macos")]
     pub(super) fn video_may_download(&self) -> bool {
-        use crate::library_fetch::UNATTENDED;
-        if !self.slide_plays() {
-            return true;
-        }
+        !self.slide_plays() || self.slide_may_download()
+    }
+
+    /// A slideshow may be running for an empty room, for days.
+    fn slide_may_download(&self) -> bool {
         let there = |lib: &crate::library_fetch::LibraryFetch| {
             let touched = lib.touched.unwrap_or(self.now);
             lib.may_download() && self.now.saturating_duration_since(touched) < UNATTENDED
@@ -49,15 +50,16 @@ impl AppCore {
     /// `busy` = the slideshow is waiting for something else.
     pub(super) fn tick_slide_motion(&mut self, busy: bool) -> SlideMotion {
         if !self.slides_move() {
-            (self.slide, self.slide_looked) = (None, None);
+            (self.slides.here, self.slides.looked) = (None, None);
+            self.prepare_film(None);
             return SlideMotion::No;
         }
         let now = self.now;
         if busy {
-            if let Some(slide) = &mut self.slide {
+            if let Some(slide) = &mut self.slides.here {
                 slide.hold(now);
             }
-            return match self.slide {
+            return match self.slides.here {
                 Some(_) => SlideMotion::Yes(None),
                 None => SlideMotion::No,
             };
@@ -66,26 +68,30 @@ impl AppCore {
             return SlideMotion::No; // the next slide is on its way
         };
         let key = (self.content_gen, item);
-        if self.slide.is_none_or(|s| s.key != key) {
-            self.slide = None;
+        if self.slides.here.is_none_or(|s| s.key != key) {
+            self.slides.here = None;
             let Some(kind) = self.slide_kind(item) else {
-                self.slide_looked = Some(key);
+                self.slides.looked = Some(key);
+                self.prepare_next_slide();
                 return SlideMotion::No;
             };
             if self.slide_sees(item) == Sees::Nothing && !self.can_play_slide(item) {
                 return SlideMotion::No;
             }
             let up = self.last_present.unwrap_or(now);
-            self.slide = Some(Slide::new(key, kind, up, now));
-            self.slide_looked = Some(key);
+            self.slides.here = Some(Slide::new(key, kind, up, now));
+            self.slides.looked = Some(key);
             if self.slide_sees(item) == Sees::Nothing {
                 self.play_slide(item);
             }
         }
         let sees = self.slide_sees(item);
+        if sees != Sees::Waiting {
+            self.prepare_next_slide(); // not while this one needs the connection
+        }
         let repeats = self.live_photo_repeats();
         let (time, from) = (self.slideshow.interval, self.slideshow.adjusted_at);
-        let Some(slide) = &mut self.slide else {
+        let Some(slide) = &mut self.slides.here else {
             return SlideMotion::No;
         };
         if repeats {
@@ -101,7 +107,7 @@ impl AppCore {
                 SlideMotion::Yes(Some(now + self.frame_interval))
             }
             Next::GoOn => {
-                self.slide = None;
+                self.slides.here = None;
                 self.take_step(self.last_nav, Step::Slideshow);
                 SlideMotion::Yes(Some(now + self.frame_interval))
             }
@@ -115,8 +121,39 @@ impl AppCore {
         let item = self
             .displayed_item
             .filter(|_| self.slides_move() && !busy && self.target_caught_up())?;
-        let looked = self.slide_looked == Some((self.content_gen, item));
+        let looked = self.slides.looked == Some((self.content_gen, item));
         (!looked).then(|| self.now + self.frame_interval)
+    }
+
+    /// A film from iCloud takes a while to begin, so it's asked for while the slide before it is up.
+    fn prepare_next_slide(&mut self) {
+        if !self.source.remote() {
+            return;
+        }
+        let next = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.after.first().copied());
+        let film = |kind| matches!(kind, Kind::Video | Kind::LivePhoto);
+        let next = next.filter(|&i| self.slide_kind(i).is_some_and(film));
+        self.prepare_film(next);
+    }
+
+    fn prepare_film(&mut self, item: Option<usize>) {
+        let key = item.map(|i| (self.content_gen, i));
+        if self.slides.ahead == key {
+            return;
+        }
+        self.slides.ahead = key;
+        let film = item.and_then(|i| {
+            Some(contract::FilmAhead {
+                id: self.source.stable_id(i)?.to_owned(),
+                motion: self.library_live_photo(i),
+                may_download: self.slide_may_download(),
+            })
+        });
+        self.effects
+            .push(contract::CoreEffect::PrepareLibraryVideo(film));
     }
 
     /// What moves on it, if anything does. Not a disc's titles: those are films someone picks.

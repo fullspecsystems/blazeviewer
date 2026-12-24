@@ -3403,6 +3403,8 @@ final class CoreModel {
     @ObservationIgnored private var nativeVideo: NativeVideoPlayer?
     /// A photo library's video that Photos hasn't handed over yet (task #88).
     @ObservationIgnored private var libraryFilm: LibraryFilm?
+    /// The next slide's.
+    @ObservationIgnored private var filmAhead: FilmAhead?
 
     /// The active sample-buffer video presenter (video-overhaul Phase 3): FFmpeg
     /// (Rust) demux → `AVSampleBufferDisplayLayer`, for containers `AVPlayer` can't
@@ -3545,6 +3547,8 @@ final class CoreModel {
             playLibraryVideo(
                 id: id.toString(), motion: motion, mayDownload: mayDownload, sessionId: sessionId,
                 startSecs: startSecs)
+        case .PrepareLibraryVideo(let id, let motion, let mayDownload):
+            prepareLibraryVideo(id: id.toString(), motion: motion, mayDownload: mayDownload)
         case .PlaySampleBuffer(let sessionId, let muted, let startSecs):
             playSampleBufferVideo(sessionId: sessionId, muted: muted, startSecs: startSecs)
         case .RequestVideoPoster(let requestId, let item, let name, let maxEdge):
@@ -4167,6 +4171,10 @@ final class CoreModel {
         nativeVideo?.stop()
         nativeVideo = nil
         resetVideoControls()
+        // The second try of this one leaves the next slide's alone.
+        let ahead = again ? nil : filmAhead
+        if !again { filmAhead = nil }
+        var again = again
         let play = { [weak self] (found: LibraryFilm.Found) in
             guard let self else { return }
             self.libraryFilm = nil
@@ -4175,13 +4183,13 @@ final class CoreModel {
             // As it is now: Photos may have taken a while, and M works meanwhile.
             let muted = menu.mute_live_audio
             switch found {
-            case .video(let item):
+            case .video(let item, let warm):
                 let player = NativeVideoPlayer(
                     item: item, loader: nil, muted: muted, sessionId: sessionId,
                     scaleMode: menu.scale, canvas: canvas, model: self, startSecs: startSecs,
-                    streamed: true)
+                    streamed: true, warm: warm)
                 self.nativeVideo = player
-                player.expectFirstPicture(again: again) { [weak self, weak player] next in
+                player.expectFirstPicture(again: again, hurried: menu.slideshow) { [weak self, weak player] next in
                     guard let self, let player, self.nativeVideo === player else { return }
                     if next == .askAgain {
                         return self.playLibraryVideo(
@@ -4209,17 +4217,56 @@ final class CoreModel {
             }
             self.kick()
         }
+        if let ahead, ahead.id == id, ahead.motion == motion {
+            switch ahead.handOver() {
+            case .here(.nothing(let why), _):
+                // Not while the core is still at it.
+                DispatchQueue.main.async { play(.nothing(why)) }
+                return
+            case .here(let found, let second):
+                again = second
+                return play(found)
+            case .coming(let film):
+                film.isWanted(by: sessionId, answer: play)
+                libraryFilm = film
+                return
+            case .none: break
+            }
+        }
+        ahead?.cancel()
+        libraryFilm = requestFilm(
+            id: id, motion: motion, mayDownload: mayDownload, sessionId: sessionId, again: again,
+            answer: play)
+    }
+
+    private func requestFilm(
+        id: String, motion: Bool, mayDownload: Bool, sessionId: UInt64, again: Bool,
+        answer: @escaping (LibraryFilm.Found) -> Void
+    ) -> LibraryFilm? {
         // A folder that plays a library, in test builds only.
         let file = core.pretend_film(id, motion).toString()
         guard file.isEmpty else {
-            guard motion, file.contains("loop") else {
-                return play(.video(PretendStream.item(file, again: again)))
+            if motion, file.contains("loop") {
+                Task { if let found = await PretendStream.repeated(file) { answer(found) } }
+            } else {
+                answer(.video(PretendStream.item(file, again: again), nil))
             }
-            Task { if let found = await PretendStream.repeated(file) { play(found) } }
-            return
+            return nil
         }
-        libraryFilm = LibraryFilm(
-            id: id, motion: motion, mayDownload: mayDownload, sessionId: sessionId, answer: play)
+        return LibraryFilm(
+            id: id, motion: motion, mayDownload: mayDownload, sessionId: sessionId, answer: answer)
+    }
+
+    /// `CoreEffect::PrepareLibraryVideo` (task #217). Without an id, none is wanted any more.
+    private func prepareLibraryVideo(id: String, motion: Bool, mayDownload: Bool) {
+        filmAhead?.cancel()
+        filmAhead = nil
+        guard !id.isEmpty else { return }
+        filmAhead = FilmAhead(id: id, motion: motion) { [weak self] again, answer in
+            self?.requestFilm(
+                id: id, motion: motion, mayDownload: mayDownload, sessionId: 0, again: again,
+                answer: answer)
+        }
     }
 
     /// `CoreEffect::RequestVideoPoster` (macOS archive-video posters, task #30): pull the

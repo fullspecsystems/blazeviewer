@@ -49,11 +49,23 @@ pub(crate) enum Next {
     GiveUp,
 }
 
+/// The deck and the item.
+pub(crate) type Key = (u64, usize);
+
+#[derive(Clone, Debug, Default)]
+pub struct Slides {
+    /// The slide on screen, when something moves on it.
+    pub(crate) here: Option<Slide>,
+    /// The last one that was looked at for something that moves.
+    pub(crate) looked: Option<Key>,
+    /// The one whose film was asked for ahead.
+    pub(crate) ahead: Option<Key>,
+}
+
 /// The slide on screen, when there's something that moves on it.
 #[derive(Clone, Copy, Debug)]
 pub struct Slide {
-    /// The deck and the item.
-    pub(crate) key: (u64, usize),
+    pub(crate) key: Key,
     pub(crate) kind: Kind,
     /// When it came up.
     up: Instant,
@@ -67,7 +79,7 @@ pub struct Slide {
 }
 
 impl Slide {
-    pub(crate) fn new(key: (u64, usize), kind: Kind, up: Instant, now: Instant) -> Self {
+    pub(crate) fn new(key: Key, kind: Kind, up: Instant, now: Instant) -> Self {
         Self {
             key,
             kind,

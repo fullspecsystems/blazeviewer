@@ -1234,8 +1234,7 @@ impl App {
             nav_tip: Default::default(),
             passing: Default::default(),
             ends: Default::default(),
-            slide: None,
-            slide_looked: None,
+            slides: Default::default(),
             shows_dates: true, // the pill in panels_ui/date_pill.rs (task #274)
             wait_started: None,
             pie_finish: None,
@@ -4337,6 +4336,7 @@ impl App {
                     contract::CoreEffect::PlayVideo { .. }
                     | contract::CoreEffect::PlayVideoBytes { .. }
                     | contract::CoreEffect::PlayLibraryVideo { .. }
+                    | contract::CoreEffect::PrepareLibraryVideo(_)
                     | contract::CoreEffect::PlaySampleBuffer { .. }
                     | contract::CoreEffect::RequestVideoPoster { .. }
                     | contract::CoreEffect::PauseVideo { .. }

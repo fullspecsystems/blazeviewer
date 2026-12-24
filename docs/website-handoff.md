@@ -15,7 +15,7 @@ the published manual. Use the Git history of this file for earlier releases.
   about a minute.
 - **Space** goes on to the next slide, also during a video the slideshow started. **P** pauses the video, and the slideshow with it.
 - Nothing holds it up: a video that isn't moving after 6 seconds makes way, without a message. Sound follows Mute (M).
-- Photos library (Mac): an hour after the last key, click or movement, no more videos are fetched from iCloud. Those already on the Mac
+- Photos library (Mac): the next slide's video starts loading while the slide before it is up. An hour after the last key, click or movement, no more videos are fetched from iCloud. Those already on the Mac
   still play. The same goes for Conserve disk space, Low Data Mode and a nearly full disk.
 - Screenshot affected: Settings ▸ General.
 
