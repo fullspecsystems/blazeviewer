@@ -107,6 +107,7 @@ impl AppCore {
         }
         if self.displayed_item != Some(item) {
             self.stop_playback();
+            self.leave_the_end();
             self.playlist.jump_to(item);
             if self.join_new(None) || self.close_gaps(Nav::Forward) {
                 return;

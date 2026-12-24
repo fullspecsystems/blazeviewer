@@ -893,6 +893,8 @@ pub struct AppCore {
     pub nav_tip: crate::nav_tip::NavTip,
     /// Whether someone is moving fast, for the dates going by ([`AppCore::date_passing`]).
     pub passing: crate::dates::Passing,
+    /// Whether someone was told that this is the end of the list.
+    pub ends: crate::ends::Ends,
     /// The shell can show those dates. Without that the info line stays as it is.
     pub shows_dates: bool,
     /// When the current decode-wait started, for the delayed loading pie.

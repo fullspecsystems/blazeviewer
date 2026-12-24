@@ -349,7 +349,12 @@ impl AppCore {
         }
     }
 
+    /// Go to another photo because someone pressed something.
     pub fn advance(&mut self, nav: Nav) {
+        self.take_step(nav, Step::Press);
+    }
+
+    pub(super) fn take_step(&mut self, nav: Nav, how: Step) {
         self.disc_fallback = None;
         // Any in-deck navigation ends an Open-Parent (⌘↑) climb: the next ⌘↑ must restart
         // from the folder you navigated to, not resume from the stale climb rung (which would
@@ -365,6 +370,10 @@ impl AppCore {
         if self.displayed_item != self.target_item {
             return;
         }
+        if self.stops_at_the_end(nav, how) {
+            return;
+        }
+        self.leave_the_end();
         // Motion on screen (an animation or a Live Photo session) is replaced by the next
         // item's present; when the index doesn't change (a one-item deck) nothing would
         // replace it, so the still is put back below (task #216 plan §4.4).
@@ -391,7 +400,11 @@ impl AppCore {
                 Nav::RandomPrev => self.playlist.random_prev(),
             }
         }
-        if self.join_new(Some((nav, from))) || self.close_gaps(nav) {
+        if self.join_new(Some((nav, from))) {
+            return;
+        }
+        self.say_went_round(nav, from, how);
+        if self.close_gaps(nav) {
             return;
         }
         self.follow_playlist();

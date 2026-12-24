@@ -67,6 +67,7 @@ pub mod delete;
 pub mod describe;
 pub mod dir_scan;
 pub mod documentation;
+pub mod ends;
 pub mod engine;
 pub mod export;
 pub mod export_panel;

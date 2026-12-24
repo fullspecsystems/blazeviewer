@@ -1233,6 +1233,7 @@ impl App {
             toast_seq: 0,
             nav_tip: Default::default(),
             passing: Default::default(),
+            ends: Default::default(),
             shows_dates: true, // the pill in panels_ui/date_pill.rs (task #274)
             wait_started: None,
             pie_finish: None,

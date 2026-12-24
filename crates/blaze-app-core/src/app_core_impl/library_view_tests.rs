@@ -799,6 +799,9 @@ fn a_photo_that_goes_elsewhere_leaves_the_one_on_screen_alone() {
     r.forward();
     assert_eq!(r.at().1.as_deref(), Some("e"));
     r.forward();
+    assert_eq!(r.at().1.as_deref(), Some("e"), "the last one there is");
+    r.pass(900);
+    r.forward();
     assert_eq!(r.at().1.as_deref(), Some("a"));
 }
 
@@ -840,16 +843,29 @@ fn no_way_of_moving_shows_a_photo_thats_gone() {
         for (n, &from) in left.iter().enumerate() {
             for nav in [Nav::Forward, Nav::Backward, Nav::Random, Nav::RandomPrev] {
                 let mut r = opened();
+                r.core.native_toast = true;
                 r.core.thumb_jump(from);
                 r.pass(16);
                 r.fake.lose(&ids);
                 r.pass(16);
                 let deck = r.core.content_gen;
                 assert_eq!(r.at().1, Some(name(from)), "{ids} went");
+                let about = format!("{ids} went, {nav:?} from {}", name(from));
                 r.core.advance(nav);
                 r.pass(50);
+                let end = match nav {
+                    Nav::Forward => n + 1 == left.len(),
+                    Nav::Backward => n == 0,
+                    _ => false,
+                };
+                if end {
+                    assert_eq!(r.at().1, Some(name(from)), "{about}");
+                    assert!(r.said().unwrap().starts_with("This is the "), "{about}");
+                    r.pass(900);
+                    r.core.advance(nav);
+                    r.pass(50);
+                }
                 let to = r.at().1.unwrap();
-                let about = format!("{ids} went, {nav:?} from {}", name(from));
                 assert!(left.iter().any(|&i| name(i) == to), "{about}: {to}");
                 let step = match nav {
                     Nav::Forward => Some(1),
@@ -1283,10 +1299,20 @@ fn thumbnails_say_when_a_photo_was_taken() {
 #[test]
 fn the_date_goes_by_while_a_key_is_held() {
     use crate::settings::PassingDate;
+    // To and fro: there are only six, and it stops at the ends.
     let held = |r: &mut Rig, ms: u64| {
-        r.core.held.insert(crate::BlazeKey::Space, Action::Next);
         r.core.hold_start = Some(r.core.now);
         for _ in 0..ms / 8 {
+            let at = r.core.playlist.current().unwrap();
+            let key = match r.core.held.values().next() {
+                Some(Action::Next) if at + 1 == r.core.source.len() => Some(Action::Prev),
+                Some(Action::Prev) if at == 0 => Some(Action::Next),
+                None => Some(Action::Next),
+                _ => None,
+            };
+            if let Some(action) = key {
+                r.core.held.insert(crate::BlazeKey::Space, action);
+            }
             r.pass(8);
         }
     };
@@ -1921,4 +1947,92 @@ fn how_long_it_takes_with_a_huge_library() {
         time("take one out", &|c| c.toggle_selected());
         time("deselect all", &|c| c.deselect_all());
     }
+}
+
+/// The owner, 2026-12-24: "we need some affordance to show that you wrapped around". The other end of a
+/// library is years away, so it stops first.
+#[test]
+fn a_library_stops_at_its_ends_and_goes_round_when_asked_again() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    let key = |a| r.core.keymap.menu_hint(a, false).unwrap().shortcut_label();
+    let (next, prev) = (key(Action::Next), key(Action::Prev));
+    let here = |r: &Rig| r.at().1.unwrap();
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    let newest =
+        format!("This is the newest photo. {next} goes back, {prev} starts from the oldest.");
+    assert_eq!((here(&r), r.said()), ("a".into(), Some(&*newest)));
+    // Quick taps haven't read it yet, and holding the key isn't an answer.
+    for _ in 0..3 {
+        r.core.advance(Nav::Backward);
+        r.pass(100);
+    }
+    r.core.held.insert(crate::BlazeKey::Backspace, Action::Prev);
+    r.core.hold_start = Some(r.core.now);
+    r.pass(1500);
+    r.core.held.clear();
+    assert_eq!((here(&r), r.said()), ("a".into(), Some(&*newest)));
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    assert_eq!((here(&r), r.said()), ("f".into(), None), "round it goes");
+    // The other end, and this time someone turns back.
+    r.core.advance(Nav::Forward);
+    r.pass(1000);
+    let oldest = format!("This is the oldest photo. {prev} goes on, {next} goes to the newest.");
+    assert_eq!((here(&r), r.said()), ("f".into(), Some(&*oldest)));
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    assert_eq!((here(&r), r.said()), ("e".into(), None));
+    // The message has long gone: whoever presses now hasn't seen it.
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    r.core.advance(Nav::Forward);
+    r.pass(8000);
+    r.core.advance(Nav::Forward);
+    r.pass(50);
+    assert_eq!((here(&r), r.said()), ("f".into(), Some(&*oldest)));
+}
+
+#[test]
+fn a_held_key_stops_at_the_end_of_a_library() {
+    let mut r = opened();
+    r.core.native_toast = true;
+    r.core.held.insert(crate::BlazeKey::Space, Action::Next);
+    r.core.hold_start = Some(r.core.now);
+    r.pass(6000);
+    assert_eq!(r.at().1.as_deref(), Some("f"));
+    assert_eq!(r.said(), None, "said once, and gone again");
+}
+
+/// Albums keep the order someone gave them, and are mostly small.
+#[test]
+fn an_album_goes_round_like_a_folder() {
+    let mut r = opened();
+    r.core.open_collection(album("1"));
+    r.settle();
+    assert_eq!(r.at().1.as_deref(), Some("b"));
+    r.core.advance(Nav::Backward);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("d"));
+}
+
+#[test]
+fn a_slideshow_goes_round_a_library_and_says_so() {
+    let mut r = opened();
+    r.jump("f");
+    r.pass(50);
+    r.core.native_toast = true;
+    r.core.dispatch_action(Action::SlideshowToggle);
+    let mut said = Vec::new();
+    for _ in 0..80 {
+        r.pass(100);
+        said.extend(r.said().map(String::from));
+    }
+    assert!(r.core.slideshow.on);
+    assert_ne!(r.at().1.as_deref(), Some("f"));
+    assert!(
+        said.contains(&"Back to the newest photo".into()),
+        "{said:?}"
+    );
 }

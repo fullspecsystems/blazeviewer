@@ -27,6 +27,7 @@ mod delete;
 mod describe;
 mod dir_scan;
 mod disc_titles;
+mod ends;
 mod export;
 mod export_panel;
 mod export_preview;
@@ -88,6 +89,7 @@ use crate::app_core::VideoOsd;
 use crate::blaze_key::BlazeKey;
 use crate::contract;
 use crate::decode_pool::Outcome;
+use crate::ends::Step;
 use crate::engine::*;
 use crate::keymap::Keymap;
 use crate::launch::{LaunchOverrides, StartAt};
@@ -374,6 +376,7 @@ impl AppCore {
             toast_seq: 0,
             nav_tip: Default::default(),
             passing: Default::default(),
+            ends: Default::default(),
             shows_dates: false,
             wait_started: None,
             pie_finish: None,
@@ -1689,7 +1692,7 @@ impl AppCore {
             );
             let due = timing::elapsed_since(self.last_present, now, interval);
             if past_delay && caught_up && due {
-                self.advance(dir);
+                self.take_step(dir, Step::Held);
             } else if !caught_up {
                 self.try_present_target();
             }
@@ -1742,7 +1745,7 @@ impl AppCore {
                 .map(|t| now.saturating_duration_since(t))
                 .unwrap_or(Duration::ZERO);
             if caught_up && self.slideshow.is_due(since_shown) {
-                self.advance(self.last_nav);
+                self.take_step(self.last_nav, Step::Slideshow);
             }
         }
 

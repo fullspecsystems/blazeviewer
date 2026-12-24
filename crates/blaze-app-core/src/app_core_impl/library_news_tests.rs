@@ -200,7 +200,7 @@ fn nothing_joins_while_a_key_is_held() {
     r.core.held.clear();
     r.core.hold_start = None;
     r.hear();
-    assert_eq!(r.step(Nav::Forward).1, "zyabcdefgh");
+    assert_eq!(r.step(Nav::Backward).1, "zyabcdefgh");
 }
 
 /// A phone that syncs a holiday: something new several times a second, for a minute.
