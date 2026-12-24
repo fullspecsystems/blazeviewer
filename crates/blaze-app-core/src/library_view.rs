@@ -10,7 +10,7 @@ use crate::library_change::{Answer, Change, Reply};
 use crate::library_fetch::{Downloads, PhotoProvider, Trouble};
 use crate::library_tree::LibraryTree;
 use blaze_source::library::{Collection, CollectionId, LibraryItem, LibraryOrder};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -154,6 +154,15 @@ pub(crate) enum Going {
 /// 3 ms, all of them some 500.
 pub(crate) const FIRST: usize = 400;
 
+/// Where the newest photo is, for as long as the deck is this one.
+#[derive(Clone, Copy)]
+pub(crate) struct Newest {
+    /// Its number and its length.
+    pub deck: (u64, usize),
+    /// `None`: no photo here has a date.
+    pub at: Option<usize>,
+}
+
 /// What [`LibraryView::again`] is about.
 pub(crate) enum Again {
     /// The names and numbers of the albums.
@@ -204,6 +213,9 @@ pub struct LibraryView {
     pub(crate) spot: RefCell<Option<(Arc<str>, Option<String>)>>,
     /// And its date.
     pub(crate) date: RefCell<Option<Written>>,
+    pub(crate) newest: Cell<Option<Newest>>,
+    /// The way to it that the panel shows (`AppCore::newest_arrow`).
+    pub(crate) arrow: u8,
     /// The time zones of the photos someone has seen, by their ids.
     pub(crate) zones: RefCell<HashMap<Arc<str>, Option<&'static str>>>,
     /// And of each spot of a kilometer or so. Many photos share one.
@@ -249,6 +261,8 @@ impl LibraryView {
             up_since: None,
             spot: RefCell::default(),
             date: RefCell::default(),
+            newest: Cell::default(),
+            arrow: 0,
             zones: RefCell::default(),
             spots: RefCell::default(),
             changes_seen: None,

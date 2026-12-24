@@ -405,6 +405,8 @@ final class CoreModel {
     private(set) var treeUsesFs = false
     /// The rows are a photo library's albums (task #88).
     private(set) var treeIsLibrary = false
+    /// The way to the newest photo of the open album: 0 = this is it, 1 = up the list, 2 = down.
+    private(set) var newestArrow: UInt8 = 0
     /// What to say about the album on screen when it has no photos, or "".
     private(set) var emptyAlbum = ""
     /// The native Thumbnails strip (⇧T, task #83) — the left pane's second tab.
@@ -1439,6 +1441,7 @@ final class CoreModel {
             return
         }
         treeUsesFs = core.tree_uses_fs()
+        newestArrow = core.newest_arrow()
         currentTreePath = core.tree_current_path().toString()
         core.tree_refresh()
         let n = Int(core.tree_row_count())

@@ -1432,7 +1432,74 @@ fn a_date_further_down_is_gone_to_as_soon_as_its_photo_is_there() {
     assert_eq!(r.at().1.as_deref(), Some("f"));
 }
 
-/// Photos says what has left, and Blaze skips that by itself. What has come takes a Refresh.
+/// The arrow in the row of the open album, and the Home key.
+#[test]
+fn an_arrow_leads_to_the_newest_photo() {
+    let mut r = opened();
+    let to = |r: &Rig| r.core.library_view.as_ref().unwrap().arrow;
+    // Only b has a date.
+    assert_eq!((r.at().1.as_deref(), to(&r)), (Some("a"), 2));
+    for (at, arrow) in [("b", 0), ("c", 1), ("f", 1), ("a", 2)] {
+        r.jump(at);
+        r.core.effects.clear();
+        r.pass(50);
+        assert_eq!(to(&r), arrow, "at {at}");
+        r.core.dispatch_action(Action::GoToFirst);
+        r.pass(50);
+        assert_eq!((r.at().1.as_deref(), to(&r)), (Some("b"), 0));
+    }
+    // An album without dates has no newest photo.
+    r.core.click_collection(album("3"));
+    r.settle();
+    assert_eq!(to(&r), 0);
+    // While only the selected photos are shown, it's the first of those.
+    r.core.click_collection(CollectionId::All);
+    r.settle();
+    for at in [2, 4] {
+        r.core.click_selected(at, false);
+    }
+    r.jump("e");
+    r.core.native_thumbs = true;
+    r.core.dispatch_action(Action::ShowSelected);
+    r.pass(50);
+    assert!(r.core.among_selected() && to(&r) == 0);
+    r.core.dispatch_action(Action::GoToFirst);
+    r.pass(50);
+    assert_eq!(r.at().1.as_deref(), Some("c"));
+}
+
+/// The panel draws all its rows anew, so it mustn't hear of every photo that flies by.
+#[test]
+fn the_panel_only_hears_when_the_arrow_changes() {
+    let mut r = opened();
+    r.jump("b");
+    r.pass(200);
+    let mut heard = 0;
+    for _ in 0..4 {
+        r.core.effects.clear();
+        r.core.advance(Nav::Forward);
+        r.pass(50);
+        let effects = r.core.effects.iter();
+        heard += effects
+            .filter(|e| matches!(e, contract::CoreEffect::PanelsChanged))
+            .count();
+    }
+    assert_eq!(heard, 1);
+}
+
+/// In a folder it's the first photo.
+#[test]
+fn home_goes_to_the_first_photo_of_a_folder() {
+    let mut core = test_core();
+    core.source = five_photos();
+    core.playlist = Playlist::new(5, 0).with_cursor(3);
+    core.displayed_item = Some(3);
+    core.dispatch_action(Action::GoToFirst);
+    assert_eq!(core.playlist.current(), Some(0));
+    assert_eq!(core.newest_arrow(), 0);
+}
+
+/// What has come since joins by itself. A Refresh doesn't wait for the next step.
 #[test]
 fn a_refresh_brings_what_is_new_and_stays_at_the_photo() {
     let mut r = opened();

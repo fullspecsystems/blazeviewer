@@ -134,39 +134,98 @@ struct FolderTreePanelView: View {
             if model.treeUsesFs {
                 disclosure(row)
             }
-            // Icon + name — a name click opens the folder (loads its photos).
-            Button(action: { model.activateTreeRow(row.id) }) {
-                HStack(spacing: 6) {
-                    // Solid (not `.secondary`) so folder glyphs stay legible over the
-                    // translucent panel material when bright photo content is behind it.
-                    Image(systemName: icon(row))
-                        .foregroundStyle(row.isCurrent ? Color.accentColor : Color.panelSecondary)
-                        .frame(width: 16)
+            if row.isCurrent && model.newestArrow != 0 {
+                withArrow(row)
+            } else {
+                placeButton(row, icon: true) {
                     if row.count >= 0 && model.treeWidth < Self.roomy {
                         // The name matters more than the number: whole beside it, then at a
                         // readable length, then alone.
                         ViewThatFits(in: .horizontal) {
                             nameAndCount(row, name: name(row).fixedSize())
-                            nameAndCount(
-                                row,
-                                name: name(row).frame(
-                                    idealWidth: 72, maxWidth: .infinity, alignment: .leading))
+                            nameAndCount(row, name: readable(row))
                             name(row).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else {
                         nameAndCount(row, name: name(row))
                     }
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(!row.hasTarget)
         }
         .padding(.leading, CGFloat(row.depth) * 14 + 10)
         .padding(.trailing, 12)
         .padding(.vertical, 3)
         .background(row.isCurrent ? Color.accentColor.opacity(0.14) : Color.clear)
     }
+
+    /// A click on the icon or the name opens the place.
+    private func placeButton(
+        _ row: FolderTreeRow, icon shown: Bool, @ViewBuilder label: () -> some View
+    ) -> some View {
+        Button(action: { model.activateTreeRow(row.id) }) {
+            HStack(spacing: 6) {
+                if shown {
+                    // Solid (not `.secondary`) so folder glyphs stay legible over the
+                    // translucent panel material when bright photo content is behind it.
+                    Image(systemName: icon(row))
+                        .foregroundStyle(row.isCurrent ? Color.accentColor : Color.panelSecondary)
+                        .frame(width: 16)
+                }
+                label()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!row.hasTarget)
+    }
+
+    /// The open album, away from its newest photo. The arrow is a button of its own, so the number
+    /// beside it is one more, that does what the name does.
+    @ViewBuilder
+    private func withArrow(_ row: FolderTreeRow) -> some View {
+        let down = model.newestArrow == 2
+        let go = { model.menuAction("go_to_first") }
+        let help = model.withShortcut("Go to Newest Photo", "go_to_first")
+        if model.treeWidth < Self.narrow {
+            // No room for one more. The name says which album this is, and the icon doesn't.
+            HStack(spacing: 6) {
+                NewestArrow(down: down, width: 16, help: help, action: go)
+                placeButton(row, icon: false) {
+                    name(row).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        } else {
+            let arrow = NewestArrow(down: down, width: 22, help: help, action: go)
+            let count = Button(action: { model.activateTreeRow(row.id) }) { badge(row) }
+                .buttonStyle(.plain)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    placeButton(row, icon: true) { named(name(row).fixedSize()) }
+                    arrow
+                    count
+                }
+                HStack(spacing: 6) {
+                    placeButton(row, icon: true) { named(readable(row)) }
+                    arrow
+                    count
+                }
+                HStack(spacing: 6) {
+                    placeButton(row, icon: true) { named(name(row)) }
+                    arrow
+                }
+            }
+        }
+    }
+
+    private func named(_ name: some View) -> some View {
+        HStack(spacing: 0) {
+            name
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Under this width the arrow takes the icon's place.
+    private static let narrow: CGFloat = 160
 
     /// From this width on a name and its number have room side by side.
     private static let roomy: CGFloat = 240
@@ -178,20 +237,30 @@ struct FolderTreePanelView: View {
             .fontWeight(row.isCurrent ? .semibold : .regular)
     }
 
+    /// Cut short, but not beyond recognition.
+    private func readable(_ row: FolderTreeRow) -> some View {
+        name(row).frame(idealWidth: 72, maxWidth: .infinity, alignment: .leading)
+    }
+
     private func nameAndCount(_ row: FolderTreeRow, name: some View) -> some View {
         HStack(spacing: 6) {
             name
             Spacer(minLength: 6)
-            if row.count >= 0 {
-                Text("\(row.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(.quaternary, in: Capsule())
-            }
+            badge(row)
+        }
+    }
+
+    @ViewBuilder
+    private func badge(_ row: FolderTreeRow) -> some View {
+        if row.count >= 0 {
+            Text("\(row.count)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.quaternary, in: Capsule())
         }
     }
 
@@ -246,5 +315,32 @@ private struct TreeContentHeight: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// Back to the newest photo (the owner's wish, 2026-12-23). It's no taller than the text beside it, so
+/// the rows stay where they are when it comes and goes.
+private struct NewestArrow: View {
+    let down: Bool
+    let width: CGFloat
+    let help: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: down ? "arrow.down.to.line" : "arrow.up.to.line")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(hovered ? Color.white : Color.accentColor)
+                .frame(width: width, height: 16)
+                .background(
+                    hovered ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(help)
+        .accessibilityLabel("Go to Newest Photo")
     }
 }

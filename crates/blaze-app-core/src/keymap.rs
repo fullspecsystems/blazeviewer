@@ -226,6 +226,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::Prev,
             Action::Random,
             Action::RandomPrev,
+            Action::GoToFirst,
             Action::PanLeft,
             Action::PanRight,
             Action::PanUp,
@@ -812,6 +813,7 @@ fn default_bindings() -> Vec<(Action, Vec<KeyChord>)> {
                 "Ctrl+G"
             },
         ),
+        one(Action::GoToFirst, "Home"),
         (Action::PrevFolder, vec![p("Alt+Left"), p("PageUp")]),
         (Action::NextFolder, vec![p("Alt+Right"), p("PageDown")]),
         // Quick Full Screen (our borderless speed mode, distinct from the OS's native

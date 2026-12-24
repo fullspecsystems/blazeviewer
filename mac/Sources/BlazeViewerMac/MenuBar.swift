@@ -156,6 +156,7 @@ final class MenuBar: NSObject {
         "prev_folder": ("Previous Folder", "Previous Album"),
         "next_folder": ("Next Folder", "Next Album"),
         "go_to_page": ("Go to Page…", "Go to Date/Time…"),
+        "go_to_first": ("First Photo", "Newest Photo"),
     ]
     /// Commands that make no sense in a photo library, or don't work there yet.
     static let notInLibrary: Set<String> = [
@@ -665,6 +666,7 @@ final class MenuBar: NSObject {
         // between sibling folders — Blaze Viewer has no back/forward history to shadow).
         main.addItem(submenu("Go", [
             item("go_to_page", "Go to Page…", enabled: false),
+            item("go_to_first", "First Photo"),
             sep(),
             {
                 let up = item("open_parent", "Enclosing Folder", key: "\u{F700}")

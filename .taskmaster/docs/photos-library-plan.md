@@ -511,6 +511,11 @@ from these tests, not from the code.
     breakages. With a real library: owed, on a Mac with less room than photos.
   - **Low Data Mode and metered connections are built.** Checked with made-up connections and against the real system
     call on one Mac with a free connection. Owed: a look on a hotspot, and with Low Data Mode on.
+  - **Back to the newest photo** (2026-12-23, the owner's wish): an arrow in the row of the open album while
+    another photo is up, and Home (`Action::GoToFirst`, which goes to the first photo in a folder). In a panel
+    under 160 points the arrow takes the icon's place.
+  - Originals that Photos downloaded were still there after 25 hours, with about 100 GB free (Giz, macOS 27).
+    What happens on a nearly full disk is still open (Q2).
   - **Refresh is built**, for folders too (`refresh_cmd`): it reads the album and the list of albums again and stays at
     the photo. A library on Windows or Linux would get it for free.
   - Owed before a release: the changelog and the website handoff for the library itself, and the Fixed entry that

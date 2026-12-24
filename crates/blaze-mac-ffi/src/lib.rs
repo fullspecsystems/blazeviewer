@@ -1999,6 +1999,11 @@ impl AppCoreHandle {
         titles.get(which).copied().unwrap_or_default()
     }
 
+    /// The way to the newest photo of the open album: 0 = this is it, 1 = up the list, 2 = down.
+    fn newest_arrow(&self) -> u8 {
+        self.core.newest_arrow()
+    }
+
     /// The photo on screen is a favorite.
     fn is_favorite_here(&self) -> bool {
         let here = self.core.displayed_item;
@@ -6356,6 +6361,7 @@ mod ffi {
         fn library_can_change(&self) -> bool;
         fn can_remove_from_album(&self) -> bool;
         fn library_delete_title(&self, which: usize) -> &'static str;
+        fn newest_arrow(&self) -> u8;
         fn is_favorite_here(&self) -> bool;
         fn album_slot_title(&self, slot: usize) -> String;
         fn library_changes_offered(&self) -> bool;

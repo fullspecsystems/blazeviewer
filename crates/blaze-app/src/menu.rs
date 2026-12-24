@@ -78,6 +78,7 @@ pub mod ids {
     pub const OPEN_PARENT: &str = "open_parent";
     pub const PREV_FOLDER: &str = "prev_folder";
     pub const GO_TO_PAGE: &str = "go_to_page";
+    pub const GO_TO_FIRST: &str = "go_to_first";
     pub const NEXT_FOLDER: &str = "next_folder";
 
     pub const NEXT: &str = "next";
@@ -321,6 +322,7 @@ pub enum MenuAction {
     OpenParent,
     PrevFolder,
     GoToPage,
+    GoToFirst,
     NextFolder,
     Next,
     Previous,
@@ -400,6 +402,7 @@ impl MenuAction {
             MenuAction::OpenParent => Action::OpenParent,
             MenuAction::PrevFolder => Action::PrevFolder,
             MenuAction::GoToPage => Action::GoToPage,
+            MenuAction::GoToFirst => Action::GoToFirst,
             MenuAction::NextFolder => Action::NextFolder,
             MenuAction::Next => Action::Next,
             MenuAction::Previous => Action::Prev,
@@ -477,6 +480,7 @@ pub fn action_for(id: &str) -> Option<MenuAction> {
         OPEN_PARENT => MenuAction::OpenParent,
         PREV_FOLDER => MenuAction::PrevFolder,
         GO_TO_PAGE => MenuAction::GoToPage,
+        GO_TO_FIRST => MenuAction::GoToFirst,
         NEXT_FOLDER => MenuAction::NextFolder,
         NEXT => MenuAction::Next,
         PREVIOUS => MenuAction::Previous,
@@ -982,6 +986,10 @@ pub fn build_menu(keymap: &Keymap) -> BuiltMenu {
     );
     let _ = go.append_items(&[
         &go_to_page,
+        &item(
+            ids::GO_TO_FIRST,
+            &labeled(keymap, "First Photo", Action::GoToFirst),
+        ),
         &sep(),
         &item(
             ids::OPEN_PARENT,
@@ -1418,6 +1426,11 @@ pub fn menu_bar_spec(
                     MenuAction::GoToPage,
                     &l("Go to Page…", Action::GoToPage),
                     s.go_to_page_enabled,
+                ),
+                item(
+                    MenuAction::GoToFirst,
+                    &l("First Photo", Action::GoToFirst),
+                    true,
                 ),
                 sep(),
                 item(
@@ -2115,6 +2128,7 @@ mod tests {
             action_for(ids::TOGGLE_PANELS),
             Some(MenuAction::TogglePanels)
         );
+        assert_eq!(action_for(ids::GO_TO_FIRST), Some(MenuAction::GoToFirst));
         assert_eq!(action_for(ids::NEXT), Some(MenuAction::Next));
         assert_eq!(action_for(ids::PREVIOUS), Some(MenuAction::Previous));
         assert_eq!(action_for(ids::RANDOM), Some(MenuAction::Random));

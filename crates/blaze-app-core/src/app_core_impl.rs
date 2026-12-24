@@ -726,6 +726,7 @@ impl AppCore {
                 let show = kind.map(contract::CoreEffect::ShowDialog);
                 self.effects.extend(show);
             }
+            Action::GoToFirst => self.go_to_first(),
             Action::NextFolder => self.open_sibling_cmd(1),
             Action::SlideshowToggle => self.toggle_slideshow(),
             // Menu clicks jump between round values; the keys never get here (they

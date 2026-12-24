@@ -162,13 +162,70 @@ impl AppCore {
 
     /// To the photo taken last. It may be at the end of the list, and that's not always here yet.
     pub(super) fn go_to_newest(&mut self) {
-        let first = self.album_order() == 0;
-        if !first && self.more_coming() {
+        if self.album_order() != 0 && self.more_coming() {
             if let Some(view) = &mut self.library_view {
                 view.going_to = Some(Going::Newest);
             }
-        } else if let Some(i) = newest(self.taken(), first) {
+        } else if let Some(i) = self.newest_here() {
             self.thumb_jump(i);
+        }
+    }
+
+    /// Where the newest photo is in the deck. Looking through a large library takes a moment, and the
+    /// window asks with every photo.
+    fn newest_here(&self) -> Option<usize> {
+        let view = self.library_view.as_ref()?;
+        let deck = (self.content_gen, self.source.len());
+        if let Some(known) = view.newest.get().filter(|known| known.deck == deck) {
+            return known.at;
+        }
+        let at = newest(self.taken(), self.album_order() == 0);
+        view.newest
+            .set(Some(crate::library_view::Newest { deck, at }));
+        at
+    }
+
+    /// Back to where the list begins: to the newest photo of a library's album, and to the first of
+    /// anything else. Among the selected ones while only those are shown.
+    pub(super) fn go_to_first(&mut self) {
+        if self.among_selected() {
+            if let Some(first) = self.selection.items().iter().copied().min() {
+                self.thumb_jump(first);
+            }
+        } else if self.source.remote() {
+            self.go_to_newest();
+        } else {
+            self.thumb_jump(0);
+        }
+    }
+
+    /// The arrow in the row of the open album, which leads to its newest photo: 1 = that's further up
+    /// the list, 2 = further down, 0 = this is it.
+    pub fn newest_arrow(&self) -> u8 {
+        if !self.source.remote() || self.among_selected() {
+            return 0;
+        }
+        let Some(at) = self.playlist.current() else {
+            return 0;
+        };
+        if self.album_order() != 0 && self.more_coming() {
+            return 2; // among the ones that aren't here yet
+        }
+        match self.newest_here() {
+            Some(newest) if newest < at => 1,
+            Some(newest) if newest > at => 2,
+            _ => 0,
+        }
+    }
+
+    /// The panel only hears of a step when there's something new to draw.
+    pub(super) fn tick_newest_arrow(&mut self) {
+        let arrow = self.newest_arrow();
+        let Some(view) = &mut self.library_view else {
+            return;
+        };
+        if std::mem::replace(&mut view.arrow, arrow) != arrow {
+            self.emit_panels_changed();
         }
     }
 

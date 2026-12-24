@@ -22,6 +22,8 @@ with any pre-release suffix carried only by the tag.
   in Settings > General. On Linux, the system format is 2019-08-24 with 24 hours.
 - **Refresh**, in the View menu, reads the folder again and stays at the photo you're on. Use it when files
   were added or changed while Blaze was open. The key is F5, or Option-Command-R on a Mac.
+- **Home** goes to the first photo of a folder or archive, or to the first page of a PDF. It's in the
+  Go menu too, and you can choose another key in Settings > Shortcuts. On a MacBook, press fn and the Left Arrow key.
 
 ### Changed
 

@@ -39,6 +39,12 @@ the published manual. Use the Git history of this file for earlier releases.
   settings. On Linux, System format is 2019-08-24 with 24 hours.
 - Guides: Browsing, Settings. One picture taken while holding a key would explain it best.
 
+**Unreleased · Rowan · Home (all platforms)**
+
+- **Home** goes to the first photo of the folder or archive, or to the first page of a PDF (**Go ▸ First Photo**). The key
+  is new in the shortcuts list and can be changed in Settings ▸ Shortcuts, under Navigation. A MacBook has no
+  Home key: it's fn and the Left Arrow key. In a photo library it goes to the newest photo, which belongs to the library's own notes.
+
 **Unreleased · Rowan · Refresh (all platforms)**
 
 - **View ▸ Refresh** reads the open folder again: new files appear, and deleted or changed ones are brought up to

@@ -267,6 +267,7 @@ impl AppCore {
         self.poll_library_changes();
         self.poll_library_news();
         self.poll_library_answers();
+        self.tick_newest_arrow();
         let Some(loading) = self.library_view.as_mut().and_then(|v| v.loading.as_mut()) else {
             return;
         };
