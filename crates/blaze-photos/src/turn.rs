@@ -44,6 +44,8 @@ struct Turn {
 
 /// How long the steps of a save take, for `PB_PERF=1` (task #288). Never which photo.
 struct Times {
+    /// It has a film as well, which takes longer to bring and to turn.
+    live: bool,
     /// To look it up, and to see whether it may be turned. Photos is asked about its files for that.
     looked: Duration,
     asked: Instant,
@@ -54,8 +56,11 @@ struct Times {
 }
 
 impl Times {
-    fn new(began: Instant) -> Self {
+    fn new(began: Instant, photo: &PHAsset) -> Self {
+        // SAFETY: a plain property read.
+        let kinds = unsafe { photo.mediaSubtypes() };
         Self {
+            live: kinds.contains(PHAssetMediaSubtype::PhotoLive),
             looked: began.elapsed(),
             asked: Instant::now(),
             parts: Arc::default(),
@@ -74,7 +79,8 @@ impl Times {
             let here = self.here.unwrap_or(drawn);
             let parts = self.parts.load(Ordering::Relaxed);
             eprintln!(
-                "[perf] save rotation: looked it up in {} ms, waited {} ms for the original (it came in {parts} parts), drew for {} ms, Photos took {} ms",
+                "[perf] save rotation ({}): looked it up in {} ms, waited {} ms for the original (it came in {parts} parts), drew for {} ms, Photos took {} ms",
+                if self.live { "Live Photo" } else { "still" },
                 self.looked.as_millis(),
                 ms(self.asked, here),
                 ms(here, drawn),
@@ -82,6 +88,37 @@ impl Times {
             );
             reply(answer);
         })
+    }
+}
+
+/// What an edit needs from Photos: the original with all that belongs to it, also from iCloud. `parts`
+/// counts how often some of it came.
+fn everything(parts: &Arc<AtomicU32>) -> Retained<PHContentEditingInputRequestOptions> {
+    let parts = parts.clone();
+    // SAFETY: a new options object, with a block that reads two strings and one that counts.
+    unsafe {
+        let options = PHContentEditingInputRequestOptions::new();
+        options.setNetworkAccessAllowed(true);
+        let known =
+            RcBlock::new(|note: NonNull<PHAdjustmentData>| Bool::new(is_ours(note.as_ref())));
+        options.setCanHandleAdjustmentData(&known);
+        let coming = RcBlock::new(move |part: f64, _: NonNull<Bool>| {
+            parts.fetch_add(u32::from(part < 1.0), Ordering::Relaxed);
+        });
+        options.setProgressHandler(Some(&coming));
+        options
+    }
+}
+
+/// Have Photos bring what a saved rotation will need. It keeps that, so there's nothing to hold on to.
+pub(crate) fn get_ready(photo: &PHAsset) {
+    let done = RcBlock::new(|_: *mut PHContentEditingInput, _: NonNull<NSDictionary>| {});
+    // SAFETY: the documented method with options made here, and a block that PhotoKit copies.
+    unsafe {
+        photo.requestContentEditingInputWithOptions_completionHandler(
+            Some(&everything(&Arc::default())),
+            &done,
+        );
     }
 }
 
@@ -94,21 +131,8 @@ pub(crate) fn turn(id: &PhotoId, turns: u8, reply: Reply) {
     if let Err(answer) = may(id, &photo) {
         return reply(answer);
     }
-    let times = Times::new(began);
-    let parts = times.parts.clone();
-    // SAFETY: a new options object, with a block that reads two strings and one that counts.
-    let options = unsafe {
-        let options = PHContentEditingInputRequestOptions::new();
-        options.setNetworkAccessAllowed(true);
-        let known =
-            RcBlock::new(|note: NonNull<PHAdjustmentData>| Bool::new(is_ours(note.as_ref())));
-        options.setCanHandleAdjustmentData(&known);
-        let coming = RcBlock::new(move |part: f64, _: NonNull<Bool>| {
-            parts.fetch_add(u32::from(part < 1.0), Ordering::Relaxed);
-        });
-        options.setProgressHandler(Some(&coming));
-        options
-    };
+    let times = Times::new(began, &photo);
+    let options = everything(&times.parts);
     let asked = photo.clone();
     // PhotoKit calls it once. Should it ever do so twice, the second time says nothing.
     let waiting = Mutex::new(Some(Turn {

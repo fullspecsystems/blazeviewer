@@ -355,6 +355,17 @@ impl PhotoLibrary for PhotosLibrary {
         crate::changes_offered()
     }
 
+    fn may_be_turned(&self, id: &str) {
+        let id = id.to_owned();
+        std::thread::spawn(move || {
+            autoreleasepool(|_| {
+                if let Some(photo) = photo(&id) {
+                    crate::turn::get_ready(&photo.0);
+                }
+            });
+        });
+    }
+
     fn change(&self, change: Change, reply: Reply) {
         if !crate::changes_offered() {
             return reply(Answer::NotAllowed);

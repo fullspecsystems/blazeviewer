@@ -246,6 +246,7 @@ impl AppCore {
             return;
         };
         self.turn_item(item, if ccw { 3 } else { 1 });
+        self.get_ready_to_turn(item);
         // Flash a directional rotate icon (icon-only pill) as feedback.
         let ico = if ccw {
             ToastIcon::RotateLeft

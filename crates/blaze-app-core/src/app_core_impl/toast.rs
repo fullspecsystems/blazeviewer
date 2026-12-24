@@ -135,7 +135,11 @@ impl AppCore {
         if self.native_toast {
             if let Some(t) = &self.toast_native {
                 let stays = Toast::hold_for(&t.message) + Toast::FADE;
-                if now.saturating_duration_since(t.started) > stays {
+                let saving = t.message == library_change::SAVING_ROTATION
+                    && self
+                        .saving_rotation_until()
+                        .is_some_and(|until| now < until);
+                if now.saturating_duration_since(t.started) > stays && !saving {
                     self.toast_native = None;
                 }
             }

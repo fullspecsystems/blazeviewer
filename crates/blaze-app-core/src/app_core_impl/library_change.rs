@@ -16,7 +16,7 @@ use std::sync::mpsc::TryRecvError;
 /// longer than this: the library may never answer.
 const UNDO_WAITS: Duration = Duration::from_secs(10);
 
-const SAVING_ROTATION: &str = "Saving rotation…";
+pub(super) const SAVING_ROTATION: &str = "Saving rotation…";
 
 impl Asked {
     /// These are no longer in the album on screen. When this was to delete them, that may be done,
@@ -434,6 +434,33 @@ impl AppCore {
         let saved = view.turned.iter().filter(|t| *t.photo == *id);
         let saved = saved.map(|t| t.turns).sum::<u8>() % 4;
         (0..saved).fold(ours, |r, _| r.ccw())
+    }
+
+    /// Resting on a Live Photo brings its picture. Saving it turned needs its film as well, and that can
+    /// take seconds, so it starts with the first turn (the owner, 2026-12-24). Not when nothing may be
+    /// downloaded for browsing: then it waits until someone saves.
+    pub(super) fn get_ready_to_turn(&mut self, item: usize) {
+        let may = self.library.as_ref().is_some_and(|l| l.may_download());
+        if !may || !self.library_live_photo(item) || !self.can_turn_in_library(item) {
+            return;
+        }
+        let id = self.source.stable_id(item);
+        let Some((view, id)) = self.library_view.as_mut().zip(id) else {
+            return;
+        };
+        if view.turning.as_deref() != Some(id) {
+            view.turning = Some(id.into());
+            view.library.may_be_turned(id);
+        }
+    }
+
+    /// How long "Saving rotation…" stays, for the photo on screen: until the library answers, and not
+    /// for ever if it never does.
+    pub(super) fn saving_rotation_until(&self) -> Option<Instant> {
+        let id = self.source.stable_id(self.displayed_item?)?;
+        let about = |a: &&Asked| matches!(&a.change, Change::Turn { photo, .. } if **photo == *id);
+        let asked = self.library_changes.iter().find(about)?;
+        asked.patience()
     }
 
     /// Save Rotation for a photo in the open library.

@@ -87,6 +87,9 @@ pub trait PhotoLibrary: PhotoProvider {
     fn can_change(&self) -> bool {
         false
     }
+    /// Someone has turned this photo on screen, so they may save it that way next. Have here what that
+    /// needs, from iCloud if it has to be. Never waits.
+    fn may_be_turned(&self, _photo: &str) {}
     /// Do this, and say what came of it. Never waits: the library may ask someone first. It may also
     /// never answer.
     fn change(&self, _change: Change, reply: Reply) {
@@ -252,6 +255,8 @@ pub struct LibraryView {
     pub(crate) naming: Option<Option<Arc<str>>>,
     /// The panel scrolls to this album as soon as it's in the list.
     pub(crate) reveal: Option<CollectionId>,
+    /// The Live Photo whose film was asked for, because someone turned it.
+    pub(crate) turning: Option<Arc<str>>,
     /// Rotations that were saved since the deck on screen was read.
     pub(crate) turned: Vec<Turned>,
     /// How many have been saved, and how many of them the deck on screen has.
@@ -323,6 +328,7 @@ impl LibraryView {
             choosing: None,
             naming: None,
             reveal: None,
+            turning: None,
             turned: Vec::new(),
             turns: 0,
             turns_here: 0,

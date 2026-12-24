@@ -34,6 +34,8 @@ pub(crate) struct Lib(
     (AtomicUsize, Mutex<()>),
     /// It also sends pictures that are sharp on screen, when a test lets it.
     pub(crate) AtomicBool,
+    /// The photos whose rotation it got ready for.
+    Mutex<Vec<PhotoId>>,
 );
 
 impl Lib {
@@ -121,6 +123,9 @@ impl PhotoLibrary for Lib {
     fn bursts(&self) -> crate::bursts::BurstSizes {
         self.0.lock().unwrap().0.bursts()
     }
+    fn may_be_turned(&self, photo: &str) {
+        self.4.lock().unwrap().push(photo.into());
+    }
     fn can_change(&self) -> bool {
         self.0.lock().unwrap().1 != Mood::ReadOnly
     }
@@ -192,6 +197,7 @@ pub(crate) fn rig() -> Rig {
         Mutex::default(),
         Default::default(),
         AtomicBool::new(false),
+        Mutex::default(),
     ));
     let mut core = test_core();
     core.native_toast = true;
@@ -1507,6 +1513,61 @@ fn it_knows_when_all_of_the_selected_photos_are_favorites() {
     r.core.toggle_favorite(true);
     r.settle();
     assert_eq!(r.holds(CollectionId::Favorites), "");
+}
+
+/// Its film may have to come from iCloud, and resting doesn't bring it (the owner, 2026-12-24).
+#[test]
+fn turning_a_live_photo_brings_what_saving_it_will_need() {
+    let mut r = rig();
+    r.elsewhere(|m| m.photos[1].kind = blaze_source::library::LibraryKind::LivePhoto);
+    r.core.dispatch_action(Action::Refresh);
+    r.settle();
+    let ready = |r: &Rig| r.lib.4.lock().unwrap().concat();
+    r.core.rotate(false);
+    assert_eq!(
+        (r.here(), ready(&r)),
+        ("a", "".into()),
+        "resting brings all of a still"
+    );
+    r.go("b");
+    r.core.rotate(false);
+    r.core.rotate(false);
+    assert_eq!(ready(&r), "b", "once");
+    r.go("a");
+    r.core
+        .set_library_downloads(crate::library_fetch::Downloads::Conserve);
+    r.go("b");
+    r.core.library_view.as_mut().unwrap().turning = None;
+    r.core.rotate(true);
+    assert_eq!(ready(&r), "b", "nothing by itself while saving disk space");
+}
+
+#[test]
+fn saving_a_rotation_says_so_until_its_done() {
+    let mut r = rig();
+    let up = |r: &Rig| r.core.toast_native.as_ref().map(|t| t.message.clone());
+    r.lib.3.store(true, Ordering::SeqCst); // or there's more to say than that
+    r.go("b");
+    r.mood(Mood::Slow);
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(9000);
+    assert_eq!(up(&r).as_deref(), Some(SAVING_ROTATION));
+    r.answer();
+    assert_eq!(r.said(), "Saved rotation");
+    // Not while someone looks at another photo, and not for ever.
+    r.core.rotate(false);
+    r.core.save_rotation();
+    r.pass(9000);
+    r.go("d");
+    r.pass(5000);
+    assert_eq!(up(&r), None);
+    r.go("b");
+    r.core.save_rotation();
+    r.pass(1000);
+    assert_eq!(up(&r).as_deref(), Some(SAVING_ROTATION), "it's still at it");
+    r.pass(40_000);
+    assert_eq!(up(&r), None);
 }
 
 /// `b` stands for q, b, r and s, taken in that order.
