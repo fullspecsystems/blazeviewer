@@ -210,6 +210,12 @@ impl AppCore {
         if sample.session_id != a.session.id() {
             return false;
         }
+        // The engine hasn't heard of the last seek or start yet, so this is from before it.
+        let old = |e: &contract::CoreEffect| {
+            use contract::CoreEffect::*;
+            matches!(e, StartAudio { .. } | SeekVideoAudio { .. })
+        };
+        let old = self.effects.iter().any(old);
         let id = sample.session_id;
         let s = &mut a.session;
         let before = s.state().clone();
@@ -259,6 +265,30 @@ impl AppCore {
             }
             AudioClockState::Buffering => s.report(id, Report::Underrun, now),
             AudioClockState::Ended => {
+                // Nothing is left to play from there on.
+                let generation = s.generation();
+                let near = sample.position.abs_diff(s.position()) <= LANDED;
+                match s.state() {
+                    _ if old => {}
+                    State::Opening => s.report(
+                        id,
+                        Report::Prerolled {
+                            generation,
+                            queued: false,
+                            finished: true,
+                        },
+                        now,
+                    ),
+                    State::Seeking if near => s.report(
+                        id,
+                        Report::SeekLanded {
+                            generation,
+                            queued: false,
+                        },
+                        now,
+                    ),
+                    _ => {}
+                }
                 s.report(
                     id,
                     Report::Heard {
@@ -605,6 +635,44 @@ mod tests {
             &effects(&mut core),
             |e| matches!(e, contract::CoreEffect::SeekVideoAudio { position } if *position == Duration::from_secs(30))
         ));
+    }
+
+    /// The engine has nothing left to play there, so it never says that it plays.
+    #[test]
+    fn a_seek_to_the_very_end_ends_the_song() {
+        let (mut core, _on) = song_core();
+        core.audio_play_pause(0);
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        core.audio_track_duration(id.0, Some(Duration::from_secs(10)));
+        effects(&mut core);
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 0.1));
+        core.audio_go_to(0, Duration::from_secs(12));
+        let state = |core: &AppCore| core.audio_play.as_ref().unwrap().session.state().clone();
+        assert_eq!(state(&core), State::Seeking);
+        // From before the seek.
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 9.0));
+        assert_eq!(state(&core), State::Seeking);
+        effects(&mut core);
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 10.0));
+        assert_eq!(state(&core), State::Ended);
+        // And P plays it again. What the old engine still says isn't about that.
+        core.audio_play_pause(0);
+        assert_eq!(state(&core), State::Opening);
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 0.0));
+        assert_eq!(state(&core), State::Opening);
+        effects(&mut core);
+        core.video_audio_clock(sample(id, AudioClockState::Playing, 0.1));
+        assert_eq!(state(&core), State::Playing);
+    }
+
+    #[test]
+    fn a_song_without_any_sound_ends_at_once() {
+        let (mut core, _on) = song_core();
+        core.audio_play_pause(0);
+        let id = core.audio_play.as_ref().unwrap().session.id();
+        effects(&mut core);
+        core.video_audio_clock(sample(id, AudioClockState::Ended, 0.0));
+        assert_eq!(core.audio_play.unwrap().session.state(), &State::Ended);
     }
 
     #[test]
