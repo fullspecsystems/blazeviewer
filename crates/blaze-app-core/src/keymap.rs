@@ -279,6 +279,7 @@ pub const EDITOR_GROUPS: &[(&str, &[Action])] = &[
             Action::Fullscreen,
             Action::Recursive,
             Action::ShowArchives,
+            Action::ShowAudio,
             Action::Refresh,
             Action::SlideshowToggle,
             Action::SlideshowFaster,

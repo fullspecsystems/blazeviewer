@@ -6,6 +6,29 @@ the published manual. Use the Git history of this file for earlier releases.
 
 ## Handoff
 
+**Unreleased · Rowan and Ember · Audio files (all platforms)**
+
+The largest news of the next release. It needs a guide of its own.
+
+- **What it looks like:** a song's cover, with its waveform under it. Without a cover there's a card with the title, artist,
+  album, format and length. Tracks in Thumbnails have a small waveform mark.
+- **Playing:** **P** starts it, the way it starts a video, and Space pauses it. The bar, volume, M and the Play/Pause media key work
+  as for a video. Clicking the waveform goes to that place, and starts the song there if it isn't playing yet. The music stops when you go to another file.
+- **Settings ▸ Video ▸ Show audio as:** Waveform (default) or Spectrogram, never both.
+- **Chapters** of audiobooks (M4B) and podcasts (MP3, M4A), with their pictures while they play. A **cue sheet** beside an
+  album in one file gives it its songs. An Ogg file made of several songs has them as chapters.
+- **Details:** tags, audio format, bitrate, ReplayGain, embedded pictures, chapters and lyrics. Text and Describe work on the
+  cover.
+- **View ▸ Show ▸ Audio Files**, on by default. Slideshows pass over songs. Quick Sort takes a song's lyrics file (.lrc) and
+  cue sheet along.
+- **Formats:** the changelog has the list. FFmpeg's decoders do all of it, on every platform.
+- **A file's length** is a guess in some MP3 and AAC files. Details says "about 45:23" until Blaze has read all of it.
+- **Privacy:** nothing about what was played is kept, and nothing is looked up online.
+- **Opening from Finder, Explorer or a file manager:** Blaze offers itself for audio files and doesn't replace
+  the app that opens them now. Where no app does, macOS picks Blaze: on a new Mac that's FLAC, Ogg, Opus and WMA, among others.
+- Guides: a new one for audio, plus Video (the settings tab), Shortcuts, Folders (View ▸ Show), Quick Sort, Archives and the list
+  of formats. Screenshots affected: Settings ▸ Video, and the open View ▸ Show submenu.
+
 **Unreleased · Rowan · View ▸ Show (Mac now, Windows and Linux with Ember's next change)**
 
 - A new submenu, **View ▸ Show**, says what a folder shows besides photos and videos. For now that's

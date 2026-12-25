@@ -90,7 +90,7 @@ mod win {
     /// path (like a media player) instead of one process per file — which the single-instance
     /// election then reuses. Images and videos get it; archives do not (a multi-select of
     /// `.zip`s has no meaningful playlist and would decode zip bytes as images).
-    fn progids() -> [(&'static [&'static str], String, String, bool); 6] {
+    fn progids() -> [(&'static [&'static str], String, String, bool); 7] {
         [
             (
                 IMAGE_EXTS,
@@ -108,6 +108,12 @@ mod win {
                 VIDEO_EXTS,
                 format!("{APP_IDENT}.Video"),
                 format!("{APP_NAME} Video"),
+                true,
+            ),
+            (
+                AUDIO_EXTS,
+                format!("{APP_IDENT}.Audio"),
+                format!("{APP_NAME} Audio"),
                 true,
             ),
             (
@@ -164,6 +170,15 @@ mod win {
     const VIDEO_EXTS: &[&str] = &[
         ".mp4", ".m4v", ".mov", ".qt", ".mkv", ".webm", ".avi", ".wmv", ".asf", ".mpg", ".mpeg",
         ".mts", ".m2ts", ".3gp", ".3g2",
+    ];
+    /// Audio files (task #179) → the `<APP_IDENT>.Audio` ProgId. Open-With candidacy only, never
+    /// the default, as for videos. Mirrors `blaze_app_core::audio`'s list.
+    const AUDIO_EXTS: &[&str] = &[
+        ".mp3", ".mp2", ".mpa", ".m4a", ".m4b", ".m4r", ".aac", ".adts", ".ogg", ".oga", ".opus",
+        ".spx", ".flac", ".wav", ".wave", ".w64", ".rf64", ".bwf", ".aif", ".aiff", ".aifc",
+        ".caf", ".au", ".snd", ".voc", ".ape", ".mpc", ".mp+", ".wv", ".tta", ".tak", ".shn",
+        ".dsf", ".dff", ".wma", ".mka", ".weba", ".ac3", ".eac3", ".ec3", ".dts", ".dtshd", ".thd",
+        ".mlp", ".amr", ".awb", ".gsm",
     ];
     /// 3D models (task #151) → the `<APP_IDENT>.Model` ProgId. Open-With candidacy only,
     /// never the default (owner decision D5, 2026-11-23): a slicer owns `.3mf`, a CAD tool

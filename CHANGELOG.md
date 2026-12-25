@@ -9,6 +9,19 @@ with any pre-release suffix carried only by the tag.
 
 ### Added
 
+- **Play your music and other audio files.** Songs show up among your photos and videos, with their cover, or
+  a card with their title, artist and album when they have none. Press P to listen. The bar, the volume and
+  the keys are the same as for videos, and so is the Play/Pause media key. The music stops when you move on.
+- A waveform under the cover shows where you are in the song. Click it to go somewhere else. If you'd rather
+  see the song's frequencies, choose Spectrogram under Show audio as in Settings > Video.
+- Audiobooks, podcasts and albums in a single file have their chapters in the bar and the Playback menu.
+  That includes cue sheets and Ogg files made of several songs. Podcast chapters that come with a picture
+  show it while they play.
+- Details lists a song's tags, sound format and lyrics.
+- Blaze plays MP3, AAC, M4A, M4B, FLAC, WAV, AIFF, Ogg Vorbis, Opus, Speex, WMA, Apple Lossless, Monkey's
+  Audio, WavPack, Musepack, TTA, TAK, Shorten, DSD, AC-3, DTS, TrueHD, AMR, GSM, CAF, AU, VOC and Matroska
+  audio, in folders and in archives.
+- View > Show > Audio Files hides songs while you browse, or brings them back. Slideshows pass over them.
 - **Hide archives while browsing, on the Mac too.** View > Show > Archives takes ZIP, 7z and other
   archives out of the folders you browse, or brings them back. Opening an archive yourself always
   works.

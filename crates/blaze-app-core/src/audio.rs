@@ -1,10 +1,10 @@
 //! Audio files as library items (task #179, slice 1; `.taskmaster/docs/audio-plan.md` §4).
 //!
 //! Pure classification: which extensions are only ever audio, and whether audio is switched on
-//! at all. Until slice 1 works on all three systems it is off unless `BLAZE_AUDIO=1`; with it off
-//! no audio file is listed and no item ever becomes [`LibraryItemKind::Audio`], so nothing takes
-//! a new path. It also needs FFmpeg (`ffprobe`, which `ffvideo` implies): a build without it
-//! lists no audio files.
+//! at all. It needs FFmpeg (`ffprobe`, which `ffvideo` implies): a build without it lists no audio
+//! files. `BLAZE_AUDIO=0` is as if it had none, to compare with: no item ever becomes
+//! [`LibraryItemKind::Audio`], so nothing takes a new path. It can go once 0.11 has been out for a
+//! while.
 //!
 //! [`LibraryItemKind::Audio`]: crate::video::LibraryItemKind::Audio
 
@@ -184,7 +184,7 @@ impl AudioContainer {
     }
 }
 
-/// Whether audio files are part of the library: `BLAZE_AUDIO=1` in a build with FFmpeg.
+/// Whether audio files are part of the library: in a build with FFmpeg, unless `BLAZE_AUDIO=0`.
 /// Read once per process. Tests set it per thread with [`force`].
 pub fn enabled() -> bool {
     #[cfg(test)]
@@ -194,7 +194,7 @@ pub fn enabled() -> bool {
     #[cfg(feature = "ffprobe")]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("BLAZE_AUDIO").is_ok_and(|v| v == "1"))
+        *ON.get_or_init(|| std::env::var("BLAZE_AUDIO").map_or(true, |v| v != "0"))
     }
     #[cfg(not(feature = "ffprobe"))]
     false
