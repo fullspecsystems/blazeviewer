@@ -3076,7 +3076,7 @@ mod tests {
     /// How well a real film plays above normal speed (task #201), without sound or a window:
     /// `PB_VIDEO_PERF_CLIP=<path> cargo test -p blaze-app-core --release --features ffvideo
     ///  opt_in_fast_playback -- --nocapture`
-    #[cfg(all(unix, feature = "ffvideo"))]
+    #[cfg(any(all(unix, feature = "ffvideo"), all(windows, feature = "ffprobe")))]
     #[test]
     fn opt_in_fast_playback() {
         let Ok(clip) = std::env::var("PB_VIDEO_PERF_CLIP") else {

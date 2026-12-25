@@ -121,8 +121,7 @@ Overcast's Smart Speed does (the owner likes it there, but it's too niche for Bl
 - **Checked:** the Mac's bar, keys, MP4 and MKV on macOS 15 (4.0 s of film in 2 s at 2x, 8.1 at 4x), the clicks and the
   double-click on macOS 15 and 27, and on Linux with a mouse and recorded sound (a 440 Hz tone stays 440.0 Hz at 1.5x and
   4x, without gaps).
-- **Owed:** Windows on a real PC (films with FFmpeg's and Media Foundation's sound, a song, the bar, Playback > Speed), 0.5,
-  3 and 4 times by ear, a 4K film at 4x on a slower computer, headphones that go to sleep.
+- **Owed:** 0.5, 3 and 4 times by ear, a 4K film at 4x on a slower computer, headphones that go to sleep.
 - **Not done:** the opt-in sample buffer route on the Mac (`PB_SAMPLE_BUFFER=1`) ignores the speed. Tracker modules go
   through Sonic like any song, though libopenmpt could play them faster without it.
 
@@ -149,3 +148,10 @@ synthetic clips that show their own time in the picture.
   paused song's bar kept the old speed (its redraw signature now has the speed).
 - **Owed:** 150% scaling (Gremlin is at 125% and its scaling is the owner's), listening at 0.5, 3 and 4 times, the
   HEVC lag at 4x.
+
+**2026-12-25 (Rowan), about that lag:** a decoder that just manages the speed stays a little behind for the whole film, and
+every late frame counted as hopeless, so it showed only 10 pictures a second then. Now 100 ms (of real time) behind is
+fine, up to 250 ms it shows half as many pictures, and only after that ten a second. In the simulation
+(`a_decoder_that_just_keeps_up_still_shows_a_smooth_picture`) that's 59 pictures a second instead of 31, and 28 instead of
+10 in the hardest case. **Owed:** the same on Gremlin. `opt_in_fast_playback` runs on Windows with `ffprobe` now and prints
+pictures a second and how late they are.

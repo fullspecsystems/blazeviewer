@@ -222,11 +222,16 @@ fn drain_commands(
 /// Pictures a second for a film at twice the speed or more. Screens show 60 or more, and converting
 /// a frame often costs more than decoding it.
 const FAST_RATE: f64 = 60.;
+/// All in time of watching. This much behind, nobody notices, and a decoder that just keeps up can stay
+/// there for the whole film.
+const SLIGHTLY_LATE: Duration = Duration::from_millis(100);
+/// In between, half the pictures give it time to catch up.
+const LATE: Duration = Duration::from_millis(250);
 /// A film that can't keep up still shows a picture this often.
 const LATE_PICTURE: Duration = Duration::from_millis(100);
 /// This many late frames in a row, and the decoder has to hurry.
 const LATE_FRAMES: u32 = 8;
-/// This far behind, in time of watching, it's quicker to jump to a later keyframe.
+/// This far behind it's quicker to jump to a later keyframe.
 const TOO_LATE: Duration = Duration::from_millis(750);
 
 /// Which frames to leave out above normal speed (task #201).
@@ -306,11 +311,12 @@ impl Fast {
             Duration::ZERO
         };
         let place = pace.position + since.mul_f64(speed);
-        if ts < units(place) {
-            self.late += 1;
-            self.hurries |= self.late >= LATE_FRAMES;
-            let far = ts < units(place.saturating_sub(TOO_LATE.mul_f64(speed)));
-            if far && matches!(self.jump, Jump::After(when) if now >= when) {
+        let behind = |by: Duration| ts < units(place.saturating_sub(by.mul_f64(speed)));
+        let late = behind(SLIGHTLY_LATE);
+        self.late = if late { self.late + 1 } else { 0 };
+        self.hurries |= self.late >= LATE_FRAMES;
+        if behind(LATE) {
+            if behind(TOO_LATE) && matches!(self.jump, Jump::After(when) if now >= when) {
                 self.jump = Jump::From(ts);
                 // It's a little later by the time it gets there.
                 return Fate::Jump(place + (TOO_LATE / 2).mul_f64(speed));
@@ -318,18 +324,16 @@ impl Fast {
             if now.saturating_duration_since(self.shown) < LATE_PICTURE {
                 return Fate::Skip;
             }
-        } else {
-            self.late = 0;
-            if self.next.is_some_and(|next| ts < next) {
-                return Fate::Skip;
-            }
+        } else if self.next.is_some_and(|next| ts < next) {
+            return Fate::Skip;
         }
         self.shown = now;
-        if speed >= 2. {
-            let gap = units(Duration::from_secs_f64(speed / FAST_RATE)) - units(Duration::ZERO);
+        let rate = if late { FAST_RATE / 2. } else { FAST_RATE };
+        self.next = (late || speed >= 2.).then(|| {
+            let gap = units(Duration::from_secs_f64(speed / rate)) - units(Duration::ZERO);
             // On a steady grid, unless something was left out.
-            self.next = Some((self.next.unwrap_or(ts) + gap).max(ts + 1));
-        }
+            (self.next.unwrap_or(ts) + gap).max(ts + 1)
+        });
         Fate::Show
     }
 }
@@ -979,26 +983,28 @@ mod tests {
         VideoProducerMsg::Credit
     }
 
-    /// Runs a film whose frames are `every` ms apart, which takes `decode` ms for each. Returns the
-    /// frames that were shown, with when they came, and how often it jumped.
-    fn play_fast(speed: f32, every: i64, decode: u64, key: i64) -> (Vec<(i64, u64)>, usize, bool) {
+    /// Runs a film for five seconds, with everything in microseconds: frames `every` apart, `decode`
+    /// for each and `convert` for one that's shown, and keyframes `key` apart. Returns the frames that
+    /// were shown, with when they came, how often it jumped, and whether the decoder had to hurry.
+    fn play(speed: f32, [every, decode, convert, key]: [i64; 4]) -> (Vec<(i64, i64)>, usize, bool) {
         let start = Instant::now();
-        let ms = Duration::from_millis;
-        let units = |d: Duration| d.as_millis() as i64;
+        let units = |d: Duration| d.as_micros() as i64;
         let mut fast = Fast::new();
-        let pace = Pace {
+        fast.pace(Pace {
             speed,
             position: Duration::ZERO,
             running: true,
-        };
-        fast.pace(pace);
+        });
         fast.pace.as_mut().unwrap().1 = start;
         (fast.shown, fast.jump) = (start, Jump::After(start));
         let (mut shown, mut jumps, mut now, mut ts) = (Vec::new(), 0, 0, 0);
-        while now < 5000 {
+        while now < 5_000_000 {
             now += decode;
-            match fast.fate(ts, start + ms(now), units) {
-                Fate::Show => shown.push((ts, now)),
+            match fast.fate(ts, start + Duration::from_micros(now as u64), units) {
+                Fate::Show => {
+                    now += convert;
+                    shown.push((ts, now));
+                }
                 Fate::Skip => {}
                 Fate::Jump(to) => {
                     jumps += 1;
@@ -1009,6 +1015,29 @@ mod tests {
             ts += every;
         }
         (shown, jumps, fast.hurries)
+    }
+
+    /// In whole milliseconds, with nothing to convert.
+    fn play_fast(speed: f32, every: i64, decode: i64, key: i64) -> (Vec<(i64, i64)>, usize, bool) {
+        let ms = [every * 1000, decode * 1000, 0, key * 1000];
+        let (shown, jumps, hurries) = play(speed, ms);
+        let shown = shown.iter().map(|(ts, now)| (ts / 1000, now / 1000));
+        (shown.collect(), jumps, hurries)
+    }
+
+    /// Seen with a 4K film on a real PC: the decoder manages four times the speed, but only just.
+    #[test]
+    fn a_decoder_that_just_keeps_up_still_shows_a_smooth_picture() {
+        // 240 frames a second take 4167 microseconds each.
+        for (decode, convert) in [(3900, 0), (3900, 1000), (4100, 500), (4160, 2000)] {
+            let (shown, jumps, _) = play(4., [16_667, decode, convert, 2_000_000]);
+            let rate = shown.len() as f64 / 5.;
+            let behind = shown.iter().map(|(ts, now)| now * 4 - ts).max().unwrap() / 4000;
+            println!("decode {decode} convert {convert}: {rate} pictures a second, {behind} ms behind, {jumps} jumps");
+            assert!(rate > 24., "{rate} pictures a second");
+            assert!(behind < 300, "{behind} ms behind");
+            assert_eq!(jumps, 0);
+        }
     }
 
     #[test]
@@ -1036,7 +1065,7 @@ mod tests {
             assert!(w[1].0 > w[0].0, "never back");
             assert!(w[1].1 - w[0].1 <= 210, "a picture now and then: {w:?}");
         }
-        let behind = shown.iter().map(|(ts, now)| *now as i64 * 4 - ts).max();
+        let behind = shown.iter().map(|(ts, now)| now * 4 - ts).max();
         assert!(behind.unwrap() < 5000, "{behind:?}");
         // With no keyframe to jump to it tries once, and goes on as well as it can.
         let (shown, jumps, _) = play_fast(4., 20, 10, 1_000_000);
