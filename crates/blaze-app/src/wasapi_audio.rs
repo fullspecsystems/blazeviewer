@@ -727,6 +727,10 @@ fn run_engine(
     shared: &Arc<Shared>,
     cmd_rx: &Receiver<Cmd>,
 ) -> Result<(), String> {
+    // First sound (audio plan §13): from the open to the device starting with the prerolled
+    // buffer in it. `PB_AUDIO_TRACE` prints it once per engine.
+    let opened_at = std::time::Instant::now();
+    let mut first_start = true;
     unsafe {
         // 1. Default render endpoint.
         let enumerator: IMMDeviceEnumerator =
@@ -804,6 +808,7 @@ fn run_engine(
 
         // 4. Preroll one full buffer while stopped, then report Paused (ready).
         engine.fill(&sink, gain)?;
+        let prerolled_at = opened_at.elapsed();
         shared.set_position(start);
         shared.set_state(ST_PAUSED);
 
@@ -832,6 +837,16 @@ fn run_engine(
                         if !playing {
                             sink.client.Start().map_err(w)?;
                             playing = true;
+                            if std::mem::take(&mut first_start) {
+                                let pre = prerolled_at;
+                                atrace(|| {
+                                    format!(
+                                        "first sound: device started {:.1} ms after the open (prerolled at {:.1} ms)",
+                                        opened_at.elapsed().as_secs_f64() * 1000.0,
+                                        pre.as_secs_f64() * 1000.0
+                                    )
+                                });
+                            }
                         }
                         shared.set_state(ST_PLAYING);
                     }
