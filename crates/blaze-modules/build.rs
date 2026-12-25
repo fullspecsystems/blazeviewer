@@ -65,6 +65,12 @@ fn openmpt() {
     for include in ["", "src", "common", "include"] {
         cpp.include(root.join(include));
     }
+    // cc adds no /EH of its own, and `warnings(false)` hides what MSVC says about it. libopenmpt throws
+    // when it refuses a file, and without the flag what it had made by then is never freed. /EHs
+    // rather than /EHsc, as in blaze-jpegli.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        cpp.flag("/EHs").flag("/Zc:preprocessor");
+    }
     cpp.files(&sources).compile("blaze_openmpt");
 
     let mut c = cc::Build::new();
